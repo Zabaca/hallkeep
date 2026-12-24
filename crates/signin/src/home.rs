@@ -42,7 +42,7 @@ pub async fn apps<S: Storage>(
     let home = app.storage.home(&session).await;
     show(&AppsPage {
         frame: Frame::of(&here),
-        home: home.map_err(Problem::failed)?,
+        home: home.map_err(Problem::stored::<S>)?,
     })
 }
 
@@ -69,7 +69,7 @@ pub async fn no_access<S: Storage>(
     };
     let (person, now) = (session.person, OffsetDateTime::now_utc());
     let decided = decide_access(&app.storage, person, wanted.id, None, session.id, now).await;
-    let refused = match decided.map_err(Problem::failed)? {
+    let refused = match decided.map_err(Problem::stored::<S>)? {
         Decision::Granted(_) | Decision::Choose(_) => {
             return to(&onward(&request.continue_at, id));
         }
@@ -87,8 +87,12 @@ pub async fn no_access<S: Storage>(
     let noted = app
         .storage
         .app_refused(person, &wanted, &refused, &reference);
-    noted.await.map_err(Problem::failed)?;
-    let home = app.storage.home(&session).await.map_err(Problem::failed)?;
+    noted.await.map_err(Problem::stored::<S>)?;
+    let home = app
+        .storage
+        .home(&session)
+        .await
+        .map_err(Problem::stored::<S>)?;
     show(&NoAccessPage {
         frame: Frame::of(&here),
         name: home.name,
@@ -113,7 +117,7 @@ async fn fresh<S: Storage>(
     };
     let now = OffsetDateTime::now_utc();
     let decided = decide_fully_signed_in(&app.storage, session.person, session.id, now).await;
-    let full = decided.map_err(Problem::failed)?.ok();
+    let full = decided.map_err(Problem::stored::<S>)?.ok();
     Ok(full
         .filter(|full| is_fresh(full.auth_time(), now))
         .map(|full| (session, full)))
@@ -131,7 +135,7 @@ pub async fn passkey_page<S: Storage>(
         };
         let now = OffsetDateTime::now_utc();
         let kept = app.storage.keep_request(here.browser(), &back, now);
-        let id = kept.await.map_err(Problem::failed)?;
+        let id = kept.await.map_err(Problem::stored::<S>)?;
         return Ok(Redirect::to(&here.link(&onward("/sign-in", id))).into_response());
     }
     show(&PasskeyPage {
@@ -157,9 +161,13 @@ pub async fn passkey_start<S: Storage>(
         return Err(Problem::Fields(vec![WrongField { name, message }]));
     }
     let person = session.person;
-    let home = app.storage.home(&session).await.map_err(Problem::failed)?;
+    let home = app
+        .storage
+        .home(&session)
+        .await
+        .map_err(Problem::stored::<S>)?;
     let have = app.storage.passkey_ids(person, &here.site.domain);
-    let have = have.await.map_err(Problem::failed)?;
+    let have = have.await.map_err(Problem::stored::<S>)?;
     let (options, state) = here.site.passkeys.ask_new(person, &home.name, have)?;
     let step = Step::Add {
         state,
@@ -195,7 +203,7 @@ pub async fn passkey_finish<S: Storage>(
     let now = OffsetDateTime::now_utc();
     let domain = &here.site.domain;
     let added = app.storage.add_passkey(&full, domain, &passkey, now);
-    if !added.await.map_err(Problem::failed)? {
+    if !added.await.map_err(Problem::stored::<S>)? {
         return Err(Problem::SignInAgain);
     }
     Ok(go(&here.link("/apps"), None))

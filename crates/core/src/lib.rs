@@ -122,4 +122,16 @@ pub use signin::{
 /// The database, to a crate that does not know it.
 pub trait Storage: Send + Sync {
     type Error: std::error::Error + Send + Sync + 'static;
+
+    /// Whether an error is the database's, and passes. None when it is a fault.
+    fn outage(error: &Self::Error) -> Option<Outage>;
+}
+
+/// Why the database did not do its work this time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outage {
+    /// It cannot be reached, or went away in the middle.
+    Away,
+    /// It has as much to do as it can.
+    Busy,
 }

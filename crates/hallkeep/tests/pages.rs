@@ -263,6 +263,10 @@ async fn another_site_cannot_send_our_forms() {
 #[tokio::test]
 async fn what_cannot_be_read_is_refused_and_nothing_breaks() {
     let server = Server::start().await;
+    // Before setup, which is when a setup link is read.
+    let page = server.browser().get("/setup/%FF").await;
+    assert_eq!(page.status, 404);
+    assert!(page.body.contains("There is no page here"));
     server.set_up().await;
     let mut browser = server.browser();
     let form = browser.get("/sign-in").await.form_token();
@@ -292,13 +296,13 @@ async fn what_cannot_be_read_is_refused_and_nothing_breaks() {
         .post("/sign-in/start", &json!({ "form": form, "data": {} }))
         .await;
     assert_eq!(answer.code(), "request_unreadable");
-    for path in [
-        "/setup/%FF",
-        "/recover/%00",
-        "/recover/x",
-        "/sign-in?request=%00",
-    ] {
+    for path in ["/recover/%00", "/recover/x", "/sign-in?request=%00"] {
         assert!(browser.get(path).await.status < 500, "{path}");
+    }
+    for path in ["/recover/%FF", "/assets/%FF/a/b", "/%FF"] {
+        let page = browser.get(path).await;
+        assert_eq!(page.status, 404, "{path}");
+        assert!(page.body.contains("There is no page here"), "{path}");
     }
     // What names no request is none.
     for asked in ["request=x", "request=a&request=b"] {

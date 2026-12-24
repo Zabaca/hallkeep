@@ -2,7 +2,7 @@
 //! the link does not use it up; the passkey does.
 
 use axum::Extension;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::response::Response;
 use hallkeep_core::PersonId;
 use hallkeep_keys::{TokenHash, TokenKind};
@@ -11,7 +11,7 @@ use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
 use crate::pages::{Frame, RecoverPage, show};
 use crate::problem::Problem;
-use crate::site::Here;
+use crate::site::{Here, Part};
 use crate::steps::{Answer, Sent, Step, go};
 use crate::{App, Storage};
 
@@ -27,14 +27,14 @@ async fn working<S: Storage>(
     let hash = TokenHash::of_presented(TokenKind::Recovery, link).map_err(|_| OVER)?;
     let hash = *hash.as_bytes();
     let found = app.storage.recovering(hash, OffsetDateTime::now_utc());
-    let (person, name) = found.await.map_err(Problem::failed)?.ok_or(OVER)?;
+    let (person, name) = found.await.map_err(Problem::stored::<S>)?.ok_or(OVER)?;
     Ok((hash, person, name))
 }
 
 pub async fn page<S: Storage>(
     State(app): State<App<S>>,
     Extension(here): Extension<Here>,
-    Path(link): Path<String>,
+    Part(link): Part<String>,
 ) -> Result<Response, Problem> {
     let (_, _, name) = working(&app, &link).await?;
     show(&RecoverPage {
@@ -47,12 +47,12 @@ pub async fn page<S: Storage>(
 pub async fn start<S: Storage>(
     State(app): State<App<S>>,
     Extension(here): Extension<Here>,
-    Path(link): Path<String>,
+    Part(link): Part<String>,
     Sent(()): Sent<()>,
 ) -> Result<Response, Problem> {
     let (link, person, name) = working(&app, &link).await?;
     let have = app.storage.passkey_ids(person, &here.site.domain);
-    let have = have.await.map_err(Problem::failed)?;
+    let have = have.await.map_err(Problem::stored::<S>)?;
     let (options, state) = here.site.passkeys.ask_new(person, &name, have)?;
     let step = Step::Recover {
         state,
@@ -65,7 +65,7 @@ pub async fn start<S: Storage>(
 pub async fn finish<S: Storage>(
     State(app): State<App<S>>,
     Extension(here): Extension<Here>,
-    Path(link): Path<String>,
+    Part(link): Part<String>,
     Sent(answer): Sent<Answer<RegisterPublicKeyCredential>>,
 ) -> Result<Response, Problem> {
     let (used, ..) = working(&app, &link).await?;
@@ -89,7 +89,7 @@ pub async fn finish<S: Storage>(
     )?;
     let now = OffsetDateTime::now_utc();
     let done = app.storage.recover(link, person, &passkey, now);
-    if !done.await.map_err(Problem::failed)? {
+    if !done.await.map_err(Problem::stored::<S>)? {
         return Err(OVER);
     }
     let session = here.start_session(&app, person).await?;

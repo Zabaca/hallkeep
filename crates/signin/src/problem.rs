@@ -7,6 +7,7 @@ use axum::extract::Request;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{Html, IntoResponse, Response};
+use hallkeep_core::{Outage, Storage};
 use serde::Serialize;
 
 use crate::assets;
@@ -49,6 +50,11 @@ pub enum Problem {
     /// Adding a passkey needs a sign-in from a moment ago.
     SignInAgain,
     TookTooLong,
+    /// The database is away or busy, which passes.
+    Outage {
+        outage: Outage,
+        reference: Option<String>,
+    },
     /// The reference finds the line in the log that says what it was.
     Failed {
         reference: Option<String>,
@@ -81,11 +87,21 @@ impl Problem {
         Self::Failed { reference }
     }
 
+    /// The store did not do its work. That is a fault, or it passes.
+    pub fn stored<S: Storage>(error: S::Error) -> Self {
+        match (S::outage(&error), Self::failed(error)) {
+            (Some(outage), Self::Failed { reference }) => Self::Outage { outage, reference },
+            (_, failed) => failed,
+        }
+    }
+
     fn status(&self) -> StatusCode {
         match self {
             Self::NotFound | Self::LinkOver { .. } => StatusCode::NOT_FOUND,
             Self::Method => StatusCode::METHOD_NOT_ALLOWED,
-            Self::NotSetUp | Self::TookTooLong => StatusCode::SERVICE_UNAVAILABLE,
+            Self::NotSetUp | Self::TookTooLong | Self::Outage { .. } => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
             Self::FromElsewhere
             | Self::PageOver
             | Self::PasskeyRefused { .. }
@@ -182,6 +198,22 @@ impl Problem {
                 "Hallkeep could not answer in time",
                 "Try again in a moment. Look first whether what you did was done.",
             ),
+            Self::Outage {
+                outage: Outage::Away,
+                ..
+            } => (
+                "database_unavailable",
+                "Hallkeep cannot reach its database",
+                "Try again in a moment. Look first whether what you did was done. If this goes on, tell whoever runs Hallkeep.",
+            ),
+            Self::Outage {
+                outage: Outage::Busy,
+                ..
+            } => (
+                "database_busy",
+                "Hallkeep is doing as much as it can",
+                "Try again in a moment. Look first whether what you did was done.",
+            ),
             Self::Failed { .. } => (
                 "failed",
                 "Something went wrong here",
@@ -200,7 +232,7 @@ impl Problem {
                 Self::PasskeyRefused { reference } | Self::PersonDisabled { reference } => {
                     Some(reference)
                 }
-                Self::Failed { reference } => reference.as_deref(),
+                Self::Outage { reference, .. } | Self::Failed { reference } => reference.as_deref(),
                 _ => None,
             },
         }
@@ -298,5 +330,18 @@ mod tests {
         assert_eq!(shown.reference.unwrap().len(), 9);
         let told = serde_json::to_string(&shown).unwrap();
         assert!(!told.contains("database"), "{told}");
+    }
+    #[test]
+    fn a_database_that_is_away_or_busy_is_no_fault_of_hallkeeps() {
+        for (outage, code) in [
+            (Outage::Away, "database_unavailable"),
+            (Outage::Busy, "database_busy"),
+        ] {
+            let reference = Some("7F3K-20QX".to_owned());
+            let problem = Problem::Outage { outage, reference };
+            assert_eq!(problem.status(), StatusCode::SERVICE_UNAVAILABLE);
+            let shown = problem.shown();
+            assert_eq!((shown.code, shown.reference), (code, Some("7F3K-20QX")));
+        }
     }
 }

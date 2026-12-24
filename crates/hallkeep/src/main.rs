@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use tokio::runtime::Runtime;
 
 mod config;
 mod key_ring;
@@ -60,16 +61,16 @@ enum KeyRingCommand {
     New { file: PathBuf },
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
-    let done = match Arguments::parse().command {
-        Command::KeyRing(KeyRingCommand::New { file }) => key_ring::new(&file),
-        Command::Serve(settings) => serve::serve(&settings).await,
-        Command::Migrate(database) => migrate(&database).await,
-        Command::SetupLink { database, address } => links::setup_link(&database, &address).await,
-        Command::RecoverOwner { database, address } => {
-            links::recover_owner(&database, address.as_deref()).await
+fn main() -> ExitCode {
+    let arguments = Arguments::parse();
+    let done = match Runtime::new() {
+        Ok(runtime) => {
+            let done = runtime.block_on(run(arguments.command));
+            // A name that is still being looked up would keep the program until it is found.
+            runtime.shutdown_background();
+            done
         }
+        Err(error) => Err(format!("this machine does not let it start: {error}")),
     };
     // Whoever ran this may have stopped reading. What was done stays done, so that is no failure,
     // and `println!` would panic.
@@ -81,6 +82,18 @@ async fn main() -> ExitCode {
         Err(problem) => {
             let _ = writeln!(io::stderr(), "hallkeep: {problem}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run(command: Command) -> Result<String, String> {
+    match command {
+        Command::KeyRing(KeyRingCommand::New { file }) => key_ring::new(&file),
+        Command::Serve(settings) => serve::serve(&settings).await,
+        Command::Migrate(database) => migrate(&database).await,
+        Command::SetupLink { database, address } => links::setup_link(&database, &address).await,
+        Command::RecoverOwner { database, address } => {
+            links::recover_owner(&database, address.as_deref()).await
         }
     }
 }

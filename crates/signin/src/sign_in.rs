@@ -52,7 +52,9 @@ impl<S: Storage> App<S> {
         };
         let now = OffsetDateTime::now_utc();
         let found = self.storage.request(id, here.browser(), now).await;
-        Ok(found.map_err(Problem::failed)?.map(|request| (id, request)))
+        Ok(found
+            .map_err(Problem::stored::<S>)?
+            .map(|request| (id, request)))
     }
 
     /// Writes a refused sign-in down, and gives the number it is found by.
@@ -63,7 +65,7 @@ impl<S: Storage> App<S> {
     ) -> Result<String, Problem> {
         let reference = new_reference().map_err(Problem::failed)?;
         let noted = self.storage.sign_in_refused(person, why, &reference);
-        noted.await.map_err(Problem::failed)?;
+        noted.await.map_err(Problem::stored::<S>)?;
         Ok(reference)
     }
 }
@@ -119,7 +121,7 @@ pub async fn finish<S: Storage>(
     let person = PersonId::from_uuid(named.unwrap_or_default());
     let id = credential.get_credential_id();
     let known = app.storage.passkey(person, &here.site.domain, id);
-    let known = known.await.map_err(Problem::failed)?;
+    let known = known.await.map_err(Problem::stored::<S>)?;
 
     let checked = here
         .site
@@ -135,7 +137,7 @@ pub async fn finish<S: Storage>(
     };
     let now = OffsetDateTime::now_utc();
     let used = app.storage.passkey_used(person, id, was, &becomes, now);
-    if !used.await.map_err(Problem::failed)? {
+    if !used.await.map_err(Problem::stored::<S>)? {
         return Err(Problem::StepOver);
     }
 
@@ -171,7 +173,7 @@ pub async fn out<S: Storage>(
     if let Some(session) = here.session(&app).await? {
         let now = OffsetDateTime::now_utc();
         let ended = app.storage.end_session(session.person, session.id, now);
-        ended.await.map_err(Problem::failed)?;
+        ended.await.map_err(Problem::stored::<S>)?;
     }
     let to = match app.request(&here, sent.request.as_deref()).await? {
         Some((id, _)) => onward("/sign-in", id),

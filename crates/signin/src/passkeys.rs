@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use url::Url;
 use webauthn_rs::prelude::{
     AuthenticationResult, DiscoverableAuthentication, Passkey, PasskeyRegistration,
-    PublicKeyCredential, RegisterPublicKeyCredential, WebauthnResult,
+    PublicKeyCredential, RegisterPublicKeyCredential, WebauthnError, WebauthnResult,
 };
 use webauthn_rs::{Webauthn, WebauthnBuilder};
 
@@ -62,7 +62,7 @@ impl Passkeys {
     ) -> Result<NewPasskey, Problem> {
         let made = self.0.finish_passkey_registration(answer, state);
         let passkey = made.map_err(|error| {
-            tracing::info!("a new passkey was refused: {error:?}");
+            tracing::info!("a new passkey was refused: {}", kind(&error));
             Problem::PasskeyNotMade
         })?;
         Ok(NewPasskey {
@@ -93,11 +93,11 @@ impl Passkeys {
                 let known = serde_json::to_string(&passkey);
                 known.map(Some).map_err(Problem::failed)
             }
-            (_, checked) => {
-                // The kind of fault, which holds nothing of what was sent.
-                tracing::info!("a passkey was refused: {:?}", checked.err());
+            (_, Err(error)) => {
+                tracing::info!("a passkey was refused: {}", kind(&error));
                 Ok(None)
             }
+            (None, Ok(_)) => Ok(None),
         }
     }
 
@@ -133,6 +133,15 @@ impl Passkeys {
     }
 }
 
+/// The name of a fault, for the log. What the library puts beside some of the names can hold what a
+/// stranger sent.
+fn kind(error: &WebauthnError) -> String {
+    let told = format!("{error:?}");
+    told.chars()
+        .take_while(char::is_ascii_alphanumeric)
+        .collect()
+}
+
 /// Where a passkey's answer has its flags, after the hash of the domain.
 const FLAGS_AT: usize = 32;
 /// The flag of a passkey that can be on several devices, as those of phones are.
@@ -161,8 +170,6 @@ fn nobodys(presented: &[u8], can_be_copied: Value) -> Result<Passkey, Problem> {
 
 #[cfg(test)]
 mod tests {
-    use webauthn_rs::prelude::WebauthnError;
-
     use super::*;
 
     /// Refusal R13. Whatever is known of a passkey, and whatever it says of itself, only the

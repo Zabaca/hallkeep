@@ -2,7 +2,7 @@
 //! until it has been done once.
 
 use axum::Extension;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::response::Response;
 use hallkeep_core::{NewInstallation, PersonId};
 use hallkeep_keys::{TokenHash, TokenKind};
@@ -12,7 +12,7 @@ use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
 use crate::pages::{Frame, SetupPage, show};
 use crate::problem::{Problem, WrongField};
-use crate::site::Here;
+use crate::site::{Here, Part};
 use crate::steps::{Answer, Sent, Step, go};
 use crate::{App, Storage};
 
@@ -38,7 +38,7 @@ async fn working<S: Storage>(app: &App<S>, link: &str) -> Result<[u8; 32], Probl
     let works = app
         .storage
         .setup_link_works(hash, OffsetDateTime::now_utc());
-    if works.await.map_err(Problem::failed)? {
+    if works.await.map_err(Problem::stored::<S>)? {
         Ok(hash)
     } else {
         Err(OVER)
@@ -48,7 +48,7 @@ async fn working<S: Storage>(app: &App<S>, link: &str) -> Result<[u8; 32], Probl
 pub async fn page<S: Storage>(
     State(app): State<App<S>>,
     Extension(here): Extension<Here>,
-    Path(link): Path<String>,
+    Part(link): Part<String>,
 ) -> Result<Response, Problem> {
     working(&app, &link).await?;
     show(&SetupPage {
@@ -60,7 +60,7 @@ pub async fn page<S: Storage>(
 pub async fn start<S: Storage>(
     State(app): State<App<S>>,
     Extension(here): Extension<Here>,
-    Path(link): Path<String>,
+    Part(link): Part<String>,
     Sent(fields): Sent<Fields>,
 ) -> Result<Response, Problem> {
     let link = working(&app, &link).await?;
@@ -94,7 +94,7 @@ pub async fn start<S: Storage>(
 pub async fn finish<S: Storage>(
     State(app): State<App<S>>,
     Extension(here): Extension<Here>,
-    Path(link): Path<String>,
+    Part(link): Part<String>,
     Sent(answer): Sent<Answer<RegisterPublicKeyCredential>>,
 ) -> Result<Response, Problem> {
     let used = working(&app, &link).await?;
@@ -127,7 +127,7 @@ pub async fn finish<S: Storage>(
         passkey,
     };
     let done = app.storage.set_up(link, &new, OffsetDateTime::now_utc());
-    if !done.await.map_err(Problem::failed)? {
+    if !done.await.map_err(Problem::stored::<S>)? {
         return Err(OVER);
     }
     app.set_up.notify_one();

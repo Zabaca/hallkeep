@@ -1,8 +1,10 @@
 #![cfg(test)]
 
 use std::io::{BufRead, BufReader};
+use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 use hallkeep_keys::KeyRing;
 use hallkeep_store::testing::TestDatabase;
@@ -228,6 +230,31 @@ async fn serve_starts_with_its_key_ring_and_stops_when_told() {
     let said = serve_refused(&[settings.as_slice(), &ring_given].concat());
     assert!(said.contains("[key_ring_wrong]"), "{said}");
     assert!(!said.contains(other.trim()) && !said.contains(ring.trim()));
+}
+
+#[test]
+fn serve_stops_at_once_while_it_waits_for_the_database() {
+    // It takes connections and says nothing.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("postgres://x@{}/x", silent.local_addr().unwrap());
+    let ring = KeyRing::new_line().unwrap();
+    let running = Command::new(env!("CARGO_BIN_EXE_hallkeep"))
+        .arg("serve")
+        .envs([("HALLKEEP_DATABASE_URL", url.as_str()), ADDRESS, LISTEN])
+        .env(KeyRing::VARIABLE, ring.as_str())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let _connection = silent.accept().unwrap();
+    let told = Instant::now();
+    let kill = Command::new("kill").arg(running.id().to_string()).status();
+    assert!(kill.unwrap().success());
+    let out = running.wait_with_output().unwrap();
+    assert!(told.elapsed() < Duration::from_secs(2));
+    assert!(out.status.success(), "{out:?}");
+    let said = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(said.trim(), "Hallkeep has stopped.");
 }
 
 #[test]

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 use std::time::Duration;
 
+use hallkeep_core::Outage;
 use sqlx::PgPool;
 
 mod access;
@@ -46,4 +47,22 @@ pub struct Store {
 
 impl hallkeep_core::Storage for Store {
     type Error = Error;
+
+    fn outage(error: &Error) -> Option<Outage> {
+        match error {
+            Error::Unavailable | Error::Interrupted => Some(Outage::Away),
+            Error::Busy => Some(Outage::Busy),
+            _ => None,
+        }
+    }
+}
+
+impl Store {
+    /// The same database, for whoever waits less long for it when it is lost.
+    pub fn with_patience(&self, patience: Duration) -> Self {
+        Self {
+            patience,
+            ..self.clone()
+        }
+    }
 }
