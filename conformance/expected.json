@@ -1,57 +1,116 @@
-[
-  {
-    "module": "oidcc-scope-profile",
-    "result": "WARNING",
-    "condition": "VerifyScopesReturnedInUserInfoClaims",
-    "why": "The scope profile can stand for 14 claims, and Hallkeep tells `name`. It keeps a person's name as they write it and knows none of the others (first and last name apart, birthdate, website and so on). The standard lets a server leave out what it has no value for (OpenID Connect Core, 5.3.2), and discovery names only what there is."
+{
+  "oidcc-config-certification-test-plan": {
+    "oidcc-discovery-endpoint-verification": "PASSED"
   },
-  {
-    "module": "oidcc-scope-address",
-    "result": "SKIPPED",
-    "why": "Hallkeep keeps no postal address, and does not offer the scope in discovery."
-  },
-  {
-    "module": "oidcc-scope-phone",
-    "result": "SKIPPED",
-    "why": "Hallkeep keeps no phone number, and does not offer the scope in discovery."
-  },
-  {
-    "module": "oidcc-scope-all",
-    "result": "SKIPPED",
-    "why": "It asks for address and phone too, which Hallkeep does not offer. profile and email have modules of their own."
-  },
-  {
-    "module": "oidcc-prompt-login",
-    "result": "REVIEW",
-    "shows": "Sign in to open first",
-    "why": "A person has to look at the picture. It was taken after the suite sent the browser a second time, and is of the page that asks for the passkey."
-  },
-  {
-    "module": "oidcc-max-age-1",
-    "result": "REVIEW",
-    "shows": "Sign in to open first",
-    "why": "A person has to look at the picture. It was taken after the suite sent the browser a second time, and is of the page that asks for the passkey."
-  },
-  {
-    "module": "oidcc-ensure-registered-redirect-uri",
-    "result": "REVIEW",
-    "shows": "This app cannot sign you in yet",
-    "why": "A person has to look at the picture. It is of the page that says the address is not set up for the app, and the browser went nowhere from it."
-  },
-  {
-    "module": "oidcc-ensure-request-object-with-redirect-uri",
-    "result": "REVIEW",
-    "shows": "This app cannot sign you in yet",
-    "why": "A person has to look at the picture. The registered address is only inside a request object, which Hallkeep does not take, and the one outside it is not registered. So it is the same page."
-  },
-  {
-    "module": "oidcc-unsigned-request-object-supported-correctly-or-rejected-as-unsupported",
-    "result": "SKIPPED",
-    "why": "Hallkeep takes no request objects. It answers request_not_supported, as the standard asks, and with that the suite is done."
-  },
-  {
-    "module": "oidcc-refresh-token",
-    "result": "SKIPPED",
-    "why": "Hallkeep gives no refresh tokens yet. Ticket 11 adds them and takes this line out."
+  "oidcc-basic-certification-test-plan": {
+    "oidcc-server": "PASSED",
+    "oidcc-response-type-missing": "PASSED",
+    "oidcc-userinfo-get": "PASSED",
+    "oidcc-userinfo-post-header": "PASSED",
+    "oidcc-userinfo-post-body": "PASSED",
+    "oidcc-ensure-request-without-nonce-succeeds-for-code-flow": "PASSED",
+    "oidcc-scope-profile": {
+      "result": "WARNING",
+      "lines": [
+        {
+          "result": "WARNING",
+          "src": "VerifyScopesReturnedInUserInfoClaims",
+          "msg": "'claims' in userinfo doesn't contain all scope items of scope in authorization request(corresponds to scope standard claims)",
+          "missing_items": [
+            "birthdate",
+            "family_name",
+            "gender",
+            "given_name",
+            "locale",
+            "middle_name",
+            "nickname",
+            "picture",
+            "preferred_username",
+            "profile",
+            "updated_at",
+            "website",
+            "zoneinfo"
+          ],
+          "expected_scope_items": [
+            "birthdate",
+            "family_name",
+            "gender",
+            "given_name",
+            "locale",
+            "middle_name",
+            "name",
+            "nickname",
+            "picture",
+            "preferred_username",
+            "profile",
+            "sub",
+            "updated_at",
+            "website",
+            "zoneinfo"
+          ],
+          "actual_scope_items": ["name", "sub"]
+        }
+      ],
+      "why": "The scope profile can stand for 14 claims, and Hallkeep tells `name`. It keeps a person's name as they write it and knows none of the others (first and last name apart, birthdate, website and so on). The standard lets a server leave out what it has no value for (OpenID Connect Core, 5.3.2), and discovery names only what there is."
+    },
+    "oidcc-scope-email": "PASSED",
+    "oidcc-scope-address": {
+      "result": "SKIPPED",
+      "why": "Hallkeep keeps no postal address, and does not offer the scope in discovery."
+    },
+    "oidcc-scope-phone": {
+      "result": "SKIPPED",
+      "why": "Hallkeep keeps no phone number, and does not offer the scope in discovery."
+    },
+    "oidcc-scope-all": {
+      "result": "SKIPPED",
+      "why": "It asks for address and phone too, which Hallkeep does not offer. profile and email have modules of their own."
+    },
+    "oidcc-alternate-happy-flow": "PASSED",
+    "oidcc-display-page": "PASSED",
+    "oidcc-display-popup": "PASSED",
+    "oidcc-prompt-login": {
+      "result": "REVIEW",
+      "shows": "Sign in to open first",
+      "why": "A person has to look at the picture. It was taken after the suite sent the browser a second time, and is of the page that asks for the passkey."
+    },
+    "oidcc-prompt-none-not-logged-in": "PASSED",
+    "oidcc-prompt-none-logged-in": "PASSED",
+    "oidcc-max-age-1": {
+      "result": "REVIEW",
+      "shows": "Sign in to open first",
+      "why": "A person has to look at the picture. It was taken after the suite sent the browser a second time, and is of the page that asks for the passkey."
+    },
+    "oidcc-max-age-10000": "PASSED",
+    "oidcc-ensure-request-with-unknown-parameter-succeeds": "PASSED",
+    "oidcc-id-token-hint": "PASSED",
+    "oidcc-login-hint": "PASSED",
+    "oidcc-ui-locales": "PASSED",
+    "oidcc-claims-locales": "PASSED",
+    "oidcc-ensure-request-with-acr-values-succeeds": "PASSED",
+    "oidcc-codereuse": "PASSED",
+    "oidcc-codereuse-30seconds": "PASSED",
+    "oidcc-ensure-registered-redirect-uri": {
+      "result": "REVIEW",
+      "shows": "This app cannot sign you in yet",
+      "why": "A person has to look at the picture. It is of the page that says the address is not set up for the app, and the browser went nowhere from it."
+    },
+    "oidcc-ensure-post-request-succeeds": "PASSED",
+    "oidcc-server-client-secret-post": "PASSED",
+    "oidcc-unsigned-request-object-supported-correctly-or-rejected-as-unsupported": {
+      "result": "SKIPPED",
+      "why": "Hallkeep takes no request objects. It answers request_not_supported, as the standard asks, and with that the suite is done."
+    },
+    "oidcc-claims-essential": "PASSED",
+    "oidcc-ensure-request-object-with-redirect-uri": {
+      "result": "REVIEW",
+      "shows": "This app cannot sign you in yet",
+      "why": "A person has to look at the picture. The registered address is only inside a request object, which Hallkeep does not take, and the one outside it is not registered. So it is the same page."
+    },
+    "oidcc-refresh-token": {
+      "result": "SKIPPED",
+      "why": "Hallkeep gives no refresh tokens yet. Ticket 11 adds them and changes this."
+    },
+    "oidcc-ensure-request-with-valid-pkce-succeeds": "PASSED"
   }
-]
+}

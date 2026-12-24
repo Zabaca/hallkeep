@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import expected from "./expected.json";
 import { addApps, go, ISSUER, openBrowser, type Shown, SUITE, setUp } from "./hallkeep.ts";
+import { type Expected, judge, type Ran } from "./judge.ts";
 import * as suite from "./suite.ts";
 
 const PLANS = [
@@ -17,37 +18,9 @@ const ALIAS = "hallkeep";
 const LONGEST = 3 * 60_000;
 const RESULTS = `${import.meta.dir}/results`;
 
-/** Something that the suite did not simply pass, and why that is right. */
-interface Expected {
-  module: string;
-  /** WARNING or FAILURE of a condition, or how the module ended: REVIEW or SKIPPED. */
-  result: string;
-  condition?: string;
-  /** For REVIEW: the heading that the picture has to show, which is what a person would look for. */
-  shows?: string;
-  why: string;
-}
-
-interface Row {
-  module: string;
-  result: string;
-  notes: string[];
-  wrong: string[];
-}
-
-const unused = new Set<Expected>(expected);
-
-function find(module: string, result: string, condition?: string): Expected | undefined {
-  const found = (expected as Expected[]).find(
-    (one) => one.module === module && one.result === result && one.condition === condition,
-  );
-  if (found) unused.delete(found);
-  return found;
-}
-
-async function run(page: Page, plan: string, module: suite.Module): Promise<Row> {
+async function run(page: Page, plan: string, module: suite.Module): Promise<Omit<Ran, "plan">> {
   const name = module.testModule;
-  const row: Row = { module: name, result: "", notes: [], wrong: [] };
+  const pictures: string[] = [];
   // Each module begins with a browser that nobody has signed in with.
   await page.context().clearCookies();
   const id = await suite.begin(plan, module);
@@ -55,50 +28,34 @@ async function run(page: Page, plan: string, module: suite.Module): Promise<Row>
   let shown: Shown | undefined;
   let state = await suite.state(id);
   while (!["FINISHED", "INTERRUPTED"].includes(state.status)) {
-    if (Date.now() > until) {
-      row.wrong.push(`it did not end, and is ${state.status}`);
-      break;
-    }
+    if (Date.now() > until) break;
     const [visit] = state.status === "WAITING" ? await suite.visits(id) : [];
     if (visit) {
       await suite.visited(id, visit);
       shown = await go(page, visit);
     } else {
-      await showPictures(id, shown, row);
+      pictures.push(...(await showPictures(id, shown, name)));
       await Bun.sleep(200);
     }
     state = await suite.state(id);
   }
-  row.result = state.status === "FINISHED" ? (state.result ?? "") : state.status;
+  const result = state.status === "FINISHED" ? (state.result ?? "") : state.status;
   const log = await suite.log(id);
   await writeFile(`${RESULTS}/${name}.json`, JSON.stringify(log, null, 2));
-  judge(row, log);
-  return row;
+  return { module: name, result, log, pictures };
 }
 
-/** Gives the suite the picture that it asked for, of what Hallkeep has shown since. */
-async function showPictures(id: string, shown: Shown | undefined, row: Row) {
+/** Gives the suite the picture that it asked for, of what Hallkeep has shown since, and says its
+ * heading. */
+async function showPictures(id: string, shown: Shown | undefined, module: string) {
+  const headings: string[] = [];
   for (const { upload, time } of await suite.log(id)) {
     if (!upload || !shown || shown.at < time) continue;
     await suite.showPicture(id, upload, shown.picture);
-    await writeFile(`${RESULTS}/${row.module}.png`, shown.picture);
-    const wanted = find(row.module, "REVIEW")?.shows;
-    if (shown.heading === wanted) row.notes.push(`shows "${shown.heading}"`);
-    else row.wrong.push(`the picture shows "${shown.heading}" and not "${wanted}"`);
+    await writeFile(`${RESULTS}/${module}.png`, shown.picture);
+    headings.push(shown.heading);
   }
-}
-
-function judge(row: Row, log: suite.Entry[]) {
-  for (const { src, msg, result = "" } of log) {
-    if (!["WARNING", "FAILURE"].includes(result)) continue;
-    const found = find(row.module, result, src);
-    if (found) row.notes.push(`${result} ${src}: ${found.why}`);
-    else row.wrong.push(`${result} ${src}: ${msg}`);
-  }
-  const ended = ["PASSED", "WARNING", "FAILED"].includes(row.result);
-  const found = ended ? undefined : find(row.module, row.result);
-  if (found) row.notes.push(found.why);
-  else if (!ended) row.wrong.push(`ended as ${row.result}, which is not expected`);
+  return headings;
 }
 
 const only = process.argv[2] ?? "";
@@ -114,31 +71,28 @@ const config = {
   ...addApps(`${SUITE}/test/a/${ALIAS}/callback`),
 };
 
-const lines: string[] = [];
-let wrong = 0;
+const ran: Ran[] = [];
 for (const { name, variant } of PLANS) {
   const plan = await suite.makePlan(name, variant, config);
-  lines.push(`\n**${name}**\n`, "| Module | Result | |", "|---|---|---|");
   for (const module of plan.modules) {
     if (!module.testModule.includes(only)) continue;
-    const row = await run(page, plan.id, module);
-    wrong += row.wrong.length;
-    const said = [...row.wrong.map((one) => `**${one}**`), ...row.notes].join("; ");
-    lines.push(`| ${row.module} | ${row.result} | ${said} |`);
-    console.log(
-      `${row.wrong.length === 0 ? "ok   " : "WRONG"} ${row.module}: ${row.result} ${said}`,
-    );
+    const one = await run(page, plan.id, module);
+    console.log(`${one.module}: ${one.result}`);
+    ran.push({ plan: name, ...one });
   }
 }
 await browser.close();
 
-if (only === "") {
-  for (const { module, result, condition = "" } of unused) {
-    wrong += 1;
-    lines.push(`\n**Expected and did not happen:** ${module} ${result} ${condition}`);
-  }
+const rows = judge(expected as Expected, ran, only);
+const lines = ["| Plan | Module | Result | |", "|---|---|---|---|"];
+for (const { plan, module, result, wrong, why } of rows) {
+  const said = [...wrong.map((one) => `**${one}**`), why].filter(Boolean).join("; ");
+  lines.push(`| ${plan} | ${module} | ${result} | ${said} |`);
 }
-const table = lines.join("\n");
-await writeFile(`${RESULTS}/table.md`, `${table}\n`);
-console.log(`${table}\n\n${wrong === 0 ? "Everything is as expected." : `${wrong} not expected.`}`);
-process.exit(wrong === 0 ? 0 : 1);
+const wrong = rows.filter((row) => row.wrong.length > 0).length;
+// A name that no module has would otherwise find nothing wrong.
+const good = wrong === 0 && rows.length > 0;
+const end = `${rows.length} modules, ${wrong} of them not as expected.`;
+await writeFile(`${RESULTS}/table.md`, `${lines.join("\n")}\n\n${end}\n`);
+console.log(`\n${lines.join("\n")}\n\n${end}`);
+process.exit(good ? 0 : 1);
