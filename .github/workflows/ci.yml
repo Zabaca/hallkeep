@@ -66,6 +66,8 @@ jobs:
     timeout-minutes: 60
     # One machine took 22 minutes over a large change, so eight share it.
     strategy:
+      # One run names every survivor.
+      fail-fast: false
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7]
     services:
