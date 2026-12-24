@@ -43,7 +43,7 @@ pub enum SetupError {
         why: &'static str,
     },
     #[error(
-        "The database login {login} may not set up or use Hallkeep's tables. Run `hallkeep migrate` with the login that owns the database, then, with that login: GRANT hallkeep_app TO {login};"
+        "The database login {login} may not set up or use Hallkeep's tables. Use the login that owns the database. To keep this one, run `hallkeep migrate` as a superuser first, and then: GRANT hallkeep_app TO {login};"
     )]
     NoRights { login: String },
     #[error(
@@ -156,6 +156,13 @@ impl Store {
 }
 
 fn options(url: &str) -> Result<PgConnectOptions, SetupError> {
+    // The library takes any scheme and would then fail on something less clear.
+    if !["postgres://", "postgresql://"]
+        .iter()
+        .any(|scheme| url.starts_with(scheme))
+    {
+        return Err(SetupError::Address);
+    }
     PgConnectOptions::from_str(url).map_err(|_| SetupError::Address)
 }
 
@@ -238,54 +245,59 @@ async fn prepare(
     Ok((role, steps))
 }
 
-/// Which role to work as. `hallkeep_app` is made if it is missing and the login may make it.
+/// Which role to work as: `hallkeep_app` if this login can switch to it, made if it is missing.
 ///
-/// It is used, and given rights, only if this login can switch to it. Roles belong to the whole
-/// Postgres server, so it may have been made by another installation, which must get nothing here.
+/// Roles belong to the whole Postgres server, so another installation may have made it. A login that
+/// cannot switch to it works as itself, and `hallkeep_app` then gets no rights here.
 async fn role(connection: &mut PgConnection) -> Result<Role, sqlx::Error> {
-    let (superuser, creates_roles): (bool, bool) = sqlx::query_as(
-        "SELECT rolsuper, rolsuper OR rolcreaterole FROM pg_roles WHERE rolname = current_user",
-    )
-    .fetch_one(&mut *connection)
-    .await?;
-    let exists: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT FROM pg_roles WHERE rolname = 'hallkeep_app')")
-            .fetch_one(&mut *connection)
-            .await?;
-
-    if !exists && creates_roles {
-        let made = connection
-            .execute("CREATE ROLE hallkeep_app NOLOGIN NOSUPERUSER NOBYPASSRLS")
-            .await;
-        // Another installation on this server may have made it a moment ago.
-        if let Err(error) = made
-            && !has_state(&error, &["42710", "23505"])
-        {
-            return Err(error);
-        }
-        if !superuser {
-            // Whoever makes a role may give it to others, but cannot use it before saying so.
-            let given = connection
-                .execute("GRANT hallkeep_app TO CURRENT_USER WITH INHERIT FALSE, SET TRUE")
-                .await;
-            if let Err(error) = given
-                && !has_state(&error, &["42501"])
-            {
-                return Err(error);
-            }
-        }
-    }
-
-    let can_switch: Option<bool> = sqlx::query_scalar(
-        "SELECT pg_has_role(oid, 'SET') FROM pg_roles WHERE rolname = 'hallkeep_app'",
-    )
-    .fetch_optional(&mut *connection)
-    .await?;
-    Ok(if can_switch == Some(true) {
+    Ok(if can_have_role(connection, Role::App.name()).await? {
         Role::App
     } else {
         Role::Login
     })
+}
+
+/// Makes the role if there is none and the login may, and says whether the login can switch to it.
+async fn can_have_role(connection: &mut PgConnection, name: &str) -> Result<bool, sqlx::Error> {
+    let (superuser, makes_roles): (bool, bool) = sqlx::query_as(
+        "SELECT rolsuper, rolsuper OR rolcreaterole FROM pg_roles WHERE rolname = current_user",
+    )
+    .fetch_one(&mut *connection)
+    .await?;
+    if makes_roles && !role_exists(connection, name).await? {
+        let made = connection
+            .execute(AssertSqlSafe(format!(
+                "CREATE ROLE {name} NOLOGIN NOSUPERUSER NOBYPASSRLS"
+            )))
+            .await;
+        // Another installation on this server may have made it a moment ago.
+        let made = match made {
+            Ok(_) => true,
+            Err(error) if has_state(&error, &["42710", "23505"]) => false,
+            Err(error) => return Err(error),
+        };
+        if made && !superuser {
+            // Who makes a role may give it to others, and has to give it to themself to use it.
+            connection
+                .execute(AssertSqlSafe(format!(
+                    "GRANT {name} TO CURRENT_USER WITH INHERIT FALSE, SET TRUE"
+                )))
+                .await?;
+        }
+    }
+    let can: Option<bool> =
+        sqlx::query_scalar("SELECT pg_has_role(oid, 'SET') FROM pg_roles WHERE rolname = $1")
+            .bind(name)
+            .fetch_optional(connection)
+            .await?;
+    Ok(can.unwrap_or(false))
+}
+
+async fn role_exists(connection: &mut PgConnection, name: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT FROM pg_roles WHERE rolname = $1)")
+        .bind(name)
+        .fetch_one(connection)
+        .await
 }
 
 /// Switches to the role as every query will, and asks Postgres whether the walls hold it.
@@ -407,5 +419,254 @@ fn setup_error(error: sqlx::Error, login: &str) -> SetupError {
     match Error::from(error) {
         Error::Unavailable => SetupError::Interrupted,
         _ => SetupError::Migration { reason },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hallkeep_core::OrganizationId;
+
+    use super::*;
+    use crate::scope::Settings;
+    use crate::testing::{TestDatabase, TestLogin};
+
+    async fn superuser(database: &TestDatabase, sql: String) {
+        let mut superuser = database.superuser().await;
+        superuser.execute(AssertSqlSafe(sql)).await.unwrap();
+    }
+
+    async fn open(url: &str) -> Result<Store, SetupError> {
+        Store::open_with(options(url)?, Duration::from_millis(500), 2).await
+    }
+
+    /// Whom the program works as, in a transaction like any other.
+    async fn works_as(store: &Store) -> String {
+        let mut tx = store.begin(Settings::default()).await.unwrap();
+        sqlx::query_scalar("SELECT current_user::text FROM (SELECT count(*) FROM people) p")
+            .fetch_one(tx.connection())
+            .await
+            .unwrap()
+    }
+
+    async fn is_empty(database: &TestDatabase) -> bool {
+        sqlx::query_scalar("SELECT to_regnamespace('hallkeep') IS NULL")
+            .fetch_one(database.pool())
+            .await
+            .unwrap()
+    }
+
+    /// Each copy has a thread and a runtime of its own, as a program would.
+    #[tokio::test]
+    async fn copies_that_start_at_once_set_up_the_database_once() {
+        let database = TestDatabase::create().await;
+        let start = |url: String| {
+            tokio::runtime::Runtime::new().unwrap().block_on(async {
+                let steps = migrate(&url).await.unwrap();
+                Store::open(&url).await.unwrap();
+                steps
+            })
+        };
+        let copies: Vec<_> = (0..8)
+            .map(|_| {
+                let url = database.url();
+                std::thread::spawn(move || start(url))
+            })
+            .collect();
+        let steps: usize = copies.into_iter().map(|copy| copy.join().unwrap()).sum();
+        assert_eq!(steps, MIGRATIONS.iter().count());
+        assert_eq!(migrate(&database.url()).await, Ok(0));
+    }
+
+    #[tokio::test]
+    async fn a_superuser_works_as_the_role_without_its_powers() {
+        let database = TestDatabase::create().await;
+        let store = open(&database.url()).await.unwrap();
+        assert_eq!(works_as(&store).await, "hallkeep_app");
+        let id = OrganizationId::new();
+        let found = store
+            .in_organization(id, |mut tx| async move {
+                let groups = tx.groups().await?;
+                Ok((tx, groups))
+            })
+            .await;
+        assert_eq!(found, Ok(Vec::new()));
+    }
+
+    #[tokio::test]
+    async fn a_role_that_skips_the_walls_is_refused_before_anything_is_changed() {
+        let login = TestLogin::create("BYPASSRLS").await;
+        let database = TestDatabase::create_for(&login).await;
+        let error = open(&database.url_as(&login)).await.err().unwrap();
+        assert_eq!(error.code(), "database_role_skips_walls");
+        let says = error.to_string();
+        assert!(says.contains(&format!(
+            "the database role {}, which has BYPASSRLS",
+            login.name
+        )));
+        assert!(says.contains(&format!("GRANT hallkeep_app TO {};", login.name)));
+        assert!(is_empty(&database).await);
+
+        // What the message says to do works.
+        let made = "DO $$ BEGIN CREATE ROLE hallkeep_app NOLOGIN;
+            EXCEPTION WHEN duplicate_object OR unique_violation THEN END $$";
+        superuser(
+            &database,
+            format!("{made}; GRANT hallkeep_app TO {}", login.name),
+        )
+        .await;
+        let store = open(&database.url_as(&login)).await.unwrap();
+        assert_eq!(works_as(&store).await, "hallkeep_app");
+    }
+
+    #[tokio::test]
+    async fn a_superuser_that_could_not_switch_would_be_refused() {
+        let database = TestDatabase::create().await;
+        let mut connection = database.superuser().await;
+        let error = check(&mut connection, Role::Login, "root")
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("which is a superuser"),
+            "{error}"
+        );
+        open(&database.url()).await.unwrap();
+        assert_eq!(check(&mut connection, Role::App, "root").await, Ok(()));
+    }
+
+    /// As on hosted Postgres, where the login may make roles and is no superuser.
+    #[tokio::test]
+    async fn a_login_that_may_make_roles_makes_one_and_can_use_it() {
+        let login = TestLogin::create("CREATEROLE").await;
+        let database = TestDatabase::create_for(&login).await;
+        let mut connection = options(&database.url_as(&login))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let name = format!("{}_app", login.name);
+        for _ in 0..2 {
+            assert!(can_have_role(&mut connection, &name).await.unwrap());
+        }
+        let switched = connection.execute(AssertSqlSafe(format!("SET ROLE {name}; RESET ROLE")));
+        switched.await.unwrap();
+        connection
+            .execute(AssertSqlSafe(format!("DROP ROLE {name}")))
+            .await
+            .unwrap();
+
+        let plain = TestLogin::create("").await;
+        let mut connection = options(&database.url_as(&plain))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        assert!(!can_have_role(&mut connection, &name).await.unwrap());
+        assert!(!role_exists(&mut connection, &name).await.unwrap());
+    }
+
+    /// Two installations on one Postgres server: `hallkeep_app` is the other one's.
+    #[tokio::test]
+    async fn a_role_that_is_not_ours_gets_no_rights() {
+        let ours = TestDatabase::create().await;
+        open(&ours.url()).await.unwrap();
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let store = open(&database.url_as(&login)).await.unwrap();
+        assert_eq!(works_as(&store).await, login.name);
+        let may: bool =
+            sqlx::query_scalar("SELECT has_schema_privilege('hallkeep_app', 'hallkeep', 'USAGE')")
+                .fetch_one(database.pool())
+                .await
+                .unwrap();
+        assert!(!may);
+    }
+
+    #[tokio::test]
+    async fn a_login_without_rights_of_its_own_can_run_what_another_set_up() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create().await;
+        let refused = Some(SetupError::NoRights {
+            login: login.name.clone(),
+        });
+        let url = database.url_as(&login);
+        assert_eq!(open(&url).await.err(), refused, "nothing is set up");
+        migrate(&database.url()).await.unwrap();
+        assert_eq!(open(&url).await.err(), refused, "it is given nothing");
+        superuser(&database, format!("GRANT hallkeep_app TO {}", login.name)).await;
+        let store = open(&url).await.unwrap();
+        assert_eq!(works_as(&store).await, "hallkeep_app");
+    }
+
+    /// A backup of a database does not hold its server's roles, nor what they were given.
+    #[tokio::test]
+    async fn rights_that_are_missing_are_given_again() {
+        let database = TestDatabase::create().await;
+        open(&database.url()).await.unwrap();
+        superuser(
+            &database,
+            "REVOKE ALL ON SCHEMA hallkeep FROM hallkeep_app;
+            REVOKE ALL ON ALL TABLES IN SCHEMA hallkeep FROM hallkeep_app"
+                .to_owned(),
+        )
+        .await;
+        let store = open(&database.url()).await.unwrap();
+        assert_eq!(works_as(&store).await, "hallkeep_app");
+    }
+
+    #[tokio::test]
+    async fn a_schema_this_version_does_not_know_is_refused() {
+        let database = TestDatabase::create().await;
+        open(&database.url()).await.unwrap();
+        superuser(
+            &database,
+            "UPDATE _sqlx_migrations SET checksum = 'other'".to_owned(),
+        )
+        .await;
+        let error = open(&database.url()).await.err().unwrap();
+        assert_eq!(error.code(), "database_migration_failed");
+        superuser(
+            &database,
+            "INSERT INTO _sqlx_migrations SELECT 9999, 'later', now(), true, 'x', 0".to_owned(),
+        )
+        .await;
+        let error = open(&database.url()).await.err();
+        assert_eq!(error, Some(SetupError::NewerSchema));
+    }
+
+    #[tokio::test]
+    async fn what_is_wrong_with_the_address_is_said_without_its_password() {
+        for url in [
+            "",
+            "mysql://x:hunter2@localhost/x",
+            "postgres://x:hunter2@localhost:port/x",
+        ] {
+            let error = open(url).await.err().unwrap();
+            assert_eq!(error, SetupError::Address);
+        }
+        // Nothing listens on port 1.
+        let started = Instant::now();
+        let error = open("postgres://x:hunter2@127.0.0.1:1/x")
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(error.code(), "database_connection_failed");
+        assert!(!format!("{error} {error:?}").contains("hunter2"));
+        assert!(
+            started.elapsed() >= Duration::from_millis(250),
+            "it is given time to start"
+        );
+
+        let database = TestDatabase::create().await;
+        let missing = database.url().replace("hallkeep_test_", "missing_");
+        let error = Store::open(&missing).await.err().unwrap();
+        assert!(error.to_string().contains("does not exist"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_database_lost_during_setup_is_told_from_a_fault() {
+        let lost = setup_error(sqlx::Error::PoolTimedOut, "x");
+        assert_eq!(lost, SetupError::Interrupted);
+        let fault = setup_error(sqlx::Error::RowNotFound, "x");
+        assert_eq!(fault.code(), "database_migration_failed");
     }
 }

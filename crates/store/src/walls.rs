@@ -310,7 +310,8 @@ async fn who_may(fixture: &Fixture) -> String {
         let mut systems = Vec::new();
         for purpose in System::ALL {
             let may = may(store, system(*purpose), &table, &rows).await;
-            if !may.is_empty() && !(name == "audit_log" && may == "i") {
+            let every_one_writes = name == "audit_log" && may == "i";
+            if !may.is_empty() && !every_one_writes {
                 systems.push(format!("{} {may}", purpose.name()));
             }
         }

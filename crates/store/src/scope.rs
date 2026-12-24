@@ -220,13 +220,17 @@ impl Tx<AsPerson> {
 /// safe for the database, because nothing was saved, so `work` must do nothing outside it, such as
 /// sending mail. Only a connection lost while saving is not tried again ([`Error::Interrupted`]).
 ///
-/// ```ignore
-/// let group = store
-///     .in_organization(id, |mut tx| async move {
-///         let group = tx.create_group(&new).await?;
-///         Ok((tx, group))
-///     })
-///     .await?;
+/// ```no_run
+/// # use hallkeep_core::{Group, NewGroup, OrganizationId};
+/// # use hallkeep_store::{Result, Store};
+/// async fn add(store: &Store, id: OrganizationId, new: &NewGroup) -> Result<Group> {
+///     store
+///         .in_organization(id, |mut tx| async move {
+///             let group = tx.create_group(new).await?;
+///             Ok((tx, group))
+///         })
+///         .await
+/// }
 /// ```
 impl Store {
     pub async fn in_organization<T, E, W, F>(&self, id: OrganizationId, work: W) -> Result<T>
@@ -572,7 +576,7 @@ mod tests {
                     let cut = cut_after.lock().unwrap().take_if(|text| message.contains(*text));
                     if cut.is_some() {
                         // Postgres has it, and its answer never arrives.
-                        server.read(&mut from_server).await.unwrap();
+                        let _ = server.read(&mut from_server).await.unwrap();
                         return;
                     }
                 }
