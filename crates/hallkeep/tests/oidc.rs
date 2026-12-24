@@ -1354,6 +1354,7 @@ async fn someone_else_than_the_app_means_is_not_signed_in() {
     ] {
         let page = browser.get(&quiet(wrong)).await;
         assert_eq!(app.error(&page), "login_required");
+        assert_eq!(told(&server, &app, &page).await["sent"], "id_token_hint");
         // Where the person can see who they are, a hint that says nothing is passed over.
         app.code(&browser.get(&app.asking(&[("id_token_hint", wrong)])).await);
     }

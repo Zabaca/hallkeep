@@ -19,7 +19,8 @@ pub struct Wrong {
     /// For whoever set the app up. Without quotes and backslashes, which the standard does not allow
     /// here.
     pub detail: String,
-    sent: Option<String>,
+    /// A box, which keeps the whole small enough to be an error.
+    sent: Option<Box<str>>,
     allowed: Vec<String>,
     /// Whom to name in the audit log.
     pub person: Option<PersonId>,
@@ -47,7 +48,7 @@ impl Wrong {
     /// What was wrong, for the audit log only.
     pub fn sent(self, sent: &str) -> Self {
         Self {
-            sent: Some(cleaned(sent)),
+            sent: Some(cleaned(sent).into()),
             ..self
         }
     }
@@ -82,7 +83,7 @@ impl Wrong {
             app,
             why: self.why,
             sign_in: self.sign_in,
-            sent: self.sent.clone(),
+            sent: self.sent.as_deref().map(str::to_owned),
             allowed: self.allowed.clone(),
         }
     }

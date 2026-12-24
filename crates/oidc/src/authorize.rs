@@ -231,7 +231,9 @@ impl<S: Storage, P: Pages> App<S, P> {
                 None if wanted.quietly => {
                     let detail =
                         "The id_token_hint is no ID token that this app has from Hallkeep.";
-                    return refuse(&back, "login_required", detail).map(Err);
+                    let wrong = Wrong::new(RequestFault::Unreadable, "login_required", detail);
+                    let wrong = wrong.sent("id_token_hint");
+                    return self.tell_app(&app, &back, &wrong).await.map(Err);
                 }
                 None => {}
             }
