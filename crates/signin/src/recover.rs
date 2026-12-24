@@ -93,5 +93,5 @@ pub async fn finish<S: Storage>(
         return Err(OVER);
     }
     let session = here.start_session(&app, person).await?;
-    Ok(go(&here.link("/apps"), session))
+    Ok(go(&here.link("/"), session))
 }

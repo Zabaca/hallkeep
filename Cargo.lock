@@ -1211,6 +1211,7 @@ dependencies = [
  "clap",
  "hallkeep-api",
  "hallkeep-cli",
+ "hallkeep-console",
  "hallkeep-core",
  "hallkeep-keys",
  "hallkeep-oidc",
@@ -1260,6 +1261,19 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "hallkeep-console"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "hallkeep-core",
+ "hallkeep-keys",
+ "serde",
+ "serde_json",
+ "time",
+ "url",
 ]
 
 [[package]]

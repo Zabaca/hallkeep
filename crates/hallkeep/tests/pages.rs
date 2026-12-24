@@ -161,8 +161,8 @@ async fn a_session_cookie_is_new_with_each_sign_in_and_over_with_sign_out() {
     );
     // The other browser is still signed in.
     assert_eq!(fixed.get("/apps").await.status, 200);
-    assert_eq!(fixed.get("/sign-in").await.onward(), "/apps");
-    assert_eq!(fixed.get("/").await.onward(), "/apps");
+    assert_eq!(fixed.get("/sign-in").await.onward(), "/");
+    assert_eq!(fixed.get("/").await.onward(), "/console");
 }
 
 impl Browser {
@@ -366,13 +366,13 @@ async fn a_pending_request_is_carried_through_and_never_told() {
     let page = other.get(&path).await;
     assert!(page.status == 200 && !page.body.contains("Wiki"));
     let done = other.sign_in(&path, &mut passkey).await;
-    assert_eq!(done.onward(), "/apps");
+    assert_eq!(done.onward(), "/");
     // Nor after its hour.
     server
         .database
         .run("UPDATE pending_requests SET expires_at = now() - interval '1 minute'")
         .await;
-    assert_eq!(browser.get(&path).await.onward(), "/apps");
+    assert_eq!(browser.get(&path).await.onward(), "/");
 }
 
 #[tokio::test]

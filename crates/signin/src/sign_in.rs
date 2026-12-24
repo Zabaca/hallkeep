@@ -79,7 +79,7 @@ pub async fn page<S: Storage>(
     let request = app.request(&here, asked.request.as_deref()).await?;
     // Whoever is on the way to something is asked although they are signed in: it was not enough.
     if request.is_none() && here.session(&app).await?.is_some() {
-        return Ok(Redirect::to(&here.link("/apps")).into_response());
+        return Ok(Redirect::to(&here.link("/")).into_response());
     }
     let (id, request) = request.unzip();
     show(&SignInPage {
@@ -149,7 +149,7 @@ pub async fn finish<S: Storage>(
     let id = request.map(|id| id.to_string());
     let onward = match app.request(&here, id.as_deref()).await? {
         Some((id, request)) => onward(&request.continue_at, id),
-        None => "/apps".to_owned(),
+        None => "/".to_owned(),
     };
     Ok(go(&here.link(&onward), Some(session)))
 }

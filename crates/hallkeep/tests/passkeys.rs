@@ -60,12 +60,12 @@ async fn a_passkey_that_lies_is_refused() {
     }
     let mut passkey = good;
     let answer = server.browser().sign_in("/sign-in", &mut passkey).await;
-    assert_eq!(answer.onward(), "/apps");
+    assert_eq!(answer.onward(), "/");
 
     // A copy of it is one use behind.
     let mut copy = passkey.clone();
     let answer = server.browser().sign_in("/sign-in", &mut passkey).await;
-    assert_eq!(answer.onward(), "/apps");
+    assert_eq!(answer.onward(), "/");
     let answer = refused(&server, &mut copy).await;
     let entry = noted(&server, &answer).await;
     assert_eq!(entry, "sign_in_refused passkey_failed true");
@@ -183,7 +183,7 @@ async fn nobody_can_tell_whether_a_passkey_is_known() {
     let made = browser.make("/passkeys/new", name, &mut copied).await;
     assert_eq!(made.onward(), "/apps");
     let signed_in = server.browser().sign_in("/sign-in", &mut copied).await;
-    assert_eq!(signed_in.onward(), "/apps");
+    assert_eq!(signed_in.onward(), "/");
     for (known, flags) in [
         (&stays, STAYS),
         (&copied, COPIED),
@@ -364,7 +364,7 @@ async fn another_passkey_is_added_by_someone_who_just_signed_in() {
     let nameless = browser.post("/passkeys/new/start", &nameless).await;
     assert_eq!(nameless.code(), "fields_wrong");
     let answer = server.browser().sign_in("/sign-in", &mut second).await;
-    assert_eq!(answer.onward(), "/apps");
+    assert_eq!(answer.onward(), "/");
 
     // After a quarter of an hour they are asked again first, and come back to the same page.
     let (form, asked) = browser.start("/passkeys/new", fields.clone()).await;

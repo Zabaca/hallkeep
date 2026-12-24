@@ -15,7 +15,8 @@
 <section class="leaf">
 <h1>{{ self.title() }}</h1>
 <p class="lede">You are signed in as <b>{{ home.name }}</b>{% if !home.places.is_empty() %}, {{ self.places() }}{% endif %}.</p>
-<p class="quiet"><a href="{{ frame.issuer }}/passkeys/new">Add another passkey</a></p>
+{% if crate::home::looks_after_something(home) %}<p class="quiet"><a href="{{ frame.issuer }}/console">Go to the console</a></p>
+{% endif %}<p class="quiet"><a href="{{ frame.issuer }}/passkeys/new">Add another passkey</a></p>
 </section>
 <section class="leaf sheet" aria-label="My apps">
 {% if home.apps.is_empty() %}

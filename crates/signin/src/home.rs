@@ -5,8 +5,8 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    Decision, FullySignedIn, Missing, PendingRequest, PersonId, Reason, Session, decide_access,
-    decide_fully_signed_in,
+    Decision, FullySignedIn, Home, Missing, PendingRequest, PersonId, Reason, Role, Session,
+    decide_access, decide_fully_signed_in,
 };
 use hallkeep_keys::new_reference;
 use serde::Deserialize;
@@ -25,11 +25,27 @@ use crate::{App, Storage};
 /// themselves one that lasts.
 const FRESH_FOR: Duration = Duration::minutes(15);
 
+/// The console for whoever does something in it, and everyone else's own apps.
 pub async fn front<S: Storage>(
-    State(_): State<App<S>>,
+    State(app): State<App<S>>,
     Extension(here): Extension<Here>,
-) -> Response {
-    Redirect::to(&here.link("/apps")).into_response()
+) -> Result<Response, Problem> {
+    let to = match here.session(&app).await? {
+        Some(session) => {
+            let home = app.storage.home(&session).await;
+            if looks_after_something(&home.map_err(Problem::stored::<S>)?) {
+                "/console"
+            } else {
+                "/apps"
+            }
+        }
+        None => "/sign-in",
+    };
+    Ok(Redirect::to(&here.link(to)).into_response())
+}
+
+pub fn looks_after_something(home: &Home) -> bool {
+    home.places.iter().any(|place| place.role != Role::Member)
 }
 
 pub async fn apps<S: Storage>(
