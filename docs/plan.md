@@ -39,7 +39,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 26 | Browser tests: passkey, phone, dark, keyboard, screen reader | 22 to 25 | todo |
 | 27 | Private trial with a real Grafana | 26 | todo |
 | | **4. SAML, provisioning, moving in** | | |
-| 30 | SAML library decision | 00 | doing |
+| 30 | SAML library decision | 00 | merged |
 | 31 | Contract for stage 4 | 27, 30 | todo |
 | 32 | SAML sign-in, checked by outside judges | 31 | todo |
 | 33 | Jobs, provisioning over SCIM, with a preview | 31 | todo |
