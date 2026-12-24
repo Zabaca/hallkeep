@@ -1,0 +1,971 @@
+use hallkeep_core::{
+    AppId, AppSessionId, AppSessionRow, Event, Granted, OrganizationId, PersonId, ProofRow, Proven,
+    RulesRow, SecondStep, Session, SessionId, SessionRow, Sessions, SignedInBy, session_ends_at,
+};
+use sqlx::postgres::PgRow;
+use sqlx::{Error as SqlError, Row};
+use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
+
+use crate::Store;
+use crate::error::{Error, Result};
+use crate::scope::{AsPerson, Question, System, Tx};
+
+impl Sessions for Store {
+    async fn start_session(
+        &self,
+        person: PersonId,
+        by: SignedInBy,
+        cookie_hash: [u8; 32],
+        now: OffsetDateTime,
+    ) -> Result<Option<SessionId>> {
+        self.as_person(person, |mut tx| async move {
+            if !tx.hold_enabled().await? {
+                return Ok((tx, None));
+            }
+            let new = New {
+                proofs: vec![ProofRow::new(Proven::SignIn(by), now)],
+                belongs_to: tx.belongs_to().await?,
+                replaces: None,
+            };
+            let id = tx.create_session(&new, &cookie_hash, now).await?;
+            let event = Event::SessionStarted { by };
+            tx.record(None, None, &event).await?;
+            Ok((tx, Some(id)))
+        })
+        .await
+    }
+
+    async fn step_up(
+        &self,
+        person: PersonId,
+        session: SessionId,
+        proven: Proven,
+        cookie_hash: [u8; 32],
+        now: OffsetDateTime,
+    ) -> Result<Option<SessionId>> {
+        self.as_person(person, |mut tx| async move {
+            tx.hold_enabled().await?;
+            // Of several at once, the others wait here and then find it revoked.
+            tx.lock_session(session).await?;
+            let (old, belongs_to) = tx.open_session(session, now).await?;
+            let Some(old) = old else {
+                return Ok((tx, None));
+            };
+            let new = New {
+                proofs: old.stepped_up(proven, &belongs_to, now),
+                belongs_to,
+                replaces: Some(session),
+            };
+            let new = tx.create_session(&new, &cookie_hash, now).await?;
+            tx.move_app_sessions(session, new).await?;
+            tx.revoke_session(session, now).await?;
+            let event = Event::SessionSteppedUp { with: proven };
+            tx.record(None, None, &event).await?;
+            Ok((tx, Some(new)))
+        })
+        .await
+    }
+
+    async fn session(&self, cookie_hash: [u8; 32], now: OffsetDateTime) -> Result<Option<Session>> {
+        self.system(System::FindSession, |mut tx| async move {
+            let found: Option<(Uuid, Uuid)> =
+                sqlx::query_as("SELECT id, person_id FROM sessions WHERE cookie_hash = $1")
+                    .bind(cookie_hash.as_slice())
+                    .fetch_optional(tx.connection())
+                    .await?;
+            // Without a session there is no person either, and none has the id zero.
+            let (id, person) = found.unwrap_or_default();
+            let (id, person) = (SessionId::from_uuid(id), PersonId::from_uuid(person));
+            let mut tx = tx.as_person(person).await?;
+            let (Some(row), _) = tx.open_session(id, now).await? else {
+                return Ok((tx, None));
+            };
+            if row.is_to_be_noted(now) {
+                tx.note_session(id, now).await?;
+            }
+            let session = Session {
+                id,
+                person,
+                proofs: row.proofs,
+            };
+            Ok((tx, Some(session)))
+        })
+        .await
+    }
+
+    async fn end_session(
+        &self,
+        person: PersonId,
+        session: SessionId,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        self.as_person(person, |mut tx| async move {
+            // Proving something more at the same moment does not leave a session open behind it.
+            if let Some(last) = tx.last_session(session).await? {
+                tx.revoke_session(last, now).await?;
+                tx.record(None, None, &Event::SessionEnded).await?;
+            }
+            Ok((tx, ()))
+        })
+        .await
+    }
+}
+
+/// A session to create.
+struct New {
+    proofs: Vec<ProofRow>,
+    belongs_to: Vec<RulesRow>,
+    replaces: Option<SessionId>,
+}
+
+/// Whether a session is good still, or the one that has taken its place since, and its person not
+/// disabled. Only for [`Tx::ask_as`]: `core` decides who gets in.
+pub(crate) fn still_open(person: PersonId, session: SessionId) -> Question<'static> {
+    sqlx::query_scalar(
+        "WITH RECURSIVE line AS (
+            SELECT id, revoked_at, expires_at FROM sessions WHERE person_id = $1 AND id = $2
+            UNION
+            SELECT s.id, s.revoked_at, s.expires_at FROM sessions s
+            JOIN line ON s.replaces = line.id WHERE s.person_id = $1)
+        SELECT EXISTS (SELECT FROM people WHERE id = $1 AND disabled_at IS NULL)
+            AND EXISTS (SELECT FROM line WHERE revoked_at IS NULL AND expires_at > now())",
+    )
+    .bind(person.as_uuid())
+    .bind(session.as_uuid())
+}
+
+impl Tx<AsPerson> {
+    /// Writes down that the person signed in to an app. Everything about it is from the decision that
+    /// let them in, so that nobody can say it was in another way, at another time or as someone else.
+    ///
+    /// None when their session has ended since: then they sign in from the start. If it was replaced,
+    /// this goes with the one that took its place.
+    pub async fn start_app_session(&mut self, granted: &Granted) -> Result<Option<AppSessionId>> {
+        if granted.person().as_uuid() != self.person() {
+            return Err(Error::Reference);
+        }
+        // What `decide_again` granted rests on a sign-in to the app that is there already.
+        let Some(session) = granted.session() else {
+            return Ok(None);
+        };
+        if !self.hold_enabled().await? {
+            return Ok(None);
+        }
+        let Some(session) = self.last_session(session).await? else {
+            return Ok(None);
+        };
+        let methods = granted.proofs().iter().map(|proof| method(proof.proven).0);
+        let id = AppSessionId::new();
+        let written = sqlx::query(
+            "INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
+                session_id, issuer_id, auth_time, methods)
+            SELECT $1, $2, id, $4, $5, $6, issuer_id, $7, $8 FROM apps WHERE id = $3",
+        )
+        .bind(id.as_uuid())
+        .bind(granted.place().organization.as_uuid())
+        .bind(granted.app().id.as_uuid())
+        .bind(granted.place().membership.as_uuid())
+        .bind(self.person())
+        .bind(session.as_uuid())
+        .bind(granted.auth_time())
+        .bind(methods.collect::<Vec<_>>())
+        .execute(self.connection())
+        .await?;
+        if written.rows_affected() == 0 {
+            return Err(Error::Reference);
+        }
+        Ok(Some(id))
+    }
+
+    /// Whether the person is not disabled, which holds until the transaction ends. Whoever disables
+    /// them, or ends a membership of theirs, waits for it, and then ends what was begun here as well.
+    /// It comes before every other lock.
+    async fn hold_enabled(&mut self) -> Result<bool> {
+        let enabled: Option<bool> =
+            sqlx::query_scalar("SELECT disabled_at IS NULL FROM people WHERE id = $1 FOR SHARE")
+                .bind(self.person())
+                .fetch_optional(self.connection())
+                .await?;
+        Ok(enabled.unwrap_or(false))
+    }
+
+    /// The person's session as it is, whether it is over or not.
+    pub(crate) async fn session_row(&mut self, id: SessionId) -> Result<Option<SessionRow>> {
+        let session = sqlx::query(
+            "SELECT p.disabled_at, s.revoked_at, s.expires_at, s.last_seen_at, s.idle_seconds
+            FROM sessions s JOIN people p ON p.id = s.person_id
+            WHERE s.person_id = $1 AND s.id = $2",
+        )
+        .bind(self.person())
+        .bind(id.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        let Some(session) = session else {
+            return Ok(None);
+        };
+        let proofs = sqlx::query(
+            "SELECT method, organization_id, proven_at, idle_seconds FROM session_proofs
+            WHERE person_id = $1 AND session_id = $2 ORDER BY id",
+        )
+        .bind(self.person())
+        .bind(id.as_uuid())
+        .fetch_all(self.connection())
+        .await?;
+        Ok(Some(SessionRow {
+            person_disabled_at: session.try_get("disabled_at")?,
+            revoked_at: session.try_get("revoked_at")?,
+            expires_at: session.try_get("expires_at")?,
+            last_seen_at: session.try_get("last_seen_at")?,
+            idle: idle(&session)?,
+            proofs: proofs.iter().map(proof).collect::<Result<_, _>>()?,
+        }))
+    }
+
+    /// The person's sign-in to an app as it is, and the app.
+    pub(crate) async fn app_session_row(
+        &mut self,
+        id: AppSessionId,
+    ) -> Result<Option<(AppId, AppSessionRow)>> {
+        let row = sqlx::query(
+            "SELECT s.app_id, s.organization_id, s.session_id, p.disabled_at, s.ended_at,
+                s.auth_time, s.methods
+            FROM app_sessions s JOIN people p ON p.id = s.person_id
+            WHERE s.person_id = $1 AND s.id = $2",
+        )
+        .bind(self.person())
+        .bind(id.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        let Some(row) = row else { return Ok(None) };
+        let app: Uuid = row.try_get("app_id")?;
+        let organization = OrganizationId::from_uuid(row.try_get("organization_id")?);
+        let session: Option<Uuid> = row.try_get("session_id")?;
+        let methods: Vec<String> = row.try_get("methods")?;
+        let read = |name: &String| {
+            // Only an outside login of this organization counted for the sign-in.
+            proven(name, (name == "outside_login").then_some(organization))
+        };
+        let row = AppSessionRow {
+            organization,
+            session: session.map(SessionId::from_uuid),
+            person_disabled_at: row.try_get("disabled_at")?,
+            ended_at: row.try_get("ended_at")?,
+            auth_time: row.try_get("auth_time")?,
+            methods: methods.iter().map(read).collect::<Result<_, _>>()?,
+        };
+        Ok(Some((AppId::from_uuid(app), row)))
+    }
+
+    /// The session unless it is over, and what that was judged by.
+    async fn open_session(
+        &mut self,
+        id: SessionId,
+        now: OffsetDateTime,
+    ) -> Result<(Option<SessionRow>, Vec<RulesRow>)> {
+        let row = self.session_row(id).await?;
+        let belongs_to = self.belongs_to().await?;
+        Ok((row.filter(|row| row.is_open(&belongs_to, now)), belongs_to))
+    }
+
+    async fn create_session(
+        &mut self,
+        new: &New,
+        cookie_hash: &[u8; 32],
+        now: OffsetDateTime,
+    ) -> Result<SessionId> {
+        let id = SessionId::new();
+        sqlx::query(
+            "INSERT INTO sessions
+                (id, person_id, cookie_hash, created_at, last_seen_at, expires_at, replaces)
+            VALUES ($1, $2, $3, $4, $4, $5, $6)",
+        )
+        .bind(id.as_uuid())
+        .bind(self.person())
+        .bind(cookie_hash.as_slice())
+        .bind(now)
+        // Without a sign-in among the proofs it is over as it begins.
+        .bind(session_ends_at(&new.proofs, &new.belongs_to).unwrap_or(now))
+        .bind(new.replaces.map(SessionId::as_uuid))
+        .execute(self.connection())
+        .await?;
+        for proof in &new.proofs {
+            let (method, organization) = method(proof.proven);
+            sqlx::query(
+                "INSERT INTO session_proofs
+                    (id, session_id, person_id, method, organization_id, proven_at, idle_seconds)
+                VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            )
+            .bind(Uuid::now_v7())
+            .bind(id.as_uuid())
+            .bind(self.person())
+            .bind(method)
+            .bind(organization.map(OrganizationId::as_uuid))
+            .bind(proof.at)
+            .bind(i32::try_from(proof.idle.whole_seconds()).unwrap_or(i32::MAX))
+            .execute(self.connection())
+            .await?;
+        }
+        Ok(id)
+    }
+
+    /// Whether the session was revoked, once nobody else is changing it. None when it is not there.
+    async fn lock_session(&mut self, id: SessionId) -> Result<Option<bool>> {
+        let revoked = sqlx::query_scalar(
+            "SELECT revoked_at IS NOT NULL FROM sessions
+            WHERE person_id = $1 AND id = $2 FOR UPDATE",
+        )
+        .bind(self.person())
+        .bind(id.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(revoked)
+    }
+
+    /// The session, or the one that took its place, and locks it. None when it has ended.
+    async fn last_session(&mut self, mut id: SessionId) -> Result<Option<SessionId>> {
+        while let Some(revoked) = self.lock_session(id).await? {
+            if !revoked {
+                return Ok(Some(id));
+            }
+            let next: Option<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM sessions WHERE person_id = $1 AND replaces = $2",
+            )
+            .bind(self.person())
+            .bind(id.as_uuid())
+            .fetch_optional(self.connection())
+            .await?;
+            let Some(next) = next else { break };
+            id = SessionId::from_uuid(next);
+        }
+        Ok(None)
+    }
+
+    /// Notes that the person is there, and how long they were not. Counted from what the row says by
+    /// then, so that of two requests at once neither hides the time away from the other.
+    async fn note_session(&mut self, id: SessionId, now: OffsetDateTime) -> Result<()> {
+        sqlx::query(
+            "UPDATE sessions SET
+                idle_seconds = greatest(idle_seconds,
+                    floor(extract(epoch FROM $3 - last_seen_at))::integer),
+                last_seen_at = greatest(last_seen_at, $3)
+            WHERE person_id = $1 AND id = $2",
+        )
+        .bind(self.person())
+        .bind(id.as_uuid())
+        .bind(now)
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    async fn revoke_session(&mut self, id: SessionId, now: OffsetDateTime) -> Result<()> {
+        sqlx::query(
+            "UPDATE sessions SET revoked_at = $3
+            WHERE person_id = $1 AND id = $2 AND revoked_at IS NULL",
+        )
+        .bind(self.person())
+        .bind(id.as_uuid())
+        .bind(now)
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// What was signed in to with the old session goes on with the new one, which says that it takes
+    /// the old one's place. The database allows no other exchange.
+    async fn move_app_sessions(&mut self, old: SessionId, new: SessionId) -> Result<()> {
+        sqlx::query(
+            "UPDATE app_sessions SET session_id = $3 WHERE person_id = $1 AND session_id = $2",
+        )
+        .bind(self.person())
+        .bind(old.as_uuid())
+        .bind(new.as_uuid())
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// Takes what an organization's outside login proved out of the person's sessions, now that they
+    /// have left it, so that it does not count when they come back. Then ends every session of someone
+    /// who belongs nowhere any more.
+    ///
+    /// Whoever calls this holds the person's row, as [`hold`] does.
+    pub(crate) async fn part_with(
+        &mut self,
+        organization: OrganizationId,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        sqlx::query("DELETE FROM session_proofs WHERE person_id = $1 AND organization_id = $2")
+            .bind(self.person())
+            .bind(organization.as_uuid())
+            .execute(self.connection())
+            .await?;
+        sqlx::query(
+            "UPDATE sessions SET revoked_at = $2
+            WHERE person_id = $1 AND revoked_at IS NULL AND NOT EXISTS (
+                SELECT FROM memberships m WHERE m.person_id = $1 AND m.ended_at IS NULL)",
+        )
+        .bind(self.person())
+        .bind(now)
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+}
+
+/// Keeps others from beginning a session of this person or ending another of their memberships until
+/// the transaction ends. Two organizations can part with someone at the same moment, so the second
+/// waits until the first is done, and then sees it.
+pub(crate) fn hold(person: PersonId) -> Question<'static> {
+    sqlx::query_scalar("SELECT true FROM people WHERE id = $1 FOR UPDATE").bind(person.as_uuid())
+}
+
+fn idle(row: &PgRow) -> Result<Duration, SqlError> {
+    let seconds: i32 = row.try_get("idle_seconds")?;
+    Ok(Duration::seconds(seconds.into()))
+}
+
+/// How a proof is stored: its method, and for an outside login the organization it belongs to.
+fn method(proven: Proven) -> (&'static str, Option<OrganizationId>) {
+    match proven {
+        Proven::SignIn(SignedInBy::Passkey) => ("passkey", None),
+        Proven::SignIn(SignedInBy::Password) => ("password", None),
+        Proven::SignIn(SignedInBy::EmailCode) => ("email_code", None),
+        Proven::SignIn(SignedInBy::OutsideLogin(of)) => ("outside_login", Some(of)),
+        Proven::SecondStep(SecondStep::Totp) => ("totp", None),
+        Proven::SecondStep(SecondStep::RecoveryCode) => ("recovery_code", None),
+    }
+}
+
+fn proof(row: &PgRow) -> Result<ProofRow, SqlError> {
+    let name: String = row.try_get("method")?;
+    let organization: Option<Uuid> = row.try_get("organization_id")?;
+    Ok(ProofRow {
+        proven: proven(&name, organization.map(OrganizationId::from_uuid))?,
+        at: row.try_get("proven_at")?,
+        idle: idle(row)?,
+    })
+}
+
+/// The reverse of [`method`].
+fn proven(name: &str, organization: Option<OrganizationId>) -> Result<Proven, SqlError> {
+    Ok(match (name, organization) {
+        ("passkey", None) => Proven::SignIn(SignedInBy::Passkey),
+        ("password", None) => Proven::SignIn(SignedInBy::Password),
+        ("email_code", None) => Proven::SignIn(SignedInBy::EmailCode),
+        ("outside_login", Some(of)) => Proven::SignIn(SignedInBy::OutsideLogin(of)),
+        ("totp", None) => Proven::SecondStep(SecondStep::Totp),
+        ("recovery_code", None) => Proven::SecondStep(SecondStep::RecoveryCode),
+        _ => return Err(SqlError::Decode("a proof that is not known".into())),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use hallkeep_core::{AccessStorage, Decision, Missing, Reason, decide_access, decide_again};
+    use sqlx::Executor;
+    use tokio::task::JoinSet;
+
+    use super::*;
+    use crate::scope::Mode;
+    use crate::testing::Fixture;
+
+    const PASSKEY: Proven = Proven::SignIn(SignedInBy::Passkey);
+    const PASSWORD: Proven = Proven::SignIn(SignedInBy::Password);
+    const TOTP: Proven = Proven::SecondStep(SecondStep::Totp);
+
+    /// Postgres keeps microseconds.
+    fn now() -> OffsetDateTime {
+        let now = OffsetDateTime::now_utc();
+        now.replace_nanosecond(now.microsecond() * 1000).unwrap()
+    }
+
+    fn proven(session: &Session) -> Vec<Proven> {
+        session.proofs.iter().map(|proof| proof.proven).collect()
+    }
+
+    /// The entries for no organization, in order.
+    async fn log(fixture: &Fixture, person: PersonId) -> String {
+        let sql = format!(
+            "SELECT coalesce(string_agg(kind || ' ' || details || ' ' || actor, ', ' ORDER BY id), '')
+            FROM audit_log WHERE organization_id IS NULL AND actor_id IS NULL AND person_id = '{}'",
+            person.as_uuid()
+        );
+        fixture.database.value(sql).await
+    }
+
+    #[tokio::test]
+    async fn each_sign_in_and_each_step_up_makes_another_session() {
+        let fixture = Fixture::create().await;
+        let (store, member, now) = (&fixture.store, &fixture.a.member, now());
+        let person = member.person;
+        let start = store.start_session(person, SignedInBy::Password, [1; 32], now);
+        let first = start.await.unwrap().unwrap();
+        let start = store.start_session(person, SignedInBy::Password, [2; 32], now);
+        let unrelated = start.await.unwrap().unwrap();
+        assert_ne!(unrelated, first);
+
+        let found = store.session([1; 32], now).await.unwrap().unwrap();
+        assert_eq!((found.id, found.person), (first, person));
+        assert_eq!(proven(&found), [PASSWORD]);
+
+        let app_session = AppSessionId::new();
+        fixture
+            .database
+            .run(format!(
+                "INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
+                    session_id, issuer_id, auth_time, methods)
+                SELECT '{app_session}', organization_id, app_id, membership_id, person_id,
+                    '{}', issuer_id, auth_time, methods
+                FROM app_sessions WHERE id = '{}'",
+                first.as_uuid(),
+                member.app_session
+            ))
+            .await;
+        // An app session goes to the session that takes its session's place, and to no other.
+        let elsewhere = store.run(Mode::Changes, AsPerson::new(person), |mut tx| async move {
+            tx.move_app_sessions(first, unrelated).await?;
+            Ok((tx, ()))
+        });
+        let state = "23001".to_owned();
+        assert_eq!(elsewhere.await, Err(Error::Refused { state }));
+
+        let later = now + Duration::seconds(30);
+        let step_up = store.step_up(person, first, TOTP, [3; 32], later);
+        let second = step_up.await.unwrap().unwrap();
+        assert_ne!(second, first);
+        assert_eq!(store.session([1; 32], later).await.unwrap(), None);
+        let found = store.session([3; 32], later).await.unwrap().unwrap();
+        assert_eq!(found.id, second);
+        assert_eq!(proven(&found), [PASSWORD, TOTP]);
+        assert_eq!((found.proofs[0].at, found.proofs[1].at), (now, later));
+        let moved = format!("SELECT session_id FROM app_sessions WHERE id = '{app_session}'");
+        assert_eq!(
+            fixture.database.value(moved).await,
+            second.as_uuid().to_string()
+        );
+
+        assert_eq!(
+            log(&fixture, person).await,
+            r#"session_started {"by": "password"} person, session_started {"by": "password"} person, session_stepped_up {"with": {"second_step": "totp"}} person"#
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cookie_is_never_used_for_two_sessions() {
+        let fixture = Fixture::create().await;
+        let (store, person, now) = (&fixture.store, fixture.a.member.person, now());
+        let start = store.start_session(person, SignedInBy::Passkey, [1; 32], now);
+        let session = start.await.unwrap().unwrap();
+        let again = store
+            .start_session(person, SignedInBy::Passkey, [1; 32], now)
+            .await;
+        assert!(matches!(again, Err(Error::Refused { .. })));
+        let step_up = store.step_up(person, session, TOTP, [1; 32], now).await;
+        assert!(matches!(step_up, Err(Error::Refused { .. })));
+        // What failed did not end the session there was.
+        assert!(store.session([1; 32], now).await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn of_50_step_ups_of_a_session_at_once_one_wins() {
+        let fixture = Fixture::create().await;
+        let (person, session, now) = (
+            fixture.a.member.person,
+            fixture.a.member.session,
+            OffsetDateTime::now_utc(),
+        );
+        let mut tries = JoinSet::new();
+        for at in 0..50 {
+            let store = fixture.store.clone();
+            tries.spawn(async move {
+                let step_up = store.step_up(person, session, TOTP, [at; 32], now);
+                step_up.await.unwrap()
+            });
+        }
+        assert_eq!(tries.join_all().await.into_iter().flatten().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_session_is_only_its_persons_and_ends_when_they_say() {
+        let fixture = Fixture::create().await;
+        let (store, a, now) = (&fixture.store, &fixture.a, now());
+        let (mine, other) = (a.member.person, a.admin.person);
+        let start = store.start_session(mine, SignedInBy::Passkey, [1; 32], now);
+        let session = start.await.unwrap().unwrap();
+
+        let step_up = store.step_up(other, session, TOTP, [2; 32], now);
+        assert_eq!(step_up.await.unwrap(), None);
+        store.end_session(other, session, now).await.unwrap();
+        assert!(store.session([1; 32], now).await.unwrap().is_some());
+
+        store.end_session(mine, session, now).await.unwrap();
+        store.end_session(mine, session, now).await.unwrap();
+        assert_eq!(store.session([1; 32], now).await.unwrap(), None);
+        let step_up = store.step_up(mine, session, TOTP, [2; 32], now);
+        assert_eq!(step_up.await.unwrap(), None);
+        assert_eq!(store.session([9; 32], now).await.unwrap(), None);
+        assert_eq!(
+            log(&fixture, mine).await,
+            r#"session_started {"by": "passkey"} person, session_ended {} person"#
+        );
+        assert_eq!(log(&fixture, other).await, "");
+    }
+
+    #[tokio::test]
+    async fn signing_out_ends_the_session_that_took_this_ones_place() {
+        let fixture = Fixture::create().await;
+        let (store, person, now) = (&fixture.store, fixture.a.member.person, now());
+        let open = format!(
+            "SELECT count(*) FROM sessions WHERE person_id = '{}' AND id <> '{}' AND revoked_at IS NULL",
+            person.as_uuid(),
+            fixture.a.member.session.as_uuid()
+        );
+        let start = async |cookie| {
+            let start = store.start_session(person, SignedInBy::Password, [cookie; 32], now);
+            start.await.unwrap().unwrap()
+        };
+        let first = start(1).await;
+        let step_up = store.step_up(person, first, TOTP, [2; 32], now);
+        let second = step_up.await.unwrap().unwrap();
+        let step_up = store.step_up(person, second, PASSKEY, [3; 32], now);
+        step_up.await.unwrap().unwrap();
+        assert_eq!(fixture.database.value(&open).await, "1");
+        store.end_session(person, first, now).await.unwrap();
+        assert_eq!(fixture.database.value(&open).await, "0");
+        assert_eq!(
+            log(&fixture, person).await.matches("session_ended").count(),
+            1
+        );
+
+        // At the same moment, whichever comes first.
+        for at in 0..20 {
+            let session = start(100 + at).await;
+            let (step_up, end) = tokio::join!(
+                store.step_up(person, session, TOTP, [200 + at; 32], now),
+                store.end_session(person, session, now)
+            );
+            step_up.unwrap();
+            end.unwrap();
+            assert_eq!(fixture.database.value(&open).await, "0");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_is_replaced_once_and_for_good() {
+        let fixture = Fixture::create().await;
+        let (person, one) = (fixture.a.member.person, fixture.a.member.session);
+        let (one, person) = (one.as_uuid(), person.as_uuid());
+        let mut superuser = fixture.database.superuser().await;
+        let mut run = async |sql: String| {
+            let done = superuser.execute(sqlx::AssertSqlSafe(sql)).await;
+            done.err().map(|error| {
+                let error = error.into_database_error().unwrap();
+                let constraint = error.constraint().unwrap_or_default().to_owned();
+                (error.code().unwrap().into_owned(), constraint)
+            })
+        };
+        let replacing = |cookie: &str| {
+            format!(
+                "INSERT INTO sessions (id, person_id, cookie_hash, expires_at, replaces)
+                VALUES (gen_random_uuid(), '{person}', decode(repeat('{cookie}', 32), 'hex'),
+                    now() + interval '1 day', '{one}')"
+            )
+        };
+        assert_eq!(run(replacing("0a")).await, None);
+        let twice = ("23505".to_owned(), "sessions_replaces_key".to_owned());
+        assert_eq!(run(replacing("0b")).await, Some(twice));
+        for other in ["NULL", "gen_random_uuid()"] {
+            let change = format!("UPDATE sessions SET replaces = {other} WHERE replaces = '{one}'");
+            assert_eq!(run(change).await, Some(("23001".to_owned(), String::new())));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_to_an_app_is_written_as_it_was_granted() {
+        let fixture = Fixture::create().await;
+        let (store, a, now) = (&fixture.store, &fixture.a, now());
+        let person = a.member.person;
+        let start = store.start_session(person, SignedInBy::Password, [1; 32], now);
+        let first = start.await.unwrap().unwrap();
+        let later = now + Duration::seconds(30);
+        let step_up = store.step_up(person, first, TOTP, [2; 32], later);
+        let second = step_up.await.unwrap().unwrap();
+        let grant = async |session| {
+            let decision = decide_access(store, person, a.app, None, session, later).await;
+            match decision.unwrap() {
+                Decision::Granted(granted) => granted,
+                other => panic!("{other:?}"),
+            }
+        };
+        let write = async |granted: &Granted, person| {
+            let write = store.as_person(person, |mut tx| async move {
+                let id = tx.start_app_session(granted).await?;
+                Ok((tx, id))
+            });
+            write.await
+        };
+        let granted = grant(second).await;
+        // Meanwhile they proved something more.
+        let step_up = store.step_up(person, second, PASSKEY, [3; 32], later);
+        let third = step_up.await.unwrap().unwrap();
+        let id = write(&granted, person).await.unwrap().unwrap();
+        let row = store.app_session_rows(person, id).await.unwrap();
+        assert_eq!(
+            row.app_session,
+            Some(AppSessionRow {
+                organization: a.organization,
+                session: Some(third),
+                person_disabled_at: None,
+                ended_at: None,
+                auth_time: now,
+                methods: vec![PASSWORD, TOTP],
+            })
+        );
+        let what = format!(
+            "SELECT ROW(app_id, membership_id, issuer_id) = ROW('{}'::uuid, '{}'::uuid, '{}'::uuid)
+            FROM app_sessions WHERE id = '{id}'",
+            a.app, a.member.membership, fixture.issuer
+        );
+        assert_eq!(fixture.database.value(what).await, "true");
+        // It holds as what was granted, and that makes no second one.
+        let again = decide_again(store, person, id, later)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(again.auth_time(), now);
+
+        // For somebody else it is not.
+        let elsewhere = write(&granted, a.admin.person).await;
+        assert_eq!(elsewhere, Err(Error::Reference));
+        let last = grant(third).await;
+        store.end_session(person, third, now).await.unwrap();
+        for granted in [&granted, &last] {
+            assert_eq!(write(granted, person).await, Ok(None));
+        }
+        let rests_on_no_session =
+            format!("UPDATE app_sessions SET session_id = NULL WHERE id = '{id}'");
+        fixture.database.run(rests_on_no_session).await;
+        let again = decide_again(store, person, id, later)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(write(&again, person).await, Ok(None));
+    }
+
+    /// An operator, whose own scope is all that this takes.
+    async fn set_disabled(store: &Store, person: PersonId, to: &'static str) {
+        let change = store.system(System::Operator, |mut tx| async move {
+            let sql = format!("UPDATE people SET disabled_at = {to} WHERE id = $1");
+            sqlx::query(sqlx::AssertSqlSafe(sql))
+                .bind(person.as_uuid())
+                .execute(tx.connection())
+                .await?;
+            Ok((tx, ()))
+        });
+        change.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn enabling_someone_brings_back_nothing_they_had_open() {
+        let fixture = Fixture::create().await;
+        let (store, member, now) = (&fixture.store, &fixture.a.member, now());
+        let person = member.person;
+        let start = store.start_session(person, SignedInBy::Passkey, [1; 32], now);
+        start.await.unwrap().unwrap();
+
+        // One that begins at the same moment is ended as well.
+        let mut tx = store.begin(AsPerson::new(person)).await.unwrap();
+        assert!(tx.hold_enabled().await.unwrap());
+        let new = New {
+            proofs: vec![ProofRow::new(PASSKEY, now)],
+            belongs_to: tx.belongs_to().await.unwrap(),
+            replaces: None,
+        };
+        tx.create_session(&new, &[2; 32], now).await.unwrap();
+        let begins = async {
+            fixture.database.until_one_waits().await;
+            tx.commit().await.unwrap();
+        };
+        tokio::join!(set_disabled(store, person, "now()"), begins);
+
+        set_disabled(store, person, "NULL").await;
+        for cookie in [[1; 32], [2; 32]] {
+            assert_eq!(store.session(cookie, now).await.unwrap(), None);
+        }
+        let app = decide_again(store, person, member.app_session, now).await;
+        assert_eq!(app.unwrap().unwrap_err().reason, Missing::SignIn.into());
+        let start = store.start_session(person, SignedInBy::Passkey, [3; 32], now);
+        assert!(start.await.unwrap().is_some());
+        // Nobody else's were ended.
+        let admin = &fixture.a.admin;
+        let app = decide_again(store, admin.person, admin.app_session, now).await;
+        assert!(app.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_disabled_person_has_no_session() {
+        let fixture = Fixture::create().await;
+        let (store, person, now) = (&fixture.store, fixture.a.member.person, now());
+        let start = store.start_session(person, SignedInBy::Passkey, [1; 32], now);
+        let session = start.await.unwrap().unwrap();
+        fixture
+            .database
+            .run("UPDATE people SET disabled_at = now()")
+            .await;
+        assert_eq!(store.session([1; 32], now).await.unwrap(), None);
+        let step_up = store.step_up(person, session, TOTP, [2; 32], now);
+        assert_eq!(step_up.await.unwrap(), None);
+        for person in [person, PersonId::new()] {
+            let start = store.start_session(person, SignedInBy::Passkey, [2; 32], now);
+            assert_eq!(start.await.unwrap(), None);
+        }
+    }
+
+    #[tokio::test]
+    async fn every_kind_of_proof_is_read_back() {
+        let fixture = Fixture::create().await;
+        let (store, person, now) = (&fixture.store, fixture.a.member.person, now());
+        let here = fixture.a.organization;
+        let start = store.start_session(person, SignedInBy::Passkey, [0; 32], now);
+        let mut session = start.await.unwrap().unwrap();
+        let more = [
+            PASSWORD,
+            Proven::SignIn(SignedInBy::EmailCode),
+            Proven::SignIn(SignedInBy::OutsideLogin(here)),
+            TOTP,
+            Proven::SecondStep(SecondStep::RecoveryCode),
+        ];
+        for (proven, cookie) in more.into_iter().zip(1..) {
+            let step_up = store.step_up(person, session, proven, [cookie; 32], now);
+            session = step_up.await.unwrap().unwrap();
+        }
+        let found = store.session([5; 32], now).await.unwrap().unwrap();
+        let mut expected = vec![PASSKEY];
+        expected.extend(more);
+        assert_eq!(proven(&found), expected);
+    }
+
+    /// Someone belongs to a strict organization and to a patient one. Coming back to the patient one
+    /// does not make them someone who was never away.
+    #[tokio::test]
+    async fn time_away_is_not_hidden_from_a_stricter_organization() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        fixture
+            .database
+            .run(format!(
+                r#"UPDATE organizations SET rules = '{{"idle_minutes":60}}' WHERE id = '{}'"#,
+                a.organization
+            ))
+            .await;
+        let (person, now) = (fixture.shared, now());
+        let hours = |hours| now + Duration::hours(hours);
+        let opens = async |app, session, at| {
+            let decision = decide_access(store, person, app, None, session, at).await;
+            match decision.unwrap() {
+                Decision::Granted(_) => true,
+                Decision::Refused(refused) => {
+                    assert_eq!(refused.reason, Reason::ProofMissing(Missing::SignIn));
+                    false
+                }
+                other => panic!("{other:?}"),
+            }
+        };
+        let start = store.start_session(person, SignedInBy::Passkey, [1; 32], now);
+        let session = start.await.unwrap().unwrap();
+        assert!(opens(a.app, session, now).await && opens(b.app, session, now).await);
+
+        // Two at once, and one of them is late.
+        let (one, two) = tokio::join!(
+            store.session([1; 32], hours(2)),
+            store.session([1; 32], hours(2) + Duration::MINUTE)
+        );
+        assert!(one.unwrap().is_some() && two.unwrap().is_some());
+        let back = hours(2) + Duration::MINUTE;
+        assert!(!opens(a.app, session, back).await);
+        assert!(opens(b.app, session, back).await);
+
+        // Nor does proving something else: a second step, or the login of the other organization.
+        let step_up = store.step_up(person, session, TOTP, [2; 32], back);
+        let session = step_up.await.unwrap().unwrap();
+        let theirs = Proven::SignIn(SignedInBy::OutsideLogin(b.organization));
+        let step_up = store.step_up(person, session, theirs, [3; 32], back);
+        let session = step_up.await.unwrap().unwrap();
+        assert!(!opens(b.app, session, hours(30)).await);
+        assert!(opens(b.app, session, back).await);
+        let decision = decide_access(store, person, a.app, None, session, back).await;
+        assert!(matches!(decision.unwrap(), Decision::Refused(_)));
+
+        // A passkey does.
+        let step_up = store.step_up(person, session, PASSKEY, [4; 32], back);
+        let session = step_up.await.unwrap().unwrap();
+        assert!(opens(a.app, session, back).await);
+    }
+
+    #[tokio::test]
+    async fn a_session_ends_after_the_longest_any_organization_allows() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let rules = |hours: u16, organization| {
+            format!(
+                r#"UPDATE organizations SET rules = '{{"longest_hours":{hours},"idle_minutes":60000}}' WHERE id = '{organization}';"#
+            )
+        };
+        fixture
+            .database
+            .run(rules(10, a.organization) + &rules(20, b.organization))
+            .await;
+        let now = now();
+        for (person, hours) in [(a.admin.person, 10), (fixture.shared, 20)] {
+            let cookie = [hours; 32];
+            let start = store.start_session(person, SignedInBy::Passkey, cookie, now);
+            let session = start.await.unwrap().unwrap();
+            let end = now + Duration::hours(hours.into());
+            let before = end - Duration::SECOND;
+            let row = store.session(cookie, before).await.unwrap();
+            assert_eq!(row.map(|session| session.id), Some(session));
+            assert_eq!(store.session(cookie, end).await.unwrap(), None);
+            let stored = format!(
+                "SELECT expires_at = created_at + interval '{hours} hours' FROM sessions WHERE id = '{}'",
+                session.as_uuid()
+            );
+            assert_eq!(fixture.database.value(stored).await, "true");
+        }
+        // The rules of now count, and not those of when they signed in.
+        fixture.database.run(rules(5, a.organization)).await;
+        let later = now + Duration::hours(6);
+        assert_eq!(store.session([10; 32], later).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn that_someone_is_there_is_noted_and_never_taken_back() {
+        let fixture = Fixture::create().await;
+        let (store, person, now) = (&fixture.store, fixture.a.member.person, now());
+        let start = store.start_session(person, SignedInBy::Passkey, [1; 32], now);
+        let session = start.await.unwrap().unwrap();
+        let sql = format!(
+            "SELECT extract(epoch FROM last_seen_at - created_at)::integer || ' ' || idle_seconds
+            FROM sessions WHERE id = '{}'",
+            session.as_uuid()
+        );
+        for (at, noted) in [
+            (59, "0 0"),
+            (60, "60 60"),
+            (600, "600 540"),
+            (700, "700 540"),
+            // From a copy of the program whose clock is behind.
+            (30, "700 540"),
+        ] {
+            let found = store.session([1; 32], now + Duration::seconds(at)).await;
+            assert!(found.unwrap().is_some());
+            assert_eq!(fixture.database.value(&sql).await, noted, "after {at}");
+        }
+        let mut tx = store.begin(AsPerson::new(person)).await.unwrap();
+        let early = now + Duration::seconds(30);
+        tx.note_session(session, early).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(fixture.database.value(&sql).await, "700 540");
+    }
+}

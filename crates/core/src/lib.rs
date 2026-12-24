@@ -2,12 +2,119 @@
 //! sessions, the one decision on whether someone gets in, the audit events, and the traits the
 //! other crates reach storage through. It depends on no other crate of ours, and it does no input
 //! or output, so every rule here can be tested without a database.
+//!
+//! # Letting someone in
+//!
+//! There are five doors, and each gives back a value that nothing else can make:
+//!
+//! | Who | Asks | Gets |
+//! |---|---|---|
+//! | a person, to open an app | [`decide_access`] | [`Granted`] |
+//! | what an app was given earlier: a code, a token | [`decide_again`] | [`Granted`] |
+//! | a person, to act in an organization | [`decide_inside`] | [`Acting`] |
+//! | an agent, with its key | [`decide_key`] | [`Acting`] |
+//! | a person, to change how they sign in | [`decide_fully_signed_in`] | [`FullySignedIn`] |
+//!
+//! **Where the rows come from.** Each takes an id, or the hash of a key, and never rows. It asks
+//! [`AccessStorage`] or [`KeyStorage`] for everything there is to judge, all of it from one moment,
+//! each time it is called. So a caller cannot hand in something it read earlier, and cannot leave a check
+//! out: it has no part in the judging but to be told the answer. The storage judges nothing either.
+//! It hands over what it found, the ended and the disabled included, and a field it does not fill
+//! in does not compile.
+//!
+//! **What an answer is worth.** Only `core` can make a [`Granted`] or, for a person, an
+//! [`Acting`]. Whatever makes something that an app accepts (a code, a token, a SAML response, a
+//! front check's yes) takes the `Granted` by value and asks for nothing less. It cannot be copied or
+//! stored, so the next code exchange or refresh has to ask again, which is how someone who was
+//! offboarded in between is turned away.
+//!
+//! The one way round this is another implementation of those two traits, which could invent rows. A
+//! test in the `hallkeep` crate allows them in `store` only.
+//!
+//! ```
+//! # use hallkeep_core::*;
+//! # use time::OffsetDateTime;
+//! # fn code_for(_: Granted) {}
+//! async fn authorize<S: AccessStorage>(
+//!     store: &S,
+//!     app: AppId,
+//!     session: &Session,
+//!     now: OffsetDateTime,
+//! ) -> Result<(), S::Error> {
+//!     match decide_access(store, session.person, app, None, session.id, now).await? {
+//!         Decision::Granted(granted) => code_for(granted),
+//!         Decision::Choose(_) => { /* ask, and call this again with the one they chose */ }
+//!         Decision::Refused(_) => { /* say why, and write it in the audit log */ }
+//!     }
+//!     Ok(())
+//! }
+//! ```
+//!
+//! Nothing outside `core` can make one:
+//!
+//! ```compile_fail,E0451
+//! # use hallkeep_core::*;
+//! fn let_in(app: Named<AppId>, person: PersonId, session: SessionId, place: Place) -> Granted {
+//!     Granted {
+//!         app,
+//!         app_owner: place.organization,
+//!         person,
+//!         session: Some(session),
+//!         place,
+//!         roles: Default::default(),
+//!         auth_time: time::OffsetDateTime::now_utc(),
+//!         groups: Default::default(),
+//!         proofs: Vec::new(),
+//!     }
+//! }
+//! ```
+//!
+//! nor use one twice:
+//!
+//! ```compile_fail,E0382
+//! # use hallkeep_core::*;
+//! # fn code_for(_: Granted) {}
+//! fn twice(granted: Granted) {
+//!     code_for(granted);
+//!     code_for(granted);
+//! }
+//! ```
+//!
+//! # Storage
+//!
+//! What a crate needs of the database is a trait here that extends [`Storage`], and `store`
+//! implements it. The trait comes with the first crate that calls it.
 
+mod access;
+mod audit;
 mod id;
 mod record;
+mod roles;
+mod rules;
+mod session;
 
+pub use access::{
+    AccessRows, AccessStorage, AppRow, AppSessionRows, Choice, Decision, FullySignedIn, Granted,
+    MembershipRow, Missing, OrganizationRow, Place, Reason, Refused, decide_access, decide_again,
+    decide_fully_signed_in, decide_inside,
+};
+pub use audit::{Actor, Event, Named};
 pub use id::{
-    AgentId, AppId, AppSessionId, GroupId, IssuerId, MembershipId, OrganizationId, PersonId,
+    AgentId, AppId, AppSessionId, GroupId, IssuerId, KeyId, MembershipId, OrganizationId, PersonId,
     RoleId, SessionId,
 };
 pub use record::{Group, NewGroup};
+pub use roles::{
+    Acting, KeyRefused, KeyRow, KeyStorage, NotAllowed, Permission, Role, RoleChange, Standing,
+    Through, decide_key,
+};
+pub use rules::Rules;
+pub use session::{
+    AppSessionRow, Method, ProofRow, Proven, RulesRow, SecondStep, Session, SessionRow, Sessions,
+    SignedInBy, session_ends_at,
+};
+
+/// The database, to a crate that does not know it.
+pub trait Storage: Send + Sync {
+    type Error: std::error::Error + Send + Sync + 'static;
+}

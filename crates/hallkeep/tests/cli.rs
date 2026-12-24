@@ -1,7 +1,8 @@
 #![cfg(test)]
 
+use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use hallkeep_keys::KeyRing;
 use hallkeep_store::testing::TestDatabase;
@@ -163,4 +164,53 @@ fn the_password_in_the_databases_address_is_never_shown() {
         assert!(said.contains("postgres://name:password@host"), "{said}");
         assert!(!said.contains("hunter2"), "{said}");
     }
+}
+
+/// `serve` with these as its key ring's variables, until it stops by itself.
+fn serve_refused(database_url: &str, ring: &[(&str, &str)]) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_hallkeep"))
+        .arg("serve")
+        .env("HALLKEEP_DATABASE_URL", database_url)
+        .envs(ring.iter().copied())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    String::from_utf8(out.stderr).unwrap()
+}
+
+#[tokio::test]
+async fn serve_starts_with_its_key_ring_and_stops_when_told() {
+    let database = TestDatabase::create().await;
+    let url = database.url();
+    let said = serve_refused(&url, &[]);
+    assert!(said.contains("[key_ring_not_given]"), "{said}");
+
+    let ring = KeyRing::new_line().unwrap();
+    let mut running = Command::new(env!("CARGO_BIN_EXE_hallkeep"))
+        .arg("serve")
+        .env("HALLKEEP_DATABASE_URL", &url)
+        .env(KeyRing::VARIABLE, ring.as_str())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(running.stderr.take().unwrap()).lines();
+    let started = lines.next().unwrap().unwrap();
+    assert!(started.contains("Hallkeep has started."), "{started}");
+    let stopped = Command::new("kill")
+        .arg(running.id().to_string())
+        .status()
+        .unwrap();
+    assert!(stopped.success());
+    let out = running.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "Hallkeep has stopped."
+    );
+
+    let other = KeyRing::new_line().unwrap();
+    let said = serve_refused(&url, &[(KeyRing::VARIABLE, other.as_str())]);
+    assert!(said.contains("[key_ring_wrong]"), "{said}");
+    assert!(!said.contains(other.trim()) && !said.contains(ring.trim()));
 }

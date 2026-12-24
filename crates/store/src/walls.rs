@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::scope::{Settings, System};
-use crate::testing::{Fixture, TestDatabase, TestLogin};
+use crate::testing::{Fixture, Member, Side, TestDatabase, TestLogin};
 
 /// What each scope may do to each table: read (s), insert (i), update (u), delete (d). A trigger may
 /// still refuse it. The scopes are organization A, a member of it, someone whose membership in it has
@@ -19,7 +19,7 @@ const WHO_MAY: &str = "
 table             | a    | in a | was  | join | system
 access            | siud | s    |      |      |
 agents            | siud |      |      |      |
-app_organizations | siud | s    |      |      |
+app_organizations | siud | s    |      |      | find_app s
 app_sessions      | su   | siu  | su   |      | find_token s
 apps              | siud | s    |      |      | find_app s
 audit_log         | si   | i    | i    |      | operator si, upkeep si
@@ -546,9 +546,12 @@ async fn what_was_used_or_ended_is_not_taken_back() {
     let fixture = Fixture::create().await;
     let (a, b, store) = (&fixture.a, &fixture.b, &fixture.store);
     let mut superuser = fixture.database.superuser().await;
-    let past = "UPDATE auth_codes SET used_at = now(); UPDATE sessions SET revoked_at = now();
-        UPDATE refresh_tokens SET used_at = now(), revoked_at = now();
-        UPDATE app_sessions SET ended_at = now(); UPDATE keys SET ended_at = now();
+    // For the one whose membership ended, that did some of it already.
+    let past = "UPDATE auth_codes SET used_at = coalesce(used_at, now());
+        UPDATE sessions SET revoked_at = now();
+        UPDATE refresh_tokens SET used_at = now(), revoked_at = coalesce(revoked_at, now());
+        UPDATE app_sessions SET ended_at = coalesce(ended_at, now());
+        UPDATE keys SET ended_at = now();
         UPDATE agents SET ended_at = now(); UPDATE jobs SET done_at = now()";
     superuser.execute(past).await.unwrap();
 
@@ -573,6 +576,16 @@ async fn what_was_used_or_ended_is_not_taken_back() {
             "auth_codes",
             "app_session_id = gen_random_uuid()".into(),
         ),
+        // Then a second use would not be recognised, or go to another address.
+        (ended, "auth_codes", "hash = pg_catalog.sha256('x')".into()),
+        (ended, "auth_codes", "scopes = '{openid,groups}'".into()),
+        (ended, "auth_codes", "redirect_address = 'x'".into()),
+        (
+            ended,
+            "refresh_tokens",
+            "hash = pg_catalog.sha256('x')".into(),
+        ),
+        (ended, "refresh_tokens", "scopes = '{openid,groups}'".into()),
         (ended, "refresh_tokens", "used_at = NULL".into()),
         (ended, "refresh_tokens", "revoked_at = NULL".into()),
         (ended, "refresh_tokens", "expires_at = 'infinity'".into()),
@@ -597,7 +610,10 @@ async fn what_was_used_or_ended_is_not_taken_back() {
             "session_id = gen_random_uuid()".into(),
         ),
         (ended, "sessions", "revoked_at = NULL".into()),
+        (ended, "sessions", "replaces = gen_random_uuid()".into()),
         (org, "app_sessions", "ended_at = NULL".into()),
+        (org, "refresh_tokens", "scopes = '{openid,groups}'".into()),
+        (org, "keys", "hash = pg_catalog.sha256('x')".into()),
         (org, "keys", "ended_at = NULL".into()),
         (
             org,
@@ -643,10 +659,15 @@ async fn an_ended_membership_holds_nothing_and_begins_again_only_by_joining() {
         .unwrap();
     let held = "SELECT (SELECT count(*) FROM membership_roles WHERE membership_id = m.id) || ' '
             || (SELECT count(*) FROM group_members WHERE membership_id = m.id) || ' '
-            || (SELECT count(*) FROM access WHERE membership_id = m.id)
-        FROM memberships m WHERE id = ";
+            || (SELECT count(*) FROM access WHERE membership_id = m.id) || ' '
+            || (SELECT count(*) FROM app_sessions WHERE membership_id = m.id AND ended_at IS NULL)
+            || ' ' || (SELECT count(*) FROM auth_codes c JOIN app_sessions s ON s.id = app_session_id
+                WHERE membership_id = m.id AND used_at IS NULL) || ' '
+            || (SELECT count(*) FROM refresh_tokens t JOIN app_sessions s ON s.id = app_session_id
+                WHERE membership_id = m.id AND revoked_at IS NULL)
+        FROM memberships m WHERE m.id = ";
     let held = format!("{held}'{member}'");
-    assert_eq!(text(&mut superuser, held.clone()).await, ["1 1 1"]);
+    assert_eq!(text(&mut superuser, held.clone()).await, ["1 1 1 1 1 1"]);
 
     // In the transaction that ends it, and undone with it.
     let end = format!("UPDATE memberships SET ended_at = now() WHERE id = '{member}'");
@@ -656,15 +677,15 @@ async fn an_ended_membership_holds_nothing_and_begins_again_only_by_joining() {
             .execute(AssertSqlSafe(end.clone()))
             .await
             .unwrap();
-        assert_eq!(text(tx.connection(), held.clone()).await, ["0 0 0"]);
+        assert_eq!(text(tx.connection(), held.clone()).await, ["0 0 0 0 0 0"]);
         if save {
             tx.commit().await.unwrap();
         } else {
             drop(tx);
-            assert_eq!(text(&mut superuser, held.clone()).await, ["1 1 1"]);
+            assert_eq!(text(&mut superuser, held.clone()).await, ["1 1 1 1 1 1"]);
         }
     }
-    assert_eq!(text(&mut superuser, held.clone()).await, ["0 0 0"]);
+    assert_eq!(text(&mut superuser, held.clone()).await, ["0 0 0 0 0 0"]);
 
     let refused = Err(TRIGGER.to_owned());
     let me = joining(a.organization, a.admin.person);
@@ -684,42 +705,181 @@ async fn an_ended_membership_holds_nothing_and_begins_again_only_by_joining() {
         assert_eq!(attempt(store, org, sql.clone()).await, refused, "{sql}");
         assert_eq!(attempt(store, me, sql.clone()).await, refused, "{sql}");
     }
+    let own = person(a.admin.person);
+    let wall = Err(WALL.to_owned());
+    let old = [add_code(&a.admin), add_token(&a.admin)];
+    for sql in [sign_in_to_app(&a.admin)].iter().chain(&old) {
+        assert_eq!(attempt(store, own, sql.clone()).await, wall, "{sql}");
+    }
 
     let again = format!("UPDATE memberships SET ended_at = NULL WHERE id = '{member}'");
     let another = joining(a.organization, a.member.person);
     assert_eq!(attempt(store, org, again.clone()).await, refused);
     assert_eq!(attempt(store, another, again.clone()).await, refused);
-    let own = person(a.admin.person);
-    assert_eq!(attempt(store, own, again.clone()).await, Ok(0));
-    assert_eq!(attempt(store, me, again).await, Ok(1));
+    assert_eq!(attempt(store, own, again.clone()).await, refused);
+    // A person can lock a membership of theirs, and change none, also while joining elsewhere.
+    let elsewhere = joining(fixture.b.organization, a.member.person);
+    for scope in [person(a.member.person), elsewhere] {
+        let rename = "UPDATE memberships SET name = 'x'".to_owned();
+        assert_eq!(attempt(store, scope, rename).await, wall);
+    }
+    assert_eq!(attempt(store, me, again.clone()).await, Ok(1));
     let later = format!("{end} AND ended_at IS NOT NULL");
     assert_eq!(attempt(store, me, later).await, refused);
+
+    // Whoever comes back finds nothing of what there was, and can sign in to apps from there.
+    superuser.execute("BEGIN").await.unwrap();
+    let joining = format!(
+        "SET LOCAL hallkeep.organization = '{id}'; SET LOCAL hallkeep.person = '{}'",
+        a.admin.person.as_uuid()
+    );
+    superuser.execute(AssertSqlSafe(joining)).await.unwrap();
+    superuser.execute(AssertSqlSafe(again)).await.unwrap();
+    superuser.execute("COMMIT").await.unwrap();
+    assert_eq!(text(&mut superuser, held).await, ["0 0 0 0 0 0"]);
+    for sql in old {
+        assert_eq!(attempt(store, own, sql.clone()).await, wall, "{sql}");
+    }
+    let anew = attempt(store, own, sign_in_to_app(&a.admin)).await;
+    assert_eq!(anew, Ok(1));
 }
 
-/// Of ending a membership and giving it a role at once, one waits for the other.
+/// Another sign-in to the app that the member is signed in to.
+fn sign_in_to_app(member: &Member) -> String {
+    format!(
+        "INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id, issuer_id,
+            auth_time, methods)
+        SELECT gen_random_uuid(), organization_id, app_id, membership_id, person_id, issuer_id,
+            now(), methods
+        FROM app_sessions WHERE id = '{}'",
+        member.app_session
+    )
+}
+
+fn add_code(member: &Member) -> String {
+    format!(
+        "INSERT INTO auth_codes (hash, organization_id, person_id, app_id, app_session_id,
+            redirect_address, scopes, expires_at)
+        SELECT pg_catalog.sha256('new'), organization_id, person_id, app_id, id, 'https://app.example.com',
+            '{{openid}}', now() + interval '1 minute'
+        FROM app_sessions WHERE id = '{}'",
+        member.app_session
+    )
+}
+
+fn add_token(member: &Member) -> String {
+    format!(
+        "INSERT INTO refresh_tokens (hash, organization_id, person_id, app_id, app_session_id,
+            scopes, expires_at)
+        SELECT pg_catalog.sha256('new'), organization_id, person_id, app_id, id, '{{openid}}',
+            now() + interval '1 day'
+        FROM app_sessions WHERE id = '{}'",
+        member.app_session
+    )
+}
+
+/// Of ending something and adding to it at once, one waits for the other.
 #[tokio::test]
-async fn a_membership_being_ended_is_given_nothing_meanwhile() {
+async fn what_is_being_ended_is_given_nothing_meanwhile() {
     let fixture = Fixture::create().await;
     let (a, store) = (&fixture.a, &fixture.store);
     let org = organization(a.organization);
-    let member = a.member.membership;
-    let mut ending = store.begin(org).await.unwrap();
-    let end = format!("UPDATE memberships SET ended_at = now() WHERE id = '{member}'");
-    ending
-        .connection()
-        .execute(AssertSqlSafe(end))
-        .await
-        .unwrap();
+    let me = person(a.member.person);
     let give = format!(
         "INSERT INTO membership_roles (organization_id, membership_id, role_id)
-        VALUES ('{}', '{member}', '{}')",
-        a.organization, a.roles.admin
+        VALUES ('{}', '{}', '{}')",
+        a.organization, a.member.membership, a.roles.admin
     );
-    let (given, ()) = tokio::join!(attempt(store, org, give), async {
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        ending.commit().await.unwrap();
-    });
-    assert_eq!(given, Err(TRIGGER.to_owned()));
+    let membership = format!(
+        "memberships SET ended_at = now() WHERE id = '{}'",
+        a.member.membership
+    );
+    let app_session = format!(
+        "app_sessions SET ended_at = now() WHERE id = '{}'",
+        a.member.app_session
+    );
+    let agent = "agents SET ended_at = now()".to_owned();
+    for (end, scope, add) in [
+        (&membership, org, give),
+        (&membership, me, sign_in_to_app(&a.member)),
+        (&membership, me, add_code(&a.member)),
+        (&membership, me, add_token(&a.member)),
+        (&app_session, me, add_code(&a.member)),
+        (&app_session, me, add_token(&a.member)),
+        (&agent, org, add_key(a)),
+    ] {
+        assert_eq!(attempt(store, scope, add.clone()).await, Ok(1), "{add}");
+        let mut ending = store.begin(org).await.unwrap();
+        let sql = format!("UPDATE {end}");
+        ending
+            .connection()
+            .execute(AssertSqlSafe(sql))
+            .await
+            .unwrap();
+        let (added, ()) = tokio::join!(attempt(store, scope, add.clone()), async {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            ending.commit().await.unwrap();
+        });
+        assert_eq!(added, Err(TRIGGER.to_owned()), "{add}");
+
+        // As it was, for the next one.
+        let mut superuser = fixture.database.superuser().await;
+        let undo = "SET session_replication_role = replica;
+            UPDATE memberships SET ended_at = NULL; UPDATE app_sessions SET ended_at = NULL;
+            UPDATE agents SET ended_at = NULL";
+        superuser.execute(undo).await.unwrap();
+    }
+}
+
+fn add_key(side: &Side) -> String {
+    format!(
+        "INSERT INTO keys (id, organization_id, agent_id, hash, expires_at)
+        VALUES (gen_random_uuid(), '{}', '{}', pg_catalog.sha256('new'), now() + interval '1 day')",
+        side.organization, side.agent
+    )
+}
+
+#[tokio::test]
+async fn an_agent_that_ended_is_given_no_key() {
+    let fixture = Fixture::create().await;
+    let (a, b, store) = (&fixture.a, &fixture.b, &fixture.store);
+    let mut superuser = fixture.database.superuser().await;
+    let end = format!(
+        "UPDATE agents SET ended_at = now() WHERE id = '{}'",
+        a.agent
+    );
+    superuser.execute(AssertSqlSafe(end)).await.unwrap();
+    let answer = attempt(store, organization(a.organization), add_key(a)).await;
+    assert_eq!(answer, Err(TRIGGER.to_owned()));
+    let answer = attempt(store, organization(b.organization), add_key(b)).await;
+    assert_eq!(answer, Ok(1));
+}
+
+#[tokio::test]
+async fn work_that_is_done_is_forgotten_and_can_be_removed() {
+    let fixture = Fixture::create().await;
+    let store = &fixture.store;
+    let (jobs, upkeep) = (system(System::Jobs), system(System::Upkeep));
+    let mut superuser = fixture.database.superuser().await;
+    let secret = r#"UPDATE jobs SET data = '{"code": "123456"}'"#;
+    superuser.execute(secret).await.unwrap();
+    let remove = "DELETE FROM jobs";
+    assert_eq!(attempt(store, upkeep, remove.into()).await, Ok(0));
+
+    let mut tx = store.begin(jobs).await.unwrap();
+    let done = "UPDATE jobs SET done_at = now() WHERE organization_id IS NULL";
+    let done = tx.connection().execute(done).await.unwrap().rows_affected();
+    assert!(done > 0);
+    tx.commit().await.unwrap();
+    // Nor is it written down again.
+    let again = "UPDATE jobs SET data = '{\"code\": \"123456\"}' WHERE done_at IS NOT NULL";
+    superuser.execute(again).await.unwrap();
+    let kept = "SELECT DISTINCT (done_at IS NULL) || ' ' || data FROM jobs ORDER BY 1";
+    let expected = ["false {}", r#"true {"code": "123456"}"#];
+    assert_eq!(text(&mut superuser, kept.into()).await, expected);
+
+    assert_eq!(attempt(store, jobs, remove.into()).await, Ok(0));
+    assert_eq!(attempt(store, upkeep, remove.into()).await, Ok(done));
 }
 
 #[tokio::test]

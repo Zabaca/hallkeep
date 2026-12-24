@@ -8,11 +8,17 @@ use std::time::Duration;
 
 use sqlx::PgPool;
 
+mod access;
+mod audit;
 mod codes;
 mod error;
 mod groups;
+mod keys;
+mod roles;
 mod scope;
+mod sessions;
 mod setup;
+mod signing;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 #[cfg(test)]
@@ -21,6 +27,7 @@ mod walls;
 pub use error::{Error, Result, Taken};
 pub use scope::{AsPerson, InOrganization, Joining, System, Tx};
 pub use setup::{SetupError, migrate};
+pub use signing::{SigningKeyChange, SigningKeyRow};
 
 /// The database, ready for use. It is cheap to clone, and the clones share their connections.
 ///
@@ -33,4 +40,8 @@ pub struct Store {
     patience: Duration,
     /// How many transactions are open, to tell a database that is busy from one that is away.
     open: Arc<AtomicU32>,
+}
+
+impl hallkeep_core::Storage for Store {
+    type Error = Error;
 }

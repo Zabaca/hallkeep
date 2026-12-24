@@ -11,6 +11,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use hallkeep_core::{OrganizationId, PersonId};
+use sqlx::postgres::PgArguments;
+use sqlx::query::QueryScalar;
 use sqlx::{AssertSqlSafe, Executor, PgConnection, Postgres, Transaction};
 use tokio::time::{Instant, sleep, timeout_at};
 use uuid::Uuid;
@@ -99,6 +101,24 @@ impl System {
     }
 }
 
+/// What a transaction is for.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Mode {
+    /// Changes, where each statement sees what others have saved by then.
+    Changes,
+    /// Only reading, where all statements see the same moment.
+    OneMoment,
+}
+
+impl Mode {
+    fn begin(self) -> &'static str {
+        match self {
+            Self::Changes => "BEGIN",
+            Self::OneMoment => "BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY",
+        }
+    }
+}
+
 /// What the walls read. All of it is set each time, so nothing is left of a scope before.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Settings {
@@ -110,7 +130,7 @@ pub(crate) struct Settings {
 impl Settings {
     /// Statements that hold until the transaction ends. A UUID and a name from [`System`] cannot
     /// hold a quote.
-    fn sql(self) -> String {
+    pub(crate) fn sql(self) -> String {
         let uuid = |id: Option<Uuid>| id.map(|id| id.to_string()).unwrap_or_default();
         format!(
             "SET LOCAL hallkeep.organization = '{}'; SET LOCAL hallkeep.person = '{}'; SET LOCAL hallkeep.system = '{}'",
@@ -207,7 +227,7 @@ impl<S> Tx<S> {
         self.enter(Joining(organization, person)).await
     }
 
-    async fn enter<N: Copy + Into<Settings>>(mut self, scope: N) -> Result<Tx<N>> {
+    pub(crate) async fn enter<N: Copy + Into<Settings>>(mut self, scope: N) -> Result<Tx<N>> {
         let settings: Settings = scope.into();
         self.inner.execute(AssertSqlSafe(settings.sql())).await?;
         Ok(Tx {
@@ -228,9 +248,39 @@ impl<S> Tx<S> {
     }
 }
 
+#[cfg(test)]
+impl From<OrganizationId> for InOrganization {
+    fn from(id: OrganizationId) -> Self {
+        Self(id)
+    }
+}
+
+impl AsPerson {
+    pub(crate) fn new(id: PersonId) -> Self {
+        Self(id)
+    }
+}
+
+/// A query that answers yes or no.
+pub(crate) type Question<'q> = QueryScalar<'q, Postgres, bool, PgArguments>;
+
 impl Tx<InOrganization> {
     pub(crate) fn organization(&self) -> Uuid {
         self.scope.0.as_uuid()
+    }
+
+    /// Asks something in a person's own scope, and comes back to the organization, which cannot see
+    /// their sessions or whether they are disabled. Without a row the answer is no.
+    pub(crate) async fn ask_as(&mut self, id: PersonId, question: Question<'_>) -> Result<bool> {
+        let there: Settings = AsPerson(id).into();
+        let back: Settings = self.scope.into();
+        self.inner.execute(AssertSqlSafe(there.sql())).await?;
+        let answer = question.fetch_optional(&mut *self.inner).await;
+        let returned = self.inner.execute(AssertSqlSafe(back.sql())).await;
+        // What failed first says why. The way back fails after it in any case.
+        let answer = answer?.unwrap_or(false);
+        returned?;
+        Ok(answer)
     }
 }
 
@@ -265,7 +315,7 @@ impl Store {
         W: Fn(Tx<InOrganization>) -> F,
         F: Future<Output = Result<(Tx<E>, T)>>,
     {
-        self.run(InOrganization(id), work).await
+        self.run(Mode::Changes, InOrganization(id), work).await
     }
 
     pub async fn as_person<T, E, W, F>(&self, id: PersonId, work: W) -> Result<T>
@@ -273,7 +323,7 @@ impl Store {
         W: Fn(Tx<AsPerson>) -> F,
         F: Future<Output = Result<(Tx<E>, T)>>,
     {
-        self.run(AsPerson(id), work).await
+        self.run(Mode::Changes, AsPerson(id), work).await
     }
 
     pub async fn joining<T, E, W, F>(
@@ -286,7 +336,8 @@ impl Store {
         W: Fn(Tx<Joining>) -> F,
         F: Future<Output = Result<(Tx<E>, T)>>,
     {
-        self.run(Joining(organization, person), work).await
+        self.run(Mode::Changes, Joining(organization, person), work)
+            .await
     }
 
     pub async fn system<T, E, W, F>(&self, purpose: System, work: W) -> Result<T>
@@ -294,10 +345,10 @@ impl Store {
         W: Fn(Tx<System>) -> F,
         F: Future<Output = Result<(Tx<E>, T)>>,
     {
-        self.run(purpose, work).await
+        self.run(Mode::Changes, purpose, work).await
     }
 
-    async fn run<S, T, E, W, F>(&self, scope: S, work: W) -> Result<T>
+    pub(crate) async fn run<S, T, E, W, F>(&self, mode: Mode, scope: S, work: W) -> Result<T>
     where
         S: Copy + Into<Settings>,
         W: Fn(Tx<S>) -> F,
@@ -306,7 +357,7 @@ impl Store {
         let deadline = Instant::now() + self.patience;
         loop {
             let attempt = async {
-                let tx = self.begin_by(deadline, scope).await?;
+                let tx = self.begin_by(deadline, mode, scope).await?;
                 let (tx, answer) = work(tx).await?;
                 tx.commit().await?;
                 Ok(answer)
@@ -321,12 +372,14 @@ impl Store {
 
     #[cfg(test)]
     pub(crate) async fn begin<S: Copy + Into<Settings>>(&self, scope: S) -> Result<Tx<S>> {
-        self.begin_by(Instant::now() + self.patience, scope).await
+        let deadline = Instant::now() + self.patience;
+        self.begin_by(deadline, Mode::Changes, scope).await
     }
 
     async fn begin_by<S: Copy + Into<Settings>>(
         &self,
         deadline: Instant,
+        mode: Mode,
         scope: S,
     ) -> Result<Tx<S>> {
         let settings: Settings = scope.into();
@@ -334,7 +387,8 @@ impl Store {
         // Nothing would mean no limit.
         let lock_wait = left.clamp(Duration::from_millis(100), LOCK_WAIT);
         let statement = format!(
-            "BEGIN; {}; {}; {}",
+            "{}; {}; {}; {}",
+            mode.begin(),
             self.role.set_local(),
             limits(lock_wait, IDLE),
             settings.sql()

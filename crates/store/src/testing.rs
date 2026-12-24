@@ -66,6 +66,37 @@ impl TestDatabase {
         connection
     }
 
+    /// Runs statements behind the walls, to set up what a test needs.
+    pub async fn run(&self, sql: impl Into<String>) {
+        let sql = sql.into();
+        let done = self.superuser().await.execute(AssertSqlSafe(sql)).await;
+        done.expect("the test's own statement runs");
+    }
+
+    /// The one value that a query finds behind the walls, as text.
+    pub async fn value(&self, sql: impl Into<String>) -> String {
+        let sql = format!("SELECT ({})::text", sql.into());
+        sqlx::query_scalar(AssertSqlSafe(sql))
+            .fetch_one(&mut self.superuser().await)
+            .await
+            .expect("the test's own query finds one value")
+    }
+
+    /// Waits until a statement in this database waits for what another has locked, so that a test
+    /// can put two things in the order it is about.
+    #[cfg(test)]
+    pub(crate) async fn until_one_waits(&self) {
+        let waiting = "SELECT count(*) FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'";
+        for _ in 0..300 {
+            if self.value(waiting).await != "0" {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("nothing waits for a lock");
+    }
+
     /// The address of this database, for a program that connects by itself.
     pub fn url(&self) -> String {
         let options = self.server.clone().database(&self.name);
