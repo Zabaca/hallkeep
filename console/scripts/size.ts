@@ -44,9 +44,9 @@ const problems: string[] = [];
 if (total > BUDGET) problems.push(`the kit is over its budget by ${kb(total - BUDGET)}`);
 
 // A sentence that only the page of parts says.
-const shipped = readdirSync("dist/assets")
+const shipped = readdirSync("dist/_assets")
   .filter((name) => name.endsWith(".js"))
-  .map((name) => readFileSync(`dist/assets/${name}`, "utf8"))
+  .map((name) => readFileSync(`dist/_assets/${name}`, "utf8"))
   .join("");
 if (shipped === "") problems.push("dist is empty: run `bun run build` first");
 if (shipped.includes("in every state. Made-up names")) {

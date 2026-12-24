@@ -1,0 +1,81 @@
+import { Fragment, type ReactNode } from "react";
+import { useOrganization } from "../api/organization.ts";
+import type { components } from "../api/schema.ts";
+import { Handle } from "../app/Page.tsx";
+import { fill } from "./fill.ts";
+import { words } from "./sentence.words.ts";
+
+type Schemas = components["schemas"];
+export type AuditEntry = Schemas["AuditEntry"];
+type Details = AuditEntry["details"];
+
+const Person = ({ of }: { of: Schemas["Who"] }) => {
+  const { caller } = useOrganization();
+  // They know who they are; the name is for everyone else.
+  const name = of.id === caller.id ? words.you.toLowerCase() : of.name;
+  return of.id === caller.id ? name : <Handle kind="person" id={of.id} name={name} />;
+};
+
+const Group = ({ of }: { of: Schemas["Short"] }) => (
+  <Handle kind="group" id={of.id} name={of.title} />
+);
+
+const Holder = ({ of }: { of: Schemas["Holding"] }) => {
+  if ("person" in of) return <Person of={of.person} />;
+  return "group" in of ? <Group of={of.group} /> : <Person of={of} />;
+};
+
+const Who = ({ actor }: { actor: Schemas["Actor"] }) => {
+  const { caller } = useOrganization();
+  const { id, kind, name } = actor;
+  if (kind === "operator") return words.operator;
+  if (kind === "system") return words.system;
+  if (id === caller.id) return words.you;
+  return id === null || name === null ? (
+    (name ?? words.someone)
+  ) : (
+    <Handle kind={kind} id={id} name={name} />
+  );
+};
+
+const joined = (all: string[]): string =>
+  all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")}${words.and}${all.at(-1)}`;
+
+/** Each thing that a sentence can name, when the entry has it. */
+const namedIn = (details: Details): Record<string, ReactNode> => {
+  const { app, group, organization, member, owner, agent, to, from, role, changes, reason } =
+    details;
+  const why = reason === undefined ? undefined : words.reasons[reason];
+  const settings = changes?.map(({ field }) => words.settings[field] ?? field);
+  return {
+    app: app && <Handle kind="app" id={app.id} name={app.title} />,
+    group: group && <Group of={group} />,
+    organization: organization?.title,
+    member: member && <Person of={member} />,
+    owner: owner && <Person of={owner} />,
+    agent: agent && <Handle kind="agent" id={agent.id} name={agent.name} />,
+    to: to && <Holder of={to} />,
+    from: from && <Holder of={from} />,
+    role,
+    changes: settings && joined(settings),
+    // Said as a clause of its own; without a reason that is known, nothing is.
+    reason: why === undefined ? "" : `: ${why}`,
+  };
+};
+
+/** What happened, with everything it names as something to press. */
+export const Sentence = ({ entry }: { entry: AuditEntry }) => {
+  const told = words.told[entry.kind];
+  const parts = told === undefined ? undefined : fill(told, namedIn(entry.details));
+  // The API has a sentence for each kind, also for those of a later version.
+  if (parts === undefined) return entry.sentence.replace(/\.$/, "");
+  return (
+    <>
+      <Who actor={entry.actor} />{" "}
+      {parts.map((part, at) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: the parts of a sentence never move
+        <Fragment key={at}>{part}</Fragment>
+      ))}
+    </>
+  );
+};

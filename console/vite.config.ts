@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 
@@ -18,12 +21,36 @@ const englishOnly: Plugin = {
   },
 };
 
-export default defineConfig({
-  plugins: [react(), englishOnly],
-  server: { port: 5173 },
+/** Beside each file the same one compressed, for the program to send as it is. Fonts are already. */
+const compressed: Plugin = {
+  name: "hallkeep:compressed",
+  apply: "build",
+  writeBundle({ dir }) {
+    if (dir === undefined) return;
+    for (const file of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+      if (!file.isFile() || !/\.(html|js|css|svg)$/.test(file.name)) continue;
+      const path = join(file.parentPath, file.name);
+      const body = readFileSync(path);
+      const best = { params: { [constants.BROTLI_PARAM_QUALITY]: constants.BROTLI_MAX_QUALITY } };
+      writeFileSync(`${path}.gz`, gzipSync(body, { level: 9 }));
+      writeFileSync(`${path}.br`, brotliCompressSync(body, best));
+    }
+  },
+};
+
+/** What the server answers itself, for a console that runs from here. See README.md. */
+const server =
+  "^/(api|assets|sign-in|sign-out|setup|recover|passkeys|apps|no-access|oauth|console/_(sign-in|back))(/|\\?|$)|^/$";
+
+export default defineConfig(({ command }) => ({
+  // Where `crates/console` serves it. An underscore is in no organization's short name.
+  base: command === "build" ? "/console/" : "/",
+  build: { assetsDir: "_assets", assetsInlineLimit: 0, modulePreload: { polyfill: false } },
+  plugins: [react(), englishOnly, compressed],
+  server: { port: 5173, proxy: { [server]: "http://127.0.0.1:8080" } },
   // Named so that the dev server has them before the first test asks, and never reloads mid-way.
   optimizeDeps: {
     include: ["react", "react-dom/client", "react/jsx-dev-runtime", "react-aria-components"],
     exclude: [],
   },
-});
+}));

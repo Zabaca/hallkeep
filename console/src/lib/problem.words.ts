@@ -1,4 +1,6 @@
 export const words = {
+  several: (n: number) => `${n} things are wrong with this`,
+  line: (n: number, what: string) => `Line ${n}: ${what}`,
   unreachable: {
     code: "unreachable",
     title: "Hallkeep did not answer",

@@ -89,6 +89,16 @@
   outline: none;
   cursor: pointer;
 }
+.menu-section + .menu-section {
+  margin-block-start: var(--space-2);
+  padding-block-start: var(--space-2);
+  border-block-start: 1px solid var(--rule);
+}
+.menu-section header {
+  padding: var(--space-2) var(--space-3);
+  color: var(--ink-soft);
+  font-size: var(--text-small);
+}
 .menu-item[data-focused] {
   background: var(--ink);
   color: var(--sheet);
@@ -97,6 +107,19 @@
   color: var(--ink-soft);
   font-size: var(--text-small);
   white-space: nowrap;
+}
+button.me {
+  min-height: 2.625rem;
+  margin-inline-end: calc(-1 * var(--space-3));
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-m);
+  background: none;
+}
+button.me[data-hovered],
+button.me[aria-expanded="true"] {
+  background: var(--ground-2);
+  color: var(--ink);
 }
 .offline-banner:not(:empty) {
   padding: var(--space-3) var(--pad);
@@ -108,9 +131,6 @@
 @media (max-width: 67.5rem) {
   .bar {
     gap: var(--space-4);
-  }
-  .me {
-    display: none;
   }
 }
 /* Narrow: the line comes down to the thumb, and the logo stands for the name. */

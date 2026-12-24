@@ -1,0 +1,17 @@
+.lines {
+  border-block-start: 1px solid var(--rule);
+}
+.lines > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-4);
+  align-items: baseline;
+  padding-block: var(--space-3);
+  border-block-end: 1px solid var(--rule);
+}
+.line-what {
+  overflow-wrap: anywhere;
+}
+.line-problem {
+  grid-column: 1 / -1;
+}

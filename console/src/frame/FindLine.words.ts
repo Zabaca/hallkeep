@@ -2,5 +2,5 @@ export const words = {
   label: "Find something, or say what you want done",
   placeholder: "Find or say what you want done",
   looking: "Looking…",
-  none: "Nothing here is called that. Try a name, or say it like “give Priya access to Grafana”.",
+  none: "Nothing here is called that. The line finds people, apps and groups by their names, a refused sign-in by its reference, and what you can do.",
 } as const;

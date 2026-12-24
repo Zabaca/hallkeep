@@ -16,9 +16,15 @@ export interface Named {
 export const Name = ({
   kind,
   name,
+  thing,
   onOpen,
   expanded,
-}: Named & { onOpen?: (() => void) | undefined; expanded?: boolean | undefined }) => {
+}: Named & {
+  /** What it opens, as `Beside` knows it: closing that comes back to this name. */
+  thing?: string | undefined;
+  onOpen?: (() => void) | undefined;
+  expanded?: boolean | undefined;
+}) => {
   const inside = (
     <>
       <Icon name={kind} />
@@ -29,7 +35,13 @@ export const Name = ({
   return onOpen === undefined ? (
     <span className="name">{inside}</span>
   ) : (
-    <button type="button" className="name handle" onClick={onOpen} aria-expanded={expanded}>
+    <button
+      type="button"
+      className="name handle"
+      data-thing={thing}
+      onClick={onOpen}
+      aria-expanded={expanded}
+    >
       {inside}
     </button>
   );

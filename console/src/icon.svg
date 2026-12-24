@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 24">
+  <title>Hallkeep</title>
+  <path d="M2 5a4 4 0 0 1 4-4h8v22H6a4 4 0 0 1-4-4z" fill="#02271b" stroke="#fff" stroke-width=".75"/>
+  <path d="M16 1h8a4 4 0 0 1 4 4v14a4 4 0 0 1-4 4h-8z" fill="#ff9ebb" stroke="#fff" stroke-width=".75"/>
+</svg>

@@ -20,10 +20,11 @@ export const Leaves = ({ left, right }: { left: ReactNode; right: ReactNode }) =
  * whether by the way back, Escape or the browser's back, returns to the row it came from,
  * with the focus on it and the page scrolled where it was.
  *
- * Rows are found by `data-thing`, which `RuledList` and `DataTable` set.
+ * Rows are found by `data-thing`, which `RuledList`, `DataTable` and `Name` set.
  */
 export const Beside = ({
   list,
+  other,
   open,
   label,
   back,
@@ -31,6 +32,8 @@ export const Beside = ({
   children,
 }: {
   list: ReactNode;
+  /** What stands beside the list while nothing is open, as on Home. */
+  other?: ReactNode;
   /** The id of the open thing, or nothing when the list is alone. */
   open: string | undefined;
   /** The open thing's name. */
@@ -40,6 +43,7 @@ export const Beside = ({
   onClose: () => void;
   children: ReactNode;
 }) => {
+  const leaves = useRef<HTMLDivElement>(null);
   const leaf = useRef<HTMLDivElement>(null);
   const thing = useRef<HTMLElement>(null);
   const before = useRef(open);
@@ -58,7 +62,7 @@ export const Beside = ({
       if (leaf.current?.offsetParent === null) window.scrollTo(0, 0);
     } else if (was !== undefined) {
       window.scrollTo(0, scrolled.current);
-      const row = leaf.current?.querySelector<HTMLElement>(`[data-thing="${CSS.escape(was)}"]`);
+      const row = leaves.current?.querySelector<HTMLElement>(`[data-thing="${CSS.escape(was)}"]`);
       // A row that is gone, as after removing its thing, leaves the page to hold the focus.
       (row ?? leaf.current?.closest<HTMLElement>("main"))?.focus({ preventScroll: true });
     }
@@ -80,11 +84,19 @@ export const Beside = ({
     return () => document.removeEventListener("keydown", listen);
   }, [open, onClose]);
 
+  const two = open === undefined && other !== undefined;
+  const shape = open !== undefined ? "leaves" : two ? "leaves wide-left" : "leaves alone";
+
   return (
-    <div className={open === undefined ? "leaves alone" : "leaves"}>
-      <div className="leaf leaf-list" ref={leaf}>
+    <div className={shape} ref={leaves}>
+      <div className={two ? "leaf" : "leaf leaf-list"} ref={leaf}>
         <div className="leaf-inner">{list}</div>
       </div>
+      {two && (
+        <div className="leaf leaf-thing">
+          <div className="leaf-inner">{other}</div>
+        </div>
+      )}
       {open !== undefined && (
         <section ref={thing} className="leaf leaf-thing" aria-label={label} tabIndex={-1}>
           <div className="leaf-inner">
