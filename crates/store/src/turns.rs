@@ -122,8 +122,8 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
-    use crate::System;
     use crate::testing::{Fixture, Side};
+    use crate::{Store, System};
 
     fn titled(title: &str) -> AppChange {
         AppChange {
@@ -190,14 +190,39 @@ mod tests {
         assert!(turns.lines().is_empty());
     }
 
+    /// The rest of the time is for the change, when its turn comes.
+    #[tokio::test]
+    async fn a_change_waits_for_its_turn_half_of_the_time_it_has() {
+        let fixture = Fixture::create().await;
+        let store = fixture.store.with_patience(Duration::from_secs(4));
+        let organization = fixture.a.organization;
+        let far = Instant::now() + Duration::from_secs(60);
+        let first = store.turns.wait(organization, far).await.unwrap();
+        let (by, app) = (Acting::operator(organization), Ref::Id(fixture.a.app));
+        let (change, now) = (titled("Other"), OffsetDateTime::now_utc());
+        let started = Instant::now();
+        let waited = store.change_app(&by, &app, None, &change, now).await;
+        let took = started.elapsed();
+        assert_eq!(waited.err(), Some(Error::Busy));
+        assert!(took >= Duration::from_secs(2) && took < Duration::from_secs(4));
+        first.done();
+        let changed = store.change_app(&by, &app, None, &change, now).await;
+        assert!(changed.is_ok());
+    }
+
     /// Each kind of work has connections that no other takes.
     #[tokio::test]
     async fn what_admins_do_leaves_the_connections_for_signing_in() {
         let fixture = Fixture::create().await;
-        let store = fixture.store.with_connections(8);
-        let sizes = [&store.pool, &store.reading.pool, &store.changing.pool];
-        let sizes = sizes.map(|pool| pool.options().get_max_connections());
-        assert_eq!(sizes, [4, 2, 2]);
+        let sizes = |store: &Store| {
+            let pools = [&store.pool, &store.reading.pool, &store.changing.pool];
+            pools.map(|pool| pool.options().get_max_connections())
+        };
+        let usual = Store::open(&fixture.database.url()).await.unwrap();
+        assert_eq!(sizes(&usual), [10, 5, 5]);
+        assert_eq!(sizes(&usual.with_connections(20)), [10, 5, 5]);
+        let store = usual.with_connections(8);
+        assert_eq!(sizes(&store), [4, 2, 2]);
         let store = store.with_patience(Duration::from_millis(500));
         let (person, now) = (fixture.a.admin.person, OffsetDateTime::now_utc());
         let started = store.start_session(person, SignedInBy::Passkey, [1; 32], now);

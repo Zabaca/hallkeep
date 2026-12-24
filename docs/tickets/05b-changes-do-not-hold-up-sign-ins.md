@@ -16,3 +16,50 @@
 ## Done when
 
 Two tests that fail today pass: one stuck change with 50 waiting in A, and 10 keys of A sending 100 changes each, while people sign in at B and at A: none fails and none waits longer than a quarter of a second more than on a quiet server. With two copies of the program too. Numbers before and after are in the Result.
+
+## Result
+
+**Built**
+
+- *Turns.* A change waits in memory, before it takes a connection, until no other change of its organization is under way in this copy. At most 100 of an organization are in line, for at most 5 of the 10 seconds a change has. After that the answer is `database_busy` with `Retry-After: 5`.
+- *Three sets of connections:* half for signing in and judging access, a quarter for changes, a quarter for what the API reads and for whom a key belongs to.
+- *A setting,* `HALLKEEP_DATABASE_CONNECTIONS` or `--database-connections`: 20 unless said otherwise, 8 at least. The README says how to choose it.
+- *An admin whose own change hangs signs in too.* Opening an app shares the lock on their session where it used to wait for it, and noting that they are there skips a session that is held.
+- `GET /api/v1/me` refuses a body. `faults.truncate` and `FOR SHARE` in `enabled` have a test each.
+
+**Measured**
+
+78 sign-ins over 2 seconds, at A, by its busy admin too, and at B. Each is a new session, two decisions and two apps opened, in a debug build on a busy machine. Before is from several runs, after from the last two.
+
+| | Before: failed | Before: longest | After: failed | After: longest | Quiet server, same moment |
+|---|---|---|---|---|---|
+| One stuck change, 50 behind it | 0 to 64 | 2.9 to 3.8 s | 0 | 71 to 75 ms | 62 to 86 ms |
+| The same in each of two copies | 21 to 77 | 3.1 to 3.2 s | 0 | 68 to 99 ms | 77 to 92 ms |
+| 10 keys, 100 changes each | 74 to 75 | 5.8 to 6.0 s | 0 | 78 to 132 ms | 58 to 164 ms |
+| The same over two copies | 75 | 5.8 to 6.0 s | 0 | 91 to 135 ms | 82 to 117 ms |
+
+| What | Result |
+|---|---|
+| What it costs | Of the 1000 changes sent at once, 210 to 270 are saved and the rest are told to try again. Before, most runs saved nearly all of them, in the time in which nobody could sign in |
+| The real program over HTTP, with 8 connections | 25 sign-ins with a passkey, one after another: the longest took 38 ms on a quiet server, 110 ms with 1000 changes sent at once, 127 ms with those and a stuck one. Every change was answered with 200 or `database_busy` |
+| Lines broken by hand | Eight: the two locks, the skipped session, the wait after a change that was given up, the connections for changes, the half of the time, and the two in the API. Each fails a test |
+
+**Decided here**
+
+- *Whoever goes away in the middle of a change keeps their turn for 2 more seconds,* as long as the connection they left may still wait for an answer. Otherwise a caller who gives up again and again takes one connection after another.
+- *8 is the least,* because with fewer there is one connection for changes, and one organization would have it.
+- *The tests that compare times are a program of their own* (`tests/busy.rs`), one at a time. One of three tries has to be within the quarter of a second, since anything else on the machine can take that long; that nobody fails is asked in each.
+- *The tests of the locks in the database use two or three copies now,* since the changes of one copy no longer meet there.
+
+**Changed outside this ticket's files**
+
+- `store`: `turns.rs` is new; the locks above in `sessions.rs`; which connections are used in `keys.rs` and `manage.rs`; `lib.rs`.
+- `api`: `route.rs`, for the body of `/me`. `hallkeep`: `Opened::with_connections` in `keys.rs`, one line in `serve.rs`. The README.
+
+**Left**
+
+- One organization's lists can take all connections for reading, and keep the API of others waiting. Signing in is not touched.
+- With a full line, ending a key is told to try again as well.
+- Several organizations with a stuck change each can take all connections for changes: five, with the usual 20. Others' changes then wait or are told to try again.
+- Signing out, and proving something more in a session, still wait for a change that the same person has under way, so that it cannot be saved after them.
+- A session's API calls are judged over the connections for signing in. They are short, wait for no lock, and are limited for each session.
