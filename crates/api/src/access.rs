@@ -1,0 +1,201 @@
+//! Who may open which app: access that was given to a person or to a group.
+
+use axum::http::Method;
+use hallkeep_core::{
+    AccessId, AppId, Grant, GrantFilter, GroupId, Holder, Made, MembershipId, Permission, Ref,
+    Thing,
+};
+use serde::Serialize;
+use time::OffsetDateTime;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::Storage;
+use crate::caller::failed;
+use crate::description::Shape;
+use crate::groups::PEOPLE;
+use crate::problem::{Code, Problem};
+use crate::route::{Answer, Call, Parameter, Route, a_reference, an_id, page};
+use crate::shown::{List, Short, Who};
+
+pub fn routes<S: Storage>() -> Vec<Route<S>> {
+    vec![
+        Route::inside(
+            Method::GET,
+            "/access",
+            "list_access",
+            "Lists the access that was given, to people and to groups.",
+            Permission::Read,
+            Shape::of::<List<Access>>(),
+            list,
+        )
+        .more("Someone can open an app through a group too, so ask for the groups of a person as well as for the person.")
+        .lists(&[
+            Parameter {
+                name: "app",
+                what: "Only to this app. Its id or its short name.",
+                example: "grafana-prod",
+            },
+            Parameter {
+                name: "person",
+                what: "Only what was given to this person directly, and not to their groups. Their id.",
+                example: "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            },
+            Parameter {
+                name: "group",
+                what: "Only what was given to this group. Its id or its short name.",
+                example: "staff",
+            },
+        ]),
+        Route::inside(
+            Method::POST,
+            "/access",
+            "grant_access",
+            "Lets a person or everyone in a group open an app.",
+            Permission::ManageAccess,
+            Shape::of::<Access>(),
+            grant,
+        )
+        .takes::<AccessToGrant>()
+        .creates(),
+        Route::inside(
+            Method::DELETE,
+            "/access/{access}",
+            "remove_access",
+            "Takes away access that was given.",
+            Permission::ManageAccess,
+            Shape::of::<Access>(),
+            remove,
+        )
+        .more("Someone who was also given access in another way, such as through a group, keeps that. The answer is what was taken away."),
+    ]
+}
+
+/// Access to an app, as it was given.
+#[derive(Serialize, ToSchema)]
+pub struct Access {
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    id: Uuid,
+    app: Short,
+    /// Whom it was given to. Null when that is a group.
+    person: Option<Who>,
+    /// Which group it was given to. Null when that is a person.
+    group: Option<Short>,
+    /// What it makes them in the app. Null when it says nothing about that.
+    #[schema(example = json!(null))]
+    role: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
+    created_at: OffsetDateTime,
+}
+
+impl From<Grant> for Access {
+    fn from(grant: Grant) -> Self {
+        let (person, group) = match grant.to {
+            Holder::Person(person) => (Some(Who::of(person, MembershipId::as_uuid)), None),
+            Holder::Group(group) => (None, Some(Short::of(group, GroupId::as_uuid))),
+        };
+        Self {
+            id: grant.id.as_uuid(),
+            app: Short::of(grant.app, AppId::as_uuid),
+            person,
+            group,
+            role: grant.role,
+            created_at: grant.created_at,
+        }
+    }
+}
+
+/// Access to give, to either a person or a group.
+#[derive(ToSchema)]
+#[schema(example = json!({ "app": "grafana-prod", "group": "staff" }))]
+#[allow(dead_code, reason = "it describes what `grant` reads")]
+pub struct AccessToGrant {
+    /// The app's id or its short name.
+    app: String,
+    /// The person's id, from the list of people. Leave it out for a group.
+    #[schema(nullable = false)]
+    person: Option<Uuid>,
+    /// The group's id or its short name. Leave it out for a person.
+    #[schema(nullable = false)]
+    group: Option<String>,
+}
+
+/// Says which field named what is not there.
+fn at_its_field(problem: Problem) -> Problem {
+    match problem.code {
+        Code::AppNotFound => problem.at("app"),
+        Code::PersonNotFound => problem.at("person"),
+        Code::GroupNotFound => problem.at("group"),
+        _ => problem,
+    }
+}
+
+async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let mut query = std::mem::take(&mut call.query);
+    let page = page(&mut query, AccessId::from_uuid);
+    let app = query.may("app", |value| a_reference(value, AppId::from_uuid));
+    let person = query.may("person", |value| {
+        an_id(value, MembershipId::from_uuid, PEOPLE)
+    });
+    let group = query.may("group", |value| a_reference(value, GroupId::from_uuid));
+    query.done(Some(()))?;
+    let (storage, by) = (&call.storage, &call.by);
+    let not_there = |error: S::Error| at_its_field(failed(error));
+    // An empty list would say that nobody has access, when the name was wrong.
+    let app = match app {
+        Some(app) => Some(storage.app(by, &app).await.map_err(not_there)?.id),
+        None => None,
+    };
+    let person = match person {
+        Some(person) => Some(storage.person(by, person).await.map_err(not_there)?.id),
+        None => None,
+    };
+    let group = match group {
+        Some(group) => Some(storage.group(by, &group).await.map_err(not_there)?.id),
+        None => None,
+    };
+    let filter = GrantFilter { app, person, group };
+    let grants = storage.grants(by, &filter, page).await.map_err(failed)?;
+    let grants = List::of(grants, |one| one.id.as_uuid(), Access::from);
+    Ok(Answer::of(&grants))
+}
+
+async fn grant<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let mut body = std::mem::take(&mut call.body);
+    let app = body.need("app", "\"grafana-prod\"", |value| {
+        a_reference(value, AppId::from_uuid)
+    });
+    let sent = (body.has("person"), body.has("group"));
+    let person = body.may("person", |value| {
+        an_id(value, MembershipId::from_uuid, PEOPLE)
+    });
+    let group = body.may("group", |value| a_reference(value, GroupId::from_uuid));
+    match sent {
+        (true, true) => body.fault(
+            "group",
+            "There is a person and a group, and access is given to one at a time.",
+            "Leave one of the two out, and send the other in a request of its own.",
+        ),
+        (false, false) => body.fault(
+            "group",
+            "Nothing says whom to give access to.",
+            "Add \"group\" with a group's short name, or \"person\" with a person's id.",
+        ),
+        _ => {}
+    }
+    let to: Option<Holder<MembershipId, Ref<GroupId>>> =
+        person.map(Holder::Person).or(group.map(Holder::Group));
+    let (app, to) = body.done(app.zip(to))?;
+    let once = call.once.as_ref();
+    let made = call.storage.grant(&call.by, &app, &to, once, call.now);
+    let made = made.await.map_err(|error| at_its_field(failed(error)))?;
+    let before = matches!(made, Made::Before(_));
+    Ok(Answer::made(&Access::from(made.into_inner()), before))
+}
+
+async fn remove<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let id = call.id("access", AccessId::from_uuid, Thing::Access)?;
+    let grant = call.storage.remove_grant(&call.by, id).await;
+    Ok(Answer::of(&Access::from(grant.map_err(failed)?)))
+}

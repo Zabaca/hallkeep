@@ -1,0 +1,144 @@
+//! People as the organization knows them. The id is that of their place in it: another organization
+//! that has the same person knows them by another one (ADR 0002).
+
+use axum::http::Method;
+use hallkeep_core::{GroupId, Member, MemberFilter, MembershipId, Permission, Thing};
+use serde::Serialize;
+use time::OffsetDateTime;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::Storage;
+use crate::caller::failed;
+use crate::description::Shape;
+use crate::fields::{text, wrong};
+use crate::problem::Problem;
+use crate::route::{Answer, Call, Parameter, Route, a_reference, page};
+use crate::shown::{List, RoleShown, Short};
+
+pub fn routes<S: Storage>() -> Vec<Route<S>> {
+    vec![
+        Route::inside(
+            Method::GET,
+            "/people",
+            "list_people",
+            "Lists the people of the organization.",
+            Permission::Read,
+            Shape::of::<List<Person>>(),
+            list,
+        )
+        .lists(&[
+            Parameter {
+                name: "address",
+                what: "Only who has this email address, in capitals or not.",
+                example: "robin@example.com",
+            },
+            Parameter {
+                name: "group",
+                what: "Only who is in this group. Its id or its short name.",
+                example: "staff",
+            },
+            Parameter {
+                name: "ended",
+                what: "Send true to also see those who have left.",
+                example: "true",
+            },
+        ]),
+        Route::inside(
+            Method::GET,
+            "/people/{person}",
+            "get_person",
+            "Shows one person, also after they have left.",
+            Permission::Read,
+            Shape::of::<Person>(),
+            show,
+        ),
+    ]
+}
+
+/// A person, as this organization knows them.
+#[derive(Serialize, ToSchema)]
+pub struct Person {
+    /// Of their place in this organization. Everything here that asks for a person takes it.
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    id: Uuid,
+    #[schema(example = "Robin Vega")]
+    name: String,
+    /// The email address the organization wrote down.
+    #[schema(example = "robin@example.com")]
+    address: String,
+    /// What another system calls them.
+    #[schema(example = "e-1042")]
+    external_id: Option<String>,
+    /// Inside Hallkeep. What they are in an app is in the access they were given.
+    roles: Vec<RoleShown>,
+    groups: Vec<Short>,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
+    joined_at: OffsetDateTime,
+    /// When they left. Null while they belong here.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, format = DateTime, example = json!(null))]
+    ended_at: Option<OffsetDateTime>,
+}
+
+impl From<Member> for Person {
+    fn from(member: Member) -> Self {
+        let groups = member.groups.into_iter();
+        Self {
+            id: member.id.as_uuid(),
+            name: member.name,
+            address: member.address,
+            external_id: member.external_id,
+            roles: member.roles.into_iter().map(RoleShown::from).collect(),
+            groups: groups
+                .map(|group| Short::of(group, GroupId::as_uuid))
+                .collect(),
+            joined_at: member.created_at,
+            ended_at: member.ended_at,
+        }
+    }
+}
+
+pub fn listed(people: hallkeep_core::Listed<Member>) -> Answer {
+    Answer::of(&List::of(people, |one| one.id.as_uuid(), Person::from))
+}
+
+async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let mut query = std::mem::take(&mut call.query);
+    let page = page(&mut query, MembershipId::from_uuid);
+    let address = query.may("address", |value| {
+        let address = text(value)?;
+        if address.contains('\0') {
+            return wrong("This is not an address.", "Give one such as robin@example.com.");
+        }
+        Ok(address.to_owned())
+    });
+    let group = query.may("group", |value| a_reference(value, GroupId::from_uuid));
+    let ended = query.may("ended", |value| match value.as_str() {
+        Some("true") => Ok(true),
+        Some("false") => Ok(false),
+        _ => wrong("This is neither true nor false.", "Give true or false."),
+    });
+    query.done(Some(()))?;
+    let group = match group {
+        None => None,
+        Some(group) => {
+            let found = call.storage.group(&call.by, &group).await;
+            Some(found.map_err(|error| failed(error).at("group"))?.id)
+        }
+    };
+    let filter = MemberFilter {
+        address,
+        group,
+        ended: ended.unwrap_or(false),
+    };
+    let people = call.storage.people(&call.by, &filter, page).await;
+    Ok(listed(people.map_err(failed)?))
+}
+
+async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let id = call.id("person", MembershipId::from_uuid, Thing::Person)?;
+    let person = call.storage.person(&call.by, id).await.map_err(failed)?;
+    Ok(Answer::of(&Person::from(person)))
+}

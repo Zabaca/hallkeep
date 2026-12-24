@@ -1,0 +1,542 @@
+//! What a caller is told when something was not done: `application/problem+json`, with a code that
+//! never changes, what is wrong, and what to do about it. Nothing here holds a secret, or says that
+//! something exists which the caller may not see.
+
+use std::collections::BTreeMap;
+
+use axum::http::{HeaderName, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use hallkeep_core::{Failure, KeyRefused, Missing, NotAllowed, Permission, Reason, Role, Thing};
+use serde::Serialize;
+use utoipa::ToSchema;
+
+/// Declares [`Code`] with what each one answers.
+macro_rules! codes {
+    ($($(#[$doc:meta])* $name:ident $text:literal $status:ident $title:literal,)*) => {
+        /// Every code there is. A code never changes, so programs decide by it and not by the words.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
+        pub enum Code {
+            $($(#[$doc])* #[serde(rename = $text)] $name,)*
+        }
+
+        impl Code {
+            pub const ALL: &[Self] = &[$(Self::$name,)*];
+
+            pub fn as_str(self) -> &'static str {
+                match self { $(Self::$name => $text,)* }
+            }
+
+            pub fn status(self) -> StatusCode {
+                match self { $(Self::$name => StatusCode::$status,)* }
+            }
+
+            pub fn title(self) -> &'static str {
+                match self { $(Self::$name => $title,)* }
+            }
+        }
+    };
+}
+
+codes! {
+    // Who calls.
+    NotSignedIn "not_signed_in" UNAUTHORIZED "Nobody is signed in",
+    KeyMalformed "key_malformed" UNAUTHORIZED "That is not a whole key",
+    KeyUnknown "key_unknown" UNAUTHORIZED "There is no such key",
+    KeyEnded "key_ended" UNAUTHORIZED "The key was ended",
+    KeyExpired "key_expired" UNAUTHORIZED "The key has expired",
+    SignInMissing "sign_in_missing" UNAUTHORIZED "The session is over",
+    SignInMethodMissing "sign_in_method_missing" FORBIDDEN "The organization asks for another way to sign in",
+    SecondStepMissing "second_step_missing" FORBIDDEN "The organization asks for a second step",
+    PersonDisabled "person_disabled" FORBIDDEN "This person's sign-in is turned off",
+    RequestFromElsewhere "request_from_elsewhere" FORBIDDEN "This did not come from Hallkeep's own page",
+    NotPermitted "not_permitted" FORBIDDEN "The caller's role does not allow this",
+    RoleAboveOwn "role_above_own" FORBIDDEN "This is about a role above the caller's",
+    LastOwner "last_owner" CONFLICT "An organization always has an owner",
+    TooManyRequests "too_many_requests" TOO_MANY_REQUESTS "Too many requests",
+
+    // What is asked for.
+    RouteNotFound "route_not_found" NOT_FOUND "The API has no such address",
+    MethodNotAllowed "method_not_allowed" METHOD_NOT_ALLOWED "This address does not take that method",
+    OrganizationNotFound "organization_not_found" NOT_FOUND "There is no such organization here",
+    PersonNotFound "person_not_found" NOT_FOUND "There is no such person here",
+    GroupNotFound "group_not_found" NOT_FOUND "There is no such group here",
+    AppNotFound "app_not_found" NOT_FOUND "There is no such app here",
+    AccessNotFound "access_not_found" NOT_FOUND "There is no such access here",
+    KeyNotFound "key_not_found" NOT_FOUND "There is no such key here",
+
+    // What was sent.
+    ContentTypeWrong "content_type_wrong" UNSUPPORTED_MEDIA_TYPE "The body has to be JSON",
+    BodyTooLong "body_too_long" PAYLOAD_TOO_LARGE "The body is too long",
+    BodyUnreadable "body_unreadable" BAD_REQUEST "The body is not JSON",
+    RequestWrong "request_wrong" UNPROCESSABLE_ENTITY "The request cannot be taken as it is",
+    FieldUnknown "field_unknown" UNPROCESSABLE_ENTITY "There is no such field",
+    FieldMissing "field_missing" UNPROCESSABLE_ENTITY "A field is missing",
+    FieldTwice "field_twice" UNPROCESSABLE_ENTITY "A field was sent twice",
+    ValueWrong "value_wrong" UNPROCESSABLE_ENTITY "A value cannot be taken",
+
+    // What is there already.
+    NameTaken "name_taken" CONFLICT "The name is in use",
+    AlreadyInGroup "already_in_group" CONFLICT "The person is in the group already",
+    NotInGroup "not_in_group" NOT_FOUND "The person is not in the group",
+    AlreadyHasAccess "already_has_access" CONFLICT "The access was given before",
+    AppIsPublic "app_is_public" CONFLICT "The app has no secret",
+    AgentNeedsRole "agent_needs_role" UNPROCESSABLE_ENTITY "A new agent needs a role",
+    AgentHasAnotherRole "agent_has_another_role" CONFLICT "The agent has another role",
+    VersionOld "version_old" PRECONDITION_FAILED "It was changed since you read it",
+    RemovedMeanwhile "removed_meanwhile" CONFLICT "Something this names was removed a moment ago",
+    IdempotencyKeyReused "idempotency_key_reused" CONFLICT "The Idempotency-Key was used for something else",
+    MadeAndRemoved "made_and_removed" CONFLICT "This was done before, and what it made was removed since",
+
+    // Whether Hallkeep can answer.
+    NotSetUp "not_set_up" SERVICE_UNAVAILABLE "Hallkeep is not set up yet",
+    TookTooLong "took_too_long" SERVICE_UNAVAILABLE "Hallkeep could not answer in time",
+    DatabaseUnavailable "database_unavailable" SERVICE_UNAVAILABLE "The database cannot be reached",
+    DatabaseBusy "database_busy" SERVICE_UNAVAILABLE "Hallkeep is doing as much as it can",
+    DatabaseInterrupted "database_interrupted" SERVICE_UNAVAILABLE "The database went away in the middle",
+    Failed "failed" INTERNAL_SERVER_ERROR "Something went wrong in Hallkeep",
+}
+
+/// One thing that is wrong with what was sent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, ToSchema)]
+pub struct Fault {
+    /// Where it is: a field such as `oidc.redirect_addresses[0]`, or the name of a parameter or a
+    /// header.
+    #[schema(example = "oidc.redirect_addresses[0]")]
+    pub field: String,
+    pub code: Code,
+    /// What is wrong.
+    pub detail: String,
+    /// What to do about it.
+    pub fix: String,
+}
+
+/// Why something was not done.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Problem {
+    pub code: Code,
+    pub detail: String,
+    pub fix: String,
+    pub faults: Vec<Fault>,
+    /// After how many seconds to try again.
+    pub retry_after: Option<u64>,
+}
+
+/// An error, as `application/problem+json`. Decide by `code`. `fix` says what to do.
+#[derive(Serialize, ToSchema)]
+#[schema(title = "Problem", as = Problem, example = json!({
+    "type": "about:blank",
+    "status": 422,
+    "code": "request_wrong",
+    "title": "The request cannot be taken as it is",
+    "detail": "One thing is wrong with it, and nothing was changed.",
+    "fix": "Give an address that begins with https://.",
+    "field": "oidc.redirect_addresses[0]",
+    "faults": [{
+        "field": "oidc.redirect_addresses[0]",
+        "code": "value_wrong",
+        "detail": "This begins with http://, so a code sent there could be read on the way.",
+        "fix": "Give an address that begins with https://."
+    }],
+    "reference": "7F3K-20QX"
+}))]
+pub struct ProblemShown {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    /// The status of the answer.
+    status: u16,
+    code: Code,
+    /// The same for every problem with this code.
+    title: &'static str,
+    /// What is wrong this time.
+    detail: String,
+    /// What to do about it.
+    fix: String,
+    /// The one field that is wrong. When there are several, look in `faults`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    field: Option<String>,
+    /// Everything that is wrong with what was sent, all at once.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    faults: Vec<Fault>,
+    /// Finds the line in Hallkeep's log.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reference: Option<String>,
+}
+
+impl Fault {
+    pub fn new(
+        field: impl Into<String>,
+        code: Code,
+        detail: impl Into<String>,
+        fix: impl Into<String>,
+    ) -> Self {
+        Self {
+            field: field.into(),
+            code,
+            detail: detail.into(),
+            fix: fix.into(),
+        }
+    }
+}
+
+impl From<Fault> for Problem {
+    fn from(fault: Fault) -> Self {
+        Self::faults(vec![fault])
+    }
+}
+
+const NOT_PERMITTED_FIX: &str = "Ask for a key with a role that has it. \"GET /api/v1/me\" says what this caller may do and where.";
+const TRY_AGAIN: &str = "Nothing was changed. Try again in a moment.";
+
+impl Problem {
+    pub fn new(code: Code, detail: impl Into<String>, fix: impl Into<String>) -> Self {
+        Self {
+            code,
+            detail: detail.into(),
+            fix: fix.into(),
+            faults: Vec::new(),
+            retry_after: None,
+        }
+    }
+
+    /// All that is wrong with what was sent. There is at least one.
+    pub fn faults(faults: Vec<Fault>) -> Self {
+        let (detail, fix) = match faults.as_slice() {
+            [only] => (
+                "One thing is wrong with it, and nothing was changed.".to_owned(),
+                only.fix.clone(),
+            ),
+            _ => (
+                format!(
+                    "{} things are wrong with it, and nothing was changed.",
+                    faults.len()
+                ),
+                "Correct everything in \"faults\", then send it again.".to_owned(),
+            ),
+        };
+        Self {
+            faults,
+            ..Self::new(Code::RequestWrong, detail, fix)
+        }
+    }
+
+    /// Something of ours did not work. What it was goes to the log only.
+    pub fn failed(error: impl std::fmt::Display) -> Self {
+        tracing::error!("the API could not do its work: {error}");
+        Self::new(
+            Code::Failed,
+            "This is a fault in Hallkeep, and nothing you did.",
+            "Look whether it was done, then try again. If it goes on, give the reference to whoever runs Hallkeep.",
+        )
+    }
+
+    pub fn not_permitted(role: Role, permission: Permission) -> Self {
+        let has: Vec<_> = Role::ALL
+            .into_iter()
+            .filter(|role| role.may(permission))
+            .map(Role::as_str)
+            .collect();
+        Self::new(
+            Code::NotPermitted,
+            format!(
+                "This needs the permission {}. The caller's role here is {}, which does not have it. These have it: {}.",
+                name_of(permission),
+                role.as_str(),
+                has.join(", ")
+            ),
+            NOT_PERMITTED_FIX,
+        )
+    }
+
+    pub fn not_found(thing: Thing) -> Self {
+        let (code, what, list) = match thing {
+            Thing::Person => (Code::PersonNotFound, "person", "people"),
+            Thing::Group => (Code::GroupNotFound, "group", "groups"),
+            Thing::App => (Code::AppNotFound, "app", "apps"),
+            Thing::Access => (Code::AccessNotFound, "access", "access"),
+            Thing::Key => (Code::KeyNotFound, "key", "keys"),
+        };
+        let by = match thing {
+            Thing::App | Thing::Group => "id or short name",
+            Thing::Person | Thing::Access | Thing::Key => "id",
+        };
+        Self::new(
+            code,
+            format!("The organization has no {what} with this {by}. It may have been removed."),
+            format!(
+                "List what there is with \"GET /api/v1/organizations/{{organization}}/{list}\", and use the {by} from there."
+            ),
+        )
+    }
+
+    /// When what is missing was named in this field or parameter, and not in the address.
+    pub fn at(self, field: &str) -> Self {
+        if self.code.status() != StatusCode::NOT_FOUND {
+            return self;
+        }
+        Fault::new(field, self.code, self.detail, self.fix).as_problem()
+    }
+
+    /// Puts what was asked for in the place of the names in braces, such as `{organization}`, so
+    /// that what `fix` says to do can be done as it stands.
+    pub fn filled_in(mut self, names: &BTreeMap<String, String>) -> Self {
+        for (name, value) in names {
+            // Anything else was no id and no short name, and is not worth repeating.
+            if value.len() <= 63 && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-') {
+                let name = format!("{{{name}}}");
+                self.fix = self.fix.replace(&name, value);
+                for fault in &mut self.faults {
+                    fault.fix = fault.fix.replace(&name, value);
+                }
+            }
+        }
+        self
+    }
+
+    pub fn into_shown(self, reference: Option<String>) -> ProblemShown {
+        let field = match self.faults.as_slice() {
+            [only] => Some(only.field.clone()),
+            _ => None,
+        };
+        ProblemShown {
+            kind: "about:blank",
+            status: self.code.status().as_u16(),
+            code: self.code,
+            title: self.code.title(),
+            detail: self.detail,
+            fix: self.fix,
+            field,
+            faults: self.faults,
+            reference,
+        }
+    }
+}
+
+/// The name a permission has in answers.
+pub fn name_of(permission: Permission) -> String {
+    match serde_json::to_value(permission) {
+        Ok(serde_json::Value::String(name)) => name,
+        _ => String::new(),
+    }
+}
+
+impl From<KeyRefused> for Problem {
+    fn from(refused: KeyRefused) -> Self {
+        let (code, detail) = match refused {
+            KeyRefused::Unknown => (Code::KeyUnknown, "This server does not know the key."),
+            KeyRefused::Ended => (Code::KeyEnded, "Someone ended this key, or its agent."),
+            KeyRefused::Expired => (Code::KeyExpired, "The key was good until its end date."),
+        };
+        let fix = match refused {
+            KeyRefused::Unknown => {
+                "Check that all of the key was copied, and that it is for this server."
+            }
+            KeyRefused::Ended | KeyRefused::Expired => {
+                "Trying again does not help. Ask an admin of the organization for a new key."
+            }
+        };
+        Self::new(code, detail, fix)
+    }
+}
+
+impl From<NotAllowed> for Problem {
+    fn from(why: NotAllowed) -> Self {
+        match why {
+            NotAllowed::Permission => Self::new(
+                Code::NotPermitted,
+                "The caller may not do this any more. Its role was changed or taken a moment ago.",
+                NOT_PERMITTED_FIX,
+            ),
+            NotAllowed::AboveOwnRole => Self::new(
+                Code::RoleAboveOwn,
+                "Nobody can hand out, change or take away a role above their own.",
+                "Choose a role up to your own, or ask someone who has the higher one.",
+            ),
+            NotAllowed::LastOwner => Self::new(
+                Code::LastOwner,
+                "This is the last owner, and an organization always has one.",
+                "Make someone else an owner first.",
+            ),
+        }
+    }
+}
+
+impl From<Reason> for Problem {
+    /// Why a person may not act in an organization. That they are no member of it is not said here:
+    /// for them the organization is not there.
+    fn from(reason: Reason) -> Self {
+        let (code, fix) = match &reason {
+            Reason::ProofMissing(Missing::SignIn) => (
+                Code::SignInMissing,
+                "Sign in at Hallkeep's own address, then send this again.",
+            ),
+            Reason::ProofMissing(Missing::Method(_)) => (
+                Code::SignInMethodMissing,
+                "Sign in again in a way the organization accepts.",
+            ),
+            Reason::ProofMissing(Missing::SecondStep) => {
+                (Code::SecondStepMissing, "Complete a second step.")
+            }
+            Reason::Disabled => (
+                Code::PersonDisabled,
+                "Whoever runs Hallkeep can turn it on again.",
+            ),
+            Reason::AppOff | Reason::NotAMember | Reason::Ended | Reason::NoAccess => {
+                return Self::no_organization();
+            }
+        };
+        Self::new(code, reason.to_string(), fix)
+    }
+}
+
+impl Problem {
+    pub fn no_organization() -> Self {
+        Self::new(
+            Code::OrganizationNotFound,
+            "There is no organization with this id or short name that this caller can see.",
+            "\"GET /api/v1/me\" lists the organizations this caller can use, with their ids and short names.",
+        )
+    }
+}
+
+impl From<Failure> for Problem {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::NotFound(thing) => Self::not_found(thing),
+            Failure::NotAllowed(why) => why.into(),
+            Failure::NameTaken => Fault::new(
+                "name",
+                Code::NameTaken,
+                "Something of this kind in the organization has this name already.",
+                "Choose another name, or change the one that is there.",
+            )
+            .as_problem(),
+            Failure::AlreadyInGroup => Self::new(
+                Code::AlreadyInGroup,
+                "Nothing was changed.",
+                "There is nothing left to do.",
+            ),
+            Failure::NotInGroup => Self::new(
+                Code::NotInGroup,
+                "Nothing was changed.",
+                "There is nothing to take away. \"GET /api/v1/organizations/{organization}/groups/{group}/members\" lists who is in it.",
+            ),
+            Failure::AlreadyHasAccess => Self::new(
+                Code::AlreadyHasAccess,
+                "This person or group was given access to this app before. Nothing was changed.",
+                "There is nothing left to do.",
+            ),
+            Failure::AppIsPublic => Self::new(
+                Code::AppIsPublic,
+                "The app was added as one that cannot keep a secret, so it has none and uses PKCE.",
+                "Connect it without a secret. If it can keep one, remove it and add it again without \"public\".",
+            ),
+            Failure::PublicNeedsPkce => Fault::new(
+                "oidc.pkce_required",
+                Code::ValueWrong,
+                "An app without a secret has nothing but PKCE to show that it is the one that asked.",
+                "Leave this true.",
+            )
+            .into(),
+            Failure::AgentNeedsRole => Fault::new(
+                "role",
+                Code::AgentNeedsRole,
+                "There is no agent with this name yet, so the key would be for a new one.",
+                "Say its role: auditor, admin or owner. If the agent is there, check its name in \"GET /api/v1/organizations/{organization}/keys\".",
+            )
+            .as_problem(),
+            Failure::AgentHasRole(role) => Fault::new(
+                "role",
+                Code::AgentHasAnotherRole,
+                format!(
+                    "There is an agent with this name, and its role is {}. A key does not change that.",
+                    role.as_str()
+                ),
+                "Leave the role out to give this agent another key, or choose another name to make a new agent.",
+            )
+            .as_problem(),
+            Failure::VersionOld(now) => Self::new(
+                Code::VersionOld,
+                format!("It is at version {now} now. Nothing was changed."),
+                format!(
+                    "Read it again, see whether your change still fits, and send that with If-Match: \"{now}\"."
+                ),
+            ),
+            Failure::Gone => Self::new(
+                Code::RemovedMeanwhile,
+                "Nothing was changed.",
+                "Read what is there now, then decide again.",
+            ),
+            Failure::OnceReused => Fault::new(
+                "Idempotency-Key",
+                Code::IdempotencyKeyReused,
+                "This caller sent the same key within the last day with a different request. Nothing was done.",
+                "Make a new key for each new thing. Use one again only to repeat the very same request.",
+            )
+            .as_problem(),
+            Failure::OnceGone => Self::new(
+                Code::MadeAndRemoved,
+                "The same request was done before. Nothing was done now.",
+                "To make it again, send it with a new Idempotency-Key.",
+            ),
+            Failure::Invalid(rule) => Self::new(
+                Code::ValueWrong,
+                format!("A value breaks the rule {rule}. Nothing was changed."),
+                "Look at the values you sent: names, titles and addresses have limits, which the description at /api/openapi.json gives.",
+            ),
+            Failure::Unavailable => Self {
+                retry_after: Some(5),
+                ..Self::new(
+                    Code::DatabaseUnavailable,
+                    "Hallkeep could not reach its database.",
+                    TRY_AGAIN,
+                )
+            },
+            Failure::Busy => Self {
+                retry_after: Some(5),
+                ..Self::new(
+                    Code::DatabaseBusy,
+                    "Every connection to the database was in use.",
+                    TRY_AGAIN,
+                )
+            },
+            Failure::Interrupted => Self::new(
+                Code::DatabaseInterrupted,
+                "The connection was lost while this was being saved, so it may or may not have been done.",
+                "Look whether it was done before you send it again. With the same Idempotency-Key, sending it again is safe.",
+            ),
+            Failure::Fault => Self::failed("the store refused what it was asked"),
+        }
+    }
+}
+
+impl Fault {
+    /// A problem that has a code of its own and is still about one field.
+    pub fn as_problem(self) -> Problem {
+        Problem {
+            faults: vec![self.clone()],
+            ..Problem::new(self.code, self.detail, self.fix)
+        }
+    }
+}
+
+impl IntoResponse for Problem {
+    fn into_response(self) -> Response {
+        let (code, retry_after) = (self.code, self.retry_after);
+        let reference = hallkeep_keys::new_reference().ok();
+        tracing::info!(reference, code = code.as_str(), "the API refused a request");
+        let shown = self.into_shown(reference);
+        let body = serde_json::to_string(&shown).unwrap_or_default();
+        let mut response = (code.status(), body).into_response();
+        let headers = response.headers_mut();
+        let json = HeaderValue::from_static("application/problem+json");
+        headers.insert(header::CONTENT_TYPE, json);
+        if code.status() == StatusCode::UNAUTHORIZED {
+            let bearer = HeaderValue::from_static("Bearer realm=\"hallkeep\"");
+            headers.insert(header::WWW_AUTHENTICATE, bearer);
+        }
+        if let Some(seconds) = retry_after {
+            headers.insert(HeaderName::from_static("retry-after"), seconds.into());
+        }
+        response
+    }
+}

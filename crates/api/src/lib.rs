@@ -2,3 +2,151 @@
 //! (ADR 0005), with its OpenAPI description. It exports its routes for `hallkeep` to mount. It
 //! depends on `core`, and on `keys` for the keys callers show; never on `store`, `oidc` or
 //! `signin`. What it reads and writes goes through traits in `core`.
+//!
+//! A route is one [`Route`] in the list of its module. There it says the permission it needs, what it
+//! takes and what it answers, and nothing else has to be done for it to be checked, served and
+//! described. After a change to one, `docs/api/openapi.json` is written again:
+//!
+//! ```text
+//! HALLKEEP_WRITE=1 cargo test -p hallkeep --test api description
+//! ```
+
+use std::any::Any;
+use std::sync::{Arc, OnceLock};
+
+use axum::Router;
+use axum::extract::Request;
+use axum::http::{HeaderValue, header};
+use axum::middleware::{Next, from_fn};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{MethodFilter, MethodRouter, get, on};
+use hallkeep_core::{AccessStorage, Installation, KeyStorage, Management, Sessions, SignIns};
+use tower_http::catch_panic::CatchPanicLayer;
+
+mod access;
+mod apps;
+mod caller;
+mod description;
+mod fields;
+mod groups;
+mod keys;
+mod limits;
+mod log;
+mod me;
+mod people;
+mod problem;
+mod route;
+mod rules;
+mod shown;
+
+pub use description::description;
+pub use problem::{Code, Fault, Problem};
+pub use route::Route;
+
+/// What the API needs of the database.
+pub trait Storage:
+    Management + KeyStorage + AccessStorage + Sessions + SignIns + Clone + 'static
+{
+}
+
+impl<S: Management + KeyStorage + AccessStorage + Sessions + SignIns + Clone + 'static> Storage
+    for S
+{
+}
+
+/// What every request has.
+struct App<S> {
+    storage: S,
+    /// Read once: it never changes after setup.
+    issuer: OnceLock<Arc<str>>,
+    limiter: limits::Limiter,
+}
+
+impl<S: Storage> App<S> {
+    async fn issuer(&self) -> Result<Arc<str>, Problem> {
+        if let Some(issuer) = self.issuer.get() {
+            return Ok(issuer.clone());
+        }
+        let installation = self.storage.installation().await.map_err(caller::failed)?;
+        let Installation { issuer, .. } = installation.ok_or_else(|| {
+            Problem::new(
+                Code::NotSetUp,
+                "This Hallkeep has no organization and no owner yet, so there is nothing to call.",
+                "Open the link that it printed when it started, or print another with \"hallkeep setup-link\" on its machine.",
+            )
+        })?;
+        Ok(self.issuer.get_or_init(|| issuer.into()).clone())
+    }
+}
+
+/// Every route there is.
+pub fn table<S: Storage>() -> Vec<Route<S>> {
+    [
+        me::routes(),
+        people::routes(),
+        groups::routes(),
+        apps::routes(),
+        access::routes(),
+        keys::routes(),
+        log::routes(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// Everything under `/api`.
+pub fn routes<S: Storage>(storage: S) -> Router {
+    let app = Arc::new(App {
+        storage,
+        issuer: OnceLock::new(),
+        limiter: limits::Limiter::default(),
+    });
+    let description: Arc<str> = description::description::<S>().to_string().into();
+    let mut router = Router::new().route(
+        "/openapi.json",
+        get(async move || ([(header::CONTENT_TYPE, "application/json")], description.to_string())),
+    );
+    for route in table::<S>() {
+        let path = route.whole_path();
+        let path = path.trim_start_matches("/api");
+        router = router.route(path, serve(route, app.clone()));
+    }
+    let router = router
+        .method_not_allowed_fallback(async || {
+            Problem::new(
+                Code::MethodNotAllowed,
+                "There is something at this address, and it does not take this method.",
+                "The header \"Allow\" of this answer names those it takes. To change something, use PATCH and not PUT.",
+            )
+        })
+        .fallback(async || route::no_route())
+        .layer(CatchPanicLayer::custom(panicked))
+        .layer(from_fn(dress));
+    Router::new().nest("/api", router)
+}
+
+fn serve<S: Storage>(route: Route<S>, app: Arc<App<S>>) -> MethodRouter {
+    // Every method that is used here has a filter, and `every_route_is_served` calls them all.
+    let method = MethodFilter::try_from(route.method.clone()).unwrap_or(MethodFilter::GET);
+    let route = Arc::new(route);
+    on(method, move |request: Request| {
+        route.clone().answer(app.clone(), request)
+    })
+}
+
+/// The panic itself has been written to the log by then.
+fn panicked(_: Box<dyn Any + Send>) -> Response {
+    Problem::failed("a request made the API panic").into_response()
+}
+
+/// An answer can hold a secret or names, so it is kept nowhere, and is never taken for a page.
+async fn dress(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    let mut say = |name, value| headers.insert(name, HeaderValue::from_static(value));
+    say(header::CACHE_CONTROL, "no-store");
+    say(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    say(header::CONTENT_SECURITY_POLICY, "default-src 'none'; frame-ancestors 'none'");
+    response
+}

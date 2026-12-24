@@ -56,7 +56,8 @@ pub fn router(
         .route("/readyz", get(ready))
         .with_state(store.clone());
     let pages = hallkeep_signin::routes(store.clone(), address, set_up);
-    limited(health.merge(pages), limits.request)
+    let api = hallkeep_api::routes(store.clone());
+    limited(health.merge(pages).merge(api), limits.request)
 }
 
 fn limited(routes: Router, limit: Duration) -> Router {
