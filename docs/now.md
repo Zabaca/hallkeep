@@ -9,7 +9,7 @@ Rewritten by the lead at each step. Git wins where they disagree.
 | 05 | `05-api`, PR 9 | `../hallkeep-wt/05` | fix round 1: two blocking (changes of an ended key; input that panics or is answered at length), nine smaller | fixing |
 | 06 | `06-openid-connect` | `../hallkeep-wt/06` | builder, on top of `05-api`; merges its fixes when they land | sent |
 
-**Next:** second look at 05 and merge; bring `main` into 06; then 07 and the OpenID suite, then 10.
+**Next:** second look at 05 and merge; bring `main` into 06; then 07 and the OpenID suite, then 10. All specs to the end are written; a spec is brought up to date before its builder starts.
 
 **Waits on the owner:** nothing.
 
