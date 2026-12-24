@@ -7,6 +7,9 @@
 node_modules/
 tmp/
 
+# What the OpenID suite said (node_modules is above)
+conformance/results/
+
 # The console (node_modules is above)
 console/dist/
 console/test-results/

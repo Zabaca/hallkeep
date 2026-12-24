@@ -1,0 +1,15 @@
+{
+	auto_https disable_redirects
+	admin off
+	skip_install_trust
+}
+
+https://login.example.com {
+	tls internal
+	reverse_proxy hallkeep:8080
+}
+
+https://suite.example.com {
+	tls internal
+	reverse_proxy suite:8080
+}

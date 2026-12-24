@@ -3,7 +3,8 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { App } from "./app.ts";
-import { Device, expect, type Hallkeep, setUp, test } from "./hallkeep.ts";
+import { Device } from "./device.ts";
+import { expect, type Hallkeep, setUp, test } from "./hallkeep.ts";
 
 const access = ["--app", "wiki", "--person", "robin@example.com"];
 

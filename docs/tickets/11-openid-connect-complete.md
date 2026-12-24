@@ -16,6 +16,12 @@
 - **Signing out, sent to the apps** (back-channel): a job for each app session, tried again with growing delays, given up after a day and written down. The address is the app's registered one, never a private network address unless the operator allows it. Offboarding, disabling someone and ending access use the same jobs.
 - The jobs' runner itself (one table, several copies of the program, a crash in the middle), which ticket 33 uses again.
 
+- **Left by the review of 06:**
+  - A request that says something it cannot mean is refused, not passed over: `"essential": "true"` as text, `claims` whose `id_token` is a list or text, an unknown `prompt` (`wanted.rs`).
+  - A browser with very many request cookies is told to drop a few at a time, not all in one answer (`authorize.rs`).
+  - A public app that is sent a secret gets the same answer as an unknown one (`token.rs`).
+  - Whoever opens an app in the moment it is removed gets `Error::Reference` from `issue_code`: say what happened, on a page.
+
 ## Done when
 
 The OpenID suite's RP-Initiated and Back-Channel Logout plans pass beside Config and Basic. Ending someone's membership ends their Grafana session's refresh within one request. Refusals have tests that swap one thing at a time; 50 refreshes at once leave one family alive or none.

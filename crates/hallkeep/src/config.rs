@@ -41,6 +41,17 @@ pub struct AddressSetting {
 }
 
 #[derive(Args)]
+pub struct ListenSetting {
+    /// The address and port to listen on. A proxy that speaks https goes in front of it.
+    /// [default: 127.0.0.1:8080]
+    #[arg(long, env = "HALLKEEP_LISTEN")]
+    listen: Option<String>,
+    /// A file with that in it.
+    #[arg(long, env = "HALLKEEP_LISTEN_FILE", value_name = "FILE")]
+    listen_file: Option<PathBuf>,
+}
+
+#[derive(Args)]
 pub struct ServeSettings {
     #[command(flatten)]
     pub database: DatabaseSetting,
@@ -56,13 +67,8 @@ pub struct ServeSettings {
     key_ring_file: Option<PathBuf>,
     #[command(flatten)]
     pub address: AddressSetting,
-    /// The address and port to listen on. A proxy that speaks https goes in front of it.
-    /// [default: 127.0.0.1:8080]
-    #[arg(long, env = "HALLKEEP_LISTEN")]
-    listen: Option<String>,
-    /// A file with that in it.
-    #[arg(long, env = "HALLKEEP_LISTEN_FILE", value_name = "FILE")]
-    listen_file: Option<PathBuf>,
+    #[command(flatten)]
+    listen: ListenSetting,
     /// How logs are written.
     #[arg(long, env = "HALLKEEP_LOG_FORMAT", default_value = "text")]
     pub log_format: LogFormat,
@@ -237,7 +243,7 @@ impl ServeSettings {
             .map_err(|error| faults.add(format!("{error} [{}]", error.code())))
             .ok();
         let address = self.address.read(&mut faults);
-        let listen = self.listen(&mut faults);
+        let listen = self.listen.read(&mut faults);
         if let (
             Some(database_url),
             Some(connections),
@@ -283,8 +289,16 @@ impl ServeSettings {
         }
         connections
     }
+}
 
-    fn listen(&self, faults: &mut Faults) -> Option<SocketAddr> {
+impl ListenSetting {
+    /// For a command that needs nothing else.
+    pub fn alone(&self) -> Result<SocketAddr, Faults> {
+        let mut faults = Faults::default();
+        self.read(&mut faults).ok_or(faults)
+    }
+
+    fn read(&self, faults: &mut Faults) -> Option<SocketAddr> {
         let setting = Setting {
             name: "The address to listen on",
             variable: "HALLKEEP_LISTEN",

@@ -1,18 +1,20 @@
 # 10. What the tickets of stage 2 share
 
-**Outcome:** tickets 11 to 17 can be built side by side without two of them changing the same line.
+**Outcome:** tickets 10b to 17 can be built side by side without two of them changing the same line. The first wave is 10b, 11, 14 and 15; the second 12, 13, 16 and 17; then 18.
 
-**Read:** the specs of 11 to 18, the results of 02 to 07, ADRs 0002, 0006, 0007.
+**Read:** the specs of 10b to 18, the results of 02 to 07 and 21, ADRs 0002, 0006, 0007.
 
 **Owns:** everything, for as long as it takes. Nobody else builds meanwhile.
 
 ## Build
 
-- **One migration for the stage,** with every table and column that 11 to 18 name: tries (R25), codes sent by email, recovery links, second steps not yet proven, mail settings, front checks, approvals, plans, which file manages an object, `version` on everything that a `PATCH` can change (the console saves by it, so a route without one does not pass the walking test), an app's launch address and its logout addresses. Each with its walls, its policies, and a row in the tests that walk them.
+- **One migration for the stage,** with every table and column that 10b to 18 name: tries (R25), jobs, codes sent by email, recovery links, second steps not yet proven, mail settings, front checks, approvals, plans, which file manages an object, `version` on everything that a `PATCH` can change (the console saves by it, so a route without one does not pass the walking test), an app's launch address and its logout addresses. Each with its walls, its policies, and a row in the tests that walk them.
 - **Types and traits in `core`** for each: the ids, the audit events, the permissions, and the trait through which a face asks the store. Signatures only where the ticket itself will write the body.
 - **The dependencies,** added once and passed by `cargo deny`: `argon2`, `totp-rs`, `lettre`, and what files, MCP and the front check need. The crates `front-check`, `config` and `mcp`, empty, wired, and in the test of who may depend on whom.
 - **One module for each ticket** in `store` and `api`, empty and already listed, so that nobody edits a shared list. Where a list has to be shared (`NEEDS`, `every_change`, the API's description), split it into a part for each ticket.
-- **Limits on tries** (R25), because three tickets need the same one: counted in the database, by what is tried (a person, an address, a key's hash) and by where it comes from, and the same whether the person exists or not. A delay that grows, never a lock that lets a stranger shut someone out. A passkey is not held back by failed passwords. A flood of refusals does not flood the audit log: they are counted into one entry. Also what a stranger can make without signing in: rows for a passkey's first step (4000 in 5 s today), views of the no access page, unknown API keys. And a ceiling on open connections, with a time limit for one that says nothing, so that 120 idle ones do not keep everyone out, and one for an answer that nobody reads. Limits hold over all copies of the program, and a new key's first burst is the size it says.
+- **The limits on tries** (R25) are 10b's work. Here: their table, their trait in `core`, and a call at each place that needs one, which lets everything through until 10b writes the body.
+- **The jobs' runner** is 11's work, and 13 sends mail with it. Here: its table and its trait.
+- **The console's client** (`schema.ts`) is made from the API's description, so every ticket with a new route changes it. Say in `CLAUDE.md` that whoever merges second makes it again and does not merge it by hand.
 - Look at the whole of stage 1 with fresh eyes, and put right what two tickets did in two ways.
 - Left by the review of 03:
   - Rules of one organization that cannot be read or met (`methods: []`, `idle_minutes: 0`) stop a shared person from changing how they sign in anywhere, so they could not even remove a stolen passkey. Ask the usual rules in that organization's place, and refuse such rules when they are saved.
@@ -21,12 +23,6 @@
 
 - **What takes something away goes first** (05b): ending a membership, taking a role or access, disabling someone and ending an agent (13, 14, 17, 34) go through `Store::take_away`, never through an ordinary change, and what signs someone in holds a session with `hold`. Make a test that walks the store's changes and fails for one that takes something away the ordinary way.
 
-- **From the review of 06:**
-  - One machine without cookies filled all 20,000 places for waiting sign-ins in 34 seconds, and then nobody could begin to sign in to any app for up to 70 minutes. The limits on tries (R25) hold here too: a share for each network, only what has not expired counts, and people who are signed in or already waiting are never turned away. Done when one machine, trying for as long as it likes, keeps nobody else out.
-  - A request that says something it cannot mean is refused, not passed over: `"essential": "true"` as text, `claims` whose `id_token` is a list or text, an unknown `prompt` (`wanted.rs`).
-  - A browser with very many request cookies is told to drop a few at a time, not all in one answer (`authorize.rs`).
-  - A public app that is sent a secret gets the same answer as an unknown one (`token.rs`).
-
 ## Done when
 
-`scripts/check` passes with the empty modules in place, R25 has its tests (50 tries at once, over two copies of the program), and each of 11 to 18 can name the files that are its own.
+`scripts/check` passes with the empty modules in place, every table is in the tests that walk the walls, and each of 10b to 18 can name the files that are its own: write that list into this ticket's Result, and into each spec's **Owns** where it differs.

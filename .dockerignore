@@ -1,0 +1,13 @@
+# Only what the image is built from, so that nothing else changes it or gets into it.
+*
+!Cargo.toml
+!Cargo.lock
+!crates
+!console
+# What was built outside, which the image builds itself.
+console/dist
+console/node_modules
+console/e2e
+console/shots
+console/test-results
+console/playwright-report

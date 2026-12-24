@@ -1,7 +1,7 @@
 #![cfg(test)]
 
-use std::io::{BufRead, BufReader};
-use std::net::TcpListener;
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -65,6 +65,46 @@ fn a_new_key_ring_is_for_its_owner_only_and_never_overwritten() {
     assert!(String::from_utf8_lossy(&again.stderr).contains("already exists"));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), written);
     assert_eq!(files_in(&folder), 1);
+}
+
+/// As compose.yaml starts it each time.
+#[test]
+fn a_key_ring_that_is_there_can_be_kept_without_a_failure() {
+    let folder = folder();
+    let file = folder.path().join("key-ring");
+    let new = || {
+        let out = hallkeep(&["key-ring", "new", "--if-missing", file.to_str().unwrap()]);
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert!(new().contains("Wrote a new key ring"));
+    KeyRing::load(Some(&file), None).unwrap();
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert!(new().contains("left as it is"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), written);
+    assert_eq!(files_in(&folder), 1);
+}
+
+/// A damaged key ring can still be the only one there is, and part of it may be saved.
+#[test]
+fn a_file_that_is_no_key_ring_is_kept_too() {
+    let folder = folder();
+    let file = folder.path().join("key-ring");
+    for content in ["", "hk_ring_12", "hello"] {
+        std::fs::write(&file, content).unwrap();
+        for (arguments, code) in [
+            (["key-ring", "new", "--if-missing"].as_slice(), 0),
+            (&["key-ring", "new"], 1),
+        ] {
+            let out = hallkeep(&[arguments, &[file.to_str().unwrap()]].concat());
+            assert_eq!(out.status.code(), Some(code), "{content:?} {out:?}");
+            let said = [out.stdout, out.stderr].concat();
+            let said = String::from_utf8(said).unwrap();
+            assert!(said.contains("left as it is"), "{content:?} {said}");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), content);
+            assert_eq!(files_in(&folder), 1);
+        }
+    }
 }
 
 #[test]
@@ -234,6 +274,52 @@ async fn serve_starts_with_its_key_ring_and_stops_when_told() {
     let said = serve_refused(&[settings.as_slice(), &ring_given].concat());
     assert!(said.contains("[key_ring_wrong]"), "{said}");
     assert!(!said.contains(other.trim()) && !said.contains(ring.trim()));
+}
+
+/// Runs `hallkeep ready` against a server that answers with `status`, or against none.
+fn ready(status: Option<&str>) -> Output {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    let answering = status.map(|status| {
+        let answer = format!("HTTP/1.1 {status}\r\nconnection: close\r\n\r\n");
+        std::thread::spawn(move || {
+            let (mut asked, _) = server.accept().unwrap();
+            let mut first = String::new();
+            let mut lines = BufReader::new(asked.try_clone().unwrap());
+            lines.read_line(&mut first).unwrap();
+            while lines.read_line(&mut String::new()).unwrap() > 2 {}
+            asked.write_all(answer.as_bytes()).unwrap();
+            first
+        })
+    });
+    // As a container has it, where the server listens on every network.
+    let out = Command::new(env!("CARGO_BIN_EXE_hallkeep"))
+        .arg("ready")
+        .env("HALLKEEP_LISTEN", format!("0.0.0.0:{port}"))
+        .output()
+        .unwrap();
+    if let Some(answering) = answering {
+        // Had the command asked nothing, the server would wait for ever.
+        let _ = TcpStream::connect(("127.0.0.1", port));
+        assert_eq!(answering.join().unwrap(), "GET /readyz HTTP/1.1\r\n");
+    }
+    out
+}
+
+#[test]
+fn ready_says_whether_the_server_on_this_machine_is() {
+    let good = ready(Some("200 OK"));
+    assert!(good.status.success(), "{good:?}");
+    for (status, code) in [
+        (Some("503 Service Unavailable"), "[not_ready]"),
+        (Some("404 Not Found"), "[not_ready]"),
+        (None, "[not_running]"),
+    ] {
+        let bad = ready(status);
+        assert!(!bad.status.success(), "{status:?}");
+        let said = String::from_utf8(bad.stderr).unwrap();
+        assert!(said.contains(code), "{said}");
+    }
 }
 
 #[test]

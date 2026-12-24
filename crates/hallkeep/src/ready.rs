@@ -1,0 +1,39 @@
+//! `hallkeep ready`: asks the server that runs on this machine, as a container's health check does.
+
+use std::io::{self, Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::time::Duration;
+
+use crate::config::ListenSetting;
+
+/// Longer than the server itself waits for its database before it says no.
+const PATIENCE: Duration = Duration::from_secs(5);
+/// More than the server says, whoever it is that answers there.
+const LONGEST: u64 = 4096;
+
+pub fn ready(listen: &ListenSetting) -> Result<String, String> {
+    let address = listen.alone().map_err(|faults| faults.to_string())?;
+    let answer = ask(address).map_err(|error| {
+        format!(
+            "nothing answers at {address} ({}). Start it with \"hallkeep serve\", and give this command the same HALLKEEP_LISTEN. [not_running]",
+            error.kind()
+        )
+    })?;
+    if answer.starts_with(b"HTTP/1.1 200 ") {
+        Ok("Hallkeep is ready.".to_owned())
+    } else {
+        Err(format!(
+            "what answers at {address} does not say that it is ready. When that is Hallkeep, its database does not answer: see that Postgres runs, and read Hallkeep's log. [not_ready]"
+        ))
+    }
+}
+
+/// An address that stands for every network of this machine leads to this machine too.
+fn ask(address: SocketAddr) -> io::Result<Vec<u8>> {
+    let mut server = TcpStream::connect_timeout(&address, PATIENCE)?;
+    server.set_read_timeout(Some(PATIENCE))?;
+    server.write_all(b"GET /readyz HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n")?;
+    let mut answer = Vec::new();
+    server.take(LONGEST).read_to_end(&mut answer)?;
+    Ok(answer)
+}

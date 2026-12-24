@@ -40,6 +40,7 @@ step cargo test --quiet --locked "${packages[@]}"
 if [ $# -eq 0 ]; then
   if command -v bun >/dev/null; then
     step scripts/test-api-types
+    step bun --cwd=conformance test
     step scripts/test-browser
   else
     printf '\n== bun is not installed, so CI makes types of the API and goes through the pages in a browser\n'

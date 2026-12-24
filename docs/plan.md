@@ -18,13 +18,14 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 04 | First admin with a passkey, sign-in pages | 03 | merged |
 | 05 | API and command line: add an app, give access | 03 | merged |
 | 05b | Changes never hold up signing in | 05 | doing |
-| 06 | OpenID Connect: code flow, discovery, userinfo | 05 | done |
-| 07 | Container image, real Grafana, OpenID suite | 06 | review |
+| 06 | OpenID Connect: code flow, discovery, userinfo | 05 | merged |
+| 07 | Container image, real Grafana, OpenID suite | 06 | merged |
 | | **2. Company login** | | |
 | 10 | Contract: schema, types, routes, dependencies for stage 2 | 07 | todo |
+| 10b | Limits on tries: nobody is kept out by a stranger | 10 | todo |
 | 11 | OIDC complete: refresh, revocation, both logouts | 10 | todo |
-| 12 | Passwords with a second step, emailed codes, recovery | 10 | todo |
-| 13 | People, invitations and mail | 10 | todo |
+| 12 | Passwords with a second step, emailed codes, recovery | 10b | todo |
+| 13 | People, invitations and mail | 10b, 11 | todo |
 | 14 | Groups, roles, access and audit log in the API | 10 | todo |
 | 15 | Front check behind nginx, Caddy, Traefik, Envoy | 10 | todo |
 | 16 | Configuration files: export, plan, apply | 14 | todo |
@@ -33,7 +34,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | | **3. Console** | | |
 | 20 | Three design directions, one chosen | 00 | merged |
 | 21a | The console's kit: tokens, frame, parts | 20 | merged |
-| 21 | Console ground: generated client, signing in, built into the program | 21a, 05 | done |
+| 21 | Console ground: generated client, signing in, built into the program | 21a, 05 | merged |
 | 22 | Apps and test sign-in | 21, 18 | todo |
 | 23 | People, groups, offboarding | 21 | todo |
 | 24 | Audit log, settings, agents, approvals | 21, 17 | todo |

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Prints as many ports as asked for that nothing on this machine listens on, so that two runs of a test
+# at the same time do not meet. Needs bun.
+set -euo pipefail
+exec bun -e '
+  const taken = Array.from({ length: Number(process.argv.at(-1)) }, () =>
+    Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }),
+  );
+  console.log(taken.map(({ port }) => port).join(" "));
+  process.exit();
+' "$1"
