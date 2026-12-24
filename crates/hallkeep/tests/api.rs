@@ -1088,6 +1088,33 @@ async fn a_change_leaves_the_rest_and_an_old_one_is_refused() {
     assert_eq!(access["items"], json!([]));
 }
 
+/// PKCE is all that an app without a secret has to show that it is the one that asked.
+#[tokio::test]
+async fn an_app_without_a_secret_keeps_pkce() {
+    let api = Api::start().await;
+    let admin = api.admin(&api.fixture.a).await;
+    let mut public = wiki2();
+    public["name"] = json!("phone");
+    public["oidc"]["public"] = json!(true);
+    api.post(APPS, public, &admin).await.good();
+    let without = json!({ "oidc": { "pkce_required": false } });
+    let patch = async |app: &str, body: &Value| {
+        let path = format!("{APPS}/{app}");
+        api.send(api.request(&Method::PATCH, &path, &admin).json(body))
+            .await
+    };
+    let said = patch("phone", &without).await;
+    assert_eq!(
+        (said.status, &said.json()["field"]),
+        (422, &json!("oidc.pkce_required"))
+    );
+    let other = patch("phone", &json!({ "title": "Phone" })).await.good();
+    assert_eq!(other["oidc"]["pkce_required"], true);
+    // One with a secret may go without, for apps that cannot do it.
+    let wiki = patch("wiki", &without).await.good();
+    assert_eq!(wiki["oidc"]["pkce_required"], false);
+}
+
 #[tokio::test]
 async fn the_same_request_creates_once() {
     let api = Api::start().await;
@@ -1246,6 +1273,15 @@ async fn nobody_makes_or_ends_a_key_above_their_own_role() {
         .await
         .good();
     assert_eq!(again["ended_at"], ended["ended_at"]);
+    // That is written down once, since the second time nothing happened.
+    let log = "/api/v1/organizations/org-a/audit-log?kind=key_ended";
+    let log = api.get(log, &admin).await.good();
+    let told: Vec<_> = log["items"].as_array().unwrap().iter().collect();
+    assert_eq!(told.len(), 1);
+    assert_eq!(
+        told[0]["sentence"],
+        "deploy ended a key of the agent deploy."
+    );
     let all = api.get(keys, &admin).await.good();
     let one = all["items"]
         .as_array()
