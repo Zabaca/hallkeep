@@ -92,6 +92,24 @@ test("Escape that belongs to a menu, a dialog or a field leaves the thing open",
   await expect(thing).toBeVisible();
 });
 
+test("Escape twice before the page has moved goes back once", async ({ page }) => {
+  await visit(page, "people");
+  await visit(page, "apps");
+  await page.locator("main button[data-thing]", { hasText: "Figma" }).click();
+  await expect(page.getByRole("region", { name: "Figma" })).toBeFocused();
+  await page.evaluate(() => {
+    for (let i = 0; i < 2; i += 1) {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    }
+  });
+  await expect(page.getByRole("region", { name: "Figma" })).toBeHidden();
+  // A second step back would have landed on the page visited before.
+  await page.waitForTimeout(300);
+  expect(page.url()).toContain("view=apps");
+});
+
 test("going offline is said on the page, and unsaid", async ({ page, context }) => {
   await visit(page, "home");
   await context.setOffline(true);

@@ -81,7 +81,10 @@ const Answering = ({ changes, apply, refuse }: { changes: Change[]; apply: Act; 
           busyLabel={apply.busyLabel}
           aria-disabled={!allowed || refusing.busy}
           aria-describedby={allowed ? undefined : why}
-          onClick={() => applying.run(apply.action)}
+          onClick={() => {
+            refusing.clear();
+            applying.run(apply.action);
+          }}
         >
           {apply.label}
         </Button>
@@ -89,7 +92,10 @@ const Answering = ({ changes, apply, refuse }: { changes: Change[]; apply: Act; 
           busy={refusing.busy}
           busyLabel={refuse.busyLabel}
           aria-disabled={busy}
-          onClick={() => refusing.run(refuse.action)}
+          onClick={() => {
+            applying.clear();
+            refusing.run(refuse.action);
+          }}
         >
           {refuse.label}
         </Button>

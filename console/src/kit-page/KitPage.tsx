@@ -347,7 +347,10 @@ const Parts = () => {
         </Part>
 
         <Part id="secret" title="A secret, shown once">
-          <SecretOnce label="client secret" value="example-secret-9fK2-0Ol1-Iq7v-not-a-real-one" />
+          <SecretOnce
+            label="secret for Grafana"
+            value="example-secret-9fK2-0Ol1-Iq7v-not-a-real-one"
+          />
         </Part>
 
         <Part id="addresses" title="Two addresses compared">

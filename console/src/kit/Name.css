@@ -1,5 +1,7 @@
 /* A name may break between its words; its mark stays with the first. */
 .name {
+  /* A direction mark inside a name does not reorder the sentence around it. */
+  unicode-bidi: isolate;
   font-weight: 650;
   color: var(--name);
 }

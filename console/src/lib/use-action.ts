@@ -26,7 +26,8 @@ export const useAction = () => {
       await action();
       return true;
     } catch (thrown) {
-      if (alive.current) setProblem(toProblem(thrown));
+      // A copy, so that the same failure twice is still a new one to whoever watches.
+      if (alive.current) setProblem({ ...toProblem(thrown) });
       return false;
     } finally {
       running.current = false;

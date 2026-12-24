@@ -38,20 +38,34 @@ export interface Compared {
 }
 
 /** Marks only what differs inside a long part; a short one is marked whole. */
-const cut = (a: string, b: string): [[string, string, string], [string, string, string]] => {
+const cut = (first: string, second: string) => {
+  // By code point, so that no character is cut in half.
+  const a = [...first];
+  const b = [...second];
   let start = 0;
   while (start < a.length && start < b.length && a[start] === b[start]) start += 1;
   let end = 0;
   while (end < a.length - start && end < b.length - start && a.at(-1 - end) === b.at(-1 - end)) {
     end += 1;
   }
-  const of = (s: string): [string, string, string] => [
-    s.slice(0, start),
-    s.slice(start, s.length - end),
-    s.slice(s.length - end),
+  const of = (s: string[]): [string, string, string] => [
+    s.slice(0, start).join(""),
+    s.slice(start, s.length - end).join(""),
+    s.slice(s.length - end).join(""),
   ];
-  return [of(a), of(b)];
+  return [of(a), of(b)] as const;
 };
+
+/**
+ * An address as it can be read. A space, a control or direction mark, or a letter from another
+ * alphabet is spelled out: an address holds none of them, and unseen or mistaken for another
+ * it would make two different addresses look the same.
+ */
+export const legible = (text: string): string =>
+  text.replace(
+    /[^!-~]/gu,
+    (c) => `<U+${(c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}>`,
+  );
 
 /** The parts of two addresses, side by side. A part neither one has is left out. */
 export const compareAddresses = (sent: string, allowed: string): Compared[] => {

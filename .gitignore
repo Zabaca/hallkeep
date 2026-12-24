@@ -11,3 +11,5 @@ tmp/
 console/dist/
 console/test-results/
 console/playwright-report/
+# Pictures of the kit: CI keeps them with each run (`bun run shots` makes them here).
+console/shots/

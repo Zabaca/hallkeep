@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import { type Compared, compareAddresses } from "../lib/address.ts";
+import { type Compared, compareAddresses, legible } from "../lib/address.ts";
 import { words } from "./Addresses.words.ts";
 import { Breakable } from "./Breakable.tsx";
 import "./Addresses.css";
@@ -11,7 +11,7 @@ export interface Side {
 }
 
 const Part = ({ text }: { text: Compared["sent"] }) => {
-  const [before, differs, after] = text;
+  const [before = "", differs = "", after = ""] = text.map(legible);
   return (
     <>
       <Breakable text={before} />
@@ -77,14 +77,14 @@ export const Addresses = ({ sent, allowed }: { sent: Side; allowed: Side }) => {
       <div className="visually-hidden">
         {sides.map((side) => (
           <p key={side.key}>
-            {side.label}: {side.address}
+            {side.label}: {legible(side.address)}
           </p>
         ))}
       </div>
       <figcaption>
         {differing.length === 0
           ? words.same
-          : words.differ(differing.map((p) => words.part[p.part].toLowerCase()))}
+          : words.differ(differing.map((p) => words.part[p.part]))}
       </figcaption>
     </figure>
   );

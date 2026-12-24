@@ -68,7 +68,7 @@ export const Beside = ({
     if (open === undefined) return;
     const listen = (event: KeyboardEvent) => {
       // An open menu or dialog, or a field being typed in, has its own use for Escape.
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.key !== "Escape" || event.repeat || event.defaultPrevented) return;
       const at = event.target as HTMLElement;
       if (at.closest("input, textarea, select, [role=dialog], [role=alertdialog], [role=menu]")) {
         return;

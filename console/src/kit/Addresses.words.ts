@@ -12,5 +12,5 @@ export const words = {
   },
   none: "none",
   same: "The two addresses are the same, character for character.",
-  differ: (parts: string[]) => `They differ only in the ${list.format(parts)}.`,
+  differ: (parts: string[]) => `They differ only in the ${list.format(parts).toLowerCase()}.`,
 } as const;

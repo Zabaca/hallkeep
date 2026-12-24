@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { addressParts, compareAddresses, splitAddress } from "./address.ts";
+import { addressParts, compareAddresses, legible, splitAddress } from "./address.ts";
 
 const differing = (a: string, b: string) =>
   compareAddresses(a, b)
@@ -60,5 +60,21 @@ describe("compareAddresses", () => {
 
   test("leaves out a part neither address has", () => {
     expect(compareAddresses(base, base).map((c) => c.part)).toEqual(["scheme", "host", "path"]);
+  });
+});
+
+describe("legible", () => {
+  test("a character that cannot be seen, or can pass for another, is spelled out", () => {
+    expect(legible("/cb ")).toBe("/cb<U+0020>");
+    expect(legible("a\u200Bb\u202Ec\n")).toBe("a<U+200B>b<U+202E>c<U+000A>");
+    expect(legible("gr\u0430fana")).toBe("gr<U+0430>fana");
+    expect(legible(base)).toBe(base);
+  });
+
+  test("a difference is never cut through the middle of one character", () => {
+    const path = compareAddresses("x://h/\u{1F600}", "x://h/\u{1F601}").find(
+      (c) => c.part === "path",
+    );
+    expect(path?.sent).toEqual(["/", "\u{1F600}", ""]);
   });
 });
