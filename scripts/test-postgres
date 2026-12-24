@@ -16,18 +16,24 @@ fail() {
 
 command -v docker >/dev/null || fail "docker is not installed."
 
-if ! docker container inspect "$container" >/dev/null 2>&1; then
-  # Another worktree may create it at this same moment. Then this one fails, and theirs is used.
-  if ! error="$(docker create --name "$container" \
+create() {
+  docker create --name "$container" \
     --publish 127.0.0.1::5432 \
     --tmpfs /var/lib/postgresql:size=2g \
     --env POSTGRES_HOST_AUTH_METHOD=trust \
     "postgres:$version-alpine" \
     -c fsync=off -c synchronous_commit=off -c full_page_writes=off \
-    -c max_connections=1000 2>&1 >/dev/null)"; then
-    docker container inspect "$container" >/dev/null 2>&1 || fail "$error"
-  fi
-fi
+    -c max_connections=1000
+}
+
+# Another worktree may be creating it at this same moment. Docker then says the name is taken, a
+# while before the container can be used, so this one waits for it, up to two minutes.
+tries=0
+until docker container inspect "$container" >/dev/null 2>&1 || error="$(create 2>&1 >/dev/null)"; do
+  tries=$((tries + 1))
+  if [[ "$error" != *"already in use"* || "$tries" -ge 240 ]]; then fail "$error"; fi
+  sleep 0.5
+done
 error="$(docker start "$container" 2>&1 >/dev/null)" || fail "$error"
 
 # Over TCP, because the image first runs a server that answers only on its socket, to set itself up.
