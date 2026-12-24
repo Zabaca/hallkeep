@@ -1,5 +1,8 @@
 //! Agents and their keys.
 
+use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 use hallkeep_core::{
     Actor, AgentId, Key, KeyId, KeyRow, KeyStorage, Listed, Maker, MembershipId, Named,
     OrganizationId, Page, Role, Thing,
@@ -14,6 +17,7 @@ use crate::access::role;
 use crate::error::Result;
 use crate::manage::{listed, missing, role_in, rows_of};
 use crate::scope::{InOrganization, System, Tx};
+use crate::turns::Caller;
 
 /// $1 is the organization.
 macro_rules! select_keys {
@@ -72,8 +76,8 @@ fn read(row: &PgRow) -> Result<Key> {
 
 impl KeyStorage for Store {
     async fn key_row(&self, hash: [u8; 32]) -> Result<Option<KeyRow>> {
-        let caller = hash.first_chunk().copied().map(Uuid::from_bytes);
-        let (store, turn) = self.judge(caller.unwrap_or_default()).await?;
+        let (id, caller) = self.known.line(&hash);
+        let (store, turn) = self.judge(id, caller).await?;
         let found = store.system(System::FindKey, |mut tx| async move {
             let organization: Option<Uuid> =
                 sqlx::query_scalar("SELECT organization_id FROM keys WHERE hash = $1")
@@ -88,7 +92,46 @@ impl KeyStorage for Store {
         });
         let found = found.await;
         turn.done();
+        if let Ok(Some(key)) = &found {
+            self.known.note(hash, key);
+        }
         found
+    }
+}
+
+/// Whose the keys are that were looked up before, which never changes. It decides nothing but who
+/// waits for whom: a key is looked up each time.
+#[derive(Default)]
+pub(crate) struct Known(Mutex<HashMap<[u8; 32], (Uuid, Caller)>>);
+
+impl Known {
+    /// When there are more, all are forgotten, and found again as they are used.
+    const MOST: usize = 10_000;
+
+    /// The line that a key waits in to be looked up: that of its organization, or one of its own while
+    /// it is not known.
+    fn line(&self, hash: &[u8; 32]) -> (Uuid, Option<Caller>) {
+        let known = self.keys().get(hash).copied();
+        known.map_or_else(
+            || {
+                let own = hash.first_chunk().copied().unwrap_or_default();
+                (Uuid::from_bytes(own), None)
+            },
+            |(organization, caller)| (organization, Some(caller)),
+        )
+    }
+
+    fn note(&self, hash: [u8; 32], key: &KeyRow) {
+        let mut keys = self.keys();
+        if keys.len() >= Self::MOST {
+            keys.clear();
+        }
+        let caller = Caller::key(key.id, key.role);
+        keys.insert(hash, (key.organization.as_uuid(), caller));
+    }
+
+    fn keys(&self) -> MutexGuard<'_, HashMap<[u8; 32], (Uuid, Caller)>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -266,5 +309,36 @@ impl Tx<InOrganization> {
         .execute(self.connection())
         .await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_so_many_keys_are_known() {
+        let known = Known::default();
+        let key = KeyRow {
+            id: KeyId::new(),
+            expires_at: OffsetDateTime::now_utc(),
+            ended_at: None,
+            organization: OrganizationId::new(),
+            agent: AgentId::new(),
+            role: Role::Admin,
+            agent_ended_at: None,
+        };
+        let hash = |number: usize| {
+            let mut hash = [0; 32];
+            hash[..8].copy_from_slice(&number.to_be_bytes());
+            hash
+        };
+        for number in 1..=Known::MOST {
+            known.note(hash(number), &key);
+        }
+        assert_eq!(known.keys().len(), Known::MOST);
+        assert_eq!(known.line(&hash(1)).0, key.organization.as_uuid());
+        known.note(hash(0), &key);
+        assert_eq!(known.keys().len(), 1);
     }
 }

@@ -446,11 +446,11 @@ impl Store {
         done
     }
 
-    /// For finding out who `caller` is, by the id of their session or by their key. No list and no
-    /// change takes one of these connections, and each caller takes one at a time, so that whoever
-    /// ends a key gets as far as asking for it, whatever that key is asking for.
-    pub(crate) async fn judge(&self, caller: Uuid) -> Result<(Self, Turn)> {
-        self.turn(&self.callers, caller, None, &self.judging, Limits::USUAL)
+    /// For finding out who calls. No list and no change takes one of these connections, and the keys
+    /// of one organization, which `id` says, take half of them at most. So whoever ends a key gets as
+    /// far as asking for it, whatever that key is asking for. A session has a line of its own.
+    pub(crate) async fn judge(&self, id: Uuid, caller: Option<Caller>) -> Result<(Self, Turn)> {
+        self.turn(&self.callers, id, caller, &self.judging, Limits::USUAL)
             .await
     }
 

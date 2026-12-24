@@ -61,8 +61,10 @@ pub struct Store {
     /// For changes, of which each organization makes one at a time.
     changing: Lane,
     turns: Arc<Turns>,
-    /// Each caller is looked up by one connection at a time.
+    /// The keys of one organization, or one session, are looked up over half of the connections there
+    /// are for it, at most.
     callers: Arc<Turns>,
+    known: Arc<keys::Known>,
     /// Each organization reads over half of the connections there are for it, at most.
     readers: Arc<Turns>,
 }

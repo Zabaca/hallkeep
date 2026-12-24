@@ -12,7 +12,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use hallkeep_core::{Acting, Role, Through};
+use hallkeep_core::{Acting, KeyId, Role, Through};
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
@@ -78,6 +78,13 @@ impl From<&Acting> for Caller {
 }
 
 impl Caller {
+    pub fn key(id: KeyId, role: Role) -> Self {
+        Self {
+            through: Through::Key(id),
+            role,
+        }
+    }
+
     fn rank(self) -> (Role, bool) {
         (self.role, !matches!(self.through, Through::Key(_)))
     }
@@ -324,8 +331,8 @@ mod tests {
     use std::time::Duration;
 
     use hallkeep_core::{
-        AppChange, KeyId, KeyStorage, Management, Page, PersonId, Ref, SessionId, Sessions,
-        SignedInBy, decide_access, decide_inside,
+        AppChange, KeyStorage, Management, NewKey, Page, PersonId, Ref, SessionId, Sessions,
+        SignedInBy, decide_access, decide_inside, decide_key,
     };
     use sqlx::{AssertSqlSafe, Executor};
     use time::OffsetDateTime;
@@ -591,7 +598,9 @@ mod tests {
         let thief = inside(session.id).await.unwrap().unwrap();
         let admin = inside(a.admin.session).await.unwrap().unwrap();
 
-        let (_, _asks) = store.judge(session.id.as_uuid()).await.unwrap();
+        let one = session.id.as_uuid();
+        let (_, _asks) = store.judge(one, None).await.unwrap();
+        let (_, _asks_more) = store.judge(one, None).await.unwrap();
         let started = Instant::now();
         assert_eq!(store.whoami(&thief).await.err(), Some(Error::Busy));
         let took = started.elapsed();
@@ -605,9 +614,46 @@ mod tests {
         let opened = decide_access(&store, a.admin.person, a.app, None, session.id, now);
         assert!(opened.await.is_ok());
 
-        let (_, _asks) = store.judge(Uuid::from_bytes([2; 16])).await.unwrap();
+        let one = Uuid::from_bytes([2; 16]);
+        let (_, _asks) = store.judge(one, None).await.unwrap();
+        let (_, _asks_more) = store.judge(one, None).await.unwrap();
         assert_eq!(store.key_row([2; 32]).await.err(), Some(Error::Busy));
         assert_eq!(store.key_row([3; 32]).await, Ok(None));
+    }
+
+    /// Nobody in B waits for the keys of A, nor does a session of A's admin.
+    #[tokio::test]
+    async fn the_keys_of_an_organization_are_looked_up_over_half_of_the_connections() {
+        let fixture = Fixture::create().await;
+        let store = fixture.store.with_patience(Duration::from_millis(400));
+        let (a, b, now) = (&fixture.a, &fixture.b, OffsetDateTime::now_utc());
+        for (side, hash) in [(a, 1), (a, 2), (b, 3)] {
+            let new = NewKey {
+                agent: format!("agent-{hash}"),
+                role: Some(Role::Admin),
+                expires_at: now + time::Duration::DAY,
+                may_end_sooner: false,
+                hash: [hash; 32],
+            };
+            let by = Acting::operator(side.organization);
+            store.add_key(&by, &new, None, now).await.unwrap();
+        }
+        let look_up = async |hash| decide_key(&store, [hash; 32], now).await;
+        let thief = look_up(1).await.unwrap().unwrap();
+        let (id, caller) = (a.organization.as_uuid(), Some((&thief).into()));
+        let (_, first) = store.judge(id, caller).await.unwrap();
+        let (_, _second) = store.judge(id, caller).await.unwrap();
+        // The first time, it is not known whose a key is.
+        assert!(look_up(2).await.is_ok());
+        assert_eq!(look_up(2).await.err(), Some(Error::Busy));
+        assert_eq!(store.whoami(&thief).await.err(), Some(Error::Busy));
+        for _ in 0..2 {
+            assert!(look_up(3).await.is_ok());
+        }
+        let inside = decide_inside(&store, a.admin.person, a.organization, a.admin.session, now);
+        assert!(store.whoami(&inside.await.unwrap().unwrap()).await.is_ok());
+        first.done();
+        assert!(look_up(2).await.is_ok());
     }
 
     /// The other half is for other organizations.

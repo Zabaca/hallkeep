@@ -108,13 +108,11 @@ impl Store {
         W: Fn(Tx<InOrganization>) -> F + 'a,
         F: Future<Output = Result<(Tx<InOrganization>, T)>>,
     {
-        // By what let them in, not by who they are: a stolen key is not in the way of a new one.
-        let caller = match by.through() {
-            Through::Session { session, .. } => session.as_uuid(),
-            Through::Key(key) => key.as_uuid(),
-            Through::Machine => Uuid::nil(),
+        let (id, caller) = match by.through() {
+            Through::Session { session, .. } => (session.as_uuid(), None),
+            _ => (by.organization().as_uuid(), Some(by.into())),
         };
-        let (store, turn) = self.judge(caller).await?;
+        let (store, turn) = self.judge(id, caller).await?;
         let found = store.in_organization(by.organization(), work).await;
         turn.done();
         found
@@ -234,7 +232,7 @@ fn before<T>(found: Result<T>) -> Result<Made<T>> {
 
 impl Management for Store {
     async fn organizations_of(&self, session: &Session) -> Result<Vec<Mention<OrganizationId>>> {
-        let (store, turn) = self.judge(session.id.as_uuid()).await?;
+        let (store, turn) = self.judge(session.id.as_uuid(), None).await?;
         let found = store.as_person(session.person, |mut tx| async move {
             let mut organizations = tx.organizations().await?;
             organizations.retain(|one| session.tells_of(one.id));

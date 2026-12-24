@@ -29,7 +29,7 @@ impl AccessStorage for Store {
         let (store, turn) = match app {
             Some(_) => (self.clone(), None),
             None => {
-                let (store, turn) = self.judge(session.as_uuid()).await?;
+                let (store, turn) = self.judge(session.as_uuid(), None).await?;
                 (store, Some(turn))
             }
         };

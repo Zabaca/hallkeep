@@ -44,8 +44,8 @@ pub struct AddressSetting {
 pub struct ServeSettings {
     #[command(flatten)]
     pub database: DatabaseSetting,
-    /// How many connections to the database this copy opens at most, from 8 to 1000. Half are kept for
-    /// people who sign in. All copies together have to stay below what Postgres allows. [default: 20]
+    /// How many connections to the database this copy opens at most, from 8 to 1000. Two fifths are
+    /// kept for people who sign in. All copies together have to stay below what Postgres allows. [default: 20]
     #[arg(long, env = "HALLKEEP_DATABASE_CONNECTIONS", value_name = "NUMBER")]
     database_connections: Option<String>,
     /// A file with that in it.
