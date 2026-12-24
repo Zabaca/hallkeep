@@ -43,6 +43,7 @@ Two tests that fail today pass: one stuck change with 50 waiting in A, and 10 ke
 | What it costs | Of the 1000 changes sent at once, 210 to 270 are saved and the rest are told to try again. Before, most runs saved nearly all of them, in the time in which nobody could sign in |
 | The real program over HTTP, with 8 connections | 25 sign-ins with a passkey, one after another: the longest took 38 ms on a quiet server, 110 ms with 1000 changes sent at once, 127 ms with those and a stuck one. Every change was answered with 200 or `database_busy` |
 | Lines broken by hand | Eight: the two locks, the skipped session, the wait after a change that was given up, the connections for changes, the half of the time, and the two in the API. Each fails a test |
+| Mutants | 64 on this ticket's lines: 33 caught, 30 did not compile, none ran into the time limit. One survived: connections of one kind counted with those of another, which would call a database that is away busy. It is looked at now |
 
 **Decided here**
 
