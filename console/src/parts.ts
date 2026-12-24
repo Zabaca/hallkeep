@@ -1,0 +1,30 @@
+// Every part, in one place. scripts/size.ts builds this to say what the whole kit weighs.
+export { I18nProvider } from "react-aria-components";
+export { createRoot } from "react-dom/client";
+export * from "./frame/Beside.tsx";
+export * from "./frame/FindLine.tsx";
+export * from "./frame/Frame.tsx";
+export * from "./frame/States.tsx";
+export * from "./frame/use-open.ts";
+export * from "./kit/Addresses.tsx";
+export * from "./kit/Advanced.tsx";
+export * from "./kit/Button.tsx";
+export * from "./kit/Confirm.tsx";
+export * from "./kit/CopyAs.tsx";
+export * from "./kit/CopyButton.tsx";
+export * from "./kit/DataTable.tsx";
+export * from "./kit/Form.tsx";
+export * from "./kit/Loaded.tsx";
+export * from "./kit/Log.tsx";
+export * from "./kit/Name.tsx";
+export * from "./kit/Plan.tsx";
+export * from "./kit/ProblemView.tsx";
+export * from "./kit/Requests.tsx";
+export * from "./kit/RuledList.tsx";
+export * from "./kit/SecretOnce.tsx";
+export * from "./kit/Steps.tsx";
+export * from "./kit/Values.tsx";
+export * from "./kit/When.tsx";
+export * from "./theme/accent.ts";
+
+import "./styles/base.css";

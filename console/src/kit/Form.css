@@ -1,0 +1,55 @@
+.form {
+  display: grid;
+  gap: var(--space-6);
+}
+.field {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.field > label:not(.check),
+.field legend {
+  font-weight: 650;
+  padding: 0;
+}
+.field legend {
+  margin-block-end: var(--space-2);
+}
+.input {
+  width: 100%;
+  min-height: 3.125rem;
+  padding: 0 0.875rem;
+  border: 2px solid var(--edge);
+  border-radius: var(--radius-m);
+  background: var(--sheet);
+  font-size: 1.125rem;
+}
+.input.mono {
+  font-size: 1.0625rem;
+}
+.input:focus {
+  border-color: var(--ink);
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ink);
+}
+.input[aria-invalid="true"] {
+  border-color: var(--bad);
+}
+.input[aria-invalid="true"]:focus {
+  box-shadow: 0 0 0 2px var(--bad);
+}
+.checks {
+  display: grid;
+}
+.unsaved {
+  font-weight: 650;
+  font-size: var(--text-small);
+}
+@media (max-width: 53.75rem) {
+  .input {
+    font-size: 1rem;
+  }
+}

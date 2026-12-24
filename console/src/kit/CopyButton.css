@@ -1,0 +1,31 @@
+.copy {
+  display: grid;
+  justify-items: end;
+  gap: var(--space-1);
+  flex: none;
+}
+.copy-button {
+  min-width: 4.5rem;
+  min-height: 2.25rem;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-s);
+  background: transparent;
+  font-size: var(--text-small);
+  font-weight: 600;
+}
+.copy-button:hover {
+  border-color: var(--ink);
+}
+.copy-button[data-copied] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--sheet);
+}
+.copy-failed {
+  max-width: 16rem;
+  color: var(--bad);
+  font-size: var(--text-small);
+  font-weight: 600;
+  text-align: end;
+}

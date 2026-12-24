@@ -1,0 +1,36 @@
+/* A name may break between its words; its mark stays with the first. */
+.name {
+  /* A direction mark inside a name does not reorder the sentence around it. */
+  unicode-bidi: isolate;
+  font-weight: 650;
+  color: var(--name);
+}
+.name .icon {
+  width: 0.62em;
+  height: 0.62em;
+  margin-inline-end: 0.28em;
+  vertical-align: 0.04em;
+}
+.handle {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 650;
+  text-align: start;
+  text-decoration: underline 2px color-mix(in oklch, currentColor 40%, transparent);
+  text-underline-offset: 0.24em;
+  text-decoration-skip-ink: none;
+}
+.handle:hover {
+  text-decoration-color: currentColor;
+}
+.handle[aria-expanded="true"] {
+  background: var(--ink);
+  color: var(--ground);
+  text-decoration-color: transparent;
+  box-shadow: 0 0 0 3px var(--ink);
+  border-radius: 2px;
+}

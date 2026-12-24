@@ -1,0 +1,19 @@
+.problem {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-1) 0 var(--space-1) var(--space-4);
+  border-inline-start: 4px solid var(--bad);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.problem-title {
+  color: var(--bad);
+  font-weight: 700;
+}
+.problem-fix {
+  font-weight: 600;
+}
+.problem-code {
+  color: var(--ink-soft);
+  font-size: var(--text-small);
+}

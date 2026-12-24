@@ -1,0 +1,239 @@
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
+import type { Problem } from "../lib/problem.ts";
+import { useAction } from "../lib/use-action.ts";
+import { type Act, Button, type Tone } from "./Button.tsx";
+import { words } from "./Form.words.ts";
+import { ProblemView } from "./ProblemView.tsx";
+import "./Form.css";
+
+interface FormState {
+  problem: Problem | undefined;
+  register: (name: string) => () => void;
+}
+
+const FormContext = createContext<FormState>({ problem: undefined, register: () => () => {} });
+
+/** The problem of this field, if the form's problem is about it. */
+const useFieldProblem = (name: string): Problem | undefined => {
+  const { problem, register } = useContext(FormContext);
+  useEffect(() => register(name), [register, name]);
+  return problem?.field === name ? problem : undefined;
+};
+
+/**
+ * A form and its one way of failing: an error about a field is shown at that field, which
+ * gets the focus, even when it sits inside something closed; any other is shown above the
+ * button. The browser's own bubbles are off, so there is one way to read an error.
+ */
+export const Form = ({
+  label,
+  children,
+  submit,
+  tone = "main",
+  unsaved = false,
+  problem: given,
+  aside,
+  advanced,
+}: {
+  label: string;
+  children: ReactNode;
+  submit: Act;
+  tone?: Tone;
+  /** The caller knows the saved values, so it says when what is shown differs from them. */
+  unsaved?: boolean;
+  /** A problem the caller already has, before anything is sent. */
+  problem?: Problem | undefined;
+  /** Beside the button, such as "Copy as". */
+  aside?: ReactNode;
+  /** An `Advanced` part with its fields: below the button, as it is rarely needed. */
+  advanced?: ReactNode;
+}) => {
+  const action = useAction();
+  const problem = action.problem ?? given;
+  const [fields, setFields] = useState<ReadonlyMap<string, number>>(new Map());
+  const form = useRef<HTMLFormElement>(null);
+
+  const register = useCallback((name: string) => {
+    const count = (by: number) =>
+      setFields((old) => new Map(old).set(name, (old.get(name) ?? 0) + by));
+    count(1);
+    return () => count(-1);
+  }, []);
+
+  useEffect(() => {
+    const field = action.problem?.field;
+    if (field === undefined) return;
+    const element = form.current?.querySelector<HTMLElement>(`[name="${CSS.escape(field)}"]`);
+    if (element === null || element === undefined) return;
+    for (
+      let box = element.closest("details");
+      box;
+      box = box.parentElement?.closest("details") ?? null
+    ) {
+      box.open = true;
+    }
+    element.focus();
+  }, [action.problem]);
+
+  useEffect(() => {
+    if (!unsaved) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unsaved]);
+
+  const atField = problem?.field !== undefined && (fields.get(problem.field) ?? 0) > 0;
+
+  return (
+    <FormContext value={{ problem, register }}>
+      <form
+        ref={form}
+        className="form"
+        aria-label={label}
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          action.run(submit.action);
+        }}
+      >
+        {children}
+        {problem !== undefined && !atField && <ProblemView problem={problem} />}
+        <div className="buttons">
+          <Button type="submit" tone={tone} busy={action.busy} busyLabel={submit.busyLabel}>
+            {submit.label}
+          </Button>
+          {aside}
+          <span role="status" className="unsaved">
+            {unsaved && !action.busy ? words.unsaved : ""}
+          </span>
+        </div>
+        {advanced}
+      </form>
+    </FormContext>
+  );
+};
+
+/** A label, the input, what helps to fill it in, and what is wrong with it. */
+export const Field = ({
+  name,
+  label,
+  help,
+  value,
+  onChange,
+  type = "text",
+  mono = false,
+  autoComplete = "off",
+}: {
+  name: string;
+  label: string;
+  help?: string | undefined;
+  value: string;
+  onChange: (value: string) => void;
+  type?: "text" | "email" | "url" | "password";
+  mono?: boolean;
+  autoComplete?: string;
+}) => {
+  const id = useId();
+  const problem = useFieldProblem(name);
+  const described = [help !== undefined && `${id}-help`, problem !== undefined && `${id}-error`]
+    .filter(Boolean)
+    .join(" ");
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      <input
+        id={id}
+        name={name}
+        type={type}
+        className={mono ? "input mono" : "input"}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        autoComplete={autoComplete}
+        spellCheck={type === "text" && !mono}
+        autoCapitalize={type === "text" && !mono ? undefined : "off"}
+        aria-invalid={problem !== undefined || undefined}
+        aria-describedby={described === "" ? undefined : described}
+      />
+      {problem !== undefined && <ProblemView problem={problem} id={`${id}-error`} />}
+      {help !== undefined && (
+        <p className="help" id={`${id}-help`}>
+          {help}
+        </p>
+      )}
+    </div>
+  );
+};
+
+export interface Option {
+  id: string;
+  label: string;
+  note?: string | undefined;
+}
+
+/** Ticking some of a list, such as the groups that may use an app. */
+export const Checks = ({
+  name,
+  legend,
+  help,
+  options,
+  value,
+  onChange,
+}: {
+  name: string;
+  legend: string;
+  help?: string | undefined;
+  options: Option[];
+  value: readonly string[];
+  onChange: (value: string[]) => void;
+}) => {
+  const id = useId();
+  const problem = useFieldProblem(name);
+  return (
+    <fieldset
+      className="field"
+      aria-describedby={
+        [help !== undefined && `${id}-help`, problem !== undefined && `${id}-error`]
+          .filter(Boolean)
+          .join(" ") || undefined
+      }
+    >
+      <legend>{legend}</legend>
+      {help !== undefined && (
+        <p className="help" id={`${id}-help`}>
+          {help}
+        </p>
+      )}
+      {problem !== undefined && <ProblemView problem={problem} id={`${id}-error`} />}
+      <div className="checks">
+        {options.map((option) => (
+          <label key={option.id} className="check">
+            <input
+              type="checkbox"
+              name={name}
+              checked={value.includes(option.id)}
+              aria-invalid={problem !== undefined || undefined}
+              onChange={(event) =>
+                onChange(
+                  event.target.checked
+                    ? [...value, option.id]
+                    : value.filter((v) => v !== option.id),
+                )
+              }
+            />
+            <b>{option.label}</b>
+            {option.note !== undefined && <span className="soft">{option.note}</span>}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+};

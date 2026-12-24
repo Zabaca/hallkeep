@@ -1,0 +1,34 @@
+.skeleton {
+  display: grid;
+  gap: var(--space-4);
+  padding-block: var(--space-3);
+}
+.skeleton-row {
+  display: block;
+  height: 1rem;
+  width: 100%;
+  border-radius: var(--radius-s);
+  background: color-mix(in oklch, var(--edge) 28%, transparent);
+}
+.skeleton-row:nth-of-type(3n + 2) {
+  width: 82%;
+}
+.skeleton-row:nth-of-type(3n) {
+  width: 64%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .skeleton-row {
+    animation: breathe 1.4s ease-in-out infinite alternate;
+  }
+}
+@keyframes breathe {
+  to {
+    opacity: 0.45;
+  }
+}
+.empty {
+  padding-block: var(--space-4);
+}
+.empty-title {
+  font-weight: 650;
+}

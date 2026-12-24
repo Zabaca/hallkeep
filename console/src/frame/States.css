@@ -1,0 +1,11 @@
+.dead-end {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+.dead-end p {
+  max-width: 46ch;
+  font-size: var(--text-say);
+  line-height: 1.45;
+}

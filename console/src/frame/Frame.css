@@ -1,0 +1,146 @@
+.frame {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+.frame > main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  outline: none;
+}
+.skip {
+  position: absolute;
+  left: var(--space-3);
+  top: -4rem;
+  z-index: 50;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-m);
+  background: var(--ink);
+  color: var(--ground);
+}
+.skip:focus {
+  top: var(--space-3);
+}
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 1.75rem;
+  min-height: var(--head);
+  padding: 0 1.75rem 0 var(--pad);
+  background: var(--ground);
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.logo {
+  width: 1.875rem;
+  height: 1.5rem;
+  flex: none;
+}
+.nav {
+  display: flex;
+  gap: 2px;
+}
+.nav a,
+.nav-more {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.625rem;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-m);
+  background: none;
+  color: var(--ink-soft);
+  font-weight: 550;
+  text-decoration: none;
+}
+.nav a:hover,
+.nav-more[data-hovered],
+.nav-more[aria-expanded="true"],
+.nav a[aria-current],
+.nav-more[data-current] {
+  background: var(--ground-2);
+  color: var(--ink);
+}
+.more-popover {
+  min-width: 14.5rem;
+}
+.menu {
+  padding: var(--space-2);
+  outline: none;
+}
+.menu-item {
+  display: block;
+  padding: var(--space-3);
+  border-radius: var(--radius-s);
+  font-weight: 550;
+  text-decoration: none;
+  outline: none;
+  cursor: pointer;
+}
+.menu-item[data-focused] {
+  background: var(--ink);
+  color: var(--sheet);
+}
+.me {
+  color: var(--ink-soft);
+  font-size: var(--text-small);
+  white-space: nowrap;
+}
+.offline-banner:not(:empty) {
+  padding: var(--space-3) var(--pad);
+  background: var(--ink);
+  color: var(--ground);
+  font-weight: 650;
+}
+
+@media (max-width: 67.5rem) {
+  .bar {
+    gap: var(--space-4);
+  }
+  .me {
+    display: none;
+  }
+}
+/* Narrow: the line comes down to the thumb, and the logo stands for the name. */
+@media (max-width: 53.75rem) {
+  .frame {
+    padding-block-end: 5.25rem;
+  }
+  .bar {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--space-2);
+    padding-inline: var(--pad) var(--space-3);
+  }
+  .brand span {
+    display: none;
+  }
+  .nav {
+    justify-content: flex-end;
+    gap: 0;
+  }
+  .nav a,
+  .nav-more {
+    padding-inline: 0.625rem;
+    min-height: 2.75rem;
+  }
+  .bar-find {
+    position: fixed;
+    inset-inline: 0;
+    bottom: 0;
+    padding: 0.625rem var(--space-3) calc(var(--space-3) + env(safe-area-inset-bottom));
+    border-block-start: 1px solid var(--rule);
+    background: var(--ground);
+  }
+}

@@ -1,13 +1,14 @@
 # scripts/check, the dependencies, and whether the tests notice what a pull request changed.
 # Actions are pinned by commit, because a tag can be moved to other code.
+# A change to console/ alone is checked by console.yml instead.
 name: ci
 
 on:
   push:
     branches: [main]
-    paths-ignore: ['**.md']
+    paths-ignore: ['**.md', 'console/**']
   pull_request:
-    paths-ignore: ['**.md']
+    paths-ignore: ['**.md', 'console/**']
   # A vulnerability can be published against a dependency nobody has touched.
   schedule:
     - cron: '17 13 * * 1'
