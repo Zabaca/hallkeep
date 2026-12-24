@@ -1,0 +1,139 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  ComboBox,
+  Header,
+  Input,
+  Label,
+  ListBox,
+  ListBoxItem,
+  ListBoxSection,
+  Popover,
+} from "react-aria-components";
+import { Icon, type IconName } from "../kit/Icon.tsx";
+import { ProblemView } from "../kit/ProblemView.tsx";
+import type { Load } from "../lib/load.ts";
+import { words } from "./FindLine.words.ts";
+import "./FindLine.css";
+
+export interface Found {
+  id: string;
+  /** The thing's kind, or `job` for something that can be done. */
+  kind: IconName;
+  title: string;
+  /** Such as "Person", beside the title. */
+  note?: string | undefined;
+  /** What choosing it does, such as "Nothing happens before you confirm." */
+  detail?: string | undefined;
+}
+
+export interface FoundGroup {
+  title: string;
+  items: Found[];
+}
+
+/**
+ * The one line that finds people, apps, groups and entries, and offers what a person may do.
+ * The caller does the finding; this gives it the look and the keys: `/` to get there, the
+ * arrows to move, Enter to choose, Escape to leave. It never acts on Enter alone, and what
+ * it cannot match it says.
+ */
+export const FindLine = ({
+  query,
+  onQuery,
+  results,
+  onChoose,
+}: {
+  query: string;
+  onQuery: (query: string) => void;
+  results: Load<FoundGroup[]>;
+  onChoose: (found: Found) => void;
+}) => {
+  const input = useRef<HTMLInputElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState<number>();
+  const groups = results.state === "ready" ? results.value.filter((g) => g.items.length > 0) : [];
+  const found = new Map(groups.flatMap((g) => g.items.map((item) => [item.id, item])));
+
+  useEffect(() => {
+    const listen = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.defaultPrevented) return;
+      const at = event.target as HTMLElement;
+      if (at.closest("input, textarea, select, [contenteditable], [role=dialog]")) return;
+      event.preventDefault();
+      input.current?.focus();
+    };
+    document.addEventListener("keydown", listen);
+    return () => document.removeEventListener("keydown", listen);
+  }, []);
+
+  return (
+    <ComboBox
+      className="find"
+      inputValue={query}
+      onInputChange={onQuery}
+      selectedKey={null}
+      onSelectionChange={(key) => {
+        const chosen = key === null ? undefined : found.get(String(key));
+        if (chosen === undefined) return;
+        onQuery("");
+        input.current?.blur();
+        onChoose(chosen);
+      }}
+      menuTrigger="focus"
+      // The results are as wide as the whole line; React Aria would measure the input alone.
+      onOpenChange={(open) => open && setWidth(box.current?.offsetWidth)}
+      // The caller has already done the finding, so nothing is filtered out again here.
+      defaultFilter={() => true}
+      allowsCustomValue
+      allowsEmptyCollection
+    >
+      <Label className="visually-hidden">{words.label}</Label>
+      <div className="find-box" ref={box}>
+        <Icon name="find" />
+        <Input ref={input} placeholder={words.placeholder} />
+        <span className="find-key" aria-hidden="true">
+          /
+        </span>
+      </div>
+      <Popover
+        className="popover found"
+        triggerRef={box}
+        placement="bottom start"
+        offset={6}
+        style={width === undefined ? {} : { width }}
+      >
+        <ListBox
+          className="found-list"
+          renderEmptyState={() => (
+            <div className="found-none">
+              {results.state === "failed" ? (
+                <ProblemView problem={results.problem} onRetry={results.retry} />
+              ) : (
+                <p>{results.state === "loading" ? words.looking : words.none}</p>
+              )}
+            </div>
+          )}
+        >
+          {groups.map((group) => (
+            <ListBoxSection key={group.title} id={group.title}>
+              <Header>{group.title}</Header>
+              {group.items.map((item) => (
+                <ListBoxItem
+                  key={item.id}
+                  id={item.id}
+                  textValue={item.title}
+                  className="found-item"
+                >
+                  <Icon name={item.kind} />
+                  <strong>{item.title}</strong>
+                  <span className="found-note">{item.note}</span>
+                  {item.detail !== undefined && <span className="found-detail">{item.detail}</span>}
+                </ListBoxItem>
+              ))}
+            </ListBoxSection>
+          ))}
+        </ListBox>
+      </Popover>
+    </ComboBox>
+  );
+};

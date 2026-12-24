@@ -1,6 +1,6 @@
 import { Button, Dialog, DialogTrigger, Popover } from "react-aria-components";
-import { CopyButton } from "./CopyButton.tsx";
 import { words } from "./CopyAs.words.ts";
+import { CopyButton } from "./CopyButton.tsx";
 import "./CopyAs.css";
 
 export interface Copies {

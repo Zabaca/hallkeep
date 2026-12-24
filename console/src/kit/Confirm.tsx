@@ -1,10 +1,16 @@
 import { useState } from "react";
-import { Dialog, DialogTrigger, Heading, Modal, ModalOverlay } from "react-aria-components";
-import { Button as AriaButton } from "react-aria-components";
+import {
+  Button as AriaButton,
+  Dialog,
+  DialogTrigger,
+  Heading,
+  Modal,
+  ModalOverlay,
+} from "react-aria-components";
 import { useAction } from "../lib/use-action.ts";
 import { type Act, Button, buttonClass, type Tone } from "./Button.tsx";
-import { ProblemView } from "./ProblemView.tsx";
 import { words } from "./Confirm.words.ts";
+import { ProblemView } from "./ProblemView.tsx";
 import "./Confirm.css";
 
 /**

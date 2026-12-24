@@ -10,9 +10,7 @@ export interface AccentProperties {
   "--in-accent": string;
 }
 
-export type Accent =
-  | { ok: true; properties: AccentProperties }
-  | { ok: false; problem: Problem };
+export type Accent = { ok: true; properties: AccentProperties } | { ok: false; problem: Problem };
 
 /** Red, green and blue, each from 0 to 1. */
 type Rgb = [number, number, number];
@@ -132,11 +130,7 @@ const shown = ([r, g, b]: Rgb): Rgb => [
 ];
 
 const mix = (a: Rgb, b: Rgb, share: number): Rgb =>
-  shown([
-    a[0] + (b[0] - a[0]) * share,
-    a[1] + (b[1] - a[1]) * share,
-    a[2] + (b[2] - a[2]) * share,
-  ]);
+  shown([a[0] + (b[0] - a[0]) * share, a[1] + (b[1] - a[1]) * share, a[2] + (b[2] - a[2]) * share]);
 
 const BLACK: Rgb = [0, 0, 0];
 const WHITE: Rgb = [1, 1, 1];

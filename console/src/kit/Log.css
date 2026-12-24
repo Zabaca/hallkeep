@@ -53,11 +53,19 @@
   grid-column: 2 / -1;
 }
 
+.log-compact .log-line {
+  grid-template-areas: "when what undo";
+}
+
 /* Wide enough, the line is A's: when, what, who, number, in one row. */
 @container (min-width: 46rem) {
   .log-line {
     grid-template-columns: 3.5rem minmax(0, 1fr) 10rem 4.75rem 3.5rem;
     grid-template-areas: "when what who number undo";
+  }
+  .log-compact .log-line {
+    grid-template-columns: 3.5rem minmax(0, 1fr) 3.5rem;
+    grid-template-areas: "when what undo";
   }
   .log-problem {
     grid-column: 2 / -1;

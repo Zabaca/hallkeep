@@ -1,5 +1,6 @@
 import type { Load } from "../lib/load.ts";
 import { words as advanced } from "./Advanced.words.ts";
+import { Breakable } from "./Breakable.tsx";
 import { CopyButton } from "./CopyButton.tsx";
 import { type Empty, Loaded } from "./Loaded.tsx";
 import { words } from "./Values.words.ts";
@@ -39,7 +40,13 @@ export const Values = ({
                 <span>{item.note ?? words.set}</span>
               ) : (
                 <>
-                  <span className={item.exact === true ? "mono" : undefined}>{item.value}</span>
+                  {item.exact === true ? (
+                    <span className="mono">
+                      <Breakable text={item.value} />
+                    </span>
+                  ) : (
+                    <span>{item.value}</span>
+                  )}
                   {item.exact === true && <CopyButton text={item.value} what={item.label} />}
                 </>
               )}

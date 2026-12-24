@@ -14,7 +14,7 @@
   border-radius: var(--radius-m);
   background: var(--sheet-2);
   font-family: var(--font-mono);
-  font-size: var(--text-small);
+  font-size: 0.8125rem;
 }
 .parts > * {
   padding: var(--space-2) var(--space-2);
@@ -58,6 +58,7 @@
 
 @container (min-width: 36rem) {
   .parts {
+    font-size: var(--text-small);
     grid-template-columns: max-content repeat(var(--parts), fit-content(100%));
     justify-content: start;
     padding-block: var(--space-2);
@@ -77,9 +78,7 @@
     grid-column: calc(var(--part) + 2);
     grid-row: calc(var(--side) + 1);
   }
-  /* The rule between the two sides only. */
-  .parts-side[style*="--side: 0"],
-  .parts-value[style*="--side: 0"] {
+  .parts > * {
     border-block-start: 0;
   }
 }

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { Load } from "../lib/load.ts";
-import { ProblemView } from "./ProblemView.tsx";
 import { words } from "./Loaded.words.ts";
+import { ProblemView } from "./ProblemView.tsx";
 import "./Loaded.css";
 
 export interface Empty {

@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import { type Compared, compareAddresses } from "../lib/address.ts";
 import { words } from "./Addresses.words.ts";
+import { Breakable } from "./Breakable.tsx";
 import "./Addresses.css";
 
 export interface Side {
@@ -13,9 +14,13 @@ const Part = ({ text }: { text: Compared["sent"] }) => {
   const [before, differs, after] = text;
   return (
     <>
-      {before}
-      {differs !== "" && <mark>{differs}</mark>}
-      {after}
+      <Breakable text={before} />
+      {differs !== "" && (
+        <mark>
+          <Breakable text={differs} />
+        </mark>
+      )}
+      <Breakable text={after} />
     </>
   );
 };

@@ -11,8 +11,8 @@ import {
 import type { Problem } from "../lib/problem.ts";
 import { useAction } from "../lib/use-action.ts";
 import { type Act, Button, type Tone } from "./Button.tsx";
-import { ProblemView } from "./ProblemView.tsx";
 import { words } from "./Form.words.ts";
+import { ProblemView } from "./ProblemView.tsx";
 import "./Form.css";
 
 interface FormState {
@@ -42,6 +42,7 @@ export const Form = ({
   unsaved = false,
   problem: given,
   aside,
+  advanced,
 }: {
   label: string;
   children: ReactNode;
@@ -53,6 +54,8 @@ export const Form = ({
   problem?: Problem | undefined;
   /** Beside the button, such as "Copy as". */
   aside?: ReactNode;
+  /** An `Advanced` part with its fields: below the button, as it is rarely needed. */
+  advanced?: ReactNode;
 }) => {
   const action = useAction();
   const problem = action.problem ?? given;
@@ -71,7 +74,11 @@ export const Form = ({
     if (field === undefined) return;
     const element = form.current?.querySelector<HTMLElement>(`[name="${CSS.escape(field)}"]`);
     if (element === null || element === undefined) return;
-    for (let box = element.closest("details"); box; box = box.parentElement?.closest("details") ?? null) {
+    for (
+      let box = element.closest("details");
+      box;
+      box = box.parentElement?.closest("details") ?? null
+    ) {
       box.open = true;
     }
     element.focus();
@@ -109,6 +116,7 @@ export const Form = ({
             {unsaved && !action.busy ? words.unsaved : ""}
           </span>
         </div>
+        {advanced}
       </form>
     </FormContext>
   );
@@ -205,23 +213,27 @@ export const Checks = ({
         </p>
       )}
       {problem !== undefined && <ProblemView problem={problem} id={`${id}-error`} />}
-      {options.map((option) => (
-        <label key={option.id} className="check">
-          <input
-            type="checkbox"
-            name={name}
-            checked={value.includes(option.id)}
-            aria-invalid={problem !== undefined || undefined}
-            onChange={(event) =>
-              onChange(
-                event.target.checked ? [...value, option.id] : value.filter((v) => v !== option.id),
-              )
-            }
-          />
-          <b>{option.label}</b>
-          {option.note !== undefined && <span className="soft">{option.note}</span>}
-        </label>
-      ))}
+      <div className="checks">
+        {options.map((option) => (
+          <label key={option.id} className="check">
+            <input
+              type="checkbox"
+              name={name}
+              checked={value.includes(option.id)}
+              aria-invalid={problem !== undefined || undefined}
+              onChange={(event) =>
+                onChange(
+                  event.target.checked
+                    ? [...value, option.id]
+                    : value.filter((v) => v !== option.id),
+                )
+              }
+            />
+            <b>{option.label}</b>
+            {option.note !== undefined && <span className="soft">{option.note}</span>}
+          </label>
+        ))}
+      </div>
     </fieldset>
   );
 };

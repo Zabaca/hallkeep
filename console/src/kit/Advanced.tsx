@@ -19,7 +19,8 @@ export const Advanced = ({
     <summary>
       <b>{words.title}</b>
       <span className="advanced-count">
-        {words.count(count)}, <span data-unusual={unusual > 0 || undefined}>{words.unusual(unusual)}</span>
+        {words.count(count)},{" "}
+        <span data-unusual={unusual > 0 || undefined}>{words.unusual(unusual)}</span>
       </span>
       <span className="advanced-toggle" aria-hidden="true">
         <span className="when-closed">{words.open}</span>

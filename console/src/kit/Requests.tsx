@@ -5,8 +5,8 @@ import { type Act, Button } from "./Button.tsx";
 import { type Copies, CopyAs } from "./CopyAs.tsx";
 import { Loaded } from "./Loaded.tsx";
 import { ProblemView } from "./ProblemView.tsx";
-import { When } from "./When.tsx";
 import { words } from "./Requests.words.ts";
+import { When } from "./When.tsx";
 import "./Requests.css";
 
 export interface Answer {

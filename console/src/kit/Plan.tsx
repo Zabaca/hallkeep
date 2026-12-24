@@ -3,8 +3,8 @@ import type { Load } from "../lib/load.ts";
 import { useAction } from "../lib/use-action.ts";
 import { type Act, Button } from "./Button.tsx";
 import { type Empty, Loaded } from "./Loaded.tsx";
-import { ProblemView } from "./ProblemView.tsx";
 import { words } from "./Plan.words.ts";
+import { ProblemView } from "./ProblemView.tsx";
 import "./Plan.css";
 
 /** The old words, struck and still readable. */

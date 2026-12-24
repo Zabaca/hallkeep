@@ -1,3 +1,4 @@
+// biome-ignore-all lint/a11y/noRedundantRoles: the roles are kept where CSS would drop them
 import type { ReactNode } from "react";
 import type { Load } from "../lib/load.ts";
 import { type Empty, Loaded } from "./Loaded.tsx";
@@ -38,33 +39,26 @@ export function DataTable<T extends Named & { id: string }>({
     <Loaded of={of} what={label.toLowerCase()} empty={empty} rows={5}>
       {(rows) => (
         <div className="table-box">
-          {/* biome-ignore lint/a11y/noRedundantRoles: see above */}
           <table
             role="table"
             className="table"
             style={{ "--columns": columns.length } as React.CSSProperties}
           >
             <caption className="visually-hidden">{label}</caption>
-            {/* biome-ignore lint/a11y/noRedundantRoles: see above */}
             <thead role="rowgroup">
-              {/* biome-ignore lint/a11y/noRedundantRoles: see above */}
               <tr role="row">
-                {/* biome-ignore lint/a11y/noRedundantRoles: see above */}
                 <th role="columnheader" scope="col">
                   {head}
                 </th>
                 {columns.map((column) => (
-                  // biome-ignore lint/a11y/noRedundantRoles: see above
                   <th role="columnheader" scope="col" key={column.id}>
                     {column.head}
                   </th>
                 ))}
               </tr>
             </thead>
-            {/* biome-ignore lint/a11y/noRedundantRoles: see above */}
             <tbody role="rowgroup">
               {rows.map((row) => (
-                // biome-ignore lint/a11y/noRedundantRoles: see above
                 <tr role="row" key={row.id} data-selected={selected === row.id || undefined}>
                   <th role="rowheader" scope="row">
                     {onOpen === undefined ? (
@@ -82,7 +76,6 @@ export function DataTable<T extends Named & { id: string }>({
                     )}
                   </th>
                   {columns.map((column) => (
-                    // biome-ignore lint/a11y/noRedundantRoles: see above
                     <td role="cell" key={column.id}>
                       {column.cell(row)}
                     </td>

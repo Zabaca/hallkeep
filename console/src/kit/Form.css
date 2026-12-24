@@ -10,7 +10,7 @@
   border: 0;
   min-width: 0;
 }
-.field > label,
+.field > label:not(.check),
 .field legend {
   font-weight: 650;
   padding: 0;
@@ -44,6 +44,9 @@
 }
 .input[aria-invalid="true"]:focus {
   box-shadow: 0 0 0 2px var(--bad);
+}
+.checks {
+  display: grid;
 }
 .check {
   display: grid;

@@ -4,10 +4,10 @@ import { dayName } from "../lib/time.ts";
 import { useAction } from "../lib/use-action.ts";
 import type { Act } from "./Button.tsx";
 import { type Empty, Loaded } from "./Loaded.tsx";
+import { words } from "./Log.words.ts";
 import { Name, type Named } from "./Name.tsx";
 import { ProblemView } from "./ProblemView.tsx";
 import { When } from "./When.tsx";
-import { words } from "./Log.words.ts";
 import "./Log.css";
 
 export interface Entry {
@@ -22,8 +22,14 @@ export interface Entry {
   undo?: Act | undefined;
 }
 
+interface Shown {
+  now?: Date | undefined;
+  /** Beside something else, as on Home: the sentence already says who, so only it is shown. */
+  compact?: boolean | undefined;
+}
+
 /** One ruled line: when, what, who, entry number. */
-export const LogLine = ({ entry, now }: { entry: Entry; now?: Date | undefined }) => {
+export const LogLine = ({ entry, now, compact = false }: Shown & { entry: Entry }) => {
   const { busy, problem, run } = useAction();
   const id = useId();
   const { undo } = entry;
@@ -35,10 +41,14 @@ export const LogLine = ({ entry, now }: { entry: Entry; now?: Date | undefined }
       <p className="log-what" id={id}>
         {entry.sentence}
       </p>
-      <span className="log-who">
-        {entry.by === undefined ? words.itself : <Name {...entry.by} />}
-      </span>
-      <span className="log-number">{words.number(entry.number)}</span>
+      {!compact && (
+        <>
+          <span className="log-who">
+            {entry.by === undefined ? words.itself : <Name {...entry.by} />}
+          </span>
+          <span className="log-number">{words.number(entry.number)}</span>
+        </>
+      )}
       {undo !== undefined && (
         <button
           type="button"
@@ -63,23 +73,23 @@ export const LogLine = ({ entry, now }: { entry: Entry; now?: Date | undefined }
 export const Log = ({
   of,
   now,
+  compact,
   empty = { title: words.none },
-}: {
+}: Shown & {
   of: Load<Entry[]>;
-  now?: Date | undefined;
   empty?: Empty | undefined;
 }) => (
   <Loaded of={of} what={words.what} empty={empty} rows={5}>
     {(entries) => {
       const days = Map.groupBy(entries, (e) => dayName(new Date(e.at), now ?? new Date()));
       return (
-        <div className="log">
+        <div className={compact === true ? "log log-compact" : "log"}>
           {[...days].map(([day, on]) => (
             <section key={day}>
               <h3>{day}</h3>
               <ul>
                 {on.map((entry) => (
-                  <LogLine key={entry.id} entry={entry} now={now} />
+                  <LogLine key={entry.id} entry={entry} now={now} compact={compact} />
                 ))}
               </ul>
             </section>

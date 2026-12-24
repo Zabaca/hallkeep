@@ -78,6 +78,22 @@ button.row:hover {
   font-weight: 650;
 }
 
+/* Very narrow, a long name keeps its line and the state goes under it. */
+@container (max-width: 30rem) {
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  .row-meta {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .row .state {
+    margin-inline-start: auto;
+  }
+}
+
 @container (min-width: 46rem) {
   .row {
     grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.8fr) minmax(0, 1.2fr);

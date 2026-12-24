@@ -65,8 +65,7 @@ export const compareAddresses = (sent: string, allowed: string): Compared[] => {
         const [left, right] = cut(a[part], b[part]);
         return { part, differs, sent: left, allowed: right };
       }
-      const whole = (s: string): [string, string, string] =>
-        differs ? ["", s, ""] : [s, "", ""];
+      const whole = (s: string): [string, string, string] => (differs ? ["", s, ""] : [s, "", ""]);
       return { part, differs, sent: whole(a[part]), allowed: whole(b[part]) };
     });
 };

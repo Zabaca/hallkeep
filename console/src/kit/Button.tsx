@@ -64,7 +64,12 @@ export const ActionButton = ({
   return (
     <div className="action">
       <div className="buttons">
-        <Button tone={tone ?? "plain"} busy={busy} busyLabel={busyLabel} onClick={() => run(action)}>
+        <Button
+          tone={tone ?? "plain"}
+          busy={busy}
+          busyLabel={busyLabel}
+          onClick={() => run(action)}
+        >
           {label}
         </Button>
         {children}
