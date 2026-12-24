@@ -1,10 +1,10 @@
 #![cfg(test)]
 
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
 use std::process::{Command, Output};
 
 use hallkeep_keys::KeyRing;
+use tempfile::TempDir;
 
 fn hallkeep(arguments: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_hallkeep"))
@@ -30,10 +30,19 @@ fn no_command_fails_and_says_what_there_is() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("key-ring"));
 }
 
+/// An empty folder of a test's own, removed when the test ends.
+fn folder() -> TempDir {
+    tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap()
+}
+
+fn files_in(folder: &TempDir) -> usize {
+    std::fs::read_dir(folder).unwrap().count()
+}
+
 #[test]
 fn a_new_key_ring_is_for_its_owner_only_and_never_overwritten() {
-    let file =
-        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("key-ring-{}", std::process::id()));
+    let folder = folder();
+    let file = folder.path().join("key-ring");
     let path = file.to_str().unwrap();
 
     let out = hallkeep(&["key-ring", "new", path]);
@@ -51,5 +60,75 @@ fn a_new_key_ring_is_for_its_owner_only_and_never_overwritten() {
     assert!(!again.status.success());
     assert!(String::from_utf8_lossy(&again.stderr).contains("already exists"));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), written);
-    std::fs::remove_file(&file).unwrap();
+    assert_eq!(files_in(&folder), 1);
+}
+
+#[test]
+fn a_key_ring_is_written_to_a_file_named_without_a_folder() {
+    let folder = folder();
+    let out = Command::new(env!("CARGO_BIN_EXE_hallkeep"))
+        .args(["key-ring", "new", "key-ring"])
+        .current_dir(&folder)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    KeyRing::load(Some(&folder.path().join("key-ring")), None).unwrap();
+}
+
+#[test]
+fn a_folder_or_a_key_ring_given_as_the_file_is_refused() {
+    let folder = folder();
+    let path = folder.path().to_str().unwrap();
+    let out = hallkeep(&["key-ring", "new", path]);
+    assert!(!out.status.success());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("is a folder"), "{said}");
+
+    let line = KeyRing::new_line().unwrap();
+    let out = hallkeep(&["key-ring", "new", &format!("{path}/{}", line.trim())]);
+    assert!(!out.status.success());
+    let said = format!("{out:?}");
+    assert!(said.contains("a key ring was given"), "{said}");
+    assert!(!said.contains(line.trim()));
+    assert_eq!(files_in(&folder), 0);
+}
+
+#[test]
+fn a_key_ring_that_cannot_be_written_whole_leaves_nothing() {
+    let folder = folder();
+    // With its signal ignored, a limit on file size fails a write the way a full disk does.
+    let out = Command::new("sh")
+        .args([
+            "-c",
+            "trap '' XFSZ; ulimit -f 0; exec \"$0\" key-ring new \"$1\"",
+        ])
+        .arg(env!("CARGO_BIN_EXE_hallkeep"))
+        .arg(folder.path().join("key-ring"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("could not be written"), "{said}");
+    assert_eq!(files_in(&folder), 0);
+}
+
+#[test]
+fn nobody_reading_the_output_is_no_failure() {
+    let folder = folder();
+    let file = folder.path().join("key-ring");
+    let run = || {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        Command::new(env!("CARGO_BIN_EXE_hallkeep"))
+            .args(["key-ring", "new"])
+            .arg(&file)
+            .stdout(writer.try_clone().unwrap())
+            .stderr(writer)
+            .status()
+            .unwrap()
+    };
+    assert_eq!(run().code(), Some(0));
+    KeyRing::load(Some(&file), None).unwrap();
+    // The refusal that it exists cannot be read either, and still counts as one.
+    assert_eq!(run().code(), Some(1));
 }

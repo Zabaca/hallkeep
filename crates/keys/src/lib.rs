@@ -12,11 +12,13 @@ mod signed;
 mod signing_key;
 
 pub use random::{RandomToken, TokenHash, TokenKind, WrongToken};
-pub use ring::{KeyRing, OpenError, Place, Purpose, RingError, Sealed, Secret};
+pub use ring::{
+    KeyRing, OpenError, Place, Purpose, RingCheck, RingError, RingWarning, Sealed, Secret,
+};
 pub use signed::{Binding, CheckError, LONGEST_TOKEN, SignError, TokenType};
 pub use signing_key::{
-    ACTIVE_FOR, Algorithm, Change, KeySet, PUBLISHED_AHEAD, PublicKey, RETIRED_FOR, Signer,
-    SigningKey, SigningKeyError, State, rotate,
+    ACTIVE_FOR, Algorithm, Change, KeySet, PUBLISHED_AHEAD, PublicKey, READ_AGAIN_WITHIN,
+    RETIRED_FOR, Signer, SigningKey, SigningKeyError, StaleKeys, State, rotate,
 };
 
 /// The cryptography library could not do its work, such as finding no randomness. Nothing the

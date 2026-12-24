@@ -2,6 +2,7 @@
 //! store, the commands run on the server's own machine, and those of `cli`. It may use every crate
 //! of ours, and none of them uses it.
 
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -37,13 +38,15 @@ fn main() -> ExitCode {
     let done = match Arguments::parse().command {
         Command::KeyRing(KeyRingCommand::New { file }) => key_ring::new(&file),
     };
+    // Whoever ran this may have stopped reading. What was done stays done, so that is no failure,
+    // and `println!` would panic.
     match done {
         Ok(said) => {
-            println!("{said}");
+            let _ = writeln!(io::stdout(), "{said}");
             ExitCode::SUCCESS
         }
         Err(problem) => {
-            eprintln!("hallkeep: {problem}");
+            let _ = writeln!(io::stderr(), "hallkeep: {problem}");
             ExitCode::FAILURE
         }
     }

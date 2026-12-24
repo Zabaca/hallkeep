@@ -7,7 +7,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use time::{Duration, OffsetDateTime};
 
-use crate::{KeySet, Signer};
+use crate::{KeySet, Signer, StaleKeys};
 
 /// No token is signed for longer. Retired signing keys are published for as long as this.
 pub const LONGEST_TOKEN: Duration = Duration::hours(24);
@@ -34,7 +34,7 @@ pub struct Binding<'a> {
     pub audience: &'a str,
 }
 
-/// Why nothing was signed. Each is a mistake in the code that asked, except the last.
+/// Why nothing was signed. The first three are mistakes in the code that asked.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SignError {
     #[error("The claims of a token have to be an object with names.")]
@@ -43,11 +43,13 @@ pub enum SignError {
     Reserved(&'static str),
     #[error("A token has to last at least a second and at most {} hours.", LONGEST_TOKEN.whole_hours())]
     Lifetime,
+    #[error(transparent)]
+    Stale(#[from] StaleKeys),
     #[error("The cryptography library could not sign.")]
     Library,
 }
 
-/// Why a token was refused.
+/// Why a token was refused. All but `Stale` are about the token.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum CheckError {
     #[error("This is not a complete signed token. Send the whole token as it was issued.")]
@@ -70,6 +72,8 @@ pub enum CheckError {
         "The token was issued in the future. Check the clocks of the machines Hallkeep runs on."
     )]
     NotYetValid,
+    #[error(transparent)]
+    Stale(#[from] StaleKeys),
 }
 
 /// Set by [`Signer::sign`], or never used by us.
@@ -93,6 +97,7 @@ impl Signer {
         if lifetime < Duration::SECOND || lifetime > LONGEST_TOKEN {
             return Err(SignError::Lifetime);
         }
+        self.read.fresh(now)?;
         let issued_at = now.unix_timestamp();
         claims.insert("iss".to_owned(), binding.issuer.into());
         claims.insert("aud".to_owned(), binding.audience.into());
@@ -118,6 +123,7 @@ impl KeySet {
         binding: &Binding,
         now: OffsetDateTime,
     ) -> Result<T, CheckError> {
+        self.read.fresh(now)?;
         let token = self.decode(token, binding)?;
         if token.header.typ.as_deref() != Some(binding.token_type.typ()) {
             return Err(CheckError::WrongType);
@@ -146,7 +152,7 @@ impl KeySet {
         let unverified = decode_header(token).map_err(|_| CheckError::Malformed)?;
         let key = unverified
             .kid
-            .and_then(|kid| self.0.find(&kid))
+            .and_then(|kid| self.keys.find(&kid))
             .ok_or(CheckError::UnknownKey)?;
         // The key says which algorithm it is for. What the token says is only compared with it.
         let algorithm = key
@@ -185,6 +191,7 @@ impl SignError {
             Self::NotAnObject => "claims_not_an_object",
             Self::Reserved(_) => "claim_reserved",
             Self::Lifetime => "token_lifetime",
+            Self::Stale(error) => error.code(),
             Self::Library => "cryptography_failed",
         }
     }
@@ -202,6 +209,7 @@ impl CheckError {
             Self::WrongAudience => "token_wrong_audience",
             Self::Expired => "token_expired",
             Self::NotYetValid => "token_not_yet_valid",
+            Self::Stale(error) => error.code(),
         }
     }
 }
@@ -217,8 +225,9 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::signing_key::ReadAt;
     use crate::signing_key::tests::{ISSUER, NOW, key, ring};
-    use crate::{Algorithm, KeyRing, SigningKey, State};
+    use crate::{Algorithm, KeyRing, READ_AGAIN_WITHIN, RETIRED_FOR, SigningKey, State};
 
     const BINDING: Binding = Binding {
         token_type: TokenType::Access,
@@ -243,8 +252,8 @@ mod tests {
         let ring = ring();
         let stored = key(&ring, algorithm, State::Active, 1);
         Fixture {
-            signer: stored.open(&ring).unwrap(),
-            keys: KeySet::published(std::slice::from_ref(&stored), ISSUER, NOW),
+            signer: stored.open(&ring, NOW).unwrap(),
+            keys: KeySet::published(&ring, std::slice::from_ref(&stored), ISSUER, NOW).0,
             ring,
             stored,
         }
@@ -411,7 +420,7 @@ mod tests {
     fn another_key_is_refused() {
         let fixture = fixture(Algorithm::Es256);
         let theirs = key(&fixture.ring, Algorithm::Es256, State::Active, 2);
-        let signer = theirs.open(&fixture.ring).unwrap();
+        let signer = theirs.open(&fixture.ring, NOW).unwrap();
 
         let unknown = signer
             .sign(&BINDING, &json!({"sub": "ann"}), NOW, LIFETIME)
@@ -459,6 +468,63 @@ mod tests {
     }
 
     #[test]
+    fn a_public_key_replaced_in_the_database_is_not_trusted() {
+        for algorithm in [Algorithm::Rs256, Algorithm::Es256] {
+            let ours = fixture(algorithm);
+            let theirs = fixture(algorithm);
+            let forged = theirs.token();
+            let check = |row: SigningKey| {
+                let rows = [row, key(&ours.ring, Algorithm::Es256, State::Next, 2)];
+                let (keys, left_out) = KeySet::published(&ours.ring, &rows, ISSUER, NOW);
+                assert_eq!(keys.jwks(NOW).unwrap().keys.len(), 1);
+                assert_eq!(left_out.len(), 1);
+                let refused = keys.check::<Claims>(&forged, &BINDING, NOW);
+                assert_eq!(refused, Err(CheckError::UnknownKey));
+                left_out[0].code()
+            };
+            let swapped = SigningKey {
+                public_key: theirs.stored.public_key.clone(),
+                ..ours.stored.clone()
+            };
+            assert_eq!(check(swapped), "signing_key_mismatch");
+            assert_eq!(check(theirs.stored.clone()), "ring_key_missing");
+        }
+    }
+
+    #[test]
+    fn keys_kept_too_long_neither_sign_nor_check() {
+        let fixture = fixture(Algorithm::Es256);
+        let claims = json!({"sub": "ann"});
+        let at = |now| {
+            let signed = fixture.signer.sign(&BINDING, &claims, now, LIFETIME);
+            let signed = signed.map_err(|error| error.code());
+            // Tokens of that moment, so that only the age of the keys is in question.
+            let fresh = fixture.stored.open(&fixture.ring, now).unwrap();
+            let token = fresh.sign(&BINDING, &claims, now, LIFETIME).unwrap();
+            let checked = fixture.keys.check::<Claims>(&token, &BINDING, now);
+            let shown = fixture.keys.jwks(now).map_err(StaleKeys::code);
+            (
+                signed.err(),
+                checked.err().map(|error| error.code()),
+                shown.err(),
+            )
+        };
+        assert_eq!(
+            at(NOW + READ_AGAIN_WITHIN - Duration::SECOND),
+            (None, None, None)
+        );
+        let stale = Some("signing_keys_stale");
+        assert_eq!(at(NOW + READ_AGAIN_WITHIN), (stale, stale, stale));
+        assert!(StaleKeys.to_string().contains("6 hours"));
+    }
+
+    #[test]
+    fn the_last_token_of_a_copy_that_missed_a_retirement_ends_while_its_key_is_published() {
+        assert!(READ_AGAIN_WITHIN + LONGEST_TOKEN <= RETIRED_FOR);
+        assert!(READ_AGAIN_WITHIN >= Duration::hours(3));
+    }
+
+    #[test]
     fn a_retired_key_is_accepted_only_while_published() {
         let fixture = fixture(Algorithm::Es256);
         let token = fixture.token();
@@ -467,14 +533,11 @@ mod tests {
             ..fixture.stored.clone()
         }];
         let check = |now| {
-            let keys = KeySet::published(&retired, ISSUER, now);
+            let (keys, _) = KeySet::published(&fixture.ring, &retired, ISSUER, now);
             keys.check::<Claims>(&token, &BINDING, NOW).err()
         };
         assert_eq!(check(NOW), None);
-        assert_eq!(
-            check(NOW + crate::RETIRED_FOR),
-            Some(CheckError::UnknownKey)
-        );
+        assert_eq!(check(NOW + RETIRED_FOR), Some(CheckError::UnknownKey));
     }
 
     #[test]
@@ -515,6 +578,7 @@ mod tests {
             (CheckError::WrongAudience, "token_wrong_audience"),
             (CheckError::Expired, "token_expired"),
             (CheckError::NotYetValid, "token_not_yet_valid"),
+            (CheckError::Stale(StaleKeys), "signing_keys_stale"),
         ];
         for (error, code) in codes {
             assert_eq!(error.code(), code);
@@ -539,9 +603,12 @@ mod tests {
         let groups: Vec<Group> = serde_json::from_str(include_str!("../vectors/jws.json")).unwrap();
         let (mut valid, mut forged, mut broken) = (0, 0, 0);
         for group in groups {
-            let keys = KeySet(jsonwebtoken::jwk::JwkSet {
-                keys: vec![group.public],
-            });
+            let keys = KeySet {
+                keys: jsonwebtoken::jwk::JwkSet {
+                    keys: vec![group.public],
+                },
+                read: ReadAt(NOW),
+            };
             for case in group.tests {
                 let refused = keys.check::<Claims>(&case.jws, &BINDING, NOW).unwrap_err();
                 let whole = case.jws.split('.').filter(|part| !part.is_empty()).count() == 3;

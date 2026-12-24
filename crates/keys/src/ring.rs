@@ -1,7 +1,10 @@
 //! The key ring, and what is encrypted with it.
 
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::fs::File;
+use std::io::Read;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 
 use aws_lc_rs::aead::{AES_256_GCM, Aad, Nonce, RandomizedNonceKey};
 use aws_lc_rs::{digest, rand};
@@ -19,8 +22,9 @@ const FORMAT: u8 = 1;
 
 /// The keys that open what the database holds encrypted. The last one encrypts, any opens.
 ///
-/// As text it is one key on each line. A newer key is added as a last line, on every running copy
-/// before any of them starts encrypting with it, or a copy will meet values it cannot open.
+/// As text it is one key on each line. Where several copies run, a newer key first goes in above the
+/// last line of all of them, and moves to the end once every copy has restarted with it. Otherwise a
+/// copy meets values it cannot open.
 #[derive(Debug)]
 pub struct KeyRing {
     older: Vec<RingKey>,
@@ -62,7 +66,37 @@ pub struct Sealed(Vec<u8>);
 /// An opened value. It is wiped when dropped and does not show itself in `Debug`.
 pub struct Secret(Zeroizing<Vec<u8>>);
 
-/// Why the program cannot start with the key ring it was given.
+/// What [`KeyRing::verify`] found. The ring opens this database either way.
+#[derive(Debug)]
+#[must_use = "a check value that is not stored leaves a later wrong key ring unnoticed"]
+pub enum RingCheck {
+    /// The database has a check value for every ring key it was used with.
+    Known,
+    /// Store this one too, before anything is encrypted.
+    Store(Sealed),
+}
+
+/// Something to tell the operator about a key ring that is used all the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[must_use = "the operator has to be told"]
+pub enum RingWarning {
+    #[error(
+        "Everyone on this machine can read the key ring file. Take that away with `chmod o-r` on the file {file} names; in Kubernetes, set `defaultMode: 0440` on the secret's volume.",
+        file = KeyRing::FILE_VARIABLE
+    )]
+    ReadableByEveryone,
+}
+
+impl RingWarning {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::ReadableByEveryone => "key_ring_readable_by_everyone",
+        }
+    }
+}
+
+/// Why the program cannot start with the key ring it was given. None shows what a variable holds,
+/// not even a path, because it can be the key ring itself, put in the wrong variable.
 #[derive(Debug, thiserror::Error)]
 pub enum RingError {
     #[error(
@@ -78,13 +112,16 @@ pub enum RingError {
     )]
     GivenTwice,
     #[error(
-        "The key ring file {} could not be read: {source}. Check that it exists and that Hallkeep may read it.",
-        path.display()
+        "{file} holds a key ring where the path of a file belongs. Set {variable} to the key ring instead, or {file} to the path of a file that holds it.",
+        file = KeyRing::FILE_VARIABLE,
+        variable = KeyRing::VARIABLE
     )]
-    Unreadable {
-        path: PathBuf,
-        source: std::io::Error,
-    },
+    ContentAsFile,
+    #[error(
+        "The file {file} names could not be read: {source}. Check that the path is right and that Hallkeep may read the file.",
+        file = KeyRing::FILE_VARIABLE
+    )]
+    Unreadable { source: std::io::Error },
     #[error(
         "Line {line} of the key ring is not a complete ring key. A ring key begins with {LINE_PREFIX} and is one line. Restore the line from your copy of the key ring."
     )]
@@ -110,6 +147,7 @@ impl RingError {
         match self {
             Self::NotGiven => "key_ring_not_given",
             Self::GivenTwice => "key_ring_given_twice",
+            Self::ContentAsFile => "key_ring_content_as_file",
             Self::Unreadable { .. } => "key_ring_unreadable",
             Self::BadLine { .. } => "key_ring_bad_line",
             Self::Empty => "key_ring_empty",
@@ -161,19 +199,30 @@ impl KeyRing {
     }
 
     /// The key ring from whichever of the two variables is set: the file's path, or the content.
-    pub fn load(file: Option<&Path>, content: Option<&str>) -> Result<Self, RingError> {
+    pub fn load(
+        file: Option<&Path>,
+        content: Option<&str>,
+    ) -> Result<(Self, Option<RingWarning>), RingError> {
         match (file, content) {
             (None, None) => Err(RingError::NotGiven),
             (Some(_), Some(_)) => Err(RingError::GivenTwice),
-            (None, Some(content)) => Self::parse(content),
-            (Some(path), None) => match std::fs::read_to_string(path) {
-                Ok(content) => Self::parse(&Zeroizing::new(content)),
-                Err(source) => Err(RingError::Unreadable {
-                    path: path.to_owned(),
-                    source,
-                }),
-            },
+            (None, Some(content)) => Ok((Self::parse(content)?, None)),
+            (Some(path), None) => {
+                let (content, warning) = read(path).map_err(|source| {
+                    if Self::is_in(path) {
+                        RingError::ContentAsFile
+                    } else {
+                        RingError::Unreadable { source }
+                    }
+                })?;
+                Ok((Self::parse(&content)?, warning))
+            }
         }
+    }
+
+    /// Whether what was given as a path has a ring key in it, so that it must not be shown.
+    pub fn is_in(path: &Path) -> bool {
+        path.to_string_lossy().contains(LINE_PREFIX)
     }
 
     pub fn parse(content: &str) -> Result<Self, RingError> {
@@ -200,9 +249,12 @@ impl KeyRing {
     }
 
     /// Refuses a key ring that lacks a ring key this database was used with. `checks` are all the
-    /// check values the database remembers, none on the first start. What comes back is one more
-    /// to remember, when the newest ring key has none yet.
-    pub fn verify(&self, checks: &[Sealed]) -> Result<Option<Sealed>, RingError> {
+    /// check values the database remembers, none on the first start.
+    ///
+    /// Read the check values and store the new one under one lock that every starting copy takes.
+    /// Without it, two copies first started with different key rings each store a value, and from
+    /// then on neither ring opens the database alone.
+    pub fn verify(&self, checks: &[Sealed]) -> Result<RingCheck, RingError> {
         for check in checks {
             self.open_as(CHECK, check).map_err(|error| match error {
                 OpenError::MissingKey { missing } => RingError::WrongRing { missing },
@@ -211,9 +263,9 @@ impl KeyRing {
         }
         let known = |check: &Sealed| check.key_id() == Some(self.newest.id);
         if checks.iter().any(known) {
-            return Ok(None);
+            return Ok(RingCheck::Known);
         }
-        Ok(Some(self.seal_as(CHECK, &[])?))
+        Ok(RingCheck::Store(self.seal_as(CHECK, &[])?))
     }
 
     fn seal_as(&self, context: &[u8], value: &[u8]) -> Result<Sealed, LibraryFailed> {
@@ -240,6 +292,14 @@ impl KeyRing {
             })?;
         open(&key.key, nonce, context, body).ok_or(OpenError::Damaged)
     }
+}
+
+fn read(path: &Path) -> std::io::Result<(Zeroizing<String>, Option<RingWarning>)> {
+    let mut file = File::open(path)?;
+    let everyone = file.metadata()?.permissions().mode() & 0o004 != 0;
+    let mut content = Zeroizing::new(String::new());
+    file.read_to_string(&mut content)?;
+    Ok((content, everyone.then_some(RingWarning::ReadableByEveryone)))
 }
 
 /// `body` is the encrypted value followed by its tag.
@@ -383,6 +443,31 @@ mod tests {
         &line.trim_end()[LINE_PREFIX.len() + 17..]
     }
 
+    fn to_store(check: RingCheck) -> Option<Sealed> {
+        match check {
+            RingCheck::Known => None,
+            RingCheck::Store(check) => Some(check),
+        }
+    }
+
+    /// A file of this test's own, removed when the test ends.
+    struct TestFile(std::path::PathBuf);
+
+    impl TestFile {
+        fn new(content: &str, mode: u32) -> Self {
+            let file = Self(std::env::temp_dir().join(format!("hallkeep-ring-{}", Uuid::now_v7())));
+            std::fs::write(&file.0, content).unwrap();
+            std::fs::set_permissions(&file.0, std::fs::Permissions::from_mode(mode)).unwrap();
+            file
+        }
+    }
+
+    impl Drop for TestFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
     #[test]
     fn a_sealed_value_opens_in_its_place() {
         let ring = ring(&[&line()]);
@@ -495,9 +580,9 @@ mod tests {
     fn the_database_notices_a_wrong_ring() {
         let (old, new, other) = (line(), line(), line());
         let first = ring(&[&old]);
-        let check = first.verify(&[]).unwrap().unwrap();
+        let check = to_store(first.verify(&[]).unwrap()).unwrap();
         let checks = [check];
-        assert!(first.verify(&checks).unwrap().is_none());
+        assert!(to_store(first.verify(&checks).unwrap()).is_none());
 
         let refused = ring(&[&other]).verify(&checks).unwrap_err();
         assert_eq!(refused.code(), "key_ring_wrong");
@@ -505,9 +590,9 @@ mod tests {
 
         // A newer key adds a check of its own, and from then on neither may be missing.
         let both = ring(&[&old, &new]);
-        let second = both.verify(&checks).unwrap().unwrap();
+        let second = to_store(both.verify(&checks).unwrap()).unwrap();
         let checks = [checks[0].clone(), second];
-        assert!(both.verify(&checks).unwrap().is_none());
+        assert!(to_store(both.verify(&checks).unwrap()).is_none());
         for (ring, missing) in [(first, &new), (ring(&[&new]), &old)] {
             let refused = ring.verify(&checks).unwrap_err();
             assert_eq!(refused.code(), "key_ring_wrong");
@@ -541,7 +626,7 @@ mod tests {
         let nowhere = Path::new("/nowhere/key-ring");
         let refused = KeyRing::load(Some(nowhere), None).unwrap_err();
         assert_eq!(refused.code(), "key_ring_unreadable");
-        assert!(refused.to_string().contains("/nowhere/key-ring"));
+        assert!(refused.to_string().contains(KeyRing::FILE_VARIABLE));
 
         let refused = KeyRing::load(Some(nowhere), Some(&line())).unwrap_err();
         assert_eq!(refused.code(), "key_ring_given_twice");
@@ -551,13 +636,48 @@ mod tests {
     fn a_ring_is_read_from_a_file_or_a_variable() {
         let line = line();
         let sealed = ring(&[&line]).seal(&place(), b"value").unwrap();
-        let file = std::env::temp_dir().join(format!("hallkeep-ring-{}", Uuid::now_v7()));
-        std::fs::write(&file, &line).unwrap();
-        let from_file = KeyRing::load(Some(&file), None);
-        std::fs::remove_file(&file).unwrap();
-        for ring in [from_file, KeyRing::load(None, Some(line.trim()))] {
-            assert!(ring.unwrap().open(&place(), &sealed).is_ok());
+        let file = TestFile::new(&line, 0o600);
+        for loaded in [
+            KeyRing::load(Some(&file.0), None),
+            KeyRing::load(None, Some(line.trim())),
+        ] {
+            let (ring, warning) = loaded.unwrap();
+            assert!(ring.open(&place(), &sealed).is_ok());
+            assert_eq!(warning, None);
         }
+    }
+
+    #[test]
+    fn a_ring_in_the_variable_for_its_path_is_refused_without_showing_it() {
+        let (one, two) = (line(), line());
+        let several = format!("{one}{two}");
+        for content in [one.as_str(), one.trim(), &several, &format!("./{one}")] {
+            let refused = KeyRing::load(Some(Path::new(content)), None).unwrap_err();
+            assert_eq!(refused.code(), "key_ring_content_as_file");
+            let shown = format!("{refused} {refused:?} {refused:#?}");
+            assert!(shown.contains(&format!("Set {} to", KeyRing::VARIABLE)));
+            for line in [&one, &two] {
+                assert!(!shown.contains(id(line)) && !shown.contains(secret(line)));
+            }
+        }
+
+        // Also when the beginning was lost, so that it does not look like a ring key.
+        let refused = KeyRing::load(Some(Path::new(secret(&one))), None).unwrap_err();
+        assert_eq!(refused.code(), "key_ring_unreadable");
+        assert!(!format!("{refused} {refused:?}").contains(secret(&one)));
+    }
+
+    #[test]
+    fn a_ring_file_everyone_can_read_brings_a_warning() {
+        for (mode, warned) in [(0o600, false), (0o640, false), (0o644, true), (0o604, true)] {
+            let file = TestFile::new(&line(), mode);
+            let (_, warning) = KeyRing::load(Some(&file.0), None).unwrap();
+            let expected = warned.then_some(RingWarning::ReadableByEveryone);
+            assert_eq!(warning, expected, "{mode:o}");
+        }
+        let warning = RingWarning::ReadableByEveryone;
+        assert_eq!(warning.code(), "key_ring_readable_by_everyone");
+        assert!(warning.to_string().contains("chmod o-r"));
     }
 
     #[test]

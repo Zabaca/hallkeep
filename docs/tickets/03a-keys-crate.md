@@ -39,7 +39,7 @@ Built 2026-12-23. `crates/keys`, and `hallkeep key-ring new <file>`, which write
 - **The key ring is text,** one ring key on each line: `hk_ring_<id>_<secret>`. The last line is the newest. The id is made from the secret, so a typing mistake is noticed, and no two ring keys share an id by accident.
 - **A sealed value** is a format byte, the ring key's id, the nonce, the ciphertext and the tag. Bound into it are its purpose, its row and its **owner**: the organization, or the person or issuer for rows that no organization owns. Purposes are a closed list; a new kind of encrypted column adds one.
 - **The database remembers one check value for each ring key it was used with,** not one in all. With one, a ring that lost an older or a newer key would pass, and the loss would show only when a value failed to open.
-- **A new signing key** is published 7 days ahead, signs for 90, and stays published 25 hours after. No token is signed for longer than 24 hours, so nothing outlives its key. The very first key signs at once.
+- **A new signing key** is published 7 days ahead, signs for 90, and stays published 30 hours after: the longest token and the longest a copy uses the keys it read. No token is signed for longer than 24 hours, so nothing outlives its key. The very first key signs at once.
 - **Only the active key can be opened to sign.** Its two halves are compared when it opens.
 - **The library checks the signature, algorithm, issuer and audience; the times are checked here,** because `jsonwebtoken` reads the clock itself and accepts a token in the second it expires. No leeway on expiry, a minute for a token from a running copy whose clock is ahead.
 - Claims that Hallkeep sets (`iss`, `aud`, `iat`, `exp`) or never uses (`nbf`) cannot be passed in to be signed.
@@ -47,12 +47,27 @@ Built 2026-12-23. `crates/keys`, and `hallkeep key-ring new <file>`, which write
 
 **For ticket 03**
 
-- The check values need a table of their own, with no organization. `KeyRing::verify` takes all of them and returns one to add when the newest ring key has none.
+- The check values need a table of their own, with no organization. `KeyRing::verify` takes all of them and returns `RingCheck::Store` with one to add when the newest ring key has none. Reading and storing needs a lock that every starting copy takes: two copies first started with different key rings would each store a value, and then neither ring opens the database alone.
 - `rotate` returns its changes in the order they must be made, in the transaction that read the keys and with other running copies locked out: two at once would each make a next key.
-- A running copy must read the signing keys again at least every hour. The 25 hours rest on it.
+- A running copy reads the signing keys again every hour. Keys read six hours ago or more neither sign, check nor show themselves to apps, and the error says so.
+- `KeySet::published` returns the rows it left out, and `KeyRing::load` may return a warning. Both are for the log.
 
 **Left**
 
 - Encrypting old values again with a newer ring key, so that an old one can be dropped. Until then ring keys are only added.
 - An earlier value of the same row still opens if someone who can write to the database puts it back.
 - A signing key that leaked cannot be replaced at once; `rotate` follows the calendar.
+
+## Changed after review
+
+Two reviewers, 2026-12-23. One finding blocked, the first.
+
+- **A key ring put in `HALLKEEP_KEY_RING_FILE` was printed whole in the error.** Now the error says it belongs in `HALLKEEP_KEY_RING`. No error of the ring shows a path any more, because a damaged ring key would not be recognised as one.
+- **A public key swapped in the database was trusted.** `KeySet::published` now takes the key ring, and leaves out a row whose private half does not open or does not match. The row is left out and not the whole set refused, so that one bad row does not stop every sign-in.
+- **Keys kept in memory did not age.** They now carry when they were read. The JWK set is got with `KeySet::jwks(now)`, so a stale one cannot be shown either.
+- `verify` returns a type that warns when it is dropped.
+- `load` returns a warning when everyone on the machine can read the ring's file.
+- The test for 256 random bits compares every four bytes. It passed before with half of them zero.
+- `hallkeep key-ring new` writes a temporary file and gives it its name only when it is whole, says how to add a ring key when several copies run, tells a folder from an existing file, and does not panic when nobody reads its output. It uses `tempfile`, which the tests already brought in.
+
+`id_token_hint` accepts a token that has expired, which `KeySet::check` never does. That is ticket 06's.

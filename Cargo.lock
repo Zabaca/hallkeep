@@ -1215,6 +1215,7 @@ dependencies = [
  "hallkeep-signin",
  "hallkeep-store",
  "serde_json",
+ "tempfile",
  "tokio",
  "tower-http 0.7.1",
  "tracing",

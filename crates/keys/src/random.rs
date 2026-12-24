@@ -170,9 +170,12 @@ mod tests {
                 .unwrap()
         };
         let (a, b) = (random(), random());
-        assert_eq!(a.len(), 32);
-        assert_ne!(a, b);
-        assert_ne!(a, [0; 32]);
+        assert_eq!((a.len(), b.len()), (32, 32));
+        // Every part has to differ, or only some of the bits are random. By chance four bytes are
+        // the same once in four thousand million times.
+        for (a, b) in a.chunks(4).zip(b.chunks(4)) {
+            assert_ne!(a, b);
+        }
     }
 
     #[test]

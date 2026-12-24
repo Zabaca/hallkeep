@@ -22,9 +22,13 @@ pub const ACTIVE_FOR: Duration = Duration::days(90);
 /// public keys have it by then.
 pub const PUBLISHED_AHEAD: Duration = Duration::days(7);
 
-/// How long a retired signing key stays published: until the last token it signed has ended, and an
-/// hour for a running copy that had not yet noticed the change.
-pub const RETIRED_FOR: Duration = LONGEST_TOKEN.saturating_add(Duration::hours(1));
+/// How long signing keys read from the database may be used. A running copy reads them again every
+/// hour, so one that reaches this has lost its database or its timer.
+pub const READ_AGAIN_WITHIN: Duration = Duration::hours(6);
+
+/// How long a retired signing key stays published: until the last token it signed has ended, also
+/// when a running copy had not yet noticed that it was retired.
+pub const RETIRED_FOR: Duration = LONGEST_TOKEN.saturating_add(READ_AGAIN_WITHIN);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Algorithm {
@@ -82,12 +86,27 @@ pub struct Signer {
     pub(crate) id: Uuid,
     pub(crate) algorithm: Algorithm,
     pub(crate) key: EncodingKey,
+    pub(crate) read: ReadAt,
 }
 
-/// An issuer's public keys, as apps are shown them. It serializes as a JWK set.
-#[derive(Clone, Debug, Serialize)]
-#[serde(transparent)]
-pub struct KeySet(pub(crate) JwkSet);
+/// An issuer's public keys, to check tokens with and to show to apps.
+#[derive(Clone, Debug)]
+pub struct KeySet {
+    pub(crate) keys: JwkSet,
+    pub(crate) read: ReadAt,
+}
+
+/// When signing keys were read from the database.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ReadAt(pub(crate) OffsetDateTime);
+
+/// The signing keys in memory are too old to use, which is Hallkeep's fault and not the token's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "The signing keys were last read from the database {} hours ago or more, so they are not used any more. Check that Hallkeep reaches its database, or restart it.",
+    READ_AGAIN_WITHIN.whole_hours()
+)]
+pub struct StaleKeys;
 
 /// Why a stored signing key cannot sign.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -166,12 +185,23 @@ impl SigningKey {
     }
 
     /// Opens the active key to sign with. No other key signs: apps may not have the next one yet,
-    /// and what a retired one signs could outlive its publication.
-    pub fn open(&self, ring: &KeyRing) -> Result<Signer, SigningKeyError> {
-        let id = self.id;
+    /// and what a retired one signs could outlive its publication. `now` is when the row was read.
+    pub fn open(&self, ring: &KeyRing, now: OffsetDateTime) -> Result<Signer, SigningKeyError> {
         if self.state != State::Active {
-            return Err(SigningKeyError::NotActive { id });
+            return Err(SigningKeyError::NotActive { id: self.id });
         }
+        Ok(Signer {
+            id: self.id,
+            algorithm: self.algorithm,
+            key: self.private_key(ring)?,
+            read: ReadAt(now),
+        })
+    }
+
+    /// The private half, when the public half stored beside it is its own. The public half is not
+    /// encrypted, so this is what shows that nobody replaced it in the database.
+    fn private_key(&self, ring: &KeyRing) -> Result<EncodingKey, SigningKeyError> {
+        let id = self.id;
         let private_key = ring
             .open(&place(self.issuer, id), &self.private_key)
             .map_err(|source| SigningKeyError::Closed { id, source })?;
@@ -179,11 +209,7 @@ impl SigningKey {
         if self.algorithm.public_key(&key).as_ref() != Some(&self.public_key) {
             return Err(SigningKeyError::Mismatch { id });
         }
-        Ok(Signer {
-            id,
-            algorithm: self.algorithm,
-            key,
-        })
+        Ok(key)
     }
 
     fn is_published(&self, now: OffsetDateTime) -> bool {
@@ -200,14 +226,53 @@ fn place(issuer: Uuid, id: Uuid) -> Place {
 }
 
 impl KeySet {
-    /// The public keys of `issuer` that apps should have now.
-    pub fn published(keys: &[SigningKey], issuer: Uuid, now: OffsetDateTime) -> Self {
-        let published = keys
-            .iter()
-            .filter(|key| key.issuer == issuer && key.is_published(now));
-        Self(JwkSet {
-            keys: published.map(SigningKey::jwk).collect(),
-        })
+    /// The public keys of `issuer` that apps should have now. `now` is when the rows were read.
+    ///
+    /// A row whose private half does not open, or whose public half is not its own, is left out, so
+    /// that one bad row does not stop every sign-in. Why comes back beside the set, for the log.
+    pub fn published(
+        ring: &KeyRing,
+        keys: &[SigningKey],
+        issuer: Uuid,
+        now: OffsetDateTime,
+    ) -> (Self, Vec<SigningKeyError>) {
+        let mut published = Vec::new();
+        let mut left_out = Vec::new();
+        for key in keys {
+            if key.issuer == issuer && key.is_published(now) {
+                match key.private_key(ring) {
+                    Ok(_) => published.push(key.jwk()),
+                    Err(error) => left_out.push(error),
+                }
+            }
+        }
+        let set = Self {
+            keys: JwkSet { keys: published },
+            read: ReadAt(now),
+        };
+        (set, left_out)
+    }
+
+    /// The JWK set to show to apps. It serializes as the JSON they expect.
+    pub fn jwks(&self, now: OffsetDateTime) -> Result<&JwkSet, StaleKeys> {
+        self.read.fresh(now)?;
+        Ok(&self.keys)
+    }
+}
+
+impl ReadAt {
+    pub(crate) fn fresh(self, now: OffsetDateTime) -> Result<(), StaleKeys> {
+        if now - self.0 < READ_AGAIN_WITHIN {
+            Ok(())
+        } else {
+            Err(StaleKeys)
+        }
+    }
+}
+
+impl StaleKeys {
+    pub fn code(self) -> &'static str {
+        "signing_keys_stale"
     }
 }
 
@@ -446,8 +511,13 @@ pub(crate) mod tests {
             key_since(&ring, State::Retired, 3, NOW),
         ];
         let published = |now| {
-            let KeySet(set) = KeySet::published(&keys, ISSUER, now);
-            let ids = set.keys.into_iter().map(|key| key.common.key_id.unwrap());
+            let (set, left_out) = KeySet::published(&ring, &keys, ISSUER, now);
+            assert!(left_out.is_empty());
+            let ids = set
+                .keys
+                .keys
+                .into_iter()
+                .map(|key| key.common.key_id.unwrap());
             ids.map(|id| Uuid::parse_str(&id).unwrap().as_u128())
                 .collect::<Vec<_>>()
         };
@@ -457,12 +527,8 @@ pub(crate) mod tests {
         assert!(rotated(&ring, &keys, end - SECOND).is_empty());
         assert_eq!(published(end), [1, 2]);
         assert_eq!(rotated(&ring, &keys, end), ["remove 3"]);
-        assert!(
-            KeySet::published(&keys, Uuid::from_u128(9), NOW)
-                .0
-                .keys
-                .is_empty()
-        );
+        let (none, _) = KeySet::published(&ring, &keys, Uuid::from_u128(9), NOW);
+        assert!(none.keys.keys.is_empty());
     }
 
     #[test]
@@ -470,7 +536,7 @@ pub(crate) mod tests {
         let ring = ring();
         for algorithm in [Algorithm::Rs256, Algorithm::Es256] {
             let key = key(&ring, algorithm, State::Active, 1);
-            assert!(key.open(&ring).is_ok());
+            assert!(key.open(&ring, NOW).is_ok());
 
             let other = Uuid::from_u128(7);
             let moved = [
@@ -484,10 +550,10 @@ pub(crate) mod tests {
                 },
             ];
             for moved in moved {
-                let refused = moved.open(&ring).unwrap_err();
+                let refused = moved.open(&ring, NOW).unwrap_err();
                 assert_eq!(refused.code(), "encrypted_value_damaged");
             }
-            let refused = key.open(&self::ring()).unwrap_err();
+            let refused = key.open(&self::ring(), NOW).unwrap_err();
             assert_eq!(refused.code(), "ring_key_missing");
         }
     }
@@ -496,7 +562,7 @@ pub(crate) mod tests {
     fn only_the_active_key_signs() {
         let ring = ring();
         for state in [State::Next, State::Retired] {
-            let refused = key(&ring, Algorithm::Es256, state, 1).open(&ring);
+            let refused = key(&ring, Algorithm::Es256, state, 1).open(&ring, NOW);
             assert_eq!(refused.unwrap_err().code(), "signing_key_not_active");
         }
     }
@@ -517,8 +583,11 @@ pub(crate) mod tests {
             },
         ];
         for mixed in mixed {
-            let refused = mixed.open(&ring).unwrap_err();
+            let refused = mixed.open(&ring, NOW).unwrap_err();
             assert_eq!(refused.code(), "signing_key_mismatch");
+            let (set, left_out) = KeySet::published(&ring, &[mixed], ISSUER, NOW);
+            assert!(set.keys.keys.is_empty());
+            assert_eq!(left_out, [refused]);
         }
     }
 
@@ -527,7 +596,7 @@ pub(crate) mod tests {
         let ring = ring();
         for algorithm in [Algorithm::Rs256, Algorithm::Es256] {
             let stored = key(&ring, algorithm, State::Active, 1);
-            let signer = stored.open(&ring).unwrap();
+            let signer = stored.open(&ring, NOW).unwrap();
             let private = signer.key.as_bytes();
             for shown in [format!("{signer:?}"), format!("{stored:?}")] {
                 assert!(!shown.contains(&format!("{:?}", &private[40..60])[1..50]));
@@ -546,7 +615,8 @@ pub(crate) mod tests {
             key(&ring, Algorithm::Rs256, State::Active, 1),
             key(&ring, Algorithm::Es256, State::Active, 2),
         ];
-        let shown = serde_json::to_value(KeySet::published(&keys, ISSUER, NOW)).unwrap();
+        let shown = KeySet::published(&ring, &keys, ISSUER, NOW).0;
+        let shown = serde_json::to_value(shown.jwks(NOW).unwrap()).unwrap();
         let members = |at: usize| {
             let key = shown["keys"][at].as_object().unwrap();
             key.keys().map(String::as_str).collect::<Vec<_>>()
