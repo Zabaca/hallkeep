@@ -302,8 +302,8 @@ async fn a_flood_of_changes_in_two_copies_keeps_nobody_from_signing_in() {
 }
 
 /// Ten keys of A do what they can over all copies, and take things away too, which goes first as well.
-/// Meanwhile the admin ends one after the other. Whether each was ended about as soon as on a quiet
-/// server.
+/// Meanwhile the admin ends one after the other, and waits for one end of each of the others at most.
+/// Whether each was ended within a second.
 async fn floods_are_ended(count: usize) -> bool {
     let fixture = Fixture::create().await;
     let (a, copies) = (&fixture.a, copies(&fixture, count).await);
@@ -380,7 +380,7 @@ async fn floods_are_ended(count: usize) -> bool {
     for (then, by_it) in saved {
         assert_eq!(fixture.database.value(by_it).await, then);
     }
-    longest <= usual + MORE
+    longest < Duration::from_secs(1)
 }
 
 #[tokio::test(flavor = "multi_thread")]

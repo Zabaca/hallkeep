@@ -46,7 +46,7 @@ How long until an end is answered, while others keep Hallkeep busy:
 | | Before | After |
 |---|---|---|
 | 10 keys send changes and ends from 800 loops, an admin ends one after the other | refused, `database_busy` | the longest 27 to 57 ms, 6 to 9 ms on a quiet server |
-| The same over two copies | refused, `database_busy` | the longest 59 to 75 ms, 7 to 9 ms on a quiet server |
+| The same over two copies | refused, `database_busy` | the longest 59 to 75 ms, 7 to 9 ms on a quiet server. On CI's small machine 274 to 439 ms and 15 ms |
 | The real program over HTTP, 8 connections, 10 keys with 500 requests at once | 1.7 s for the first | 42 to 64 ms |
 | The same with 40 keys that also read the audit log, 2000 requests at once | not measured | 146 to 235 ms |
 | Signing out, while the session opens apps from 40 loops over two copies | 1.5 s | 15 to 40 ms |
@@ -63,7 +63,7 @@ After an end was answered, the audit log had nothing more by that key, in each r
 | What it costs | Of the 1000 changes sent at once, 206 to 264 are saved and the rest are told to try again. Before, most runs saved nearly all of them, in the time in which nobody could sign in |
 | The real program over HTTP, with 8 connections | 25 sign-ins with a passkey, one after another: the longest took 38 ms on a quiet server, 110 ms with 1000 changes sent at once, 127 ms with those and a stuck one. Every change was answered with 200 or `database_busy` |
 | Lines broken by hand | 17 in two rounds: the locks, the queue for each person, who goes first and who comes next, giving way, the connections for changes, the half of the time, and the two in the API. Three were noticed by no test at first, and have one now. One of those showed that turning an app off did wait for sign-ins |
-| Mutants | 64 on this ticket's lines: 33 caught, 30 did not compile, none ran into the time limit. One survived: connections of one kind counted with those of another, which would call a database that is away busy. It is looked at now |
+| Mutants | In the first round 64 on this ticket's lines: 33 caught, 30 did not compile, none ran into the time limit. One survived: connections of one kind counted with those of another, which would call a database that is away busy. It is looked at now. In the second round one survived, `<=` for `<` at the end of a wait, which changes nothing; the line does without it now |
 
 **Decided here**
 

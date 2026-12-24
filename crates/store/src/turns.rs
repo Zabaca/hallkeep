@@ -14,7 +14,7 @@ use std::time::Duration;
 use hallkeep_core::{Acting, Role, Through};
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
-use tokio::time::{Instant, sleep, timeout_at};
+use tokio::time::{Instant, sleep, timeout, timeout_at};
 use uuid::Uuid;
 
 use crate::Lane;
@@ -241,10 +241,12 @@ impl Drop for Turn {
                 works_over: None,
             };
             runtime.spawn(async move {
-                let until = Instant::now() + ANSWER_WAIT;
-                while lane.has_one_left_behind() && Instant::now() < until {
-                    sleep(Duration::from_millis(5)).await;
-                }
+                let let_go = async {
+                    while lane.has_one_left_behind() {
+                        sleep(Duration::from_millis(5)).await;
+                    }
+                };
+                let _ = timeout(ANSWER_WAIT, let_go).await;
                 drop(rest);
             });
             return;
@@ -279,7 +281,6 @@ mod tests {
     use sqlx::{AssertSqlSafe, Executor};
     use time::OffsetDateTime;
     use tokio::task::JoinSet;
-    use tokio::time::timeout;
 
     use super::*;
     use crate::testing::{Fixture, Side};
