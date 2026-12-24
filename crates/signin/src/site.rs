@@ -2,13 +2,14 @@
 
 use std::sync::Arc;
 
-use axum::extract::{MatchedPath, Request, State};
+use axum::extract::{FromRequestParts, MatchedPath, Path, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::{PersonId, Session, SignedInBy};
 use hallkeep_keys::{Cookies, RandomToken, TokenKind};
+use serde::de::DeserializeOwned;
 use time::OffsetDateTime;
 
 use crate::passkeys::Passkeys;
@@ -56,7 +57,7 @@ impl Here {
         };
         let now = OffsetDateTime::now_utc();
         let session = app.storage.session(*cookie.hash().as_bytes(), now);
-        session.await.map_err(Problem::failed)
+        session.await.map_err(Problem::stored::<S>)
     }
 
     /// Starts a session for someone who has just proven who they are, and ends the one the browser
@@ -74,16 +75,29 @@ impl Here {
             .storage
             .start_session(person, SignedInBy::Passkey, hash, now)
             .await
-            .map_err(Problem::failed)?;
+            .map_err(Problem::stored::<S>)?;
         if started.is_none() {
             return Ok(None);
         }
         if let Some(before) = before {
             let ended = app.storage.end_session(before.person, before.id, now);
-            ended.await.map_err(Problem::failed)?;
+            ended.await.map_err(Problem::stored::<S>)?;
         }
         let cookie = self.site.cookies.set(TokenKind::Session, &token);
         secret_value(&cookie).map(Some)
+    }
+}
+
+/// What stands in the address. One that cannot be read leads nowhere.
+pub struct Part<T>(pub T);
+
+impl<T: DeserializeOwned + Send, S: Send + Sync> FromRequestParts<S> for Part<T> {
+    type Rejection = Problem;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Problem> {
+        let read = Path::from_request_parts(parts, state).await;
+        read.map(|Path(part)| Self(part))
+            .map_err(|_| Problem::NotFound)
     }
 }
 
@@ -121,7 +135,11 @@ pub async fn enter<S: Storage>(
 
 /// Also says whether the browser is new here.
 async fn prepare<S: Storage>(app: &App<S>, request: &Parts) -> Result<(Here, bool), Problem> {
-    let installation = app.storage.installation().await.map_err(Problem::failed)?;
+    let installation = app
+        .storage
+        .installation()
+        .await
+        .map_err(Problem::stored::<S>)?;
     let for_setup = request
         .extensions
         .get::<MatchedPath>()

@@ -163,7 +163,7 @@ The address, printed at the machine itself, at which the first organization and 
 _Avoid_: Bootstrap token, first-run wizard
 
 **Recovery link**:
-The address, printed at the machine itself, with which an owner who lost their passkeys makes a new one. For everyone else, and for an owner with a verified address, there is **recovery**.
+The address, printed at the machine itself, with which an owner who lost their passkeys makes a new one. Using one ends their others. For everyone else, and for an owner with a verified address, there is **recovery**.
 _Avoid_: Magic link, reset link
 
 **Key ring**:

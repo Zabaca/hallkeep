@@ -91,7 +91,7 @@ impl<S: Storage> App<S> {
         let data = serde_json::to_string(step).map_err(Problem::failed)?;
         let now = OffsetDateTime::now_utc();
         let kept = self.storage.keep_step(here.browser(), &data, now);
-        let id = kept.await.map_err(Problem::failed)?;
+        let id = kept.await.map_err(Problem::stored::<S>)?;
         Ok(Json(json!({ "step": id, "options": options })).into_response())
     }
 
@@ -99,7 +99,7 @@ impl<S: Storage> App<S> {
     pub async fn step(&self, here: &Here, id: StepId) -> Result<Step, Problem> {
         let now = OffsetDateTime::now_utc();
         let taken = self.storage.take_step(id, here.browser(), now);
-        let data = taken.await.map_err(Problem::failed)?;
+        let data = taken.await.map_err(Problem::stored::<S>)?;
         let data = data.ok_or(Problem::StepOver)?;
         serde_json::from_str(&data).map_err(Problem::failed)
     }

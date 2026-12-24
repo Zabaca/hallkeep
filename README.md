@@ -17,7 +17,7 @@ export HALLKEEP_PUBLIC_ADDRESS=http://localhost:8080
 target/debug/hallkeep serve
 ```
 
-It prints a link. Open it, name your organization, and make a passkey. For anything but trying it out, the public address is an `https` one that stays the same for good, with a proxy in front that speaks `https`. `hallkeep serve --help` lists the settings, and each of them can come from a file too.
+It prints a link. Open it, name your organization, and make a passkey. Hallkeep prints the link to standard output and keeps it out of its own log. In a container, standard output is usually collected with the logs, so whoever reads those can see it. It is good for one use and for one hour. For anything but trying it out, the public address is an `https` one that stays the same for good, with a proxy in front that speaks `https`. `hallkeep serve --help` lists the settings, and each of them can come from a file too.
 
 Then add an app, from another terminal on the same machine with the same variables:
 

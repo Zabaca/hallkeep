@@ -1,6 +1,7 @@
 //! `hallkeep serve`, from its settings to its end.
 
 use std::io::{self, IsTerminal, Write};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,7 +16,7 @@ use tokio::time::sleep;
 use tracing_subscriber::EnvFilter;
 use zeroize::Zeroizing;
 
-use crate::config::{LogFormat, ServeSettings};
+use crate::config::{LogFormat, ServeConfig, ServeSettings};
 use crate::keys::Opened;
 use crate::links::{about_setup_link, new_setup_link};
 use crate::server::{self, LIMITS};
@@ -35,11 +36,58 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
     if let Some(warning) = config.ring_warning {
         tracing::warn!(code = warning.code(), "{warning}");
     }
+    let told = async {
+        tokio::select! {
+            _ = stop.recv() => {}
+            _ = tokio::signal::ctrl_c() => {}
+        }
+        tracing::info!("Hallkeep is stopping.");
+    };
+    tokio::pin!(told);
+    // The database can take long to answer, and what is not done by then is not begun.
+    let started = tokio::select! {
+        started = start(config) => started?,
+        () = &mut told => return Ok(STOPPED.to_owned()),
+    };
+    let Started {
+        opened,
+        address,
+        listener,
+        listening,
+        setup_link,
+    } = started;
+    let store = opened.store();
+    let set_up = Arc::new(Notify::new());
+    let router = server::router(store, address, set_up.clone(), LIMITS);
+    tracing::info!(%listening, "Hallkeep has started.");
+    // Not in the log, which is often kept, and sent elsewhere.
+    if let Some(link) = setup_link {
+        let _ = writeln!(io::stdout(), "{}", about_setup_link(&link));
+    }
+    tokio::select! {
+        () = server::run(listener, router, LIMITS, told) => {}
+        () = opened.keep_signing_keys(&set_up) => {}
+        () = keep_clean(store) => {}
+    }
+    Ok(STOPPED.to_owned())
+}
+
+const STOPPED: &str = "Hallkeep has stopped.";
+
+struct Started {
+    opened: Opened,
+    address: PublicAddress,
+    listener: TcpListener,
+    listening: SocketAddr,
+    setup_link: Option<String>,
+}
+
+/// Everything that can keep Hallkeep from starting.
+async fn start(config: ServeConfig) -> Result<Started, String> {
     let opened = Opened::open(&config.database_url, config.ring).await;
     let opened = opened.map_err(|error| format!("{error} [{}]", error.code()))?;
     let store = opened.store();
     same_address(store, &config.address).await?;
-
     let listener = TcpListener::bind(config.listen).await.map_err(|error| {
         format!(
             "Hallkeep cannot listen on {} ({}). Set HALLKEEP_LISTEN to an address and port of this machine that nothing else uses. [listen_failed]",
@@ -49,27 +97,13 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
     })?;
     let listening = listener.local_addr().map_err(|error| error.to_string())?;
     let setup_link = new_setup_link(store, &config.address).await?;
-    let set_up = Arc::new(Notify::new());
-    let router = server::router(store, config.address, set_up.clone(), LIMITS);
-    tracing::info!(%listening, "Hallkeep has started.");
-    // Not in the log, which is often kept, and sent elsewhere.
-    if let Some(link) = setup_link {
-        let _ = writeln!(io::stdout(), "{}", about_setup_link(&link));
-    }
-
-    let told = async {
-        tokio::select! {
-            _ = stop.recv() => {}
-            _ = tokio::signal::ctrl_c() => {}
-        }
-        tracing::info!("Hallkeep is stopping.");
-    };
-    tokio::select! {
-        () = server::run(listener, router, LIMITS, told) => {}
-        () = opened.keep_signing_keys(&set_up) => {}
-        () = keep_clean(store) => {}
-    }
-    Ok("Hallkeep has stopped.".to_owned())
+    Ok(Started {
+        opened,
+        address: config.address,
+        listener,
+        listening,
+        setup_link,
+    })
 }
 
 fn log(format: LogFormat) {

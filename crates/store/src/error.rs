@@ -201,9 +201,11 @@ fn is_lost(state: &str) -> bool {
 mod tests {
     use std::collections::HashSet;
 
+    use hallkeep_core::{Outage, Storage};
     use sqlx::Executor;
 
     use super::*;
+    use crate::Store;
     use crate::testing::Fixture;
 
     #[tokio::test]
@@ -327,5 +329,17 @@ mod tests {
         }
         let odd = Error::Reference;
         assert_eq!(odd.clone().while_saving(), odd);
+    }
+
+    #[test]
+    fn what_passes_is_told_from_a_fault() {
+        for (error, outage) in [
+            (Error::Unavailable, Some(Outage::Away)),
+            (Error::Interrupted, Some(Outage::Away)),
+            (Error::Busy, Some(Outage::Busy)),
+            (Error::Reference, None),
+        ] {
+            assert_eq!(Store::outage(&error), outage, "{error}");
+        }
     }
 }

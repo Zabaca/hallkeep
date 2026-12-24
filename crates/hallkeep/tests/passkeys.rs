@@ -6,8 +6,6 @@
 
 mod support;
 
-use std::time::{Duration, Instant};
-
 use hallkeep_core::{PersonId, Sessions, SignedInBy};
 use hallkeep_keys::{RandomToken, TokenKind};
 use serde_json::{Value, json};
@@ -169,47 +167,86 @@ async fn a_passkey_signs_in_nobody_but_its_own_person() {
     }
 }
 
-/// Refusal R13. What differs between the two answers is only the number.
+/// Refusal R13. What differs between the two answers is only the number, and both are checked as far
+/// as the signature, for a passkey that stays on
+/// one device, for one that is copied to others as those of phones are, and for one that says it is
+/// the other kind.
 #[tokio::test]
 async fn nobody_can_tell_whether_a_passkey_is_known() {
+    const STAYS: u8 = 1 | 4;
+    const COPIED: u8 = 1 | 4 | 8;
     let server = Server::start().await;
-    let (_, known) = server.set_up().await;
-    let mut known = Passkey {
-        spoil_signature: true,
-        ..known
-    };
-    let mut unknown = Passkey::new();
-    unknown.handle = vec![9; 16];
-    let without_number = |page: &Page| {
+    let (mut browser, stays) = server.set_up().await;
+    let mut copied = Passkey::new();
+    copied.flags = COPIED;
+    let name = json!({ "name": "Phone" });
+    let made = browser.make("/passkeys/new", name, &mut copied).await;
+    assert_eq!(made.onward(), "/apps");
+    let signed_in = server.browser().sign_in("/sign-in", &mut copied).await;
+    assert_eq!(signed_in.onward(), "/apps");
+    for (known, flags) in [
+        (&stays, STAYS),
+        (&copied, COPIED),
+        (&stays, COPIED),
+        (&copied, STAYS),
+    ] {
+        let mut known = known.clone();
+        known.spoil_signature = true;
+        known.flags = flags;
+        let mut unknown = Passkey::new();
+        unknown.handle = vec![9; 16];
+        unknown.flags = flags;
+        look_the_same(&server, known, unknown).await;
+    }
+}
+
+/// Not by the clock, which has let differences pass: the log says how far each check went. The
+/// signature is the last of it, and takes nearly all of the time.
+async fn look_the_same(server: &Server, known: Passkey, unknown: Passkey) {
+    let mut answers = Vec::new();
+    for mut passkey in [known, unknown] {
+        server.logged().await;
+        let page = refused(server, &mut passkey).await;
+        let log = server.logged().await;
+        assert!(
+            log.contains("a passkey was refused: AuthenticationFailure\n"),
+            "{log}"
+        );
         let mut body = page.json();
         assert_eq!(body["reference"].take().as_str().unwrap().len(), 9);
         let names: Vec<_> = page.headers.keys().map(ToString::to_string).collect();
-        (page.status, names, body)
-    };
-    let (mut quickest_known, mut quickest_unknown) = (Duration::MAX, Duration::MAX);
-    for _ in 0..20 {
-        let mut answers = Vec::new();
-        for (passkey, quickest) in [
-            (&mut known, &mut quickest_known),
-            (&mut unknown, &mut quickest_unknown),
-        ] {
-            let mut browser = server.browser();
-            let (form, asked) = browser.start("/sign-in", json!({})).await;
-            let used = passkey.sign(&asked["options"]);
-            let started = Instant::now();
-            let answer = browser.finish("/sign-in", &form, &asked, used).await;
-            *quickest = started.elapsed().min(*quickest);
-            answers.push(without_number(&answer));
-        }
-        assert_eq!(answers[0], answers[1]);
+        answers.push((page.status, names, body));
     }
-    // The quickest of many has the least noise in it. Leaving out the check for one of them would
-    // make it several times quicker.
-    let ratio = quickest_known.as_secs_f64() / quickest_unknown.as_secs_f64();
-    assert!(
-        (0.6..1.7).contains(&ratio),
-        "{quickest_known:?} {quickest_unknown:?}"
+    assert_eq!(answers[0], answers[1]);
+}
+
+/// The library names some faults with what was sent beside them.
+#[tokio::test]
+async fn what_a_stranger_sends_is_not_logged() {
+    let server = Server::start().await;
+    let (mut browser, mut passkey) = server.set_up().await;
+    let said = text(br#""hunter2""#);
+    let mut stranger = server.browser();
+    let (form, asked) = stranger.start("/sign-in", json!({})).await;
+    let mut used = passkey.sign(&asked["options"]);
+    used["response"]["clientDataJSON"] = json!(said);
+    let answer = stranger.finish("/sign-in", &form, &asked, used).await;
+    assert_eq!(answer.code(), "passkey_refused");
+
+    let name = json!({ "name": "Phone" });
+    let (form, asked) = browser.start("/passkeys/new", name).await;
+    let mut made = Passkey::new().make(&asked["options"]);
+    made["response"]["clientDataJSON"] = json!(said);
+    let answer = browser.finish("/passkeys/new", &form, &asked, made).await;
+    assert_eq!(answer.code(), "passkey_not_made");
+
+    let log = server.logged().await;
+    assert_eq!(
+        log.matches("refused: ParseJSONFailure\n").count(),
+        2,
+        "{log}"
     );
+    assert!(!log.contains("hunter2"), "{log}");
 }
 
 #[tokio::test]

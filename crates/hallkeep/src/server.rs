@@ -44,6 +44,9 @@ pub const LIMITS: Limits = Limits {
 /// Whether the database answers is asked often, and a slow answer is one too.
 const READY_LIMIT: Duration = Duration::from_secs(2);
 
+/// How long a page waits for a lost database. Someone is looking at it.
+const PAGE_PATIENCE: Duration = Duration::from_secs(3);
+
 /// Everything Hallkeep answers.
 pub fn router(
     store: &Store,
@@ -55,7 +58,7 @@ pub fn router(
         .route("/healthz", get(async || health(true)))
         .route("/readyz", get(ready))
         .with_state(store.clone());
-    let pages = hallkeep_signin::routes(store.clone(), address, set_up);
+    let pages = hallkeep_signin::routes(store.with_patience(PAGE_PATIENCE), address, set_up);
     let api = hallkeep_api::routes(store.clone());
     limited(health.merge(pages).merge(api), limits.request)
 }
@@ -173,7 +176,7 @@ async fn wait_out(error: &io::Error) {
 #[cfg(test)]
 mod tests {
     use hallkeep_store::testing::{Fixture, TestDatabase};
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
     use tokio::net::TcpStream;
     use tokio::sync::oneshot;
     use tokio::task::JoinHandle;
@@ -287,6 +290,49 @@ mod tests {
         drop(database);
         assert!(server.get("/healthz").await.starts_with("HTTP/1.1 200"));
         assert!(server.get("/readyz").await.starts_with("HTTP/1.1 503"));
+    }
+
+    /// Passes on what is said to the database, until it is stopped.
+    async fn between(database: &TestDatabase) -> (JoinHandle<()>, String) {
+        let url = database.url();
+        let (before, rest) = url.rsplit_once('@').unwrap();
+        let (server, name) = rest.split_once('/').unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let through = format!("{before}@{}/{name}", listener.local_addr().unwrap());
+        let server = server.to_owned();
+        let passing = tokio::spawn(async move {
+            let mut open = tokio::task::JoinSet::new();
+            loop {
+                let (mut here, _) = listener.accept().await.unwrap();
+                let server = server.clone();
+                open.spawn(async move {
+                    let mut there = TcpStream::connect(server).await.unwrap();
+                    let _ = copy_bidirectional(&mut here, &mut there).await;
+                });
+            }
+        });
+        (passing, through)
+    }
+
+    #[tokio::test]
+    async fn a_page_says_that_the_database_is_away_and_soon() {
+        let database = TestDatabase::create().await;
+        let (passing, url) = between(&database).await;
+        let store = Store::open(&url).await.unwrap();
+        // The API waits as long as the store does.
+        let store = store.with_patience(Duration::from_secs(1));
+        let server = serve(router(&store, address(), Arc::default(), LIMITS)).await;
+        assert!(server.get("/sign-in").await.contains("not set up yet"));
+        passing.abort();
+        let started = Instant::now();
+        let answer = server.get("/sign-in").await;
+        assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
+        assert!(answer.contains("Hallkeep cannot reach its database"));
+        let answer = server.get("/api/v1/me").await;
+        assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
+        assert!(answer.contains("application/problem+json"));
+        assert!(answer.contains("database_unavailable"), "{answer}");
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     #[tokio::test]

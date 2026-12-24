@@ -6,6 +6,8 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::rand::{SystemRandom, fill};
@@ -59,6 +61,7 @@ pub struct Server {
     ring: String,
     pub base: String,
     process: Option<Child>,
+    log: Arc<Mutex<String>>,
 }
 
 impl Drop for Server {
@@ -79,6 +82,7 @@ impl Server {
             ring: KeyRing::new_line().unwrap().to_string(),
             base: String::new(),
             process: None,
+            log: Arc::default(),
         };
         server.start_again();
         server
@@ -98,9 +102,27 @@ impl Server {
             assert_ne!(log.read_line(&mut said).unwrap(), 0, "{said}");
         }
         // Read on, or the program would come to a stop when the pipe is full.
-        std::thread::spawn(move || std::io::copy(&mut log, &mut std::io::sink()));
+        let kept = self.log.clone();
+        std::thread::spawn(move || {
+            for line in log.lines().map_while(Result::ok) {
+                kept.lock().unwrap().push_str(&format!("{line}\n"));
+            }
+        });
         let (_, port) = said.rsplit_once("listening=127.0.0.1:").unwrap();
         self.base = format!("http://127.0.0.1:{}", port.trim());
+    }
+
+    /// What was logged since this was last asked. A request is logged before it is answered, so all
+    /// that came before is there once a request of its own is.
+    pub async fn logged(&self) -> String {
+        assert_eq!(self.browser().get("/no-such-page").await.status, 404);
+        for _ in 0..500 {
+            if self.log.lock().unwrap().contains("route=\"none\"") {
+                return std::mem::take(&mut self.log.lock().unwrap());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the log did not come");
     }
 
     /// Asks the program to stop, and gives all it printed.

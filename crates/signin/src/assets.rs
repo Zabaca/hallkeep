@@ -4,11 +4,11 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::OnceLock;
 
-use axum::extract::Path;
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
 
 use crate::Problem;
+use crate::site::Part;
 
 const CSS: &str = "text/css; charset=utf-8";
 const FONT: &str = "font/woff2";
@@ -69,7 +69,7 @@ pub fn version() -> &'static str {
     })
 }
 
-pub async fn send(Path((asked, folder, file)): Path<(String, String, String)>) -> Response {
+pub async fn send(Part((asked, folder, file)): Part<(String, String, String)>) -> Response {
     let found = FILES
         .iter()
         .find(|(in_folder, name, ..)| *in_folder == folder && *name == file);

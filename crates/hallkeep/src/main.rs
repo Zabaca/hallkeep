@@ -9,6 +9,7 @@ use std::process::ExitCode;
 use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
 use hallkeep_cli::{EXIT_CODES, Exit, Problem};
+use tokio::runtime::Runtime;
 
 mod config;
 mod key_ring;
@@ -65,13 +66,28 @@ enum KeyRingCommand {
     New { file: PathBuf },
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
     let arguments = match Arguments::try_parse() {
         Ok(arguments) => arguments,
         Err(error) => return not_understood(&error),
     };
-    let done = match arguments.command {
+    let done = match Runtime::new() {
+        Ok(runtime) => {
+            let done = runtime.block_on(run(arguments.command));
+            // A name that is still being looked up would keep the program until it is found.
+            runtime.shutdown_background();
+            done
+        }
+        Err(error) => {
+            let said = format!("this machine does not let it start: {error}");
+            Err(failed(said, false))
+        }
+    };
+    end(done)
+}
+
+async fn run(command: Command) -> Result<String, (String, Exit)> {
+    let done = match command {
         Command::KeyRing(KeyRingCommand::New { file }) => key_ring::new(&file),
         Command::Serve(settings) => serve::serve(&settings).await,
         Command::Migrate(database) => migrate(&database).await,
@@ -79,25 +95,29 @@ async fn main() -> ExitCode {
         Command::RecoverOwner { database, address } => {
             links::recover_owner(&database, address.as_deref()).await
         }
-        Command::Remote(command) => {
-            return if let Some(new) = command.owner_key() {
-                let made = owner_key::create(new, command.json()).await;
-                end(made.map_err(|said| failed(said, command.json())))
-            } else {
-                let variable = |name: &str| std::env::var(name).ok();
-                let done = hallkeep_cli::run(&command, &variable).await;
-                end(done.map_err(|problem| {
-                    let said = if command.json() {
-                        problem.to_json()
-                    } else {
-                        format!("hallkeep: {problem}")
-                    };
-                    (said, problem.exit)
-                }))
-            };
-        }
+        Command::Remote(command) => return remote(&command).await,
     };
-    end(done.map_err(|said| failed(said, false)))
+    done.map_err(|said| failed(said, false))
+}
+
+async fn remote(
+    command: &hallkeep_cli::Command<DatabaseSetting>,
+) -> Result<String, (String, Exit)> {
+    let json = command.json();
+    if let Some(new) = command.owner_key() {
+        let made = owner_key::create(new, json).await;
+        return made.map_err(|said| failed(said, json));
+    }
+    let variable = |name: &str| std::env::var(name).ok();
+    let done = hallkeep_cli::run(command, &variable).await;
+    done.map_err(|problem| {
+        let said = if json {
+            problem.to_json()
+        } else {
+            format!("hallkeep: {problem}")
+        };
+        (said, problem.exit)
+    })
 }
 
 /// A command at the machine itself that did not work. Its code is at the end, in brackets.

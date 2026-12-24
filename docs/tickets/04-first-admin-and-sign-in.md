@@ -38,7 +38,7 @@ Built 2026-12-24. `hallkeep serve` answers on its address, with setup, passkeys,
 
 | | |
 |---|---|
-| Tests | 33 in `core`, 59 in `keys`, 9 in `signin`, 117 in `store`, 53 in `hallkeep`. `scripts/check` is clean on Postgres 18 |
+| Tests | 33 in `core`, 59 in `keys`, 11 in `signin`, 120 in `store`, 56 in `hallkeep`. `scripts/check` is clean on Postgres 18 |
 | In Chromium, with its virtual passkey | 9 tests in `tests/browser`: empty database to signed in, out and in again; setup by keyboard alone; recovery; a second passkey; and every page at 360 and 1440 px, light and dark, with no fault found by axe, no sideways scrolling and nothing stopped by the content security policy |
 | By eye | Pictures of 11 pages in those four forms (`bun run shots` in `tests/browser`), beside the design |
 | By hand | Missing and wrong settings are listed together. `serve` on an empty database prints its link, answers the health addresses and stops on SIGTERM. It held 18.6 MB after a few pages (debug build, arm64 Mac, one reading) |
@@ -68,3 +68,17 @@ Built 2026-12-24. `hallkeep serve` answers on its address, with setup, passkeys,
 - No limit on tries (R25). Each refused passkey writes an audit entry, and anyone can cause them. So does each view of the no access page.
 - Someone who reads an answer very slowly holds a connection; only requests have a time limit.
 - "Ask for access" from the design is not built, since nothing receives it yet.
+
+## Changed after review
+
+- **A passkey nobody knows was refused quicker than a known one,** when it was of the kind that is copied between devices, as those of phones are: 3 ms against 5. The library compares that before the signature. Now the stand-in is of the kind the answer says, and a known passkey that says it is of the other kind is held against the stand-in too, since it would have been the quicker one. A test looks at how far the check goes, because the clock alone missed this.
+- The test of 20 setups at once now fails without the lock it is there for.
+- Using a recovery link ends the person's other ones.
+- An address that names two requests asks for none, where it was a plain 400.
+- The README says that a container's logs usually hold the setup link.
+- The test that nobody can tell whether a passkey is known goes by the log and no longer by the clock: each refusal, of both kinds of passkey, has to come from the check of the signature.
+- **What a stranger sent could reach the log,** because the library names some faults with it. Only the name of a fault is logged.
+- With the database away or busy, pages answer 503 and say so (`database_unavailable`, `database_busy`). They wait three seconds for it, where the rest of Hallkeep waits ten.
+- `serve` stops at once when told to while it starts, however long the database takes to answer.
+- An address that cannot be read, such as `/setup/%FF`, gets our own page.
+- A database that refuses the role or the password says that (`database_login_refused`), and not that it may not be running.

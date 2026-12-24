@@ -1,6 +1,6 @@
 //! Signing in with a passkey, and signing out.
 
-use axum::extract::rejection::FormRejection;
+use axum::extract::rejection::{FormRejection, QueryRejection};
 use axum::extract::{Query, State};
 use axum::http::header::SET_COOKIE;
 use axum::response::{IntoResponse, Redirect, Response};
@@ -28,6 +28,13 @@ pub struct Asked {
     signed_out: Option<String>,
 }
 
+impl Asked {
+    /// An address that cannot be read, such as one that names two requests, asks for nothing.
+    pub fn of(read: Result<Query<Self>, QueryRejection>) -> Self {
+        read.map(|Query(asked)| asked).unwrap_or_default()
+    }
+}
+
 /// The way to where someone was going.
 pub fn onward(path: &str, request: RequestId) -> String {
     format!("{path}?request={request}")
@@ -45,7 +52,9 @@ impl<S: Storage> App<S> {
         };
         let now = OffsetDateTime::now_utc();
         let found = self.storage.request(id, here.browser(), now).await;
-        Ok(found.map_err(Problem::failed)?.map(|request| (id, request)))
+        Ok(found
+            .map_err(Problem::stored::<S>)?
+            .map(|request| (id, request)))
     }
 
     /// Writes a refused sign-in down, and gives the number it is found by.
@@ -56,7 +65,7 @@ impl<S: Storage> App<S> {
     ) -> Result<String, Problem> {
         let reference = new_reference().map_err(Problem::failed)?;
         let noted = self.storage.sign_in_refused(person, why, &reference);
-        noted.await.map_err(Problem::failed)?;
+        noted.await.map_err(Problem::stored::<S>)?;
         Ok(reference)
     }
 }
@@ -64,8 +73,9 @@ impl<S: Storage> App<S> {
 pub async fn page<S: Storage>(
     State(app): State<App<S>>,
     Extension(here): Extension<Here>,
-    Query(asked): Query<Asked>,
+    asked: Result<Query<Asked>, QueryRejection>,
 ) -> Result<Response, Problem> {
+    let asked = Asked::of(asked);
     let request = app.request(&here, asked.request.as_deref()).await?;
     // Whoever is on the way to something is asked although they are signed in: it was not enough.
     if request.is_none() && here.session(&app).await?.is_some() {
@@ -111,7 +121,7 @@ pub async fn finish<S: Storage>(
     let person = PersonId::from_uuid(named.unwrap_or_default());
     let id = credential.get_credential_id();
     let known = app.storage.passkey(person, &here.site.domain, id);
-    let known = known.await.map_err(Problem::failed)?;
+    let known = known.await.map_err(Problem::stored::<S>)?;
 
     let checked = here
         .site
@@ -127,7 +137,7 @@ pub async fn finish<S: Storage>(
     };
     let now = OffsetDateTime::now_utc();
     let used = app.storage.passkey_used(person, id, was, &becomes, now);
-    if !used.await.map_err(Problem::failed)? {
+    if !used.await.map_err(Problem::stored::<S>)? {
         return Err(Problem::StepOver);
     }
 
@@ -163,7 +173,7 @@ pub async fn out<S: Storage>(
     if let Some(session) = here.session(&app).await? {
         let now = OffsetDateTime::now_utc();
         let ended = app.storage.end_session(session.person, session.id, now);
-        ended.await.map_err(Problem::failed)?;
+        ended.await.map_err(Problem::stored::<S>)?;
     }
     let to = match app.request(&here, sent.request.as_deref()).await? {
         Some((id, _)) => onward("/sign-in", id),
