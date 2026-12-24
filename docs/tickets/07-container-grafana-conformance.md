@@ -58,6 +58,7 @@ Packed, the image is 19 MB. All memory is the program's alone, without Postgres.
 
 **Decided here**
 
+- *CI* runs the image and Grafana on amd64 and arm64 with every change, and the suite when something changes that an app can notice. All three passed there, the suite in six minutes with its build.
 - *The base image* is Debian's C library and certificates and nothing else (distroless), so that what the tests run on is close to what runs.
 - *`hallkeep key-ring new --if-missing`,* because `compose.yaml` starts the same way each time and the image has no shell to look whether there is a key ring.
 - *The suite gets https from a proxy* with certificates of its own making, in a network of its own, as `login.example.com`. So Hallkeep ran behind a proxy for the first time.
@@ -72,6 +73,7 @@ Packed, the image is 19 MB. All memory is the program's alone, without Postgres.
 
 **Left**
 
+- The suite's job ran in CI on the branch before this pull request could be merged: GitHub runs nothing on one that conflicts with `main`.
 - No health check in `compose.yaml`: the image has nothing to ask with.
 - The pictures are held against a heading by the runner. Nobody but the builder has looked at them.
 - Not checked: Windows, Podman, Docker's older Compose (before 2.24).
