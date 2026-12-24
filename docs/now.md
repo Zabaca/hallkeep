@@ -7,7 +7,7 @@ Rewritten by the lead at each step. Git wins where they disagree.
 | Ticket | Branch | Worktree | Agent | State |
 |---|---|---|---|---|
 | 04 | `04-first-admin`, PR 8 | `../hallkeep-wt/04` | both reviewers say merge; ten small fixes in one push | fixing |
-| 05 | `05-api`, PR 9 | `../hallkeep-wt/05` | builder; result written, CI running | finishing |
+| 05 | `05-api`, PR 9 (holds 04) | `../hallkeep-wt/05` | at f7540bf, CI green; two reviewers | review |
 
 **Next:** 04 and 05 bring `main` in (03 is there), two reviewers for each, merge 04 then 05, then 06.
 
