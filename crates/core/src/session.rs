@@ -1,0 +1,515 @@
+//! Sessions: what was proven in one, and for how long and for whom that counts.
+//!
+//! A session does not say "signed in". It holds proofs, and each organization's rules are checked
+//! against them (ADR 0007). So the limits on time are the organizations' too: the same session can
+//! be good for one of a person's organizations and too old for another.
+
+use std::future::Future;
+
+use serde::{Deserialize, Serialize};
+use time::{Duration, OffsetDateTime};
+
+use crate::{Missing, OrganizationId, PersonId, Rules, SessionId, Storage};
+
+/// A way to sign in, as an organization's rules name it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Method {
+    Passkey,
+    Password,
+    EmailCode,
+    OutsideLogin,
+}
+
+/// A sign-in method that was completed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignedInBy {
+    Passkey,
+    Password,
+    EmailCode,
+    /// The outside login of this organization. It proves nothing to any other.
+    OutsideLogin(OrganizationId),
+}
+
+/// A second step that was completed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SecondStep {
+    Totp,
+    RecoveryCode,
+}
+
+/// What a check found to be true. Make one only after the check has passed: there is no such thing
+/// as a proof that is still waiting for something.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Proven {
+    SignIn(SignedInBy),
+    SecondStep(SecondStep),
+}
+
+/// A person's open session, found by its cookie. It says who is there. What they may open is for
+/// [`crate::decide_access`] and [`crate::decide_inside`] to say.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Session {
+    pub id: SessionId,
+    pub person: PersonId,
+    pub proofs: Vec<ProofRow>,
+}
+
+/// Sessions as the store keeps them. The cookie holds a random token of which the store sees only
+/// the hash, and each of these that makes a session takes the hash of a new one.
+pub trait Sessions: Storage {
+    /// Starts a session for someone who has just signed in. None when the person is disabled.
+    ///
+    /// This never continues a session the browser had before: end that one.
+    fn start_session(
+        &self,
+        person: PersonId,
+        by: SignedInBy,
+        cookie_hash: [u8; 32],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Option<SessionId>, Self::Error>> + Send;
+
+    /// Adds a proof, which makes a new session in place of the old one, with its proofs. None when
+    /// the old one is over, or was replaced a moment ago: then they sign in from the start.
+    ///
+    /// `person` is whom the check was about. It is refused when the session is someone else's.
+    fn step_up(
+        &self,
+        person: PersonId,
+        session: SessionId,
+        proven: Proven,
+        cookie_hash: [u8; 32],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Option<SessionId>, Self::Error>> + Send;
+
+    /// The open session with this cookie, and notes that the person is there.
+    fn session(
+        &self,
+        cookie_hash: [u8; 32],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Option<Session>, Self::Error>> + Send;
+
+    /// Signs out of Hallkeep. The apps keep the sessions they have.
+    fn end_session(
+        &self,
+        person: PersonId,
+        session: SessionId,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+}
+
+/// A session as it is stored.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionRow {
+    pub person_disabled_at: Option<OffsetDateTime>,
+    pub revoked_at: Option<OffsetDateTime>,
+    pub expires_at: OffsetDateTime,
+    pub last_seen_at: OffsetDateTime,
+    /// The longest the person was away since this session began, up to `last_seen_at`. Without it,
+    /// coming back to one organization after hours would hide those hours from a stricter one.
+    pub idle: Duration,
+    pub proofs: Vec<ProofRow>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProofRow {
+    pub proven: Proven,
+    pub at: OffsetDateTime,
+    /// The longest the person was away between the proof and the beginning of this session, which
+    /// can have replaced the one it was proven in.
+    pub idle: Duration,
+}
+
+impl Method {
+    /// A passkey asks for the finger or PIN as well, and an outside login has its own rules.
+    fn is_enough_alone(self) -> bool {
+        matches!(self, Self::Passkey | Self::OutsideLogin)
+    }
+}
+
+impl SignedInBy {
+    pub fn method(self) -> Method {
+        match self {
+            Self::Passkey => Method::Passkey,
+            Self::Password => Method::Password,
+            Self::EmailCode => Method::EmailCode,
+            Self::OutsideLogin(_) => Method::OutsideLogin,
+        }
+    }
+}
+
+impl Proven {
+    fn signed_in_by(self) -> Option<Method> {
+        match self {
+            Self::SignIn(by) => Some(by.method()),
+            Self::SecondStep(_) => None,
+        }
+    }
+
+    fn counts_for(self, organization: OrganizationId) -> bool {
+        match self {
+            Self::SignIn(SignedInBy::OutsideLogin(of)) => of == organization,
+            _ => true,
+        }
+    }
+}
+
+impl SessionRow {
+    /// How stale `last_seen_at` may get, so that not every request writes. Someone can seem to have
+    /// been away this much longer than they were, and never shorter.
+    const NOTED_EVERY: Duration = Duration::MINUTE;
+
+    /// Whether to note that the person is there.
+    pub fn is_to_be_noted(&self, now: OffsetDateTime) -> bool {
+        now - self.last_seen_at >= Self::NOTED_EVERY
+    }
+
+    pub(crate) fn is_over(&self, now: OffsetDateTime) -> bool {
+        self.revoked_at.is_some() || self.expires_at <= now
+    }
+
+    fn idle_at(&self, now: OffsetDateTime) -> Duration {
+        self.idle.max(now - self.last_seen_at)
+    }
+
+    /// What was proven recently enough for these rules, by whichever way.
+    fn fresh(&self, rules: &Rules, now: OffsetDateTime) -> Vec<&ProofRow> {
+        let idle = self.idle_at(now);
+        self.proofs
+            .iter()
+            .filter(|proof| now - proof.at < rules.longest() && proof.idle.max(idle) < rules.idle())
+            .collect()
+    }
+
+    /// Whether the person is still signed in as far as any of their organizations is concerned.
+    /// `rules` are those of all they belong to. It lets nobody in anywhere.
+    pub fn is_open(&self, rules: &[Rules], now: OffsetDateTime) -> bool {
+        let usual = [Rules::default()];
+        let rules = if rules.is_empty() { &usual } else { rules };
+        !self.is_over(now)
+            && self.person_disabled_at.is_none()
+            && rules
+                .iter()
+                .any(|rules| has_sign_in(&self.fresh(rules, now)))
+    }
+
+    /// The proofs that count for an organization, or what they lack for its rules.
+    pub(crate) fn proofs_for(
+        &self,
+        organization: OrganizationId,
+        rules: &Rules,
+        now: OffsetDateTime,
+    ) -> Result<Vec<ProofRow>, Missing> {
+        let mut proofs = self.fresh(rules, now);
+        if !has_sign_in(&proofs) {
+            return Err(Missing::SignIn);
+        }
+        proofs.retain(|proof| proof.proven.counts_for(organization));
+
+        let mut allowed = proofs
+            .iter()
+            .filter_map(|proof| proof.proven.signed_in_by())
+            .filter(|method| rules.methods.contains(method))
+            .peekable();
+        if allowed.peek().is_none() {
+            return Err(Missing::Method(rules.methods.clone()));
+        }
+        let second_step = !rules.second_step
+            || proofs
+                .iter()
+                .any(|proof| matches!(proof.proven, Proven::SecondStep(_)));
+        if !second_step && !allowed.any(Method::is_enough_alone) {
+            return Err(Missing::SecondStep);
+        }
+        Ok(proofs.into_iter().cloned().collect())
+    }
+
+    /// The proofs of the session that takes this one's place when something more was proven. Each
+    /// takes along how long the person had been away, so that a new proof makes no old one younger.
+    pub fn stepped_up(&self, proven: Proven, now: OffsetDateTime) -> Vec<ProofRow> {
+        let idle = self.idle_at(now);
+        let mut proofs: Vec<_> = self
+            .proofs
+            .iter()
+            .filter(|proof| proof.proven != proven)
+            .map(|proof| ProofRow {
+                idle: proof.idle.max(idle),
+                ..proof.clone()
+            })
+            .collect();
+        proofs.push(ProofRow::new(proven, now));
+        proofs
+    }
+}
+
+impl ProofRow {
+    pub fn new(proven: Proven, now: OffsetDateTime) -> Self {
+        Self {
+            proven,
+            at: now,
+            idle: Duration::ZERO,
+        }
+    }
+}
+
+fn has_sign_in(proofs: &[&ProofRow]) -> bool {
+    proofs
+        .iter()
+        .any(|proof| proof.proven.signed_in_by().is_some())
+}
+
+/// When a session with these proofs is over for all of the person's organizations, whose rules these
+/// are, however busy the person is. None when nothing in it is a sign-in.
+pub fn session_ends_at(proofs: &[ProofRow], rules: &[Rules]) -> Option<OffsetDateTime> {
+    let signed_in = proofs
+        .iter()
+        .filter(|proof| proof.proven.signed_in_by().is_some())
+        .map(|proof| proof.at)
+        .max()?;
+    let longest = rules.iter().map(Rules::longest).max();
+    Some(signed_in + longest.unwrap_or_else(|| Rules::default().longest()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use time::macros::datetime;
+
+    use super::*;
+
+    const NOW: OffsetDateTime = datetime!(2027-01-10 12:00 UTC);
+    const HOUR: Duration = Duration::HOUR;
+    const SECOND: Duration = Duration::SECOND;
+    const PASSKEY: Proven = Proven::SignIn(SignedInBy::Passkey);
+    const PASSWORD: Proven = Proven::SignIn(SignedInBy::Password);
+    const EMAIL_CODE: Proven = Proven::SignIn(SignedInBy::EmailCode);
+    const TOTP: Proven = Proven::SecondStep(SecondStep::Totp);
+
+    /// Proven and seen an hour ago.
+    fn session(proven: &[Proven]) -> SessionRow {
+        SessionRow {
+            person_disabled_at: None,
+            revoked_at: None,
+            expires_at: NOW + HOUR,
+            last_seen_at: NOW - HOUR,
+            idle: Duration::ZERO,
+            proofs: proven
+                .iter()
+                .map(|proven| ProofRow::new(*proven, NOW - HOUR))
+                .collect(),
+        }
+    }
+
+    fn rules(methods: &[Method], second_step: bool) -> Rules {
+        Rules {
+            methods: methods.iter().copied().collect(),
+            second_step,
+            ..Rules::default()
+        }
+    }
+
+    fn missing(session: &SessionRow, organization: OrganizationId, rules: &Rules) -> Missing {
+        session.proofs_for(organization, rules, NOW).unwrap_err()
+    }
+
+    #[test]
+    fn what_was_proven_is_held_against_the_rules() {
+        use Method::*;
+        let here = OrganizationId::new();
+        let outside = Proven::SignIn(SignedInBy::OutsideLogin(here));
+        let recovery = Proven::SecondStep(SecondStep::RecoveryCode);
+        let usual = Rules::default();
+        let open = rules(&[Passkey, Password, EmailCode], false);
+        let only_outside = rules(&[OutsideLogin], true);
+        let ask = |methods: &[Method]| Some(Missing::Method(methods.iter().copied().collect()));
+
+        for (proven, rules, expected) in [
+            (vec![PASSKEY], &usual, None),
+            (vec![PASSWORD, TOTP], &usual, None),
+            (vec![TOTP, PASSWORD], &usual, None),
+            (vec![PASSWORD, recovery], &usual, None),
+            (vec![PASSWORD, PASSKEY], &usual, None),
+            (vec![PASSWORD], &open, None),
+            (vec![EMAIL_CODE], &open, None),
+            (vec![outside], &only_outside, None),
+            (vec![PASSWORD], &usual, Some(Missing::SecondStep)),
+            // One way to sign in is no second step for another.
+            (
+                vec![PASSWORD, EMAIL_CODE],
+                &usual,
+                Some(Missing::SecondStep),
+            ),
+            (vec![EMAIL_CODE, TOTP], &usual, ask(&[Passkey, Password])),
+            (vec![PASSKEY, TOTP], &only_outside, ask(&[OutsideLogin])),
+            (vec![outside], &usual, ask(&[Passkey, Password])),
+            (
+                vec![PASSKEY],
+                &super::Rules {
+                    methods: BTreeSet::new(),
+                    ..usual.clone()
+                },
+                ask(&[]),
+            ),
+            // A second step alone is not a sign-in.
+            (vec![TOTP], &usual, Some(Missing::SignIn)),
+            (vec![], &open, Some(Missing::SignIn)),
+        ] {
+            let answer = session(&proven).proofs_for(here, rules, NOW);
+            assert_eq!(answer.err(), expected, "{proven:?} for {rules:?}");
+        }
+    }
+
+    #[test]
+    fn an_outside_login_proves_nothing_to_another_organization() {
+        let (here, there) = (OrganizationId::new(), OrganizationId::new());
+        let outside = Proven::SignIn(SignedInBy::OutsideLogin(there));
+        let any = rules(
+            &[Method::Passkey, Method::Password, Method::OutsideLogin],
+            true,
+        );
+        let refused = Missing::Method(any.methods.clone());
+        assert_eq!(missing(&session(&[outside]), here, &any), refused);
+        assert_eq!(missing(&session(&[outside, TOTP]), here, &any), refused);
+        assert!(session(&[outside]).proofs_for(there, &any, NOW).is_ok());
+
+        // Nor is it mentioned among what counts.
+        let both = session(&[outside, PASSKEY]).proofs_for(here, &any, NOW);
+        let counted: Vec<_> = both.unwrap().iter().map(|proof| proof.proven).collect();
+        assert_eq!(counted, [PASSKEY]);
+    }
+
+    #[test]
+    fn a_sign_in_counts_for_as_long_as_the_organization_says() {
+        let here = OrganizationId::new();
+        let rules = Rules {
+            longest_hours: 2,
+            ..Rules::default()
+        };
+        let aged = |proven: &[Proven], age| {
+            let mut session = session(proven);
+            session.proofs[0].at = NOW - age;
+            session.proofs_for(here, &rules, NOW).err()
+        };
+        assert_eq!(aged(&[PASSKEY], 2 * HOUR - SECOND), None);
+        assert_eq!(aged(&[PASSKEY], 2 * HOUR), Some(Missing::SignIn));
+        assert_eq!(aged(&[TOTP, PASSWORD], 2 * HOUR - SECOND), None);
+        let old_step = aged(&[TOTP, PASSWORD], 2 * HOUR);
+        assert_eq!(old_step, Some(Missing::SecondStep));
+    }
+
+    #[test]
+    fn someone_who_was_away_too_long_signs_in_again() {
+        let here = OrganizationId::new();
+        let rules = Rules {
+            idle_minutes: 90,
+            ..Rules::default()
+        };
+        let limit = Duration::minutes(90);
+        let short = limit - SECOND;
+        for (since, before, before_this_session, open) in [
+            (short, short, short, true),
+            (limit, Duration::ZERO, Duration::ZERO, false),
+            // They are back, and were seen just now for another organization.
+            (Duration::ZERO, limit, Duration::ZERO, false),
+            // The same, and proved something else since.
+            (Duration::ZERO, Duration::ZERO, limit, false),
+        ] {
+            let mut session = session(&[PASSKEY]);
+            session.last_seen_at = NOW - since;
+            session.idle = before;
+            session.proofs[0].idle = before_this_session;
+            let expected = (!open).then_some(Missing::SignIn);
+            assert_eq!(session.proofs_for(here, &rules, NOW).err(), expected);
+            assert_eq!(session.is_open(std::slice::from_ref(&rules), NOW), open);
+            // Another organization is more patient.
+            assert!(session.is_open(&[rules.clone(), Rules::default()], NOW));
+        }
+    }
+
+    #[test]
+    fn a_new_proof_makes_no_old_one_younger() {
+        let mut old = session(&[PASSKEY, PASSWORD]);
+        old.idle = 3 * HOUR;
+        old.proofs[1].idle = 5 * HOUR;
+        let proof = |proven, at, idle| ProofRow { proven, at, idle };
+        let before = NOW - HOUR;
+        assert_eq!(
+            old.stepped_up(TOTP, NOW),
+            [
+                proof(PASSKEY, before, 3 * HOUR),
+                proof(PASSWORD, before, 5 * HOUR),
+                proof(TOTP, NOW, Duration::ZERO),
+            ]
+        );
+        // Being away until this moment counts too, and the same proof takes the place of the old.
+        old.last_seen_at = NOW - 4 * HOUR;
+        assert_eq!(
+            old.stepped_up(PASSWORD, NOW),
+            [
+                proof(PASSKEY, before, 4 * HOUR),
+                proof(PASSWORD, NOW, Duration::ZERO),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_session_is_open_until_something_ends_it() {
+        let open = session(&[PASSWORD]);
+        assert!(open.is_open(&[], NOW));
+        assert!(!session(&[TOTP]).is_open(&[], NOW));
+        assert!(open.is_open(&[], open.expires_at - SECOND));
+        assert!(!open.is_open(&[], open.expires_at));
+        for ended in [
+            SessionRow {
+                revoked_at: Some(NOW),
+                ..open.clone()
+            },
+            SessionRow {
+                person_disabled_at: Some(NOW),
+                ..open.clone()
+            },
+        ] {
+            assert!(!ended.is_open(&[], NOW));
+        }
+        // Without an organization the usual limits hold.
+        let long_ago = SessionRow {
+            last_seen_at: NOW - 24 * HOUR,
+            ..open
+        };
+        assert!(!long_ago.is_open(&[], NOW));
+    }
+
+    #[test]
+    fn a_session_ends_with_its_last_sign_in() {
+        let hours = |longest_hours| Rules {
+            longest_hours,
+            ..Rules::default()
+        };
+        let proofs = [
+            ProofRow::new(PASSWORD, NOW - 9 * HOUR),
+            ProofRow::new(PASSKEY, NOW - 2 * HOUR),
+            ProofRow::new(TOTP, NOW),
+        ];
+        let signed_in = NOW - 2 * HOUR;
+        let ends_at = |rules: &[Rules]| session_ends_at(&proofs, rules);
+        assert_eq!(ends_at(&[]), Some(signed_in + Duration::days(7)));
+        assert_eq!(ends_at(&[hours(5), hours(8)]), Some(signed_in + 8 * HOUR));
+        assert_eq!(session_ends_at(&proofs[2..], &[]), None);
+        // The longest that rules can say does not overflow.
+        assert!(ends_at(&[hours(u16::MAX)]).is_some());
+    }
+
+    #[test]
+    fn that_someone_is_there_is_noted_once_a_minute() {
+        let session = SessionRow {
+            last_seen_at: NOW,
+            ..session(&[PASSKEY])
+        };
+        assert!(!session.is_to_be_noted(NOW + Duration::seconds(59)));
+        assert!(session.is_to_be_noted(NOW + Duration::minutes(1)));
+    }
+}

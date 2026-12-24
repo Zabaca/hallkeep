@@ -1,0 +1,771 @@
+//! The decision on who gets in, which is made here and nowhere else (ADR 0007). How it is asked, and
+//! what keeps a check from being left out, is in the crate's own documentation.
+
+use std::collections::BTreeSet;
+use std::future::Future;
+
+use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+
+use crate::{
+    Acting, AppId, MembershipId, Method, Named, OrganizationId, PersonId, ProofRow, Role, Rules,
+    SessionId, SessionRow, Storage,
+};
+
+/// Where the decision reads. Only the `store` crate implements this.
+pub trait AccessStorage: Storage {
+    /// Everything about whether this person, in this session, may open the app, or without an app,
+    /// their organizations themselves. All of it is from one moment, and nothing is from a cache.
+    fn access_rows(
+        &self,
+        person: PersonId,
+        session: SessionId,
+        app: Option<AppId>,
+    ) -> impl Future<Output = Result<AccessRows, Self::Error>> + Send;
+}
+
+/// What there is to judge.
+#[derive(Clone, Debug)]
+pub struct AccessRows {
+    /// None when there is no such session, or it is not this person's.
+    pub session: Option<SessionRow>,
+    /// All of the person's memberships, also those that have ended.
+    pub memberships: Vec<MembershipRow>,
+    /// None when none was asked for, or it does not exist.
+    pub app: Option<AppRow>,
+}
+
+#[derive(Clone, Debug)]
+pub struct MembershipRow {
+    pub id: MembershipId,
+    pub organization: OrganizationId,
+    pub ended_at: Option<OffsetDateTime>,
+    /// None when the organization is hidden from the person, as it is once the membership has ended.
+    pub shown: Option<OrganizationRow>,
+    /// The roles held inside Hallkeep.
+    pub inside: Vec<Role>,
+    /// The names of the groups the member is in.
+    pub groups: BTreeSet<String>,
+    /// One for each time access to the app was given, to the member or to one of their groups, with
+    /// the role in the app that came with it. Without any, there is no access.
+    pub access: Vec<Option<String>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct OrganizationRow {
+    pub title: String,
+    pub rules: Rules,
+}
+
+#[derive(Clone, Debug)]
+pub struct AppRow {
+    pub name: Named<AppId>,
+    pub owner: OrganizationId,
+    pub disabled_at: Option<OffsetDateTime>,
+    /// Which of the person's organizations it is open to.
+    pub serves: BTreeSet<OrganizationId>,
+}
+
+/// Whether someone may open an app.
+#[derive(Debug)]
+#[must_use = "nobody gets in, or is told why not, without looking at this"]
+pub enum Decision {
+    Granted(Granted),
+    /// They have access through several of their organizations. Ask which one, and decide again with
+    /// it. Nothing is granted yet, and the one they choose can still ask for another proof.
+    Choose(Vec<Choice>),
+    Refused(Refused),
+}
+
+/// Someone may open an app, now. See the crate's documentation for what it is worth.
+#[derive(Debug)]
+#[must_use]
+pub struct Granted {
+    app: Named<AppId>,
+    app_owner: OrganizationId,
+    person: PersonId,
+    session: SessionId,
+    place: Place,
+    roles: BTreeSet<String>,
+    groups: BTreeSet<String>,
+    proofs: Vec<ProofRow>,
+}
+
+/// One of a person's places: an organization, and their membership there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub organization: OrganizationId,
+    pub membership: MembershipId,
+}
+
+/// An organization to choose.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub place: Place,
+    pub title: String,
+}
+
+/// Someone may not.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refused {
+    pub reason: Reason,
+    /// The person's places that the reason is about, for the audit logs it belongs in. Empty when it
+    /// is about none, and then no organization is told.
+    pub places: Vec<Place>,
+}
+
+/// Why someone does not get in. The first that applies, in the order here, but for
+/// [`Reason::ProofMissing`]: that the session is over comes before everything, so that an old cookie
+/// learns nothing, and what an organization asks for comes last.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    #[error("This person is disabled in the whole installation. An operator can enable them.")]
+    Disabled,
+    #[error(
+        "The app is turned off or was removed. An admin of the organization it belongs to can turn it on."
+    )]
+    AppOff,
+    #[error(
+        "This person does not belong to an organization that uses this. An admin there can invite them."
+    )]
+    NotAMember,
+    #[error(
+        "This person's membership has ended. An admin of the organization can invite them again."
+    )]
+    Ended,
+    #[error(
+        "This person was not given access to the app. An admin of their organization can give it, to them or to a group they are in."
+    )]
+    NoAccess,
+    #[error(transparent)]
+    ProofMissing(#[from] Missing),
+}
+
+/// What the person has to prove first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[serde(rename_all = "snake_case")]
+pub enum Missing {
+    /// There is no session, or it is too old for the organization.
+    #[error("The session is over. Sign in again.")]
+    SignIn,
+    /// They are signed in, and not in a way this organization accepts. These are the ones it does.
+    #[error("The organization asks for another way to sign in. Sign in with one it accepts.")]
+    Method(BTreeSet<Method>),
+    #[error("The organization asks for a second step. Complete one.")]
+    SecondStep,
+}
+
+impl Reason {
+    /// A name for programs, which never changes.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Disabled => "person_disabled",
+            Self::AppOff => "app_off",
+            Self::NotAMember => "not_a_member",
+            Self::Ended => "membership_ended",
+            Self::NoAccess => "no_access",
+            Self::ProofMissing(Missing::SignIn) => "sign_in_missing",
+            Self::ProofMissing(Missing::Method(_)) => "sign_in_method_missing",
+            Self::ProofMissing(Missing::SecondStep) => "second_step_missing",
+        }
+    }
+}
+
+impl Granted {
+    pub fn app(&self) -> &Named<AppId> {
+        &self.app
+    }
+
+    /// The organization the app belongs to, whose id for the person it is given.
+    pub fn app_owner(&self) -> OrganizationId {
+        self.app_owner
+    }
+
+    pub fn person(&self) -> PersonId {
+        self.person
+    }
+
+    pub fn session(&self) -> SessionId {
+        self.session
+    }
+
+    /// Where the access was given. The organization need not be the app's own.
+    pub fn place(&self) -> Place {
+        self.place
+    }
+
+    /// The person's roles in the app.
+    pub fn roles(&self) -> &BTreeSet<String> {
+        &self.roles
+    }
+
+    /// The names of the person's groups in the organization.
+    pub fn groups(&self) -> &BTreeSet<String> {
+        &self.groups
+    }
+
+    /// What was proven, as far as it counts for the organization. An outside login of another one is
+    /// not in it, so the app does not learn of that.
+    pub fn proofs(&self) -> &[ProofRow] {
+        &self.proofs
+    }
+}
+
+/// Whether a person may open an app, and through which membership.
+///
+/// `through` is the organization they chose after a [`Decision::Choose`].
+pub async fn decide_access<S: AccessStorage>(
+    storage: &S,
+    person: PersonId,
+    app: AppId,
+    through: Option<OrganizationId>,
+    session: SessionId,
+    now: OffsetDateTime,
+) -> Result<Decision, S::Error> {
+    let rows = storage.access_rows(person, session, Some(app)).await?;
+    Ok(match judge_app(person, through, session, rows, now) {
+        Ok(decision) => decision,
+        Err(refused) => Decision::Refused(refused),
+    })
+}
+
+/// Whether a person may act in an organization itself: its console, and the API with the console's
+/// session. What they may do there is in the answer.
+pub async fn decide_inside<S: AccessStorage>(
+    storage: &S,
+    person: PersonId,
+    organization: OrganizationId,
+    session: SessionId,
+    now: OffsetDateTime,
+) -> Result<Result<Acting, Refused>, S::Error> {
+    let rows = storage.access_rows(person, session, None).await?;
+    Ok(judge_inside(organization, rows, now))
+}
+
+/// A membership that has not ended, with its organization.
+struct Live {
+    row: MembershipRow,
+    organization: OrganizationRow,
+}
+
+impl Live {
+    fn proofs(&self, session: &SessionRow, now: OffsetDateTime) -> Result<Vec<ProofRow>, Refused> {
+        session
+            .proofs_for(self.row.organization, &self.organization.rules, now)
+            .map_err(|missing| Refused::at([&self.row], missing.into()))
+    }
+}
+
+impl MembershipRow {
+    fn place(&self) -> Place {
+        Place {
+            organization: self.organization,
+            membership: self.id,
+        }
+    }
+}
+
+impl Refused {
+    fn at<'a>(rows: impl IntoIterator<Item = &'a MembershipRow>, reason: Reason) -> Self {
+        Self {
+            reason,
+            places: rows.into_iter().map(MembershipRow::place).collect(),
+        }
+    }
+}
+
+/// The session, when it is not over and the person not disabled.
+fn session_of(row: Option<SessionRow>, now: OffsetDateTime) -> Result<SessionRow, Refused> {
+    let session = row
+        .filter(|session| !session.is_over(now))
+        .ok_or_else(|| Refused::at([], Missing::SignIn.into()))?;
+    if session.person_disabled_at.is_some() {
+        return Err(Refused::at([], Reason::Disabled));
+    }
+    Ok(session)
+}
+
+/// Those of the memberships that have not ended, of which there is at least one.
+fn live(memberships: Vec<MembershipRow>) -> Result<Vec<Live>, Refused> {
+    if memberships.is_empty() {
+        return Err(Refused::at([], Reason::NotAMember));
+    }
+    let ended = Refused::at(&memberships, Reason::Ended);
+    let live: Vec<_> = memberships
+        .into_iter()
+        .filter(|row| row.ended_at.is_none())
+        .filter_map(|mut row| {
+            let organization = row.shown.take()?;
+            Some(Live { row, organization })
+        })
+        .collect();
+    if live.is_empty() {
+        Err(ended)
+    } else {
+        Ok(live)
+    }
+}
+
+fn judge_app(
+    person: PersonId,
+    through: Option<OrganizationId>,
+    session_id: SessionId,
+    rows: AccessRows,
+    now: OffsetDateTime,
+) -> Result<Decision, Refused> {
+    let session = session_of(rows.session, now)?;
+    let app = rows
+        .app
+        .filter(|app| app.disabled_at.is_none())
+        .ok_or_else(|| Refused::at([], Reason::AppOff))?;
+
+    let mut memberships = rows.memberships;
+    memberships.retain(|row| {
+        app.serves.contains(&row.organization)
+            && through.is_none_or(|chosen| chosen == row.organization)
+    });
+    let mut live = live(memberships)?;
+    let no_access = Refused::at(live.iter().map(|live| &live.row), Reason::NoAccess);
+    live.retain(|live| !live.row.access.is_empty());
+    if live.len() > 1 {
+        let choice = |live: Live| Choice {
+            place: live.row.place(),
+            title: live.organization.title,
+        };
+        return Ok(Decision::Choose(live.into_iter().map(choice).collect()));
+    }
+    let member = live.pop().ok_or(no_access)?;
+
+    let proofs = member.proofs(&session, now)?;
+    Ok(Decision::Granted(Granted {
+        app: app.name,
+        app_owner: app.owner,
+        person,
+        session: session_id,
+        place: member.row.place(),
+        roles: member.row.access.into_iter().flatten().collect(),
+        groups: member.row.groups,
+        proofs,
+    }))
+}
+
+fn judge_inside(
+    organization: OrganizationId,
+    rows: AccessRows,
+    now: OffsetDateTime,
+) -> Result<Acting, Refused> {
+    let session = session_of(rows.session, now)?;
+    let mut memberships = rows.memberships;
+    memberships.retain(|row| row.organization == organization);
+    let not_a_member = Refused::at([], Reason::NotAMember);
+    let member = live(memberships)?.pop().ok_or(not_a_member)?;
+    member.proofs(&session, now)?;
+    // Whoever belongs here is at least a member.
+    let role = member.row.inside.iter().copied().max();
+    Ok(Acting::person(
+        member.row.place(),
+        role.unwrap_or(Role::Member),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::collection::{btree_set, vec};
+    use proptest::option::{of, weighted};
+    use proptest::prelude::*;
+    use time::Duration;
+    use time::macros::datetime;
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::{Proven, SecondStep, SignedInBy};
+
+    const NOW: OffsetDateTime = datetime!(2027-01-10 12:00 UTC);
+
+    fn organization(number: u128) -> OrganizationId {
+        OrganizationId::from_uuid(Uuid::from_u128(number))
+    }
+
+    fn time() -> impl Strategy<Value = OffsetDateTime> {
+        (-2000_i64..2000).prop_map(|minutes| NOW + Duration::minutes(minutes))
+    }
+
+    /// Few organizations, so that they often meet.
+    fn an_organization() -> impl Strategy<Value = OrganizationId> {
+        (1_u128..4).prop_map(organization)
+    }
+
+    fn proof() -> impl Strategy<Value = ProofRow> {
+        let proven = prop_oneof![
+            Just(Proven::SignIn(SignedInBy::Passkey)),
+            Just(Proven::SignIn(SignedInBy::Password)),
+            Just(Proven::SignIn(SignedInBy::EmailCode)),
+            an_organization().prop_map(|of| Proven::SignIn(SignedInBy::OutsideLogin(of))),
+            Just(Proven::SecondStep(SecondStep::Totp)),
+        ];
+        (proven, 0_i64..2000, 0_i64..500).prop_map(|(proven, age, idle)| ProofRow {
+            proven,
+            at: NOW - Duration::minutes(age),
+            idle: Duration::minutes(idle),
+        })
+    }
+
+    prop_compose! {
+        fn session()(
+            person_disabled_at in weighted(0.2, time()),
+            revoked_at in weighted(0.2, time()),
+            expires_at in time(),
+            last_seen_at in time(),
+            idle in 0_i64..500,
+            proofs in vec(proof(), 0..4),
+        ) -> SessionRow {
+            let idle = Duration::minutes(idle);
+            SessionRow { person_disabled_at, revoked_at, expires_at, last_seen_at, idle, proofs }
+        }
+    }
+
+    prop_compose! {
+        fn rules()(
+            methods in btree_set(prop_oneof![
+                Just(Method::Passkey), Just(Method::Password),
+                Just(Method::EmailCode), Just(Method::OutsideLogin),
+            ], 0..4),
+            second_step in any::<bool>(),
+            idle_minutes in 0_u16..2000,
+            longest_hours in 0_u16..40,
+        ) -> Rules {
+            Rules { methods, second_step, idle_minutes, longest_hours }
+        }
+    }
+
+    prop_compose! {
+        fn membership()(
+            organization in an_organization(),
+            ended_at in weighted(0.3, time()),
+            rules in weighted(0.9, rules()),
+            inside in vec(proptest::sample::select(&Role::ALL), 0..3),
+            access in vec(of(Just("editor".to_owned())), 0..3),
+        ) -> MembershipRow {
+            MembershipRow {
+                id: MembershipId::new(),
+                organization,
+                ended_at,
+                shown: rules.map(|rules| OrganizationRow { title: "Title".to_owned(), rules }),
+                inside,
+                groups: BTreeSet::from(["staff".to_owned()]),
+                access,
+            }
+        }
+    }
+
+    prop_compose! {
+        fn app()(
+            disabled_at in weighted(0.2, time()),
+            serves in btree_set(an_organization(), 0..4),
+        ) -> AppRow {
+            let name = Named { id: AppId::new(), name: "Wiki".to_owned() };
+            AppRow { name, owner: organization(1), disabled_at, serves }
+        }
+    }
+
+    prop_compose! {
+        fn rows()(
+            session in weighted(0.95, session()),
+            mut memberships in vec(membership(), 0..4),
+            app in weighted(0.95, app()),
+        ) -> AccessRows {
+            // A person has one membership in an organization.
+            memberships.sort_by_key(|row| row.organization);
+            memberships.dedup_by_key(|row| row.organization);
+            AccessRows { session, memberships, app }
+        }
+    }
+
+    /// Whether what was proven is enough, worked out from the other end.
+    fn is_enough(session: &SessionRow, organization: OrganizationId, rules: &Rules) -> bool {
+        let is_fresh = |proof: &&ProofRow| {
+            let away = [proof.idle, session.idle, NOW - session.last_seen_at];
+            NOW - proof.at < Duration::hours(rules.longest_hours.into())
+                && away
+                    .iter()
+                    .all(|away| *away < Duration::minutes(rules.idle_minutes.into()))
+        };
+        let fresh: Vec<_> = session.proofs.iter().filter(is_fresh).collect();
+        let has = |proven| fresh.iter().any(|proof| proof.proven == proven);
+        let stepped = !rules.second_step || has(Proven::SecondStep(SecondStep::Totp));
+        rules.methods.iter().any(|method| match method {
+            Method::Passkey => has(Proven::SignIn(SignedInBy::Passkey)),
+            Method::OutsideLogin => has(Proven::SignIn(SignedInBy::OutsideLogin(organization))),
+            Method::Password => stepped && has(Proven::SignIn(SignedInBy::Password)),
+            Method::EmailCode => stepped && has(Proven::SignIn(SignedInBy::EmailCode)),
+        })
+    }
+
+    /// What has to be true of whoever gets in anywhere, and their membership there.
+    fn check_let_in(rows: &AccessRows, place: Place) -> Result<MembershipRow, TestCaseError> {
+        let session = rows.session.as_ref().unwrap();
+        prop_assert!(session.person_disabled_at.is_none(), "disabled");
+        prop_assert!(session.revoked_at.is_none() && session.expires_at > NOW);
+        let row = rows
+            .memberships
+            .iter()
+            .find(|row| row.id == place.membership)
+            .unwrap();
+        prop_assert_eq!(row.organization, place.organization);
+        prop_assert!(row.ended_at.is_none(), "ended");
+        let rules = &row.shown.as_ref().unwrap().rules;
+        prop_assert!(is_enough(session, row.organization, rules));
+        Ok(row.clone())
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(20_000))]
+
+        /// No mix of rows lets in someone who is ended, disabled or without access, and whoever is
+        /// refused is refused for something that is true.
+        #[test]
+        fn nobody_opens_an_app_who_may_not(rows in rows(), through in of(an_organization())) {
+            let person = PersonId::new();
+            let session = SessionId::new();
+            let app = rows.app.clone();
+            let could: Vec<_> = rows.memberships.iter().filter(|row| {
+                row.ended_at.is_none() && row.shown.is_some() && !row.access.is_empty()
+                    && app.as_ref().is_some_and(|app| app.serves.contains(&row.organization))
+                    && through.is_none_or(|chosen| chosen == row.organization)
+            }).map(MembershipRow::place).collect();
+            match judge_app(person, through, session, rows.clone(), NOW) {
+                Ok(Decision::Granted(granted)) => {
+                    let row = check_let_in(&rows, granted.place())?;
+                    let app = app.unwrap();
+                    prop_assert!(app.disabled_at.is_none());
+                    prop_assert_eq!(could, [granted.place()]);
+                    prop_assert_eq!(granted.app(), &app.name);
+                    prop_assert_eq!(granted.app_owner(), app.owner);
+                    prop_assert_eq!((granted.person(), granted.session()), (person, session));
+                    let roles: BTreeSet<_> = row.access.into_iter().flatten().collect();
+                    prop_assert_eq!(granted.roles(), &roles);
+                    prop_assert_eq!(granted.groups(), &row.groups);
+                    prop_assert!(!granted.proofs().is_empty());
+                }
+                Ok(Decision::Choose(choices)) => {
+                    prop_assert!(choices.len() > 1);
+                    let places: Vec<_> = choices.iter().map(|choice| choice.place).collect();
+                    prop_assert_eq!(places, could);
+                    let session = rows.session.unwrap();
+                    prop_assert!(!session.is_over(NOW) && session.person_disabled_at.is_none());
+                }
+                Ok(Decision::Refused(refused)) | Err(refused) => match refused.reason {
+                    Reason::Disabled => {
+                        prop_assert!(rows.session.unwrap().person_disabled_at.is_some());
+                    }
+                    Reason::AppOff => {
+                        prop_assert!(app.is_none_or(|app| app.disabled_at.is_some()));
+                    }
+                    Reason::ProofMissing(missing) => {
+                        let over = rows.session.as_ref().is_none_or(|session| session.is_over(NOW));
+                        if over {
+                            prop_assert_eq!(missing, Missing::SignIn);
+                            prop_assert_eq!(refused.places, []);
+                        } else {
+                            prop_assert_eq!(&refused.places, &could);
+                            let place = could[0];
+                            let row = rows.memberships.iter().find(|row| row.id == place.membership);
+                            let rules = &row.unwrap().shown.as_ref().unwrap().rules;
+                            let session = rows.session.as_ref().unwrap();
+                            prop_assert!(!is_enough(session, place.organization, rules));
+                        }
+                    }
+                    Reason::NotAMember | Reason::Ended | Reason::NoAccess => {
+                        prop_assert_eq!(could, []);
+                    }
+                },
+            }
+        }
+
+        #[test]
+        fn nobody_acts_in_an_organization_who_may_not(
+            rows in rows(), organization in an_organization(),
+        ) {
+            match judge_inside(organization, rows.clone(), NOW) {
+                Ok(acting) => {
+                    prop_assert_eq!(acting.organization(), organization);
+                    let crate::Actor::Person(membership) = acting.actor() else {
+                        panic!("not a person");
+                    };
+                    let row = check_let_in(&rows, Place { organization, membership })?;
+                    prop_assert!(row.inside.iter().all(|role| *role <= acting.role()));
+                    let held = acting.role() == Role::Member || row.inside.contains(&acting.role());
+                    prop_assert!(held);
+                }
+                Err(refused) => {
+                    let elsewhere = refused.places.iter().any(|at| at.organization != organization);
+                    prop_assert!(!elsewhere);
+                }
+            }
+        }
+    }
+
+    /// The example that each of these spoils in one way.
+    fn good() -> AccessRows {
+        let member = |number| MembershipRow {
+            id: MembershipId::from_uuid(Uuid::from_u128(number)),
+            organization: organization(number),
+            ended_at: None,
+            shown: Some(OrganizationRow {
+                title: format!("Organization {number}"),
+                rules: Rules::default(),
+            }),
+            inside: vec![Role::Auditor, Role::Admin, Role::Member],
+            groups: BTreeSet::new(),
+            access: vec![None],
+        };
+        AccessRows {
+            session: Some(SessionRow {
+                person_disabled_at: None,
+                revoked_at: None,
+                expires_at: NOW + Duration::HOUR,
+                last_seen_at: NOW,
+                idle: Duration::ZERO,
+                proofs: vec![ProofRow::new(Proven::SignIn(SignedInBy::Passkey), NOW)],
+            }),
+            memberships: vec![member(1), member(2), member(3)],
+            app: Some(AppRow {
+                name: Named {
+                    id: AppId::new(),
+                    name: "Wiki".to_owned(),
+                },
+                owner: organization(9),
+                disabled_at: None,
+                serves: BTreeSet::from([organization(1)]),
+            }),
+        }
+    }
+
+    fn judge(rows: AccessRows, through: Option<u128>) -> Result<Decision, Refused> {
+        let through = through.map(organization);
+        judge_app(PersonId::new(), through, SessionId::new(), rows, NOW)
+    }
+
+    /// In the order they are given in: each row also has the faults of all that come after it.
+    #[test]
+    fn each_refusal_says_why_and_whom_it_concerns() {
+        type Spoil = fn(&mut AccessRows);
+        let spoil: [(Spoil, Reason, &str, usize); 7] = [
+            (
+                |rows| rows.session = None,
+                Reason::ProofMissing(Missing::SignIn),
+                "sign_in_missing",
+                0,
+            ),
+            (
+                |rows| rows.session.as_mut().unwrap().person_disabled_at = Some(NOW),
+                Reason::Disabled,
+                "person_disabled",
+                0,
+            ),
+            (
+                |rows| rows.app.as_mut().unwrap().disabled_at = Some(NOW),
+                Reason::AppOff,
+                "app_off",
+                0,
+            ),
+            (
+                |rows| rows.app.as_mut().unwrap().serves.clear(),
+                Reason::NotAMember,
+                "not_a_member",
+                0,
+            ),
+            (
+                |rows| rows.memberships[0].ended_at = Some(NOW),
+                Reason::Ended,
+                "membership_ended",
+                1,
+            ),
+            (
+                |rows| rows.memberships[0].access.clear(),
+                Reason::NoAccess,
+                "no_access",
+                1,
+            ),
+            (
+                |rows| {
+                    let session = rows.session.as_mut().unwrap();
+                    session.proofs[0].proven = Proven::SignIn(SignedInBy::Password);
+                },
+                Reason::ProofMissing(Missing::SecondStep),
+                "second_step_missing",
+                1,
+            ),
+        ];
+        assert!(matches!(judge(good(), None), Ok(Decision::Granted(_))));
+        for at in 0..spoil.len() {
+            let mut rows = good();
+            for (spoil, ..) in spoil[at..].iter().rev() {
+                spoil(&mut rows);
+            }
+            let refused = judge(rows, None).unwrap_err();
+            let (_, reason, code, places) = &spoil[at];
+            assert_eq!(refused.reason, *reason);
+            assert_eq!(refused.reason.code(), *code);
+            assert_eq!(
+                refused.places,
+                good().memberships[0..1][..*places]
+                    .iter()
+                    .map(MembershipRow::place)
+                    .collect::<Vec<_>>()
+            );
+        }
+        let method = Reason::ProofMissing(Missing::Method(BTreeSet::new()));
+        assert_eq!(method.code(), "sign_in_method_missing");
+    }
+
+    #[test]
+    fn two_ways_in_are_asked_about_and_one_is_taken() {
+        let mut rows = good();
+        let app = rows.app.as_mut().unwrap();
+        app.serves.extend([organization(2), organization(3)]);
+        // Access in the third place is missing, so it is no choice.
+        rows.memberships[2].access.clear();
+        // What the second asks for is not proven, and it is still a choice.
+        rows.memberships[1]
+            .shown
+            .as_mut()
+            .unwrap()
+            .rules
+            .methods
+            .clear();
+        let Ok(Decision::Choose(choices)) = judge(rows.clone(), None) else {
+            panic!("no choice was offered");
+        };
+        let titles: Vec<_> = choices.iter().map(|choice| choice.title.as_str()).collect();
+        assert_eq!(titles, ["Organization 1", "Organization 2"]);
+
+        let Ok(Decision::Granted(granted)) = judge(rows.clone(), Some(1)) else {
+            panic!("the first was not granted");
+        };
+        assert_eq!(granted.place().organization, organization(1));
+        for (through, reason) in [
+            (2, Reason::ProofMissing(Missing::Method(BTreeSet::new()))),
+            (3, Reason::NoAccess),
+            (4, Reason::NotAMember),
+        ] {
+            assert_eq!(
+                judge(rows.clone(), Some(through)).unwrap_err().reason,
+                reason
+            );
+        }
+    }
+
+    #[test]
+    fn inside_the_highest_role_counts_and_without_one_a_member_is_a_member() {
+        let mut rows = good();
+        let acting = judge_inside(organization(1), rows.clone(), NOW).unwrap();
+        assert_eq!(acting.role(), Role::Admin);
+        rows.memberships[0].inside.clear();
+        let acting = judge_inside(organization(1), rows.clone(), NOW).unwrap();
+        assert_eq!(acting.role(), Role::Member);
+        let refused = judge_inside(organization(4), rows, NOW).unwrap_err();
+        assert_eq!(refused.reason, Reason::NotAMember);
+    }
+}
