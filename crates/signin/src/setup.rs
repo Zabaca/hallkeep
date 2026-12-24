@@ -130,7 +130,7 @@ pub async fn finish<S: Storage>(
     }
     app.set_up.notify_one();
     let session = here.start_session(&app, person).await?;
-    Ok(go(&here.link("/apps"), session))
+    Ok(go(&here.link("/"), session))
 }
 
 /// What is wrong with a name that people will read.

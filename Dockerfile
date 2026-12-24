@@ -1,5 +1,14 @@
 # syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 
+# The console, as files for the program to have in it. They are the same for every processor, so they
+# are built on the machine's own. The version in console/package.json.
+FROM --platform=$BUILDPLATFORM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS console
+WORKDIR /console
+COPY console/package.json console/bun.lock ./
+RUN bun install --frozen-lockfile
+COPY console ./
+RUN bun run build
+
 # The version in rust-toolchain.toml.
 FROM rust:1.95.0-slim-trixie@sha256:e14e87345b4d5964ddcc3491d27ee046a0f23820f340c3c1e24da6880141f7c0 AS build
 WORKDIR /hallkeep
@@ -12,9 +21,10 @@ RUN for crate in crates/*; do mkdir "$crate/src" && touch "$crate/src/lib.rs"; d
     && cargo build --release --locked --package hallkeep
 
 COPY . .
+COPY --from=console /console/dist console/dist
 # A file keeps the time it had outside, which can be before that of the empty crates.
 RUN find crates -name '*.rs' -exec touch {} + \
-    && cargo build --release --locked --package hallkeep \
+    && HALLKEEP_CONSOLE=required cargo build --release --locked --package hallkeep \
     && mkdir /key-ring
 
 # No shell and no package manager. It brings the certificates that TLS to the database is checked

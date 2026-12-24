@@ -53,6 +53,7 @@ impl Tx<InOrganization> {
                     details, '$.** ? (@ == $id)', jsonb_build_object('id', $6::text)))
                 AND ($7::timestamptz IS NULL OR at >= $7)
                 AND ($8::timestamptz IS NULL OR at < $8)
+                AND ($9::text IS NULL OR reference = $9)
             ORDER BY id DESC LIMIT $3",
         )
         .bind(self.organization())
@@ -63,6 +64,7 @@ impl Tx<InOrganization> {
         .bind(filter.about)
         .bind(filter.from)
         .bind(filter.until)
+        .bind(&filter.reference)
         .fetch_all(self.connection())
         .await?;
         listed(rows, page.limit, shown)

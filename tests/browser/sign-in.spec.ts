@@ -23,7 +23,8 @@ test("from an empty database to signed in, out and in again", async ({
   await expect(page).toHaveURL(`${hallkeep.address}/sign-in`);
 
   await page.getByRole("button", { name: "Use your passkey" }).click();
-  await expect(page).toHaveURL(`${hallkeep.address}/apps`);
+  await expect(page).toHaveURL(`${hallkeep.address}/console/northwind-dental`);
+  await page.goto(`${hallkeep.address}/apps`);
   await expect(page.getByText("Robin Vega, owner of Northwind Dental")).toBeVisible();
 
   await page.goto(await hallkeep.setupLink());
@@ -61,7 +62,7 @@ test("setup with the keyboard alone, with its mistakes read out", async ({
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Make your passkey" })).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(`${hallkeep.address}/apps`);
+  await expect(page).toHaveURL(`${hallkeep.address}/console/northwind-dental`);
 });
 
 test("what goes wrong with a passkey is said, and can be tried again", async ({
@@ -90,7 +91,7 @@ test("what goes wrong with a passkey is said, and can be tried again", async ({
 
   await hallkeep.database`UPDATE people SET disabled_at = NULL`;
   await button.click();
-  await expect(page).toHaveURL(`${hallkeep.address}/apps`);
+  await expect(page).toHaveURL(`${hallkeep.address}/console/northwind-dental`);
 });
 
 test("an owner who lost their passkey makes a new one, and then another", async ({
@@ -107,7 +108,8 @@ test("an owner who lost their passkey makes a new one, and then another", async 
     "Make a new passkey, Robin Vega",
   );
   await page.getByRole("button", { name: "Make your passkey" }).click();
-  await expect(page).toHaveURL(`${hallkeep.address}/apps`);
+  await expect(page).toHaveURL(`${hallkeep.address}/console/northwind-dental`);
+  await page.goto(`${hallkeep.address}/apps`);
 
   // The same device is told that it has one already.
   await page.getByRole("link", { name: "Add another passkey" }).click();

@@ -217,6 +217,12 @@ pub struct Browser {
     pub headers: HeaderMap,
 }
 
+/// The policy of every page that is made on the server, those on the way to an app too. All of it is
+/// here, so that whoever loosens it for one page sees that it is for all.
+pub const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+/// The console's, which has pictures of its own beside that.
+pub const CONSOLE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+
 pub const SESSION: &str = "__Host-hk_session";
 pub const BROWSER: &str = "__Host-hk_browser";
 

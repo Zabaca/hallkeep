@@ -1,0 +1,133 @@
+import { useApi, useOrganization } from "../api/organization.ts";
+import { readAgain, useInLists, useList, useRead } from "../api/read.ts";
+import { Line, Lines } from "../app/Lines.tsx";
+import { Handle, Section, Thing } from "../app/Page.tsx";
+import { useOpen } from "../frame/use-open.ts";
+import { Confirm } from "../kit/Confirm.tsx";
+import { Loaded } from "../kit/Loaded.tsx";
+import { byName } from "../lib/by-name.ts";
+import type { Load } from "../lib/load.ts";
+import { HappenedTo, More } from "../log/Happened.tsx";
+import { words } from "./groups.words.ts";
+import { PutIn } from "./PutIn.tsx";
+
+const countOf = (load: Load<unknown[]>) => (load.state === "ready" ? load.value.length : undefined);
+
+export default function Group({ id }: { id: string }) {
+  const api = useApi();
+  const organization = useOrganization();
+  const inLists = useInLists();
+  const { close } = useOpen();
+  const group = useRead("/groups/{group}", { group: id });
+  const members = useList("/groups/{group}/members", { group: id });
+  const access = useList("/access", {}, { group: id });
+  const may = organization.may("manage_groups");
+  const count = countOf(members.load);
+  const apps = access.load.state === "ready" ? access.load.value.map(({ app }) => app.title) : [];
+  const many = members.more !== undefined;
+
+  return (
+    <Thing of={group.load} kind={words.kind} title={(it) => it.title} under={(it) => it.name}>
+      {(it) => (
+        <>
+          <Section title={words.members.title(count, many)}>
+            <Loaded
+              of={members.load}
+              what={words.members.label}
+              empty={{ title: words.members.none }}
+            >
+              {(people) => (
+                <Lines label={words.members.label}>
+                  {byName(people, (one) => one.name).map((person) => (
+                    <Line
+                      key={person.id}
+                      act={
+                        may
+                          ? {
+                              label: words.members.remove,
+                              busyLabel: words.members.removing,
+                              action: async () => {
+                                const params = { group: id, person: person.id };
+                                await api.remove("/groups/{group}/members/{person}", params);
+                                inLists(
+                                  "/groups/{group}/members",
+                                  (all) => all.filter((one) => one.id !== person.id),
+                                  { group: id },
+                                );
+                                inLists("/people", (all) =>
+                                  all.map((one) =>
+                                    one.id === person.id
+                                      ? {
+                                          ...one,
+                                          groups: one.groups.filter((group) => group.id !== id),
+                                        }
+                                      : one,
+                                  ),
+                                );
+                                readAgain();
+                              },
+                            }
+                          : undefined
+                      }
+                    >
+                      <Handle kind="person" id={person.id} name={person.name} />
+                    </Line>
+                  ))}
+                </Lines>
+              )}
+            </Loaded>
+            <More of={members} />
+            {may && <PutIn group={it} />}
+          </Section>
+
+          <Section title={words.apps.title}>
+            <Loaded of={access.load} what={words.apps.title} empty={{ title: words.apps.none }}>
+              {(all) => (
+                <Lines label={words.apps.title}>
+                  {byName(all, (one) => one.app.title).map(({ id: grant, app, role }) => (
+                    <Line key={grant}>
+                      <Handle kind="app" id={app.id} name={app.title} />
+                      {role !== null && <span className="soft"> {words.apps.as(role)}</span>}
+                    </Line>
+                  ))}
+                </Lines>
+              )}
+            </Loaded>
+            <More of={access} />
+          </Section>
+
+          {organization.may("read_audit_log") && (
+            <Section title={words.lately}>
+              <HappenedTo id={id} />
+            </Section>
+          )}
+
+          {may && count !== undefined && access.load.state === "ready" && (
+            <div className="buttons">
+              <Confirm
+                trigger={words.remove.trigger}
+                title={words.remove.title(it.title)}
+                lost={[
+                  words.remove.group,
+                  ...(count === 0 ? [] : [words.remove.members(count, many)]),
+                  ...(count === 0 || apps.length === 0 ? [] : [words.remove.apps(apps.join(", "))]),
+                ]}
+                yes={{
+                  label: words.remove.yes(it.title),
+                  busyLabel: words.remove.busy,
+                  action: async () => {
+                    await api.remove("/groups/{group}", { group: id });
+                    inLists("/groups", (all) => all.filter((one) => one.id !== id));
+                    close();
+                    readAgain();
+                  },
+                }}
+                no={words.remove.no(it.title)}
+              />
+            </div>
+          )}
+        </>
+      )}
+    </Thing>
+  );
+}

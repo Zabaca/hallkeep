@@ -1,0 +1,36 @@
+import { createContext, useContext, useMemo } from "react";
+import { type Api, apiOf, type MyOrganization, type Permission } from "./client.ts";
+
+/** The organization that the page is about, and who the reader is in it. */
+export interface Organization {
+  id: string;
+  /** Its short name, which stands in the address. */
+  name: string;
+  title: string;
+  /** The reader's place in it. */
+  caller: { id: string; name: string };
+  role: NonNullable<MyOrganization["role"]>;
+  may: (permission: Permission) => boolean;
+}
+
+/** None when the reader cannot do anything there at the moment. */
+export const organizationOf = (mine: MyOrganization): Organization | undefined => {
+  const { id, name, title, caller_id, caller_name, role, permissions } = mine;
+  if (role === null || caller_id === null) return undefined;
+  const caller = { id: caller_id, name: caller_name ?? "" };
+  return { id, name, title, caller, role, may: (one) => permissions.includes(one) };
+};
+
+export const OrganizationContext = createContext<Organization | undefined>(undefined);
+
+export const useOrganization = (): Organization => {
+  const organization = useContext(OrganizationContext);
+  if (organization === undefined) throw new Error("used outside an organization's pages");
+  return organization;
+};
+
+/** By the id, because the short name can be changed while the page is open. */
+export const useApi = (): Api => {
+  const { id } = useOrganization();
+  return useMemo(() => apiOf(id), [id]);
+};

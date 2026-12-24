@@ -13,7 +13,7 @@ use crate::caller::failed;
 use crate::description::Shape;
 use crate::people::{Person, listed};
 use crate::problem::Problem;
-use crate::route::{Answer, Call, Route, an_id, page};
+use crate::route::{Answer, Call, Route, SEARCH, an_id, page, search};
 use crate::shown::List;
 use crate::{Storage, rules};
 
@@ -28,7 +28,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::list_of::<GroupShown>(),
             list,
         )
-        .lists(&[]),
+        .lists(&[SEARCH]),
         Route::inside(
             Method::POST,
             "/groups",
@@ -155,8 +155,10 @@ fn person<S>(call: &Call<S>) -> Result<MembershipId, Problem> {
 
 async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let page = page(&mut call.query, GroupId::from_uuid);
+    let search = search(&mut call.query);
     call.query.done(Some(()))?;
-    let groups = call.storage.groups(&call.by, page).await.map_err(failed)?;
+    let groups = call.storage.groups(&call.by, search.as_ref(), page).await;
+    let groups = groups.map_err(failed)?;
     let groups = List::of(groups, |one| one.id.as_uuid(), GroupShown::from);
     Ok(Answer::of(&groups))
 }

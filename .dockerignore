@@ -3,5 +3,11 @@
 !Cargo.toml
 !Cargo.lock
 !crates
-!console/src/styles
-!console/src/fonts
+!console
+# What was built outside, which the image builds itself.
+console/dist
+console/node_modules
+console/e2e
+console/shots
+console/test-results
+console/playwright-report

@@ -71,6 +71,10 @@ test("Grafana signs in who Hallkeep lets in, as what Hallkeep says they are", as
     .toContain("/setup/");
   await Device.in(context, page);
   await setUpAt(linkIn(link), page);
+  // The image has the console in it.
+  await page.goto(`${hallkeep}/console`);
+  await expect(page).toHaveTitle("Home · Northwind Dental");
+  await page.goto(`${hallkeep}/apps`);
   await page.getByRole("button", { name: "Sign out" }).click();
 
   run("./add-grafana", "robin@example.com");

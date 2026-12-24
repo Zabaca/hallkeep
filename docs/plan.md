@@ -18,7 +18,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 04 | First admin with a passkey, sign-in pages | 03 | merged |
 | 05 | API and command line: add an app, give access | 03 | merged |
 | 05b | Changes never hold up signing in | 05 | doing |
-| 06 | OpenID Connect: code flow, discovery, userinfo | 05 | review |
+| 06 | OpenID Connect: code flow, discovery, userinfo | 05 | done |
 | 07 | Container image, real Grafana, OpenID suite | 06 | doing |
 | | **2. Company login** | | |
 | 10 | Contract: schema, types, routes, dependencies for stage 2 | 07 | todo |
@@ -33,7 +33,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | | **3. Console** | | |
 | 20 | Three design directions, one chosen | 00 | merged |
 | 21a | The console's kit: tokens, frame, parts | 20 | merged |
-| 21 | Console ground: generated client, signing in, built into the program | 21a, 05 | review |
+| 21 | Console ground: generated client, signing in, built into the program | 21a, 05 | done |
 | 22 | Apps and test sign-in | 21, 18 | todo |
 | 23 | People, groups, offboarding | 21 | todo |
 | 24 | Audit log, settings, agents, approvals | 21, 17 | todo |

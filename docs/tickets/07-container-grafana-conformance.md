@@ -33,17 +33,17 @@ Built 2026-12-24. `docker compose up` starts Hallkeep from nothing and prints it
 
 Each of the ten that is not a plain pass has its reason in `conformance/expected.json`. The warning: the scope `profile` can stand for 14 claims, and Hallkeep knows only the name. Not run: the scopes address and phone (three modules), request objects, and refresh tokens, which ticket 11 adds.
 
-**Measured** with `scripts/measure`, a release build for arm64 in Docker on an M3 Ultra Mac that other work kept busy
+**Measured** with `scripts/measure`, a release build for arm64 with the console in it, in Docker on an M3 Ultra Mac that other work kept busy (load 13 to 17 on 28 cores)
 
 | | First | Second | Third |
 |---|---|---|---|
-| Image, unpacked | 59.2 MB | the same | the same |
-| From `docker compose up` to the link, image built and Postgres fetched | 8.4 s | 4.2 s | 5.3 s |
-| Memory when idle | 13.6 MB | 13.4 MB | 13.6 MB |
-| Memory after 1,000 sign-ins to an app, each with a passkey | 11.6 MB | 10.2 MB | 9.3 MB |
-| Of that, what is not the program's own file: idle, then after | 3.4, 5.1 MB | 3.4, 5.1 MB | 3.4, 5.1 MB |
+| Image, unpacked | 60.5 MB | the same | the same |
+| From `docker compose up` to the link, image built and Postgres fetched | 5.1 s | 4.1 s | 3.1 s |
+| Memory when idle | 12.4 MB | 14.4 MB | 14.4 MB |
+| Memory after 1,000 sign-ins to an app, each with a passkey | 12.8 MB | 12.1 MB | 11.7 MB |
+| Of that, what is not the program's own file: idle, then after | 3.7, 5.3 MB | 3.6, 5.7 MB | 3.7, 5.2 MB |
 
-Packed, the image is 19 MB. All memory is the program's alone, without Postgres. It gets smaller because the kernel takes back pages of the program's file that it can read again. Two short runs in between, with one sign-in, took 4.4 and 5.2 s to the link.
+Packed, the image is 20 MB. The console adds 1.1 MB to it. All memory is the program's alone, without Postgres. It can get smaller because the kernel takes back pages of the program's file that it can read again. On a day when the Mac was at load 36, the link took up to 31 s.
 
 **For the tickets that build on it**
 
@@ -56,12 +56,13 @@ Packed, the image is 19 MB. All memory is the program's alone, without Postgres.
 
 **What they found in our code:** nothing that is wrong. All 36 modules came out as they do now at the first run. To know that the runner would notice, the nonce was left out of the ID token and `prompt=login` was passed over: the suite failed both.
 
-With tickets 05 and 06 merged again as they went to review, both plans and Grafana's test came out the same.
+Run again with 05, 06 and 21 as they are on `main`, all 36 came out the same.
 
 **Decided here**
 
 - *CI* runs the image and Grafana on amd64 and arm64 with every change, and the suite when something changes that an app can notice. All three passed there, the suite in six minutes with its build.
 - *The base image* is Debian's C library and certificates and nothing else (distroless), so that what the tests run on is close to what runs.
+- *The console* is built in a stage of its own, and `HALLKEEP_CONSOLE=required` makes an image without it an error. A change to `console/` alone does not build the image in CI.
 - *`hallkeep key-ring new --if-missing`,* because `compose.yaml` starts the same way each time and the image has no shell to look whether there is a key ring.
 - *`hallkeep ready`* asks the server on the same machine whether it is ready, for the health check in `compose.yaml`. It takes the same `HALLKEEP_LISTEN` as `serve`.
 - *The suite gets https from a proxy* with certificates of its own making, in a network of its own, as `login.example.com`. So Hallkeep ran behind a proxy for the first time.

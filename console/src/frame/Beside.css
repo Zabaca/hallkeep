@@ -7,6 +7,9 @@
 .leaves.wide-left {
   grid-template-columns: minmax(0, 7fr) minmax(0, 6fr);
 }
+.leaves.even {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
 .leaf {
   min-width: 0;
   padding: var(--space-7) var(--pad) 4.5rem;
@@ -71,7 +74,7 @@
     border-start-end-radius: 0;
     border-end-end-radius: 0;
   }
-  .leaves:not(.wide-left):not(.alone) > .leaf-thing > .leaf-inner > .way-back {
+  .leaves:not(.wide-left, .even, .alone) > .leaf-thing > .leaf-inner > .way-back {
     display: none;
   }
 }
@@ -117,5 +120,16 @@
   .leaf-thing,
   .alone > .leaf {
     border-radius: 1.25rem 1.25rem 0 0;
+  }
+}
+
+/* Who is signed in comes in a moment. Only when it does not is there anything to see. */
+.starting {
+  min-height: 100vh;
+  padding-block-start: var(--head);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .starting {
+    animation: appear var(--motion) var(--ease) 200ms backwards;
   }
 }

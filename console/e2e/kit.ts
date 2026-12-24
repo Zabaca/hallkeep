@@ -9,6 +9,7 @@ export const views = [
   "apps",
   "apps&open=grafana",
   "people",
+  "keys&open=new-key",
   "not-found",
   "not-allowed",
   "offline",

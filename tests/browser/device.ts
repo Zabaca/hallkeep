@@ -54,12 +54,14 @@ export function linkIn(text: string): string {
   return link;
 }
 
-/** Goes through the setup link, on a page that has a device. */
+/** Goes through the setup link, on a page that has a device, and then to the page of their apps, where
+ * signing out is. */
 export async function setUpAt(link: string, page: Page) {
   await page.goto(link);
   await page.getByLabel("Your organization's name").fill("Northwind Dental");
   await page.getByLabel("Your name").fill("Robin Vega");
   await page.getByLabel("Your email address").fill("robin@example.com");
   await page.getByRole("button", { name: "Make your passkey" }).click();
-  await page.waitForURL("**/apps");
+  await page.waitForURL("**/console/northwind-dental");
+  await page.goto(new URL("/apps", link).href);
 }

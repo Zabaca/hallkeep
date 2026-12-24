@@ -148,9 +148,9 @@ export const test = base.extend<Fixtures>({
   ],
 });
 
+/** Leaves them on the page of their apps, where signing out is. */
 export async function setUp(hallkeep: Hallkeep, page: Page) {
   await setUpAt(await hallkeep.setupLink(), page);
-  await expect(page).toHaveURL(`${hallkeep.address}/apps`);
 }
 
 export { expect };
