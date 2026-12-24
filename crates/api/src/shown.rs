@@ -90,7 +90,7 @@ impl Note {
 /// A role inside Hallkeep.
 #[derive(Clone, Copy, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
-#[schema(example = "admin")]
+#[schema(as = Role, example = "admin")]
 pub enum RoleShown {
     /// Opens apps, and sees nothing here.
     Member,

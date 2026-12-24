@@ -8,6 +8,7 @@ use utoipa::{PartialSchema, ToSchema};
 
 use crate::problem::{Code, ProblemShown, name_of};
 use crate::route::Route;
+use crate::shown::List;
 use crate::{Storage, table};
 
 /// What a body looks like.
@@ -31,6 +32,16 @@ impl Shape {
         }
     }
 
+    /// A list of these. Each kind of list has a name of its own.
+    pub fn list_of<T: ToSchema>() -> Self {
+        let mut list = Self::of::<List<T>>();
+        let whole = list.all.remove(&list.name).unwrap_or_default();
+        list.name = format!("{}List", T::name());
+        list.all.insert(list.name.clone(), whole);
+        list.all.extend(Self::of::<T>().all);
+        list
+    }
+
     fn reference(&self) -> Value {
         json!({ "$ref": format!("#/components/schemas/{}", self.name) })
     }
@@ -52,7 +63,9 @@ fn example(schema: &Value, all: &BTreeMap<String, Value>) -> Value {
     }
     // What may be null is shown as it is when it is not.
     if let Some(ways) = schema.get("oneOf").and_then(Value::as_array) {
-        let way = ways.iter().find(|way| way.get("type") != Some(&json!("null")));
+        let way = ways
+            .iter()
+            .find(|way| way.get("type") != Some(&json!("null")));
         return way.map_or(Value::Null, |way| example(way, all));
     }
     if let Some(items) = schema.get("items") {
@@ -86,7 +99,10 @@ fn parameters<S: Storage>(route: &Route<S>) -> Vec<Value> {
     let mut all = Vec::new();
     let path = route.whole_path();
     for part in path.split('/') {
-        if let Some(name) = part.strip_prefix('{').and_then(|part| part.strip_suffix('}')) {
+        if let Some(name) = part
+            .strip_prefix('{')
+            .and_then(|part| part.strip_suffix('}'))
+        {
             all.push(json!({
                 "name": name, "in": "path", "required": true,
                 "description": what_is(name), "schema": { "type": "string" },

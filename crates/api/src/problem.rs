@@ -15,8 +15,9 @@ macro_rules! codes {
     ($($(#[$doc:meta])* $name:ident $text:literal $status:ident $title:literal,)*) => {
         /// Every code there is. A code never changes, so programs decide by it and not by the words.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
+        #[serde(rename_all = "snake_case")]
         pub enum Code {
-            $($(#[$doc])* #[serde(rename = $text)] $name,)*
+            $($(#[$doc])* $name,)*
         }
 
         impl Code {
@@ -281,7 +282,11 @@ impl Problem {
     pub fn filled_in(mut self, names: &BTreeMap<String, String>) -> Self {
         for (name, value) in names {
             // Anything else was no id and no short name, and is not worth repeating.
-            if value.len() <= 63 && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-') {
+            if value.len() <= 63
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            {
                 let name = format!("{{{name}}}");
                 self.fix = self.fix.replace(&name, value);
                 for fault in &mut self.faults {

@@ -28,7 +28,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             "list_audit_log",
             "Lists what happened in the organization and who did it, the newest first.",
             Permission::ReadAuditLog,
-            Shape::of::<List<EntryShown>>(),
+            Shape::list_of::<EntryShown>(),
             list,
         )
         .more("That an app was opened means that a sign-in to it was allowed and handed out. Whether the app then took it, Hallkeep cannot see.")
@@ -64,7 +64,19 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
 
 /// Something that happened.
 #[derive(Serialize, ToSchema)]
-#[schema(as = AuditEntry)]
+#[schema(as = AuditEntry, example = json!({
+    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+    "at": "2027-01-10T09:30:00Z",
+    "kind": "app_added",
+    "actor": {
+        "kind": "agent",
+        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5f",
+        "name": "deploy-agent"
+    },
+    "sentence": "deploy-agent added the app Grafana.",
+    "details": { "app": { "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d60", "name": "Grafana" } },
+    "reference": null
+}))]
 pub struct EntryShown {
     #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
     id: Uuid,
@@ -79,9 +91,7 @@ pub struct EntryShown {
     #[schema(example = "deploy-agent added the app Grafana.")]
     sentence: String,
     /// What was named, with the names of that time.
-    #[schema(value_type = Object, example = json!({
-        "app": { "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e", "name": "Grafana" }
-    }))]
+    #[schema(value_type = Object)]
     details: Value,
     /// What a person was shown to quote, when something went wrong for them.
     #[schema(example = json!(null))]
@@ -90,6 +100,7 @@ pub struct EntryShown {
 
 /// Who did it.
 #[derive(Serialize, ToSchema)]
+#[schema(as = Actor)]
 pub struct ActorShown {
     /// `person`, `agent`, `operator` for whoever runs Hallkeep, at the machine itself, or `system`
     /// for Hallkeep on its own.
@@ -204,14 +215,23 @@ fn did(event: &Event) -> String {
         }
         Event::AppRemoved { app: one } => format!("removed {} and all access to it", app(one)),
         Event::AppSecretMade { app: one } => {
-            format!("made a new secret for {}, in place of the one before", app(one))
+            format!(
+                "made a new secret for {}, in place of the one before",
+                app(one)
+            )
         }
-        Event::AccessGiven { app: one, to } => format!("gave {} access to {}", holder(to), app(one)),
+        Event::AccessGiven { app: one, to } => {
+            format!("gave {} access to {}", holder(to), app(one))
+        }
         Event::AccessTaken { app: one, from } => {
             format!("took access to {} from {}", app(one), holder(from))
         }
         Event::AgentAdded { agent, role } => {
-            format!("added the agent {} with the role {}", agent.name, role.as_str())
+            format!(
+                "added the agent {} with the role {}",
+                agent.name,
+                role.as_str()
+            )
         }
         Event::KeyMade { agent, .. } => format!("made a key for the agent {}", agent.name),
         Event::KeyEnded { agent, .. } => format!("ended a key of the agent {}", agent.name),

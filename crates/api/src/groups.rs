@@ -25,7 +25,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             "list_groups",
             "Lists the groups.",
             Permission::Read,
-            Shape::of::<List<GroupShown>>(),
+            Shape::list_of::<GroupShown>(),
             list,
         )
         .lists(&[]),
@@ -65,7 +65,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             "list_group_members",
             "Lists who is in a group.",
             Permission::Read,
-            Shape::of::<List<Person>>(),
+            Shape::list_of::<Person>(),
             members,
         )
         .lists(&[]),
@@ -172,7 +172,9 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     });
     let new = body.done(new)?;
     let once = call.once.take();
-    let made = call.storage.add_group(&call.by, &new, once.as_ref(), call.now);
+    let made = call
+        .storage
+        .add_group(&call.by, &new, once.as_ref(), call.now);
     let made = made.await.map_err(failed)?;
     let before = matches!(made, Made::Before(_));
     let group = GroupShown::from(made.into_inner());

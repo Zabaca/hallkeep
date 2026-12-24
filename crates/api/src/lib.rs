@@ -19,7 +19,7 @@ use axum::extract::Request;
 use axum::http::{HeaderValue, header};
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{MethodFilter, MethodRouter, get, on};
+use axum::routing::{MethodFilter, MethodRouter, any, get, on};
 use hallkeep_core::{AccessStorage, Installation, KeyStorage, Management, Sessions, SignIns};
 use tower_http::catch_panic::CatchPanicLayer;
 
@@ -105,7 +105,12 @@ pub fn routes<S: Storage>(storage: S) -> Router {
     let description: Arc<str> = description::description::<S>().to_string().into();
     let mut router = Router::new().route(
         "/openapi.json",
-        get(async move || ([(header::CONTENT_TYPE, "application/json")], description.to_string())),
+        get(async move || {
+            (
+                [(header::CONTENT_TYPE, "application/json")],
+                description.to_string(),
+            )
+        }),
     );
     for route in table::<S>() {
         let path = route.whole_path();
@@ -121,9 +126,12 @@ pub fn routes<S: Storage>(storage: S) -> Router {
             )
         })
         .fallback(async || route::no_route())
-        .layer(CatchPanicLayer::custom(panicked))
-        .layer(from_fn(dress));
-    Router::new().nest("/api", router)
+        .layer(CatchPanicLayer::custom(panicked));
+    Router::new()
+        .nest("/api", router)
+        // The one address under it that nesting leaves out.
+        .route("/api/", any(async || route::no_route()))
+        .layer(from_fn(dress))
 }
 
 fn serve<S: Storage>(route: Route<S>, app: Arc<App<S>>) -> MethodRouter {
@@ -147,6 +155,9 @@ async fn dress(request: Request, next: Next) -> Response {
     let mut say = |name, value| headers.insert(name, HeaderValue::from_static(value));
     say(header::CACHE_CONTROL, "no-store");
     say(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
-    say(header::CONTENT_SECURITY_POLICY, "default-src 'none'; frame-ancestors 'none'");
+    say(
+        header::CONTENT_SECURITY_POLICY,
+        "default-src 'none'; frame-ancestors 'none'",
+    );
     response
 }

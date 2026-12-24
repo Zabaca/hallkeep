@@ -68,7 +68,10 @@ pub fn flag(value: &Value) -> Read<bool> {
     value.as_bool().map_or_else(
         || {
             wrong(
-                format!("This is {}, and it has to be true or false.", kind_of(value)),
+                format!(
+                    "This is {}, and it has to be true or false.",
+                    kind_of(value)
+                ),
                 "Give true or false, without quotes.",
             )
         },
@@ -221,7 +224,9 @@ impl Fields {
             .map(|name| unknown_field("field", name, known));
         self.faults.extend(faults);
         if self.faults.is_empty() {
-            made.ok_or_else(|| Problem::failed("something was read without a fault and is not whole"))
+            made.ok_or_else(|| {
+                Problem::failed("something was read without a fault and is not whole")
+            })
         } else {
             Err(Problem::faults(self.faults))
         }
@@ -265,9 +270,12 @@ fn nearest<'a>(name: &str, known: &[&'a str]) -> Option<&'a str> {
     let elsewhere = ELSEWHERE.iter().filter(|(theirs, _)| *theirs == sent);
     let meant = elsewhere.filter_map(|(_, ours)| named(ours)).next();
     let near = || {
-        let scored = known
-            .iter()
-            .map(|known| (strsim::normalized_damerau_levenshtein(&sent, last(known)), *known));
+        let scored = known.iter().map(|known| {
+            (
+                strsim::normalized_damerau_levenshtein(&sent, last(known)),
+                *known,
+            )
+        });
         let best = scored.max_by(|one, other| one.0.total_cmp(&other.0));
         best.filter(|(score, _)| *score >= 0.6)
             .map(|(_, known)| known)

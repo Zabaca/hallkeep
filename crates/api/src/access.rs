@@ -26,7 +26,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             "list_access",
             "Lists the access that was given, to people and to groups.",
             Permission::Read,
-            Shape::of::<List<Access>>(),
+            Shape::list_of::<Access>(),
             list,
         )
         .more("Someone can open an app through a group too, so ask for the groups of a person as well as for the person.")

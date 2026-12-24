@@ -1,0 +1,1533 @@
+//! The API as its callers meet it, over the fixture of two organizations. Every route is called as
+//! each kind of caller, so a new one is tested before anyone thinks of it.
+
+#![cfg(test)]
+#![allow(clippy::string_slice, reason = "a test may panic")]
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use hallkeep_api::{Code, Route, description, routes, table};
+use hallkeep_core::{
+    Acting, GroupId, KeyId, Management, NewKey, OrganizationId, PersonId, Role, Sessions,
+    SignedInBy,
+};
+use hallkeep_keys::{RandomToken, TokenKind};
+use hallkeep_store::Store;
+use hallkeep_store::testing::{Fixture, Side};
+use reqwest::{Method, RequestBuilder};
+use serde_json::{Value, json};
+use time::{Duration, OffsetDateTime};
+
+const ISSUER: &str = "https://login.example.com";
+
+struct Api {
+    fixture: Fixture,
+    base: String,
+    http: reqwest::Client,
+}
+
+/// How a request says who sends it.
+#[derive(Clone)]
+enum As {
+    Nobody,
+    Key(String),
+    /// A browser with this session, on a page at this address.
+    Console(String, Option<&'static str>),
+}
+
+struct Said {
+    status: u16,
+    headers: reqwest::header::HeaderMap,
+    text: String,
+}
+
+impl Said {
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.text).unwrap_or_else(|_| panic!("{}", self.text))
+    }
+
+    fn header(&self, name: &str) -> &str {
+        self.headers
+            .get(name)
+            .map_or("", |value| value.to_str().unwrap())
+    }
+
+    /// The code of a problem, after a look at whether it is whole.
+    fn problem(&self) -> String {
+        assert_eq!(self.header("content-type"), "application/problem+json");
+        let said = self.json();
+        assert_eq!(said["status"], self.status, "{said}");
+        for part in ["title", "detail", "fix", "reference"] {
+            assert!(
+                said[part].as_str().is_some_and(|text| !text.is_empty()),
+                "{part}: {said}"
+            );
+        }
+        assert!(!self.text.contains('\u{2014}'), "{said}");
+        assert!(
+            !said["fix"].as_str().unwrap().contains("{organization}"),
+            "{said}"
+        );
+        said["code"].as_str().unwrap().to_owned()
+    }
+
+    fn good(self) -> Value {
+        assert!(
+            matches!(self.status, 200 | 201),
+            "{} {}",
+            self.status,
+            self.text
+        );
+        self.json()
+    }
+}
+
+/// What a request is made of.
+#[derive(Clone, Default)]
+struct Asked {
+    path: String,
+    body: Option<Value>,
+}
+
+impl Api {
+    async fn start() -> Self {
+        let fixture = Fixture::create().await;
+        let router = routes(fixture.store.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async { axum::serve(listener, router).await.unwrap() });
+        Self {
+            fixture,
+            base,
+            http: reqwest::Client::new(),
+        }
+    }
+
+    async fn key(&self, of: OrganizationId, role: Role) -> (KeyId, As) {
+        let secret = RandomToken::new(TokenKind::Key).unwrap();
+        let new = NewKey {
+            agent: format!("test-{}", role.as_str()),
+            role: Some(role),
+            expires_at: OffsetDateTime::now_utc() + Duration::DAY,
+            hash: *secret.hash().as_bytes(),
+        };
+        let by = Acting::operator(of);
+        let made = self
+            .fixture
+            .store
+            .add_key(&by, &new, None, OffsetDateTime::now_utc());
+        let key = made.await.unwrap().into_inner();
+        (key.id, As::Key(secret.expose().to_owned()))
+    }
+
+    async fn admin(&self, of: &Side) -> As {
+        self.key(of.organization, Role::Admin).await.1
+    }
+
+    async fn console(&self, person: PersonId) -> As {
+        let token = RandomToken::new(TokenKind::Session).unwrap();
+        let now = OffsetDateTime::now_utc();
+        let hash = *token.hash().as_bytes();
+        let started = self
+            .fixture
+            .store
+            .start_session(person, SignedInBy::Passkey, hash, now);
+        started.await.unwrap().unwrap();
+        As::Console(token.expose().to_owned(), Some(ISSUER))
+    }
+
+    fn request(&self, method: &Method, path: &str, by: &As) -> RequestBuilder {
+        let request = self
+            .http
+            .request(method.clone(), format!("{}{path}", self.base));
+        match by {
+            As::Nobody => request,
+            As::Key(key) => request.bearer_auth(key),
+            As::Console(session, from) => {
+                let request = request.header("cookie", format!("__Host-hk_session={session}"));
+                match from {
+                    Some(origin) => request.header("origin", *origin),
+                    None => request,
+                }
+            }
+        }
+    }
+
+    async fn send(&self, request: RequestBuilder) -> Said {
+        let response = request.send().await.unwrap();
+        let said = Said {
+            status: response.status().as_u16(),
+            headers: response.headers().clone(),
+            text: response.text().await.unwrap(),
+        };
+        assert_eq!(said.header("cache-control"), "no-store");
+        assert_eq!(said.header("x-content-type-options"), "nosniff");
+        said
+    }
+
+    async fn ask(&self, method: &Method, asked: &Asked, by: &As) -> Said {
+        let mut request = self.request(method, &asked.path, by);
+        if let Some(body) = &asked.body {
+            request = request.json(body);
+        }
+        self.send(request).await
+    }
+
+    async fn get(&self, path: &str, by: &As) -> Said {
+        self.send(self.request(&Method::GET, path, by)).await
+    }
+
+    async fn post(&self, path: &str, body: Value, by: &As) -> Said {
+        self.send(self.request(&Method::POST, path, by).json(&body))
+            .await
+    }
+
+    /// The ids of everything of one side, by the names that addresses, parameters and bodies use.
+    async fn ids(&self, side: &Side) -> BTreeMap<&'static str, String> {
+        let by = Acting::operator(side.organization);
+        let first = hallkeep_core::Page {
+            after: None,
+            limit: 1,
+        };
+        let any = hallkeep_core::GrantFilter::default();
+        let grants = self.fixture.store.grants(&by, &any, first).await;
+        let access = grants.unwrap().items.remove(0).id;
+        let page = hallkeep_core::Page {
+            after: None,
+            limit: 1,
+        };
+        let key = self
+            .fixture
+            .store
+            .keys(&by, page)
+            .await
+            .unwrap()
+            .items
+            .remove(0)
+            .id;
+        BTreeMap::from([
+            ("organization", side.organization.to_string()),
+            ("app", side.app.to_string()),
+            ("group", side.group.to_string()),
+            ("person", side.admin.membership.to_string()),
+            ("access", access.to_string()),
+            ("key", key.to_string()),
+        ])
+    }
+
+    /// Everything that can be read of an organization, by whoever may read it.
+    async fn all_of(&self, side: &Side, by: &As) -> Vec<Value> {
+        let ids = self.ids(side).await;
+        let mut all = Vec::new();
+        for route in table::<Store>() {
+            if route.method == Method::GET && route.id != "whoami" {
+                let asked = asked(&route, &ids, &ids["organization"]);
+                all.push(self.ask(&Method::GET, &asked, by).await.good());
+            }
+        }
+        all
+    }
+}
+
+/// A request to a route that is right in every way, with these ids wherever it names something.
+fn asked(route: &Route<Store>, ids: &BTreeMap<&str, String>, organization: &str) -> Asked {
+    let mut path = route.whole_path().replace("{organization}", organization);
+    for (name, id) in ids {
+        path = path.replace(&format!("{{{name}}}"), id);
+    }
+    assert!(!path.contains('{'), "{path}");
+    let all = description::<Store>();
+    let place = &all["paths"][route.whole_path()][route.method.as_str().to_lowercase()];
+    let mut body = place["requestBody"]["content"]["application/json"]["example"].clone();
+    if let Some(fields) = body.as_object_mut() {
+        for (name, value) in fields.iter_mut() {
+            if let Some(id) = ids.get(name.as_str()) {
+                *value = json!(id);
+            }
+        }
+        // Taken by the fixture itself.
+        if route.id == "add_group" {
+            fields["name"] = json!("sales");
+        }
+    }
+    Asked {
+        path,
+        body: Some(body).filter(Value::is_object),
+    }
+}
+
+/// What each route needs, written a second time: whoever changes one has to mean it.
+const NEEDS: &str = "
+GET    /api/v1/me                                                         -
+GET    /api/v1/organizations/{organization}                               read
+GET    /api/v1/organizations/{organization}/people                        read
+GET    /api/v1/organizations/{organization}/people/{person}               read
+GET    /api/v1/organizations/{organization}/groups                        read
+POST   /api/v1/organizations/{organization}/groups                        manage_groups
+GET    /api/v1/organizations/{organization}/groups/{group}                read
+DELETE /api/v1/organizations/{organization}/groups/{group}                manage_groups
+GET    /api/v1/organizations/{organization}/groups/{group}/members        read
+POST   /api/v1/organizations/{organization}/groups/{group}/members        manage_groups
+DELETE /api/v1/organizations/{organization}/groups/{group}/members/{person} manage_groups
+GET    /api/v1/organizations/{organization}/apps                          read
+POST   /api/v1/organizations/{organization}/apps                          manage_apps
+GET    /api/v1/organizations/{organization}/apps/{app}                    read
+PATCH  /api/v1/organizations/{organization}/apps/{app}                    manage_apps
+DELETE /api/v1/organizations/{organization}/apps/{app}                    manage_apps
+POST   /api/v1/organizations/{organization}/apps/{app}/secret             manage_apps
+GET    /api/v1/organizations/{organization}/access                        read
+POST   /api/v1/organizations/{organization}/access                        manage_access
+DELETE /api/v1/organizations/{organization}/access/{access}               manage_access
+GET    /api/v1/organizations/{organization}/keys                          read
+POST   /api/v1/organizations/{organization}/keys                          manage_agents
+DELETE /api/v1/organizations/{organization}/keys/{key}                    manage_agents
+GET    /api/v1/organizations/{organization}/audit-log                     read_audit_log
+";
+
+#[test]
+fn each_route_needs_the_permission_it_should() {
+    let needs = table::<Store>().into_iter().map(|route| {
+        let needs = route
+            .needs()
+            .map(|needs| serde_json::to_value(needs).unwrap());
+        let needs = needs.as_ref().map_or("-", |needs| needs.as_str().unwrap());
+        format!("{} {} {needs}", route.method, route.whole_path())
+    });
+    let written = NEEDS.lines().filter(|line| !line.is_empty());
+    let words = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert_eq!(
+        needs.collect::<Vec<_>>(),
+        written.map(words).collect::<Vec<_>>()
+    );
+}
+
+/// Refusal R17, on every route.
+#[tokio::test]
+async fn no_route_reaches_another_organization() {
+    let api = Api::start().await;
+    let (a, b) = (&api.fixture.a, &api.fixture.b);
+    let admin_a = api.admin(a).await;
+    api.get("/api/v1/me", &admin_a).await.good();
+    let before = api.all_of(a, &admin_a).await;
+    let (ids_a, ids_b) = (api.ids(a).await, api.ids(b).await);
+    let mut held = 0;
+    for route in table::<Store>()
+        .iter()
+        .filter(|route| route.needs().is_some())
+    {
+        // One key may not ask for so much at once.
+        let admin_b = api.admin(b).await;
+        let place = format!("{} {}", route.method, route.whole_path());
+        for named in [
+            &ids_a["organization"],
+            "org-a",
+            "org-c",
+            &GroupId::new().to_string(),
+        ] {
+            let said = api
+                .ask(&route.method, &asked(route, &ids_a, named), &admin_b)
+                .await;
+            assert_eq!(
+                said.problem(),
+                "organization_not_found",
+                "{place} as {named}"
+            );
+            assert_eq!(said.status, 404);
+        }
+
+        // In their own organization, with what belongs to the other one.
+        let asked_b = asked(route, &ids_a, &ids_b["organization"]);
+        let takes_ids = asked_b != asked(route, &ids_b, &ids_b["organization"]);
+        let said = api.ask(&route.method, &asked_b, &admin_b).await;
+        if takes_ids {
+            held += 1;
+            assert_eq!(said.status, 404, "{place}: {}", said.text);
+            assert!(said.problem().ends_with("_not_found"), "{place}");
+        } else {
+            let said = said.good().to_string();
+            for id in ids_a.values() {
+                assert!(!said.contains(id), "{place}: {said}");
+            }
+        }
+        for one in route
+            .parameters
+            .iter()
+            .filter(|one| ids_a.contains_key(one.name))
+        {
+            let path = format!("{}?{}={}", asked_b.path, one.name, ids_a[one.name]);
+            let said = api.get(&path, &admin_b).await;
+            assert_eq!(said.status, 404, "{path}: {}", said.text);
+        }
+    }
+    assert_eq!(held, 13);
+    let admin_b = api.admin(b).await;
+    let about = format!(
+        "/api/v1/organizations/org-b/audit-log?about={}",
+        ids_a["app"]
+    );
+    assert_eq!(api.get(&about, &admin_b).await.good()["items"], json!([]));
+    assert_eq!(api.all_of(a, &admin_a).await, before);
+}
+
+/// What does not exist and what is another's are answered alike.
+#[tokio::test]
+async fn nobody_can_tell_whether_something_of_another_organization_exists() {
+    let api = Api::start().await;
+    let (a, b) = (&api.fixture.a, &api.fixture.b);
+    let admin_b = api.admin(b).await;
+    let theirs = api.ids(a).await;
+    let nowhere = theirs
+        .keys()
+        .map(|name| (*name, GroupId::new().to_string()))
+        .collect();
+    for route in table::<Store>()
+        .iter()
+        .filter(|route| route.needs().is_some())
+    {
+        for organization in ["org-a", "org-b"] {
+            let answers = [&theirs, &nowhere].map(|ids| asked(route, ids, organization));
+            if answers[0] == answers[1] {
+                continue;
+            }
+            let mut said = Vec::new();
+            for asked in answers {
+                let answer = api.ask(&route.method, &asked, &admin_b).await;
+                let mut answer = answer.json();
+                answer["reference"] = Value::Null;
+                let mut text = answer.to_string();
+                for ids in [&theirs, &nowhere] {
+                    for id in ids.values() {
+                        text = text.replace(id, "id");
+                    }
+                }
+                said.push(text);
+            }
+            assert_eq!(said[0], said[1], "{} in {organization}", route.id);
+        }
+    }
+}
+
+#[tokio::test]
+async fn no_route_does_what_the_callers_role_does_not_allow() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let ids = api.ids(a).await;
+    let admin = api.admin(a).await;
+    let member = api.console(a.member.person).await;
+    let (_, auditor) = api.key(a.organization, Role::Auditor).await;
+    // The first time that each key is used is noted.
+    for by in [&admin, &auditor] {
+        api.get("/api/v1/me", by).await.good();
+    }
+    let before = api.all_of(a, &admin).await;
+    for route in table::<Store>()
+        .iter()
+        .filter(|route| route.needs().is_some())
+    {
+        let place = format!("{} {}", route.method, route.whole_path());
+        let asked = asked(route, &ids, "org-a");
+        for by in [&As::Nobody, &member] {
+            let said = api.ask(&route.method, &asked, by).await;
+            let (status, code) = match by {
+                As::Nobody => (401, "not_signed_in"),
+                _ => (403, "not_permitted"),
+            };
+            assert_eq!(
+                (said.status, said.problem().as_str()),
+                (status, code),
+                "{place}"
+            );
+        }
+        let said = api.ask(&route.method, &asked, &auditor).await;
+        if route.method == Method::GET {
+            said.good();
+        } else {
+            assert_eq!(
+                (said.status, said.problem().as_str()),
+                (403, "not_permitted"),
+                "{place}"
+            );
+        }
+    }
+    assert_eq!(api.all_of(a, &admin).await, before);
+}
+
+/// Refusal R23, for every change there is.
+#[tokio::test]
+async fn a_change_with_the_consoles_session_comes_from_our_own_page() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let ids = api.ids(a).await;
+    let As::Console(session, _) = api.console(a.admin.person).await else {
+        panic!("the console has a session");
+    };
+    let from = |origin| As::Console(session.clone(), origin);
+    let ours = from(Some(ISSUER));
+    let changes = || {
+        table::<Store>()
+            .into_iter()
+            .filter(|route| route.method != Method::GET)
+    };
+    for route in changes() {
+        let asked = asked(&route, &ids, "org-a");
+        let elsewhere = [
+            None,
+            Some("null"),
+            Some(""),
+            Some("https://evil.example.com"),
+            Some("http://login.example.com"),
+            Some("https://login.example.com:8443"),
+            Some("https://login.example.com.evil.example.com"),
+        ];
+        for origin in elsewhere {
+            let said = api.ask(&route.method, &asked, &from(origin)).await;
+            assert_eq!(said.status, 403);
+            assert_eq!(
+                said.problem(),
+                "request_from_elsewhere",
+                "{} {origin:?}",
+                route.id
+            );
+        }
+        let mut twice = api.request(&route.method, &asked.path, &ours);
+        twice = twice.header("origin", "https://evil.example.com");
+        assert_eq!(api.send(twice).await.problem(), "request_from_elsewhere");
+        let same_site = api.request(&route.method, &asked.path, &ours);
+        let same_site = same_site.header("sec-fetch-site", "same-site");
+        assert_eq!(
+            api.send(same_site).await.problem(),
+            "request_from_elsewhere"
+        );
+    }
+    // The same requests from our own page, in an order in which each still finds what it names. The
+    // admin is not in the group.
+    let mut good: Vec<_> = changes().collect();
+    good.sort_by_key(|route| route.method == Method::DELETE);
+    let mut ended = BTreeSet::new();
+    for route in good {
+        let said = api
+            .ask(&route.method, &asked(&route, &ids, "org-a"), &ours)
+            .await;
+        if said.status >= 400 {
+            ended.insert(said.problem());
+        }
+    }
+    // Removing the group first leaves nobody to take out of it, and the app takes its access along.
+    let left = ["access_not_found", "group_not_found", "already_has_access"];
+    assert!(
+        ended.iter().all(|code| left.contains(&code.as_str())),
+        "{ended:?}"
+    );
+    // A key counts alone, and an old cookie beside it changes nothing.
+    let mut both = api.request(&Method::GET, "/api/v1/me", &ours);
+    both = both.bearer_auth("hk_key_wrong");
+    assert_eq!(api.send(both).await.problem(), "key_malformed");
+}
+
+#[tokio::test]
+async fn a_key_that_opens_nothing_is_told_why() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let (id, key) = api.key(a.organization, Role::Admin).await;
+    let me = "/api/v1/me";
+    assert_eq!(
+        api.get(me, &key).await.good()["organizations"][0]["name"],
+        "org-a"
+    );
+    let by = Acting::operator(a.organization);
+    api.fixture
+        .store
+        .end_key(&by, id, OffsetDateTime::now_utc())
+        .await
+        .unwrap();
+    let new = |kind| As::Key(RandomToken::new(kind).unwrap().expose().to_owned());
+    let As::Key(ended) = key.clone() else {
+        panic!()
+    };
+    for (key, code) in [
+        (key, "key_ended"),
+        (new(TokenKind::Key), "key_unknown"),
+        (new(TokenKind::AppSecret), "key_malformed"),
+        (As::Key(ended[..20].to_owned()), "key_malformed"),
+        (As::Key(String::new()), "key_malformed"),
+    ] {
+        for path in [
+            me,
+            "/api/v1/organizations/org-a/apps",
+            "/api/v1/organizations/none",
+        ] {
+            let said = api.get(path, &key).await;
+            assert_eq!((said.status, said.problem().as_str()), (401, code));
+            assert!(said.header("www-authenticate").starts_with("Bearer"));
+            assert!(!said.text.contains(&ended[..20]));
+        }
+    }
+    let secret = RandomToken::new(TokenKind::Key).unwrap();
+    let new = NewKey {
+        agent: "brief".to_owned(),
+        role: Some(Role::Admin),
+        expires_at: OffsetDateTime::now_utc() + Duration::milliseconds(300),
+        hash: *secret.hash().as_bytes(),
+    };
+    let now = OffsetDateTime::now_utc();
+    api.fixture.store.add_key(&by, &new, None, now).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    let brief = As::Key(secret.expose().to_owned());
+    assert_eq!(api.get(me, &brief).await.problem(), "key_expired");
+    let basic = api
+        .http
+        .get(format!("{}{me}", api.base))
+        .basic_auth("a", Some("b"));
+    assert_eq!(api.send(basic).await.problem(), "key_malformed");
+}
+
+/// Refusals R17 and R20: no field chooses an id, and nothing that is sent ends in a fault of ours.
+#[tokio::test]
+async fn what_is_sent_wrong_is_refused_in_words_and_changes_nothing() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let ids = api.ids(a).await;
+    // Several keys, because one may not ask for so much at once.
+    for route in table::<Store>() {
+        let admin = api.admin(a).await;
+        let good = asked(&route, &ids, "org-a");
+        let place = route.id;
+        let all = description::<Store>();
+        let method = &route.method;
+        // Every field and parameter of the description is known, and no other.
+        let query = format!("{}?zzz=1&zzz=2&limit=1&limit=1", good.path);
+        let said = api.get_or(method, &query, &admin).await;
+        if route.needs().is_none() || *method == Method::GET {
+            assert_eq!(said.status, 422, "{place}");
+            let known: Vec<_> = route.parameters.iter().map(|one| one.name).collect();
+            let fix = said.json()["faults"][0]["fix"].as_str().unwrap().to_owned();
+            assert!(fix.contains(&known.join(", ")), "{place}: {fix}");
+        }
+        if *method == Method::GET {
+            continue;
+        }
+        let chosen = json!({ "id": GroupId::new().to_string(), "organization": "org-b" });
+        let said = api
+            .ask(
+                method,
+                &Asked {
+                    body: Some(chosen),
+                    ..good.clone()
+                },
+                &admin,
+            )
+            .await;
+        assert_eq!(said.status, 422, "{place}: {}", said.text);
+        let faults = said.json()["faults"].clone();
+        let unknown: Vec<_> = faults
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|fault| fault["code"] == "field_unknown")
+            .collect();
+        assert_eq!(unknown.len(), 2, "{place}: {faults}");
+        if route.takes.is_some() {
+            let schema = &all["paths"][route.whole_path()][method.as_str().to_lowercase()]["requestBody"]
+                ["content"]["application/json"]["schema"];
+            let mut names = Vec::new();
+            leaves(schema, &all, "", &mut names);
+            let fix = unknown[0]["fix"].as_str().unwrap();
+            let listed = fix
+                .rsplit("here are: ")
+                .next()
+                .unwrap()
+                .trim_end_matches('.');
+            let listed: BTreeSet<_> = listed.split(", ").map(str::to_owned).collect();
+            assert_eq!(listed, names.into_iter().collect(), "{place}");
+        }
+
+        let deep = format!("{}1{}", "[".repeat(5000), "]".repeat(5000));
+        let nul = r#"{"name":"a\u0000","title":"\u0000","app":"\u0000","group":"\u0000","agent":"\u0000"}"#;
+        let bodies: [&[u8]; 9] = [
+            b"{",
+            b"[]",
+            b"null",
+            b"\xff\xfe",
+            br#"{"name":"\ud800"}"#,
+            deep.as_bytes(),
+            nul.as_bytes(),
+            br#"{"name":1e999,"oidc":{"redirect_addresses":{}}}"#,
+            br#"{"name":[[]],"agent":{},"expires_in_days":99999999999999999999,"role":[],"person":-1,"app":{},"group":[]}"#,
+        ];
+        for body in bodies {
+            let request = api.request(method, &good.path, &admin);
+            let request = request
+                .header("content-type", "application/json")
+                .body(body.to_vec());
+            let said = api.send(request).await;
+            assert!((400..500).contains(&said.status), "{place}: {}", said.text);
+            said.problem();
+        }
+        let request = api.request(method, &good.path, &admin).body("name=a");
+        assert_eq!(api.send(request).await.problem(), "content_type_wrong");
+        let long = format!("{{\"name\":\"{}\"}}", "a".repeat(64 * 1024));
+        let request = api.request(method, &good.path, &admin);
+        let request = request
+            .header("content-type", "application/json")
+            .body(long);
+        assert_eq!(api.send(request).await.problem(), "body_too_long");
+    }
+    let admin = api.admin(a).await;
+    for path in [
+        "/api",
+        "/api/",
+        "/api/v1/none",
+        "/api/v1/organizations",
+        "/api/v1/organizations//apps",
+        "/api/v1/organizations/org-a/apps/",
+        "/api/v1/organizations/org-a/apps/%00",
+        "/api/v1/organizations/org-a/apps/%ff",
+        "/api/v1/organizations/%00/apps",
+        "/api/v1/organizations/org-a/people/robin",
+        "/api/v1/organizations/org-a/people/%27%20OR%201=1",
+        "/api/v1/organizations/org-a/apps/..%2F..%2Fme",
+    ] {
+        let said = api.get(path, &admin).await;
+        assert_eq!(said.status, 404, "{path}");
+        assert!(said.problem().ends_with("_not_found"), "{path}");
+    }
+    let query = "/api/v1/organizations/org-a/";
+    for wrong in [
+        "apps?limit=0",
+        "apps?limit=201",
+        "apps?limit=-1",
+        "apps?limit=99999999999",
+        "apps?after=wiki",
+        "apps?after=%00",
+        "people?address=%00",
+        "people?ended=yes",
+        "audit-log?kind=app",
+        "audit-log?from=today",
+        "audit-log?actor=robin",
+        "audit-log?from=2027-01-02T00:00:00Z&until=2027-01-01T00:00:00Z",
+        "access?person=robin",
+        "access?group=Staff",
+    ] {
+        let said = api.get(&format!("{query}{wrong}"), &admin).await;
+        assert_eq!(said.status, 422, "{wrong}: {}", said.text);
+        assert_eq!(said.problem(), "request_wrong");
+    }
+    let put = api.request(
+        &Method::PUT,
+        "/api/v1/organizations/org-a/apps/wiki",
+        &admin,
+    );
+    let said = api.send(put).await;
+    assert_eq!(
+        (said.status, said.problem().as_str()),
+        (405, "method_not_allowed")
+    );
+    assert_eq!(said.header("allow"), "GET,HEAD,PATCH,DELETE");
+}
+
+impl Api {
+    async fn get_or(&self, method: &Method, path: &str, by: &As) -> Said {
+        self.send(self.request(method, path, by)).await
+    }
+}
+
+impl PartialEq for Asked {
+    fn eq(&self, other: &Self) -> bool {
+        self.path == other.path && self.body == other.body
+    }
+}
+
+/// The names of the fields of a schema, those of its parts by their whole names.
+fn leaves(schema: &Value, all: &Value, at: &str, names: &mut Vec<String>) {
+    let schema = found(schema, all);
+    for (name, field) in schema["properties"].as_object().unwrap() {
+        let whole = format!("{at}{name}");
+        let field = found(field, all);
+        if field["properties"].is_object() {
+            leaves(&field, all, &format!("{whole}."), names);
+        } else {
+            names.push(whole);
+        }
+    }
+}
+
+/// The schema that this one points at, if it does, and without that it may be null.
+fn found(schema: &Value, all: &Value) -> Value {
+    if let Some(name) = schema["$ref"].as_str() {
+        return found(&all.pointer(&name[1..]).unwrap().clone(), all);
+    }
+    if let Some(ways) = schema["oneOf"].as_array() {
+        let way = ways.iter().find(|way| way["type"] != "null").unwrap();
+        return found(way, all);
+    }
+    schema.clone()
+}
+
+/// Whether a value is what the schema says. Says where it is not.
+fn fits(value: &Value, schema: &Value, all: &Value, at: &str) -> Result<(), String> {
+    if let Some(name) = schema["$ref"].as_str() {
+        let Some(schema) = all.pointer(&name[1..]) else {
+            return Err(format!("{at} is {name}, which is not there"));
+        };
+        return fits(value, schema, all, at);
+    }
+    if let Some(ways) = schema["oneOf"].as_array() {
+        let tried = ways.iter().map(|way| fits(value, way, all, at));
+        let mut wrong = tried.filter_map(Result::err);
+        return if ways.len() == wrong.by_ref().count() {
+            Err(format!("{at} is none of what it can be: {value}"))
+        } else {
+            Ok(())
+        };
+    }
+    if let Some(parts) = schema["allOf"].as_array() {
+        let mut whole = json!({ "type": "object", "properties": {}, "required": [] });
+        for part in parts.iter().map(|part| found(part, all)) {
+            let fields = part["properties"].as_object().unwrap().clone();
+            whole["properties"].as_object_mut().unwrap().extend(fields);
+            if let Some(required) = part["required"].as_array() {
+                whole["required"]
+                    .as_array_mut()
+                    .unwrap()
+                    .extend(required.clone());
+            }
+        }
+        return fits(value, &whole, all, at);
+    }
+    let types = match &schema["type"] {
+        Value::Array(types) => types.clone(),
+        one => vec![one.clone()],
+    };
+    let is = match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "integer",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    };
+    if !types.contains(&json!(is)) {
+        return Err(format!("{at} is {is} and not {types:?}"));
+    }
+    if let (Some(one), Some(can)) = (value.as_str(), schema["enum"].as_array())
+        && !can.contains(&json!(one))
+    {
+        return Err(format!("{at} is {one}"));
+    }
+    if let Some(items) = value.as_array() {
+        for (index, item) in items.iter().enumerate() {
+            fits(item, &schema["items"], all, &format!("{at}[{index}]"))?;
+        }
+    }
+    let (Some(fields), Some(known)) = (value.as_object(), schema["properties"].as_object()) else {
+        return Ok(());
+    };
+    for name in schema["required"].as_array().into_iter().flatten() {
+        if !fields.contains_key(name.as_str().unwrap()) {
+            return Err(format!("{at}.{name} is missing"));
+        }
+    }
+    for (name, field) in fields {
+        let Some(schema) = known.get(name) else {
+            return Err(format!("{at}.{name} is not described"));
+        };
+        fits(field, schema, all, &format!("{at}.{name}"))?;
+    }
+    Ok(())
+}
+
+/// Every example in the description fits what it is an example of, every example of a body is taken,
+/// and every answer is as described.
+#[tokio::test]
+async fn the_description_is_true() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let ids = api.ids(a).await;
+    let admin = api.admin(a).await;
+    let all = description::<Store>();
+    let mut routes = table::<Store>();
+    // First what reads and adds, then what takes away: the smaller things before what holds them.
+    routes.sort_by_key(|route| {
+        let last = [
+            "remove_access",
+            "remove_group_member",
+            "remove_group",
+            "remove_app",
+        ];
+        last.iter()
+            .position(|id| *id == route.id)
+            .map_or(0, |at| at + 1)
+    });
+    for route in &routes {
+        let place = &all["paths"][route.whole_path()][route.method.as_str().to_lowercase()];
+        let content = |of: &Value| of["content"]["application/json"].clone();
+        let mut examples = vec![content(&place["responses"]["200"])];
+        if route.takes.is_some() {
+            examples.push(content(&place["requestBody"]));
+        }
+        for one in examples {
+            assert!(one["example"].is_object(), "{}: {one}", route.id);
+            assert_eq!(
+                fits(&one["example"], &one["schema"], &all, route.id),
+                Ok(())
+            );
+        }
+        let mut right = asked(route, &ids, "org-a");
+        // The admin has access already, and is in no group yet.
+        if route.id == "grant_access" {
+            right.body = Some(json!({ "app": "grafana-prod", "group": "staff" }));
+        }
+        let said = api.ask(&route.method, &right, &admin).await;
+        assert_eq!(
+            said.status,
+            if route.creates { 201 } else { 200 },
+            "{}: {}",
+            route.id,
+            said.text
+        );
+        let schema = &content(&place["responses"]["200"])["schema"];
+        assert_eq!(fits(&said.json(), schema, &all, route.id), Ok(()));
+    }
+    let problem = &all["components"]["responses"]["Problem"]["content"]["application/problem+json"];
+    assert_eq!(
+        fits(&problem["example"], &problem["schema"], &all, "problem"),
+        Ok(())
+    );
+    let wrong = api
+        .post("/api/v1/organizations/org-a/apps", json!({}), &admin)
+        .await
+        .json();
+    assert_eq!(fits(&wrong, &problem["schema"], &all, "problem"), Ok(()));
+}
+
+#[test]
+fn a_code_is_of_its_own_and_never_changes_its_form() {
+    let codes: BTreeSet<_> = Code::ALL.iter().map(|code| code.as_str()).collect();
+    assert_eq!(codes.len(), Code::ALL.len());
+    for code in Code::ALL {
+        assert_eq!(serde_json::to_value(code).unwrap(), code.as_str());
+        assert!(
+            code.as_str()
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
+        );
+    }
+}
+
+/// `docs/api/openapi.json` is what the server answers. `HALLKEEP_WRITE=1` writes it.
+#[tokio::test]
+async fn description_is_committed() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/api/openapi.json");
+    let made = serde_json::to_string_pretty(&description::<Store>()).unwrap() + "\n";
+    if std::env::var_os("HALLKEEP_WRITE").is_some() {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, &made).unwrap();
+    }
+    let committed = std::fs::read_to_string(&file).unwrap_or_default();
+    assert!(
+        committed == made,
+        "docs/api/openapi.json is not what the API is now. Run HALLKEEP_WRITE=1 cargo test -p hallkeep --test api description"
+    );
+    let api = Api::start().await;
+    let served = api.get("/api/openapi.json", &As::Nobody).await.good();
+    assert_eq!(served, serde_json::from_str::<Value>(&committed).unwrap());
+    assert!(!committed.contains('\u{2014}'));
+}
+
+const APPS: &str = "/api/v1/organizations/org-a/apps";
+
+fn wiki2() -> Value {
+    json!({ "name": "notes", "oidc": { "redirect_addresses": ["https://notes.example.com/back"] } })
+}
+
+#[tokio::test]
+async fn an_app_is_added_with_all_that_its_settings_need() {
+    let api = Api::start().await;
+    let admin = api.admin(&api.fixture.a).await;
+    let said = api.post(APPS, wiki2(), &admin).await;
+    assert_eq!((said.status, said.header("etag")), (201, "\"1\""));
+    let app = said.good();
+    let (settings, id) = (&app["settings"], app["id"].as_str().unwrap());
+    assert_eq!(
+        (&app["title"], &app["grants"]),
+        (&json!("notes"), &json!(0))
+    );
+    assert_eq!(app["oidc"]["pkce_required"], true);
+    assert_eq!(settings["issuer"], ISSUER);
+    assert_eq!(settings["client_id"], id);
+    let secret = settings["client_secret"].as_str().unwrap();
+    assert!(secret.starts_with("hk_app_"));
+    let codes = |app: &Value| -> Vec<String> {
+        let notes = app["notes"].as_array().unwrap().iter();
+        notes
+            .map(|note| note["code"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(codes(&app), ["nobody_has_access", "secret_shown_once"]);
+    // The secret is nowhere else.
+    let again = api.get(&format!("{APPS}/notes"), &admin).await;
+    assert!(!again.text.contains(secret));
+    let again = again.good();
+    assert_eq!(codes(&again), ["nobody_has_access", "secret_not_shown"]);
+    assert_eq!(again["settings"]["client_secret"], Value::Null);
+
+    let new = api
+        .post(&format!("{APPS}/{id}/secret"), json!({}), &admin)
+        .await;
+    assert_eq!(new.header("etag"), "\"2\"");
+    assert_ne!(new.good()["settings"]["client_secret"], secret);
+
+    let public = json!({ "name": "phone", "oidc": {
+        "public": true, "redirect_addresses": ["com.example.app:/back"],
+    } });
+    let public = api.post(APPS, public, &admin).await.good();
+    assert_eq!(public["settings"]["client_secret"], Value::Null);
+    assert_eq!(public["settings"]["client_authentication"], json!(["none"]));
+    assert_eq!(codes(&public), ["nobody_has_access"]);
+    let refused = api
+        .post(&format!("{APPS}/phone/secret"), json!({}), &admin)
+        .await;
+    assert_eq!(
+        (refused.status, refused.problem().as_str()),
+        (409, "app_is_public")
+    );
+
+    let taken = api.post(APPS, wiki2(), &admin).await;
+    assert_eq!(
+        (taken.status, taken.problem().as_str()),
+        (409, "name_taken")
+    );
+    assert_eq!(taken.json()["field"], "name");
+}
+
+#[tokio::test]
+async fn a_change_leaves_the_rest_and_an_old_one_is_refused() {
+    let api = Api::start().await;
+    let admin = api.admin(&api.fixture.a).await;
+    let wiki = format!("{APPS}/wiki");
+    let patch = async |body: Value, version: Option<&str>| {
+        let mut request = api.request(&Method::PATCH, &wiki, &admin).json(&body);
+        if let Some(version) = version {
+            request = request.header("if-match", version);
+        }
+        api.send(request).await
+    };
+    let before = api.get(&wiki, &admin).await.good();
+    assert_eq!(before["version"], 1);
+    let after = patch(
+        json!({ "oidc": { "groups_in_id_token": true } }),
+        Some("\"1\""),
+    )
+    .await;
+    assert_eq!(after.header("etag"), "\"2\"");
+    let mut expected = before.clone();
+    expected["version"] = json!(2);
+    expected["oidc"]["groups_in_id_token"] = json!(true);
+    assert_eq!(after.good(), expected);
+
+    let title = json!({ "title": "Notes" });
+    for old in ["\"1\"", "1", "W/\"1\"", "\"3\""] {
+        let said = patch(title.clone(), Some(old)).await;
+        assert_eq!((said.status, said.problem().as_str()), (412, "version_old"));
+        assert!(
+            said.json()["fix"]
+                .as_str()
+                .unwrap()
+                .contains("If-Match: \"2\"")
+        );
+    }
+    for wrong in ["", "x", "\"1\", \"2\"", "99999999999999999999"] {
+        let said = patch(title.clone(), Some(wrong)).await;
+        assert_eq!(said.json()["field"], "If-Match", "{wrong}");
+    }
+    // What changes nothing is no change.
+    for nothing in [json!({}), json!({ "title": "Wiki" }), json!({ "oidc": {} })] {
+        assert_eq!(patch(nothing, None).await.good()["version"], 2);
+    }
+    assert_eq!(patch(title, Some("*")).await.good()["version"], 3);
+    let log = "/api/v1/organizations/org-a/audit-log?kind=app_changed";
+    let log = api.get(log, &admin).await.good();
+    assert_eq!(log["items"].as_array().unwrap().len(), 2);
+    let said = &log["items"][0];
+    assert_eq!(
+        said["sentence"],
+        "test-admin changed title of the app Notes."
+    );
+    let change = json!({ "field": "title", "from": "Wiki", "to": "Notes" });
+    assert_eq!(said["details"]["changes"], json!([change]));
+
+    for (body, field) in [
+        (json!({ "title": null }), "title"),
+        (json!({ "version": 3 }), "version"),
+        (json!({ "oidc": { "public": true } }), "oidc.public"),
+        (
+            json!({ "oidc": { "redirect_addresses": [] } }),
+            "oidc.redirect_addresses",
+        ),
+    ] {
+        let said = patch(body, None).await;
+        assert_eq!((said.status, &said.json()["field"]), (422, &json!(field)));
+    }
+    let request = api.request(&Method::DELETE, &wiki, &admin);
+    let said = api.send(request.header("if-match", "\"2\"")).await;
+    assert_eq!(said.problem(), "version_old");
+    let gone = api
+        .send(api.request(&Method::DELETE, &wiki, &admin))
+        .await
+        .good();
+    assert_eq!(gone["title"], "Notes");
+    let access = api
+        .get("/api/v1/organizations/org-a/access", &admin)
+        .await
+        .good();
+    assert_eq!(access["items"], json!([]));
+}
+
+#[tokio::test]
+async fn the_same_request_creates_once() {
+    let api = Api::start().await;
+    let (a, b) = (&api.fixture.a, &api.fixture.b);
+    let (admin, other) = (
+        api.admin(a).await,
+        api.key(a.organization, Role::Owner).await.1,
+    );
+    let send = async |path: &str, body: &Value, by: &As| {
+        let request = api.request(&Method::POST, path, by).json(body);
+        api.send(request.header("idempotency-key", "one")).await
+    };
+    let place = |route: &str| format!("/api/v1/organizations/org-a/{route}");
+    // Twenty at once make one.
+    let app = wiki2();
+    let mut said = Vec::new();
+    let mut running = tokio::task::JoinSet::new();
+    for _ in 0..20 {
+        let request = api.request(&Method::POST, APPS, &admin).json(&app);
+        running.spawn(request.header("idempotency-key", "one").send());
+    }
+    while let Some(done) = running.join_next().await {
+        let answer = done.unwrap().unwrap();
+        let replay = answer.headers().contains_key("idempotent-replay");
+        said.push((
+            answer.status().as_u16(),
+            replay,
+            answer.json::<Value>().await.unwrap(),
+        ));
+    }
+    let now = said
+        .iter()
+        .filter(|(status, replay, _)| (*status, *replay) == (201, false));
+    assert_eq!(now.count(), 1);
+    let ids: BTreeSet<_> = said
+        .iter()
+        .map(|(_, _, app)| app["id"].to_string())
+        .collect();
+    assert_eq!(ids.len(), 1);
+    for (status, _, app) in &said {
+        assert_eq!(
+            app["settings"]["client_secret"].is_null(),
+            *status == 200,
+            "{app}"
+        );
+    }
+
+    let reused = send(APPS, &json!({ "name": "b" }), &admin).await;
+    assert_eq!(reused.problem(), "request_wrong");
+    let mut different = app.clone();
+    different["title"] = json!("Other");
+    let reused = send(APPS, &different, &admin).await;
+    assert_eq!(
+        (reused.status, reused.problem().as_str()),
+        (409, "idempotency_key_reused")
+    );
+    let reused = send(&place("groups"), &json!({ "name": "notes" }), &admin).await;
+    assert_eq!(reused.problem(), "idempotency_key_reused");
+    // It is the caller's own.
+    assert_eq!(send(APPS, &app, &other).await.problem(), "name_taken");
+    let admin_b = api.admin(b).await;
+    let theirs = send("/api/v1/organizations/org-b/apps", &app, &admin_b).await;
+    assert_eq!(theirs.status, 201);
+
+    let gone = api.request(&Method::DELETE, &format!("{APPS}/notes"), &admin);
+    api.send(gone).await.good();
+    assert_eq!(send(APPS, &app, &admin).await.problem(), "made_and_removed");
+    api.fixture
+        .database
+        .run("UPDATE created_once SET expires_at = now()")
+        .await;
+    assert_eq!(send(APPS, &app, &admin).await.status, 201);
+
+    // A key that was lost on the way is not shown again.
+    api.fixture.database.run("DELETE FROM created_once").await;
+    let key = json!({ "agent": "deploy", "role": "auditor" });
+    let first = send(&place("keys"), &key, &admin).await;
+    assert_eq!(first.status, 201);
+    let second = send(&place("keys"), &key, &admin).await;
+    assert_eq!(
+        (second.status, second.header("idempotent-replay")),
+        (200, "true")
+    );
+    let (first, second) = (first.good(), second.good());
+    assert_eq!(first["id"], second["id"]);
+    assert!(second["secret"].is_null() && first["secret"].is_string());
+    let wrong = api.request(&Method::POST, APPS, &admin).json(&app);
+    let wrong = api.send(wrong.header("idempotency-key", "a b")).await;
+    assert_eq!(wrong.json()["field"], "Idempotency-Key");
+}
+
+/// Refusal R19, for keys.
+#[tokio::test]
+async fn nobody_makes_or_ends_a_key_above_their_own_role() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let (_, admin) = api.key(a.organization, Role::Admin).await;
+    let (owners, owner) = api.key(a.organization, Role::Owner).await;
+    let keys = "/api/v1/organizations/org-a/keys";
+    let make = async |body: Value, by: &As| api.post(keys, body, by).await;
+    for body in [
+        json!({ "agent": "new", "role": "owner" }),
+        // The one that is there has it.
+        json!({ "agent": "test-owner" }),
+        json!({ "agent": "test-owner", "role": "owner" }),
+    ] {
+        let said = make(body.clone(), &admin).await;
+        assert_eq!(
+            (said.status, said.problem().as_str()),
+            (403, "role_above_own")
+        );
+        assert_eq!(make(body, &owner).await.status, 201);
+    }
+    let end = api.request(&Method::DELETE, &format!("{keys}/{owners}"), &admin);
+    assert_eq!(api.send(end).await.problem(), "role_above_own");
+    let said = make(json!({ "agent": "test-owner", "role": "admin" }), &owner).await;
+    assert_eq!(
+        (said.status, said.problem().as_str()),
+        (409, "agent_has_another_role")
+    );
+    let said = make(json!({ "agent": "nobody" }), &owner).await;
+    assert_eq!(
+        (said.status, said.problem().as_str()),
+        (422, "agent_needs_role")
+    );
+    for wrong in ["member", "root", "Owner"] {
+        let said = make(json!({ "agent": "new-2", "role": wrong }), &owner).await;
+        assert_eq!((said.status, &said.json()["field"]), (422, &json!("role")));
+    }
+    for days in [json!(0), json!(366), json!("90"), json!(1.5)] {
+        let said = make(
+            json!({ "agent": "test-owner", "expires_in_days": days }),
+            &owner,
+        )
+        .await;
+        assert_eq!(said.json()["field"], "expires_in_days");
+    }
+
+    // One that was made opens the API, and is over at once when it is ended, also by itself.
+    let made = make(
+        json!({ "agent": "deploy", "role": "admin", "expires_in_days": 1 }),
+        &admin,
+    );
+    let made = made.await.good();
+    let deploy = As::Key(made["secret"].as_str().unwrap().to_owned());
+    api.get(APPS, &deploy).await.good();
+    let path = format!("{keys}/{}", made["id"].as_str().unwrap());
+    let ended = api
+        .send(api.request(&Method::DELETE, &path, &deploy))
+        .await
+        .good();
+    assert_eq!(ended["state"], "ended");
+    assert_eq!(api.get(APPS, &deploy).await.problem(), "key_ended");
+    let again = api
+        .send(api.request(&Method::DELETE, &path, &admin))
+        .await
+        .good();
+    assert_eq!(again["ended_at"], ended["ended_at"]);
+    let all = api.get(keys, &admin).await.good();
+    let one = all["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|key| key["id"] == made["id"]);
+    assert!(one.unwrap()["last_used_at"].is_string());
+    assert!(!all.to_string().contains("hk_key_"));
+}
+
+#[tokio::test]
+async fn access_is_given_to_one_and_names_what_is_not_there() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let admin = api.admin(a).await;
+    let access = "/api/v1/organizations/org-a/access";
+    let give = async |body: Value| api.post(access, body, &admin).await;
+    api.post(APPS, wiki2(), &admin).await.good();
+    let (robin, ended) = (a.member.membership, a.ended.membership);
+    for (body, status, code, field) in [
+        (
+            json!({ "app": "nots", "group": "staff" }),
+            404,
+            "app_not_found",
+            "app",
+        ),
+        (
+            json!({ "app": "notes", "group": "stuff" }),
+            404,
+            "group_not_found",
+            "group",
+        ),
+        (
+            json!({ "app": "notes", "person": GroupId::new() }),
+            404,
+            "person_not_found",
+            "person",
+        ),
+        // Someone who has left.
+        (
+            json!({ "app": "notes", "person": ended }),
+            404,
+            "person_not_found",
+            "person",
+        ),
+        (
+            json!({ "app": "notes", "person": "robin@example.com" }),
+            422,
+            "request_wrong",
+            "person",
+        ),
+        (
+            json!({ "app": "Notes!", "person": robin }),
+            422,
+            "request_wrong",
+            "app",
+        ),
+        (json!({ "app": "notes" }), 422, "request_wrong", "group"),
+        (
+            json!({ "app": "notes", "person": robin, "group": "staff" }),
+            422,
+            "request_wrong",
+            "group",
+        ),
+    ] {
+        let said = give(body.clone()).await;
+        assert_eq!(
+            (said.status, said.problem().as_str()),
+            (status, code),
+            "{body}"
+        );
+        assert_eq!(said.json()["field"], field, "{body}");
+    }
+    let given = give(json!({ "app": "notes", "group": "staff" }))
+        .await
+        .good();
+    assert_eq!(
+        (&given["group"]["name"], &given["person"]),
+        (&json!("staff"), &Value::Null)
+    );
+    let again = give(json!({ "app": "notes", "group": a.group })).await;
+    assert_eq!(
+        (again.status, again.problem().as_str()),
+        (409, "already_has_access")
+    );
+    let person = give(json!({ "app": "notes", "person": robin }))
+        .await
+        .good();
+    assert_eq!(
+        (&person["person"]["name"], &person["group"]),
+        (&json!("member"), &Value::Null)
+    );
+    let list = async |filter: &str| {
+        let said = api.get(&format!("{access}?{filter}"), &admin).await.good();
+        said["items"].as_array().unwrap().len()
+    };
+    assert_eq!(list("").await, 4);
+    assert_eq!(list("app=notes").await, 2);
+    assert_eq!(list("app=notes&group=staff").await, 1);
+    assert_eq!(list(&format!("person={robin}")).await, 1);
+    let path = format!("{access}/{}", given["id"].as_str().unwrap());
+    assert_eq!(
+        api.send(api.request(&Method::DELETE, &path, &admin))
+            .await
+            .good(),
+        given
+    );
+    let again = api.send(api.request(&Method::DELETE, &path, &admin)).await;
+    assert_eq!(again.problem(), "access_not_found");
+    assert_eq!(list("app=notes").await, 1);
+}
+
+#[tokio::test]
+async fn a_group_has_members_and_a_list_goes_on_where_it_stopped() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let admin = api.admin(a).await;
+    let members = "/api/v1/organizations/org-a/groups/staff/members";
+    let ids = async |path: &str| -> Vec<String> {
+        let said = api.get(path, &admin).await.good();
+        let items = said["items"].as_array().unwrap().iter();
+        items
+            .map(|one| one["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let of = |id: &hallkeep_core::MembershipId| id.to_string();
+    let (member, shared) = (of(&a.member.membership), of(&a.shared.membership));
+    assert_eq!(ids(members).await, [member.clone(), shared.clone()]);
+    let chief = of(&a.admin.membership);
+    let added = api
+        .post(members, json!({ "person": chief }), &admin)
+        .await
+        .good();
+    assert_eq!(added["groups"][0]["name"], "staff");
+    let again = api.post(members, json!({ "person": chief }), &admin).await;
+    assert_eq!(
+        (again.status, again.problem().as_str()),
+        (409, "already_in_group")
+    );
+    let left = api
+        .post(members, json!({ "person": a.ended.membership }), &admin)
+        .await;
+    assert_eq!(
+        (left.problem().as_str(), &left.json()["field"]),
+        ("person_not_found", &json!("person"))
+    );
+
+    let people = "/api/v1/organizations/org-a/people";
+    let mut all = Vec::new();
+    let mut after = String::new();
+    loop {
+        let page = api
+            .get(&format!("{people}?limit=1{after}"), &admin)
+            .await
+            .good();
+        let items = page["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        all.push(items[0]["id"].as_str().unwrap().to_owned());
+        let Some(next) = page["next"].as_str() else {
+            break;
+        };
+        after = format!("&after={next}");
+    }
+    assert_eq!(all, [chief.clone(), member.clone(), shared]);
+    assert_eq!(ids(&format!("{people}?ended=true")).await.len(), 4);
+    assert_eq!(
+        ids(&format!("{people}?address=MEMBER@example.com")).await,
+        [member]
+    );
+    assert_eq!(ids(&format!("{people}?group=staff")).await.len(), 3);
+    // A person is never shown by the id that other organizations could know them by.
+    let everyone = api.get(&format!("{people}?ended=true"), &admin).await.text;
+    for one in [&a.admin, &a.member, &a.shared, &a.ended] {
+        assert!(!everyone.contains(&one.person.as_uuid().to_string()));
+    }
+
+    let one = format!("{members}/{chief}");
+    let out = api
+        .send(api.request(&Method::DELETE, &one, &admin))
+        .await
+        .good();
+    assert_eq!(out["groups"], json!([]));
+    let again = api.send(api.request(&Method::DELETE, &one, &admin)).await;
+    assert_eq!(
+        (again.status, again.problem().as_str()),
+        (404, "not_in_group")
+    );
+}
+
+#[tokio::test]
+async fn the_log_says_who_did_what_and_can_be_searched() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let admin = api.admin(a).await;
+    let console = api.console(a.admin.person).await;
+    let app = api.post(APPS, wiki2(), &admin).await.good();
+    let grant = json!({ "app": "notes", "group": "staff" });
+    api.post("/api/v1/organizations/org-a/access", grant, &console)
+        .await
+        .good();
+    let log = async |filter: &str| -> Vec<(String, String)> {
+        let path = format!("/api/v1/organizations/org-a/audit-log?{filter}");
+        let said = api.get(&path, &admin).await.good();
+        let items = said["items"].as_array().unwrap().iter();
+        items
+            .map(|one| {
+                let text = |name: &str| one[name].as_str().unwrap().to_owned();
+                (text("kind"), text("sentence"))
+            })
+            .collect()
+    };
+    let given = "admin gave the group Staff access to the app notes.";
+    let about = log(&format!("about={}", app["id"].as_str().unwrap())).await;
+    let about: Vec<_> = about.iter().map(|(_, said)| said.as_str()).collect();
+    assert_eq!(about, [given, "test-admin added the app notes."]);
+    assert_eq!(log("kind=access_given").await.len(), 1);
+    let by = log(&format!("actor={}", a.admin.membership)).await;
+    assert_eq!(by[0].1, given);
+    let made = log("kind=key_made").await;
+    assert_eq!(
+        made[0].1,
+        "Whoever runs Hallkeep made a key for the agent test-admin."
+    );
+    assert_eq!(log("until=2020-01-01T00:00:00Z").await, []);
+    assert!(!log("from=2020-01-01T00:00:00Z").await.is_empty());
+}
+
+#[tokio::test]
+async fn everyone_is_told_who_they_are_and_what_they_may_do() {
+    let api = Api::start().await;
+    let (a, b) = (&api.fixture.a, &api.fixture.b);
+    let me = async |by: &As| api.get("/api/v1/me", by).await.good();
+    let agent = me(&api.admin(a).await).await;
+    assert_eq!(agent["kind"], "agent");
+    assert_eq!(agent["organizations"][0]["caller_name"], "test-admin");
+    let may = agent["organizations"][0]["permissions"].as_array().unwrap();
+    assert!(may.contains(&json!("manage_apps")));
+    // They belong to both, and each knows them by another id.
+    let shared = me(&api.console(api.fixture.shared).await).await;
+    assert_eq!(shared["kind"], "person");
+    let places = shared["organizations"].as_array().unwrap();
+    let ids: Vec<_> = places.iter().map(|one| &one["caller_id"]).collect();
+    assert_eq!(
+        ids,
+        [&json!(a.shared.membership), &json!(b.shared.membership)]
+    );
+    assert_eq!(places[0]["notes"][0]["code"], "not_permitted");
+    let person = api.fixture.shared.as_uuid().to_string();
+    assert!(!shared.to_string().contains(&person));
+
+    // An organization that asks for more than they have proven.
+    let rules =
+        "UPDATE organizations SET rules = '{\"methods\": [\"outside_login\"]}' WHERE name = 'org-a'";
+    api.fixture.database.run(rules).await;
+    let console = api.console(a.admin.person).await;
+    let held = me(&console).await["organizations"][0].clone();
+    let refused = api.get(APPS, &console).await;
+    assert_eq!(held["role"], Value::Null, "{held}");
+    assert_eq!(held["notes"][0]["code"], refused.problem());
+    assert_eq!(refused.status, 403);
+}
+
+#[tokio::test]
+async fn a_caller_who_asks_too_much_is_told_to_wait_and_others_are_not() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let (one, other) = (api.admin(a).await, api.admin(a).await);
+    let mut running = tokio::task::JoinSet::new();
+    api.get("/api/v1/me", &one).await.good();
+    for _ in 0..300 {
+        running.spawn(api.request(&Method::GET, "/api/v1/me", &one).send());
+    }
+    let answers = running.join_all().await.into_iter().map(Result::unwrap);
+    let (good, held): (Vec<_>, Vec<_>) = answers.partition(|one| one.status() == 200);
+    assert!((99..200).contains(&good.len()), "{}", good.len());
+    for answer in held {
+        assert_eq!(answer.status(), 429);
+        assert_eq!(answer.headers()["retry-after"], "1");
+    }
+    api.get("/api/v1/me", &other).await.good();
+}
+
+#[tokio::test]
+async fn before_setup_the_api_says_so() {
+    let api = Api::start().await;
+    api.fixture.database.run("TRUNCATE issuers CASCADE").await;
+    let said = api.get("/api/v1/me", &As::Nobody).await;
+    assert_eq!((said.status, said.problem().as_str()), (503, "not_set_up"));
+}

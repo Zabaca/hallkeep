@@ -27,7 +27,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             "list_keys",
             "Lists the keys, also those that have ended, with the agents they are for.",
             Permission::Read,
-            Shape::of::<List<KeyShown>>(),
+            Shape::list_of::<KeyShown>(),
             list,
         )
         .lists(&[]),

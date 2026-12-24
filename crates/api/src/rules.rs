@@ -97,7 +97,10 @@ pub fn title(value: &Value) -> Read<String> {
             "Make it shorter.",
         );
     }
-    if sent.chars().any(|letter| letter.is_control() || turns(letter)) {
+    if sent
+        .chars()
+        .any(|letter| letter.is_control() || turns(letter))
+    {
         return wrong(
             "This has a line break or another character in it that cannot be seen.",
             "Give one line of plain text.",
@@ -265,7 +268,10 @@ mod tests {
 
     #[test]
     fn a_title_is_one_line_that_can_be_read() {
-        assert_eq!(title(&json!("Künstler & Co")), Ok("Künstler & Co".to_owned()));
+        assert_eq!(
+            title(&json!("Künstler & Co")),
+            Ok("Künstler & Co".to_owned())
+        );
         for bad in ["", "  ", "a\nb", "a\0", "\u{202e}ikiw", &"ä".repeat(201)] {
             assert!(title(&json!(bad)).is_err(), "{bad:?}");
         }

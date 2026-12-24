@@ -92,7 +92,9 @@ async fn agent<S: Storage>(
     })?;
     let hash = *hash.as_bytes();
     spend(app, &hash)?;
-    let by = decide_key(&app.storage, hash, now).await.map_err(failed)??;
+    let by = decide_key(&app.storage, hash, now)
+        .await
+        .map_err(failed)??;
     if app.limiter.let_in(hash, Instant::now())
         && let Err(error) = app.storage.key_used(&by, hash, now).await
     {
@@ -156,8 +158,7 @@ impl Caller {
                 let found = own.iter().find(|one| is(one));
                 let found = found.ok_or_else(Problem::no_organization)?.id;
                 let by = decide_inside(storage, session.person, found, session.id, now).await;
-                by.map_err(failed)?
-                    .map_err(|refused| refused.reason.into())
+                by.map_err(failed)?.map_err(|refused| refused.reason.into())
             }
         }
     }

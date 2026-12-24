@@ -24,7 +24,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             "list_people",
             "Lists the people of the organization.",
             Permission::Read,
-            Shape::of::<List<Person>>(),
+            Shape::list_of::<Person>(),
             list,
         )
         .lists(&[
@@ -110,7 +110,10 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let address = query.may("address", |value| {
         let address = text(value)?;
         if address.contains('\0') {
-            return wrong("This is not an address.", "Give one such as robin@example.com.");
+            return wrong(
+                "This is not an address.",
+                "Give one such as robin@example.com.",
+            );
         }
         Ok(address.to_owned())
     });

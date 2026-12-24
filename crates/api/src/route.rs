@@ -288,7 +288,8 @@ impl<S: Storage> Route<S> {
             return Ok(None);
         };
         let key = first.to_str().ok().filter(|key| {
-            (1..=LONGEST_ONCE).contains(&key.len()) && key.bytes().all(|byte| byte.is_ascii_graphic())
+            (1..=LONGEST_ONCE).contains(&key.len())
+                && key.bytes().all(|byte| byte.is_ascii_graphic())
         });
         let (Some(key), None) = (key, sent.next()) else {
             return Err(Fault::new(
@@ -339,7 +340,7 @@ pub fn no_route() -> Problem {
     Problem::new(
         Code::RouteNotFound,
         "There is nothing at this address. It does not mean that what you look for is not there.",
-        "Compare the address with the description at /api/openapi.json. Most begin with /api/v1/organizations/{organization}/.",
+        "Compare the address with the description at /api/openapi.json. Most begin with /api/v1/organizations/ and the short name of the organization, which GET /api/v1/me gives.",
     )
 }
 
@@ -465,7 +466,12 @@ pub fn page<I>(query: &mut Fields, id: fn(Uuid) -> I) -> Page<I> {
 pub fn an_id<I>(value: &Value, id: fn(Uuid) -> I, from: &str) -> Read<I> {
     let uuid = crate::fields::text(value).map(rules::uuid)?;
     uuid.map_or_else(
-        || wrong("This is not an id.", format!("Give the \"id\" from {from}.")),
+        || {
+            wrong(
+                "This is not an id.",
+                format!("Give the \"id\" from {from}."),
+            )
+        },
         |uuid| Ok(id(uuid)),
     )
 }

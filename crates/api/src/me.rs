@@ -44,6 +44,7 @@ pub struct Me {
 
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
+#[schema(as = CallerKind)]
 enum Kind {
     /// A program with a key.
     Agent,
@@ -53,6 +54,7 @@ enum Kind {
 
 /// An organization, and the caller in it.
 #[derive(Serialize, ToSchema)]
+#[schema(as = MyOrganization)]
 pub struct Mine {
     #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
     id: Uuid,

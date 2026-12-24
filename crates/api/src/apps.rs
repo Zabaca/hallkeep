@@ -2,9 +2,7 @@
 //! settings page asks for.
 
 use axum::http::Method;
-use hallkeep_core::{
-    App, AppChange, AppId, Made, NewApp, OidcAddresses, Permission, Ref, Thing,
-};
+use hallkeep_core::{App, AppChange, AppId, Made, NewApp, OidcAddresses, Permission, Ref, Thing};
 use hallkeep_keys::{RandomToken, TokenKind};
 use serde::Serialize;
 use time::OffsetDateTime;
@@ -27,7 +25,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             "list_apps",
             "Lists the apps that belong to the organization.",
             Permission::Read,
-            Shape::of::<List<AppShown>>(),
+            Shape::list_of::<AppShown>(),
             list,
         )
         .lists(&[]),
@@ -317,7 +315,11 @@ pub struct OidcToAdd {
 #[allow(dead_code, reason = "it describes what `change` reads")]
 pub struct AppToChange {
     /// Files and commands that use the old name no longer find it.
-    #[schema(max_length = 63, pattern = "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$", nullable = false)]
+    #[schema(
+        max_length = 63,
+        pattern = "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+        nullable = false
+    )]
     name: Option<String>,
     #[schema(max_length = 200, nullable = false)]
     title: Option<String>,
