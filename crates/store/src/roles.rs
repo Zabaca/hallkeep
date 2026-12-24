@@ -5,14 +5,17 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{
-    Acting, Actor, Event, MembershipId, Named, NotAllowed, PersonId, Role, RoleChange, Standing,
+    Acting, Actor, Event, MembershipId, Named, NotAllowed, Permission, PersonId, Role, RoleChange,
+    Standing, Through,
 };
 use sqlx::Row;
 use time::OffsetDateTime;
+use uuid::Uuid;
 
 use crate::access::role;
 use crate::error::{Error, Result};
 use crate::scope::{InOrganization, Tx};
+use crate::sessions::{hold, still_open};
 
 /// The member that a change is about.
 struct Whom {
@@ -57,7 +60,7 @@ impl Tx<InOrganization> {
     }
 
     /// Ends a membership with all that rests on it: the sign-ins to apps, their codes and refresh
-    /// tokens, and the sessions of someone who belongs to no other organization. The organization is
+    /// tokens, what the organization's outside login proved, and the sessions of someone who belongs to no other organization. The organization is
     /// not told whether there were others.
     ///
     /// Roles, groups and access go too, so that someone who comes back begins with nothing. The
@@ -69,6 +72,7 @@ impl Tx<InOrganization> {
         now: OffsetDateTime,
     ) -> Result<Self> {
         let whom = self.may_change(by, id, RoleChange::End).await?;
+        self.ask_as(whom.person, hold(whom.person)).await?;
         sqlx::query("UPDATE memberships SET ended_at = $3 WHERE organization_id = $1 AND id = $2")
             .bind(self.organization())
             .bind(id.as_uuid())
@@ -82,7 +86,7 @@ impl Tx<InOrganization> {
         self.record(by.actor(), &event).await?;
 
         let mut tx = self.as_person(whom.person).await?;
-        tx.end_sessions_without_membership(now).await?;
+        tx.part_with(by.organization(), now).await?;
         tx.in_organization(by.organization()).await
     }
 
@@ -95,48 +99,70 @@ impl Tx<InOrganization> {
         change: RoleChange,
     ) -> Result<Whom> {
         let organization = self.organization();
-        if by.organization().as_uuid() != organization {
-            return Err(NotAllowed::Permission.into());
-        }
         sqlx::query("SELECT FROM organizations WHERE id = $1 FOR NO KEY UPDATE")
             .bind(organization)
             .execute(self.connection())
             .await?;
 
-        let by = match by.actor() {
-            Actor::Person(id) => self.member(id).await?.map(|by| {
-                let highest = by.held.last().copied();
-                highest.unwrap_or(Role::Member)
-            }),
-            Actor::Agent(id) => self.agent_role(id).await?,
-            Actor::Operator => Some(by.role()),
-            Actor::System => None,
-        };
         // Whoever may not change anything learns nothing about who is here.
-        let standing = Standing {
-            by,
-            held: BTreeSet::new(),
-            other_owner: true,
-        };
-        standing.allows(RoleChange::Give(Role::Member))?;
-
+        let by = self.still_may(by, Permission::ManagePeople).await?;
         let whom = self.member(id).await?.ok_or(Error::Reference)?;
-        let other_owner = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT FROM membership_roles h
-                JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
-                WHERE h.organization_id = $1 AND h.membership_id <> $2 AND r.key = 'owner')",
-        )
-        .bind(organization)
-        .bind(id.as_uuid())
-        .fetch_one(self.connection())
-        .await?;
         let standing = Standing {
+            by: Some(by),
             held: whom.held.clone(),
-            other_owner,
-            ..standing
+            other_owner: self.has_other_owner(id).await?,
         };
         standing.allows(change)?;
         Ok(whom)
+    }
+
+    /// Looks again at whoever acts, in the transaction of what they are about to change, and says
+    /// which role they have at this moment. Every change that someone asks for begins with this.
+    ///
+    /// It refuses who was let in to another organization, and whose session or key has ended since,
+    /// whose membership has, or who was disabled.
+    pub(crate) async fn still_may(&mut self, by: &Acting, permission: Permission) -> Result<Role> {
+        let role = if by.organization().as_uuid() != self.organization() {
+            None
+        } else {
+            match (by.actor(), by.through()) {
+                (Actor::Person(id), Through::Session { person, session })
+                    if self.ask_as(person, still_open(person, session)).await? =>
+                {
+                    let member = self.member(id).await?;
+                    member.map(|by| by.held.last().copied().unwrap_or(Role::Member))
+                }
+                (Actor::Agent(_), Through::Key(key)) => self.role_by_key(key).await?,
+                (Actor::Operator, Through::Machine) => Some(by.role()),
+                _ => None,
+            }
+        };
+        role.filter(|role| role.may(permission))
+            .ok_or_else(|| NotAllowed::Permission.into())
+    }
+
+    /// Whether anyone but this member is an owner who can still act as one. That someone is disabled
+    /// is for the operator to know, so here it shows in nothing but this.
+    async fn has_other_owner(&mut self, id: MembershipId) -> Result<bool> {
+        let others: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT m.person_id FROM memberships m
+            JOIN membership_roles h ON h.organization_id = m.organization_id AND h.membership_id = m.id
+            JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
+            WHERE m.organization_id = $1 AND m.id <> $2 AND m.ended_at IS NULL AND r.key = 'owner'",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .fetch_all(self.connection())
+        .await?;
+        for other in others {
+            let enabled =
+                sqlx::query_scalar("SELECT disabled_at IS NULL FROM people WHERE id = $1");
+            let person = PersonId::from_uuid(other);
+            if self.ask_as(person, enabled.bind(other)).await? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Someone whose membership here has not ended.
@@ -179,8 +205,8 @@ impl Tx<InOrganization> {
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{
-        Decision, KeyStorage, OrganizationId, Reason, Sessions, decide_access, decide_inside,
-        decide_key,
+        Decision, KeyStorage, Missing, OrganizationId, Proven, Reason, SecondStep, Sessions,
+        SignedInBy, decide_access, decide_inside, decide_key,
     };
 
     use super::*;
@@ -264,6 +290,9 @@ mod tests {
             (a.admin.membership, Give(Role::Owner)),
             (owner, Take(Role::Owner)),
             (owner, End),
+            // What else an owner holds is not for an admin either.
+            (owner, Give(Role::Auditor)),
+            (owner, Take(Role::Member)),
         ] {
             assert_eq!(change(store, org, &admin, to, what).await, ABOVE);
         }
@@ -392,16 +421,163 @@ mod tests {
                 "keys SET expires_at = now() - interval '1 second'",
                 "key_expired",
             ),
+            ("keys SET ended_at = now()", "key_ended"),
             ("agents SET ended_at = now()", "key_ended"),
         ] {
             database.run(format!("UPDATE {end}")).await;
             let now = OffsetDateTime::now_utc();
             let refused = decide_key(store, hash, now).await.unwrap().unwrap_err();
             assert_eq!(refused.code(), code);
+            // Also for what it was let in to do a moment before.
+            let refused = change(store, org, &agent, to, Take(Role::Auditor)).await;
+            assert_eq!(refused, NOT_PERMITTED, "{end}");
+            let repair = "SET session_replication_role = replica;
+                UPDATE keys SET ended_at = NULL, expires_at = now() + interval '1 day';
+                UPDATE agents SET ended_at = NULL";
+            database.run(repair).await;
         }
-        // Also for what it was let in to do a moment before.
-        let refused = change(store, org, &agent, to, Take(Role::Auditor)).await;
+        let taken = change(store, org, &agent, to, Take(Role::Auditor)).await;
+        assert_eq!(taken, Ok(()));
+    }
+
+    /// Who was let in a moment before may change nothing once what let them in has ended.
+    #[tokio::test]
+    async fn whoever_acts_still_stands_there_when_the_change_is_made() {
+        let fixture = Fixture::create().await;
+        let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+        let (org, to, admin) = (a.organization, a.member.membership, &a.admin);
+        let (person, now) = (admin.person, OffsetDateTime::now_utc());
+        let totp = Proven::SecondStep(SecondStep::Totp);
+
+        // Proving something more meanwhile is no end.
+        let by = acting(&fixture, org, admin).await;
+        let step_up = store.step_up(person, admin.session, totp, [1; 32], now);
+        let session = step_up.await.unwrap().unwrap();
+        let given = change(store, org, &by, to, Give(Role::Auditor)).await;
+        assert_eq!(given, Ok(()));
+        store.end_session(person, session, now).await.unwrap();
+        let refused = change(store, org, &by, to, Take(Role::Auditor)).await;
         assert_eq!(refused, NOT_PERMITTED);
+
+        for end in [
+            "sessions SET expires_at = now() - interval '1 second'",
+            "people SET disabled_at = now()",
+        ] {
+            let start = store.start_session(person, SignedInBy::Passkey, [2; 32], now);
+            let session = start.await.unwrap().unwrap();
+            let by = decide_inside(store, person, org, session, now).await;
+            let by = by.unwrap().unwrap();
+            // The trigger that ends the sessions of a disabled person is not what is tried here.
+            database
+                .run(format!(
+                    "SET session_replication_role = replica; UPDATE {end}"
+                ))
+                .await;
+            let refused = change(store, org, &by, to, Take(Role::Auditor)).await;
+            assert_eq!(refused, NOT_PERMITTED, "{end}");
+            database.run("DELETE FROM sessions").await;
+        }
+    }
+
+    /// Two organizations part with someone at the same moment, and neither saw the other do it.
+    #[tokio::test]
+    async fn whoever_is_parted_with_by_two_at_once_has_no_session_left() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let now = OffsetDateTime::now_utc();
+        let (by_a, by_b) = (
+            Acting::operator(a.organization),
+            Acting::operator(b.organization),
+        );
+        let first = store
+            .begin(InOrganization::from(a.organization))
+            .await
+            .unwrap();
+        let first = first
+            .end_membership(&by_a, a.shared.membership, now)
+            .await
+            .unwrap();
+        let second = change(store, b.organization, &by_b, b.shared.membership, End);
+        let commit = async {
+            fixture.database.until_one_waits().await;
+            first.commit().await.unwrap();
+        };
+        let (second, ()) = tokio::join!(second, commit);
+        assert_eq!(second, Ok(()));
+        let open = "sessions WHERE revoked_at IS NULL AND id = ";
+        let session = fixture.shared_session.as_uuid();
+        assert_eq!(count(&fixture, format!("{open}'{session}'")).await, "0");
+    }
+
+    #[tokio::test]
+    async fn an_outside_login_from_before_leaving_does_not_count_after_coming_back() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        fixture
+            .database
+            .run(r#"UPDATE organizations SET rules = '{"methods":["outside_login"]}'"#)
+            .await;
+        let (person, now) = (fixture.shared, OffsetDateTime::now_utc());
+        let theirs = |side: &crate::testing::Side| SignedInBy::OutsideLogin(side.organization);
+        let start = store.start_session(person, theirs(a), [1; 32], now);
+        let first = start.await.unwrap().unwrap();
+        let more = Proven::SignIn(theirs(b));
+        let step_up = store.step_up(person, first, more, [2; 32], now);
+        let session = step_up.await.unwrap().unwrap();
+        let enter = async |side: &crate::testing::Side| {
+            let organization = side.organization;
+            let decision = decide_inside(store, person, organization, session, now).await;
+            decision.unwrap().map(|acting| acting.role())
+        };
+        assert_eq!(enter(a).await, Ok(Role::Member));
+
+        let operator = Acting::operator(a.organization);
+        let left = change(store, a.organization, &operator, a.shared.membership, End).await;
+        assert_eq!(left, Ok(()));
+        let proofs = format!(
+            "session_proofs WHERE organization_id = '{}' AND person_id = '{}'",
+            a.organization,
+            person.as_uuid()
+        );
+        assert_eq!(count(&fixture, proofs).await, "0");
+        let back = store.joining(a.organization, person, |mut tx| async move {
+            let sql = "UPDATE memberships SET ended_at = NULL WHERE organization_id = $1 AND person_id = $2";
+            let back = sqlx::query(sql)
+                .bind(a.organization.as_uuid())
+                .bind(person.as_uuid())
+                .execute(tx.connection())
+                .await?;
+            Ok((tx, back.rows_affected()))
+        });
+        assert_eq!(back.await, Ok(1));
+        let refused = enter(a).await.unwrap_err();
+        assert_eq!(refused.reason, Missing::AnotherWay.into());
+        // The session and what the other organization's login proved go on.
+        assert_eq!(enter(b).await, Ok(Role::Member));
+    }
+
+    #[tokio::test]
+    async fn a_disabled_owner_is_no_other_owner() {
+        let fixture = Fixture::create().await;
+        let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+        let org = a.organization;
+        let operator = Acting::operator(org);
+        let (one, two) = (a.admin.membership, a.member.membership);
+        for owner in [one, two] {
+            let made = change(store, org, &operator, owner, Give(Role::Owner)).await;
+            assert_eq!(made, Ok(()));
+        }
+        let two_is = |disabled: &str| {
+            let person = a.member.person.as_uuid();
+            format!("UPDATE people SET disabled_at = {disabled} WHERE id = '{person}'")
+        };
+        database.run(two_is("now()")).await;
+        for what in [Take(Role::Owner), End] {
+            assert_eq!(change(store, org, &operator, one, what).await, LAST_OWNER);
+        }
+        database.run(two_is("NULL")).await;
+        let taken = change(store, org, &operator, one, Take(Role::Owner)).await;
+        assert_eq!(taken, Ok(()));
     }
 
     #[tokio::test]

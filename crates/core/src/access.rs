@@ -10,7 +10,7 @@ use time::OffsetDateTime;
 use crate::session::Counted;
 use crate::{
     Acting, AppId, AppSessionId, AppSessionRow, MembershipId, Method, Named, OrganizationId,
-    PersonId, ProofRow, Role, Rules, SessionId, SessionRow, Storage,
+    PersonId, ProofRow, Role, Rules, SessionId, SessionRow, Storage, Through,
 };
 
 /// Where the decision reads. Only the `store` crate implements this.
@@ -168,6 +168,13 @@ pub enum Missing {
     /// There is no session, or it is too old for the organization.
     #[error("The session is over. Sign in again.")]
     SignIn,
+    /// They are signed in through the outside login of an organization, which says nothing to any
+    /// other. Whether they belong to another is not told, nor what it would ask for: whoever runs
+    /// that login could sign in as anyone there, and would learn where else each of them belongs.
+    #[error(
+        "How this person signed in counts only in the organization whose login it was. Sign in another way."
+    )]
+    AnotherWay,
     /// They are signed in, and not in a way this organization accepts. These are the ones it does.
     #[error("The organization asks for another way to sign in. Sign in with one it accepts.")]
     Method(BTreeSet<Method>),
@@ -185,6 +192,7 @@ impl Reason {
             Self::Ended => "membership_ended",
             Self::NoAccess => "no_access",
             Self::ProofMissing(Missing::SignIn) => "sign_in_missing",
+            Self::ProofMissing(Missing::AnotherWay) => "another_way_missing",
             Self::ProofMissing(Missing::Method(_)) => "sign_in_method_missing",
             Self::ProofMissing(Missing::SecondStep) => "second_step_missing",
         }
@@ -282,7 +290,53 @@ pub async fn decide_inside<S: AccessStorage>(
     now: OffsetDateTime,
 ) -> Result<Result<Acting, Refused>, S::Error> {
     let rows = storage.access_rows(person, session, None).await?;
-    Ok(judge_inside(organization, rows, now))
+    let through = Through::Session { person, session };
+    Ok(judge_inside(organization, through, rows, now))
+}
+
+/// Someone who has just shown all that it takes to be them, by means of their own. See
+/// [`decide_fully_signed_in`].
+#[derive(Debug)]
+#[must_use]
+pub struct FullySignedIn {
+    person: PersonId,
+    session: SessionId,
+    auth_time: OffsetDateTime,
+}
+
+impl FullySignedIn {
+    pub fn person(&self) -> PersonId {
+        self.person
+    }
+
+    pub fn session(&self) -> SessionId {
+        self.session
+    }
+
+    /// The age of the oldest proof that was needed. What asks for a recent sign-in looks at this.
+    pub fn auth_time(&self) -> OffsetDateTime {
+        self.auth_time
+    }
+}
+
+/// Whether a person may change how they sign in: add a passkey, set a password or a second step, or
+/// remove one. Whatever does that takes a [`FullySignedIn`].
+///
+/// A session can hold less than a sign-in: a password whose second step is still to come, or only an
+/// organization's word for who this is. Whoever could add a passkey with that would have made
+/// themselves a whole one. So the person's own proofs have to be enough to enter each of their
+/// organizations that takes any, by its rules, and by the usual rules when none does.
+///
+/// Someone who cannot do that yet, such as one who was just invited or is recovering, has to show
+/// something else, which is for that flow to check.
+pub async fn decide_fully_signed_in<S: AccessStorage>(
+    storage: &S,
+    person: PersonId,
+    session: SessionId,
+    now: OffsetDateTime,
+) -> Result<Result<FullySignedIn, Refused>, S::Error> {
+    let rows = storage.access_rows(person, session, None).await?;
+    Ok(judge_fully_signed_in(person, session, rows, now))
 }
 
 /// A membership that has not ended, with its organization.
@@ -339,15 +393,32 @@ impl Refused {
     }
 }
 
+/// What to answer when no membership was found that the session says anything about. Someone who
+/// came only through an outside login is not told whether there is one.
+fn no_place(session: &SessionRow, refused: Refused) -> Refused {
+    if refused.reason == Reason::NotAMember && !session.has_own_sign_in() {
+        Refused::at([], Missing::AnotherWay.into())
+    } else {
+        refused
+    }
+}
+
 /// The session, when it is not over and the person not disabled.
 fn session_of(row: Option<SessionRow>, now: OffsetDateTime) -> Result<SessionRow, Refused> {
     let session = row
-        .filter(|session| !session.is_over(now))
+        .filter(|session| !session.is_over(now) && session.has_sign_in())
         .ok_or_else(|| Refused::at([], Missing::SignIn.into()))?;
     if session.person_disabled_at.is_some() {
         return Err(Refused::at([], Reason::Disabled));
     }
     Ok(session)
+}
+
+/// The memberships that the session says something about. Of the others nothing may show in an
+/// answer, be it a refusal, a choice or what is logged.
+fn within_reach(session: &SessionRow, mut memberships: Vec<MembershipRow>) -> Vec<MembershipRow> {
+    memberships.retain(|row| session.has_sign_in_for(row.organization));
+    memberships
 }
 
 /// Those of the memberships that have not ended, of which there is at least one.
@@ -399,7 +470,9 @@ fn judge_app(
     now: OffsetDateTime,
 ) -> Result<Decision, Refused> {
     let session = session_of(rows.session, now)?;
-    let (app, member, others) = openings(rows.app, rows.memberships, through)?;
+    let memberships = within_reach(&session, rows.memberships);
+    let (app, member, others) =
+        openings(rows.app, memberships, through).map_err(|refused| no_place(&session, refused))?;
     if !others.is_empty() {
         let choice = |live: Live| Choice {
             place: live.row.place(),
@@ -434,21 +507,47 @@ fn judge_again(
 
 fn judge_inside(
     organization: OrganizationId,
+    through: Through,
     rows: AccessRows,
     now: OffsetDateTime,
 ) -> Result<Acting, Refused> {
     let session = session_of(rows.session, now)?;
-    let mut memberships = rows.memberships;
+    let mut memberships = within_reach(&session, rows.memberships);
     memberships.retain(|row| row.organization == organization);
     let not_a_member = Refused::at([], Reason::NotAMember);
-    let member = live(memberships)?.pop().ok_or(not_a_member)?;
+    let member = live(memberships)
+        .and_then(|mut live| live.pop().ok_or(not_a_member))
+        .map_err(|refused| no_place(&session, refused))?;
     member.proofs(&session, now)?;
     // Whoever belongs here is at least a member.
     let role = member.row.inside.iter().copied().max();
     Ok(Acting::person(
         member.row.place(),
+        through,
         role.unwrap_or(Role::Member),
     ))
+}
+
+fn judge_fully_signed_in(
+    person: PersonId,
+    session_id: SessionId,
+    rows: AccessRows,
+    now: OffsetDateTime,
+) -> Result<FullySignedIn, Refused> {
+    let session = session_of(rows.session, now)?;
+    let live = rows
+        .memberships
+        .into_iter()
+        .filter(|row| row.ended_at.is_none());
+    let rules: Vec<_> = live.filter_map(|row| Some(row.shown?.rules)).collect();
+    let auth_time = session
+        .fully_signed_in(&rules, now)
+        .map_err(|missing| Refused::at([], missing.into()))?;
+    Ok(FullySignedIn {
+        person,
+        session: session_id,
+        auth_time,
+    })
 }
 
 #[cfg(test)]
@@ -609,6 +708,22 @@ mod tests {
         })
     }
 
+    fn signed_in_for(session: &SessionRow, organization: OrganizationId) -> bool {
+        session.proofs.iter().any(|proof| match proof.proven {
+            Proven::SignIn(SignedInBy::OutsideLogin(of)) => of == organization,
+            Proven::SignIn(_) => true,
+            Proven::SecondStep(_) => false,
+        })
+    }
+
+    /// No session, or one that opens nothing at all.
+    fn is_over(session: Option<&SessionRow>) -> bool {
+        session.is_none_or(|session| {
+            let is_sign_in = |proof: &ProofRow| matches!(proof.proven, Proven::SignIn(_));
+            session.is_over(NOW) || !session.proofs.iter().any(is_sign_in)
+        })
+    }
+
     /// What has to be true of whoever gets in anywhere, and their membership there.
     fn check_let_in(rows: &AccessRows, place: Place) -> Result<MembershipRow, TestCaseError> {
         let session = rows.session.as_ref().unwrap();
@@ -638,6 +753,7 @@ mod tests {
             let app = rows.app.clone();
             let could: Vec<_> = rows.memberships.iter().filter(|row| {
                 row.ended_at.is_none() && row.shown.is_some() && !row.access.is_empty()
+                    && rows.session.as_ref().is_some_and(|it| signed_in_for(it, row.organization))
                     && app.as_ref().is_some_and(|app| app.serves.contains(&row.organization))
                     && through.is_none_or(|chosen| chosen == row.organization)
             }).map(MembershipRow::place).collect();
@@ -670,9 +786,14 @@ mod tests {
                     Reason::AppOff => {
                         prop_assert!(app.is_none_or(|app| app.disabled_at.is_some()));
                     }
+                    Reason::ProofMissing(Missing::AnotherWay) => {
+                        prop_assert!(!is_over(rows.session.as_ref()));
+                        prop_assert_eq!((could, refused.places), (vec![], vec![]));
+                        let elsewhere = organization(99);
+                        prop_assert!(!signed_in_for(&rows.session.unwrap(), elsewhere));
+                    }
                     Reason::ProofMissing(missing) => {
-                        let over = rows.session.as_ref().is_none_or(|session| session.is_over(NOW));
-                        if over {
+                        if is_over(rows.session.as_ref()) {
                             prop_assert_eq!(missing, Missing::SignIn);
                             prop_assert_eq!(refused.places, []);
                         } else {
@@ -746,8 +867,10 @@ mod tests {
         fn nobody_acts_in_an_organization_who_may_not(
             rows in rows(), organization in an_organization(),
         ) {
-            match judge_inside(organization, rows.clone(), NOW) {
+            let through = through();
+            match judge_inside(organization, through, rows.clone(), NOW) {
                 Ok(acting) => {
+                    prop_assert_eq!(acting.through(), through);
                     prop_assert_eq!(acting.organization(), organization);
                     let crate::Actor::Person(membership) = acting.actor() else {
                         panic!("not a person");
@@ -762,6 +885,72 @@ mod tests {
                     prop_assert!(!elsewhere);
                 }
             }
+        }
+
+        /// Whoever runs the outside login of one organization can sign in there as anyone it has. No
+        /// answer they get may depend on what the person has elsewhere.
+        #[test]
+        fn an_outside_login_learns_nothing_of_other_organizations(
+            rows in rows(), asked in an_organization(), chosen in of(an_organization()),
+        ) {
+            let here = organization(1);
+            let mut both = rows;
+            for proof in both.session.iter_mut().flat_map(|session| &mut session.proofs) {
+                if let Proven::SignIn(by) = &mut proof.proven {
+                    *by = SignedInBy::OutsideLogin(here);
+                }
+            }
+            let mut only_here = both.clone();
+            only_here.memberships.retain(|row| row.organization == here);
+            // The store looks up only which of the person's organizations an app serves.
+            if let Some(app) = &mut only_here.app {
+                app.serves.retain(|organization| *organization == here);
+            }
+            let (person, session, through) = (PersonId::new(), SessionId::new(), through());
+            let answers = |rows: &AccessRows| {
+                let rows = || rows.clone();
+                format!(
+                    "{:?} {:?} {:?}",
+                    judge_app(person, chosen, session, rows(), NOW),
+                    judge_inside(asked, through, rows(), NOW),
+                    judge_fully_signed_in(person, session, rows(), NOW),
+                )
+            };
+            prop_assert_eq!(answers(&both), answers(&only_here));
+        }
+
+        /// Whoever may change how they sign in could have entered each of their organizations that
+        /// takes a means of their own.
+        #[test]
+        fn nobody_changes_how_they_sign_in_with_less_than_it_takes(rows in rows()) {
+            let (person, id) = (PersonId::new(), SessionId::new());
+            if let Ok(full) = judge_fully_signed_in(person, id, rows.clone(), NOW) {
+                prop_assert_eq!((full.person(), full.session()), (person, id));
+                let mut session = rows.session.unwrap();
+                prop_assert!(!is_over(Some(&session)) && session.person_disabled_at.is_none());
+                session.proofs.retain(|proof| {
+                    !matches!(proof.proven, Proven::SignIn(SignedInBy::OutsideLogin(_)))
+                });
+                prop_assert!(session.proofs.iter().any(|proof| proof.at == full.auth_time()));
+                let mut asked = 0;
+                for row in rows.memberships.iter().filter(|row| row.ended_at.is_none()) {
+                    let Some(OrganizationRow { rules, .. }) = &row.shown else { continue };
+                    if rules.methods != BTreeSet::from([Method::OutsideLogin]) {
+                        asked += 1;
+                        prop_assert!(is_enough(&session, row.organization, rules));
+                    }
+                }
+                if asked == 0 {
+                    prop_assert!(is_enough(&session, organization(1), &Rules::default()));
+                }
+            }
+        }
+    }
+
+    fn through() -> Through {
+        Through::Session {
+            person: PersonId::new(),
+            session: SessionId::new(),
         }
     }
 
@@ -877,6 +1066,63 @@ mod tests {
         }
         let method = Reason::ProofMissing(Missing::Method(BTreeSet::new()));
         assert_eq!(method.code(), "sign_in_method_missing");
+        let another = Reason::ProofMissing(Missing::AnotherWay);
+        assert_eq!(another.code(), "another_way_missing");
+    }
+
+    /// What the proptest finds by chance, said once by name: someone who came through A's outside
+    /// login, and belongs to A alone or to B too, in each state that B can have them in.
+    #[test]
+    fn whoever_came_through_one_outside_login_is_told_nothing_of_the_rest() {
+        let neutral = Reason::ProofMissing(Missing::AnotherWay);
+        let serving = |rows: &mut AccessRows, organizations: &[u128]| {
+            let theirs = organizations.iter().map(|number| organization(*number));
+            let known: BTreeSet<_> = rows
+                .memberships
+                .iter()
+                .map(|row| row.organization)
+                .collect();
+            rows.app.as_mut().unwrap().serves = theirs.filter(|it| known.contains(it)).collect();
+        };
+        let mut only_a = good();
+        let outside = Proven::SignIn(SignedInBy::OutsideLogin(organization(1)));
+        only_a.session.as_mut().unwrap().proofs[0].proven = outside;
+        only_a.memberships.truncate(1);
+        let rules = &mut only_a.memberships[0].shown.as_mut().unwrap().rules;
+        rules.methods.insert(Method::OutsideLogin);
+
+        type InB = fn(&mut MembershipRow);
+        let states: [InB; 4] = [
+            |_| {},
+            |row| row.ended_at = Some(NOW),
+            |row| row.access.clear(),
+            |row| row.shown.as_mut().unwrap().rules.second_step = false,
+        ];
+        for state in states {
+            let mut both = only_a.clone();
+            both.memberships.push(good().memberships.remove(1));
+            state(&mut both.memberships[1]);
+            for rows in [only_a.clone(), both] {
+                let app = |served: &[u128], chosen: Option<u128>| {
+                    let mut rows = rows.clone();
+                    serving(&mut rows, served);
+                    judge(rows, chosen)
+                };
+                // B's app, and asking for B by name.
+                for refused in [
+                    app(&[2], None).unwrap_err(),
+                    app(&[1, 2], Some(2)).unwrap_err(),
+                    judge_inside(organization(2), through(), rows.clone(), NOW).unwrap_err(),
+                ] {
+                    assert_eq!((&refused.reason, refused.places), (&neutral, vec![]));
+                }
+                // A's app, which is open to B as well, offers no choice.
+                let Ok(Decision::Granted(granted)) = app(&[1, 2], None) else {
+                    panic!("not granted");
+                };
+                assert_eq!(granted.place().organization, organization(1));
+            }
+        }
     }
 
     #[test]
@@ -919,12 +1165,12 @@ mod tests {
     #[test]
     fn inside_the_highest_role_counts_and_without_one_a_member_is_a_member() {
         let mut rows = good();
-        let acting = judge_inside(organization(1), rows.clone(), NOW).unwrap();
+        let acting = judge_inside(organization(1), through(), rows.clone(), NOW).unwrap();
         assert_eq!(acting.role(), Role::Admin);
         rows.memberships[0].inside.clear();
-        let acting = judge_inside(organization(1), rows.clone(), NOW).unwrap();
+        let acting = judge_inside(organization(1), through(), rows.clone(), NOW).unwrap();
         assert_eq!(acting.role(), Role::Member);
-        let refused = judge_inside(organization(4), rows, NOW).unwrap_err();
+        let refused = judge_inside(organization(4), through(), rows, NOW).unwrap_err();
         assert_eq!(refused.reason, Reason::NotAMember);
     }
 }

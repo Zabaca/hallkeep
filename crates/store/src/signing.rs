@@ -96,8 +96,9 @@ impl Store {
                 Err(error) => return Ok((tx, Err(error))),
             };
             for change in changes {
-                let event = tx.change_signing_key(change, issuer, now).await?;
-                tx.record(Actor::System, &event).await?;
+                if let Some(event) = tx.change_signing_key(change, issuer, now).await? {
+                    tx.record(Actor::System, &event).await?;
+                }
             }
             let keys = tx.signing_keys(issuer).await?;
             Ok((tx, Ok(keys)))
@@ -127,12 +128,13 @@ impl Tx<System> {
         Ok(keys)
     }
 
+    /// None when there is no such key, and so nothing was changed.
     async fn change_signing_key(
         &mut self,
         change: SigningKeyChange,
         issuer: IssuerId,
         now: OffsetDateTime,
-    ) -> Result<Event> {
+    ) -> Result<Option<Event>> {
         let enter = "UPDATE signing_keys SET state = $3, since = $4
             WHERE issuer_id = $1 AND id = $2";
         let (query, event) = match change {
@@ -174,14 +176,17 @@ impl Tx<System> {
                 Event::SigningKeyRemoved { key },
             ),
         };
-        query.execute(self.connection()).await?;
-        Ok(event)
+        let changed = query.execute(self.connection()).await?.rows_affected();
+        Ok((changed > 0).then_some(event))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use serde_json::json;
+    use tokio::sync::Barrier;
     use tokio::task::JoinSet;
 
     use super::*;
@@ -210,14 +215,22 @@ mod tests {
     async fn of_two_key_rings_at_once_on_a_new_database_one_is_refused() {
         let database = TestDatabase::create().await;
         let mut tries = JoinSet::new();
-        for ring in 0..20_u8 {
-            let store = Store::open(&database.url()).await.unwrap();
+        // Opened first, so that nothing but the check itself keeps them apart.
+        let mut stores = Vec::new();
+        for _ in 0..20 {
+            stores.push(Store::open(&database.url()).await.unwrap());
+        }
+        let together = Arc::new(Barrier::new(stores.len()));
+        for (store, ring) in stores.into_iter().zip(0_u8..) {
+            let together = together.clone();
             tries.spawn(async move {
                 let judge = |checks: &[Vec<u8>]| match checks {
                     [] => Ok(Some(vec![ring % 2])),
                     [check] if *check == [ring % 2] => Ok(None),
                     _ => Err(()),
                 };
+                store.issuers().await.unwrap();
+                together.wait().await;
                 store.check_key_ring(judge).await.unwrap()
             });
         }
@@ -299,8 +312,15 @@ mod tests {
 
         let fails = store.change_signing_keys(issuer, now, |_| Err("no randomness"));
         assert_eq!(fails.await.unwrap(), Err("no randomness"));
-        // Another issuer's keys are not touched.
-        let remove = |_: &[SigningKeyRow]| Ok::<_, ()>(vec![SigningKeyChange::Remove(id(3))]);
+        // Another issuer's keys are not touched, and nothing is said to have happened.
+        let remove = |_: &[SigningKeyRow]| {
+            let changes = [
+                SigningKeyChange::Activate,
+                SigningKeyChange::Retire,
+                SigningKeyChange::Remove,
+            ];
+            Ok::<_, ()>(changes.map(|change| change(id(3))).into())
+        };
         let other = store
             .change_signing_keys(IssuerId::new(), now, remove)
             .await;
@@ -315,7 +335,7 @@ mod tests {
             .map(|entry| entry.split(' ').next().unwrap().to_owned())
             .collect();
         assert_eq!(
-            kinds[..6],
+            kinds,
             [
                 "signing_key_added",
                 "signing_key_added",
