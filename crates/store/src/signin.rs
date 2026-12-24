@@ -701,17 +701,21 @@ impl Tx<AsPerson> {
         Ok(name)
     }
 
+    /// Uses a link up, and with it every other one of the person's. Of two used at once, the second
+    /// waits for the first and then finds none left to use.
     async fn use_recovery_link(&mut self, link: &[u8; 32], now: OffsetDateTime) -> Result<bool> {
         let used = sqlx::query(
             "UPDATE recovery_links SET used_at = $3
-            WHERE person_id = $1 AND token_hash = $2 AND used_at IS NULL AND expires_at > $3",
+            WHERE person_id = $1 AND used_at IS NULL AND EXISTS (
+                SELECT FROM recovery_links
+                WHERE person_id = $1 AND token_hash = $2 AND used_at IS NULL AND expires_at > $3)",
         )
         .bind(self.person())
         .bind(link.as_slice())
         .bind(now)
         .execute(self.connection())
         .await?;
-        Ok(used.rows_affected() == 1)
+        Ok(used.rows_affected() > 0)
     }
 
     async fn home(&mut self, session: &Session) -> Result<Home> {
@@ -914,7 +918,16 @@ mod tests {
         for at in 0..20 {
             let store = store.clone();
             store.add_setup_link([at; 32], now()).await.unwrap();
-            tries.spawn(async move { store.set_up([at; 32], &installation(), now()).await });
+            // Nothing of theirs is the same, so that only the order they are held to can stop them.
+            let new = NewInstallation {
+                issuer: format!("https://l{at}.example.com"),
+                passkey_domain: format!("l{at}.example.com"),
+                organization: format!("Organization {at}"),
+                address: format!("robin{at}@example.com"),
+                passkey: passkey(at),
+                ..installation()
+            };
+            tries.spawn(async move { store.set_up([at; 32], &new, now()).await });
         }
         let won = tries.join_all().await;
         assert_eq!(won.iter().filter(|done| **done == Ok(true)).count(), 1);
@@ -1014,6 +1027,43 @@ mod tests {
         assert_eq!(store.recovering(LINK, made).await, Ok(None));
         let ids = store.passkey_ids(person, "login.example.com").await;
         assert_eq!(ids.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn using_a_recovery_link_ends_the_persons_others() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        own(&fixture, a.organization, a.shared.membership).await;
+        own(&fixture, a.organization, a.member.membership).await;
+        let elsewhere = [100; 32];
+        for (address, link) in (0..20)
+            .map(|at| ("shared@example.com", [at; 32]))
+            .chain([("member@example.com", elsewhere)])
+        {
+            let made = store.add_recovery_link(Some(address), link, now()).await;
+            assert!(matches!(made, Ok(Recovery::Made(_))), "{made:?}");
+        }
+        // One that does not work ends nothing.
+        let late = now() + LINK_LASTS;
+        for (link, at) in [([99; 32], now()), ([0; 32], late), (elsewhere, now())] {
+            let done = store.recover(link, fixture.shared, &passkey(50), at).await;
+            assert_eq!(done, Ok(false));
+        }
+        let works = async |link| store.recovering(link, now()).await.unwrap().is_some();
+        assert!(works([0; 32]).await && works([1; 32]).await);
+
+        let mut tries = JoinSet::new();
+        for at in 0..20 {
+            let (store, person) = (store.clone(), fixture.shared);
+            tries.spawn(async move { store.recover([at; 32], person, &passkey(at), now()).await });
+        }
+        let won = tries.join_all().await;
+        assert_eq!(won.iter().filter(|done| **done == Ok(true)).count(), 1);
+        assert_eq!(won.iter().filter(|done| **done == Ok(false)).count(), 19);
+        for at in 0..20 {
+            assert!(!works([at; 32]).await);
+        }
+        assert!(works(elsewhere).await);
     }
 
     #[tokio::test]

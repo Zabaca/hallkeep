@@ -169,17 +169,39 @@ async fn a_passkey_signs_in_nobody_but_its_own_person() {
     }
 }
 
-/// Refusal R13. What differs between the two answers is only the number.
+/// Refusal R13. What differs between the two answers is only the number, for a passkey that stays on
+/// one device, for one that is copied to others as those of phones are, and for one that says it is
+/// the other kind.
 #[tokio::test]
 async fn nobody_can_tell_whether_a_passkey_is_known() {
+    const STAYS: u8 = 1 | 4;
+    const COPIED: u8 = 1 | 4 | 8;
     let server = Server::start().await;
-    let (_, known) = server.set_up().await;
-    let mut known = Passkey {
-        spoil_signature: true,
-        ..known
-    };
-    let mut unknown = Passkey::new();
-    unknown.handle = vec![9; 16];
+    let (mut browser, stays) = server.set_up().await;
+    let mut copied = Passkey::new();
+    copied.flags = COPIED;
+    let name = json!({ "name": "Phone" });
+    let made = browser.make("/passkeys/new", name, &mut copied).await;
+    assert_eq!(made.onward(), "/apps");
+    let signed_in = server.browser().sign_in("/sign-in", &mut copied).await;
+    assert_eq!(signed_in.onward(), "/apps");
+    for (known, flags) in [
+        (&stays, STAYS),
+        (&copied, COPIED),
+        (&stays, COPIED),
+        (&copied, STAYS),
+    ] {
+        let mut known = known.clone();
+        known.spoil_signature = true;
+        known.flags = flags;
+        let mut unknown = Passkey::new();
+        unknown.handle = vec![9; 16];
+        unknown.flags = flags;
+        look_the_same(&server, known, unknown).await;
+    }
+}
+
+async fn look_the_same(server: &Server, mut known: Passkey, mut unknown: Passkey) {
     let without_number = |page: &Page| {
         let mut body = page.json();
         assert_eq!(body["reference"].take().as_str().unwrap().len(), 9);
@@ -208,7 +230,8 @@ async fn nobody_can_tell_whether_a_passkey_is_known() {
     let ratio = quickest_known.as_secs_f64() / quickest_unknown.as_secs_f64();
     assert!(
         (0.6..1.7).contains(&ratio),
-        "{quickest_known:?} {quickest_unknown:?}"
+        "{quickest_known:?} {quickest_unknown:?} with flags {}",
+        known.flags
     );
 }
 

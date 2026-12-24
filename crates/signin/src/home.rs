@@ -1,6 +1,7 @@
 //! What someone who is signed in sees: their apps, why one does not open, and another passkey.
 
 use axum::Extension;
+use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
@@ -50,10 +51,13 @@ pub async fn apps<S: Storage>(
 pub async fn no_access<S: Storage>(
     State(app): State<App<S>>,
     Extension(here): Extension<Here>,
-    Query(asked): Query<Asked>,
+    asked: Result<Query<Asked>, QueryRejection>,
 ) -> Result<Response, Problem> {
     let to = |path: &str| Ok(Redirect::to(&here.link(path)).into_response());
-    let Some((id, request)) = app.request(&here, asked.request.as_deref()).await? else {
+    let Some((id, request)) = app
+        .request(&here, Asked::of(asked).request.as_deref())
+        .await?
+    else {
         return to("/apps");
     };
     let Some(wanted) = request.app else {

@@ -1,6 +1,6 @@
 //! Signing in with a passkey, and signing out.
 
-use axum::extract::rejection::FormRejection;
+use axum::extract::rejection::{FormRejection, QueryRejection};
 use axum::extract::{Query, State};
 use axum::http::header::SET_COOKIE;
 use axum::response::{IntoResponse, Redirect, Response};
@@ -26,6 +26,13 @@ pub struct Asked {
     pub request: Option<String>,
     #[serde(default, rename = "signed-out")]
     signed_out: Option<String>,
+}
+
+impl Asked {
+    /// An address that cannot be read, such as one that names two requests, asks for nothing.
+    pub fn of(read: Result<Query<Self>, QueryRejection>) -> Self {
+        read.map(|Query(asked)| asked).unwrap_or_default()
+    }
 }
 
 /// The way to where someone was going.
@@ -64,8 +71,9 @@ impl<S: Storage> App<S> {
 pub async fn page<S: Storage>(
     State(app): State<App<S>>,
     Extension(here): Extension<Here>,
-    Query(asked): Query<Asked>,
+    asked: Result<Query<Asked>, QueryRejection>,
 ) -> Result<Response, Problem> {
+    let asked = Asked::of(asked);
     let request = app.request(&here, asked.request.as_deref()).await?;
     // Whoever is on the way to something is asked although they are signed in: it was not enough.
     if request.is_none() && here.session(&app).await?.is_some() {

@@ -297,9 +297,15 @@ async fn what_cannot_be_read_is_refused_and_nothing_breaks() {
         "/recover/%00",
         "/recover/x",
         "/sign-in?request=%00",
-        "/no-access?request=x",
     ] {
         assert!(browser.get(path).await.status < 500, "{path}");
+    }
+    // What names no request is none.
+    for asked in ["request=x", "request=a&request=b"] {
+        let page = browser.get(&format!("/sign-in?{asked}")).await;
+        assert_eq!(page.status, 200, "{asked}");
+        let page = browser.get(&format!("/no-access?{asked}")).await;
+        assert_eq!(page.onward(), "/apps", "{asked}");
     }
 }
 
