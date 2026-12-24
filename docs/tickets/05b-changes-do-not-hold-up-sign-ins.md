@@ -52,7 +52,7 @@ How long until an end is answered, while others keep Hallkeep busy:
 | 10 keys send changes and ends from 800 loops, an admin ends one after the other | refused, `database_busy` | the longest 46 to 60 ms, 10 to 34 ms on a quiet server |
 | The same over two copies | refused, `database_busy` | the longest 58 to 96 ms, 12 to 17 ms on a quiet server |
 | 200 keys ask the log, which has 200,000 entries, about something that is not there. An admin signs in to the API, lists the keys and ends one | 10.7 s, and a list in B the same | 29 to 40 ms, and a list in B 5 to 6 ms |
-| 199 keys take things away from 800 loops, over one copy and over two | with 3000 keys refused, `database_busy` | an admin's end 9 to 15 ms, the end by a key of the same role 270 to 450 ms, a change by the admin 13 to 16 ms |
+| 199 keys take things away from 800 loops, over one copy and over two | with 3000 keys refused, `database_busy` | an admin's end 9 to 15 ms, the end by a key of the same role, which has its turn among them, 270 ms to 1.6 s, a change by the admin 13 to 16 ms |
 | The real program over HTTP, 10 keys with 500 requests at once | 1.7 s for the first | 20 to 34 ms |
 | The same with 40 keys that also read the audit log, 2000 requests at once | not measured | 60 to 125 ms |
 | The same with 180 keys, 9000 requests at once | not measured | 42 to 733 ms, and the list of keys 618 ms |

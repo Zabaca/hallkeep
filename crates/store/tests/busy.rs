@@ -605,11 +605,15 @@ async fn ends_without_a_pause(count: usize) -> bool {
     let admin = inside(&copies[0], a, a.admin.person, a.admin.session).await;
     let ids = copies[0].keys(&admin, first(200)).await.unwrap().items;
     let ids: Vec<_> = ids.iter().filter(|key| key.role == Role::Admin).collect();
+    let mut thieves = Vec::new();
+    for hash in hashes {
+        thieves.push(decide_key(&copies[0], hash, now).await.unwrap().unwrap());
+    }
     let mut flood = JoinSet::new();
     for number in 0..800 {
-        let (store, hash) = (copies[number % copies.len()].clone(), hashes[number % 199]);
+        let store = copies[number % copies.len()].clone();
+        let by = thieves[number % thieves.len()].clone();
         flood.spawn(async move {
-            let by = decide_key(&store, hash, now).await.unwrap().unwrap();
             let mut count = 0;
             while let Ok(_) | Err(Error::Busy | Error::Management(_)) =
                 store.end_key(&by, KeyId::new(), now).await
