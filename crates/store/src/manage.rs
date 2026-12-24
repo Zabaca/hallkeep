@@ -1243,6 +1243,24 @@ mod tests {
         assert!(make(&by, "last").await.is_ok());
     }
 
+    /// A change that is made with the key holds it, and may hang.
+    #[tokio::test]
+    async fn that_a_key_was_used_is_noted_without_waiting() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (by, id) = agent(store, a, "ops", HASH).await;
+        let used = format!("SELECT last_used_at IS NOT NULL FROM keys WHERE id = '{id}'");
+        let mut holder = hold(&fixture, format!("keys WHERE id = '{id}'")).await;
+        let started = std::time::Instant::now();
+        let now = OffsetDateTime::now_utc();
+        assert_eq!(store.key_used(&by, HASH, now).await, Ok(()));
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        assert_eq!(fixture.database.value(&*used).await, "false");
+        holder.execute("ROLLBACK").await.unwrap();
+        assert_eq!(store.key_used(&by, HASH, now).await, Ok(()));
+        assert_eq!(fixture.database.value(&*used).await, "true");
+    }
+
     /// The database stops, and who asked is told what to ask for in place of it.
     #[tokio::test]
     async fn a_list_that_takes_too_long_is_given_up_on() {

@@ -463,7 +463,7 @@ async fn a_session_is_over_however_much_it_is_used() {
 }
 
 /// The longest that an end can take: a change hangs in each copy, one behind the other in the database,
-/// and more come after them.
+/// and more come after them. Each gives up a lock after 2 seconds.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_key_is_ended_when_the_changes_under_way_give_up() {
     let _alone = ONE_AT_A_TIME.lock().await;
@@ -494,7 +494,7 @@ async fn a_key_is_ended_when_the_changes_under_way_give_up() {
     let took = started.elapsed();
     println!("behind a change that hangs in each of two copies, an end took {took:?}");
     assert!(ended.is_ok(), "{ended:?}");
-    assert!(took < Duration::from_secs(10));
+    assert!(took < Duration::from_secs(6));
     for done in changes.join_all().await {
         assert!(done.is_err());
     }
@@ -568,6 +568,86 @@ async fn whoever_makes_a_change_that_hangs_signs_in_and_out_meanwhile() {
     assert_eq!(fixture.database.value(by_them).await, "1");
 }
 
+/// As many keys as an organization can have, for 20 agents.
+async fn all_keys(fixture: &Fixture) -> Vec<[u8; 32]> {
+    let rows = format!(
+        "INSERT INTO agents (id, organization_id, name, role_id)
+        SELECT gen_random_uuid(), r.organization_id, 'thief-' || n, r.id
+        FROM generate_series(0, 19) n, roles r
+        WHERE r.organization_id = '{}' AND r.app_id IS NULL AND r.key = 'admin';
+        INSERT INTO keys (id, organization_id, agent_id, hash, expires_at)
+        SELECT gen_random_uuid(), a.organization_id, a.id,
+            decode(rpad(lpad(to_hex(k + 10 * substr(a.name, 7)::int), 2, '0'), 64, '0'), 'hex'),
+            now() + interval '1 day'
+        FROM agents a, generate_series(1, 10) k WHERE a.name LIKE 'thief-%'",
+        fixture.a.organization
+    );
+    let mut superuser = fixture.database.superuser().await;
+    superuser.execute(AssertSqlSafe(rows)).await.unwrap();
+    let hash = |number| {
+        let mut hash = [0; 32];
+        hash[0] = number;
+        hash
+    };
+    (1..=200).map(hash).collect()
+}
+
+/// As many keys as there can be take things away without a pause, over all copies, which goes before
+/// what others change. Meanwhile an admin who is signed in ends one of them and changes an app,
+/// and an agent of theirs ends another.
+async fn ends_without_a_pause(count: usize) -> bool {
+    let fixture = Fixture::create().await;
+    let (a, copies) = (&fixture.a, copies(&fixture, count).await);
+    let mut hashes = all_keys(&fixture).await;
+    let now = OffsetDateTime::now_utc();
+    let agent = decide_key(&copies[0], hashes.pop().unwrap(), now).await;
+    let agent = agent.unwrap().unwrap();
+    let admin = inside(&copies[0], a, a.admin.person, a.admin.session).await;
+    let ids = copies[0].keys(&admin, first(200)).await.unwrap().items;
+    let ids: Vec<_> = ids.iter().filter(|key| key.role == Role::Admin).collect();
+    let mut flood = JoinSet::new();
+    for number in 0..800 {
+        let (store, hash) = (copies[number % copies.len()].clone(), hashes[number % 199]);
+        flood.spawn(async move {
+            let by = decide_key(&store, hash, now).await.unwrap().unwrap();
+            let mut count = 0;
+            while let Ok(_) | Err(Error::Busy | Error::Management(_)) =
+                store.end_key(&by, KeyId::new(), now).await
+            {
+                count += 1;
+            }
+            count
+        });
+    }
+    sleep(Duration::from_secs(1)).await;
+    let started = Instant::now();
+    assert!(copies[0].end_key(&admin, ids[0].id, now).await.is_ok());
+    let ended = started.elapsed();
+    let (app, change) = (Ref::Id(a.app), titled("Other".to_owned()));
+    let started = Instant::now();
+    let changed = copies[0].change_app(&admin, &app, None, &change, now).await;
+    assert!(changed.is_ok(), "{changed:?}");
+    let changed = started.elapsed();
+    let started = Instant::now();
+    let by_agent = copies[0].end_key(&agent, ids[1].id, now).await;
+    assert!(by_agent.is_ok(), "{by_agent:?}");
+    let by_agent = started.elapsed();
+    let everyone = "UPDATE keys SET ended_at = now() WHERE ended_at IS NULL";
+    fixture.database.run(everyone).await;
+    let ends: usize = flood.join_all().await.into_iter().sum();
+    println!(
+        "199 keys that take things away {ends} times, {count} copies: an admin's end took {ended:?}, their agent's {by_agent:?}, and a change {changed:?}"
+    );
+    ended < Duration::from_secs(1)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn as_many_keys_as_there_can_be_that_take_things_away_are_ended_at_once() {
+    for count in [1, 2] {
+        soon_enough(async || ends_without_a_pause(count).await).await;
+    }
+}
+
 /// As many keys as there can be ask the log about something that is not there, without a pause. The
 /// admin finds them in the list and ends one, all within a second, and nobody in B waits.
 async fn keys_that_read_are_ended() -> bool {
@@ -577,20 +657,13 @@ async fn keys_that_read_are_ended() -> bool {
         "INSERT INTO audit_log (id, organization_id, kind, actor, actor_id, details)
         SELECT gen_random_uuid(), '{organization}', 'app_opened', 'agent', '{app}',
             jsonb_build_object('app', jsonb_build_object('id', '{app}'))
-        FROM generate_series(1, 200000);
-        INSERT INTO agents (id, organization_id, name, role_id)
-        SELECT gen_random_uuid(), '{organization}', 'thief-' || n, r.id
-        FROM generate_series(0, 19) n, roles r
-        WHERE r.organization_id = '{organization}' AND r.app_id IS NULL AND r.key = 'admin';
-        INSERT INTO keys (id, organization_id, agent_id, hash, expires_at)
-        SELECT gen_random_uuid(), a.organization_id, a.id,
-            decode(rpad(lpad(to_hex(k + 10 * substr(a.name, 7)::int), 2, '0'), 64, '0'), 'hex'), now() + interval '1 day'
-        FROM agents a, generate_series(1, 10) k WHERE a.name LIKE 'thief-%'",
+        FROM generate_series(1, 200000)",
         organization = a.organization,
         app = a.app,
     );
     let mut superuser = fixture.database.superuser().await;
     superuser.execute(AssertSqlSafe(rows)).await.unwrap();
+    let hashes = all_keys(&fixture).await;
     let other = {
         let by = inside(store, b, b.admin.person, b.admin.session).await;
         let new = NewKey {
@@ -616,11 +689,9 @@ async fn keys_that_read_are_ended() -> bool {
     };
     let mut flood = JoinSet::new();
     let over = Arc::new(AtomicBool::new(false));
-    for number in 1..=200_u8 {
+    for hash in hashes {
         let (store, over) = (store.clone(), over.clone());
         flood.spawn(async move {
-            let mut hash = [0; 32];
-            hash[0] = number;
             let mut count = 0;
             while !over.load(Ordering::Relaxed) && read(&store, hash).await != Ok(false) {
                 count += 1;
