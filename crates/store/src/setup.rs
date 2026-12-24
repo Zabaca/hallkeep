@@ -709,6 +709,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_free_connection_is_waited_for() {
+        let login = TestLogin::create("CONNECTION LIMIT 1").await;
+        let database = TestDatabase::create_for(&login).await;
+        let options = options(&database.url_as(&login)).unwrap();
+        let only = options.connect().await.unwrap();
+        let error = connect(&options, Duration::from_millis(300))
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("too many connections"),
+            "{error}"
+        );
+        let (connected, ()) = tokio::join!(connect(&options, PATIENCE), async {
+            sleep(Duration::from_millis(300)).await;
+            only.close().await.unwrap();
+        });
+        connected.unwrap();
+    }
+
+    #[tokio::test]
     async fn a_database_lost_during_setup_is_told_from_a_fault() {
         let lost = setup_error(sqlx::Error::PoolTimedOut, "x");
         assert_eq!(lost, SetupError::Interrupted);

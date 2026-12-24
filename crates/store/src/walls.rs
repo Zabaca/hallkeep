@@ -755,3 +755,43 @@ async fn only_old_entries_of_ones_own_audit_log_can_go() {
         assert!(matches!(emptied.await, Err(state) if state == WALL || state == TRIGGER));
     }
 }
+
+#[tokio::test]
+async fn a_purpose_finds_only_what_it_is_for() {
+    let fixture = Fixture::create().await;
+    let store = &fixture.store;
+    let mut superuser = fixture.database.superuser().await;
+    let expired = ["sessions", "auth_codes", "refresh_tokens"];
+    for table in expired {
+        let sql = format!("DELETE FROM {table}");
+        assert_eq!(attempt(store, system(System::Upkeep), sql).await, Ok(0));
+        // One of them is a second past its end.
+        let sql = format!(
+            "UPDATE {table} SET expires_at = now() - interval '1 second'
+            WHERE ctid = (SELECT min(ctid) FROM {table})"
+        );
+        superuser.execute(AssertSqlSafe(sql)).await.unwrap();
+        for sql in [
+            format!("SELECT FROM {table}"),
+            format!("DELETE FROM {table}"),
+        ] {
+            assert_eq!(attempt(store, system(System::Upkeep), sql).await, Ok(1));
+        }
+    }
+
+    // An address that its owner has not confirmed leads to nobody.
+    let find = |address: &str| format!("SELECT FROM person_emails WHERE address = '{address}'");
+    let finding = system(System::FindPerson);
+    assert_eq!(
+        attempt(store, finding, find("shared@example.com")).await,
+        Ok(1)
+    );
+    superuser
+        .execute("UPDATE person_emails SET verified_at = NULL")
+        .await
+        .unwrap();
+    assert_eq!(
+        attempt(store, finding, find("shared@example.com")).await,
+        Ok(0)
+    );
+}
