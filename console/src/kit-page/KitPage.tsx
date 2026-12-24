@@ -23,7 +23,7 @@ import { When } from "../kit/When.tsx";
 import { type Load, loading, ready } from "../lib/load.ts";
 import { ProblemError } from "../lib/problem.ts";
 import { accentFor } from "../theme/accent.ts";
-import { AddingWithSecret } from "./Adding.tsx";
+import { AddingWithSecret, KeysView } from "./Adding.tsx";
 import * as sample from "./sample.tsx";
 import { AppsView, HomeView, PeopleView, useAsks } from "./Views.tsx";
 import "../frame/Beside.css";
@@ -470,6 +470,7 @@ const views: Record<string, { current?: string; page: () => ReactNode }> = {
   home: { current: "Home", page: () => <HomeView /> },
   apps: { current: "Apps", page: () => <AppsView /> },
   people: { current: "People", page: () => <PeopleView /> },
+  keys: { current: "Agents and keys", page: () => <KeysView /> },
   "not-found": { page: () => <NotFound home="/kit?view=home" /> },
   "not-allowed": { page: () => <NotAllowed organization="Northwind Dental" /> },
   offline: { current: "Apps", page: () => <Offline onRetry={() => {}} /> },

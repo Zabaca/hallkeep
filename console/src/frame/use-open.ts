@@ -1,5 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { subscribeAddress, tellAddress } from "../lib/address-bar.ts";
+import { unlessHeld } from "../lib/holding.ts";
 
 /** Set on the history entry that opening added, so that closing knows it can go back. */
 const pushed = "hallkeepOpened";
@@ -23,14 +24,16 @@ export const useOpen = (param = "open") => {
       const already = url.searchParams.get(param);
       if (already === id) return;
       url.searchParams.set(param, id);
-      if (already === null) window.history.pushState({ [pushed]: true }, "", url);
-      else window.history.replaceState(window.history.state, "", url);
-      tellAddress();
+      unlessHeld(() => {
+        if (already === null) window.history.pushState({ [pushed]: true }, "", url);
+        else window.history.replaceState(window.history.state, "", url);
+        tellAddress();
+      });
     },
     [param],
   );
 
-  const close = useCallback(() => {
+  const closeNow = useCallback(() => {
     const state = window.history.state as Record<string, unknown> | null;
     if (state?.[pushed] === true) {
       if (closing) return;
@@ -44,6 +47,8 @@ export const useOpen = (param = "open") => {
     window.history.replaceState(null, "", url);
     tellAddress();
   }, [param]);
+
+  const close = useCallback(() => unlessHeld(closeNow), [closeNow]);
 
   return { open, show, close };
 };

@@ -11,6 +11,7 @@ import {
   type Draft,
   type Fields,
   keepMine,
+  madeOf,
   shownOver,
   type Value,
   without,
@@ -100,13 +101,15 @@ export const useSaving = <A, T extends Fields>({
   const now = fields(value);
 
   const save = async () => {
+    // What they pressed Save for. What they change after that is not sent, however often it is tried.
+    const asked = latest.current;
     let on: Got<A> = { value, version: read.version };
     for (let tried = 1; ; tried += 1) {
       const there = fields(on.value);
-      if (conflictsWith(there, latest.current).length > 0) return;
-      const changes = changesTo(there, latest.current);
+      if (conflictsWith(there, asked).length > 0) return;
+      const changes = changesTo(there, asked);
       if (Object.keys(changes).length === 0) {
-        put({});
+        put(afterSaving(latest.current, madeOf(asked), there));
         break;
       }
       if (on.version === undefined) throw new Error(`what ${name} changes has no version`);
@@ -114,7 +117,7 @@ export const useSaving = <A, T extends Fields>({
         const got = await send(changes, on.version);
         // The page shows this from here on, whether or not anything can be read again.
         read.put(got);
-        put(afterSaving(latest.current, changes, fields(got.value)));
+        put(afterSaving(latest.current, madeOf(asked), fields(got.value)));
         break;
       } catch (thrown) {
         const old = thrown instanceof ProblemError && thrown.problem.code === "version_old";
@@ -176,7 +179,10 @@ export const useAdding = <T extends Fields, Made>({
     label: string;
     /** Null when the API does not give it again, undefined when this one has none. */
     of: (made: Made) => string | null | undefined;
-    /** Puts another secret in the place of the lost one, and gives the thing with it. */
+    /**
+     * Gives the thing with another secret, and ends the lost one when the new one does not take its
+     * place by itself, or two would work.
+     */
     another: (made: Made) => Promise<Made>;
   };
 }): Saving<T> => {
@@ -199,10 +205,12 @@ export const useAdding = <T extends Fields, Made>({
     adding.current = true;
     try {
       const { value } = await send(values, once);
+      readAgain();
+      // Nobody saw that it was made. The draft and its `once` stay, so that whoever opens the form
+      // again and sends it gets this one, and not another.
+      if (!alive.current) return;
       put({});
       forgetOnce(organization, name);
-      readAgain();
-      if (!alive.current) return;
       if (secret?.of(value) === undefined) onMade(value);
       else setMade({ it: value });
     } catch (thrown) {

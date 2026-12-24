@@ -93,6 +93,36 @@ test("a group whose answer was lost is added once, also after loading the page a
   await expect(title(page).first()).toHaveText("4 groups");
 });
 
+test("a group whose form was closed while it was being added is added once", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/groups?open=new-group`);
+  await page.getByLabel("What people call it").fill("Night shift");
+  let go = () => {};
+  const held = new Promise<void>((resolve) => {
+    go = resolve;
+  });
+  await page.route("**/groups", async (route) => {
+    await held;
+    await route.continue();
+  });
+  const answered = page.waitForResponse((one) => one.request().method() === "POST");
+  await page.getByRole("button", { name: "Add the group" }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByLabel("What people call it")).toBeHidden();
+  go();
+  await answered;
+  await expect(title(page)).toHaveText("4 groups");
+  await page.getByRole("button", { name: "Add a group" }).click();
+  await expect(page.getByLabel("What people call it")).toHaveValue("Night shift");
+  await page.getByRole("button", { name: "Add the group" }).click();
+  await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText("Night shift");
+  await expect(title(page).first()).toHaveText("4 groups");
+});
+
 test("a group that was added, lost and removed meanwhile can be added again", async ({
   hallkeep,
   device: _,

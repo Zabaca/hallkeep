@@ -128,10 +128,18 @@ button.me[aria-expanded="true"] {
   color: var(--ink);
 }
 .offline-banner:not(:empty) {
+  /* In sight also for someone who has scrolled down. */
+  position: sticky;
+  top: var(--head);
+  z-index: 19;
   padding: var(--space-3) var(--pad);
   background: var(--ink);
   color: var(--ground);
   font-weight: 650;
+}
+/* What the keyboard goes to is scrolled out from under it: on a phone it has three lines. */
+html:has(.offline-banner:not(:empty)) {
+  scroll-padding-top: calc(var(--head) + 7.5rem);
 }
 
 @media (max-width: 67.5rem) {

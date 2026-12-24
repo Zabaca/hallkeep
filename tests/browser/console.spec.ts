@@ -209,6 +209,41 @@ test.describe("two people change one app", () => {
     expect([app.title, app.oidc.groups_in_id_token]).toEqual(["Handbook", true]);
   });
 
+  test("trying again sends what Save was pressed for, and nothing ticked since", async ({
+    hallkeep,
+    device,
+    page,
+  }) => {
+    const { now, other } = await opened(hallkeep, page, device);
+    let go = () => {};
+    const held = new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    const sent: unknown[] = [];
+    await page.route("**/apps/*", async (route) => {
+      if (route.request().method() === "PATCH") {
+        sent.push(route.request().postDataJSON());
+        await held;
+      }
+      await route.fallback();
+    });
+    await field(page).fill("Handbook");
+    // Somebody else's change to another field makes the version an old one.
+    await other({ enabled: false });
+    await save(page).click();
+    await expect.poll(() => sent.length).toBe(1);
+    await tick(page).check();
+    go();
+    await expect.poll(() => sent.length).toBe(2);
+    await expect(save(page)).toBeVisible();
+    expect(sent).toEqual([{ title: "Handbook" }, { title: "Handbook" }]);
+    await expect(tick(page)).toBeChecked();
+    await expect(page.getByText("Not saved yet")).toBeVisible();
+    await expect(page.getByText("Saved", { exact: true })).toBeHidden();
+    const app = await now();
+    expect([app.title, app.oidc.groups_in_id_token]).toEqual(["Handbook", false]);
+  });
+
   test("what is changed before the answer to a save stays too", async ({
     hallkeep,
     device,
@@ -256,7 +291,27 @@ test.describe("two people change one app", () => {
     await expect(page.getByText("Saved", { exact: true })).toBeVisible();
     await expect(field(page)).toHaveValue("Handbook");
     await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText("Handbook");
-    await expect(page.getByText("could not be read again")).toBeVisible();
+    const outOfDate = page.getByText("could not be read again");
+    await expect(outOfDate).toBeVisible();
+    // Also for someone who has scrolled down, under the bar and not behind it.
+    await page.setViewportSize({ width: 1440, height: 500 });
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(200);
+    await expect(outOfDate).toBeInViewport({ ratio: 1 });
+    const again = page.getByRole("button", { name: "Read it again" });
+    await again.click({ trial: true });
+    // Nor does it lie over what the keyboard goes back to.
+    await page.setViewportSize({ width: 360, height: 400 });
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    const line = await page.locator(".offline-banner").boundingBox();
+    const under = (line?.y ?? 0) + (line?.height ?? 0);
+    await save(page).focus();
+    for (const before of [tick(page), field(page)]) {
+      await page.keyboard.press("Shift+Tab");
+      await expect(before).toBeFocused();
+      const top = () => before.evaluate((it) => it.getBoundingClientRect().top);
+      await expect.poll(top).toBeGreaterThanOrEqual(under);
+    }
     await page.unroute("**/api/v1/**");
     await page.getByRole("button", { name: "Read it again" }).click();
     await expect(page.getByText("could not be read again")).toBeHidden();

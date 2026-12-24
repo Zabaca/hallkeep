@@ -48,6 +48,10 @@ export const keepMine = (draft: Draft, saved: Fields, name: string): Draft => {
     : { ...draft, [name]: { was: theirs, now: mine.now } };
 };
 
+/** What each field was made into. */
+export const madeOf = (draft: Draft): Fields =>
+  Object.fromEntries(Object.entries(draft).map(([name, { now }]) => [name, now]));
+
 /**
  * What is left once these changes were made. A field that was changed again while they were on their
  * way stays, and rests on what the server has made of it.

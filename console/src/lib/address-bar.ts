@@ -1,18 +1,40 @@
 import { useSyncExternalStore } from "react";
+import { isHeld, unlessHeld } from "./holding.ts";
 
 const listeners = new Set<() => void>();
 
+/** Where the page is, to come back to when it is held and the browser went elsewhere already. */
+let at: { href: string; state: unknown } | undefined;
+const remember = () => {
+  at = { href: window.location.href, state: window.history.state };
+};
+
 /** Tells everyone who reads the address that it was changed from here. */
 export const tellAddress = (): void => {
+  remember();
   for (const listener of listeners) listener();
 };
 
+/** The browser's back or forward. It cannot be kept from going, so a page that is held comes back. */
+const wentElsewhere = (): void => {
+  const same = at !== undefined && at.href.split("#")[0] === window.location.href.split("#")[0];
+  if (at !== undefined && !same && isHeld()) {
+    window.history.pushState(at.state, "", at.href);
+    unlessHeld(() => window.history.back());
+    return;
+  }
+  tellAddress();
+};
+
 export const subscribeAddress = (listener: () => void): (() => void) => {
+  if (listeners.size === 0) {
+    remember();
+    window.addEventListener("popstate", wentElsewhere);
+  }
   listeners.add(listener);
-  window.addEventListener("popstate", listener);
   return () => {
     listeners.delete(listener);
-    window.removeEventListener("popstate", listener);
+    if (listeners.size === 0) window.removeEventListener("popstate", wentElsewhere);
   };
 };
 
@@ -21,9 +43,11 @@ export const navigate = (to: string): void => {
   const here = new URL(window.location.href);
   const there = new URL(to, here);
   if (there.href === here.href) return;
-  window.history.pushState(null, "", there);
-  tellAddress();
-  if (there.pathname !== here.pathname) window.scrollTo(0, 0);
+  unlessHeld(() => {
+    window.history.pushState(null, "", there);
+    tellAddress();
+    if (there.pathname !== here.pathname) window.scrollTo(0, 0);
+  });
 };
 
 /** The address becomes another one, and back does not lead to the one before. */
