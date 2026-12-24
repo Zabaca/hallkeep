@@ -9,7 +9,7 @@
 ## Build
 
 - **Invitations:** to an address, with groups and a role not above the inviter's own. A link good for seven days and for one use; sent by mail, or shown once to be passed on by hand when no mail is set up. Someone who is here already accepts with their own sign-in and does not make a second self. An invitation can be ended and sent again.
-- **An address is verified** only by a link or a code sent to it. An invitation passed on by hand verifies nothing. The owner made at setup gets a way to verify theirs.
+- **An address is verified** only by a link or a code sent to it. An invitation passed on by hand verifies nothing. The owner made at setup gets a way to verify theirs. **Without mail too:** an app gets no `email` for an unverified address, and Grafana, like many, then lets nobody in, so a new installation without mail would fail at its first app (found by 07, whose example has a stand-in to be taken out). Whoever runs the machine can vouch for an address there, by a command that is written in the log; an organization's admin cannot, because the address counts in every organization.
 - **People in the API:** invite, list, show, change the name and address an organization shows, end a membership, begin one again. Beginning again is by invitation, brings no old groups, access or outside login back, and keeps the id apps know the person by.
 - **Mail:** SMTP by settings or variables, with TLS required unless switched off by name; a test message that says in plain words what is wrong. Text and simple HTML, no pictures or tracking. Every link from the stored issuer. Sending is a job.
 - Without mail everything still works by links that are passed on, and says so.
