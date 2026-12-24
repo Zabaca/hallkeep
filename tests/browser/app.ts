@@ -1,0 +1,128 @@
+// An app that signs people in with Hallkeep, as one that knows only the issuer would.
+
+import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
+import { once } from "node:events";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import type { Hallkeep } from "./hallkeep.ts";
+
+interface Settings {
+  issuer: string;
+  client_id: string;
+  client_secret: string;
+}
+
+/** What the app remembers of each sign-in that it began, by its `state`. */
+interface Begun {
+  verifier: string;
+  nonce: string;
+}
+
+export class App {
+  private settings: Settings | undefined;
+  private readonly begun = new Map<string, Begun>();
+
+  private constructor(
+    readonly address: string,
+    private readonly server: Server,
+  ) {}
+
+  /** Adds an app with the command, as whoever runs Hallkeep would. Nobody has access yet. */
+  static async add(hallkeep: Hallkeep, name: string): Promise<App> {
+    const server = createServer().listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+    const app = new App(`http://127.0.0.1:${port}`, server);
+    const redirect = `${app.address}/callback`;
+    const made = JSON.parse(
+      hallkeep.run("app", "add", name, "--title", "Wiki", "--redirect", redirect, "--json"),
+    );
+    app.settings = made.settings;
+    server.on("request", async (request, response) => {
+      const url = new URL(request.url ?? "/", app.address);
+      try {
+        const callback = url.pathname === "/callback";
+        if (!callback && url.pathname !== "/") return response.writeHead(404).end();
+        if (!callback) return response.writeHead(302, { location: await app.begin(url) }).end();
+        const said = await app.finish(url.searchParams);
+        response.writeHead(200, { "content-type": "text/plain" }).end(said);
+      } catch (error) {
+        response.writeHead(500, { "content-type": "text/plain" }).end(String(error));
+      }
+    });
+    return app;
+  }
+
+  /** `page` in the address comes back with the person, so that a test can tell its tabs apart. */
+  private async begin(url: URL): Promise<string> {
+    const { issuer, client_id } = this.settings as Settings;
+    const { authorization_endpoint } = await found(issuer);
+    const page = url.searchParams.get("page") ?? "first";
+    const state = `${page}.${randomBytes(16).toString("base64url")}`;
+    const verifier = randomBytes(32).toString("base64url");
+    const nonce = randomBytes(16).toString("base64url");
+    this.begun.set(state, { verifier, nonce });
+    const to = new URL(authorization_endpoint);
+    to.search = new URLSearchParams({
+      client_id,
+      redirect_uri: `${this.address}/callback`,
+      response_type: "code",
+      scope: "openid profile email",
+      state,
+      nonce,
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+      code_challenge_method: "S256",
+    }).toString();
+    return to.href;
+  }
+
+  private async finish(answer: URLSearchParams): Promise<string> {
+    const { issuer, client_id, client_secret } = this.settings as Settings;
+    const state = answer.get("state") ?? "";
+    const begun = this.begun.get(state);
+    if (!begun || answer.get("iss") !== issuer) throw new Error("an answer nobody asked for");
+    this.begun.delete(state);
+    if (answer.has("error")) return `Refused: ${answer.get("error")}`;
+    const { token_endpoint, jwks_uri, userinfo_endpoint } = await found(issuer);
+    const sent = await fetch(token_endpoint, {
+      method: "POST",
+      headers: { authorization: `Basic ${btoa(`${client_id}:${client_secret}`)}` },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        code: answer.get("code") ?? "",
+        redirect_uri: `${this.address}/callback`,
+        code_verifier: begun.verifier,
+      }),
+    });
+    if (!sent.ok) throw new Error(await sent.text());
+    const { id_token, access_token } = await sent.json();
+
+    const [head, body, signature] = id_token.split(".");
+    const read = (part: string) => JSON.parse(Buffer.from(part, "base64url").toString());
+    const { keys } = await (await fetch(jwks_uri)).json();
+    const key = keys.find((key: { kid: string }) => key.kid === read(head).kid);
+    const right = verify(
+      "sha256",
+      Buffer.from(`${head}.${body}`),
+      createPublicKey({ key, format: "jwk" }),
+      Buffer.from(signature, "base64url"),
+    );
+    const claims = read(body);
+    if (!right || claims.iss !== issuer || claims.aud !== client_id) throw new Error("not ours");
+    if (claims.nonce !== begun.nonce) throw new Error("another sign-in's token");
+
+    const headers = { authorization: `Bearer ${access_token}` };
+    const told = await (await fetch(userinfo_endpoint, { headers })).json();
+    if (told.sub !== claims.sub) throw new Error("someone else's userinfo");
+    return `Hello ${told.name}, on the ${state.split(".")[0]} page.`;
+  }
+
+  stop() {
+    this.server.close();
+    this.server.closeAllConnections();
+  }
+}
+
+async function found(issuer: string) {
+  return (await fetch(`${issuer}/.well-known/openid-configuration`)).json();
+}

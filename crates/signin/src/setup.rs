@@ -59,9 +59,8 @@ pub async fn page<S: Storage>(
 
 pub async fn start<S: Storage>(
     State(app): State<App<S>>,
-    Extension(here): Extension<Here>,
     Part(link): Part<String>,
-    Sent(fields): Sent<Fields>,
+    Sent(here, fields): Sent<Fields>,
 ) -> Result<Response, Problem> {
     let link = working(&app, &link).await?;
     let mut wrong = Vec::new();
@@ -93,9 +92,8 @@ pub async fn start<S: Storage>(
 
 pub async fn finish<S: Storage>(
     State(app): State<App<S>>,
-    Extension(here): Extension<Here>,
     Part(link): Part<String>,
-    Sent(answer): Sent<Answer<RegisterPublicKeyCredential>>,
+    Sent(here, answer): Sent<Answer<RegisterPublicKeyCredential>>,
 ) -> Result<Response, Problem> {
     let used = working(&app, &link).await?;
     let Step::SetUp {

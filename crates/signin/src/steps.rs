@@ -7,7 +7,7 @@ use axum::extract::{FromRequest, Request};
 use axum::http::StatusCode;
 use axum::http::header::{HeaderValue, SET_COOKIE};
 use axum::response::{IntoResponse, Response};
-use hallkeep_core::{RequestId, StepId};
+use hallkeep_core::{OrganizationId, RequestId, StepId};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -26,6 +26,8 @@ pub enum Step {
     SignIn {
         state: DiscoverableAuthentication,
         request: Option<RequestId>,
+        /// The organization that they chose to open the app through.
+        through: Option<OrganizationId>,
     },
     SetUp {
         state: PasskeyRegistration,
@@ -47,8 +49,9 @@ pub enum Step {
     },
 }
 
-/// What the script sends, once it is known to come from a page made for this browser.
-pub struct Sent<T>(pub T);
+/// What the script sends, once it is known to come from a page made for this browser, and what that
+/// page was made with.
+pub struct Sent<T>(pub Here, pub T);
 
 #[derive(Deserialize)]
 struct Envelope<T> {
@@ -77,11 +80,8 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Sent<T> {
                 Problem::Unreadable
             }
         })?;
-        if here.visitor.browser.made_form_token(&sent.form) {
-            Ok(Self(sent.data))
-        } else {
-            Err(Problem::PageOver)
-        }
+        let here = here.of_form(&sent.form).ok_or(Problem::PageOver)?;
+        Ok(Self(here, sent.data))
     }
 }
 

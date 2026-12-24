@@ -1,11 +1,12 @@
 //! What each page shows. The words are in `templates/`.
 
 use askama::Template;
+use axum::http::HeaderMap;
 use axum::response::{Html, IntoResponse, Response};
 use hallkeep_core::Home;
 
 use crate::assets;
-use crate::problem::Problem;
+use crate::problem::{Problem, protect};
 use crate::site::Here;
 
 /// What every page has.
@@ -25,7 +26,7 @@ impl Frame {
             assets: assets::version(),
             issuer: here.site.issuer.clone(),
             place: here.site.title.clone(),
-            form: here.visitor.browser.form_token(),
+            form: here.form_token(),
         }
     }
 }
@@ -57,6 +58,7 @@ pub struct SignInPage {
     /// The title of the app they are on their way to.
     pub app: Option<String>,
     pub request: Option<String>,
+    pub through: Option<String>,
     pub signed_out: bool,
 }
 
@@ -82,6 +84,36 @@ pub struct NoAccessPage {
     pub why: NoAccess,
     pub request: String,
     pub reference: String,
+}
+
+/// Asks through which of their organizations someone opens an app. Whoever sends people to apps has
+/// it drawn here, so that it looks like the rest.
+#[derive(Template)]
+#[template(path = "choose.html")]
+pub struct ChoosePage {
+    pub assets: &'static str,
+    /// The app's title.
+    pub app: String,
+    /// The title of each organization, and where choosing it leads.
+    pub choices: Vec<(String, String)>,
+}
+
+impl ChoosePage {
+    pub fn answer(app: String, choices: Vec<(String, String)>) -> Response {
+        let assets = assets::version();
+        let page = show(&Self {
+            assets,
+            app,
+            choices,
+        });
+        match page {
+            Ok(mut page) => {
+                protect(page.headers_mut());
+                page
+            }
+            Err(problem) => problem.answer(&HeaderMap::new()),
+        }
+    }
 }
 
 /// What a person is told of [`hallkeep_core::Reason`]. Theirs to know is what to do, and not which

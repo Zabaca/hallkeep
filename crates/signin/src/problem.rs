@@ -49,6 +49,22 @@ pub enum Problem {
     },
     /// Adding a passkey needs a sign-in from a moment ago.
     SignInAgain,
+    /// An app sent someone here by a name that no app has.
+    AppUnknown {
+        reference: String,
+    },
+    /// An app asked to have someone sent to an address that is not its own. The page does not say
+    /// which: whoever made the address would have their words on it.
+    AppAddress {
+        app: String,
+        reference: String,
+    },
+    /// What an app sent with someone is no form, or a longer one than Hallkeep reads.
+    AppRequest {
+        reference: String,
+    },
+    /// What someone was on the way to was finished, is too old, or was begun in another browser.
+    RequestOver,
     TookTooLong,
     /// The database is away or busy, which passes.
     Outage {
@@ -107,7 +123,11 @@ impl Problem {
             | Self::PasskeyRefused { .. }
             | Self::PersonDisabled { .. }
             | Self::SignInAgain => StatusCode::FORBIDDEN,
-            Self::Unreadable => StatusCode::BAD_REQUEST,
+            Self::Unreadable
+            | Self::AppUnknown { .. }
+            | Self::AppAddress { .. }
+            | Self::AppRequest { .. } => StatusCode::BAD_REQUEST,
+            Self::RequestOver => StatusCode::GONE,
             Self::TooLong => StatusCode::PAYLOAD_TOO_LARGE,
             Self::Fields(_) | Self::PasskeyNotMade => StatusCode::UNPROCESSABLE_ENTITY,
             Self::StepOver => StatusCode::CONFLICT,
@@ -193,6 +213,32 @@ impl Problem {
                 "Sign in again first",
                 "A new passkey opens everything you can open, so Hallkeep asks for a sign-in from the last few minutes. Load the page again.",
             ),
+            Self::AppUnknown { .. } => (
+                "app_unknown",
+                "Hallkeep does not know this app",
+                "The app that sent you here gave a name that no app has. Nothing is wrong with your sign-in, and there is nothing for you to change. Whoever looks after the app can put it right.",
+            ),
+            Self::AppAddress { app, reference } => {
+                return Shown {
+                    code: "app_address_unknown",
+                    title: "This app cannot sign you in yet",
+                    detail: format!(
+                        "{app} asked Hallkeep to send you to an address that is not set up for it, so Hallkeep stopped here. Nothing is wrong with your sign-in, and there is nothing for you to change. Whoever looks after {app} can put it right."
+                    ),
+                    fields: &[],
+                    reference: Some(reference),
+                };
+            }
+            Self::AppRequest { .. } => (
+                "app_request_unreadable",
+                "Hallkeep could not read what the app sent",
+                "Nothing is wrong with your sign-in, and there is nothing for you to change. Whoever looks after the app can put it right: it has to send its request in the address, or as a form of at most 16 KiB (application/x-www-form-urlencoded).",
+            ),
+            Self::RequestOver => (
+                "request_over",
+                "This sign-in is over",
+                "It was finished already, took longer than an hour, or was begun in another browser. Open the app again to begin a new one.",
+            ),
             Self::TookTooLong => (
                 "took_too_long",
                 "Hallkeep could not answer in time",
@@ -229,9 +275,10 @@ impl Problem {
                 _ => &[],
             },
             reference: match self {
-                Self::PasskeyRefused { reference } | Self::PersonDisabled { reference } => {
-                    Some(reference)
-                }
+                Self::PasskeyRefused { reference }
+                | Self::PersonDisabled { reference }
+                | Self::AppUnknown { reference }
+                | Self::AppRequest { reference } => Some(reference),
                 Self::Outage { reference, .. } | Self::Failed { reference } => reference.as_deref(),
                 _ => None,
             },
@@ -312,7 +359,7 @@ const PROTECTION: [(HeaderName, HeaderValue); 6] = [
     (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
 ];
 
-fn protect(headers: &mut HeaderMap) {
+pub(crate) fn protect(headers: &mut HeaderMap) {
     for (name, value) in PROTECTION {
         // What an asset says of its own caching stays.
         headers.entry(name).or_insert(value);

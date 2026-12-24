@@ -211,7 +211,7 @@ impl Page {
 #[derive(Clone)]
 pub struct Browser {
     http: reqwest::Client,
-    base: String,
+    pub base: String,
     pub cookies: BTreeMap<String, String>,
     /// Sent with everything, in place of what the browser would send.
     pub headers: HeaderMap,
@@ -275,6 +275,12 @@ impl Browser {
             .await
     }
 
+    /// Only asks what `get` would be answered.
+    pub async fn head(&mut self, path: &str) -> Page {
+        self.send(self.http.head(format!("{}{path}", self.base)))
+            .await
+    }
+
     /// As the script of a page of ours sends it.
     pub async fn post(&mut self, path: &str, body: &Value) -> Page {
         let request = self
@@ -297,6 +303,25 @@ impl Browser {
             .header("sec-fetch-site", "same-origin")
             .header("content-type", "application/x-www-form-urlencoded")
             .body(body);
+        self.send(request).await
+    }
+
+    /// As a program sends it, or a page of another site: nothing says that it is ours.
+    pub async fn send_form(&mut self, path: &str, fields: &[(&str, &str)]) -> Page {
+        let mut url = reqwest::Url::parse("https://a.example.com").unwrap();
+        url.query_pairs_mut().extend_pairs(fields);
+        let request = self
+            .http
+            .post(format!("{}{path}", self.base))
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(url.query().unwrap_or_default().to_owned());
+        self.send(request).await
+    }
+
+    /// What a browser asks before a page of another site may send something.
+    pub async fn ask_before(&mut self, path: &str) -> Page {
+        let url = format!("{}{path}", self.base);
+        let request = self.http.request(reqwest::Method::OPTIONS, url);
         self.send(request).await
     }
 
@@ -346,12 +371,13 @@ impl Browser {
     }
 }
 
-/// The hidden field of the sign-in page.
+/// The hidden fields of the sign-in page, which are what its address holds.
 pub fn sign_in_fields(path: &str) -> Value {
-    match path.split_once("request=") {
-        Some((_, request)) => json!({ "request": request }),
-        None => json!({}),
-    }
+    let fields = path.split_once('?').map_or("", |(_, fields)| fields);
+    let fields = fields.split('&').filter_map(|field| field.split_once('='));
+    fields
+        .map(|(name, value)| (name.to_owned(), json!(value)))
+        .collect()
 }
 
 /// A passkey in software. What a real one would never do is set in its fields.

@@ -101,7 +101,7 @@ pub use access::{
     MembershipRow, Missing, OrganizationRow, Place, Reason, Refused, decide_access, decide_again,
     decide_fully_signed_in, decide_inside,
 };
-pub use audit::{Actor, Change, Entry, EntryActor, EntryFilter, Event, Named};
+pub use audit::{Actor, Change, Entry, EntryActor, EntryFilter, Event, Named, RequestFault};
 pub use id::{
     AccessId, AgentId, AppId, AppSessionId, EntryId, GroupId, IssuerId, KeyId, MembershipId,
     OrganizationId, PersonId, RequestId, RoleId, SessionId, StepId,
@@ -111,7 +111,10 @@ pub use manage::{
     Member, MemberFilter, Mention, NewApp, NewKey, ONCE_LASTS, OidcConnection, Once, Page, Ref,
     Thing, Whoami,
 };
-pub use oidc::OidcAddresses;
+pub use oidc::{
+    ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp, Connections, NewCode,
+    OidcAddresses, Profile,
+};
 pub use record::{Group, NewGroup};
 pub use roles::{
     Acting, KeyRefused, KeyRow, KeyStorage, NotAllowed, Permission, Role, RoleChange, Standing,
@@ -124,7 +127,7 @@ pub use session::{
 };
 pub use signin::{
     Home, HomePlace, Installation, LINK_LASTS, NewInstallation, NewPasskey, PendingRequest,
-    REQUEST_LASTS, STEP_LASTS, SignInRefusal, SignIns,
+    REQUEST_LASTS, REQUESTS_IN_ALL, REQUESTS_OF_A_BROWSER, STEP_LASTS, SignInRefusal, SignIns,
 };
 
 /// The database, to a crate that does not know it.
