@@ -89,6 +89,7 @@ mod record;
 mod roles;
 mod rules;
 mod session;
+mod signin;
 
 pub use access::{
     AccessRows, AccessStorage, AppRow, Choice, Decision, Granted, MembershipRow, Missing,
@@ -97,7 +98,7 @@ pub use access::{
 pub use audit::{Actor, Event, Named};
 pub use id::{
     AgentId, AppId, AppSessionId, GroupId, IssuerId, MembershipId, OrganizationId, PersonId,
-    RoleId, SessionId,
+    RequestId, RoleId, SessionId, StepId,
 };
 pub use record::{Group, NewGroup};
 pub use roles::{
@@ -108,6 +109,10 @@ pub use rules::Rules;
 pub use session::{
     Method, ProofRow, Proven, RulesRow, SecondStep, Session, SessionRow, Sessions, SignedInBy,
     session_ends_at,
+};
+pub use signin::{
+    Home, HomePlace, Installation, LINK_LASTS, NewInstallation, NewPasskey, PendingRequest,
+    REQUEST_LASTS, STEP_LASTS, SignInRefusal, SignIns,
 };
 
 /// The database, to a crate that does not know it.

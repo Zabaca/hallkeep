@@ -8,7 +8,7 @@ use std::time::Duration;
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Executor, PgConnection};
-use tokio::time::{Instant, sleep, timeout_at};
+use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use crate::Store;
 use crate::error::Error;
@@ -22,6 +22,9 @@ const CONNECTIONS: u32 = 10;
 /// the middle keeps it waiting.
 const SETUP_WAIT: Duration = Duration::from_secs(60);
 const SETUP_IDLE: Duration = Duration::from_secs(30);
+/// How long a connection of the pool may take to answer before it is given up. One that hangs says
+/// nothing, and the library would wait for it as long as the network does.
+const ANSWER_WAIT: Duration = Duration::from_secs(2);
 
 fn migrations() -> Migrator {
     let mut migrations = sqlx::migrate!();
@@ -169,6 +172,12 @@ impl Store {
                     Ok(())
                 })
             })
+            // In place of the library's own check, which has no limit.
+            .test_before_acquire(false)
+            .before_acquire(|connection, _| Box::pin(answers(connection)))
+            // Whoever stopped waiting for a query left its answer to come. This waits for it, and
+            // lets go of a connection on which it does not.
+            .after_release(|connection, _| Box::pin(answers(connection)))
             .connect_lazy_with(options);
         Ok(Self {
             pool,
@@ -176,6 +185,14 @@ impl Store {
             patience,
             open: Arc::default(),
         })
+    }
+}
+
+/// An error is what makes the pool drop the connection without a word to the other side.
+async fn answers(connection: &mut PgConnection) -> Result<bool, sqlx::Error> {
+    match timeout(ANSWER_WAIT, connection.ping()).await {
+        Ok(answered) => answered.map(|()| true),
+        Err(_) => Err(sqlx::Error::Io(std::io::ErrorKind::TimedOut.into())),
     }
 }
 

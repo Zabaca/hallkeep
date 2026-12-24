@@ -102,6 +102,27 @@ impl Fixture {
         )
         .await;
 
+        insert(
+            &mut db,
+            sqlx::query("INSERT INTO setup_links (token_hash, expires_at) VALUES ($1, now() + interval '1 hour')")
+                .bind(hash().to_vec()),
+        )
+        .await;
+        insert(
+            &mut db,
+            sqlx::query("INSERT INTO passkey_steps (id, browser_hash, data, expires_at) VALUES ($1, $2, '{}', now() + interval '5 minutes')")
+                .bind(Uuid::now_v7())
+                .bind(hash().to_vec()),
+        )
+        .await;
+        insert(
+            &mut db,
+            sqlx::query("INSERT INTO pending_requests (id, browser_hash, continue_at, expires_at) VALUES ($1, $2, '/continue', now() + interval '1 hour')")
+                .bind(Uuid::now_v7())
+                .bind(hash().to_vec()),
+        )
+        .await;
+
         let (shared, shared_session) = person(&mut db, "shared").await;
         let a = side(&mut db, "a", issuer, shared, shared_session).await;
         let b = side(&mut db, "b", issuer, shared, shared_session).await;
@@ -200,6 +221,13 @@ async fn person(db: &mut PgConnection, name: &str) -> (PersonId, SessionId) {
         db,
         sqlx::query("INSERT INTO jobs (id, person_id, kind, key) VALUES ($1, $2, 'recovery_mail', 'recovery-1')")
             .bind(Uuid::now_v7())
+            .bind(id),
+    )
+    .await;
+    insert(
+        db,
+        sqlx::query("INSERT INTO recovery_links (token_hash, person_id, expires_at) VALUES ($1, $2, now() + interval '1 hour')")
+            .bind(hash().to_vec())
             .bind(id),
     )
     .await;
