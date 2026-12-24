@@ -164,6 +164,12 @@ fn titled(title: String) -> AppChange {
     }
 }
 
+async fn inside(store: &Store, side: &Side, person: PersonId, session: SessionId) -> Acting {
+    let now = OffsetDateTime::now_utc();
+    let by = decide_inside(store, person, side.organization, session, now).await;
+    by.unwrap().unwrap()
+}
+
 async fn key(fixture: &Fixture, number: u8) -> [u8; 32] {
     let now = OffsetDateTime::now_utc();
     let new = NewKey {
@@ -173,8 +179,9 @@ async fn key(fixture: &Fixture, number: u8) -> [u8; 32] {
         may_end_sooner: false,
         hash: [number + 1; 32],
     };
-    let operator = Acting::operator(fixture.a.organization);
-    let made = fixture.store.add_key(&operator, &new, None, now).await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let by = inside(store, a, a.admin.person, a.admin.session).await;
+    let made = store.add_key(&by, &new, None, now).await;
     made.unwrap();
     new.hash
 }
@@ -203,9 +210,7 @@ async fn one_is_stuck(count: usize) -> bool {
             for number in 0..51 {
                 // The first is by the admin, with the session that they go on with.
                 let by = if number == 0 {
-                    let (person, session) = (visitors[0].person, visitors[0].session);
-                    let by = decide_inside(store, person, a.organization, session, now).await;
-                    by.unwrap().unwrap()
+                    inside(store, a, visitors[0].person, visitors[0].session).await
                 } else {
                     by_key.clone()
                 };
