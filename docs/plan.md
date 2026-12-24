@@ -16,7 +16,8 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 03a | The keys crate | 01 | merged |
 | 03 | Sessions and `decide_access` | 02, 03a | merged |
 | 04 | First admin with a passkey, sign-in pages | 03 | merged |
-| 05 | API and command line: add an app, give access | 03 | review |
+| 05 | API and command line: add an app, give access | 03 | merged |
+| 05b | Changes never hold up signing in | 05 | doing |
 | 06 | OpenID Connect: code flow, discovery, userinfo | 05 | doing |
 | 07 | Container image, real Grafana, OpenID suite | 06 | doing |
 | | **2. Company login** | | |
