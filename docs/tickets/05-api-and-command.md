@@ -4,10 +4,11 @@
 
 **Read:** ADRs 0005, 0006.
 
-**Owns:** `crates/api`, `crates/cli`, their queries in `crates/store`; refusals R17, R19, R20, R23.
+**Owns:** `crates/api`, `crates/cli`, their queries in `crates/store`, migration `0004` (`version` on what it changes, idempotency keys); refusals R17, R19, R20, R23.
 
 ## Build
 
+- People are shown by their membership's id, never by the person's own (ADR 0002).
 - Routes under `/api/v1/organizations/{organization}/...`, where the organization can be given by id or by its short name. For now: the organization, people (list, show), groups (create, members), apps (create, list, show, change, remove, new client secret), access (grant to a person or a group, list, remove), keys (create, list, end), and the audit log (list with filters). `/api/v1/me` says who is calling and what they may do.
 - **One shape for every route:** a permission is declared where the route is declared, and a route without one does not compile or fails a test that walks the route table. The same test runs every route as organization B on A's ids and expects "not found", and as a member without the permission.
 - **Who calls:** a key (`Authorization: Bearer`), or the console's session cookie. With the cookie, a write needs our own `Origin`.
