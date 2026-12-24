@@ -1,4 +1,4 @@
-use hallkeep_core::{Failure, NotAllowed};
+use hallkeep_core::{Failure, NotAllowed, REQUESTS_IN_ALL};
 use sqlx::error::DatabaseError;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -26,6 +26,12 @@ pub enum Error {
         "This takes too long to find, and nothing was changed. Ask for less at once: a smaller limit, or in the audit log a shorter time."
     )]
     TooLong,
+    /// As many requests wait for someone to sign in as may. Nothing was done.
+    #[error(
+        "{} sign-ins were begun and not finished, which is as many as Hallkeep keeps, and no more are begun until some are over. Each is over after an hour. If people did not begin them, look for who sends so many visitors to /oauth/authorize or /console/_sign-in.",
+        REQUESTS_IN_ALL
+    )]
+    TooManyWaiting,
     /// The connection was lost while the change was being saved.
     #[error(
         "The database went away while this was being saved, so it may or may not have been done. Look before you try again."
@@ -109,6 +115,7 @@ impl Error {
         match self {
             Self::Unavailable => "database_unavailable",
             Self::Busy | Self::TooLong => "database_busy",
+            Self::TooManyWaiting => "too_many_waiting",
             Self::Interrupted => "database_interrupted",
             Self::Taken(Taken::Name) => "name_taken",
             Self::Taken(Taken::ExternalId) => "external_id_taken",
@@ -298,6 +305,7 @@ mod tests {
         let codes = [
             Error::Unavailable,
             Error::Busy,
+            Error::TooManyWaiting,
             Error::Interrupted,
             Error::Reference,
             Error::Management(Failure::Gone),
@@ -309,7 +317,7 @@ mod tests {
             },
         ]
         .map(|error| error.code());
-        assert_eq!(taken.union(&codes.into_iter().collect()).count(), 15);
+        assert_eq!(taken.union(&codes.into_iter().collect()).count(), 16);
     }
 
     #[test]
@@ -342,6 +350,7 @@ mod tests {
             (Error::Unavailable, Some(Outage::Away)),
             (Error::Interrupted, Some(Outage::Away)),
             (Error::Busy, Some(Outage::Busy)),
+            (Error::TooManyWaiting, Some(Outage::Busy)),
             (Error::Reference, None),
         ] {
             assert_eq!(Store::outage(&error), outage, "{error}");

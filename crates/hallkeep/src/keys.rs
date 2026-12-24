@@ -1,6 +1,7 @@
 //! The key ring and the signing keys, brought together with the tables they are kept in. `keys`
 //! judges and `store` holds other running copies back meanwhile.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use hallkeep_core::IssuerId;
@@ -8,9 +9,10 @@ use hallkeep_keys::{
     Algorithm, Change, KeyRing, KeySet, LibraryFailed, RingCheck, RingError, Sealed, SigningKey,
     State, rotate,
 };
+use hallkeep_oidc::{Keys, KeysNow};
 use hallkeep_store::{SetupError, SigningKeyChange, SigningKeyRow, Store};
 use time::OffsetDateTime;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 use tokio::time::timeout;
 use uuid::Uuid;
 
@@ -69,6 +71,8 @@ impl KeysError {
 pub struct Opened {
     store: Store,
     ring: KeyRing,
+    /// The keys as they were last read, for whoever signs.
+    keys: watch::Sender<Option<Arc<Keys>>>,
 }
 
 impl Opened {
@@ -92,7 +96,13 @@ impl Opened {
             })
             .await?
             .map_err(StartError::Ring)?;
-        Ok(Self { store, ring })
+        let keys = watch::Sender::new(None);
+        Ok(Self { store, ring, keys })
+    }
+
+    /// The signing keys as they are now, always.
+    pub fn keys(&self) -> KeysNow {
+        self.keys.subscribe()
     }
 
     /// The same, over this many connections to the database.
@@ -126,9 +136,16 @@ impl Opened {
         };
         let rows = self.store.change_signing_keys(issuer, now, judge).await??;
         // One that does not open is noticed here, and not first by someone who signs in.
-        let (_, left_out) = KeySet::published(&self.ring, &read(&rows)?, issuer.as_uuid(), now);
+        let rows = read(&rows)?;
+        let (published, left_out) = KeySet::published(&self.ring, &rows, issuer.as_uuid(), now);
         for error in left_out {
             tracing::error!(code = error.code(), "{error}");
+        }
+        let active = rows.iter().find(|key| key.state == State::Active);
+        // Without one that signs, what was read before goes on until it is too old.
+        if let Some(Ok(signer)) = active.map(|key| key.open(&self.ring, now)) {
+            let keys = Arc::new(Keys { signer, published });
+            self.keys.send_replace(Some(keys));
         }
         Ok(())
     }
@@ -281,6 +298,8 @@ mod tests {
         };
         // Before setup there is no issuer, and so nothing to do but to look again soon.
         assert_eq!(look(start).await, AGAIN);
+        let signs = copies.each_ref().map(Opened::keys);
+        assert!(signs.iter().all(|keys| keys.borrow().is_none()));
         assert_eq!(
             database.value("SELECT count(*) FROM signing_keys").await,
             "0"
@@ -296,6 +315,13 @@ mod tests {
         ] {
             assert_eq!(look(start + after).await, EVERY);
             assert_eq!(states(&database).await, expected, "after {after}");
+            // Each copy has what it just read, and shows as many keys as there are.
+            for keys in &signs {
+                let keys = keys.borrow().clone().unwrap();
+                assert!(keys.signer.is_fresh(start + after));
+                let shown = keys.published.jwks(start + after).unwrap();
+                assert_eq!(shown.keys.len(), expected.split(' ').count());
+            }
         }
 
         // What is stored opens with the ring, and says what it is.

@@ -221,6 +221,14 @@ impl Tx<AsPerson> {
         Ok(Some(id))
     }
 
+    /// Whether [`Tx::start_app_session`] can go on from this, which holds until the transaction ends.
+    pub(crate) async fn holds_session(&mut self, granted: &Granted) -> Result<bool> {
+        let Some(session) = granted.session() else {
+            return Ok(false);
+        };
+        Ok(self.hold_enabled().await? && self.last_session(session).await?.is_some())
+    }
+
     /// Whether the person is not disabled, which holds until the transaction ends. Whoever disables
     /// them, or ends a membership of theirs, waits for it, and then ends what was begun here as well.
     /// It comes before every other lock.

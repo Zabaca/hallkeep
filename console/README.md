@@ -1,37 +1,48 @@
 # console
 
-The parts every screen of the console is made of, and a page that shows them all. No screen of the console itself is here yet, and nothing here calls a server.
-
-## Run it
+The console of Hallkeep, which the program serves under `/console`. The parts every screen is made of are in `src/kit` and `src/frame`; `/kit` shows them all, in development only.
 
 ```
 bun install
-bun run dev        # then open http://localhost:5173/kit
-bun run check      # types, lint, unit tests, build, size, browser tests
-bun run shots      # pictures of every part at 360 and 1440 px, light and dark, in shots/
+bun run check          # types, lint, unit tests, build, size, the parts in a browser
+bun run dev            # http://localhost:5173/kit, and the console over a server on this machine:
+HALLKEEP_LISTEN=127.0.0.1:8080 HALLKEEP_PUBLIC_ADDRESS=http://localhost:5173 hallkeep serve
+../scripts/test-browser console   # the console in the real program; SHOTS=1 takes pictures
 ```
 
-The browser tests need Chromium once: `bunx playwright install chromium`.
+`bun run build` leaves the files in `dist`, and the next `cargo build` puts them in the program.
 
-`/kit` exists in development only. Its views are `?view=parts`, `home`, `apps`, `people`, `not-found`, `not-allowed` and `offline`; `?theme=light` or `?theme=dark` fixes the theme.
+## A screen
 
-## Where things are
+**Where it lives.** One folder for each area, with an `area.ts` that exports `area` (`src/app/area.ts` says what is in it): its address and place in the bar, its screen, the things that open beside a list by their kind, what can be done there (`jobs`), what the line at the top looks through (`finds`), its sentences of the audit log (`told`, `settings`) and what to do about its problems (`fixes`). Nothing else lists an area. Screens and things are loaded when they are opened, so `area.ts` imports no part. `src/groups` is the example; `people`, `apps` and `audit` have a thing without its list, and `agents` only its words.
 
-| Path                                 | What                                                                                                              |
-| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| `src/styles/tokens.css`              | colour, type, space, radius, motion, light and dark. It imports nothing, so a page outside the console can use it |
-| `src/styles/fonts.css`, `src/fonts/` | the two typefaces and their licences; goes with `tokens.css`                                                      |
-| `src/theme/accent.ts`                | an organization's colour: `accentFor(colour)` gives the accent's properties, or says why it cannot                |
-| `src/kit/`                           | the parts; `src/parts.ts` lists them                                                                              |
-| `src/frame/`                         | the bar, the finding line, the list with the thing beside it, the dead ends                                       |
-| `src/kit-page/`                      | the page at `/kit`; its data is made up                                                                           |
-| `e2e/`                               | the browser tests                                                                                                 |
+**What it is made of.** `Page` around the list, with `PageHead`, `RuledList` (or `DataTable`) and `More` under it. `Thing` and `Section` for what is beside it, `Lines` for a short list in there, `Handle` for the name of anything, which opens it. `show("group.<id>")` of `useOpen` opens something, and stands in the address.
+
+**How it loads.** `useRead(path, params, query)` for one thing, `useList(path, params, query)` for a list, whose `more` goes to `More`. Both give a `Load`, which every part takes, so loading, empty and failed are the parts' work. Paths, fields and answers have the types of `src/api/schema.ts`, made from `docs/api/openapi.json` by `HALLKEEP_WRITE=1 scripts/test-api-types`.
+
+**What a person may do.** `useOrganization().may(...)` with `read`, `read_audit_log`, `change_organization`, `manage_people`, `manage_groups`, `manage_apps`, `manage_access` or `manage_agents`. What they may not do is not shown. An area and a thing name what they need, and say so to someone who opens them by address.
+
+**How it saves.**
+
+- _Something that is there:_ `useSaving`, and a `SavingForm` around `Field {...saving.field("title")}`, with the fields by their names in the API (`src/apps/App.tsx`). It sends what was changed and nothing else, held to the version, and shows both values when somebody else changed the same field. **Every new `PATCH` route comes with a version** (`ETag`, `If-Match`) and answers with the thing as it is then: without a version nothing is sent. `NotShown` names the settings that the page has no place for.
+- _Something new:_ `useAdding`, with the same form (`src/groups/AddGroup.tsx`). Send its `once` with the request, so that nothing is made twice when an answer is lost.
+- _Something new with a secret:_ give `useAdding` a `secret`: what it is called, where it is in the answer, and how to get another (`another`). **`another` must also end the lost one:** an app's new secret takes the place of the old one, a new key does not, and two working keys would be left. The form then shows it once in a `SecretOnce`, or says that it is lost and offers another. `src/kit-page/Adding.tsx` is the example.
+- _One press:_ an `Act` on a button, a `Line` or a `Confirm`: ask `useApi()`, show what came of it with `useInLists()`, and call `readAgain()` without waiting for it (`src/groups/Group.tsx`). When reading again fails, the frame says so.
+
+What is filled in is kept in the tab until it is saved, so a session that ends loses nothing. **Never put a secret in a field.** Give a thing's form a `name` with its id in it.
+
+**How it shows errors.** Throw nothing and catch nothing: every part that acts or loads shows the API's problem with its fix, at the field that it names when the form has a `Field` of that name. The end of a session is seen to by the frame.
+
+**How it is tested.** What can be wrong without a browser, in a `*.test.ts` beside it. The rest in `tests/browser/console-<area>.spec.ts` against the real program: `northwind()` in `console.ts` there fills an organization, `ask()` calls the API, and `pictures()` looks at each page at both widths, light and dark, and holds it to WCAG AA. Then look at them yourself.
+
+**What areas share.** `northwind()` in `tests/browser/console.ts`, the parts, and `schema.ts`, which is made again and never merged by hand. Everything else about an area is in its own folder and its own test file.
 
 ## Rules
 
-- The words a part shows are in `<Part>.words.ts` beside it, never in the part.
-- Every part that shows data takes a `Load` (loading, empty, failed, ready).
-- An error is a `Problem` (`{ code, title, detail, fix, field, reference }`) and `ProblemView` shows it.
+- Nothing on screen that the API did not say, and nothing about what is still to come.
+- Words are in `<Part>.words.ts` beside the part, never in it. Those of the audit log's sentences are in `src/log`.
 - The accent means "this waits for you" and nothing else.
+- The page's policy allows no inline script or style: no `<style>`, and no library that makes one.
+- `src/styles/tokens.css` and `fonts.css` are the sign-in pages' too, so they import nothing.
 - React Aria comes with English only (`vite.config.ts`). A second language brings its file back there.
-- The kit with React stays under 150 KB compressed; `bun run size` fails above that.
+- The kit with React stays under 150 KB compressed (`bun run size`), the first load under 200 (`console.spec.ts`).

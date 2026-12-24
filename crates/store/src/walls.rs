@@ -40,7 +40,7 @@ organizations     | su   | s    |      |      | setup si, operator si, upkeep s
 passkey_steps     |      |      |      |      | sign_in sid
 passkeys          |      | siud | siud |      | find_person s
 passwords         |      | siud | siud |      |
-pending_requests  |      |      |      |      | sign_in si
+pending_requests  |      |      |      |      | sign_in sid
 people            |      | siu  | siu  |      | operator su
 person_emails     |      | siud | siud |      | operator s, find_person s
 recovery_links    |      | su   | su   |      | operator i, find_person s

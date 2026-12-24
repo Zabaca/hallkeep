@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use axum::extract::{FromRequestParts, MatchedPath, Path, Request, State};
+use axum::extract::{FromRequestParts, MatchedPath, Path, Query, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::middleware::Next;
@@ -11,9 +11,11 @@ use hallkeep_core::{PersonId, Session, SignedInBy};
 use hallkeep_keys::{Cookies, RandomToken, TokenKind};
 use serde::de::DeserializeOwned;
 use time::OffsetDateTime;
+use uuid::Uuid;
 
 use crate::passkeys::Passkeys;
 use crate::problem::Problem;
+use crate::sign_in::Asked;
 use crate::{App, Storage};
 
 /// The installation as it is now.
@@ -28,21 +30,42 @@ pub struct Site {
 }
 
 /// Who asks, as far as cookies tell.
-pub struct Visitor {
-    pub browser: RandomToken,
+struct Visitor {
+    /// All that the browser is known by. Beside the one for everything, there can be one for each
+    /// request of an app that it is in the middle of.
+    browsers: Vec<Arc<RandomToken>>,
     session: Option<RandomToken>,
 }
 
-/// Handlers take this with `Extension`.
+/// Handlers take this with `Extension`, or from [`Sent`](crate::steps::Sent) when a page sent
+/// something.
 #[derive(Clone)]
 pub struct Here {
     pub site: Arc<Site>,
-    pub visitor: Arc<Visitor>,
+    /// The one that what is asked for here belongs to.
+    browser: Arc<RandomToken>,
+    visitor: Arc<Visitor>,
 }
 
 impl Here {
     pub fn browser(&self) -> [u8; 32] {
-        *self.visitor.browser.hash().as_bytes()
+        *self.browser.hash().as_bytes()
+    }
+
+    /// Goes back with everything that a page made for this browser sends.
+    pub fn form_token(&self) -> String {
+        self.browser.form_token()
+    }
+
+    /// The same, as the page was made that sent this form token. None when it was not made for this
+    /// browser.
+    pub fn of_form(self, form: &str) -> Option<Self> {
+        let mut browsers = self.visitor.browsers.iter();
+        let browser = browsers.find(|browser| browser.made_form_token(form))?;
+        Some(Self {
+            browser: browser.clone(),
+            ..self
+        })
     }
 
     /// An address on this server. `path` begins with a slash.
@@ -117,10 +140,7 @@ pub async fn enter<S: Storage>(
     let (mut parts, body) = request.into_parts();
     match prepare(&app, &parts).await {
         Ok((here, new)) => {
-            let cookie = here
-                .site
-                .cookies
-                .set(TokenKind::Browser, &here.visitor.browser);
+            let cookie = here.site.cookies.set(TokenKind::Browser, &here.browser);
             parts.extensions.insert(here);
             let request = Request::from_parts(parts, body);
             let mut response = next.run(request).await;
@@ -164,19 +184,34 @@ async fn prepare<S: Storage>(app: &App<S>, request: &Parts) -> Result<(Here, boo
         return Err(Problem::FromElsewhere);
     }
     let cookies = Cookies::of(&issuer);
-    let read = |kind| {
+    let sent = || {
         let sent = request.headers.get_all(header::COOKIE).into_iter();
-        cookies.read(sent.filter_map(|value| value.to_str().ok()), kind)
+        sent.filter_map(|value| value.to_str().ok())
     };
-    let known = read(TokenKind::Browser);
+    let kind = TokenKind::Browser;
+    let mut browsers = Vec::from_iter(cookies.read(sent(), kind).map(Arc::new));
+    let of_all = browsers.first().cloned();
+    let of_requests = cookies.read_each(sent(), kind).into_iter();
+    browsers.extend(of_requests.map(|(_, browser)| Arc::new(browser)));
+    let known = if request.method.is_safe() {
+        // A page about one request belongs to the cookie of that request, when it has one.
+        let named = Query::<Asked>::try_from_uri(&request.uri);
+        let named = named.ok().and_then(|Query(asked)| asked.request);
+        let named = named.and_then(|id| Uuid::try_parse(&id).ok());
+        let own = named.and_then(|id| cookies.read_for(sent(), kind, id));
+        own.map(Arc::new).or(of_all)
+    } else {
+        // The form that was sent says which it is: see `Here::of_form`.
+        browsers.first().cloned()
+    };
     let new = known.is_none();
     let browser = match known {
         Some(browser) => browser,
-        None => RandomToken::new(TokenKind::Browser).map_err(Problem::failed)?,
+        None => Arc::new(RandomToken::new(kind).map_err(Problem::failed)?),
     };
     let visitor = Visitor {
-        browser,
-        session: read(TokenKind::Session),
+        browsers,
+        session: cookies.read(sent(), TokenKind::Session),
     };
     let site = Site {
         passkeys: Passkeys::of(&issuer, &domain)?,
@@ -187,6 +222,7 @@ async fn prepare<S: Storage>(app: &App<S>, request: &Parts) -> Result<(Here, boo
     };
     let here = Here {
         site: Arc::new(site),
+        browser,
         visitor: Arc::new(visitor),
     };
     Ok((here, new))

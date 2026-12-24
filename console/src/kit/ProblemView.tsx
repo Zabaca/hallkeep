@@ -15,6 +15,15 @@ export const ProblemView = ({
   <div className="problem" role="alert" id={id}>
     <p className="problem-title">{problem.title}</p>
     {problem.detail !== "" && <p>{problem.detail}</p>}
+    {problem.faults !== undefined && problem.faults.length > 1 && (
+      <ul className="problem-faults">
+        {problem.faults.map((fault) => (
+          <li key={fault.field + fault.code}>
+            <code>{fault.field}</code>: {fault.detail} <b>{fault.fix}</b>
+          </li>
+        ))}
+      </ul>
+    )}
     {problem.fix !== undefined && <p className="problem-fix">{problem.fix}</p>}
     {onRetry !== undefined && (
       <p>

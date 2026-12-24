@@ -7,12 +7,14 @@
 //! time is always an argument.
 
 mod cookies;
+mod hashes;
 mod random;
 mod ring;
 mod signed;
 mod signing_key;
 
 pub use cookies::Cookies;
+pub use hashes::{code_challenge, token_half_hash};
 pub use random::{RandomToken, TokenHash, TokenKind, WrongToken, new_reference};
 pub use ring::{
     KeyRing, OpenError, Place, Purpose, RingCheck, RingError, RingWarning, Sealed, Secret,

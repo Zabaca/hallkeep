@@ -22,6 +22,22 @@ impl Tx<InOrganization> {
         entry.write(self.connection()).await
     }
 
+    /// Something that happened to somebody. `member` is None when it is not known who, or they are
+    /// no member. `reference` is what they were shown.
+    pub(crate) async fn record_for(
+        &mut self,
+        member: Option<Uuid>,
+        reference: &str,
+        event: &Event,
+    ) -> Result<()> {
+        let entry = Entry {
+            organization: Some(self.organization()),
+            actor_id: member,
+            ..Entry::for_somebody(reference, event)
+        };
+        entry.write(self.connection()).await
+    }
+
     /// The newest first. Whose page something happened in is not told.
     pub(crate) async fn entries(
         &mut self,
@@ -69,6 +85,11 @@ fn select_entries(
     }
     if let Some(actor) = filter.actor {
         query.push(" AND l.actor_id = ").push_bind(actor);
+    }
+    if let Some(reference) = &filter.reference {
+        query
+            .push(" AND l.reference = ")
+            .push_bind(reference.clone());
     }
     if let Some(from) = filter.from {
         query.push(format!(" AND {at} >= ")).push_bind(from);
@@ -138,12 +159,9 @@ impl Tx<System> {
 
     /// Something somebody did, when it is not known who. `reference` is what they were shown.
     pub(crate) async fn record_for(&mut self, reference: &str, event: &Event) -> Result<()> {
-        let entry = Entry {
-            actor: "person",
-            reference: Some(reference),
-            ..Entry::by(Actor::System, event)
-        };
-        entry.write(self.connection()).await
+        Entry::for_somebody(reference, event)
+            .write(self.connection())
+            .await
     }
 }
 
@@ -173,6 +191,14 @@ impl<'a> Entry<'a> {
             actor_id,
             reference: None,
             event,
+        }
+    }
+
+    fn for_somebody(reference: &'a str, event: &'a Event) -> Self {
+        Self {
+            actor: "person",
+            reference: Some(reference),
+            ..Self::by(Actor::System, event)
         }
     }
 
@@ -230,9 +256,10 @@ mod tests {
         let [often, once, one_actor, nobody] = [(); 4].map(|()| Uuid::now_v7());
         let mut superuser = fixture.database.superuser().await;
         let fill = format!(
-            r#"INSERT INTO audit_log (id, organization_id, at, kind, actor, actor_id, details)
+            r#"INSERT INTO audit_log (id, organization_id, at, kind, actor, reference, actor_id, details)
             SELECT gen_random_uuid(), '{}', '2026-01-01'::timestamptz + n * interval '1 minute',
                 CASE n WHEN 10 THEN 'key_made' ELSE 'app_opened' END, 'agent',
+                CASE n WHEN 10 THEN '7KQ2-M4XD' END,
                 CASE n WHEN 10 THEN '{one_actor}' ELSE '{often}' END::uuid,
                 CASE n WHEN 10 THEN '{{"a": [{{"id": "{once}"}}]}}'
                     ELSE '{{"app": {{"id": "{often}"}}}}' END::jsonb
@@ -339,6 +366,22 @@ mod tests {
             (
                 EntryFilter {
                     about: Some(nobody),
+                    ..all()
+                },
+                0,
+                None,
+            ),
+            (
+                EntryFilter {
+                    reference: Some("7KQ2-M4XD".to_owned()),
+                    ..all()
+                },
+                1,
+                at(10),
+            ),
+            (
+                EntryFilter {
+                    reference: Some("7KQ2-M4XE".to_owned()),
                     ..all()
                 },
                 0,

@@ -7,7 +7,7 @@
     "root": ".."
   },
   "files": {
-    "includes": ["**", "!shots", "!dist", "!test-results", "!bun.lock"]
+    "includes": ["**", "!shots", "!dist", "!test-results", "!bun.lock", "!src/api/schema.ts"]
   },
   "formatter": {
     "indentStyle": "space",

@@ -13,6 +13,9 @@
   line-height: 1.2;
   text-align: center;
   text-decoration: none;
+  /* A name without spaces in it does not push the button out of the page. */
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .button:hover {
   border-color: var(--ink);

@@ -8,6 +8,8 @@ DROP INDEX audit_log_pages;
 CREATE INDEX audit_log_pages ON audit_log (organization_id, at DESC, id DESC);
 CREATE INDEX audit_log_of_kind ON audit_log (organization_id, kind, at DESC, id DESC);
 CREATE INDEX audit_log_of_actor ON audit_log (organization_id, actor_id, at DESC, id DESC);
+CREATE INDEX audit_log_of_reference ON audit_log (organization_id, reference, at DESC, id DESC)
+    WHERE reference IS NOT NULL;
 ALTER TABLE audit_log ADD UNIQUE (organization_id, id);
 
 -- What an entry names: every id in its details, however deep. An index on the details themselves would

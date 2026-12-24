@@ -14,6 +14,7 @@ publish = false
 [workspace.dependencies]
 hallkeep-api = { path = "crates/api" }
 hallkeep-cli = { path = "crates/cli" }
+hallkeep-console = { path = "crates/console" }
 hallkeep-core = { path = "crates/core" }
 hallkeep-keys = { path = "crates/keys" }
 hallkeep-oidc = { path = "crates/oidc" }

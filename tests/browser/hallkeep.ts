@@ -72,6 +72,12 @@ export class Hallkeep {
     return execFileSync(program, command, { env: this.env, encoding: "utf8" });
   }
 
+  /** Makes a key, so that the commands after this one can change what is in the organization. */
+  manage() {
+    this.env.HALLKEEP_KEY = JSON.parse(this.run("key", "create", "--owner", "--json")).secret;
+    this.env.HALLKEEP_SERVER = this.address;
+  }
+
   recoveryLink(): string {
     return linkIn(this.run("recover-owner"));
   }
@@ -147,6 +153,14 @@ export class Device {
     await this.send("WebAuthn.setUserVerified", { isUserVerified: yes });
   }
 
+  /** Another tab has a device of its own in these tests, so its passkeys have to be taken there. */
+  async giveAll(to: Device) {
+    const { credentials } = (await this.send("WebAuthn.getCredentials")) as {
+      credentials: object[];
+    };
+    for (const credential of credentials) await to.send("WebAuthn.addCredential", { credential });
+  }
+
   async forgetAll() {
     await this.send("WebAuthn.clearCredentials");
   }
@@ -185,13 +199,15 @@ export const test = base.extend<Fixtures>({
   ],
 });
 
+/** Leaves them on the page of their apps, where signing out is. */
 export async function setUp(hallkeep: Hallkeep, page: Page) {
   await page.goto(await hallkeep.setupLink());
   await page.getByLabel("Your organization's name").fill("Northwind Dental");
   await page.getByLabel("Your name").fill("Robin Vega");
   await page.getByLabel("Your email address").fill("robin@example.com");
   await page.getByRole("button", { name: "Make your passkey" }).click();
-  await expect(page).toHaveURL(`${hallkeep.address}/apps`);
+  await expect(page).toHaveURL(`${hallkeep.address}/console/northwind-dental`);
+  await page.goto(`${hallkeep.address}/apps`);
 }
 
 export { expect };

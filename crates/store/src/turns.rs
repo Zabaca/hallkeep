@@ -669,10 +669,10 @@ mod tests {
         };
         let (_, first) = store.reader(&a).await.unwrap();
         let (_, _second) = store.reader(&a).await.unwrap();
-        assert_eq!(store.groups(&a, page).await.err(), Some(Error::Busy));
-        assert!(store.groups(&b, page).await.is_ok());
+        assert_eq!(store.groups(&a, None, page).await.err(), Some(Error::Busy));
+        assert!(store.groups(&b, None, page).await.is_ok());
         first.done();
-        assert!(store.groups(&a, page).await.is_ok());
+        assert!(store.groups(&a, None, page).await.is_ok());
     }
 
     /// Each kind of work has connections that no other takes.
@@ -708,7 +708,7 @@ mod tests {
         for _ in 0..2 {
             taken.push(reading.begin(System::Upkeep).await.unwrap());
         }
-        assert_eq!(store.groups(&by, page).await.err(), Some(Error::Busy));
+        assert_eq!(store.groups(&by, None, page).await.err(), Some(Error::Busy));
         assert!(store.organizations_of(&session).await.is_ok());
         let changed = store.change_app(&by, &app, None, &title, now).await;
         assert!(changed.is_ok());

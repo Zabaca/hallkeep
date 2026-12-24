@@ -7,6 +7,7 @@ export const words = {
   notAllowed: {
     title: "You cannot open this",
     detail: (organization: string) => `An admin of ${organization} can give you access.`,
+    apps: "Go to my apps",
   },
   offline: {
     title: "You are offline",

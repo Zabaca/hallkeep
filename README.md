@@ -2,7 +2,7 @@
 
 An open source login server for companies and for the apps they build, written in Rust.
 
-**Status: not ready to use.** What works so far: you set it up, make a passkey, sign in and sign out. You can add apps and say who may open them, from the command or with the API. People cannot sign in to an app yet.
+**Status: not ready to use.** What works so far: you set it up, make a passkey, sign in and sign out. You can add apps and say who may open them, from the command or with the API, and people sign in to them with OpenID Connect.
 
 ## Try it
 
@@ -32,6 +32,8 @@ target/debug/hallkeep group add staff
 target/debug/hallkeep access grant --app wiki --group staff
 target/debug/hallkeep audit
 ```
+
+`app add` prints what the app's own settings page asks for. An app that takes the address of its login server and finds the rest itself needs only that, the client id and the secret.
 
 `read` waits for the key and shows nothing, so that the key is in no history of the shell. `hallkeep profile save` then keeps both for the next time, in a file that only you can read.
 

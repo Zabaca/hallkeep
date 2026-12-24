@@ -317,12 +317,13 @@ mod tests {
         let app = direct.app();
         assert_eq!((app.name.as_str(), app.title.as_str()), ("wiki", "Wiki"));
         assert_eq!(direct.roles(), &editor);
-        assert_eq!(direct.groups(), &BTreeSet::new());
+        assert_eq!(direct.groups(), Some(&BTreeSet::new()));
         assert_eq!(direct.proofs().len(), 1);
 
         let by_group = granted(&fixture, &a.member, a.app).await;
         assert_eq!(by_group.place(), place(a, &a.member));
-        assert_eq!((by_group.roles(), by_group.groups()), (&editor, &staff));
+        let told = (by_group.roles(), by_group.groups());
+        assert_eq!(told, (&editor, Some(&staff)));
 
         fixture
             .open_app(a.app, a.organization, b.organization)
@@ -335,7 +336,8 @@ mod tests {
         assert_eq!(served.roles(), &editor);
         let without_role = granted(&fixture, &b.member, a.app).await;
         assert_eq!(without_role.roles(), &BTreeSet::new());
-        assert_eq!(without_role.groups(), &staff);
+        // They are in a group of the same name there, which is not the app's owner's.
+        assert_eq!(without_role.groups(), None);
     }
 
     #[tokio::test]

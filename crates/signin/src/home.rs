@@ -5,8 +5,8 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    Decision, FullySignedIn, Missing, PendingRequest, PersonId, Reason, Session, decide_access,
-    decide_fully_signed_in,
+    Decision, FullySignedIn, Home, Missing, PendingRequest, PersonId, Reason, Role, Session,
+    decide_access, decide_fully_signed_in,
 };
 use hallkeep_keys::new_reference;
 use serde::Deserialize;
@@ -25,11 +25,27 @@ use crate::{App, Storage};
 /// themselves one that lasts.
 const FRESH_FOR: Duration = Duration::minutes(15);
 
+/// The console for whoever does something in it, and everyone else's own apps.
 pub async fn front<S: Storage>(
-    State(_): State<App<S>>,
+    State(app): State<App<S>>,
     Extension(here): Extension<Here>,
-) -> Response {
-    Redirect::to(&here.link("/apps")).into_response()
+) -> Result<Response, Problem> {
+    let to = match here.session(&app).await? {
+        Some(session) => {
+            let home = app.storage.home(&session).await;
+            if looks_after_something(&home.map_err(Problem::stored::<S>)?) {
+                "/console"
+            } else {
+                "/apps"
+            }
+        }
+        None => "/sign-in",
+    };
+    Ok(Redirect::to(&here.link(to)).into_response())
+}
+
+pub fn looks_after_something(home: &Home) -> bool {
+    home.places.iter().any(|place| place.role != Role::Member)
 }
 
 pub async fn apps<S: Storage>(
@@ -54,24 +70,23 @@ pub async fn no_access<S: Storage>(
     asked: Result<Query<Asked>, QueryRejection>,
 ) -> Result<Response, Problem> {
     let to = |path: &str| Ok(Redirect::to(&here.link(path)).into_response());
-    let Some((id, request)) = app
-        .request(&here, Asked::of(asked).request.as_deref())
-        .await?
-    else {
+    let asked = Asked::of(asked);
+    let Some((id, request)) = app.request(&here, asked.request.as_deref()).await? else {
         return to("/apps");
     };
     let Some(wanted) = request.app else {
         return to("/apps");
     };
-    let sign_in = onward("/sign-in", id);
+    let through = asked.through();
+    let sign_in = onward("/sign-in", id, through);
     let Some(session) = here.session(&app).await? else {
         return to(&sign_in);
     };
     let (person, now) = (session.person, OffsetDateTime::now_utc());
-    let decided = decide_access(&app.storage, person, wanted.id, None, session.id, now).await;
+    let decided = decide_access(&app.storage, person, wanted.id, through, session.id, now).await;
     let refused = match decided.map_err(Problem::stored::<S>)? {
         Decision::Granted(_) | Decision::Choose(_) => {
-            return to(&onward(&request.continue_at, id));
+            return to(&onward(&request.continue_at, id, through));
         }
         Decision::Refused(refused) => refused,
     };
@@ -134,9 +149,10 @@ pub async fn passkey_page<S: Storage>(
             data: "{}".to_owned(),
         };
         let now = OffsetDateTime::now_utc();
-        let kept = app.storage.keep_request(here.browser(), &back, now);
+        let kept = app.storage.keep_request(here.browser(), &[], &back, now);
         let id = kept.await.map_err(Problem::stored::<S>)?;
-        return Ok(Redirect::to(&here.link(&onward("/sign-in", id))).into_response());
+        let sign_in = here.link(&onward("/sign-in", id, None));
+        return Ok(Redirect::to(&sign_in).into_response());
     }
     show(&PasskeyPage {
         frame: Frame::of(&here),
@@ -151,8 +167,7 @@ pub struct Fields {
 
 pub async fn passkey_start<S: Storage>(
     State(app): State<App<S>>,
-    Extension(here): Extension<Here>,
-    Sent(fields): Sent<Fields>,
+    Sent(here, fields): Sent<Fields>,
 ) -> Result<Response, Problem> {
     let (session, _) = fresh(&app, &here).await?.ok_or(Problem::SignInAgain)?;
     let name = fields.name.trim().to_owned();
@@ -179,8 +194,7 @@ pub async fn passkey_start<S: Storage>(
 
 pub async fn passkey_finish<S: Storage>(
     State(app): State<App<S>>,
-    Extension(here): Extension<Here>,
-    Sent(answer): Sent<Answer<RegisterPublicKeyCredential>>,
+    Sent(here, answer): Sent<Answer<RegisterPublicKeyCredential>>,
 ) -> Result<Response, Problem> {
     let (_, full) = fresh(&app, &here).await?.ok_or(Problem::SignInAgain)?;
     let step = app.step(&here, answer.step).await?;

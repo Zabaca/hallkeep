@@ -27,7 +27,7 @@ async fn an_empty_database_becomes_an_organization_with_its_owner_signed_in() {
 
     let mut passkey = Passkey::new();
     let done = browser.make(&first, owner(), &mut passkey).await;
-    assert_eq!(done.onward(), "/apps");
+    assert_eq!(done.onward(), "/");
     let apps = browser.get("/apps").await;
     assert_eq!(apps.status, 200);
     for shown in ["Robin Vega", "owner of Northwind Dental"] {
@@ -146,7 +146,7 @@ async fn an_owner_without_their_passkey_gets_a_new_one_from_the_machine() {
     }
     let mut passkey = Passkey::new();
     let done = browser.make(&link, json!(null), &mut passkey).await;
-    assert_eq!(done.onward(), "/apps");
+    assert_eq!(done.onward(), "/");
     assert_eq!(browser.get("/apps").await.status, 200);
     let again = browser.get(&link).await;
     assert_eq!(again.status, 404);
@@ -154,7 +154,7 @@ async fn an_owner_without_their_passkey_gets_a_new_one_from_the_machine() {
 
     let mut elsewhere = server.browser();
     let signed_in = elsewhere.sign_in("/sign-in", &mut passkey).await;
-    assert_eq!(signed_in.onward(), "/apps");
+    assert_eq!(signed_in.onward(), "/");
     let log = "SELECT string_agg(actor || ' ' || kind, ', ' ORDER BY id) FROM audit_log
         WHERE kind IN ('recovery_link_made', 'passkey_added')";
     assert_eq!(
@@ -224,7 +224,7 @@ async fn no_header_of_a_visitor_changes_a_link() {
     seen.push(browser.sign_out().await);
     seen.push(browser.get("/apps").await);
     seen.push(browser.sign_in("/sign-in", &mut passkey).await);
-    assert_eq!(seen.last().unwrap().onward(), "/apps");
+    assert_eq!(seen.last().unwrap().onward(), "/");
     for page in seen {
         let all = format!("{} {:?} {}", page.status, page.headers, page.body);
         assert!(!all.contains("evil"), "{all}");

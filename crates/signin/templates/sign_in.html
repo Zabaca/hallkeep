@@ -6,6 +6,7 @@
 {% block answer %}
 <form data-passkey="use" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/sign-in" data-form="{{ frame.form }}">
 {% if let Some(request) = request %}<input type="hidden" name="request" value="{{ request }}">{% endif %}
+{% if let Some(through) = through %}<input type="hidden" name="through" value="{{ through }}">{% endif %}
 {% include "trouble.html" %}
 <button class="b yes key">{% include "key.html" %}<span>Use your passkey<small>Your fingerprint, face or screen lock</small></span></button>
 </form>

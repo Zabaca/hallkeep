@@ -2,12 +2,17 @@
 
 # The crates that decide who gets in. A survivor in the others is not worth holding a change for.
 examine_globs = [
+    # Only this of the console: it says where someone is sent after signing in.
+    "crates/console/src/signing_in.rs",
     "crates/core/**",
     "crates/keys/**",
     "crates/oidc/**",
     "crates/signin/**",
     "crates/store/**",
 ]
+
+# What the fuzz targets call is itself a test, so nothing tests it.
+exclude_globs = ["crates/oidc/src/fuzz.rs"]
 
 # To skip something, add it here with the reason above it:
 # exclude_re = ["impl Debug for"]

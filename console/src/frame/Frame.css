@@ -43,6 +43,12 @@
   text-decoration: none;
   white-space: nowrap;
 }
+.brand span,
+.me {
+  max-width: 15rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .logo {
   width: 1.875rem;
   height: 1.5rem;
@@ -89,6 +95,16 @@
   outline: none;
   cursor: pointer;
 }
+.menu-section + .menu-section {
+  margin-block-start: var(--space-2);
+  padding-block-start: var(--space-2);
+  border-block-start: 1px solid var(--rule);
+}
+.menu-section header {
+  padding: var(--space-2) var(--space-3);
+  color: var(--ink-soft);
+  font-size: var(--text-small);
+}
 .menu-item[data-focused] {
   background: var(--ink);
   color: var(--sheet);
@@ -98,19 +114,37 @@
   font-size: var(--text-small);
   white-space: nowrap;
 }
+button.me {
+  min-height: 2.625rem;
+  margin-inline-end: calc(-1 * var(--space-3));
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-m);
+  background: none;
+}
+button.me[data-hovered],
+button.me[aria-expanded="true"] {
+  background: var(--ground-2);
+  color: var(--ink);
+}
 .offline-banner:not(:empty) {
+  /* In sight also for someone who has scrolled down. */
+  position: sticky;
+  top: var(--head);
+  z-index: 19;
   padding: var(--space-3) var(--pad);
   background: var(--ink);
   color: var(--ground);
   font-weight: 650;
 }
+/* What the keyboard goes to is scrolled out from under it: on a phone it has three lines. */
+html:has(.offline-banner:not(:empty)) {
+  scroll-padding-top: calc(var(--head) + 7.5rem);
+}
 
 @media (max-width: 67.5rem) {
   .bar {
     gap: var(--space-4);
-  }
-  .me {
-    display: none;
   }
 }
 /* Narrow: the line comes down to the thumb, and the logo stands for the name. */

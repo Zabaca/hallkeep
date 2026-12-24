@@ -73,6 +73,8 @@ impl Tx<InOrganization> {
             AND ($5::uuid IS NULL OR EXISTS (SELECT FROM group_members i
                 WHERE i.organization_id = $1 AND i.group_id = $5 AND i.membership_id = m.id))
             AND ($6 OR m.ended_at IS NULL)
+            AND NOT EXISTS (SELECT FROM unnest($7::text[]) word
+                WHERE strpos(lower(m.name || ' ' || m.address), lower(word)) = 0)
             ORDER BY m.id LIMIT $3"
         ))
         .bind(self.organization())
@@ -81,6 +83,7 @@ impl Tx<InOrganization> {
         .bind(&filter.address)
         .bind(filter.group.map(GroupId::as_uuid))
         .bind(filter.ended)
+        .bind(filter.search.as_ref().map(|words| &words.0))
         .fetch_all(self.connection())
         .await?;
         listed(rows, page.limit, read)

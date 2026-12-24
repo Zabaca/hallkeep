@@ -1,7 +1,7 @@
 // Every part in every state. Development only; the browser tests walk it.
 import { type ReactNode, useEffect, useState } from "react";
 import { FindLine } from "../frame/FindLine.tsx";
-import { Frame, type Section as Place } from "../frame/Frame.tsx";
+import { Frame } from "../frame/Frame.tsx";
 import { NotAllowed, NotFound, Offline } from "../frame/States.tsx";
 import { Addresses } from "../kit/Addresses.tsx";
 import { Advanced } from "../kit/Advanced.tsx";
@@ -23,6 +23,7 @@ import { When } from "../kit/When.tsx";
 import { type Load, loading, ready } from "../lib/load.ts";
 import { ProblemError } from "../lib/problem.ts";
 import { accentFor } from "../theme/accent.ts";
+import { AddingWithSecret, KeysView } from "./Adding.tsx";
 import * as sample from "./sample.tsx";
 import { AppsView, HomeView, PeopleView, useAsks } from "./Views.tsx";
 import "../frame/Beside.css";
@@ -351,6 +352,9 @@ const Parts = () => {
             label="secret for Grafana"
             value="example-secret-9fK2-0Ol1-Iq7v-not-a-real-one"
           />
+          <Case title="Adding something that has one. Call it “lost” to lose the answer">
+            <AddingWithSecret />
+          </Case>
         </Part>
 
         <Part id="addresses" title="Two addresses compared">
@@ -454,14 +458,22 @@ const Parts = () => {
   );
 };
 
-const views: Record<string, { current?: Place; page: () => ReactNode }> = {
+const places = ["Home", "Apps", "People", "Groups", "Agents and keys", "Audit log"].map(
+  (title) => ({
+    title,
+    href: `/kit?view=${title.toLowerCase().replaceAll(" ", "-")}`,
+  }),
+);
+
+const views: Record<string, { current?: string; page: () => ReactNode }> = {
   parts: { page: () => <Parts /> },
-  home: { current: "home", page: () => <HomeView /> },
-  apps: { current: "apps", page: () => <AppsView /> },
-  people: { current: "people", page: () => <PeopleView /> },
-  "not-found": { page: () => <NotFound /> },
+  home: { current: "Home", page: () => <HomeView /> },
+  apps: { current: "Apps", page: () => <AppsView /> },
+  people: { current: "People", page: () => <PeopleView /> },
+  keys: { current: "Agents and keys", page: () => <KeysView /> },
+  "not-found": { page: () => <NotFound home="/kit?view=home" /> },
   "not-allowed": { page: () => <NotAllowed organization="Northwind Dental" /> },
-  offline: { current: "apps", page: () => <Offline onRetry={() => {}} /> },
+  offline: { current: "Apps", page: () => <Offline onRetry={() => {}} /> },
 };
 
 const Line = () => {
@@ -503,7 +515,10 @@ export const KitPage = () => {
     <Frame
       organization="Northwind Dental"
       me="Mara Lindqvist"
-      current={view?.current}
+      home="/kit?view=home"
+      bar={places.slice(0, 3)}
+      more={places.slice(3)}
+      current={places.find((place) => place.title === view?.current)?.href}
       find={<Line />}
     >
       {view?.page()}

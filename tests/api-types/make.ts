@@ -1,7 +1,9 @@
 // Makes TypeScript types of docs/api/openapi.json, as someone who builds on the API would, and writes
 // its examples down as values of them. `scripts/test-api-types` then lets the compiler judge.
+// The console is one that builds on it, and has the same types in console/src/api/schema.ts:
+// `HALLKEEP_WRITE=1 scripts/test-api-types` writes them, and without that they are compared.
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import openapiTS, { astToString } from "openapi-typescript";
 
 type Content = { content?: { "application/json"?: { example?: unknown } } };
@@ -39,6 +41,15 @@ if (lines.length < 40) throw new Error(`only ${lines.length - 1} examples were f
 
 const made = new URL("made/", import.meta.url);
 mkdirSync(made, { recursive: true });
-writeFileSync(new URL("api.ts", made), astToString(await openapiTS(from)));
+const types = astToString(await openapiTS(from));
+writeFileSync(new URL("api.ts", made), types);
+const consoles = new URL("../../console/src/api/schema.ts", import.meta.url);
+const whole = `// Made of docs/api/openapi.json by tests/api-types. Not to be changed by hand.\n\n${types}`;
+if (process.env["HALLKEEP_WRITE"] === "1") writeFileSync(consoles, whole);
+else if (readFileSync(consoles, "utf8") !== whole) {
+  throw new Error(
+    "console/src/api/schema.ts is not what docs/api/openapi.json says. Run: HALLKEEP_WRITE=1 scripts/test-api-types",
+  );
+}
 writeFileSync(new URL("examples.ts", made), `${lines.join("\n")}\n`);
 console.log(`${lines.length - 1} examples`);

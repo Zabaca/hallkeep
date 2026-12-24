@@ -1211,6 +1211,7 @@ dependencies = [
  "clap",
  "hallkeep-api",
  "hallkeep-cli",
+ "hallkeep-console",
  "hallkeep-core",
  "hallkeep-keys",
  "hallkeep-oidc",
@@ -1218,6 +1219,7 @@ dependencies = [
  "hallkeep-store",
  "hyper",
  "hyper-util",
+ "jsonwebtoken",
  "reqwest",
  "serde_json",
  "tempfile",
@@ -1263,6 +1265,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "hallkeep-console"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "hallkeep-core",
+ "hallkeep-keys",
+ "serde",
+ "serde_json",
+ "time",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "hallkeep-core"
 version = "0.0.0"
 dependencies = [
@@ -1302,8 +1318,8 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
- "thiserror 2.0.24",
  "time",
+ "tokio",
  "tracing",
  "url",
  "uuid",

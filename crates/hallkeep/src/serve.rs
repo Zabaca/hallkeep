@@ -9,6 +9,7 @@ use hallkeep_core::SignIns;
 use hallkeep_keys::KeyRing;
 use hallkeep_signin::PublicAddress;
 use hallkeep_store::Store;
+use time::OffsetDateTime;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::Notify;
@@ -58,7 +59,7 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
     } = started;
     let store = opened.store();
     let set_up = Arc::new(Notify::new());
-    let router = server::router(store, address, set_up.clone(), LIMITS);
+    let router = server::router(store, address, set_up.clone(), opened.keys(), LIMITS);
     tracing::info!(%listening, "Hallkeep has started.");
     // Not in the log, which is often kept, and sent elsewhere.
     if let Some(link) = setup_link {
@@ -89,6 +90,8 @@ async fn start(config: ServeConfig) -> Result<Started, String> {
     let opened = opened.with_connections(config.connections);
     let store = opened.store();
     same_address(store, &config.address).await?;
+    // So that the first who asks finds keys. What goes wrong is tried again, and is said then.
+    let _ = opened.rotate_signing_keys(OffsetDateTime::now_utc()).await;
     let listener = TcpListener::bind(config.listen).await.map_err(|error| {
         format!(
             "Hallkeep cannot listen on {} ({}). Set HALLKEEP_LISTEN to an address and port of this machine that nothing else uses. [listen_failed]",

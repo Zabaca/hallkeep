@@ -12,8 +12,8 @@ import "./Log.css";
 
 export interface Entry {
   id: string;
-  /** The entry's number in the audit log. */
-  number: number;
+  /** The entry's number in the audit log, where it has one. */
+  number?: number | undefined;
   at: string;
   /** "ops-agent gave Clinic managers access to Notion", its names as handles. */
   sentence: ReactNode;
@@ -46,7 +46,9 @@ export const LogLine = ({ entry, now, compact = false }: Shown & { entry: Entry 
           <span className="log-who">
             {entry.by === undefined ? words.itself : <Name {...entry.by} />}
           </span>
-          <span className="log-number">{words.number(entry.number)}</span>
+          <span className="log-number">
+            {entry.number === undefined ? "" : words.number(entry.number)}
+          </span>
         </>
       )}
       {undo !== undefined && (

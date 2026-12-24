@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+{% include "head.html" %}
+<title>Choose where to open {{ app }}</title>
+</head>
+<body>
+<main class="door">
+<div class="ask">
+<p class="place">Hallkeep</p>
+<div><h1>Where do you want to open {{ app }}?</h1></div>
+<p class="soft small">You are asked because {{ app }} is open to you in more than one organization.</p>
+</div>
+<div class="answer accent">
+<div>
+<p class="big">{{ app }} is told only about the one you choose.</p>
+<div class="stack">
+{% for (title, address) in &choices %}<a class="b" href="{{ address }}">Open it in {{ title }}</a>
+{% endfor %}</div>
+</div>
+</div>
+</main>
+</body>
+</html>

@@ -1,7 +1,7 @@
 import { StrictMode } from "react";
 import { I18nProvider } from "react-aria-components";
 import { createRoot } from "react-dom/client";
-import { App } from "./App.tsx";
+import { App } from "./app/App.tsx";
 import "./styles/base.css";
 
 // The page of every part is in the development server only: a build leaves it out.
