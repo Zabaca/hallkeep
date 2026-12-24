@@ -9,9 +9,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use hallkeep_core::{
-    Acting, AppChange, AppId, Decision, EntryFilter, Key, KeyId, Management, NewKey, NotAllowed,
-    Page, PersonId, Ref, Role, SessionId, Sessions, SignedInBy, Through, decide_access,
-    decide_inside, decide_key,
+    Acting, AppChange, AppId, ClaimsAsked, CodeIssued, CodeTaken, Connections, Decision,
+    EntryFilter, Granted, Key, KeyId, Management, NewCode, NewKey, NotAllowed, Page,
+    PendingRequest, PersonId, Ref, Role, SessionId, Sessions, SignIns, SignedInBy, Through,
+    decide_access, decide_again, decide_inside, decide_key,
 };
 use hallkeep_store::testing::{Fixture, Side};
 use hallkeep_store::{Error, Result, Store};
@@ -63,9 +64,40 @@ async fn visitors(fixture: &Fixture) -> [Visitor; 3] {
     ]
 }
 
-/// Everything the store does for someone who signs in with their passkey and opens an app, and
-/// then another page with the session they have in another browser. This browser had a session too,
-/// which ends.
+/// Gives an app a code for whoever was let in, which answers a request that waited while they signed
+/// in. None when their session has ended.
+async fn give_code(
+    store: &Store,
+    granted: Granted,
+    now: OffsetDateTime,
+) -> Result<Option<[u8; 32]>> {
+    let (hash, browser) = (cookie(), cookie());
+    let request = PendingRequest {
+        app: Some(granted.app().clone()),
+        continue_at: "/oauth/continue".to_owned(),
+        data: "{}".to_owned(),
+    };
+    let request = store.keep_request(browser, &[], &request, now).await?;
+    let code = NewCode {
+        hash,
+        expires_at: now + time::Duration::minutes(1),
+        redirect_address: "https://wiki.example.com/callback".to_owned(),
+        code_challenge: None,
+        nonce: None,
+        scopes: vec!["openid".to_owned(), "email".to_owned()],
+        claims: ClaimsAsked {
+            id_token: vec!["email".to_owned()],
+            userinfo: Vec::new(),
+        },
+        answers: Some((request, browser)),
+    };
+    let issued = store.issue_code(granted, &code, now).await?;
+    Ok((issued == CodeIssued::Issued).then_some(hash))
+}
+
+/// Everything the store does for someone who signs in with their passkey and opens an app, which
+/// exchanges its code and asks who they are, and then opens it once more with the session they have in
+/// another browser. This browser had a session too, which ends.
 async fn sign_in(store: &Store, who: Visitor) -> Result<()> {
     let (now, new) = (OffsetDateTime::now_utc(), cookie());
     let start = |cookie| store.start_session(who.person, SignedInBy::Passkey, cookie, now);
@@ -80,14 +112,19 @@ async fn sign_in(store: &Store, who: Visitor) -> Result<()> {
         let Decision::Granted(granted) = decided.await? else {
             panic!("they were not let in");
         };
-        let opened = store.as_person(who.person, |mut tx| {
-            let granted = &granted;
-            async move {
-                let opened = tx.start_app_session(granted).await?;
-                Ok((tx, opened))
-            }
-        });
-        opened.await?.unwrap();
+        let owner = granted.app_owner();
+        let code = give_code(store, granted, later).await?.unwrap();
+        let CodeTaken::Taken(code) = store.take_code(who.app, owner, code, later).await? else {
+            panic!("the code was not taken");
+        };
+        // For the tokens, and when the app asks with them.
+        let found = store.app_session(code.of.sid, owner).await?;
+        let (person, app_session, _) = found.unwrap();
+        assert_eq!((person, app_session), (who.person, code.app_session));
+        for _ in 0..2 {
+            let again = decide_again(store, who.person, app_session, later).await?;
+            assert!(again.is_ok());
+        }
     }
     Ok(())
 }
@@ -412,20 +449,14 @@ async fn used_session_is_over(how: &str) -> bool {
     for number in 0..40 {
         let store = copies[number % 2].clone();
         flood.spawn(async move {
-            let now = OffsetDateTime::now_utc();
-            let decided = decide_access(&store, thief.person, thief.app, None, thief.session, now);
-            let Ok(Decision::Granted(granted)) = decided.await else {
-                panic!("they were not let in");
-            };
+            let (person, app, session) = (thief.person, thief.app, thief.session);
             loop {
-                let opened = store.as_person(thief.person, |mut tx| {
-                    let granted = &granted;
-                    async move {
-                        let opened = tx.start_app_session(granted).await?;
-                        Ok((tx, opened))
-                    }
-                });
-                if opened.await == Ok(None) {
+                let now = OffsetDateTime::now_utc();
+                let decided = decide_access(&store, person, app, None, session, now).await;
+                let Decision::Granted(granted) = decided.unwrap() else {
+                    break;
+                };
+                if give_code(&store, granted, now).await == Ok(None) {
                     break;
                 }
             }
