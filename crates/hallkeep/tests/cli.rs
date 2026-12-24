@@ -1,7 +1,7 @@
 #![cfg(test)]
 
 use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -83,6 +83,28 @@ fn a_key_ring_that_is_there_can_be_kept_without_a_failure() {
     assert!(new().contains("left as it is"));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), written);
     assert_eq!(files_in(&folder), 1);
+}
+
+/// A damaged key ring can still be the only one there is, and part of it may be saved.
+#[test]
+fn a_file_that_is_no_key_ring_is_kept_too() {
+    let folder = folder();
+    let file = folder.path().join("key-ring");
+    for content in ["", "hk_ring_12", "hello"] {
+        std::fs::write(&file, content).unwrap();
+        for (arguments, code) in [
+            (["key-ring", "new", "--if-missing"].as_slice(), 0),
+            (&["key-ring", "new"], 1),
+        ] {
+            let out = hallkeep(&[arguments, &[file.to_str().unwrap()]].concat());
+            assert_eq!(out.status.code(), Some(code), "{content:?} {out:?}");
+            let said = [out.stdout, out.stderr].concat();
+            let said = String::from_utf8(said).unwrap();
+            assert!(said.contains("left as it is"), "{content:?} {said}");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), content);
+            assert_eq!(files_in(&folder), 1);
+        }
+    }
 }
 
 #[test]
@@ -277,6 +299,8 @@ fn ready(status: Option<&str>) -> Output {
         .output()
         .unwrap();
     if let Some(answering) = answering {
+        // Had the command asked nothing, the server would wait for ever.
+        let _ = TcpStream::connect(("127.0.0.1", port));
         assert_eq!(answering.join().unwrap(), "GET /readyz HTTP/1.1\r\n");
     }
     out

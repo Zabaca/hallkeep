@@ -54,10 +54,8 @@ To give a key ring already in use a newer key, use this file's line and keep eve
 /// The file appears whole or not at all. A temporary file is readable only by its owner, and
 /// removed when anything fails.
 fn write_new(file: &Path, content: &[u8]) -> io::Result<()> {
-    let folder = match file.parent() {
-        Some(folder) if !folder.as_os_str().is_empty() => folder,
-        _ => Path::new("."),
-    };
+    // Empty for a name alone, which is the folder one is in.
+    let folder = file.parent().unwrap_or(Path::new(""));
     let mut whole = NamedTempFile::new_in(folder)?;
     whole.write_all(content)?;
     whole.as_file().sync_all()?;
