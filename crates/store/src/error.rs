@@ -74,7 +74,7 @@ pub(crate) const UNIQUE: &[(&str, Taken)] = &[
     ("groups_name_key", Taken::Name),
     ("apps_name_key", Taken::Name),
     ("roles_key_key", Taken::Name),
-    ("keys_name_key", Taken::Name),
+    ("agents_name_key", Taken::Name),
     ("memberships_external_id_key", Taken::ExternalId),
     ("groups_external_id_key", Taken::ExternalId),
     ("person_emails_verified_key", Taken::Address),

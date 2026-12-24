@@ -7,7 +7,7 @@ mod id;
 mod record;
 
 pub use id::{
-    AppId, AppSessionId, GroupId, IssuerId, MembershipId, OrganizationId, PersonId, RoleId,
-    SessionId,
+    AgentId, AppId, AppSessionId, GroupId, IssuerId, MembershipId, OrganizationId, PersonId,
+    RoleId, SessionId,
 };
 pub use record::{Group, NewGroup};

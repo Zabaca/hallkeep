@@ -34,7 +34,7 @@ Whoever runs the installation: its machine, database and updates. An operator ne
 _Avoid_: Admin, superuser
 
 **Agent**:
-A program that acts through the API with a key of its own, tied to one organization and one role, and named in the audit log.
+A program that acts through the API, tied to one organization and one role, and named in the audit log. It stays the same agent when it gets a new **key**.
 _Avoid_: Service account, bot, machine user
 
 **Key**:
