@@ -1,8 +1,9 @@
 -- The tables of stages 1 and 2, and the walls between organizations.
 --
 -- A released migration is never edited: a change is a new file. A new table needs, in its own file:
--- row security enabled and forced, a policy for each scope that may see it, and rows in the test
--- fixture (src/testing/fixture.rs). The test `walls` fails when any of them is missing.
+-- row security enabled and forced, a policy for each scope that may see it, the trigger `one_way` if
+-- it has one of that function's columns, and rows in the test fixture (src/testing/fixture.rs). The
+-- tests in src/walls.rs fail when any of them is missing.
 --
 -- Rules for the tables:
 --   * What an organization owns has `organization_id NOT NULL`, and a foreign key between two such
@@ -33,6 +34,45 @@ CREATE FUNCTION scope_purpose() RETURNS text LANGUAGE sql STABLE PARALLEL SAFE
 CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     RAISE EXCEPTION '%', TG_ARGV[0] USING ERRCODE = 'restrict_violation';
+END
+$$;
+
+-- What happened stays so, for everybody: a row does not move to another owner, what was used, revoked
+-- or ended is not taken back, and nothing lasts longer than it was made for. The policies say whose
+-- rows a scope may change, and could not say this, since they do not see a row before and after.
+CREATE FUNCTION one_way() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    was jsonb := to_jsonb(OLD);
+    becomes jsonb := to_jsonb(NEW);
+    name text;
+BEGIN
+    FOREACH name IN ARRAY ARRAY['organization_id', 'served_organization_id', 'person_id',
+        'membership_id', 'group_id', 'app_id', 'app_session_id', 'agent_id', 'auth_time', 'methods']
+    LOOP
+        IF was ->> name IS DISTINCT FROM becomes ->> name THEN
+            RAISE EXCEPTION '%.% never changes', TG_TABLE_NAME, name
+                USING ERRCODE = 'restrict_violation';
+        END IF;
+    END LOOP;
+    FOREACH name IN ARRAY ARRAY['used_at', 'revoked_at', 'ended_at', 'done_at'] LOOP
+        -- A membership can begin again: see its own triggers.
+        CONTINUE WHEN TG_TABLE_NAME = 'memberships';
+        IF was ->> name IS NOT NULL AND was ->> name IS DISTINCT FROM becomes ->> name THEN
+            RAISE EXCEPTION '%.% is set once', TG_TABLE_NAME, name
+                USING ERRCODE = 'restrict_violation';
+        END IF;
+    END LOOP;
+    -- The browser session can be removed from under an app session, and not exchanged.
+    IF becomes ->> 'session_id' IS NOT NULL
+        AND was ->> 'session_id' IS DISTINCT FROM becomes ->> 'session_id' THEN
+        RAISE EXCEPTION '%.session_id never changes', TG_TABLE_NAME
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    IF (becomes ->> 'expires_at')::timestamptz > (was ->> 'expires_at')::timestamptz THEN
+        RAISE EXCEPTION '%.expires_at never moves later', TG_TABLE_NAME
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN NEW;
 END
 $$;
 
@@ -120,7 +160,8 @@ CREATE UNIQUE INDEX person_emails_verified_key ON person_emails (lower(address C
 CREATE INDEX person_emails_person ON person_emails (person_id);
 
 -- A person as one organization knows them. The name and address are the ones shown there, so that
--- an organization never has to read `people` or `person_emails`.
+-- an organization never has to read `people` or `person_emails`. The address is only what the
+-- organization wrote: an app must never be sent it as a verified one.
 CREATE TABLE memberships (
     id uuid PRIMARY KEY,
     organization_id uuid NOT NULL REFERENCES organizations,
@@ -141,11 +182,49 @@ CREATE INDEX memberships_of_person ON memberships (person_id);
 
 CREATE TRIGGER never_removed BEFORE DELETE ON memberships
     FOR EACH ROW EXECUTE FUNCTION refuse('a membership is ended, not removed');
--- Otherwise an organization could turn a membership of its own into one of anybody.
-CREATE TRIGGER same_person BEFORE UPDATE ON memberships
+-- Someone who left comes back only where they are named themselves, as when they first joined.
+CREATE TRIGGER begins_again_by_joining BEFORE UPDATE ON memberships
     FOR EACH ROW
-    WHEN (OLD.person_id <> NEW.person_id OR OLD.organization_id <> NEW.organization_id)
-    EXECUTE FUNCTION refuse('a membership stays with its person and organization');
+    WHEN (OLD.ended_at IS NOT NULL AND OLD.ended_at IS DISTINCT FROM NEW.ended_at
+        AND (NEW.ended_at IS NOT NULL
+            OR scope_organization() IS DISTINCT FROM OLD.organization_id
+            OR scope_person() IS DISTINCT FROM OLD.person_id))
+    EXECUTE FUNCTION refuse('a membership that ended begins again only by the person joining');
+
+-- An ended membership holds nothing, so that whoever comes back begins with nothing. This takes what
+-- it held, and `refuse_ended_membership` keeps it so.
+CREATE FUNCTION empty_ended_membership() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    DELETE FROM hallkeep.membership_roles
+        WHERE organization_id = NEW.organization_id AND membership_id = NEW.id;
+    DELETE FROM hallkeep.group_members
+        WHERE organization_id = NEW.organization_id AND membership_id = NEW.id;
+    DELETE FROM hallkeep.access
+        WHERE organization_id = NEW.organization_id AND membership_id = NEW.id;
+    RETURN NULL;
+END
+$$;
+
+CREATE TRIGGER ended AFTER UPDATE ON memberships
+    FOR EACH ROW WHEN (OLD.ended_at IS NULL AND NEW.ended_at IS NOT NULL)
+    EXECUTE FUNCTION empty_ended_membership();
+
+-- It locks the membership, so that one being ended at this moment is waited for. The lock of the
+-- foreign key does not do that.
+CREATE FUNCTION refuse_ended_membership() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    ended timestamptz;
+BEGIN
+    SELECT ended_at INTO ended FROM hallkeep.memberships
+        WHERE organization_id = NEW.organization_id AND id = NEW.membership_id
+        FOR SHARE;
+    IF ended IS NOT NULL THEN
+        RAISE EXCEPTION 'the membership has ended'
+            USING ERRCODE = 'restrict_violation', CONSTRAINT = 'membership_ended';
+    END IF;
+    RETURN NEW;
+END
+$$;
 
 CREATE TABLE groups (
     id uuid PRIMARY KEY,
@@ -171,6 +250,9 @@ CREATE TABLE group_members (
 );
 
 CREATE INDEX group_members_of_membership ON group_members (membership_id);
+
+CREATE TRIGGER not_ended BEFORE INSERT ON group_members
+    FOR EACH ROW EXECUTE FUNCTION refuse_ended_membership();
 
 -- Apps --------------------------------------------------------------------------------------------
 
@@ -203,8 +285,8 @@ CREATE TABLE app_organizations (
 CREATE INDEX app_organizations_served ON app_organizations (served_organization_id);
 
 -- A role with an app is a role in that app. One without is a role inside Hallkeep, and only such a
--- role can be held through `membership_roles`, `invitations` and `keys`: otherwise a role an admin
--- made for an app and called "owner" could be taken for the real one.
+-- role can be held through `membership_roles`, `invitations` and `agents`: otherwise a role an
+-- admin made for an app and called "owner" could be taken for the real one.
 CREATE TABLE roles (
     id uuid PRIMARY KEY,
     organization_id uuid NOT NULL REFERENCES organizations,
@@ -230,6 +312,9 @@ CREATE TABLE membership_roles (
     FOREIGN KEY (organization_id, membership_id) REFERENCES memberships (organization_id, id),
     FOREIGN KEY (organization_id, role_id, inside) REFERENCES roles (organization_id, id, inside)
 );
+
+CREATE TRIGGER not_ended BEFORE INSERT ON membership_roles
+    FOR EACH ROW EXECUTE FUNCTION refuse_ended_membership();
 
 CREATE TABLE invitations (
     id uuid PRIMARY KEY,
@@ -286,6 +371,10 @@ CREATE TABLE access (
 
 CREATE INDEX access_of_membership ON access (membership_id);
 CREATE INDEX access_of_group ON access (group_id);
+
+CREATE TRIGGER not_ended BEFORE INSERT ON access
+    FOR EACH ROW WHEN (NEW.membership_id IS NOT NULL)
+    EXECUTE FUNCTION refuse_ended_membership();
 
 -- The id an app is given for a person. It belongs to the organization that owns the app, and it is
 -- random: ids made in order of time could be matched between two organizations.
@@ -373,8 +462,8 @@ CREATE TABLE session_proofs (
 
 CREATE INDEX session_proofs_session ON session_proofs (session_id);
 
--- `organization_id` is where the membership is that the sign-in rests on. It can outlast the
--- session.
+-- `organization_id` is where the membership is that the sign-in rests on. It can outlast the session,
+-- and the proofs go with that, so it keeps when and how the person signed in.
 CREATE TABLE app_sessions (
     id uuid PRIMARY KEY,
     organization_id uuid NOT NULL REFERENCES organizations,
@@ -385,6 +474,9 @@ CREATE TABLE app_sessions (
     issuer_id uuid NOT NULL REFERENCES issuers,
     -- What the app knows it by.
     sid uuid NOT NULL DEFAULT gen_random_uuid() UNIQUE,
+    auth_time timestamptz NOT NULL,
+    methods text[] NOT NULL CHECK (cardinality(methods) > 0 AND methods <@ ARRAY[
+        'passkey', 'password', 'totp', 'recovery_code', 'email_code', 'outside_login']),
     created_at timestamptz NOT NULL DEFAULT now(),
     ended_at timestamptz,
     UNIQUE (organization_id, person_id, app_id, id),
@@ -399,6 +491,8 @@ CREATE TABLE app_sessions (
 CREATE INDEX app_sessions_of_membership ON app_sessions (membership_id);
 CREATE INDEX app_sessions_of_session ON app_sessions (session_id);
 
+-- A used code stays until what came from it has ended, so that a second use is recognised and can end
+-- it. That is what `upkeep` may remove: see its policy.
 CREATE TABLE auth_codes (
     hash sha256 PRIMARY KEY,
     organization_id uuid NOT NULL REFERENCES organizations,
@@ -419,10 +513,10 @@ CREATE TABLE auth_codes (
 CREATE INDEX auth_codes_of_app_session ON auth_codes (app_session_id);
 CREATE INDEX auth_codes_expired ON auth_codes (expires_at);
 
--- Each use gives a new token of the same family. One that is used again ends the family.
+-- Each use gives a new token. The tokens of one app session are one family, so a family cannot
+-- belong to two: a token that is used again ends the app session's tokens.
 CREATE TABLE refresh_tokens (
     hash sha256 PRIMARY KEY,
-    family uuid NOT NULL,
     organization_id uuid NOT NULL REFERENCES organizations,
     person_id uuid NOT NULL,
     app_id uuid NOT NULL,
@@ -437,28 +531,41 @@ CREATE TABLE refresh_tokens (
 );
 
 CREATE INDEX refresh_tokens_of_app_session ON refresh_tokens (app_session_id);
-CREATE INDEX refresh_tokens_family ON refresh_tokens (family);
 CREATE INDEX refresh_tokens_expired ON refresh_tokens (expires_at);
 
 -- Agents, the record of what happened, and work to do ---------------------------------------------
 
--- The key of an agent or a script, which goes by the key's name.
-CREATE TABLE keys (
+-- An agent or a script. It outlives its keys, so that a new key is still the same agent in the audit
+-- log.
+CREATE TABLE agents (
     id uuid PRIMARY KEY,
     organization_id uuid NOT NULL REFERENCES organizations,
     name short_name NOT NULL,
     role_id uuid NOT NULL,
     inside boolean NOT NULL DEFAULT true CHECK (inside),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    ended_at timestamptz,
+    UNIQUE (organization_id, id),
+    FOREIGN KEY (organization_id, role_id, inside) REFERENCES roles (organization_id, id, inside)
+);
+
+-- A name can be used again once its agent has ended.
+CREATE UNIQUE INDEX agents_name_key ON agents (organization_id, name) WHERE ended_at IS NULL;
+
+-- A key is good while neither it nor its agent has ended.
+CREATE TABLE keys (
+    id uuid PRIMARY KEY,
+    organization_id uuid NOT NULL REFERENCES organizations,
+    agent_id uuid NOT NULL,
     hash sha256 NOT NULL UNIQUE,
     created_at timestamptz NOT NULL DEFAULT now(),
     expires_at timestamptz NOT NULL,
     ended_at timestamptz,
     last_used_at timestamptz,
-    FOREIGN KEY (organization_id, role_id, inside) REFERENCES roles (organization_id, id, inside)
+    FOREIGN KEY (organization_id, agent_id) REFERENCES agents (organization_id, id)
 );
 
--- A name can be used again once its key has ended.
-CREATE UNIQUE INDEX keys_name_key ON keys (organization_id, name) WHERE ended_at IS NULL;
+CREATE INDEX keys_of_agent ON keys (agent_id);
 
 -- Insert only. It names things as they were called at the time and has no foreign keys to them, so
 -- an entry outlives what it is about. `organization_id` is null for what concerns no organization,
@@ -469,7 +576,7 @@ CREATE TABLE audit_log (
     at timestamptz NOT NULL DEFAULT now(),
     kind text NOT NULL,
     actor text NOT NULL CHECK (actor IN ('person', 'agent', 'operator', 'system')),
-    -- A membership or a key. Never a person, whose id would show that organizations share them.
+    -- A membership or an agent. Never a person, whose id would show that organizations share them.
     actor_id uuid,
     actor_name text,
     -- Whose sign-in or page this happened in. It is not shown to an organization.
@@ -523,26 +630,32 @@ BEGIN ATOMIC
     SELECT count(*) FROM gone;
 END;
 
--- Work done after the request that caused it, such as telling an app that someone signed out. The
--- organization is the one whose member it is about.
+-- Work done after the request that caused it, such as telling an app that someone signed out, or
+-- sending mail. It is about a member of an organization, or, with no organization, about a person or
+-- somebody who is not one yet.
+--
+-- Like the audit log it only names things, with no foreign key: closing an app is when its sign-outs
+-- have to be sent. So `data` holds all that the work needs, and `app_id` does not show that the app
+-- is, or ever was, open to the organization.
 CREATE TABLE jobs (
     id uuid PRIMARY KEY,
-    organization_id uuid NOT NULL REFERENCES organizations,
+    organization_id uuid REFERENCES organizations,
+    person_id uuid,
     kind text NOT NULL,
     app_id uuid,
     data jsonb NOT NULL DEFAULT '{}',
-    -- The same work is not queued twice.
     key text NOT NULL,
     attempts integer NOT NULL DEFAULT 0,
     next_at timestamptz NOT NULL DEFAULT now(),
     last_error text,
     created_at timestamptz NOT NULL DEFAULT now(),
     done_at timestamptz,
-    UNIQUE (organization_id, key),
-    FOREIGN KEY (app_id, organization_id)
-        REFERENCES app_organizations (app_id, served_organization_id) ON DELETE CASCADE
+    CHECK (num_nonnulls(organization_id, person_id) < 2)
 );
 
+-- The same work does not wait twice. Once it is done, it can come up again.
+CREATE UNIQUE INDEX jobs_waiting_key ON jobs (organization_id, person_id, key) NULLS NOT DISTINCT
+    WHERE done_at IS NULL;
 CREATE INDEX jobs_waiting ON jobs (next_at) WHERE done_at IS NULL;
 
 -- The walls ---------------------------------------------------------------------------------------
@@ -561,6 +674,15 @@ BEGIN
     LOOP
         EXECUTE format('ALTER TABLE hallkeep.%I ENABLE ROW LEVEL SECURITY', name);
         EXECUTE format('ALTER TABLE hallkeep.%I FORCE ROW LEVEL SECURITY', name);
+    END LOOP;
+    -- Where nothing changes at all, a trigger of the table's own says so.
+    FOR name IN
+        SELECT DISTINCT table_name FROM information_schema.columns
+        WHERE table_schema = 'hallkeep' AND table_name NOT IN ('audit_log', 'subjects')
+            AND column_name IN ('organization_id', 'person_id', 'expires_at')
+    LOOP
+        EXECUTE format('CREATE TRIGGER one_way BEFORE UPDATE ON hallkeep.%I
+            FOR EACH ROW EXECUTE FUNCTION hallkeep.one_way()', name);
     END LOOP;
 END
 $$;
@@ -628,7 +750,9 @@ CREATE POLICY upkeep_removes ON sessions FOR DELETE
     USING (scope_purpose() = 'upkeep' AND expires_at < now());
 -- A proof is written once and goes with its session.
 CREATE POLICY person_reads ON session_proofs FOR SELECT USING (person_id = scope_person());
-CREATE POLICY person_creates ON session_proofs FOR INSERT WITH CHECK (person_id = scope_person());
+CREATE POLICY person_creates ON session_proofs FOR INSERT WITH CHECK (
+    person_id = scope_person()
+    AND (organization_id IS NULL OR organization_id IN (SELECT person_organizations())));
 
 -- A membership is created only where both are named, the organization and the person. An
 -- organization alone could otherwise make anybody its member and read what follows from that.
@@ -707,7 +831,8 @@ CREATE POLICY organization_changes ON app_sessions FOR UPDATE
     USING (organization_id = scope_organization());
 CREATE POLICY person_reads ON app_sessions FOR SELECT USING (person_id = scope_person());
 CREATE POLICY person_creates ON app_sessions FOR INSERT WITH CHECK (
-    person_id = scope_person() AND membership_id IN (SELECT person_memberships()));
+    person_id = scope_person() AND organization_id IN (SELECT person_organizations())
+    AND membership_id IN (SELECT person_memberships()));
 CREATE POLICY person_changes ON app_sessions FOR UPDATE USING (person_id = scope_person());
 CREATE POLICY find_token ON app_sessions FOR SELECT USING (scope_purpose() = 'find_token');
 
@@ -717,13 +842,24 @@ CREATE POLICY organization_changes ON auth_codes FOR UPDATE
     USING (organization_id = scope_organization());
 CREATE POLICY person_reads ON auth_codes FOR SELECT USING (person_id = scope_person());
 CREATE POLICY person_creates ON auth_codes FOR INSERT WITH CHECK (
-    person_id = scope_person() AND app_session_id IN (SELECT person_app_sessions()));
+    person_id = scope_person() AND organization_id IN (SELECT person_organizations())
+    AND app_session_id IN (SELECT person_app_sessions()));
 CREATE POLICY person_changes ON auth_codes FOR UPDATE USING (person_id = scope_person());
 CREATE POLICY find_token ON auth_codes FOR SELECT USING (scope_purpose() = 'find_token');
-CREATE POLICY upkeep_reads ON auth_codes FOR SELECT
-    USING (scope_purpose() = 'upkeep' AND expires_at < now());
-CREATE POLICY upkeep_removes ON auth_codes FOR DELETE
-    USING (scope_purpose() = 'upkeep' AND expires_at < now());
+-- A code goes when nothing that came from it can still be in use: no refresh token that works, and an
+-- hour after its own end no access token either, since those live for five minutes (ADR 0007).
+CREATE POLICY upkeep_reads ON auth_codes FOR SELECT USING (
+    scope_purpose() = 'upkeep' AND expires_at < now() - interval '1 hour'
+    AND NOT EXISTS (
+        SELECT FROM refresh_tokens t
+        WHERE t.app_session_id = auth_codes.app_session_id
+            AND t.revoked_at IS NULL AND t.expires_at > now()));
+CREATE POLICY upkeep_removes ON auth_codes FOR DELETE USING (
+    scope_purpose() = 'upkeep' AND expires_at < now() - interval '1 hour'
+    AND NOT EXISTS (
+        SELECT FROM refresh_tokens t
+        WHERE t.app_session_id = auth_codes.app_session_id
+            AND t.revoked_at IS NULL AND t.expires_at > now()));
 
 CREATE POLICY organization_reads ON refresh_tokens FOR SELECT
     USING (organization_id = scope_organization());
@@ -731,14 +867,16 @@ CREATE POLICY organization_changes ON refresh_tokens FOR UPDATE
     USING (organization_id = scope_organization());
 CREATE POLICY person_reads ON refresh_tokens FOR SELECT USING (person_id = scope_person());
 CREATE POLICY person_creates ON refresh_tokens FOR INSERT WITH CHECK (
-    person_id = scope_person() AND app_session_id IN (SELECT person_app_sessions()));
+    person_id = scope_person() AND organization_id IN (SELECT person_organizations())
+    AND app_session_id IN (SELECT person_app_sessions()));
 CREATE POLICY person_changes ON refresh_tokens FOR UPDATE USING (person_id = scope_person());
 CREATE POLICY find_token ON refresh_tokens FOR SELECT USING (scope_purpose() = 'find_token');
-CREATE POLICY upkeep_reads ON refresh_tokens FOR SELECT
-    USING (scope_purpose() = 'upkeep' AND expires_at < now());
+-- All of them, because the policies for codes ask whether one still works.
+CREATE POLICY upkeep_reads ON refresh_tokens FOR SELECT USING (scope_purpose() = 'upkeep');
 CREATE POLICY upkeep_removes ON refresh_tokens FOR DELETE
     USING (scope_purpose() = 'upkeep' AND expires_at < now());
 
+CREATE POLICY organization ON agents USING (organization_id = scope_organization());
 CREATE POLICY organization ON keys USING (organization_id = scope_organization());
 CREATE POLICY find_key ON keys FOR SELECT USING (scope_purpose() = 'find_key');
 
@@ -764,3 +902,9 @@ CREATE POLICY upkeep_purges ON audit_log FOR DELETE
 CREATE POLICY organization ON jobs USING (organization_id = scope_organization());
 CREATE POLICY jobs_reads ON jobs FOR SELECT USING (scope_purpose() = 'jobs');
 CREATE POLICY jobs_changes ON jobs FOR UPDATE USING (scope_purpose() = 'jobs');
+-- Work that belongs to no organization, such as mail for a recovery. A person's own scope can ask for
+-- it, in the transaction that makes the code to send, and only `jobs` reads it.
+CREATE POLICY person_creates ON jobs FOR INSERT
+    WITH CHECK (organization_id IS NULL AND person_id = scope_person());
+CREATE POLICY jobs_creates ON jobs FOR INSERT
+    WITH CHECK (scope_purpose() = 'jobs' AND organization_id IS NULL);

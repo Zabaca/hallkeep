@@ -96,8 +96,8 @@ pub use access::{
 };
 pub use audit::{Actor, Event, Named};
 pub use id::{
-    AppId, AppSessionId, GroupId, IssuerId, KeyId, MembershipId, OrganizationId, PersonId, RoleId,
-    SessionId,
+    AgentId, AppId, AppSessionId, GroupId, IssuerId, MembershipId, OrganizationId, PersonId,
+    RoleId, SessionId,
 };
 pub use record::{Group, NewGroup};
 pub use roles::{
@@ -106,7 +106,7 @@ pub use roles::{
 };
 pub use rules::Rules;
 pub use session::{
-    Method, ProofRow, Proven, SecondStep, Session, SessionRow, Sessions, SignedInBy,
+    Method, ProofRow, Proven, RulesRow, SecondStep, Session, SessionRow, Sessions, SignedInBy,
     session_ends_at,
 };
 

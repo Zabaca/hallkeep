@@ -54,7 +54,7 @@ struct Entry<'a> {
     /// Whose page this happened in.
     person: Option<Uuid>,
     actor: &'static str,
-    /// A membership or a key, never a person.
+    /// A membership or an agent, never a person.
     actor_id: Option<Uuid>,
     reference: Option<&'a str>,
     event: &'a Event,
@@ -64,7 +64,7 @@ impl<'a> Entry<'a> {
     fn by(actor: Actor, event: &'a Event) -> Self {
         let (actor, actor_id) = match actor {
             Actor::Person(membership) => ("person", Some(membership.as_uuid())),
-            Actor::Agent(key) => ("agent", Some(key.as_uuid())),
+            Actor::Agent(agent) => ("agent", Some(agent.as_uuid())),
             Actor::Operator => ("operator", None),
             Actor::System => ("system", None),
         };
@@ -85,7 +85,7 @@ impl<'a> Entry<'a> {
                 (id, organization_id, person_id, actor, actor_id, actor_name, reference, kind, details)
             VALUES ($1, $2, $3, $4, $5, coalesce(
                 (SELECT name FROM memberships WHERE organization_id = $2 AND id = $5),
-                (SELECT name FROM keys WHERE organization_id = $2 AND id = $5)
+                (SELECT name FROM agents WHERE organization_id = $2 AND id = $5)
             ), $6, $7, $8)",
         )
         .bind(Uuid::now_v7())

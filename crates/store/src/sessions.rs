@@ -1,5 +1,5 @@
 use hallkeep_core::{
-    Event, OrganizationId, PersonId, ProofRow, Proven, Rules, SecondStep, Session, SessionId,
+    Event, OrganizationId, PersonId, ProofRow, Proven, RulesRow, SecondStep, Session, SessionId,
     SessionRow, Sessions, SignedInBy, session_ends_at,
 };
 use sqlx::postgres::PgRow;
@@ -23,8 +23,12 @@ impl Sessions for Store {
             if !tx.is_enabled().await? {
                 return Ok((tx, None));
             }
-            let proofs = [ProofRow::new(Proven::SignIn(by), now)];
-            let id = tx.create_session(&proofs, &cookie_hash, now).await?;
+            let new = New {
+                proofs: vec![ProofRow::new(Proven::SignIn(by), now)],
+                belongs_to: tx.belongs_to().await?,
+                replaces: None,
+            };
+            let id = tx.create_session(&new, &cookie_hash, now).await?;
             let event = Event::SessionStarted { by };
             tx.record(None, None, &event).await?;
             Ok((tx, Some(id)))
@@ -43,11 +47,16 @@ impl Sessions for Store {
         self.as_person(person, |mut tx| async move {
             // Of several at once, the others wait here and then find it revoked.
             tx.lock_session(session).await?;
-            let Some(old) = tx.open_session(session, now).await? else {
+            let (old, belongs_to) = tx.open_session(session, now).await?;
+            let Some(old) = old else {
                 return Ok((tx, None));
             };
-            let proofs = old.stepped_up(proven, now);
-            let new = tx.create_session(&proofs, &cookie_hash, now).await?;
+            let new = New {
+                proofs: old.stepped_up(proven, &belongs_to, now),
+                belongs_to,
+                replaces: Some(session),
+            };
+            let new = tx.create_session(&new, &cookie_hash, now).await?;
             tx.move_app_sessions(session, new).await?;
             tx.revoke_session(session, now).await?;
             let event = Event::SessionSteppedUp { with: proven };
@@ -68,7 +77,7 @@ impl Sessions for Store {
             let (id, person) = found.unwrap_or_default();
             let (id, person) = (SessionId::from_uuid(id), PersonId::from_uuid(person));
             let mut tx = tx.as_person(person).await?;
-            let Some(row) = tx.open_session(id, now).await? else {
+            let (Some(row), _) = tx.open_session(id, now).await? else {
                 return Ok((tx, None));
             };
             if row.is_to_be_noted(now) {
@@ -98,6 +107,13 @@ impl Sessions for Store {
         })
         .await
     }
+}
+
+/// A session to create.
+struct New {
+    proofs: Vec<ProofRow>,
+    belongs_to: Vec<RulesRow>,
+    replaces: Option<SessionId>,
 }
 
 impl Tx<AsPerson> {
@@ -143,38 +159,39 @@ impl Tx<AsPerson> {
         }))
     }
 
+    /// The session unless it is over, and what that was judged by.
     async fn open_session(
         &mut self,
         id: SessionId,
         now: OffsetDateTime,
-    ) -> Result<Option<SessionRow>> {
+    ) -> Result<(Option<SessionRow>, Vec<RulesRow>)> {
         let row = self.session_row(id).await?;
-        let rules = self.rules().await?;
-        Ok(row.filter(|row| row.is_open(&rules, now)))
+        let belongs_to = self.belongs_to().await?;
+        Ok((row.filter(|row| row.is_open(&belongs_to, now)), belongs_to))
     }
 
     async fn create_session(
         &mut self,
-        proofs: &[ProofRow],
+        new: &New,
         cookie_hash: &[u8; 32],
         now: OffsetDateTime,
     ) -> Result<SessionId> {
-        let rules: Vec<Rules> = self.rules().await?;
         let id = SessionId::new();
         sqlx::query(
             "INSERT INTO sessions
-                (id, person_id, cookie_hash, created_at, last_seen_at, expires_at)
-            VALUES ($1, $2, $3, $4, $4, $5)",
+                (id, person_id, cookie_hash, created_at, last_seen_at, expires_at, replaces)
+            VALUES ($1, $2, $3, $4, $4, $5, $6)",
         )
         .bind(id.as_uuid())
         .bind(self.person())
         .bind(cookie_hash.as_slice())
         .bind(now)
         // Without a sign-in among the proofs it is over as it begins.
-        .bind(session_ends_at(proofs, &rules).unwrap_or(now))
+        .bind(session_ends_at(&new.proofs, &new.belongs_to).unwrap_or(now))
+        .bind(new.replaces.map(SessionId::as_uuid))
         .execute(self.connection())
         .await?;
-        for proof in proofs {
+        for proof in &new.proofs {
             let (method, organization) = method(proof.proven);
             sqlx::query(
                 "INSERT INTO session_proofs
@@ -235,7 +252,8 @@ impl Tx<AsPerson> {
         Ok(revoked.rows_affected() == 1)
     }
 
-    /// What was signed in to with the old session goes on with the new one.
+    /// What was signed in to with the old session goes on with the new one, which says that it takes
+    /// the old one's place. The database allows no other exchange.
     async fn move_app_sessions(&mut self, old: SessionId, new: SessionId) -> Result<()> {
         sqlx::query(
             "UPDATE app_sessions SET session_id = $3 WHERE person_id = $1 AND session_id = $2",
@@ -309,11 +327,12 @@ fn proof(row: &PgRow) -> Result<ProofRow, SqlError> {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{Decision, Missing, Reason, decide_access};
+    use hallkeep_core::{AppSessionId, Decision, Missing, Reason, decide_access};
     use tokio::task::JoinSet;
 
     use super::*;
     use crate::Error;
+    use crate::scope::Mode;
     use crate::testing::Fixture;
 
     const PASSKEY: Proven = Proven::SignIn(SignedInBy::Passkey);
@@ -348,20 +367,34 @@ mod tests {
         let start = store.start_session(person, SignedInBy::Password, [1; 32], now);
         let first = start.await.unwrap().unwrap();
         let start = store.start_session(person, SignedInBy::Password, [2; 32], now);
-        assert_ne!(start.await.unwrap().unwrap(), first);
+        let unrelated = start.await.unwrap().unwrap();
+        assert_ne!(unrelated, first);
 
         let found = store.session([1; 32], now).await.unwrap().unwrap();
         assert_eq!((found.id, found.person), (first, person));
         assert_eq!(proven(&found), [PASSWORD]);
 
-        let app_session = member.app_session;
+        let app_session = AppSessionId::new();
         fixture
             .database
             .run(format!(
-                "UPDATE app_sessions SET session_id = '{}' WHERE id = '{app_session}'",
-                first.as_uuid()
+                "INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
+                    session_id, issuer_id, auth_time, methods)
+                SELECT '{app_session}', organization_id, app_id, membership_id, person_id,
+                    '{}', issuer_id, auth_time, methods
+                FROM app_sessions WHERE id = '{}'",
+                first.as_uuid(),
+                member.app_session
             ))
             .await;
+        // An app session goes to the session that takes its session's place, and to no other.
+        let elsewhere = store.run(Mode::Changes, AsPerson::new(person), |mut tx| async move {
+            tx.move_app_sessions(first, unrelated).await?;
+            Ok((tx, ()))
+        });
+        let state = "23001".to_owned();
+        assert_eq!(elsewhere.await, Err(Error::Refused { state }));
+
         let later = now + Duration::seconds(30);
         let step_up = store.step_up(person, first, TOTP, [3; 32], later);
         let second = step_up.await.unwrap().unwrap();

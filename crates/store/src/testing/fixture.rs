@@ -1,6 +1,6 @@
 use hallkeep_core::{
-    AppId, AppSessionId, GroupId, IssuerId, MembershipId, OrganizationId, PersonId, RoleId,
-    SessionId,
+    AgentId, AppId, AppSessionId, GroupId, IssuerId, MembershipId, OrganizationId, PersonId,
+    RoleId, SessionId,
 };
 use sqlx::postgres::PgArguments;
 use sqlx::query::Query;
@@ -35,12 +35,14 @@ pub struct Side {
     pub member: Member,
     /// The place here of the person who belongs to both. Otherwise like `member`.
     pub shared: Member,
-    /// Like `member`, and ended.
+    /// Was like `member`, and ended, which took the role and the group.
     pub ended: Member,
     pub group: GroupId,
     pub app: AppId,
     /// The role in the app that everyone with access has.
     pub app_role: RoleId,
+    /// Has the role admin, and one key.
+    pub agent: AgentId,
 }
 
 /// The roles inside Hallkeep.
@@ -194,6 +196,13 @@ async fn person(db: &mut PgConnection, name: &str) -> (PersonId, SessionId) {
             .bind(id),
     )
     .await;
+    insert(
+        db,
+        sqlx::query("INSERT INTO jobs (id, person_id, kind, key) VALUES ($1, $2, 'recovery_mail', 'recovery-1')")
+            .bind(Uuid::now_v7())
+            .bind(id),
+    )
+    .await;
     (person, session)
 }
 
@@ -292,13 +301,6 @@ async fn side(
     let shared = member(db, &place, shared, shared_session, roles.member, "shared").await;
     let (person_ended, session) = person(db, &format!("ended-{name}")).await;
     let ended = member(db, &place, person_ended, session, roles.member, "ended").await;
-    insert(
-        db,
-        sqlx::query("UPDATE memberships SET ended_at = now() WHERE id = $1")
-            .bind(ended.membership.as_uuid()),
-    )
-    .await;
-
     for joined in [&ordinary, &shared, &ended] {
         insert(
             db,
@@ -309,6 +311,12 @@ async fn side(
         )
         .await;
     }
+    insert(
+        db,
+        sqlx::query("UPDATE memberships SET ended_at = now() WHERE id = $1")
+            .bind(ended.membership.as_uuid()),
+    )
+    .await;
     for (membership, group) in [
         (Some(admin.membership.as_uuid()), None),
         (None, Some(group.as_uuid())),
@@ -345,12 +353,21 @@ async fn side(
             .bind(hash().to_vec()),
     )
     .await;
+    let agent = AgentId::new();
     insert(
         db,
-        sqlx::query("INSERT INTO keys (id, organization_id, name, role_id, hash, expires_at) VALUES ($1, $2, 'ops-agent', $3, $4, now() + interval '1 day')")
+        sqlx::query("INSERT INTO agents (id, organization_id, name, role_id) VALUES ($1, $2, 'ops-agent', $3)")
+            .bind(agent.as_uuid())
+            .bind(id)
+            .bind(roles.admin.as_uuid()),
+    )
+    .await;
+    insert(
+        db,
+        sqlx::query("INSERT INTO keys (id, organization_id, agent_id, hash, expires_at) VALUES ($1, $2, $3, $4, now() + interval '1 day')")
             .bind(Uuid::now_v7())
             .bind(id)
-            .bind(roles.admin.as_uuid())
+            .bind(agent.as_uuid())
             .bind(hash().to_vec()),
     )
     .await;
@@ -381,6 +398,7 @@ async fn side(
         group,
         app,
         app_role,
+        agent,
     }
 }
 
@@ -438,7 +456,7 @@ async fn member(
     let app_session = AppSessionId::new();
     insert(
         db,
-        sqlx::query("INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id, session_id, issuer_id) VALUES ($1, $2, $3, $4, $5, $6, $7)")
+        sqlx::query("INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id, session_id, issuer_id, auth_time, methods) VALUES ($1, $2, $3, $4, $5, $6, $7, now(), '{passkey}')")
             .bind(app_session.as_uuid())
             .bind(organization)
             .bind(place.app.as_uuid())
@@ -461,9 +479,8 @@ async fn member(
     .await;
     insert(
         db,
-        sqlx::query("INSERT INTO refresh_tokens (hash, family, organization_id, person_id, app_id, app_session_id, scopes, expires_at) VALUES ($1, $2, $3, $4, $5, $6, '{openid}', now() + interval '1 day')")
+        sqlx::query("INSERT INTO refresh_tokens (hash, organization_id, person_id, app_id, app_session_id, scopes, expires_at) VALUES ($1, $2, $3, $4, $5, '{openid}', now() + interval '1 day')")
             .bind(hash().to_vec())
-            .bind(Uuid::now_v7())
             .bind(organization)
             .bind(person.as_uuid())
             .bind(place.app.as_uuid())

@@ -6,7 +6,7 @@ use std::future::Future;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
-use crate::{Actor, KeyId, OrganizationId, Place, Storage};
+use crate::{Actor, AgentId, OrganizationId, Place, Storage};
 
 /// A role inside Hallkeep. The later in this list, the higher, and a higher one may do all that a
 /// lower one may. Roles in an app are the app's own and have nothing to do with these.
@@ -28,7 +28,7 @@ pub enum Role {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Permission {
-    /// The organization, its people, groups, apps, access and keys.
+    /// The organization, its people, groups, apps, access and agents.
     Read,
     ReadAuditLog,
     /// The organization's settings, with its sign-in rules.
@@ -39,8 +39,8 @@ pub enum Permission {
     /// Apps, their connections, and which organizations they are open to.
     ManageApps,
     ManageAccess,
-    /// The keys of agents.
-    ManageKeys,
+    /// Agents and their keys.
+    ManageAgents,
 }
 
 impl Role {
@@ -59,7 +59,7 @@ impl Role {
                 ManageGroups,
                 ManageApps,
                 ManageAccess,
-                ManageKeys,
+                ManageAgents,
             ],
         }
     }
@@ -139,14 +139,16 @@ impl Acting {
     }
 }
 
-/// An agent's key as it is stored.
+/// A key as it is stored, with the agent it belongs to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyRow {
-    pub id: KeyId,
-    pub organization: OrganizationId,
-    pub role: Role,
     pub expires_at: OffsetDateTime,
     pub ended_at: Option<OffsetDateTime>,
+    pub organization: OrganizationId,
+    pub agent: AgentId,
+    /// The agent's.
+    pub role: Role,
+    pub agent_ended_at: Option<OffsetDateTime>,
 }
 
 pub trait KeyStorage: Storage {
@@ -168,23 +170,6 @@ pub enum KeyRefused {
     Ended,
     #[error("This key has expired. Ask an admin for a new one.")]
     Expired,
-}
-
-impl KeyRow {
-    fn refused(&self, now: OffsetDateTime) -> Option<KeyRefused> {
-        if self.ended_at.is_some() {
-            Some(KeyRefused::Ended)
-        } else if self.expires_at <= now {
-            Some(KeyRefused::Expired)
-        } else {
-            None
-        }
-    }
-
-    /// The role it gives, unless it has ended by `now`.
-    pub fn role_at(&self, now: OffsetDateTime) -> Option<Role> {
-        self.refused(now).is_none().then_some(self.role)
-    }
 }
 
 impl KeyRefused {
@@ -209,12 +194,15 @@ pub async fn decide_key<S: KeyStorage>(
 
 fn judge_key(row: Option<KeyRow>, now: OffsetDateTime) -> Result<Acting, KeyRefused> {
     let key = row.ok_or(KeyRefused::Unknown)?;
-    if let Some(refused) = key.refused(now) {
-        return Err(refused);
+    if key.ended_at.is_some() || key.agent_ended_at.is_some() {
+        return Err(KeyRefused::Ended);
+    }
+    if key.expires_at <= now {
+        return Err(KeyRefused::Expired);
     }
     Ok(Acting {
         organization: key.organization,
-        actor: Actor::Agent(key.id),
+        actor: Actor::Agent(key.agent),
         role: key.role,
     })
 }
@@ -382,15 +370,16 @@ mod tests {
     fn a_key_opens_until_it_ends() {
         let now = datetime!(2027-01-10 12:00 UTC);
         let key = KeyRow {
-            id: KeyId::new(),
-            organization: OrganizationId::new(),
-            role: Role::Auditor,
             expires_at: now + Duration::SECOND,
             ended_at: None,
+            organization: OrganizationId::new(),
+            agent: AgentId::new(),
+            role: Role::Auditor,
+            agent_ended_at: None,
         };
         let acting = judge_key(Some(key.clone()), now).unwrap();
         assert_eq!(acting.organization(), key.organization);
-        assert_eq!(acting.actor(), Actor::Agent(key.id));
+        assert_eq!(acting.actor(), Actor::Agent(key.agent));
         assert_eq!(acting.role(), Role::Auditor);
         assert!(acting.may(Permission::Read) && !acting.may(Permission::ManageApps));
 
@@ -398,12 +387,14 @@ mod tests {
             ended_at: Some(now),
             ..key.clone()
         };
-        assert_eq!(key.role_at(now), Some(Role::Auditor));
-        assert_eq!(key.role_at(key.expires_at), None);
-        assert_eq!(ended.role_at(now), None);
+        let agent_ended = KeyRow {
+            agent_ended_at: Some(now),
+            ..key.clone()
+        };
         for (row, at, refused) in [
             (None, now, KeyRefused::Unknown),
             (Some(ended), now, KeyRefused::Ended),
+            (Some(agent_ended), now, KeyRefused::Ended),
             (Some(key.clone()), key.expires_at, KeyRefused::Expired),
         ] {
             assert_eq!(judge_key(row, at), Err(refused));

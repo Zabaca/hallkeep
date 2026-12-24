@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use hallkeep_core::{
     AccessRows, AccessStorage, AppId, AppRow, MembershipId, MembershipRow, Named, OrganizationId,
-    OrganizationRow, PersonId, Role, Rules, SessionId,
+    OrganizationRow, PersonId, Role, Rules, RulesRow, SessionId,
 };
 use sqlx::postgres::PgRow;
 use sqlx::types::Json;
@@ -111,17 +111,21 @@ impl Tx<AsPerson> {
         Ok(rows.into_iter().map(|Read(row)| row).collect())
     }
 
-    /// The sign-in rules of the organizations the person belongs to now.
-    pub(crate) async fn rules(&mut self) -> Result<Vec<Rules>> {
-        let rules: Vec<Json<Rules>> = sqlx::query_scalar(
-            "SELECT o.rules FROM organizations o
+    /// The organizations the person belongs to now, with their rules.
+    pub(crate) async fn belongs_to(&mut self) -> Result<Vec<RulesRow>> {
+        let rows: Vec<(Uuid, Json<Rules>)> = sqlx::query_as(
+            "SELECT o.id, o.rules FROM organizations o
             JOIN memberships m ON m.organization_id = o.id
             WHERE m.person_id = $1 AND m.ended_at IS NULL",
         )
         .bind(self.person())
         .fetch_all(self.connection())
         .await?;
-        Ok(rules.into_iter().map(|Json(rules)| rules).collect())
+        let read = |(organization, Json(rules))| RulesRow {
+            organization: OrganizationId::from_uuid(organization),
+            rules,
+        };
+        Ok(rows.into_iter().map(read).collect())
     }
 }
 
@@ -166,8 +170,8 @@ impl Tx<System> {
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{
-        Decision, Granted, Method, Missing, Place, Proven, Reason, SignedInBy, decide_access,
-        decide_inside,
+        Decision, Granted, Method, Missing, Place, Proven, Reason, Sessions, SignedInBy,
+        decide_access, decide_inside,
     };
     use sqlx::Executor;
     use time::OffsetDateTime;
@@ -334,18 +338,6 @@ mod tests {
                 (Reason::AppOff, vec![]),
             ),
             (
-                format!("UPDATE sessions SET revoked_at = now() WHERE id = '{session}'"),
-                format!("UPDATE sessions SET revoked_at = NULL WHERE id = '{session}'"),
-                no_session.clone(),
-            ),
-            (
-                format!("UPDATE sessions SET expires_at = now() WHERE id = '{session}'"),
-                format!(
-                    "UPDATE sessions SET expires_at = now() + interval '1 day' WHERE id = '{session}'"
-                ),
-                no_session,
-            ),
-            (
                 format!(
                     "UPDATE sessions SET last_seen_at = now() - interval '1 day' WHERE id = '{session}'"
                 ),
@@ -398,6 +390,26 @@ mod tests {
             );
             database.run(repair.clone()).await;
             drop(granted(&fixture, &a.admin, a.app).await);
+        }
+
+        // What ends a session is not repaired, so each has one of its own.
+        for (end, cookie) in [("expires_at", [1; 32]), ("revoked_at", [2; 32])] {
+            let by = SignedInBy::Passkey;
+            let now = OffsetDateTime::now_utc();
+            let start = fixture.store.start_session(a.admin.person, by, cookie, now);
+            let session = start.await.unwrap().unwrap();
+            let admin = Member {
+                session,
+                ..copy(&a.admin)
+            };
+            drop(granted(&fixture, &admin, a.app).await);
+            let id = session.as_uuid();
+            database
+                .run(format!(
+                    "UPDATE sessions SET {end} = now() WHERE id = '{id}'"
+                ))
+                .await;
+            assert_eq!(refused(&fixture, &admin, a.app).await, no_session, "{end}");
         }
     }
 

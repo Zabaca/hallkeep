@@ -123,6 +123,13 @@ pub struct ProofRow {
     pub idle: Duration,
 }
 
+/// One of the organizations a person belongs to now, with its rules.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RulesRow {
+    pub organization: OrganizationId,
+    pub rules: Rules,
+}
+
 impl Method {
     /// A passkey asks for the finger or PIN as well, and an outside login has its own rules.
     fn is_enough_alone(self) -> bool {
@@ -155,6 +162,17 @@ impl Proven {
             _ => true,
         }
     }
+
+    /// Whether it counts for any of the organizations the person belongs to. An outside login goes
+    /// with the membership.
+    fn counts_in(self, belongs_to: &[RulesRow]) -> bool {
+        match self {
+            Self::SignIn(SignedInBy::OutsideLogin(of)) => {
+                belongs_to.iter().any(|row| row.organization == of)
+            }
+            _ => true,
+        }
+    }
 }
 
 impl SessionRow {
@@ -184,16 +202,20 @@ impl SessionRow {
             .collect()
     }
 
-    /// Whether the person is still signed in as far as any of their organizations is concerned.
-    /// `rules` are those of all they belong to. It lets nobody in anywhere.
-    pub fn is_open(&self, rules: &[Rules], now: OffsetDateTime) -> bool {
-        let usual = [Rules::default()];
-        let rules = if rules.is_empty() { &usual } else { rules };
+    /// Whether the person is still signed in as far as any of the organizations they belong to is
+    /// concerned. It lets nobody in anywhere.
+    pub fn is_open(&self, belongs_to: &[RulesRow], now: OffsetDateTime) -> bool {
+        let signed_in = |rules: &Rules| {
+            let mut fresh = self.fresh(rules, now).into_iter();
+            fresh.any(|proof| proof.is_sign_in() && proof.proven.counts_in(belongs_to))
+        };
         !self.is_over(now)
             && self.person_disabled_at.is_none()
-            && rules
-                .iter()
-                .any(|rules| has_sign_in(&self.fresh(rules, now)))
+            && if belongs_to.is_empty() {
+                signed_in(&Rules::default())
+            } else {
+                belongs_to.iter().any(|row| signed_in(&row.rules))
+            }
     }
 
     /// The proofs that count for an organization, or what they lack for its rules.
@@ -204,7 +226,7 @@ impl SessionRow {
         now: OffsetDateTime,
     ) -> Result<Vec<ProofRow>, Missing> {
         let mut proofs = self.fresh(rules, now);
-        if !has_sign_in(&proofs) {
+        if !proofs.iter().any(|proof| proof.is_sign_in()) {
             return Err(Missing::SignIn);
         }
         proofs.retain(|proof| proof.proven.counts_for(organization));
@@ -229,12 +251,18 @@ impl SessionRow {
 
     /// The proofs of the session that takes this one's place when something more was proven. Each
     /// takes along how long the person had been away, so that a new proof makes no old one younger.
-    pub fn stepped_up(&self, proven: Proven, now: OffsetDateTime) -> Vec<ProofRow> {
+    /// An outside login of an organization they have left stays behind.
+    pub fn stepped_up(
+        &self,
+        proven: Proven,
+        belongs_to: &[RulesRow],
+        now: OffsetDateTime,
+    ) -> Vec<ProofRow> {
         let idle = self.idle_at(now);
         let mut proofs: Vec<_> = self
             .proofs
             .iter()
-            .filter(|proof| proof.proven != proven)
+            .filter(|proof| proof.proven != proven && proof.proven.counts_in(belongs_to))
             .map(|proof| ProofRow {
                 idle: proof.idle.max(idle),
                 ..proof.clone()
@@ -253,23 +281,21 @@ impl ProofRow {
             idle: Duration::ZERO,
         }
     }
+
+    fn is_sign_in(&self) -> bool {
+        self.proven.signed_in_by().is_some()
+    }
 }
 
-fn has_sign_in(proofs: &[&ProofRow]) -> bool {
-    proofs
-        .iter()
-        .any(|proof| proof.proven.signed_in_by().is_some())
-}
-
-/// When a session with these proofs is over for all of the person's organizations, whose rules these
-/// are, however busy the person is. None when nothing in it is a sign-in.
-pub fn session_ends_at(proofs: &[ProofRow], rules: &[Rules]) -> Option<OffsetDateTime> {
+/// When a session with these proofs is over for all the organizations the person belongs to, however
+/// busy they are. None when nothing in it is a sign-in.
+pub fn session_ends_at(proofs: &[ProofRow], belongs_to: &[RulesRow]) -> Option<OffsetDateTime> {
     let signed_in = proofs
         .iter()
-        .filter(|proof| proof.proven.signed_in_by().is_some())
+        .filter(|proof| proof.is_sign_in())
         .map(|proof| proof.at)
         .max()?;
-    let longest = rules.iter().map(Rules::longest).max();
+    let longest = belongs_to.iter().map(|row| row.rules.longest()).max();
     Some(signed_in + longest.unwrap_or_else(|| Rules::default().longest()))
 }
 
@@ -309,6 +335,13 @@ mod tests {
             methods: methods.iter().copied().collect(),
             second_step,
             ..Rules::default()
+        }
+    }
+
+    fn belongs_to(rules: Rules) -> RulesRow {
+        RulesRow {
+            organization: OrganizationId::new(),
+            rules,
         }
     }
 
@@ -424,9 +457,10 @@ mod tests {
             session.proofs[0].idle = before_this_session;
             let expected = (!open).then_some(Missing::SignIn);
             assert_eq!(session.proofs_for(here, &rules, NOW).err(), expected);
-            assert_eq!(session.is_open(std::slice::from_ref(&rules), NOW), open);
+            let strict = belongs_to(rules.clone());
+            assert_eq!(session.is_open(std::slice::from_ref(&strict), NOW), open);
             // Another organization is more patient.
-            assert!(session.is_open(&[rules.clone(), Rules::default()], NOW));
+            assert!(session.is_open(&[strict, belongs_to(Rules::default())], NOW));
         }
     }
 
@@ -438,7 +472,7 @@ mod tests {
         let proof = |proven, at, idle| ProofRow { proven, at, idle };
         let before = NOW - HOUR;
         assert_eq!(
-            old.stepped_up(TOTP, NOW),
+            old.stepped_up(TOTP, &[], NOW),
             [
                 proof(PASSKEY, before, 3 * HOUR),
                 proof(PASSWORD, before, 5 * HOUR),
@@ -448,11 +482,28 @@ mod tests {
         // Being away until this moment counts too, and the same proof takes the place of the old.
         old.last_seen_at = NOW - 4 * HOUR;
         assert_eq!(
-            old.stepped_up(PASSWORD, NOW),
+            old.stepped_up(PASSWORD, &[], NOW),
             [
                 proof(PASSKEY, before, 4 * HOUR),
                 proof(PASSWORD, NOW, Duration::ZERO),
             ]
+        );
+    }
+
+    #[test]
+    fn an_outside_login_goes_with_the_membership() {
+        let (left, stayed) = (belongs_to(Rules::default()), belongs_to(Rules::default()));
+        let theirs = Proven::SignIn(SignedInBy::OutsideLogin(left.organization));
+        let session = session(&[theirs]);
+        let stayed_only = std::slice::from_ref(&stayed);
+        let both = [stayed.clone(), left];
+        assert!(session.is_open(&both, NOW));
+        assert!(!session.is_open(stayed_only, NOW));
+        assert!(!session.is_open(&[], NOW));
+        assert_eq!(session.stepped_up(TOTP, &both, NOW).len(), 2);
+        assert_eq!(
+            session.stepped_up(TOTP, stayed_only, NOW),
+            [ProofRow::new(TOTP, NOW)]
         );
     }
 
@@ -485,9 +536,11 @@ mod tests {
 
     #[test]
     fn a_session_ends_with_its_last_sign_in() {
-        let hours = |longest_hours| Rules {
-            longest_hours,
-            ..Rules::default()
+        let hours = |longest_hours| {
+            belongs_to(Rules {
+                longest_hours,
+                ..Rules::default()
+            })
         };
         let proofs = [
             ProofRow::new(PASSWORD, NOW - 9 * HOUR),
@@ -495,7 +548,7 @@ mod tests {
             ProofRow::new(TOTP, NOW),
         ];
         let signed_in = NOW - 2 * HOUR;
-        let ends_at = |rules: &[Rules]| session_ends_at(&proofs, rules);
+        let ends_at = |rules: &[RulesRow]| session_ends_at(&proofs, rules);
         assert_eq!(ends_at(&[]), Some(signed_in + Duration::days(7)));
         assert_eq!(ends_at(&[hours(5), hours(8)]), Some(signed_in + 8 * HOUR));
         assert_eq!(session_ends_at(&proofs[2..], &[]), None);

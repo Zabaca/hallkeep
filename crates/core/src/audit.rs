@@ -5,14 +5,14 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{AppId, KeyId, MembershipId, Proven, Reason, Role, SignedInBy};
+use crate::{AgentId, AppId, MembershipId, Proven, Reason, Role, SignedInBy};
 
 /// Who did something.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Actor {
     /// A person, as a member of the organization the entry is for.
     Person(MembershipId),
-    Agent(KeyId),
+    Agent(AgentId),
     /// Whoever runs the installation, at the machine itself.
     Operator,
     /// Hallkeep on its own, such as when a time has come.

@@ -22,14 +22,8 @@ struct Whom {
 }
 
 impl Tx<InOrganization> {
-    pub async fn give_role(
-        &mut self,
-        by: &Acting,
-        to: MembershipId,
-        role: Role,
-        now: OffsetDateTime,
-    ) -> Result<()> {
-        let whom = self.may_change(by, to, RoleChange::Give(role), now).await?;
+    pub async fn give_role(&mut self, by: &Acting, to: MembershipId, role: Role) -> Result<()> {
+        let whom = self.may_change(by, to, RoleChange::Give(role)).await?;
         let given = sqlx::query(
             "INSERT INTO membership_roles (organization_id, membership_id, role_id)
             SELECT organization_id, $2, id FROM roles
@@ -45,16 +39,8 @@ impl Tx<InOrganization> {
             .await
     }
 
-    pub async fn take_role(
-        &mut self,
-        by: &Acting,
-        from: MembershipId,
-        role: Role,
-        now: OffsetDateTime,
-    ) -> Result<()> {
-        let whom = self
-            .may_change(by, from, RoleChange::Take(role), now)
-            .await?;
+    pub async fn take_role(&mut self, by: &Acting, from: MembershipId, role: Role) -> Result<()> {
+        let whom = self.may_change(by, from, RoleChange::Take(role)).await?;
         let taken = sqlx::query(
             "DELETE FROM membership_roles h USING roles r
             WHERE h.organization_id = $1 AND h.membership_id = $2
@@ -74,14 +60,15 @@ impl Tx<InOrganization> {
     /// tokens, and the sessions of someone who belongs to no other organization. The organization is
     /// not told whether there were others.
     ///
-    /// Roles, groups and access go too, so that someone who comes back begins with nothing.
+    /// Roles, groups and access go too, which the database sees to, so that someone who comes back
+    /// begins with nothing.
     pub async fn end_membership(
         mut self,
         by: &Acting,
         id: MembershipId,
         now: OffsetDateTime,
     ) -> Result<Self> {
-        let whom = self.may_change(by, id, RoleChange::End, now).await?;
+        let whom = self.may_change(by, id, RoleChange::End).await?;
         for sql in [
             "UPDATE memberships SET ended_at = $3 WHERE organization_id = $1 AND id = $2",
             "UPDATE app_sessions SET ended_at = $3
@@ -97,17 +84,6 @@ impl Tx<InOrganization> {
                 .bind(self.organization())
                 .bind(id.as_uuid())
                 .bind(now)
-                .execute(self.connection())
-                .await?;
-        }
-        for sql in [
-            "DELETE FROM membership_roles WHERE organization_id = $1 AND membership_id = $2",
-            "DELETE FROM group_members WHERE organization_id = $1 AND membership_id = $2",
-            "DELETE FROM access WHERE organization_id = $1 AND membership_id = $2",
-        ] {
-            sqlx::query(sql)
-                .bind(self.organization())
-                .bind(id.as_uuid())
                 .execute(self.connection())
                 .await?;
         }
@@ -129,7 +105,6 @@ impl Tx<InOrganization> {
         by: &Acting,
         id: MembershipId,
         change: RoleChange,
-        now: OffsetDateTime,
     ) -> Result<Whom> {
         let organization = self.organization();
         if by.organization().as_uuid() != organization {
@@ -145,10 +120,7 @@ impl Tx<InOrganization> {
                 let highest = by.held.last().copied();
                 highest.unwrap_or(Role::Member)
             }),
-            Actor::Agent(id) => {
-                let key = self.key_row(id).await?;
-                key.and_then(|key| key.role_at(now))
-            }
+            Actor::Agent(id) => self.agent_role(id).await?,
             Actor::Operator => Some(by.role()),
             Actor::System => None,
         };
@@ -164,10 +136,7 @@ impl Tx<InOrganization> {
         let other_owner = sqlx::query_scalar(
             "SELECT EXISTS (SELECT FROM membership_roles h
                 JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
-                JOIN memberships m
-                    ON m.organization_id = h.organization_id AND m.id = h.membership_id
-                WHERE h.organization_id = $1 AND h.membership_id <> $2
-                    AND r.key = 'owner' AND m.ended_at IS NULL)",
+                WHERE h.organization_id = $1 AND h.membership_id <> $2 AND r.key = 'owner')",
         )
         .bind(organization)
         .bind(id.as_uuid())
@@ -249,8 +218,8 @@ mod tests {
         store
             .in_organization(organization, |mut tx| async move {
                 match what {
-                    Give(role) => tx.give_role(by, to, role, now).await?,
-                    Take(role) => tx.take_role(by, to, role, now).await?,
+                    Give(role) => tx.give_role(by, to, role).await?,
+                    Take(role) => tx.take_role(by, to, role).await?,
                     End => tx = tx.end_membership(by, to, now).await?,
                 }
                 Ok((tx, ()))
@@ -317,7 +286,7 @@ mod tests {
                 assert_eq!(change(store, org, by, to, what).await, NOT_PERMITTED);
             }
         }
-        let before = "admin:admin ended:member member:member shared:member shared:owner";
+        let before = "admin:admin member:member shared:member shared:owner";
         assert_eq!(held(&fixture).await, before);
 
         for (to, what) in [
@@ -331,8 +300,7 @@ mod tests {
         assert_eq!(auditor.role(), Role::Auditor);
         let up = change(store, org, &auditor, member, Give(Role::Auditor)).await;
         assert_eq!(up, NOT_PERMITTED);
-        let after =
-            "admin:admin ended:member member:auditor member:member shared:member shared:owner";
+        let after = "admin:admin member:auditor member:member shared:member shared:owner";
         assert_eq!(held(&fixture).await, after);
 
         let named = |id: MembershipId, name: &str| format!(r#"{{"id": "{id}", "name": "{name}"}}"#);
@@ -432,16 +400,17 @@ mod tests {
         );
 
         for (end, code) in [
-            ("expires_at = now()", "key_expired"),
-            ("ended_at = now()", "key_ended"),
+            ("keys SET expires_at = now()", "key_expired"),
+            ("agents SET ended_at = now()", "key_ended"),
         ] {
-            database.run(format!("UPDATE keys SET {end}")).await;
-            let refused = change(store, org, &agent, to, Take(Role::Auditor)).await;
-            assert_eq!(refused, NOT_PERMITTED);
+            database.run(format!("UPDATE {end}")).await;
             let now = OffsetDateTime::now_utc();
             let refused = decide_key(store, hash, now).await.unwrap().unwrap_err();
             assert_eq!(refused.code(), code);
         }
+        // Also for what it was let in to do a moment before.
+        let refused = change(store, org, &agent, to, Take(Role::Auditor)).await;
+        assert_eq!(refused, NOT_PERMITTED);
     }
 
     #[tokio::test]
@@ -451,15 +420,6 @@ mod tests {
         let org = a.organization;
         let (one, two) = (a.admin.membership, a.member.membership);
         let operator = Acting::operator(org);
-        // An owner whose membership has ended is none.
-        fixture
-            .database
-            .run(format!(
-                "INSERT INTO membership_roles (organization_id, membership_id, role_id)
-                VALUES ('{org}', '{}', '{}')",
-                a.ended.membership, a.roles.owner
-            ))
-            .await;
         let made = change(store, org, &operator, one, Give(Role::Owner)).await;
         assert_eq!(made, Ok(()));
         let owner = acting(&fixture, org, &a.admin).await;
@@ -489,7 +449,7 @@ mod tests {
             // The loser is no owner any more. As an admin they are too low, else they may nothing.
             assert!(matches!(refused, Error::NotAllowed(_)), "{refused:?}");
             let owners = held(&fixture).await.matches(":owner").count();
-            assert_eq!(owners, 2, "one of them is the ended one's");
+            assert_eq!(owners, 1);
             if matches!(what, Take(_)) {
                 // Again from one owner, who is `one`.
                 let _ = change(store, org, &operator, one, Give(Role::Owner)).await;
@@ -559,7 +519,7 @@ mod tests {
             ("app_sessions WHERE ended_at IS NULL", "6"),
             ("auth_codes WHERE used_at IS NULL", "6"),
             ("refresh_tokens WHERE revoked_at IS NULL", "6"),
-            ("group_members", "4"),
+            ("group_members", "2"),
             ("access", "4"),
         ] {
             assert_eq!(count(&fixture, left.to_owned()).await, there, "{left}");

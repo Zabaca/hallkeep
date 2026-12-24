@@ -18,6 +18,7 @@ use crate::testing::{Fixture, TestDatabase, TestLogin};
 const WHO_MAY: &str = "
 table             | a    | in a | was  | join | system
 access            | siud | s    |      |      |
+agents            | siud |      |      |      |
 app_organizations | siud | s    |      |      | find_app s
 app_sessions      | su   | siu  | su   |      | find_token s
 apps              | siud | s    |      |      | find_app s
@@ -27,7 +28,7 @@ group_members     | siud | s    |      |      |
 groups            | siud | s    |      |      |
 invitations       | siud |      |      |      | find_invitation s
 issuers           | s    | s    | s    |      | setup si, others s
-jobs              | siud |      |      |      | jobs su
+jobs              | siud | i    | i    |      | jobs siu
 key_ring_checks   |      |      |      |      | signing siud
 keys              | siud |      |      |      | find_key s
 membership_roles  | siud | s    |      |      | operator s
@@ -38,7 +39,7 @@ passkeys          |      | siud | siud |      | find_person s
 passwords         |      | siud | siud |      |
 people            |      | siu  | siu  |      | operator su
 person_emails     |      | siud | siud |      | operator s, find_person s
-refresh_tokens    | su   | siu  | su   |      | find_token s
+refresh_tokens    | su   | siu  | su   |      | find_token s, upkeep s
 roles             | siud | s    |      |      | operator s
 second_steps      |      | siud | siud |      |
 session_proofs    |      | si   | si   |      |
@@ -151,8 +152,7 @@ fn insert(table: &Table, row: &str) -> String {
 const WALL: &str = "42501";
 /// What our own triggers answer.
 const TRIGGER: &str = "23001";
-/// What a foreign key answers. It stops a person's row from moving to an organization that they are
-/// not in, because the key holds the organization, the membership and the person together.
+/// What a foreign key answers. It is no wall: whether it stops a row depends on which others exist.
 const FOREIGN_KEY: &str = "23503";
 
 /// Every way through the walls that this finds, attacking A's rows from B and one person's rows from
@@ -236,10 +236,7 @@ async fn breaches(fixture: &Fixture) -> Vec<String> {
                 let answer = attempt(store, scope, sql).await;
                 let refused = match &answer {
                     Ok(rows) => *rows == 0,
-                    Err(state) => {
-                        let otherwise = [TRIGGER, FOREIGN_KEY].contains(&state.as_str());
-                        state == WALL || (what.starts_with("give") && otherwise)
-                    }
+                    Err(state) => state == WALL || (what.starts_with("give") && state == TRIGGER),
                 };
                 if !refused {
                     found.push(format!("{name}: {who} can {what} them ({answer:?})"));
@@ -252,8 +249,81 @@ async fn breaches(fixture: &Fixture) -> Vec<String> {
                 }
             }
         }
+        found.extend(own_rows_elsewhere(fixture, &table).await);
         if text(&mut superuser, all).await != before {
             found.push(format!("{name}: its rows are not what they were"));
+        }
+    }
+    found
+}
+
+/// The other half of `breaches`: rows that are the attacker's own in everything and only name
+/// organization A. A copy of A's row is refused for its person already, which would hide that nobody
+/// looks at its organization.
+async fn own_rows_elsewhere(fixture: &Fixture, table: &Table) -> Vec<String> {
+    let (a, b, store) = (&fixture.a, &fixture.b, &fixture.store);
+    let name = &table.name;
+    let mut superuser = fixture.database.superuser().await;
+    let mut found = Vec::new();
+    if table.organization != Some("organization_id") {
+        return found;
+    }
+    let theirs = a.organization.as_uuid();
+    let named = format!("to_jsonb(t) || jsonb_build_object('organization_id', '{theirs}'");
+
+    // (who, their scope, the rows they try to write)
+    let mut attacks: Vec<(String, Settings, String)> = vec![(
+        "B".to_owned(),
+        organization(b.organization),
+        format!(
+            "SELECT ({named}))::text FROM {name} t WHERE organization_id = '{}'",
+            b.organization
+        ),
+    )];
+    for purpose in System::ALL {
+        let rows = format!("SELECT ({named}))::text FROM {name} t");
+        attacks.push((purpose.name().to_owned(), system(*purpose), rows));
+    }
+    if table.person.is_some() {
+        for (who, someone) in [
+            ("a person in B", b.member.person),
+            ("someone who was in A", a.ended.person),
+        ] {
+            // Their refusal after the membership ended belongs in A's log.
+            if name == "audit_log" && someone == a.ended.person {
+                continue;
+            }
+            let id = someone.as_uuid();
+            let rows = format!("SELECT ({named}, 'person_id', '{id}'))::text FROM {name} t");
+            attacks.push((who.to_owned(), person(someone), rows.clone()));
+            // Someone who was in A and joins B, or who joins B a second time.
+            let scope = joining(b.organization, someone);
+            attacks.push((format!("{who}, joining B,"), scope, rows));
+
+            for scope in [person(someone), scope] {
+                let sql = format!(
+                    "UPDATE {name} SET organization_id = '{theirs}'
+                    WHERE person_id = '{id}' AND organization_id IS DISTINCT FROM '{theirs}'"
+                );
+                let answer = attempt(store, scope, sql).await;
+                let refused = [Ok(0), Err(WALL.to_owned()), Err(TRIGGER.to_owned())];
+                if !refused.contains(&answer) {
+                    found.push(format!(
+                        "{name}: {who} can move their row to A ({answer:?})"
+                    ));
+                }
+            }
+        }
+    }
+    for (who, scope, rows) in attacks {
+        for row in text(&mut superuser, rows).await {
+            let answer = attempt(store, scope, insert(table, &row)).await;
+            if answer != Err(WALL.to_owned()) {
+                found.push(format!(
+                    "{name}: {who} can insert their own row in A ({answer:?})"
+                ));
+                break;
+            }
         }
     }
     found
@@ -422,6 +492,285 @@ async fn a_table_without_walls_is_noticed() {
         .iter()
         .any(|table| breach.starts_with(table))
     }));
+}
+
+/// Each of these policies names the person and the organization, and is cut down to the person.
+#[tokio::test]
+async fn a_policy_that_forgets_the_organization_is_noticed() {
+    let fixture = Fixture::create().await;
+    let mut superuser = fixture.database.superuser().await;
+    for (policy, table) in [
+        ("person_writes", "audit_log"),
+        ("person_creates", "session_proofs"),
+        ("person_creates", "app_sessions"),
+        ("person_creates", "auth_codes"),
+        ("person_creates", "refresh_tokens"),
+        ("person_creates", "subjects"),
+        ("person_creates", "jobs"),
+    ] {
+        let cut = format!(
+            "BEGIN; ALTER POLICY {policy} ON {table} WITH CHECK (person_id = scope_person()); COMMIT"
+        );
+        superuser.execute(AssertSqlSafe(cut)).await.unwrap();
+        let found = breaches(&fixture).await;
+        let says = format!("{table}: a person in B can insert their own row in A");
+        assert!(
+            found.iter().any(|breach| breach.starts_with(&says)),
+            "{table}: {found:#?}"
+        );
+    }
+}
+
+/// `one_way` is a trigger that each table with something for it to hold needs.
+#[tokio::test]
+async fn what_happened_stays_so_on_every_table() {
+    let database = TestDatabase::create().await;
+    Store::open(&database.url()).await.unwrap();
+    let without = text(
+        &mut database.superuser().await,
+        "SELECT DISTINCT c.relname::text FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
+        WHERE c.relnamespace = 'hallkeep'::regnamespace AND c.relkind = 'r'
+            AND a.attname IN ('organization_id', 'person_id', 'membership_id', 'app_session_id',
+                'expires_at', 'used_at', 'revoked_at', 'ended_at', 'done_at')
+            AND NOT EXISTS (SELECT FROM pg_trigger g WHERE g.tgrelid = c.oid AND g.tgname = 'one_way')
+        ORDER BY 1"
+            .to_owned(),
+    )
+    .await;
+    // Nothing in these two ever changes.
+    assert_eq!(without, ["audit_log", "subjects"]);
+}
+
+#[tokio::test]
+async fn what_was_used_or_ended_is_not_taken_back() {
+    let fixture = Fixture::create().await;
+    let (a, b, store) = (&fixture.a, &fixture.b, &fixture.store);
+    let mut superuser = fixture.database.superuser().await;
+    let past = "UPDATE auth_codes SET used_at = now(); UPDATE sessions SET revoked_at = now();
+        UPDATE refresh_tokens SET used_at = now(), revoked_at = now();
+        UPDATE app_sessions SET ended_at = now(); UPDATE keys SET ended_at = now();
+        UPDATE agents SET ended_at = now(); UPDATE jobs SET done_at = now()";
+    superuser.execute(past).await.unwrap();
+
+    let ended = person(a.ended.person);
+    let org = organization(a.organization);
+    let (elsewhere, someone) = (b.organization, b.member.person.as_uuid());
+    let refused = Err(TRIGGER.to_owned());
+    for (scope, table, change) in [
+        (ended, "auth_codes", "used_at = NULL".to_owned()),
+        (
+            ended,
+            "auth_codes",
+            "used_at = used_at + interval '1 hour'".into(),
+        ),
+        (
+            ended,
+            "auth_codes",
+            "expires_at = expires_at + interval '1 second'".into(),
+        ),
+        (
+            ended,
+            "auth_codes",
+            "app_session_id = gen_random_uuid()".into(),
+        ),
+        (ended, "refresh_tokens", "used_at = NULL".into()),
+        (ended, "refresh_tokens", "revoked_at = NULL".into()),
+        (ended, "refresh_tokens", "expires_at = 'infinity'".into()),
+        (ended, "refresh_tokens", "app_id = gen_random_uuid()".into()),
+        (ended, "refresh_tokens", format!("person_id = '{someone}'")),
+        (
+            ended,
+            "refresh_tokens",
+            format!("organization_id = '{elsewhere}'"),
+        ),
+        (ended, "app_sessions", "ended_at = NULL".into()),
+        (ended, "app_sessions", "auth_time = now()".into()),
+        (ended, "app_sessions", "methods = '{passkey,totp}'".into()),
+        (
+            ended,
+            "app_sessions",
+            "membership_id = gen_random_uuid()".into(),
+        ),
+        (
+            ended,
+            "app_sessions",
+            "session_id = gen_random_uuid()".into(),
+        ),
+        (ended, "sessions", "revoked_at = NULL".into()),
+        (org, "app_sessions", "ended_at = NULL".into()),
+        (org, "keys", "ended_at = NULL".into()),
+        (
+            org,
+            "keys",
+            "expires_at = expires_at + interval '1 second'".into(),
+        ),
+        (org, "keys", "agent_id = gen_random_uuid()".into()),
+        (org, "agents", "ended_at = NULL".into()),
+        (org, "jobs", "done_at = NULL".into()),
+    ] {
+        let sql = format!("UPDATE {table} SET {change}");
+        assert_eq!(attempt(store, scope, sql.clone()).await, refused, "{sql}");
+        let error = superuser.execute(AssertSqlSafe(sql.clone())).await;
+        let error = error.unwrap_err();
+        let state = error.as_database_error().unwrap().code().unwrap();
+        assert_eq!(state, TRIGGER, "a superuser: {sql}: {error}");
+    }
+
+    // What is left to change can be: an earlier end, and a browser session that is gone.
+    for sql in [
+        "UPDATE refresh_tokens SET expires_at = now(), used_at = used_at",
+        "UPDATE app_sessions SET session_id = NULL",
+    ] {
+        assert_eq!(attempt(store, ended, sql.into()).await, Ok(1), "{sql}");
+    }
+}
+
+#[tokio::test]
+async fn an_ended_membership_holds_nothing_and_begins_again_only_by_joining() {
+    let fixture = Fixture::create().await;
+    let (a, store) = (&fixture.a, &fixture.store);
+    let org = organization(a.organization);
+    let (id, member) = (a.organization, a.admin.membership);
+    let mut superuser = fixture.database.superuser().await;
+    let join_group = format!(
+        "INSERT INTO group_members (organization_id, group_id, membership_id)
+        VALUES ('{id}', '{}', '{member}')",
+        a.group
+    );
+    superuser
+        .execute(AssertSqlSafe(join_group.clone()))
+        .await
+        .unwrap();
+    let held = "SELECT (SELECT count(*) FROM membership_roles WHERE membership_id = m.id) || ' '
+            || (SELECT count(*) FROM group_members WHERE membership_id = m.id) || ' '
+            || (SELECT count(*) FROM access WHERE membership_id = m.id)
+        FROM memberships m WHERE id = ";
+    let held = format!("{held}'{member}'");
+    assert_eq!(text(&mut superuser, held.clone()).await, ["1 1 1"]);
+
+    // In the transaction that ends it, and undone with it.
+    let end = format!("UPDATE memberships SET ended_at = now() WHERE id = '{member}'");
+    for save in [false, true] {
+        let mut tx = store.begin(org).await.unwrap();
+        tx.connection()
+            .execute(AssertSqlSafe(end.clone()))
+            .await
+            .unwrap();
+        assert_eq!(text(tx.connection(), held.clone()).await, ["0 0 0"]);
+        if save {
+            tx.commit().await.unwrap();
+        } else {
+            drop(tx);
+            assert_eq!(text(&mut superuser, held.clone()).await, ["1 1 1"]);
+        }
+    }
+    assert_eq!(text(&mut superuser, held.clone()).await, ["0 0 0"]);
+
+    let refused = Err(TRIGGER.to_owned());
+    let me = joining(a.organization, a.admin.person);
+    for sql in [
+        join_group,
+        format!(
+            "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+            VALUES ('{id}', '{member}', '{}')",
+            a.roles.member
+        ),
+        format!(
+            "INSERT INTO access (id, organization_id, app_id, membership_id)
+            VALUES (gen_random_uuid(), '{id}', '{}', '{member}')",
+            a.app
+        ),
+    ] {
+        assert_eq!(attempt(store, org, sql.clone()).await, refused, "{sql}");
+        assert_eq!(attempt(store, me, sql.clone()).await, refused, "{sql}");
+    }
+
+    let again = format!("UPDATE memberships SET ended_at = NULL WHERE id = '{member}'");
+    let another = joining(a.organization, a.member.person);
+    assert_eq!(attempt(store, org, again.clone()).await, refused);
+    assert_eq!(attempt(store, another, again.clone()).await, refused);
+    let own = person(a.admin.person);
+    assert_eq!(attempt(store, own, again.clone()).await, Ok(0));
+    assert_eq!(attempt(store, me, again).await, Ok(1));
+    let later = format!("{end} AND ended_at IS NOT NULL");
+    assert_eq!(attempt(store, me, later).await, refused);
+}
+
+/// Of ending a membership and giving it a role at once, one waits for the other.
+#[tokio::test]
+async fn a_membership_being_ended_is_given_nothing_meanwhile() {
+    let fixture = Fixture::create().await;
+    let (a, store) = (&fixture.a, &fixture.store);
+    let org = organization(a.organization);
+    let member = a.member.membership;
+    let mut ending = store.begin(org).await.unwrap();
+    let end = format!("UPDATE memberships SET ended_at = now() WHERE id = '{member}'");
+    ending
+        .connection()
+        .execute(AssertSqlSafe(end))
+        .await
+        .unwrap();
+    let give = format!(
+        "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+        VALUES ('{}', '{member}', '{}')",
+        a.organization, a.roles.admin
+    );
+    let (given, ()) = tokio::join!(attempt(store, org, give), async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        ending.commit().await.unwrap();
+    });
+    assert_eq!(given, Err(TRIGGER.to_owned()));
+}
+
+#[tokio::test]
+async fn work_waits_through_the_closing_of_an_app_and_only_once() {
+    let fixture = Fixture::create().await;
+    let (a, store) = (&fixture.a, &fixture.store);
+    let org = organization(a.organization);
+    let mut superuser = fixture.database.superuser().await;
+    let waiting = "SELECT count(*)::text FROM jobs WHERE organization_id IS NOT NULL";
+    assert_eq!(text(&mut superuser, waiting.into()).await, ["2"]);
+    for close in ["DELETE FROM app_organizations", "DELETE FROM apps"] {
+        superuser.execute(close).await.unwrap();
+        assert_eq!(text(&mut superuser, waiting.into()).await, ["2"], "{close}");
+    }
+
+    let queue = format!(
+        "INSERT INTO jobs (id, organization_id, kind, key)
+        VALUES (gen_random_uuid(), '{}', 'sign_out', 'sign-out-1')",
+        a.organization
+    );
+    let unique = Err("23505".to_owned());
+    assert_eq!(attempt(store, org, queue.clone()).await, unique);
+    // For a person there is no reading back what waits, and this is how to pass over it.
+    let me = person(a.member.person);
+    let mail = |key: &str| {
+        format!(
+            "INSERT INTO jobs (id, person_id, kind, key)
+            VALUES (gen_random_uuid(), '{}', 'recovery_mail', '{key}') ON CONFLICT DO NOTHING",
+            a.member.person.as_uuid()
+        )
+    };
+    assert_eq!(attempt(store, me, mail("recovery-1")).await, Ok(0));
+    assert_eq!(attempt(store, me, mail("recovery-2")).await, Ok(1));
+    superuser
+        .execute("UPDATE jobs SET done_at = now()")
+        .await
+        .unwrap();
+    assert_eq!(attempt(store, org, queue).await, Ok(1));
+    assert_eq!(attempt(store, me, mail("recovery-1")).await, Ok(1));
+
+    // Mail to somebody who is not a person yet.
+    let nobody = "INSERT INTO jobs (id, kind, key) VALUES (gen_random_uuid(), 'sign_up_mail', 'x')";
+    let answer = attempt(store, system(System::Jobs), nobody.into()).await;
+    assert_eq!(answer, Ok(1));
+    for scope in [org, me, system(System::Upkeep)] {
+        let answer = attempt(store, scope, nobody.into()).await;
+        assert_eq!(answer, Err(WALL.to_owned()));
+    }
+    // An organization does not see work about a person, not even about its member.
+    let about_people = "SELECT FROM jobs WHERE person_id IS NOT NULL";
+    assert_eq!(attempt(store, org, about_people.into()).await, Ok(0));
 }
 
 /// Keys are checked behind the walls, so what they compare must not cross organizations.
@@ -616,7 +965,7 @@ async fn rules_hold_whatever_the_program_does() {
         ("the same access twice", org, format!("INSERT INTO access (id, organization_id, app_id, role_id, group_id) VALUES ({new}, '{id}', '{app}', '{app_role}', '{group}')"), UNIQUE),
         ("a role in an app held as a role inside Hallkeep", org, format!("INSERT INTO membership_roles (organization_id, membership_id, role_id) VALUES ('{id}', '{member}', '{app_role}')"), FOREIGN_KEY),
         ("the same, by saying it is not inside", org, format!("INSERT INTO membership_roles (organization_id, membership_id, role_id, inside) VALUES ('{id}', '{member}', '{app_role}', false)"), CHECK),
-        ("a key with a role in an app", org, format!("UPDATE keys SET role_id = '{app_role}'"), FOREIGN_KEY),
+        ("an agent with a role in an app", org, format!("UPDATE agents SET role_id = '{app_role}'"), FOREIGN_KEY),
         ("a role inside Hallkeep that Hallkeep does not know", org, format!("INSERT INTO roles (id, organization_id, key, title) VALUES ({new}, '{id}', 'boss', 'Boss')"), CHECK),
         ("a second role owner", org, format!("INSERT INTO roles (id, organization_id, key, title) VALUES ({new}, '{id}', 'owner', 'Owner')"), UNIQUE),
         ("an app with neither a secret nor PKCE", org, "UPDATE oidc_connections SET client_secret_hash = NULL, pkce_required = false".into(), CHECK),
@@ -692,7 +1041,7 @@ async fn once_a_membership_or_sign_in_has_ended_no_code_can_be_made_for_it() {
             .await,
         );
         let end = format!(
-            "UPDATE app_sessions SET ended_at = now() WHERE id = '{}'",
+            "UPDATE app_sessions SET ended_at = now() WHERE id = '{}' AND ended_at IS NULL",
             a.member.app_session
         );
         superuser.execute(AssertSqlSafe(end)).await.unwrap();
@@ -761,7 +1110,7 @@ async fn a_purpose_finds_only_what_it_is_for() {
     let fixture = Fixture::create().await;
     let store = &fixture.store;
     let mut superuser = fixture.database.superuser().await;
-    let expired = ["sessions", "auth_codes", "refresh_tokens"];
+    let expired = ["sessions", "refresh_tokens"];
     for table in expired {
         let sql = format!("DELETE FROM {table}");
         assert_eq!(attempt(store, system(System::Upkeep), sql).await, Ok(0));
@@ -771,12 +1120,8 @@ async fn a_purpose_finds_only_what_it_is_for() {
             WHERE ctid = (SELECT min(ctid) FROM {table})"
         );
         superuser.execute(AssertSqlSafe(sql)).await.unwrap();
-        for sql in [
-            format!("SELECT FROM {table}"),
-            format!("DELETE FROM {table}"),
-        ] {
-            assert_eq!(attempt(store, system(System::Upkeep), sql).await, Ok(1));
-        }
+        let sql = format!("DELETE FROM {table}");
+        assert_eq!(attempt(store, system(System::Upkeep), sql).await, Ok(1));
     }
 
     // An address that its owner has not confirmed leads to nobody.
@@ -793,5 +1138,47 @@ async fn a_purpose_finds_only_what_it_is_for() {
     assert_eq!(
         attempt(store, finding, find("shared@example.com")).await,
         Ok(0)
+    );
+}
+
+/// A second use of a code has to be recognised for as long as something that came from it works.
+#[tokio::test]
+async fn a_code_is_kept_until_its_tokens_have_ended() {
+    let fixture = Fixture::create().await;
+    let session = fixture.a.member.app_session;
+    let mut superuser = fixture.database.superuser().await;
+    let upkeep = async || {
+        let sql = "DELETE FROM auth_codes".to_owned();
+        attempt(&fixture.store, system(System::Upkeep), sql).await
+    };
+    let of_session = format!("WHERE app_session_id = '{session}'");
+    for (change, goes) in [
+        (
+            "auth_codes SET used_at = now(), expires_at = now() - interval '59 minutes'",
+            0,
+        ),
+        ("refresh_tokens SET used_at = now()", 0),
+        (
+            "auth_codes SET expires_at = now() - interval '61 minutes'",
+            0,
+        ),
+        ("refresh_tokens SET revoked_at = now()", 1),
+    ] {
+        let sql = format!("UPDATE {change} {of_session}");
+        superuser.execute(AssertSqlSafe(sql)).await.unwrap();
+        assert_eq!(upkeep().await, Ok(goes), "{change}");
+    }
+    let other = "UPDATE auth_codes SET expires_at = now() - interval '61 minutes'
+            WHERE expires_at > now();
+        UPDATE refresh_tokens SET expires_at = now()";
+    superuser.execute(other).await.unwrap();
+    let all = text(
+        &mut superuser,
+        "SELECT count(*)::text FROM auth_codes".into(),
+    )
+    .await;
+    assert_eq!(
+        upkeep().await.map(|gone| gone.to_string()),
+        Ok(all[0].clone())
     );
 }

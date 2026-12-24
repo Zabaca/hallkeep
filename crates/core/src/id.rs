@@ -81,10 +81,7 @@ shown_id!(GroupId);
 shown_id!(RoleId);
 shown_id!(AppId);
 shown_id!(AppSessionId);
-shown_id!(
-    /// An agent's key. It is not the secret the agent shows.
-    KeyId
-);
+shown_id!(AgentId);
 
 #[cfg(test)]
 mod tests {
