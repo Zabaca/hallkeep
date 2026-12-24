@@ -388,7 +388,10 @@ mod tests {
         );
 
         for (end, code) in [
-            ("keys SET expires_at = now()", "key_expired"),
+            (
+                "keys SET expires_at = now() - interval '1 second'",
+                "key_expired",
+            ),
             ("agents SET ended_at = now()", "key_ended"),
         ] {
             database.run(format!("UPDATE {end}")).await;
