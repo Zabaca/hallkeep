@@ -94,6 +94,15 @@
   padding-block: var(--space-3);
   cursor: pointer;
 }
+@media (max-width: 53.75rem) {
+  .check {
+    grid-template-columns: 1.5rem minmax(0, 1fr);
+    row-gap: 0;
+  }
+  .check .soft {
+    grid-column: 2;
+  }
+}
 .check + .check {
   border-block-start: 1px solid var(--rule);
 }

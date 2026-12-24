@@ -1,5 +1,5 @@
 //! The console's own addresses, against the running program. What the console shows is gone through in
-//! a browser (`console/program`), so these hold whether it was included or not.
+//! a browser (`tests/browser`), so these hold whether it was included or not.
 
 #![cfg(test)]
 #![allow(clippy::string_slice, reason = "a test may panic")]

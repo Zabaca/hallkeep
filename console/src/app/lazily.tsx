@@ -14,18 +14,18 @@ const LOADED_AGAIN = "hallkeep:loaded-again";
 
 /**
  * A screen that is loaded when it is opened. After Hallkeep was updated, the files that this page
- * knows of are gone: loading the page again gets the new ones. Once, or it would never end.
+ * knows of are gone: loading the page again gets the new ones. Once for each file, whose name is in
+ * how it is loaded, or it would never end.
  */
 const loadOnce =
   <Props,>(load: Loads<Props>): Loads<Props> =>
   async () => {
     try {
-      const loaded = await load();
-      sessionStorage.removeItem(LOADED_AGAIN);
-      return loaded;
+      return await load();
     } catch {
-      if (navigator.onLine && sessionStorage.getItem(LOADED_AGAIN) === null) {
-        sessionStorage.setItem(LOADED_AGAIN, "yes");
+      const file = String(load);
+      if (navigator.onLine && sessionStorage.getItem(LOADED_AGAIN) !== file) {
+        sessionStorage.setItem(LOADED_AGAIN, file);
         loadAgain();
         return new Promise(() => {});
       }

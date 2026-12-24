@@ -22,7 +22,7 @@ export const words: {
     organization_made: "made {organization}",
     recovery_link_made: "made a link with which {owner} can add a new passkey",
     app_opened: "opened {app}",
-    app_refused: "could not open {app}{reason}",
+    app_refused: "was not let in to {app}{reason}",
     role_given: "gave {to} the role {role}",
     role_taken: "took the role {role} from {from}",
     membership_ended: "ended the membership of {member}",

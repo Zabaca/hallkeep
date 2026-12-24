@@ -7,6 +7,9 @@
 .leaves.wide-left {
   grid-template-columns: minmax(0, 7fr) minmax(0, 6fr);
 }
+.leaves.even {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
 .leaf {
   min-width: 0;
   padding: var(--space-7) var(--pad) 4.5rem;
@@ -71,7 +74,7 @@
     border-start-end-radius: 0;
     border-end-end-radius: 0;
   }
-  .leaves:not(.wide-left):not(.alone) > .leaf-thing > .leaf-inner > .way-back {
+  .leaves:not(.wide-left, .even, .alone) > .leaf-thing > .leaf-inner > .way-back {
     display: none;
   }
 }

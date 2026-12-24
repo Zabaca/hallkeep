@@ -104,4 +104,14 @@
   .found {
     max-height: 62vh;
   }
+  .found-item {
+    grid-template-columns: 1.125rem minmax(0, 1fr);
+  }
+  .found-note {
+    grid-column: 2;
+    overflow-wrap: anywhere;
+  }
+  .found-note:empty {
+    display: none;
+  }
 }

@@ -380,7 +380,7 @@ test.describe("the parts", () => {
 
 for (const [view, title, action] of [
   ["not-found", "There is nothing here", "Go to Home"],
-  ["not-allowed", "You cannot open this", "Go to Home"],
+  ["not-allowed", "You cannot open this", "Go to my apps"],
   ["offline", "You are offline", "Try again"],
 ] as const) {
   test(`${view}: says so, and the way on can be reached`, async ({ page }) => {

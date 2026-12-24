@@ -49,6 +49,9 @@ const look = async (
     api.get("/groups", {}, asked, { signal }),
     log ? api.get("/audit-log", {}, { reference: typed.trim(), limit: MOST }, { signal }) : null,
   ]);
+  // Whose name begins with it stands before whose address or middle has it.
+  const first = (items: Found[]) =>
+    items.toSorted((a, b) => +matches(typed, b.title) - +matches(typed, a.title));
   const under = (title: string, next: string | null) =>
     next === null ? title : words.more(title, MOST);
   return [
@@ -63,30 +66,36 @@ const look = async (
     },
     {
       title: under(words.people, people.value.next),
-      items: people.value.items.map((one) => ({
-        id: thingId("person", one.id),
-        kind: "person",
-        title: one.name,
-        note: one.address,
-      })),
+      items: first(
+        people.value.items.map((one) => ({
+          id: thingId("person", one.id),
+          kind: "person",
+          title: one.name,
+          note: one.address,
+        })),
+      ),
     },
     {
       title: under(words.apps, apps.value.next),
-      items: apps.value.items.map((one) => ({
-        id: thingId("app", one.id),
-        kind: "app",
-        title: one.title,
-        note: one.name,
-      })),
+      items: first(
+        apps.value.items.map((one) => ({
+          id: thingId("app", one.id),
+          kind: "app",
+          title: one.title,
+          note: one.name,
+        })),
+      ),
     },
     {
       title: under(words.groups, groups.value.next),
-      items: groups.value.items.map((one) => ({
-        id: thingId("group", one.id),
-        kind: "group",
-        title: one.title,
-        note: one.name,
-      })),
+      items: first(
+        groups.value.items.map((one) => ({
+          id: thingId("group", one.id),
+          kind: "group",
+          title: one.title,
+          note: one.name,
+        })),
+      ),
     },
   ];
 };

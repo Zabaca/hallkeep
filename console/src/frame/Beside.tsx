@@ -85,7 +85,14 @@ export const Beside = ({
   }, [open, onClose]);
 
   const two = open === undefined && other !== undefined;
-  const shape = open !== undefined ? "leaves" : two ? "leaves wide-left" : "leaves alone";
+  const shape =
+    open !== undefined
+      ? other === undefined
+        ? "leaves"
+        : "leaves even"
+      : two
+        ? "leaves wide-left"
+        : "leaves alone";
 
   return (
     <div className={shape} ref={leaves}>

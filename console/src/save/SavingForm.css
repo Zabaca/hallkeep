@@ -3,6 +3,10 @@
   font-size: var(--text-small);
   font-weight: 650;
 }
+/* It is there for a screen reader before it says anything, and takes no room until then. */
+.saved:empty {
+  position: absolute;
+}
 .meanwhile {
   display: grid;
   gap: var(--space-4);

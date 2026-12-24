@@ -47,7 +47,8 @@ export default defineConfig(({ command }) => ({
   base: command === "build" ? "/console/" : "/",
   build: { assetsDir: "_assets", assetsInlineLimit: 0, modulePreload: { polyfill: false } },
   plugins: [react(), englishOnly, compressed],
-  server: { port: 5173, proxy: { [server]: "http://127.0.0.1:8080" } },
+  // Strict, because the server only takes changes from the address it was told is its own.
+  server: { port: 5173, strictPort: true, proxy: { [server]: "http://127.0.0.1:8080" } },
   // Named so that the dev server has them before the first test asks, and never reloads mid-way.
   optimizeDeps: {
     include: ["react", "react-dom/client", "react/jsx-dev-runtime", "react-aria-components"],

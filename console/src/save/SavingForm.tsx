@@ -43,10 +43,15 @@ export function SavingForm<T extends Fields>({
   useEffect(() => {
     if (some) box.current?.focus();
   }, [some]);
+  const save = async () => {
+    await saving.save();
+    // Nothing was sent while there is still one to choose.
+    box.current?.focus();
+  };
   return (
     <Form
       label={label}
-      submit={{ label: submit, busyLabel: busy, action: saving.save }}
+      submit={{ label: submit, busyLabel: busy, action: save }}
       tone={tone ?? "main"}
       unsaved={unsaved}
       aside={
