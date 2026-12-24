@@ -114,14 +114,14 @@ impl Problem {
             Self::NotSetUp => (
                 "not_set_up",
                 "Hallkeep is not set up yet",
-                "Whoever runs it finds a link in what Hallkeep wrote when it started. The command `hallkeep setup-link` makes a new one.",
+                "Whoever runs it finds a link in what Hallkeep wrote when it started. The command \"hallkeep setup-link\" makes a new one.",
             ),
             Self::LinkOver { command } => {
                 return Shown {
                     code: "link_over",
                     title: "This link does not work any more",
                     detail: format!(
-                        "A link works once and for an hour. Whoever runs Hallkeep makes a new one with the command `{command}`."
+                        "A link works once and for an hour. Whoever runs Hallkeep makes a new one with the command \"{command}\"."
                     ),
                     fields: &[],
                     reference: None,
