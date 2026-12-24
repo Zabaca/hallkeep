@@ -1,5 +1,6 @@
 # Grafana, which people sign in to with Hallkeep. README.md beside this says how to start it.
-name: hallkeep-grafana
+# The same Hallkeep that ../../compose.yaml starts, with what is in it.
+name: hallkeep
 
 include:
   - ../../compose.yaml

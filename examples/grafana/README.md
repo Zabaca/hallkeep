@@ -2,20 +2,22 @@
 
 People sign in to Grafana with their passkey, and Hallkeep says who may open it and who is an admin there. You need Docker and `jq`, and a browser on the same machine.
 
+This goes on with the Hallkeep that `docker compose up` starts in the folder of the whole project, with what is in it. If you have none yet, the first line starts it, and the second shows the link to set it up with. All of these are for this folder:
+
 ```sh
-docker compose up --detach
-docker compose logs hallkeep        # the link to set Hallkeep up with
-./add-grafana you@example.com       # the address that you gave when you set it up
+docker compose up --detach --wait
+docker compose logs hallkeep
+./add-grafana you@example.com       # the address that you gave when you set Hallkeep up
 ```
 
-Then open http://localhost:3000. If one of the ports is taken, set `HALLKEEP_PORT` or `GRAFANA_PORT` before the first line, and keep them set.
+Then open http://localhost:3000. If that port is taken, set `GRAFANA_PORT` before the first line, and keep it set. The same goes for `HALLKEEP_PORT`, which has to be what it was when Hallkeep was set up.
 
-[`compose.yaml`](compose.yaml) has every setting that Grafana needs, and [`add-grafana`](add-grafana) every command that Hallkeep needs. To try more of them, from this folder:
+[`compose.yaml`](compose.yaml) has every setting that Grafana needs, and [`add-grafana`](add-grafana) every command that Hallkeep needs. To try more of them:
 
 ```sh
 alias hallkeep='docker compose exec -e HALLKEEP_KEY hallkeep hallkeep'
 hallkeep key create --owner
-export HALLKEEP_KEY=hk_key_...
+read -rs HALLKEEP_KEY && export HALLKEEP_KEY    # paste the key here, and press Enter
 hallkeep group remove-member grafana-admins --person you@example.com   # no longer opens Grafana
 hallkeep audit
 ```
@@ -24,4 +26,21 @@ Someone who has access to Grafana without being in that group is a viewer there.
 
 Grafana keeps its own session once someone is in, so what changes in Hallkeep counts from their next sign-in there.
 
-`docker compose --profile grafana down --volumes` throws all of it away.
+## When the secret is lost
+
+`add-grafana` adds Grafana once, and Hallkeep tells its secret only then. It is in `.env.grafana` beside this. If that file is lost, make another secret, which ends the one before. With the alias and the key from above:
+
+```sh
+hallkeep app new-secret grafana
+```
+
+Write what it prints into `.env.grafana`, and start Grafana with it by `docker compose up --detach grafana`:
+
+```sh
+GF_AUTH_GENERIC_OAUTH_CLIENT_ID=...
+GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET=...
+```
+
+## Throwing it away
+
+`docker compose --profile grafana down --volumes` throws all of it away, Hallkeep and its key ring too.

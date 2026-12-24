@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Adds Grafana to a Hallkeep that has been set up, lets one person open it as an admin there, and
-# starts it:
+# Adds Grafana to the Hallkeep of compose.yaml once that has been set up, lets one person open it as an
+# admin there, and starts it:
 #
 #   ./add-grafana you@example.com
 #
@@ -20,13 +20,27 @@ hallkeep() {
 HALLKEEP_KEY="$(hallkeep key create --owner --days 1 --json | jq -r .secret)"
 export HALLKEEP_KEY
 
-# Only its owner may read the file with the secret.
+# Whatever can be refused is asked before anything is changed.
+hallkeep person show "$person" >/dev/null
+if hallkeep app show grafana >/dev/null 2>&1; then
+  cat >&2 <<'SAID'
+add-grafana: this Hallkeep has Grafana already, and it was left as it is. If Grafana lets nobody in
+because its secret in .env.grafana is lost, make another one, as README.md here says:
+  hallkeep app new-secret grafana
+SAID
+  exit 1
+fi
+
+# Hallkeep tells the secret once. It goes to a file that only its owner may read, and only a whole one
+# takes the place of what is there.
 umask 077
+trap 'rm -f .env.grafana.new' EXIT
 hallkeep app add grafana --title Grafana --redirect "$grafana/login/generic_oauth" \
   --groups-in-id-token --json |
   jq -r '.settings |
     "GF_AUTH_GENERIC_OAUTH_CLIENT_ID=\(.client_id)",
-    "GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET=\(.client_secret)"' >.env.grafana
+    "GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET=\(.client_secret)"' >.env.grafana.new
+mv .env.grafana.new .env.grafana
 
 # Whoever is in this group may open Grafana, and is an admin there (compose.yaml says so).
 hallkeep group add grafana-admins --title "Grafana admins"
