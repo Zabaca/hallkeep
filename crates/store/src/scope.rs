@@ -90,6 +90,24 @@ impl System {
     }
 }
 
+/// What a transaction is for.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Mode {
+    /// Changes, where each statement sees what others have saved by then.
+    Changes,
+    /// Only reading, where all statements see the same moment.
+    OneMoment,
+}
+
+impl Mode {
+    fn begin(self) -> &'static str {
+        match self {
+            Self::Changes => "BEGIN",
+            Self::OneMoment => "BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY",
+        }
+    }
+}
+
 /// What the walls read. All of it is set each time, so nothing is left of a scope before.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Settings {
@@ -181,7 +199,7 @@ impl<S> Tx<S> {
         self.enter(Joining(organization, person)).await
     }
 
-    async fn enter<N: Copy + Into<Settings>>(mut self, scope: N) -> Result<Tx<N>> {
+    pub(crate) async fn enter<N: Copy + Into<Settings>>(mut self, scope: N) -> Result<Tx<N>> {
         let settings: Settings = scope.into();
         self.inner.execute(AssertSqlSafe(settings.sql())).await?;
         Ok(Tx {
@@ -198,6 +216,12 @@ impl<S> Tx<S> {
             .commit()
             .await
             .map_err(|error| Error::from(error).while_saving())
+    }
+}
+
+impl AsPerson {
+    pub(crate) fn new(id: PersonId) -> Self {
+        Self(id)
     }
 }
 
@@ -238,7 +262,7 @@ impl Store {
         W: Fn(Tx<InOrganization>) -> F,
         F: Future<Output = Result<(Tx<E>, T)>>,
     {
-        self.run(InOrganization(id), work).await
+        self.run(Mode::Changes, InOrganization(id), work).await
     }
 
     pub async fn as_person<T, E, W, F>(&self, id: PersonId, work: W) -> Result<T>
@@ -246,7 +270,7 @@ impl Store {
         W: Fn(Tx<AsPerson>) -> F,
         F: Future<Output = Result<(Tx<E>, T)>>,
     {
-        self.run(AsPerson(id), work).await
+        self.run(Mode::Changes, AsPerson(id), work).await
     }
 
     pub async fn joining<T, E, W, F>(
@@ -259,7 +283,8 @@ impl Store {
         W: Fn(Tx<Joining>) -> F,
         F: Future<Output = Result<(Tx<E>, T)>>,
     {
-        self.run(Joining(organization, person), work).await
+        self.run(Mode::Changes, Joining(organization, person), work)
+            .await
     }
 
     pub async fn system<T, E, W, F>(&self, purpose: System, work: W) -> Result<T>
@@ -267,10 +292,10 @@ impl Store {
         W: Fn(Tx<System>) -> F,
         F: Future<Output = Result<(Tx<E>, T)>>,
     {
-        self.run(purpose, work).await
+        self.run(Mode::Changes, purpose, work).await
     }
 
-    async fn run<S, T, E, W, F>(&self, scope: S, work: W) -> Result<T>
+    pub(crate) async fn run<S, T, E, W, F>(&self, mode: Mode, scope: S, work: W) -> Result<T>
     where
         S: Copy + Into<Settings>,
         W: Fn(Tx<S>) -> F,
@@ -279,7 +304,7 @@ impl Store {
         let deadline = Instant::now() + self.patience;
         loop {
             let attempt = async {
-                let tx = timeout_at(deadline, self.begin(scope))
+                let tx = timeout_at(deadline, self.begin_in(mode, scope))
                     .await
                     .unwrap_or(Err(Error::Unavailable))?;
                 let (tx, answer) = work(tx).await?;
@@ -294,9 +319,19 @@ impl Store {
         }
     }
 
+    #[cfg(test)]
     pub(crate) async fn begin<S: Copy + Into<Settings>>(&self, scope: S) -> Result<Tx<S>> {
+        self.begin_in(Mode::Changes, scope).await
+    }
+
+    async fn begin_in<S: Copy + Into<Settings>>(&self, mode: Mode, scope: S) -> Result<Tx<S>> {
         let settings: Settings = scope.into();
-        let statement = format!("BEGIN; {}; {}", self.role.set_local(), settings.sql());
+        let statement = format!(
+            "{}; {}; {}",
+            mode.begin(),
+            self.role.set_local(),
+            settings.sql()
+        );
         let inner = self.pool.begin_with(AssertSqlSafe(statement)).await?;
         Ok(Tx { inner, scope })
     }

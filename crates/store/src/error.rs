@@ -1,3 +1,4 @@
+use hallkeep_core::NotAllowed;
 use sqlx::error::DatabaseError;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -21,6 +22,9 @@ pub enum Error {
     Interrupted,
     #[error("{0}")]
     Taken(Taken),
+    /// Whoever makes the change may not.
+    #[error(transparent)]
+    NotAllowed(#[from] NotAllowed),
     /// It names something that does not exist, or that belongs to another organization. The two are
     /// not told apart.
     #[error(
@@ -99,6 +103,7 @@ impl Error {
             Self::Taken(Taken::GroupMember) => "already_in_group",
             Self::Taken(Taken::MemberRole) => "already_has_role",
             Self::Taken(Taken::Access) => "already_has_access",
+            Self::NotAllowed(why) => why.code(),
             Self::Reference => "not_in_organization",
             Self::Invalid { .. } => "value_not_allowed",
             Self::Refused { .. } => "database_refused",

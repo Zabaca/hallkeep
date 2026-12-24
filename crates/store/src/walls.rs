@@ -18,7 +18,7 @@ use crate::testing::{Fixture, TestDatabase, TestLogin};
 const WHO_MAY: &str = "
 table             | a    | in a | was  | join | system
 access            | siud | s    |      |      |
-app_organizations | siud | s    |      |      |
+app_organizations | siud | s    |      |      | find_app s
 app_sessions      | su   | siu  | su   |      | find_token s
 apps              | siud | s    |      |      | find_app s
 audit_log         | si   | i    | i    |      | operator si, upkeep si

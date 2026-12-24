@@ -170,6 +170,23 @@ pub enum KeyRefused {
     Expired,
 }
 
+impl KeyRow {
+    fn refused(&self, now: OffsetDateTime) -> Option<KeyRefused> {
+        if self.ended_at.is_some() {
+            Some(KeyRefused::Ended)
+        } else if self.expires_at <= now {
+            Some(KeyRefused::Expired)
+        } else {
+            None
+        }
+    }
+
+    /// The role it gives, unless it has ended by `now`.
+    pub fn role_at(&self, now: OffsetDateTime) -> Option<Role> {
+        self.refused(now).is_none().then_some(self.role)
+    }
+}
+
 impl KeyRefused {
     /// A name for programs, which never changes.
     pub fn code(self) -> &'static str {
@@ -192,11 +209,8 @@ pub async fn decide_key<S: KeyStorage>(
 
 fn judge_key(row: Option<KeyRow>, now: OffsetDateTime) -> Result<Acting, KeyRefused> {
     let key = row.ok_or(KeyRefused::Unknown)?;
-    if key.ended_at.is_some() {
-        return Err(KeyRefused::Ended);
-    }
-    if key.expires_at <= now {
-        return Err(KeyRefused::Expired);
+    if let Some(refused) = key.refused(now) {
+        return Err(refused);
     }
     Ok(Acting {
         organization: key.organization,
@@ -384,6 +398,9 @@ mod tests {
             ended_at: Some(now),
             ..key.clone()
         };
+        assert_eq!(key.role_at(now), Some(Role::Auditor));
+        assert_eq!(key.role_at(key.expires_at), None);
+        assert_eq!(ended.role_at(now), None);
         for (row, at, refused) in [
             (None, now, KeyRefused::Unknown),
             (Some(ended), now, KeyRefused::Ended),

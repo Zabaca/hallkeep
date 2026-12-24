@@ -391,7 +391,7 @@ mod tests {
         (-2000_i64..2000).prop_map(|minutes| NOW + Duration::minutes(minutes))
     }
 
-    /// Few organizations, so that they often meet.
+    /// Few organizations, so that they often meet. With what is chosen below, a few in a hundred get in.
     fn an_organization() -> impl Strategy<Value = OrganizationId> {
         (1_u128..4).prop_map(organization)
     }
@@ -404,7 +404,7 @@ mod tests {
             an_organization().prop_map(|of| Proven::SignIn(SignedInBy::OutsideLogin(of))),
             Just(Proven::SecondStep(SecondStep::Totp)),
         ];
-        (proven, 0_i64..2000, 0_i64..500).prop_map(|(proven, age, idle)| ProofRow {
+        (proven, 0_i64..1500, 0_i64..200).prop_map(|(proven, age, idle)| ProofRow {
             proven,
             at: NOW - Duration::minutes(age),
             idle: Duration::minutes(idle),
@@ -413,13 +413,15 @@ mod tests {
 
     prop_compose! {
         fn session()(
-            person_disabled_at in weighted(0.2, time()),
-            revoked_at in weighted(0.2, time()),
-            expires_at in time(),
-            last_seen_at in time(),
-            idle in 0_i64..500,
-            proofs in vec(proof(), 0..4),
+            person_disabled_at in weighted(0.1, time()),
+            revoked_at in weighted(0.1, time()),
+            expires_in in -200_i64..2000,
+            away in 0_i64..300,
+            idle in 0_i64..200,
+            proofs in vec(proof(), 0..5),
         ) -> SessionRow {
+            let expires_at = NOW + Duration::minutes(expires_in);
+            let last_seen_at = NOW - Duration::minutes(away);
             let idle = Duration::minutes(idle);
             SessionRow { person_disabled_at, revoked_at, expires_at, last_seen_at, idle, proofs }
         }
@@ -430,7 +432,7 @@ mod tests {
             methods in btree_set(prop_oneof![
                 Just(Method::Passkey), Just(Method::Password),
                 Just(Method::EmailCode), Just(Method::OutsideLogin),
-            ], 0..4),
+            ], 0..5),
             second_step in any::<bool>(),
             idle_minutes in 0_u16..2000,
             longest_hours in 0_u16..40,
@@ -442,8 +444,8 @@ mod tests {
     prop_compose! {
         fn membership()(
             organization in an_organization(),
-            ended_at in weighted(0.3, time()),
-            rules in weighted(0.9, rules()),
+            ended_at in weighted(0.2, time()),
+            rules in weighted(0.95, rules()),
             inside in vec(proptest::sample::select(&Role::ALL), 0..3),
             access in vec(of(Just("editor".to_owned())), 0..3),
         ) -> MembershipRow {
@@ -461,8 +463,8 @@ mod tests {
 
     prop_compose! {
         fn app()(
-            disabled_at in weighted(0.2, time()),
-            serves in btree_set(an_organization(), 0..4),
+            disabled_at in weighted(0.1, time()),
+            serves in btree_set(an_organization(), 0..5),
         ) -> AppRow {
             let name = Named { id: AppId::new(), name: "Wiki".to_owned() };
             AppRow { name, owner: organization(1), disabled_at, serves }
@@ -472,7 +474,7 @@ mod tests {
     prop_compose! {
         fn rows()(
             session in weighted(0.95, session()),
-            mut memberships in vec(membership(), 0..4),
+            mut memberships in vec(membership(), 0..5),
             app in weighted(0.95, app()),
         ) -> AccessRows {
             // A person has one membership in an organization.
