@@ -648,6 +648,7 @@ mod tests {
         let at = |now| {
             let signed = fixture.signer.sign(&BINDING, &claims, now, LIFETIME);
             let signed = signed.map_err(|error| error.code());
+            assert_eq!(fixture.signer.is_fresh(now), signed.is_ok());
             // Tokens of that moment, so that only the age of the keys is in question.
             let fresh = fixture.stored.open(&fixture.ring, now).unwrap();
             let token = fresh.sign(&BINDING, &claims, now, LIFETIME).unwrap();

@@ -43,7 +43,8 @@ Built 2026-12-24. An app that is given the issuer, its client id and its secret 
 
 | | |
 |---|---|
-| Tests | 21 of the running program as an app sees it, 26 in `oidc`, 6 in the store for codes. The ID token is checked with `jsonwebtoken` against the published keys |
+| Mutants | 317 on this ticket's lines. The first run in CI was green and had judged few of them: the time limit was shorter than the tests, and running into it counts as noticed. With a longer one (`.cargo/mutants.toml`), nine survived. Eight have a test now, and the ninth was a branch that could never run. Ticket 04's run had 15 in `signin` that were not judged either, and they are still to be run |
+| Tests | 22 of the running program as an app sees it, 26 in `oidc`, 6 in the store for codes. The ID token is checked with `jsonwebtoken` against the published keys |
 | In a browser | A small app in `tests/browser/app.ts`, added with the command, signs someone in, in two tabs opened at once too. It checks the ID token by itself. The four new pages at 360 and 1440 px, light and dark, without a finding of axe |
 | Fuzzing | Two minutes each without a crash: 6.9 million authorization requests, 18.6 million token requests. Run with coverage and without the address sanitizer, which needs a nightly compiler |
 | Guards taken out by hand | Reading the profile after the decision gave an app tokens after access was lost. One cookie for all tabs lost the first tab's request. A test failed for each |
@@ -67,7 +68,7 @@ Built 2026-12-24. An app that is given the issuer, its client id and its secret 
 - `core`: the trait `Connections`, the event `app_request_refused`, and the scopes in `app_opened`. `api` says both in its log.
 - `keys`: a cookie for each request, the check for hints, and the two hashes of the standards.
 - `signin`: finds that cookie, and has the page for choosing and three for refusals. `hallkeep` joins the two crates, and passes the signing keys on when they are read again.
-- `.github/workflows/ci.yml`: 16 machines share the mutants.
+- `.github/workflows/ci.yml` and `.cargo/mutants.toml`: 16 machines share the mutants, and each has time to be judged.
 
 **Left**
 

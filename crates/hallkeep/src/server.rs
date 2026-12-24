@@ -348,6 +348,18 @@ mod tests {
         assert!(answer.contains("application/problem+json"));
         assert!(answer.contains("database_unavailable"), "{answer}");
         assert!(started.elapsed() < Duration::from_secs(5));
+        let started = Instant::now();
+        let answer = server.get("/oauth/authorize").await;
+        assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
+        assert!(answer.contains("Hallkeep cannot reach its database"));
+        let answer = server.get("/oauth/userinfo").await;
+        assert!(answer.starts_with("HTTP/1.1 401"), "{answer}");
+        let discovery = "/.well-known/openid-configuration";
+        let answer = server.get(discovery).await;
+        assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
+        assert!(answer.contains("temporarily_unavailable"), "{answer}");
+        // Both wait for it as long as a page does.
+        assert!(started.elapsed() < 3 * PAGE_PATIENCE);
     }
 
     #[tokio::test]
