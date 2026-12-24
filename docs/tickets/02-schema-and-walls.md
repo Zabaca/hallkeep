@@ -36,7 +36,7 @@ Built 2026-12-23. `Store::open` sets a database up and refuses a role that skips
 |---|---|
 | `in_organization` | Its own rows. Not `people`, `person_emails`, `passkeys`, `passwords`, `second_steps`, `sessions` or `session_proofs`, also not of its members |
 | `as_person` | The person's own record, sign-in methods and sessions, and through memberships that have not ended: the organization, their groups, roles and access, and the apps open to it. An ended membership shows only itself and what was signed in with it |
-| `joining` | Both of these, for one organization and one person. The only scope that can create a membership |
+| `joining` | Both of these, for one organization and one person. The only scope that can create a membership, or begin an ended one again |
 | `system(purpose)` | One of eleven purposes, each with the few tables it needs, nearly all read only |
 
 **Where two organizations can meet, and what was done**
@@ -52,7 +52,8 @@ Built 2026-12-23. `Store::open` sets a database up and refuses a role that skips
 
 | | |
 |---|---|
-| Tests in `store` | 45, on Postgres 16, 17 and 18. 15 is refused with a message |
+| Tests in `store` | 58, on Postgres 16, 17 and 18. 15 is refused with a message |
+| PgBouncer 1.26 in transaction mode, two connections to Postgres | three programs starting at once on an empty database, and 50 uses of a code at once |
 | Setup of an empty database | 0.27 s for the whole program |
 | Walls broken on purpose (no policy, an open one, one that checks only reads, a view) | all noticed |
 | By hand with `psql` as a login with `CREATEROLE` on a new Postgres 17 | `hallkeep_app` is made and used; no scope sees 0 rows; changing the log or turning the walls off is refused |
@@ -77,4 +78,31 @@ Built 2026-12-23. `Store::open` sets a database up and refuses a role that skips
 - An owner can open an app to any organization whose id it knows, without asking it. Ticket 42 should ask.
 - Two installations whose logins are both superusers, on one Postgres server, share `hallkeep_app`. A login that could switch to it could read both. Separate servers, or a login each that owns its database, avoid it.
 - A query on a connection that hangs without breaking waits as long as the network does. The request's time limit (ticket 04) has to end it.
-- PgBouncer was not tried.
+- `sessions`, `keys` and `invitations` cannot be made to last longer either. Whoever needs that makes a new one.
+
+## Changed after two reviews, 2026-12-24
+
+**Two holes, both in a person's own scope**
+
+- Someone only in B could write a sign-in proof for A: the policy looked at the person and not at the organization.
+- Someone whose membership in A had ended could move their own codes and tokens into A, and take back that they were used, revoked or ended. Now a trigger on every table (`one_way`) holds for everybody, a superuser too: rows do not change owner, what was used or ended stays so, and nothing is made to last longer.
+- The walls test had missed the first because it only tried copies of A's rows, which were refused for their person already. It now also tries the attacker's own rows with only the organization changed, in every scope. Cutting the organization out of any of seven policies turns it red, `person_writes ON audit_log` among them.
+
+**Also changed in the schema**
+
+- Ending a membership takes its roles, groups and direct access in the same transaction, and an ended one can be given none. It begins again only in the `joining` scope, with nothing.
+- Jobs outlive the app they are about, so `data` has to hold all that the work needs. A job's key counts while it waits. A job may have no organization: a person's scope can queue one about that person (with `ON CONFLICT DO NOTHING` and no `RETURNING`, since it cannot read them), and the purpose `jobs` one about nobody. Only `jobs` reads them.
+- `app_sessions` keep `auth_time` and `methods`. The tokens of one app session are one family, so `refresh_tokens.family` is gone.
+- `agents` are apart from their `keys`, and the audit log names the agent.
+- A used code is kept until no refresh token of its app session works and it has been expired for an hour. Upkeep can remove no other.
+
+**Setup and time limits**
+
+- Setup is one transaction: all of it is done or nothing. Copies that start meanwhile wait up to a minute and then say so (`database_locked`).
+- In every transaction a lock is waited for up to 4 s, and Postgres ends one that does nothing for 5 s. So work in a transaction must not wait for anything slow, such as another server.
+- New messages: `hallkeep_app` with `BYPASSRLS` (what to run), a schema that belongs to another role (`database_schema_of_another`), a newer schema also for a login that was only granted the role, all connections in use (`database_busy`). A zero byte in a text is the caller's mistake (`value_not_allowed`).
+
+**For whoever builds on this**
+
+- `memberships.address` is only what the organization wrote. It must never be sent to an app as a verified address: an admin could write anyone's.
+- **Backups.** `pg_dump` needs a superuser or a login with `BYPASSRLS`. As the tables' owner it stops with an error. With `--enable-row-security` it ends with exit code 0 and a file with none of the rows. Both were tried on Postgres 17.

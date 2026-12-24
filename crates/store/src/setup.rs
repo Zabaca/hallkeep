@@ -554,7 +554,7 @@ mod tests {
     }
 
     async fn open(url: &str) -> Result<Store, SetupError> {
-        Store::open_with(options(url)?, Duration::from_millis(500), 2).await
+        Store::open_with(options(url)?, PATIENCE, 2).await
     }
 
     /// Whom the program works as, in a transaction like any other.
@@ -907,7 +907,8 @@ mod tests {
         }
         // Nothing listens on port 1.
         let started = Instant::now();
-        let error = open("postgres://x:hunter2@127.0.0.1:1/x")
+        let nowhere = options("postgres://x:hunter2@127.0.0.1:1/x").unwrap();
+        let error = Store::open_with(nowhere, Duration::from_millis(500), 2)
             .await
             .err()
             .unwrap();

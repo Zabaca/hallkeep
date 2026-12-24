@@ -33,6 +33,6 @@ Memberships, groups, apps, access, rules and look belong to exactly one organiza
 ## Amended 2026-12-23: whom the database shows a person to
 
 - **An organization never reads the record of a person, their addresses, their sign-in methods or their sessions,** also not of its own members: when they were made, and what is in them, would tell that the person belongs to others. A membership holds the name and address that its organization is shown.
-- **Making a membership takes both.** It is refused unless the transaction names the organization and the person. An organization alone could otherwise make anybody its member and read what follows from that.
+- **Making a membership, or beginning an ended one again, takes both.** It is refused unless the transaction names the organization and the person. An organization alone could otherwise make anybody its member and read what follows from that.
 - **An organization that an app is opened to** reads the app, its roles, and that the app is open to it. The connection with its secret, and which other organizations use the app, stay with the owner. The owner does not see who in the other organization has access.
 - **What has to find an organization first** (an app by the id it sends, a key by its hash) has a scope of its own for each purpose, and sees only the tables that purpose needs.

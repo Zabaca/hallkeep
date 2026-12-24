@@ -401,6 +401,16 @@ mod tests {
             .unwrap()
     }
 
+    /// A store with two connections that gives up early, but not on a slow server while it opens.
+    async fn impatient(fixture: &Fixture, patience: Duration) -> Store {
+        let options = fixture.database.url().parse().unwrap();
+        let mut store = Store::open_with(options, Duration::from_secs(10), 2)
+            .await
+            .unwrap();
+        store.patience = patience;
+        store
+    }
+
     async fn state(connection: &mut PgConnection) -> [String; 5] {
         let row = sqlx::query(
             "SELECT current_user::text, coalesce(current_setting('hallkeep.organization', true), ''),
@@ -735,10 +745,7 @@ mod tests {
     #[tokio::test]
     async fn a_lock_is_not_waited_for_longer_than_anything_else() {
         let fixture = Fixture::create().await;
-        let options = fixture.database.url().parse().unwrap();
-        let store = Store::open_with(options, Duration::from_secs(1), 2)
-            .await
-            .unwrap();
+        let store = impatient(&fixture, Duration::from_secs(1)).await;
         let mut holder = fixture.database.superuser().await;
         let hold = format!(
             "BEGIN; INSERT INTO groups (id, organization_id, name, title)
@@ -755,10 +762,7 @@ mod tests {
     #[tokio::test]
     async fn a_store_with_every_connection_in_use_says_that_it_is_busy() {
         let fixture = Fixture::create().await;
-        let options = fixture.database.url().parse().unwrap();
-        let store = Store::open_with(options, Duration::from_millis(500), 2)
-            .await
-            .unwrap();
+        let store = impatient(&fixture, Duration::from_millis(500)).await;
         let first = store.begin(System::Upkeep).await.unwrap();
         let second = store.begin(System::Upkeep).await.unwrap();
         let (result, runs) = create(&store, &fixture, "sales").await;
