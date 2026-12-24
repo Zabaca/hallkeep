@@ -288,14 +288,27 @@ async fn an_app_signs_someone_in_knowing_only_the_issuer() {
     assert_eq!(id["nonce"], "the app's nonce");
     assert_eq!(number(&id, "exp") - number(&id, "iat"), 300);
     assert!((began - 1..=number(&id, "iat")).contains(&number(&id, "auth_time")));
-    assert_eq!((&id["acr"], &id["amr"]), (&json!("phr"), &json!(["mfa", "pop"])));
+    assert_eq!(
+        (&id["acr"], &id["amr"]),
+        (&json!("phr"), &json!(["mfa", "pop"]))
+    );
     let access = tokens["access_token"].as_str().unwrap();
     let hash = digest(&SHA256, access.as_bytes());
     assert_eq!(id["at_hash"], text(&hash.as_ref()[..16]));
     // What was asked for with a scope is at userinfo, and nothing here says more than it has to.
     let names: Vec<_> = id.as_object().unwrap().keys().cloned().collect();
     let expected = [
-        "acr", "amr", "at_hash", "aud", "auth_time", "exp", "iat", "iss", "nonce", "sid", "sub",
+        "acr",
+        "amr",
+        "at_hash",
+        "aud",
+        "auth_time",
+        "exp",
+        "iat",
+        "iss",
+        "nonce",
+        "sid",
+        "sub",
     ];
     assert_eq!(names, expected);
 
@@ -450,7 +463,10 @@ async fn nobody_is_sent_to_an_address_that_is_not_the_apps() {
             assert_eq!(said["why"], "redirect_address");
             assert_eq!(said["sent"], address);
             assert_eq!(said["allowed"], json!([app.redirect]));
-            assert_eq!((&said["told"], &said["app"]["name"]), (&json!(true), &json!("Wiki")));
+            assert_eq!(
+                (&said["told"], &said["app"]["name"]),
+                (&json!(true), &json!("Wiki"))
+            );
         }
         let changes = [("redirect_uri", address)];
         let page = send(&mut signed_in, "/oauth/authorize", &app.asks(&changes)).await;
@@ -505,7 +521,10 @@ async fn an_app_is_told_what_is_wrong_with_its_request() {
     let (mut signed_in, _) = server.set_up().await;
     let app = connect(&server, "Wiki", true).await;
     for (changes, error) in [
-        (&[("response_type", "token")][..], "unsupported_response_type"),
+        (
+            &[("response_type", "token")][..],
+            "unsupported_response_type",
+        ),
         (&[("response_type", "")], "invalid_request"),
         (&[("response_mode", "fragment")], "invalid_request"),
         (&[("scope", "email")], "invalid_scope"),
@@ -559,7 +578,10 @@ async fn a_code_counts_once_in_time_and_for_its_own_app() {
     let page = wiki.exchange(&server, &used, &[]).await;
     assert_eq!(refused(&page), grant);
     let said = entry(&server, page.json()["reference"].as_str().unwrap()).await;
-    assert_eq!((&said["why"], &said["sent"]), (&json!("code_used"), &Value::Null));
+    assert_eq!(
+        (&said["why"], &said["sent"]),
+        (&json!("code_used"), &Value::Null)
+    );
     let page = userinfo(&server, &tokens["access_token"]).await;
     assert_eq!(refused(&page), (401, "invalid_token".to_owned()));
     assert_eq!(userinfo(&server, &kept["access_token"]).await.status, 200);
@@ -650,7 +672,9 @@ async fn an_app_proves_that_it_is_that_app() {
     let wrong = |header: Option<String>, fields: Vec<(&'static str, String)>| (header, fields);
     let form = |id: &str, secret: &str| {
         let fields = [("client_id", id), ("client_secret", secret)];
-        fields.map(|(name, value)| (name, value.to_owned())).to_vec()
+        fields
+            .map(|(name, value)| (name, value.to_owned()))
+            .to_vec()
     };
     let mut said = Vec::new();
     for (header, fields) in [
@@ -795,6 +819,52 @@ async fn an_app_gets_nothing_for_someone_who_may_not_open_it() {
         let page = browser.get(&app.asking(&[])).await.onward();
         assert!(page.starts_with(onward), "{page}");
     }
+}
+
+/// Holds a table for a moment, so that what an app asks for stops on the way to it, and takes the
+/// access away while it waits.
+async fn lose_access_meanwhile(server: &Server, asked: impl Future<Output = Page>) -> Page {
+    let waits = |kind: &str| {
+        format!(
+            "SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
+            WHERE c.relname = 'person_emails' AND {kind}"
+        )
+    };
+    let until = async |kind: &str| {
+        while server.database.value(waits(kind)).await == "0" {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    let held = server.database.run(
+        "BEGIN; LOCK TABLE person_emails IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(1.5); COMMIT",
+    );
+    let asked = async {
+        until("l.granted AND l.mode = 'AccessExclusiveLock'").await;
+        asked.await
+    };
+    let lost = async {
+        until("NOT l.granted").await;
+        server.database.run("DELETE FROM access").await;
+    };
+    let ((), page, ()) = tokio::join!(held, asked, lost);
+    page
+}
+
+/// Refusal R21: once it was said that their access is gone, nothing that was read before counts.
+#[tokio::test]
+async fn access_that_is_lost_while_an_app_asks_is_gone() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let code = app.code(&browser.get(&app.asking(&[])).await);
+    let page = lose_access_meanwhile(&server, app.exchange(&server, &code, &[])).await;
+    assert_eq!(refused(&page), (400, "invalid_grant".to_owned()));
+
+    let crm = connect(&server, "Crm", true).await;
+    let code = crm.code(&browser.get(&crm.asking(&[])).await);
+    let tokens = crm.tokens(&server, &code).await;
+    let page = lose_access_meanwhile(&server, userinfo(&server, &tokens["access_token"])).await;
+    assert_eq!(refused(&page), (401, "invalid_token".to_owned()));
 }
 
 #[tokio::test]
@@ -942,9 +1012,7 @@ async fn two_tabs_opened_at_once_each_find_their_own_app() {
 
     // The pages too are asked for at once.
     let (mut one, mut two) = (browser.clone(), browser.clone());
-    let (wiki_form, wiki_asked) = one
-        .start(&to_wiki, support::sign_in_fields(&to_wiki))
-        .await;
+    let (wiki_form, wiki_asked) = one.start(&to_wiki, support::sign_in_fields(&to_wiki)).await;
     let (crm_form, crm_asked) = two.start(&to_crm, support::sign_in_fields(&to_crm)).await;
     browser.cookies.extend(one.cookies);
     browser.cookies.extend(two.cookies);

@@ -7,6 +7,10 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# For the targets in `fuzz/` alone.
+fuzz = []
+
 [dependencies]
 axum.workspace = true
 base64.workspace = true

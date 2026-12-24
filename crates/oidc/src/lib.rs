@@ -37,6 +37,8 @@ mod authorize;
 mod claims;
 mod cors;
 mod discovery;
+#[cfg(any(test, feature = "fuzz"))]
+pub mod fuzz;
 mod parameters;
 mod problem;
 mod redirect;

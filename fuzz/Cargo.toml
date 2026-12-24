@@ -1,0 +1,35 @@
+# Fuzz targets for what strangers send. They are a workspace of their own, because nothing that ships
+# needs the fuzzer. What each target checks is in the crate it calls.
+#
+#   cargo install --locked cargo-fuzz
+#   cargo +nightly fuzz run oidc_authorize
+#   cargo +nightly fuzz run oidc_token
+[package]
+name = "hallkeep-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+hallkeep-oidc = { path = "../crates/oidc", features = ["fuzz"] }
+libfuzzer-sys = "0.4.13"
+
+[[bin]]
+name = "oidc_authorize"
+path = "fuzz_targets/oidc_authorize.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "oidc_token"
+path = "fuzz_targets/oidc_token.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

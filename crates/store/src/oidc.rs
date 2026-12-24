@@ -328,3 +328,296 @@ impl Tx<AsPerson> {
         Ok(ended.rows_affected() == 1)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use hallkeep_core::{
+        Decision, PendingRequest, RequestFault, SignIns, decide_access, decide_again,
+    };
+    use time::Duration;
+
+    use super::*;
+    use crate::testing::{Fixture, Member};
+
+    const BROWSER: [u8; 32] = [1; 32];
+
+    fn now() -> OffsetDateTime {
+        OffsetDateTime::now_utc()
+    }
+
+    fn new_code(hash: u8, answers: Option<(RequestId, [u8; 32])>) -> NewCode {
+        NewCode {
+            hash: [hash; 32],
+            expires_at: now() + Duration::minutes(1),
+            redirect_address: "https://wiki.example.com/callback".to_owned(),
+            code_challenge: Some("challenge".to_owned()),
+            nonce: Some("nonce".to_owned()),
+            scopes: vec!["openid".to_owned(), "email".to_owned()],
+            claims: ClaimsAsked {
+                id_token: vec!["groups".to_owned()],
+                userinfo: vec!["email".to_owned()],
+            },
+            answers,
+        }
+    }
+
+    async fn granted(store: &Store, app: AppId, member: &Member) -> Granted {
+        let (person, session) = (member.person, member.session);
+        let decision = decide_access(store, person, app, None, session, now()).await;
+        match decision.unwrap() {
+            Decision::Granted(granted) => granted,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    async fn pending(store: &Store) -> RequestId {
+        let request = PendingRequest {
+            app: None,
+            continue_at: "/oauth/continue".to_owned(),
+            data: "{}".to_owned(),
+        };
+        store.keep_request(BROWSER, &request, now()).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_app_is_found_by_its_client_id_with_all_that_is_set() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let of = |app| format!("SELECT client_id FROM oidc_connections WHERE app_id = '{app}'");
+        let id = fixture.database.value(of(a.app)).await;
+        let app = store.connected_app(&id).await.unwrap().unwrap();
+        assert_eq!((app.app.id, app.owner), (a.app, a.organization));
+        assert_eq!((app.app.name.as_str(), &app.client_id), ("Wiki", &id));
+        assert_eq!(
+            app.redirect_addresses,
+            ["https://wiki.example.com/callback"]
+        );
+        assert!(app.secret.is_some() && app.pkce_required && !app.groups_in_id_token);
+        fixture
+            .database
+            .run(
+                "UPDATE oidc_connections SET client_secret_hash = NULL, groups_in_id_token = true,
+                redirect_addresses = '{http://127.0.0.1/a, https://a.example.com?b}'",
+            )
+            .await;
+        let app = store.connected_app(&id).await.unwrap().unwrap();
+        assert!(app.secret.is_none() && app.groups_in_id_token);
+        assert_eq!(app.redirect_addresses.len(), 2);
+        assert_eq!(store.connected_app("none").await, Ok(None));
+
+        for (origin, is) in [
+            ("https://a.example.com", true),
+            ("http://127.0.0.1", true),
+            ("https://a.example.co", false),
+            ("http://a.example.com", false),
+            ("https://wiki.example.com", false),
+            ("", false),
+        ] {
+            assert_eq!(store.is_origin_of_an_app(origin).await, Ok(is), "{origin}");
+        }
+        fixture
+            .database
+            .run("UPDATE apps SET disabled_at = now()")
+            .await;
+        let origin = "https://a.example.com";
+        assert_eq!(store.is_origin_of_an_app(origin).await, Ok(false));
+    }
+
+    #[tokio::test]
+    async fn a_code_holds_what_was_asked_and_is_told_to_its_own_app() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let me = &a.member;
+        let subject = async || {
+            let profile = store.profile(me.person, a.organization).await;
+            profile.unwrap().subject
+        };
+        let (before, answers) = (subject().await, Some((pending(store).await, BROWSER)));
+        let new = new_code(7, answers);
+        let one = granted(store, a.app, me).await;
+        let issued = store.issue_code(one, &new, now()).await;
+        assert_eq!(issued, Ok(CodeIssued::Issued));
+        let first = subject().await.unwrap();
+        assert!(before.is_none_or(|before| before == first));
+
+        assert_eq!(
+            store.take_code(b.app, [7; 32], now()).await,
+            Ok(CodeTaken::OfAnotherApp)
+        );
+        assert_eq!(
+            store.take_code(a.app, [8; 32], now()).await,
+            Ok(CodeTaken::Unknown)
+        );
+        let taken = store.take_code(a.app, [7; 32], now()).await.unwrap();
+        let CodeTaken::Taken(code) = taken else {
+            panic!("{taken:?}");
+        };
+        assert_eq!(code.person, me.person);
+        assert_eq!(code.redirect_address, new.redirect_address);
+        assert_eq!(code.code_challenge, new.code_challenge);
+        assert_eq!((&code.nonce, &code.scopes), (&new.nonce, &new.scopes));
+        assert_eq!(code.claims, new.claims);
+        let session = store.app_session(code.sid).await;
+        assert_eq!(session, Ok(Some((me.person, code.app_session))));
+        assert_eq!(store.app_session(Uuid::now_v7()).await, Ok(None));
+        let holds = async || {
+            let decided = decide_again(store, me.person, code.app_session, now()).await;
+            decided.unwrap().is_ok()
+        };
+        assert!(holds().await);
+
+        // The second use ends what the first began, and the third finds it over.
+        assert_eq!(
+            store.take_code(a.app, [7; 32], now()).await,
+            Ok(CodeTaken::Used)
+        );
+        assert!(!holds().await);
+        assert_eq!(
+            store.take_code(a.app, [7; 32], now()).await,
+            Ok(CodeTaken::Over)
+        );
+
+        // The next sign-in finds the same id, and an exact end.
+        let new = new_code(9, None);
+        let one = granted(store, a.app, me).await;
+        store.issue_code(one, &new, now()).await.unwrap();
+        assert_eq!(subject().await, Some(first));
+        assert_eq!(
+            store.take_code(a.app, [9; 32], new.expires_at).await,
+            Ok(CodeTaken::Expired)
+        );
+        let in_time = new.expires_at - Duration::seconds(1);
+        let taken = store.take_code(a.app, [9; 32], in_time).await.unwrap();
+        let CodeTaken::Taken(code) = taken else {
+            panic!("{taken:?}");
+        };
+        let ended = store
+            .end_app_session(me.person, code.app_session, now())
+            .await;
+        assert_eq!(ended, Ok(()));
+        let decided = decide_again(store, me.person, code.app_session, now()).await;
+        assert!(decided.unwrap().is_err());
+    }
+
+    /// Whatever ends in between, there is either a code with all that belongs to it or nothing.
+    #[tokio::test]
+    async fn a_request_is_answered_once_and_only_while_the_session_is_open() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let me = &a.member;
+        let counts = async || {
+            let counts = "SELECT concat_ws(' ', (SELECT count(*) FROM auth_codes),
+                (SELECT count(*) FROM app_sessions), (SELECT count(*) FROM pending_requests),
+                (SELECT count(*) FROM audit_log WHERE kind = 'app_opened'))";
+            fixture.database.value(counts).await
+        };
+        let request = pending(store).await;
+        let before = counts().await;
+        for (id, browser, at) in [
+            (request, [2; 32], now()),
+            (RequestId::new(), BROWSER, now()),
+            (request, BROWSER, now() + Duration::hours(2)),
+        ] {
+            let one = granted(store, a.app, me).await;
+            let code = new_code(1, Some((id, browser)));
+            let issued = store.issue_code(one, &code, at).await;
+            assert_eq!(issued, Ok(CodeIssued::RequestOver));
+            assert_eq!(counts().await, before);
+        }
+        let one = granted(store, a.app, me).await;
+        fixture
+            .database
+            .run(format!(
+                "UPDATE sessions SET revoked_at = now() WHERE id = '{}'",
+                me.session.as_uuid()
+            ))
+            .await;
+        let code = new_code(1, Some((request, BROWSER)));
+        let issued = store.issue_code(one, &code, now()).await;
+        assert_eq!(issued, Ok(CodeIssued::SessionOver));
+        assert_eq!(counts().await, before);
+        // The request is still there for when they have signed in again.
+        let kept = store.request(request, BROWSER, now()).await;
+        assert!(kept.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn only_an_address_that_was_shown_to_be_theirs_is_told() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let me = a.member.person;
+        let told = async || {
+            let profile = store.profile(me, a.organization).await.unwrap();
+            assert_eq!(profile.name, "member-a");
+            profile.address
+        };
+        let first = Some("member-a@example.com".to_owned());
+        assert_eq!(told().await, first);
+        // A second one, which became theirs later.
+        fixture
+            .database
+            .run(format!(
+                "INSERT INTO person_emails (id, person_id, address, verified_at) VALUES
+                    ('00000000-0000-7000-8000-000000000000', '{0}', 'a@example.com',
+                        now() + interval '1 minute'),
+                    ('00000000-0000-7000-8000-000000000001', '{0}', 'b@example.com', NULL)",
+                me.as_uuid()
+            ))
+            .await;
+        assert_eq!(told().await, first);
+        fixture
+            .database
+            .run("UPDATE person_emails SET verified_at = NULL")
+            .await;
+        assert_eq!(told().await, None);
+        // The id is the organization's own.
+        let theirs = store.profile(me, fixture.b.organization).await.unwrap();
+        assert_eq!(theirs.subject, None);
+    }
+
+    #[tokio::test]
+    async fn a_wrong_request_is_found_in_the_log_of_the_apps_owner() {
+        let fixture = Fixture::create().await;
+        let store = &fixture.store;
+        let event = Event::AppRequestRefused {
+            app: None,
+            why: RequestFault::AppUnknown,
+            sent: None,
+            allowed: Vec::new(),
+        };
+        let owner = Some(fixture.a.organization);
+        store
+            .app_request_refused(owner, &event, "R1")
+            .await
+            .unwrap();
+        store.app_request_refused(None, &event, "R2").await.unwrap();
+        let log = format!(
+            "SELECT string_agg(concat_ws(' ', reference, actor, details ->> 'why',
+                organization_id = '{}'), ', ' ORDER BY reference)
+            FROM audit_log WHERE kind = 'app_request_refused'",
+            fixture.a.organization
+        );
+        assert_eq!(
+            fixture.database.value(log).await,
+            "R1 person app_unknown t, R2 person app_unknown"
+        );
+    }
+
+    #[tokio::test]
+    async fn codes_are_removed_when_nothing_of_them_is_in_use() {
+        let fixture = Fixture::create().await;
+        let codes = "SELECT count(*) FROM auth_codes";
+        let before = fixture.database.value(codes).await;
+        fixture.store.remove_expired().await.unwrap();
+        assert_eq!(fixture.database.value(codes).await, before);
+        fixture
+            .database
+            .run(
+                "UPDATE auth_codes SET expires_at = now() - interval '61 minutes';
+                UPDATE refresh_tokens SET revoked_at = coalesce(revoked_at, now())",
+            )
+            .await;
+        fixture.store.remove_expired().await.unwrap();
+        assert_eq!(fixture.database.value(codes).await, "0");
+    }
+}

@@ -9,6 +9,9 @@ examine_globs = [
     "crates/store/**",
 ]
 
+# What the fuzz targets call is itself a test, so nothing tests it.
+exclude_globs = ["crates/oidc/src/fuzz.rs"]
+
 # To skip something, add it here with the reason above it:
 # exclude_re = ["impl Debug for"]
 
