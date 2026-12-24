@@ -360,7 +360,7 @@ mod tests {
             ),
             (
                 format!(
-                    "UPDATE sessions SET last_seen_at = now() - interval '1 day 1 second' WHERE id = '{session}'"
+                    "UPDATE sessions SET last_seen_at = now() - interval '86401 seconds' WHERE id = '{session}'"
                 ),
                 format!("UPDATE sessions SET last_seen_at = now() WHERE id = '{session}'"),
                 (Reason::ProofMissing(Missing::SignIn), at_a.clone()),
@@ -427,7 +427,7 @@ mod tests {
             let id = session.as_uuid();
             database
                 .run(format!(
-                    "UPDATE sessions SET {end} = now() WHERE id = '{id}'"
+                    "UPDATE sessions SET {end} = now() - interval '1 second' WHERE id = '{id}'"
                 ))
                 .await;
             assert_eq!(refused(&fixture, &admin, a.app).await, no_session, "{end}");
