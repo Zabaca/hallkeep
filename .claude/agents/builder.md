@@ -28,6 +28,7 @@ You build one ticket, prove it, and open a pull request. The ticket is the spec.
 - Never print a secret. Never publish, release or spend.
 - One plain command per Bash call: no loops, `$(...)` or heredocs. Write files with the file tools.
 - Wait for your own long commands in the foreground (up to ten minutes a call). You are not woken by a background job.
+- Mutants run in CI. On your machine try only the few lines you doubt: a run that is stopped leaves gigabytes behind in the temporary folder (`cargo-mutants-<worktree>-*.tmp`), so remove those with your worktree's name when you finish.
 - Do not start agents of your own.
 
 ## Report
