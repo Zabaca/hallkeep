@@ -6,7 +6,17 @@ An open source login server for companies and for the apps they build, written i
 
 ## Try it
 
-You need Rust, an empty Postgres (16 or later), and a browser on the same machine.
+With Docker and a browser on the same machine:
+
+```sh
+docker compose up
+```
+
+The first time it builds Hallkeep, which takes a few minutes. Then it prints a link. Open it, name your organization, and make a passkey. The link is good for one use and for one hour, and whoever reads the logs of the container can see it.
+
+[examples/grafana](examples/grafana/README.md) goes on from there to a real Grafana that people sign in to with Hallkeep.
+
+Without Docker you need Rust and an empty Postgres (16 or later):
 
 ```sh
 cargo build
@@ -17,9 +27,9 @@ export HALLKEEP_PUBLIC_ADDRESS=http://localhost:8080
 target/debug/hallkeep serve
 ```
 
-It prints a link. Open it, name your organization, and make a passkey. Hallkeep prints the link to standard output and keeps it out of its own log. In a container, standard output is usually collected with the logs, so whoever reads those can see it. It is good for one use and for one hour. For anything but trying it out, the public address is an `https` one that stays the same for good, with a proxy in front that speaks `https`. `hallkeep serve --help` lists the settings, and each of them can come from a file too.
+It prints the link to standard output and keeps it out of its own log. For anything but trying it out, the public address is an `https` one that stays the same for good, with a proxy in front that speaks `https`. `hallkeep serve --help` lists the settings, and each of them can come from a file too.
 
-Then add an app, from another terminal on the same machine with the same variables:
+Then add an app, from another terminal on the same machine with the same variables. With Docker, type `docker compose exec -e HALLKEEP_KEY hallkeep hallkeep` where this says `target/debug/hallkeep`, and leave `HALLKEEP_SERVER` as it is:
 
 ```sh
 target/debug/hallkeep key create --owner

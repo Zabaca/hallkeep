@@ -13,7 +13,7 @@ Then open http://localhost:3000. If one of the ports is taken, set `HALLKEEP_POR
 [`compose.yaml`](compose.yaml) has every setting that Grafana needs, and [`add-grafana`](add-grafana) every command that Hallkeep needs. To try more of them, from this folder:
 
 ```sh
-alias hallkeep='docker compose exec -e HALLKEEP_KEY -e HALLKEEP_SERVER=http://localhost:8080 hallkeep hallkeep'
+alias hallkeep='docker compose exec -e HALLKEEP_KEY hallkeep hallkeep'
 hallkeep key create --owner
 export HALLKEEP_KEY=hk_key_...
 hallkeep group remove-member grafana-admins --person you@example.com   # no longer opens Grafana

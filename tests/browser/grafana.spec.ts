@@ -39,8 +39,7 @@ test.afterAll(({ browserName: _ }, info) => {
 
 /** The command, at the machine itself. */
 function command(key: string, ...words: string[]): string {
-  const variables = ["-e", `HALLKEEP_KEY=${key}`, "-e", "HALLKEEP_SERVER=http://localhost:8080"];
-  return compose("exec", "-T", ...variables, "hallkeep", "hallkeep", ...words);
+  return compose("exec", "-T", "-e", `HALLKEEP_KEY=${key}`, "hallkeep", "hallkeep", ...words);
 }
 
 async function signInToGrafana(page: Page) {
@@ -115,7 +114,14 @@ test("a second start keeps everything and prints no link", async () => {
   compose("down");
   const from = new Date().toISOString();
   compose("up", "--detach");
-  await expect.poll(() => fetch(`${hallkeep}/readyz`).then((a) => a.ok, () => false)).toBe(true);
+  await expect
+    .poll(() =>
+      fetch(`${hallkeep}/readyz`).then(
+        (a) => a.ok,
+        () => false,
+      ),
+    )
+    .toBe(true);
   const said = compose("logs", "--since", from, "hallkeep");
   expect(said).toContain("Hallkeep has started.");
   expect(said).not.toContain("/setup/");

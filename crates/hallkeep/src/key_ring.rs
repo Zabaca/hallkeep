@@ -18,15 +18,12 @@ pub fn new(file: &Path, if_missing: bool) -> Result<String, String> {
             file.join("key-ring").display()
         ));
     }
-    let kept = || Ok(format!("{shown} is there and was left as it is."));
-    if if_missing && file.exists() {
-        return kept();
-    }
     let line = KeyRing::new_line().map_err(|error| error.to_string())?;
     match write_new(file, line.as_bytes()) {
         Ok(()) => {}
-        // Another start was quicker.
-        Err(error) if if_missing && error.kind() == io::ErrorKind::AlreadyExists => return kept(),
+        Err(error) if if_missing && error.kind() == io::ErrorKind::AlreadyExists => {
+            return Ok(format!("{shown} is there and was left as it is."));
+        }
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
             return Err(format!(
                 "{shown} already exists and was left as it is. If it is a key ring in use, keep it. Otherwise give another file name."

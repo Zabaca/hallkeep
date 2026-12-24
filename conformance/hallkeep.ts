@@ -28,7 +28,9 @@ export async function openBrowser() {
 export async function setUp(page: Page) {
   await Device.in(page.context(), page);
   // Made anew, since the one that it printed when it started is not there yet at once.
-  const link = await until(() => linkIn(compose("exec", "-T", "hallkeep", "hallkeep", "setup-link")));
+  const link = await until(() =>
+    linkIn(compose("exec", "-T", "hallkeep", "hallkeep", "setup-link")),
+  );
   await setUpAt(link, page);
   // Nobody can show yet that an address is theirs (ticket 13), and the suite looks at `email`.
   const verified = "UPDATE hallkeep.person_emails SET verified_at = now()";
@@ -48,11 +50,11 @@ async function until<T>(what: () => T): Promise<T> {
 
 /** Adds two apps that the person may open, and gives what the suite has to know of them. */
 export function addApps(redirect: string) {
-  const variables = ["-e", "HALLKEEP_SERVER=http://localhost:8080"];
+  const key: string[] = [];
   const run = (...words: string[]) =>
-    compose("exec", "-T", ...variables, "hallkeep", "hallkeep", ...words);
+    compose("exec", "-T", ...key, "hallkeep", "hallkeep", ...words);
   const { secret } = JSON.parse(run("key", "create", "--owner", "--json"));
-  variables.push("-e", `HALLKEEP_KEY=${secret}`);
+  key.push("-e", `HALLKEEP_KEY=${secret}`);
   const add = (name: string) => {
     // The plan's apps have a secret and no PKCE.
     const words = ["app", "add", name, "--redirect", redirect, "--no-pkce", "--json"];

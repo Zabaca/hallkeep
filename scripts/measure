@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Measures the image as compose.yaml runs it: how long until the setup link, and the memory before and
+# after 1,000 sign-ins to an app, or as many as are given. Needs bun and Docker.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+export COMPOSE_PROJECT_NAME=hallkeep-measure COMPOSE_PROGRESS=quiet
+export HALLKEEP_PORT="${HALLKEEP_PORT:-18082}"
+trap 'docker compose down --volumes --rmi local' EXIT
+
+docker compose build
+docker compose pull --quiet postgres
+docker image inspect --format 'image {{.Size}} bytes on {{.Os}}/{{.Architecture}}' "$COMPOSE_PROJECT_NAME-hallkeep"
+cd tests/browser
+bun install --frozen-lockfile --silent
+bunx playwright install chromium-headless-shell
+bun measure.ts "$@"

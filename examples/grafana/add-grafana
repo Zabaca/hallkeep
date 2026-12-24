@@ -13,7 +13,7 @@ command -v jq >/dev/null || { echo "add-grafana: jq is not installed." >&2; exit
 grafana="http://localhost:${GRAFANA_PORT:-3000}"
 
 hallkeep() {
-  docker compose exec -T -e HALLKEEP_KEY -e HALLKEEP_SERVER=http://localhost:8080 hallkeep hallkeep "$@"
+  docker compose exec -T -e HALLKEEP_KEY hallkeep hallkeep "$@"
 }
 
 # The first key can only be made at the machine Hallkeep runs on. It is good for one day here.

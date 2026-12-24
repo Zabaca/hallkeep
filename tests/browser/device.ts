@@ -5,9 +5,7 @@ import type { BrowserContext, Page } from "@playwright/test";
 
 /** A device with a fingerprint reader, on which every finger is right until it is told otherwise. */
 export class Device {
-  private constructor(
-    private readonly send: (method: string, more?: object) => Promise<unknown>,
-  ) {}
+  private constructor(private readonly send: (method: string, more?: object) => Promise<unknown>) {}
 
   static async in(context: BrowserContext, page: Page): Promise<Device> {
     const session = await context.newCDPSession(page);

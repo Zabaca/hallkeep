@@ -17,6 +17,8 @@ services:
       HALLKEEP_PUBLIC_ADDRESS: http://localhost:${HALLKEEP_PORT:-8080}
       HALLKEEP_DATABASE_URL: postgres://hallkeep:hallkeep@postgres/hallkeep
       HALLKEEP_KEY_RING_FILE: /var/lib/hallkeep/key-ring
+      # For the command: docker compose exec -e HALLKEEP_KEY hallkeep hallkeep whoami
+      HALLKEEP_SERVER: http://localhost:8080
     # Only for this machine. If another program has the port: HALLKEEP_PORT=8090 docker compose up
     ports: ["127.0.0.1:${HALLKEEP_PORT:-8080}:8080"]
     volumes: ["key-ring:/var/lib/hallkeep:ro"]

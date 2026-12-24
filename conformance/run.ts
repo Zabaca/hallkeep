@@ -3,7 +3,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import expected from "./expected.json";
-import { addApps, go, ISSUER, openBrowser, SUITE, setUp, type Shown } from "./hallkeep.ts";
+import { addApps, go, ISSUER, openBrowser, type Shown, SUITE, setUp } from "./hallkeep.ts";
 import * as suite from "./suite.ts";
 
 const PLANS = [
@@ -125,7 +125,9 @@ for (const { name, variant } of PLANS) {
     wrong += row.wrong.length;
     const said = [...row.wrong.map((one) => `**${one}**`), ...row.notes].join("; ");
     lines.push(`| ${row.module} | ${row.result} | ${said} |`);
-    console.log(`${row.wrong.length === 0 ? "ok   " : "WRONG"} ${row.module}: ${row.result} ${said}`);
+    console.log(
+      `${row.wrong.length === 0 ? "ok   " : "WRONG"} ${row.module}: ${row.result} ${said}`,
+    );
   }
 }
 await browser.close();
