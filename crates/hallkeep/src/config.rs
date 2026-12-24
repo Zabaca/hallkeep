@@ -1,0 +1,265 @@
+//! What whoever runs Hallkeep sets, by flag, by variable, or in a file that either of those names.
+//! Everything that is missing or wrong is said at once.
+
+use std::fmt::{self, Write};
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+
+use clap::{Args, ValueEnum};
+use hallkeep_keys::{KeyRing, RingWarning};
+use hallkeep_signin::PublicAddress;
+use zeroize::Zeroizing;
+
+#[derive(Args)]
+pub struct DatabaseSetting {
+    /// Where the database is, such as postgres://name:password@host:5432/database
+    #[arg(long, env = "HALLKEEP_DATABASE_URL", hide_env_values = true)]
+    database_url: Option<String>,
+    /// A file with that in it.
+    #[arg(
+        long,
+        env = "HALLKEEP_DATABASE_URL_FILE",
+        hide_env_values = true,
+        value_name = "FILE"
+    )]
+    database_url_file: Option<PathBuf>,
+}
+
+#[derive(Args)]
+pub struct AddressSetting {
+    /// Where people will reach Hallkeep, such as https://login.example.com. It is permanent once
+    /// Hallkeep has been set up.
+    #[arg(long, env = "HALLKEEP_PUBLIC_ADDRESS")]
+    public_address: Option<String>,
+    /// A file with that in it.
+    #[arg(long, env = "HALLKEEP_PUBLIC_ADDRESS_FILE", value_name = "FILE")]
+    public_address_file: Option<PathBuf>,
+}
+
+#[derive(Args)]
+pub struct ServeSettings {
+    #[command(flatten)]
+    pub database: DatabaseSetting,
+    /// The file that `hallkeep key-ring new` wrote. HALLKEEP_KEY_RING takes its content instead.
+    #[arg(long, env = KeyRing::FILE_VARIABLE, hide_env_values = true, value_name = "FILE")]
+    key_ring_file: Option<PathBuf>,
+    #[command(flatten)]
+    pub address: AddressSetting,
+    /// The address and port to listen on. A proxy that speaks https goes in front of it.
+    /// [default: 127.0.0.1:8080]
+    #[arg(long, env = "HALLKEEP_LISTEN")]
+    listen: Option<String>,
+    /// A file with that in it.
+    #[arg(long, env = "HALLKEEP_LISTEN_FILE", value_name = "FILE")]
+    listen_file: Option<PathBuf>,
+    /// How logs are written.
+    #[arg(long, env = "HALLKEEP_LOG_FORMAT", default_value = "text")]
+    pub log_format: LogFormat,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum LogFormat {
+    /// For people.
+    Text,
+    /// One object on each line, for programs.
+    Json,
+}
+
+pub struct ServeConfig {
+    pub database_url: Zeroizing<String>,
+    pub ring: KeyRing,
+    pub ring_warning: Option<RingWarning>,
+    pub address: PublicAddress,
+    pub listen: SocketAddr,
+}
+
+/// Every setting that is missing or wrong. None of them is shown, since any of them can hold a
+/// secret that was put in the wrong place.
+#[derive(Debug, Default)]
+pub struct Faults(Vec<String>);
+
+impl fmt::Display for Faults {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut said = String::new();
+        for fault in &self.0 {
+            write!(said, "\n  {fault}")?;
+        }
+        match self.0.len() {
+            1 => write!(f, "one setting is missing or wrong.{said}"),
+            count => write!(f, "{count} settings are missing or wrong.{said}"),
+        }
+    }
+}
+
+impl std::error::Error for Faults {}
+
+/// A setting that can be given as itself or in a file.
+struct Setting<'a> {
+    /// What it is, to begin a sentence with.
+    name: &'a str,
+    variable: &'a str,
+    example: &'a str,
+    given: Option<&'a str>,
+    file: Option<&'a Path>,
+}
+
+impl Setting<'_> {
+    /// Its text, or None when it is not given. An empty variable is one that is not set.
+    fn read(&self) -> Result<Option<Zeroizing<String>>, String> {
+        let Self { name, variable, .. } = self;
+        let given = self.given.filter(|given| !given.trim().is_empty());
+        let file = self.file.filter(|file| !file.as_os_str().is_empty());
+        let text = match (given, file) {
+            (None, None) => return Ok(None),
+            (Some(_), Some(_)) => {
+                return Err(format!(
+                    "{name} is given twice. Set {variable} or {variable}_FILE, and not both. [setting_given_twice]"
+                ));
+            }
+            (Some(given), None) => Zeroizing::new(given.to_owned()),
+            (None, Some(file)) => {
+                let read = std::fs::read_to_string(file);
+                Zeroizing::new(read.map_err(|error| {
+                    format!(
+                        "{name} could not be read from the file that {variable}_FILE names ({}). Check that it is there and that Hallkeep may read it. [setting_unreadable]",
+                        error.kind()
+                    )
+                })?)
+            }
+        };
+        Ok(Some(Zeroizing::new(text.trim().to_owned())))
+    }
+
+    fn missing(&self) -> String {
+        let Self {
+            name,
+            variable,
+            example,
+            ..
+        } = self;
+        let flag = variable
+            .trim_start_matches("HALLKEEP_")
+            .replace('_', "-")
+            .to_lowercase();
+        format!(
+            "{name} is not given. Set {variable} to it, such as {example}, or {variable}_FILE to a file with it in, or use --{flag}. [setting_missing]"
+        )
+    }
+}
+
+impl Faults {
+    fn add(&mut self, fault: String) {
+        self.0.push(fault);
+    }
+
+    fn needed(&mut self, setting: &Setting<'_>) -> Option<Zeroizing<String>> {
+        match setting.read() {
+            Ok(Some(text)) => return Some(text),
+            Ok(None) => self.add(setting.missing()),
+            Err(fault) => self.add(fault),
+        }
+        None
+    }
+}
+
+impl DatabaseSetting {
+    fn read(&self, faults: &mut Faults) -> Option<Zeroizing<String>> {
+        faults.needed(&Setting {
+            name: "The database",
+            variable: "HALLKEEP_DATABASE_URL",
+            example: "postgres://name:password@host:5432/database",
+            given: self.database_url.as_deref(),
+            file: self.database_url_file.as_deref(),
+        })
+    }
+
+    /// For a command that needs nothing else.
+    pub fn alone(&self) -> Result<Zeroizing<String>, Faults> {
+        let mut faults = Faults::default();
+        self.read(&mut faults).ok_or(faults)
+    }
+
+    pub fn with(
+        &self,
+        address: &AddressSetting,
+    ) -> Result<(Zeroizing<String>, PublicAddress), Faults> {
+        let mut faults = Faults::default();
+        let url = self.read(&mut faults);
+        let address = address.read(&mut faults);
+        url.zip(address).ok_or(faults)
+    }
+}
+
+impl AddressSetting {
+    fn read(&self, faults: &mut Faults) -> Option<PublicAddress> {
+        let text = faults.needed(&Setting {
+            name: "The public address",
+            variable: "HALLKEEP_PUBLIC_ADDRESS",
+            example: "https://login.example.com",
+            given: self.public_address.as_deref(),
+            file: self.public_address_file.as_deref(),
+        })?;
+        match text.parse() {
+            Ok(address) => Some(address),
+            Err(bad) => {
+                faults.add(format!(
+                    "HALLKEEP_PUBLIC_ADDRESS cannot be used. {bad} [public_address_wrong]"
+                ));
+                None
+            }
+        }
+    }
+}
+
+impl ServeSettings {
+    /// `ring` is the content of [`KeyRing::VARIABLE`], which is no flag: other people on the machine
+    /// can read those.
+    pub fn read(&self, ring: Option<&str>) -> Result<ServeConfig, Faults> {
+        let mut faults = Faults::default();
+        let database_url = self.database.read(&mut faults);
+        let file = self.key_ring_file.as_deref();
+        let file = file.filter(|file| !file.as_os_str().is_empty());
+        let ring = KeyRing::load(file, ring.filter(|ring| !ring.is_empty()));
+        let ring = ring
+            .map_err(|error| faults.add(format!("{error} [{}]", error.code())))
+            .ok();
+        let address = self.address.read(&mut faults);
+        let listen = self.listen(&mut faults);
+        if let (Some(database_url), Some((ring, ring_warning)), Some(address), Some(listen)) =
+            (database_url, ring, address, listen)
+        {
+            Ok(ServeConfig {
+                database_url,
+                ring,
+                ring_warning,
+                address,
+                listen,
+            })
+        } else {
+            Err(faults)
+        }
+    }
+
+    fn listen(&self, faults: &mut Faults) -> Option<SocketAddr> {
+        let setting = Setting {
+            name: "The address to listen on",
+            variable: "HALLKEEP_LISTEN",
+            example: "",
+            given: self.listen.as_deref(),
+            file: self.listen_file.as_deref(),
+        };
+        let text = match setting.read() {
+            Ok(text) => text,
+            Err(fault) => {
+                faults.add(fault);
+                return None;
+            }
+        };
+        let text = text.as_ref().map_or("127.0.0.1:8080", |text| text.as_str());
+        let listen = text.parse().ok();
+        if listen.is_none() {
+            faults.add("HALLKEEP_LISTEN cannot be used. Give a number and a port, such as 127.0.0.1:8080, or 0.0.0.0:8080 for every network of this machine. [listen_wrong]".to_owned());
+        }
+        listen
+    }
+}

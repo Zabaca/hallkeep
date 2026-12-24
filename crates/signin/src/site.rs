@@ -1,0 +1,185 @@
+//! What is known before a handler runs: the installation, and the browser that asks.
+
+use std::sync::Arc;
+
+use axum::extract::{MatchedPath, Request, State};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, HeaderValue, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use hallkeep_core::{PersonId, Session, SignedInBy};
+use hallkeep_keys::{Cookies, RandomToken, TokenKind};
+use time::OffsetDateTime;
+
+use crate::passkeys::Passkeys;
+use crate::problem::Problem;
+use crate::{App, Storage};
+
+/// The installation as it is now.
+pub struct Site {
+    /// The stored issuer, or before setup what will become it.
+    pub issuer: String,
+    pub domain: String,
+    /// What the pages call the place someone signs in to.
+    pub title: String,
+    pub passkeys: Passkeys,
+    pub cookies: Cookies,
+}
+
+/// Who asks, as far as cookies tell.
+pub struct Visitor {
+    pub browser: RandomToken,
+    session: Option<RandomToken>,
+}
+
+/// Handlers take this with `Extension`.
+#[derive(Clone)]
+pub struct Here {
+    pub site: Arc<Site>,
+    pub visitor: Arc<Visitor>,
+}
+
+impl Here {
+    pub fn browser(&self) -> [u8; 32] {
+        *self.visitor.browser.hash().as_bytes()
+    }
+
+    /// An address on this server. `path` begins with a slash.
+    pub fn link(&self, path: &str) -> String {
+        format!("{}{path}", self.site.issuer)
+    }
+
+    /// The session the browser holds, if it is still open.
+    pub async fn session<S: Storage>(&self, app: &App<S>) -> Result<Option<Session>, Problem> {
+        let Some(cookie) = &self.visitor.session else {
+            return Ok(None);
+        };
+        let now = OffsetDateTime::now_utc();
+        let session = app.storage.session(*cookie.hash().as_bytes(), now);
+        session.await.map_err(Problem::failed)
+    }
+
+    /// Starts a session for someone who has just proven who they are, and ends the one the browser
+    /// had. Gives the cookie, or None when the person is disabled.
+    pub async fn start_session<S: Storage>(
+        &self,
+        app: &App<S>,
+        person: PersonId,
+    ) -> Result<Option<HeaderValue>, Problem> {
+        let now = OffsetDateTime::now_utc();
+        let before = self.session(app).await?;
+        let token = RandomToken::new(TokenKind::Session).map_err(Problem::failed)?;
+        let hash = *token.hash().as_bytes();
+        let started = app
+            .storage
+            .start_session(person, SignedInBy::Passkey, hash, now)
+            .await
+            .map_err(Problem::failed)?;
+        if started.is_none() {
+            return Ok(None);
+        }
+        if let Some(before) = before {
+            let ended = app.storage.end_session(before.person, before.id, now);
+            ended.await.map_err(Problem::failed)?;
+        }
+        let cookie = self.site.cookies.set(TokenKind::Session, &token);
+        secret_value(&cookie).map(Some)
+    }
+}
+
+/// A header's value that is not shown when headers are.
+pub fn secret_value(value: &str) -> Result<HeaderValue, Problem> {
+    let mut value = HeaderValue::from_str(value).map_err(Problem::failed)?;
+    value.set_sensitive(true);
+    Ok(value)
+}
+
+/// Runs before each page: finds the installation and the browser, and stops what another site sent.
+pub async fn enter<S: Storage>(
+    State(app): State<App<S>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let (mut parts, body) = request.into_parts();
+    match prepare(&app, &parts).await {
+        Ok((here, new)) => {
+            let cookie = here
+                .site
+                .cookies
+                .set(TokenKind::Browser, &here.visitor.browser);
+            parts.extensions.insert(here);
+            let request = Request::from_parts(parts, body);
+            let mut response = next.run(request).await;
+            if new && let Ok(cookie) = secret_value(&cookie) {
+                response.headers_mut().append(header::SET_COOKIE, cookie);
+            }
+            response
+        }
+        Err(problem) => problem.into_response(),
+    }
+}
+
+/// Also says whether the browser is new here.
+async fn prepare<S: Storage>(app: &App<S>, request: &Parts) -> Result<(Here, bool), Problem> {
+    let installation = app.storage.installation().await.map_err(Problem::failed)?;
+    let for_setup = request
+        .extensions
+        .get::<MatchedPath>()
+        .is_some_and(|path| path.as_str().starts_with("/setup/"));
+    // Until setup is done there is nothing but setup, and after that there is none.
+    let (issuer, domain, title) = match installation {
+        None if for_setup => {
+            let address = &app.address;
+            let title = "Hallkeep".to_owned();
+            (address.to_string(), address.domain().to_owned(), title)
+        }
+        Some(made) if !for_setup => {
+            let title = made
+                .organization
+                .unwrap_or_else(|| made.passkey_domain.clone());
+            (made.issuer, made.passkey_domain, title)
+        }
+        None => return Err(Problem::NotSetUp),
+        Some(_) => return Err(Problem::NotFound),
+    };
+    if !request.method.is_safe() && !sent_by(&issuer, &request.headers) {
+        return Err(Problem::FromElsewhere);
+    }
+    let cookies = Cookies::of(&issuer);
+    let read = |kind| {
+        let sent = request.headers.get_all(header::COOKIE).into_iter();
+        cookies.read(sent.filter_map(|value| value.to_str().ok()), kind)
+    };
+    let known = read(TokenKind::Browser);
+    let new = known.is_none();
+    let browser = match known {
+        Some(browser) => browser,
+        None => RandomToken::new(TokenKind::Browser).map_err(Problem::failed)?,
+    };
+    let visitor = Visitor {
+        browser,
+        session: read(TokenKind::Session),
+    };
+    let site = Site {
+        passkeys: Passkeys::of(&issuer, &domain)?,
+        issuer,
+        domain,
+        title,
+        cookies,
+    };
+    let here = Here {
+        site: Arc::new(site),
+        visitor: Arc::new(visitor),
+    };
+    Ok((here, new))
+}
+
+/// Whether the browser says that one of our own pages sent this. All of today's say so with every
+/// POST, so what says nothing is refused too.
+fn sent_by(issuer: &str, headers: &HeaderMap) -> bool {
+    let mut origins = headers.get_all(header::ORIGIN).into_iter();
+    let same_origin =
+        origins.next().is_some_and(|origin| origin == issuer) && origins.next().is_none();
+    let mut sites = headers.get_all("sec-fetch-site").into_iter();
+    same_origin && sites.all(|site| site == "same-origin")
+}

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+{% include "head.html" %}
+<title>{{ shown.title }}</title>
+</head>
+<body>
+<main class="door">
+<div class="ask">
+<p class="place">Hallkeep</p>
+<div><h1>{{ shown.title }}</h1></div>
+<p class="soft small">{% if let Some(reference) = shown.reference %}If you ask someone for help, give them this number: {{ reference }}.{% endif %}</p>
+</div>
+<div class="answer accent">
+<div>
+<p class="big">{{ shown.detail }}</p>
+{% if shown.code != "not_set_up" && shown.code != "link_over" %}<div class="stack"><a class="b yes" href="/apps">Go to my apps</a></div>{% endif %}
+</div>
+</div>
+</main>
+</body>
+</html>

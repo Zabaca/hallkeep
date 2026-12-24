@@ -1,0 +1,289 @@
+//! What people are told when something is not as it should be. A page for a person, and JSON for the
+//! script of the passkey button, both with a code that never changes.
+
+use askama::Template;
+use axum::Json;
+use axum::extract::Request;
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
+use axum::middleware::Next;
+use axum::response::{Html, IntoResponse, Response};
+use serde::Serialize;
+
+use crate::assets;
+
+/// A field that cannot be taken as it was filled in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct WrongField {
+    /// The field's name on the page.
+    pub name: &'static str,
+    pub message: &'static str,
+}
+
+/// Everything that can be wrong, with the words for it. None of them says whether a person exists.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Problem {
+    NotFound,
+    Method,
+    NotSetUp,
+    /// A setup or recovery link that does not work, with the command that makes another.
+    LinkOver {
+        command: &'static str,
+    },
+    /// The browser says that the request comes from another site, or not where it comes from.
+    FromElsewhere,
+    /// The token of the page is missing, or belongs to another browser cookie.
+    PageOver,
+    Unreadable,
+    TooLong,
+    Fields(Vec<WrongField>),
+    /// The state between a passkey's two steps is not there any more.
+    StepOver,
+    PasskeyNotMade,
+    /// The same whatever was wrong, and whether or not anyone has the passkey (refusal R13).
+    PasskeyRefused {
+        reference: String,
+    },
+    PersonDisabled {
+        reference: String,
+    },
+    /// Adding a passkey needs a sign-in from a moment ago.
+    SignInAgain,
+    TookTooLong,
+    /// The reference finds the line in the log that says what it was.
+    Failed {
+        reference: Option<String>,
+    },
+}
+
+#[derive(Serialize)]
+struct Shown<'a> {
+    code: &'static str,
+    title: &'static str,
+    detail: String,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    fields: &'a [WrongField],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reference: Option<&'a str>,
+}
+
+#[derive(Template)]
+#[template(path = "problem.html")]
+struct ProblemPage<'a> {
+    assets: &'static str,
+    shown: Shown<'a>,
+}
+
+impl Problem {
+    /// Something of ours did not work. What it was goes to the log, and only a number to the person.
+    pub fn failed(error: impl std::fmt::Display) -> Self {
+        let reference = hallkeep_keys::new_reference().ok();
+        tracing::error!(reference, "a page could not be made: {error}");
+        Self::Failed { reference }
+    }
+
+    fn status(&self) -> StatusCode {
+        match self {
+            Self::NotFound | Self::LinkOver { .. } => StatusCode::NOT_FOUND,
+            Self::Method => StatusCode::METHOD_NOT_ALLOWED,
+            Self::NotSetUp | Self::TookTooLong => StatusCode::SERVICE_UNAVAILABLE,
+            Self::FromElsewhere
+            | Self::PageOver
+            | Self::PasskeyRefused { .. }
+            | Self::PersonDisabled { .. }
+            | Self::SignInAgain => StatusCode::FORBIDDEN,
+            Self::Unreadable => StatusCode::BAD_REQUEST,
+            Self::TooLong => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::Fields(_) | Self::PasskeyNotMade => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::StepOver => StatusCode::CONFLICT,
+            Self::Failed { .. } => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+
+    fn shown(&self) -> Shown<'_> {
+        let (code, title, detail) = match self {
+            Self::NotFound => (
+                "page_not_found",
+                "There is no page here",
+                "Check the address, or start again from the first page.",
+            ),
+            Self::Method => (
+                "method_not_allowed",
+                "This address does not take that",
+                "Go back to the page you came from and use its button.",
+            ),
+            Self::NotSetUp => (
+                "not_set_up",
+                "Hallkeep is not set up yet",
+                "Whoever runs it finds a link in what Hallkeep wrote when it started. The command `hallkeep setup-link` makes a new one.",
+            ),
+            Self::LinkOver { command } => {
+                return Shown {
+                    code: "link_over",
+                    title: "This link does not work any more",
+                    detail: format!(
+                        "A link works once and for an hour. Whoever runs Hallkeep makes a new one with the command `{command}`."
+                    ),
+                    fields: &[],
+                    reference: None,
+                };
+            }
+            Self::FromElsewhere => (
+                "request_from_elsewhere",
+                "This did not come from Hallkeep's own page",
+                "Nothing was done. Open Hallkeep at its own address and try there.",
+            ),
+            Self::PageOver => (
+                "page_out_of_date",
+                "This page is out of date",
+                "Nothing was done. Load the page again. If this goes on, allow cookies for this address.",
+            ),
+            Self::Unreadable => (
+                "request_unreadable",
+                "Hallkeep could not read what was sent",
+                "Nothing was done. Load the page again and try once more.",
+            ),
+            Self::TooLong => (
+                "request_too_long",
+                "That is more than Hallkeep takes at once",
+                "Nothing was done. Shorten what you typed and try again.",
+            ),
+            Self::Fields(_) => (
+                "fields_wrong",
+                "Something needs another look",
+                "Look at what is marked, then try again.",
+            ),
+            Self::StepOver => (
+                "passkey_step_over",
+                "That took too long, or was already used",
+                "Nothing was done. Press the button again.",
+            ),
+            Self::PasskeyNotMade => (
+                "passkey_not_made",
+                "The passkey could not be kept",
+                "What your device sent does not fit this page. Press the button again, and use a passkey that asks for your fingerprint, face or screen lock.",
+            ),
+            Self::PasskeyRefused { .. } => (
+                "passkey_refused",
+                "That passkey does not work here",
+                "Try another passkey. If this one used to work, someone who runs Hallkeep can look the number up.",
+            ),
+            Self::PersonDisabled { .. } => (
+                "person_disabled",
+                "Your sign-in is turned off",
+                "Your passkey is right, and nobody can sign in as you at the moment. Someone who runs Hallkeep can turn it on again.",
+            ),
+            Self::SignInAgain => (
+                "sign_in_again",
+                "Sign in again first",
+                "A new passkey opens everything you can open, so Hallkeep asks for a sign-in from the last few minutes. Load the page again.",
+            ),
+            Self::TookTooLong => (
+                "took_too_long",
+                "Hallkeep could not answer in time",
+                "Try again in a moment. Look first whether what you did was done.",
+            ),
+            Self::Failed { .. } => (
+                "failed",
+                "Something went wrong here",
+                "It is a fault of Hallkeep and nothing you did. Try again in a moment.",
+            ),
+        };
+        Shown {
+            code,
+            title,
+            detail: detail.to_owned(),
+            fields: match self {
+                Self::Fields(fields) => fields,
+                _ => &[],
+            },
+            reference: match self {
+                Self::PasskeyRefused { reference } | Self::PersonDisabled { reference } => {
+                    Some(reference)
+                }
+                Self::Failed { reference } => reference.as_deref(),
+                _ => None,
+            },
+        }
+    }
+
+    /// As whoever asked with these headers reads it.
+    pub fn answer(&self, asked: &HeaderMap) -> Response {
+        let script = asked
+            .get(header::ACCEPT)
+            .is_some_and(|accepts| accepts == "application/json");
+        let shown = self.shown();
+        let status = self.status();
+        let mut response = if script {
+            (status, Json(shown)).into_response()
+        } else {
+            let assets = assets::version();
+            match (ProblemPage { assets, shown }).render() {
+                Ok(page) => (status, Html(page)).into_response(),
+                Err(error) => {
+                    tracing::error!("the page for a problem could not be made: {error}");
+                    status.into_response()
+                }
+            }
+        };
+        protect(response.headers_mut());
+        response
+    }
+}
+
+/// Only [`dress`] knows who asked, so it makes the words.
+impl IntoResponse for Problem {
+    fn into_response(self) -> Response {
+        let mut response = self.status().into_response();
+        response.extensions_mut().insert(self);
+        response
+    }
+}
+
+/// Gives each problem its words, and everything the headers that protect it.
+pub async fn dress(request: Request, next: Next) -> Response {
+    let asked = request.headers().clone();
+    let mut response = next.run(request).await;
+    if let Some(problem) = response.extensions_mut().remove::<Problem>() {
+        let mut dressed = problem.answer(&asked);
+        // A cookie that was set on the way, or which methods there are.
+        for (name, value) in response.headers() {
+            if name == header::SET_COOKIE || name == header::ALLOW {
+                dressed.headers_mut().append(name, value.clone());
+            }
+        }
+        return dressed;
+    }
+    protect(response.headers_mut());
+    response
+}
+
+/// `same-origin` for the referrer: with none at all, browsers also hide where a form comes from.
+const PROTECTION: [(HeaderName, HeaderValue); 6] = [
+    (
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(
+            "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+        ),
+    ),
+    (header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY")),
+    (
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    ),
+    (
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("same-origin"),
+    ),
+    (
+        HeaderName::from_static("cross-origin-opener-policy"),
+        HeaderValue::from_static("same-origin"),
+    ),
+    (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+];
+
+fn protect(headers: &mut HeaderMap) {
+    for (name, value) in PROTECTION {
+        // What an asset says of its own caching stays.
+        headers.entry(name).or_insert(value);
+    }
+}

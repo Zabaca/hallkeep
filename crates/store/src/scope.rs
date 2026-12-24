@@ -24,6 +24,9 @@ const IDLE: Duration = Duration::from_secs(5);
 /// ...and a statement waits no longer than this for what another has locked. Together they leave time
 /// to try again before the caller has waited for `Store::patience`.
 const LOCK_WAIT: Duration = Duration::from_secs(4);
+/// No query of ours takes this long. Whoever asked has given up by then, which Postgres does not
+/// notice while it works.
+const LONGEST_STATEMENT: Duration = Duration::from_secs(15);
 
 /// The rows of one organization.
 #[derive(Clone, Copy, Debug)]
@@ -371,10 +374,11 @@ impl Store {
         // Nothing would mean no limit.
         let lock_wait = left.clamp(Duration::from_millis(100), LOCK_WAIT);
         let statement = format!(
-            "{}; {}; {}; {}",
+            "{}; {}; {}; SET LOCAL statement_timeout = {}; {}",
             mode.begin(),
             self.role.set_local(),
             limits(lock_wait, IDLE),
+            LONGEST_STATEMENT.as_millis(),
             settings.sql()
         );
         let begun = timeout_at(deadline, self.pool.begin_with(AssertSqlSafe(statement))).await;
@@ -824,6 +828,26 @@ mod tests {
         assert_eq!((one.0, two.0), (Ok(()), Ok(())));
         let waited = started.elapsed();
         assert!(waited < Duration::from_secs(6), "{waited:?}");
+    }
+
+    #[tokio::test]
+    async fn a_query_that_goes_on_is_ended_and_not_tried_again() {
+        let fixture = Fixture::create().await;
+        let runs = &AtomicU32::new(0);
+        let result = fixture
+            .store
+            .system(System::Upkeep, |mut tx| async move {
+                runs.fetch_add(1, SeqCst);
+                let limit: String = sqlx::query_scalar("SHOW statement_timeout")
+                    .fetch_one(tx.connection())
+                    .await?;
+                assert_eq!(limit, "15s");
+                let slow = "SET LOCAL statement_timeout = 50; SELECT pg_sleep(600)";
+                tx.connection().execute(slow).await?;
+                Ok((tx, ()))
+            })
+            .await;
+        assert_eq!((result, runs.load(SeqCst)), (Err(Error::Busy), 1));
     }
 
     /// Something else holds the name for longer than the caller is to wait.

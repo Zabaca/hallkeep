@@ -1,0 +1,17 @@
+{% extends "door.html" %}
+{% block title %}Set up Hallkeep{% endblock %}
+{% block question %}Set up Hallkeep{% endblock %}
+{% block more %}
+<p class="lede">People will sign in at <b class="address">{{ frame.issuer }}</b></p>
+<p class="lede"><b>This address is permanent.</b> Every passkey and every app is tied to it, so it can never be changed. If it is not the one you want, stop here and start Hallkeep with another.</p>
+{% endblock %}
+{% block note %}You will be the owner of this organization. More people and apps come after this.{% endblock %}
+{% block answer %}
+<form data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/setup/{{ link }}" data-form="{{ frame.form }}" novalidate>
+<div class="f"><label for="organization">Your organization's name</label><input class="in" id="organization" name="organization" autocomplete="organization" required></div>
+<div class="f"><label for="name">Your name</label><input class="in" id="name" name="name" autocomplete="name" required></div>
+<div class="f"><label for="address">Your email address</label><input class="in" id="address" name="address" type="email" autocomplete="email" required></div>
+{% include "trouble.html" %}
+<button class="b yes key">{% include "key.html" %}<span>Make your passkey<small>Then you are signed in as the owner</small></span></button>
+</form>
+{% endblock %}

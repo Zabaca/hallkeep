@@ -1,0 +1,190 @@
+//! What someone who is signed in sees: their apps, why one does not open, and another passkey.
+
+use axum::Extension;
+use axum::extract::{Query, State};
+use axum::response::{IntoResponse, Redirect, Response};
+use hallkeep_core::{
+    Decision, Missing, PendingRequest, PersonId, Proven, Reason, Session, SignedInBy, decide_access,
+};
+use hallkeep_keys::new_reference;
+use serde::Deserialize;
+use time::{Duration, OffsetDateTime};
+use webauthn_rs::prelude::RegisterPublicKeyCredential;
+
+use crate::pages::{AppsPage, Frame, NoAccess, NoAccessPage, PasskeyPage, show};
+use crate::problem::{Problem, WrongField};
+use crate::setup::wrong_title;
+use crate::sign_in::{Asked, onward};
+use crate::site::Here;
+use crate::steps::{Answer, Sent, Step, go};
+use crate::{App, Storage};
+
+/// How old a sign-in may be to add a passkey with. Whoever finds an open browser is not to make
+/// themselves one that lasts.
+const FRESH_FOR: Duration = Duration::minutes(15);
+
+pub async fn front<S: Storage>(
+    State(_): State<App<S>>,
+    Extension(here): Extension<Here>,
+) -> Response {
+    Redirect::to(&here.link("/apps")).into_response()
+}
+
+pub async fn apps<S: Storage>(
+    State(app): State<App<S>>,
+    Extension(here): Extension<Here>,
+) -> Result<Response, Problem> {
+    let Some(session) = here.session(&app).await? else {
+        return Ok(Redirect::to(&here.link("/sign-in")).into_response());
+    };
+    let home = app.storage.home(session.person).await;
+    show(&AppsPage {
+        frame: Frame::of(&here),
+        home: home.map_err(Problem::failed)?,
+    })
+}
+
+/// Says why the app of a pending request does not open. It decides again itself, so that nobody is
+/// refused by an address, and what has changed meanwhile counts.
+pub async fn no_access<S: Storage>(
+    State(app): State<App<S>>,
+    Extension(here): Extension<Here>,
+    Query(asked): Query<Asked>,
+) -> Result<Response, Problem> {
+    let to = |path: &str| Ok(Redirect::to(&here.link(path)).into_response());
+    let Some((id, request)) = app.request(&here, asked.request.as_deref()).await? else {
+        return to("/apps");
+    };
+    let Some(wanted) = request.app else {
+        return to("/apps");
+    };
+    let sign_in = onward("/sign-in", id);
+    let Some(session) = here.session(&app).await? else {
+        return to(&sign_in);
+    };
+    let (person, now) = (session.person, OffsetDateTime::now_utc());
+    let decided = decide_access(&app.storage, person, wanted.id, None, session.id, now).await;
+    let refused = match decided.map_err(Problem::failed)? {
+        Decision::Granted(_) | Decision::Choose(_) => {
+            return to(&onward(&request.continue_at, id));
+        }
+        Decision::Refused(refused) => refused,
+    };
+    let why = match refused.reason {
+        Reason::ProofMissing(Missing::SignIn) => return to(&sign_in),
+        Reason::ProofMissing(_) => NoAccess::AnotherProof,
+        Reason::AppOff => NoAccess::AppOff,
+        Reason::Disabled | Reason::NotAMember | Reason::Ended | Reason::NoAccess => {
+            NoAccess::NotGiven
+        }
+    };
+    let reference = new_reference().map_err(Problem::failed)?;
+    let noted = app
+        .storage
+        .app_refused(person, &wanted, &refused, &reference);
+    noted.await.map_err(Problem::failed)?;
+    let home = app.storage.home(person).await.map_err(Problem::failed)?;
+    show(&NoAccessPage {
+        frame: Frame::of(&here),
+        name: home.name,
+        app: wanted.name,
+        why,
+        request: id.to_string(),
+        reference,
+    })
+}
+
+/// The session, when its person proved a moment ago, here, that it is them. The word of an outside
+/// login is not enough: it would outlast that login.
+async fn fresh<S: Storage>(app: &App<S>, here: &Here) -> Result<Option<Session>, Problem> {
+    let since = OffsetDateTime::now_utc() - FRESH_FOR;
+    let session = here.session(app).await?;
+    Ok(session.filter(|session| {
+        session.proofs.iter().any(|proof| {
+            let own = matches!(proof.proven, Proven::SignIn(by) if !matches!(by, SignedInBy::OutsideLogin(_)));
+            own && proof.at > since
+        })
+    }))
+}
+
+pub async fn passkey_page<S: Storage>(
+    State(app): State<App<S>>,
+    Extension(here): Extension<Here>,
+) -> Result<Response, Problem> {
+    if fresh(&app, &here).await?.is_none() {
+        let back = PendingRequest {
+            app: None,
+            continue_at: "/passkeys/new".to_owned(),
+            data: "{}".to_owned(),
+        };
+        let now = OffsetDateTime::now_utc();
+        let kept = app.storage.keep_request(here.browser(), &back, now);
+        let id = kept.await.map_err(Problem::failed)?;
+        return Ok(Redirect::to(&here.link(&onward("/sign-in", id))).into_response());
+    }
+    show(&PasskeyPage {
+        frame: Frame::of(&here),
+    })
+}
+
+#[derive(Deserialize)]
+pub struct Fields {
+    #[serde(default)]
+    name: String,
+}
+
+pub async fn passkey_start<S: Storage>(
+    State(app): State<App<S>>,
+    Extension(here): Extension<Here>,
+    Sent(fields): Sent<Fields>,
+) -> Result<Response, Problem> {
+    let session = fresh(&app, &here).await?.ok_or(Problem::SignInAgain)?;
+    let name = fields.name.trim().to_owned();
+    if let Some(message) = wrong_title(&name) {
+        let name = "name";
+        return Err(Problem::Fields(vec![WrongField { name, message }]));
+    }
+    let person = session.person;
+    let home = app.storage.home(person).await.map_err(Problem::failed)?;
+    let have = app.storage.passkey_ids(person, &here.site.domain);
+    let have = have.await.map_err(Problem::failed)?;
+    let (options, state) = here.site.passkeys.ask_new(person, &home.name, have)?;
+    let step = Step::Add {
+        state,
+        person: person.as_uuid(),
+        name,
+    };
+    app.ask(&here, &step, options).await
+}
+
+pub async fn passkey_finish<S: Storage>(
+    State(app): State<App<S>>,
+    Extension(here): Extension<Here>,
+    Sent(answer): Sent<Answer<RegisterPublicKeyCredential>>,
+) -> Result<Response, Problem> {
+    let session = fresh(&app, &here).await?.ok_or(Problem::SignInAgain)?;
+    let step = app.step(&here, answer.step).await?;
+    let Step::Add {
+        state,
+        person,
+        name,
+    } = step
+    else {
+        return Err(Problem::StepOver);
+    };
+    // The browser can have changed hands between the two steps.
+    if PersonId::from_uuid(person) != session.person {
+        return Err(Problem::StepOver);
+    }
+    let passkey = here
+        .site
+        .passkeys
+        .read_new(&answer.credential, &state, name)?;
+    let now = OffsetDateTime::now_utc();
+    let domain = &here.site.domain;
+    let added = app
+        .storage
+        .add_passkey(session.person, domain, &passkey, now);
+    added.await.map_err(Problem::failed)?;
+    Ok(go(&here.link("/apps"), None))
+}

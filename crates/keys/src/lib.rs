@@ -6,12 +6,14 @@
 //! What has to be remembered is returned as values to store, and handed back the same way. The
 //! time is always an argument.
 
+mod cookies;
 mod random;
 mod ring;
 mod signed;
 mod signing_key;
 
-pub use random::{RandomToken, TokenHash, TokenKind, WrongToken};
+pub use cookies::Cookies;
+pub use random::{RandomToken, TokenHash, TokenKind, WrongToken, new_reference};
 pub use ring::{
     KeyRing, OpenError, Place, Purpose, RingCheck, RingError, RingWarning, Sealed, Secret,
 };
