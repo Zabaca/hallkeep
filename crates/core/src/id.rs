@@ -83,10 +83,6 @@ shown_id!(AppId);
 shown_id!(AppSessionId);
 shown_id!(AgentId);
 shown_id!(
-    /// An agent's key, which is not the secret in it.
-    KeyId
-);
-shown_id!(
     /// Access that was given once, to a person or a group.
     AccessId
 );
@@ -103,6 +99,10 @@ shown_id!(
     /// What someone was on their way to when they were asked to sign in. It is worth nothing in
     /// another browser.
     RequestId
+);
+shown_id!(
+    /// A key's own id. It is not the secret that an agent sends.
+    KeyId
 );
 
 #[cfg(test)]

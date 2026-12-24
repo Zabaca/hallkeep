@@ -2,9 +2,10 @@
 //! that the machine itself hands out.
 
 use hallkeep_core::{
-    Acting, Actor, AppId, Event, Home, HomePlace, Installation, IssuerId, LINK_LASTS, MembershipId,
-    Named, NewInstallation, NewPasskey, OrganizationId, PendingRequest, PersonId, REQUEST_LASTS,
-    Refused, RequestId, Role, RoleId, STEP_LASTS, SignInRefusal, SignIns, StepId,
+    Actor, AppId, Event, FullySignedIn, Home, HomePlace, Installation, IssuerId, LINK_LASTS,
+    MembershipId, Named, NewInstallation, NewPasskey, OrganizationId, PendingRequest, PersonId,
+    REQUEST_LASTS, Refused, RequestId, Role, RoleId, STEP_LASTS, Session, SignInRefusal, SignIns,
+    StepId,
 };
 use sqlx::Row;
 use time::OffsetDateTime;
@@ -14,6 +15,7 @@ use crate::Store;
 use crate::access::role;
 use crate::error::Result;
 use crate::scope::{AsPerson, InOrganization, Joining, System, Tx};
+use crate::sessions::still_open;
 
 /// An owner who can be recovered, as the operator is shown them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,7 +78,7 @@ impl SignIns for Store {
             tx.create_installation(new, &organization).await?;
 
             let mut tx = tx.in_organization(organization.id).await?;
-            tx.create_roles().await?;
+            let owner = tx.create_roles().await?;
             let id = organization.id;
             let event = Event::OrganizationMade { organization };
             tx.record(Actor::Operator, &event).await?;
@@ -88,10 +90,12 @@ impl SignIns for Store {
             tx.add_passkey(&new.passkey_domain, &new.passkey, now)
                 .await?;
 
-            // The link came from the machine itself, so whoever has it stands for the operator.
             let mut tx = tx.in_organization(id).await?;
-            tx.give_role(&Acting::operator(id), membership, Role::Owner)
-                .await?;
+            let to = Named {
+                id: membership,
+                name: new.name.clone(),
+            };
+            tx.make_first_owner(to, owner).await?;
             Ok((tx.enter(System::Setup).await?, true))
         })
         .await
@@ -178,14 +182,21 @@ impl SignIns for Store {
 
     async fn add_passkey(
         &self,
-        person: PersonId,
+        by: &FullySignedIn,
         domain: &str,
         passkey: &NewPasskey,
         now: OffsetDateTime,
-    ) -> Result<()> {
-        self.as_person(person, |mut tx| async move {
-            tx.add_passkey(domain, passkey, now).await?;
-            Ok((tx, ()))
+    ) -> Result<bool> {
+        self.as_person(by.person(), |mut tx| async move {
+            // Whoever ends the session or disables the person waits, and those who did are seen here.
+            let still = tx.hold_enabled().await?
+                && still_open(by.person(), by.session())
+                    .fetch_one(tx.connection())
+                    .await?;
+            if still {
+                tx.add_passkey(domain, passkey, now).await?;
+            }
+            Ok((tx, still))
         })
         .await
     }
@@ -321,9 +332,9 @@ impl SignIns for Store {
         .await
     }
 
-    async fn home(&self, person: PersonId) -> Result<Home> {
-        self.as_person(person, |mut tx| async move {
-            let home = tx.home().await?;
+    async fn home(&self, session: &Session) -> Result<Home> {
+        self.as_person(session.person, |mut tx| async move {
+            let home = tx.home(session).await?;
             Ok((tx, home))
         })
         .await
@@ -564,8 +575,9 @@ impl Tx<System> {
 }
 
 impl Tx<InOrganization> {
-    /// The roles inside Hallkeep, which every organization has.
-    async fn create_roles(&mut self) -> Result<()> {
+    /// The roles inside Hallkeep, which every organization has. Gives the owner's.
+    async fn create_roles(&mut self) -> Result<RoleId> {
+        let owner = RoleId::new();
         for (role, title) in [
             (Role::Owner, "Owner"),
             (Role::Admin, "Admin"),
@@ -575,14 +587,39 @@ impl Tx<InOrganization> {
             sqlx::query(
                 "INSERT INTO roles (id, organization_id, key, title) VALUES ($1, $2, $3, $4)",
             )
-            .bind(RoleId::new().as_uuid())
+            .bind(
+                if role == Role::Owner {
+                    owner
+                } else {
+                    RoleId::new()
+                }
+                .as_uuid(),
+            )
             .bind(self.organization())
             .bind(role.as_str())
             .bind(title)
             .execute(self.connection())
             .await?;
         }
-        Ok(())
+        Ok(owner)
+    }
+
+    /// Nobody is here yet who could give a role, so this one is not judged like the others. It is
+    /// only for the transaction that makes the installation, which a setup link from the machine
+    /// itself has allowed. So the log names the operator.
+    async fn make_first_owner(&mut self, to: Named<MembershipId>, owner: RoleId) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+            VALUES ($1, $2, $3)",
+        )
+        .bind(self.organization())
+        .bind(to.id.as_uuid())
+        .bind(owner.as_uuid())
+        .execute(self.connection())
+        .await?;
+        let role = Role::Owner;
+        self.record(Actor::Operator, &Event::RoleGiven { to, role })
+            .await
     }
 }
 
@@ -678,13 +715,13 @@ impl Tx<AsPerson> {
         Ok(used.rows_affected() == 1)
     }
 
-    async fn home(&mut self) -> Result<Home> {
+    async fn home(&mut self, session: &Session) -> Result<Home> {
         let name = sqlx::query_scalar("SELECT name::text FROM people WHERE id = $1")
             .bind(self.person())
             .fetch_one(self.connection())
             .await?;
-        let rows: Vec<(String, Vec<String>)> = sqlx::query_as(
-            "SELECT o.title::text, ARRAY(
+        let rows: Vec<(Uuid, String, Vec<String>)> = sqlx::query_as(
+            "SELECT o.id, o.title::text, ARRAY(
                 SELECT r.key::text FROM membership_roles h
                 JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
                 WHERE h.organization_id = m.organization_id AND h.membership_id = m.id
@@ -695,8 +732,12 @@ impl Tx<AsPerson> {
         .bind(self.person())
         .fetch_all(self.connection())
         .await?;
-        let mut places = Vec::new();
-        for (organization, held) in rows {
+        let (mut places, mut shown) = (Vec::new(), Vec::new());
+        for (id, organization, held) in rows {
+            if !session.tells_of(OrganizationId::from_uuid(id)) {
+                continue;
+            }
+            shown.push(id);
             let held: Vec<Role> = held
                 .iter()
                 .map(|name| role(name))
@@ -711,12 +752,14 @@ impl Tx<AsPerson> {
             WHERE a.disabled_at IS NULL AND EXISTS (
                 SELECT FROM memberships m JOIN access x ON x.organization_id = m.organization_id
                 WHERE m.person_id = $1 AND m.ended_at IS NULL AND x.app_id = a.id
+                    AND m.organization_id = ANY($2)
                     AND (x.membership_id = m.id OR x.group_id IN (
                         SELECT i.group_id FROM group_members i
                         WHERE i.organization_id = m.organization_id AND i.membership_id = m.id)))
             ORDER BY lower(a.title), a.id",
         )
         .bind(self.person())
+        .bind(&shown)
         .fetch_all(self.connection())
         .await?;
         Ok(Home { name, places, apps })
@@ -744,12 +787,15 @@ fn short_name(title: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{Decision, Place, Reason, Sessions, SignedInBy, decide_access};
+    use hallkeep_core::{
+        Decision, Place, ProofRow, Proven, Reason, SessionId, Sessions, SignedInBy, decide_access,
+        decide_fully_signed_in,
+    };
     use tokio::task::JoinSet;
 
     use super::*;
     use crate::Error;
-    use crate::testing::{Fixture, TestDatabase};
+    use crate::testing::{Fixture, Member, TestDatabase};
 
     const LINK: [u8; 32] = [7; 32];
     const BROWSER: [u8; 32] = [8; 32];
@@ -778,6 +824,19 @@ mod tests {
         }
     }
 
+    fn session(person: PersonId, by: SignedInBy) -> Session {
+        Session {
+            id: SessionId::new(),
+            person,
+            proofs: vec![ProofRow::new(Proven::SignIn(by), now())],
+        }
+    }
+
+    async fn full(store: &Store, member: &Member) -> FullySignedIn {
+        let decided = decide_fully_signed_in(store, member.person, member.session, now());
+        decided.await.unwrap().unwrap()
+    }
+
     async fn empty() -> (Store, TestDatabase) {
         let database = TestDatabase::create().await;
         (Store::open(&database.url()).await.unwrap(), database)
@@ -797,7 +856,8 @@ mod tests {
         assert_eq!(made.issuer, new.issuer);
         assert_eq!(made.passkey_domain, new.passkey_domain);
         assert_eq!(made.organization, Some(new.organization.clone()));
-        let home = store.home(new.person).await.unwrap();
+        let mine = session(new.person, SignedInBy::Passkey);
+        let home = store.home(&mine).await.unwrap();
         let place = HomePlace {
             organization: new.organization.clone(),
             role: Role::Owner,
@@ -1015,10 +1075,9 @@ mod tests {
             fixture.a.admin.person,
         );
         let domain = "login.example.com";
-        store
-            .add_passkey(me, domain, &passkey(1), now())
-            .await
-            .unwrap();
+        let by = full(store, &fixture.a.member).await;
+        let added = store.add_passkey(&by, domain, &passkey(1), now()).await;
+        assert_eq!(added, Ok(true));
         let find = async |person, domain, id: u8| {
             let found = store.passkey(person, domain, &[id; 16]).await;
             found.unwrap().is_some()
@@ -1029,7 +1088,8 @@ mod tests {
         assert!(!find(me, "other.example.com", 1).await);
         assert!(!find(me, domain, 2).await);
         assert_eq!(store.passkey_ids(me, "other.example.com").await, Ok(vec![]));
-        let again = store.add_passkey(other, domain, &passkey(1), now()).await;
+        let by = full(store, &fixture.a.admin).await;
+        let again = store.add_passkey(&by, domain, &passkey(1), now()).await;
         assert_eq!(again.unwrap_err().code(), "passkey_taken");
     }
 
@@ -1037,10 +1097,10 @@ mod tests {
     async fn a_passkeys_counter_moves_on_once_for_each_use() {
         let fixture = Fixture::create().await;
         let (store, me) = (&fixture.store, fixture.a.member.person);
-        store
-            .add_passkey(me, "login.example.com", &passkey(1), now())
-            .await
-            .unwrap();
+        let by = full(store, &fixture.a.member).await;
+        let domain = "login.example.com";
+        let added = store.add_passkey(&by, domain, &passkey(1), now()).await;
+        assert_eq!(added, Ok(true));
         let (one, two) = (r#"{"counter": 1}"#, r#"{"counter": 2}"#);
         let used = async |person, was, becomes| {
             let used = store.passkey_used(person, &[1; 16], was, becomes, now());
@@ -1150,6 +1210,7 @@ mod tests {
         for sql in [name(a.app, "zeta"), name(b.app, "Alpha")] {
             fixture.database.run(sql).await;
         }
+        let own = |person| session(person, SignedInBy::Passkey);
         let everyone = [
             &a.admin, &a.member, &a.ended, &a.shared, &b.member, &b.ended,
         ];
@@ -1166,7 +1227,7 @@ mod tests {
                         opens.push(title);
                     }
                 }
-                let home = store.home(person).await.unwrap();
+                let home = store.home(&own(person)).await.unwrap();
                 assert_eq!(home.apps, opens);
                 lists.push(opens.len());
             }
@@ -1186,17 +1247,60 @@ mod tests {
             .await;
         assert_eq!(same().await, [0, 0, 0, 0, 0, 0]);
 
-        let home = store.home(fixture.shared).await.unwrap();
+        let home = store.home(&own(fixture.shared)).await.unwrap();
         let places = ["Organization a", "Organization b"].map(|organization| HomePlace {
             organization: organization.to_owned(),
             role: Role::Member,
         });
         assert_eq!(home.places, places);
-        let home = store.home(a.ended.person).await.unwrap();
+        let home = store.home(&own(a.ended.person)).await.unwrap();
         assert_eq!(home.places, []);
         // With more than one organization there is no single title to show.
         let installation = store.installation().await.unwrap().unwrap();
         assert_eq!(installation.organization, None);
+    }
+
+    /// Whoever runs one organization's login could be the one who looks.
+    #[tokio::test]
+    async fn an_outside_login_shows_nothing_of_other_organizations() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let title = format!("UPDATE apps SET title = 'B''s' WHERE id = '{}'", b.app);
+        fixture.database.run(title).await;
+        for (by, places, apps) in [
+            (SignedInBy::Passkey, 2, 2),
+            (SignedInBy::OutsideLogin(a.organization), 1, 1),
+            (SignedInBy::OutsideLogin(OrganizationId::new()), 0, 0),
+        ] {
+            let home = store.home(&session(fixture.shared, by)).await.unwrap();
+            assert_eq!((home.places.len(), home.apps.len()), (places, apps));
+            if let SignedInBy::OutsideLogin(_) = by {
+                let elsewhere = |place: &HomePlace| place.organization == "Organization b";
+                assert!(!home.places.iter().any(elsewhere));
+                assert!(!home.apps.contains(&"B's".to_owned()));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn nobody_adds_a_passkey_whose_sign_in_ended_meanwhile() {
+        for change in [
+            "UPDATE sessions SET revoked_at = now() WHERE id = '{session}'",
+            "UPDATE people SET disabled_at = now() WHERE id = '{person}'",
+        ] {
+            let fixture = Fixture::create().await;
+            let (store, me) = (&fixture.store, &fixture.a.member);
+            let by = full(store, me).await;
+            let change = change
+                .replace("{session}", &me.session.as_uuid().to_string())
+                .replace("{person}", &me.person.as_uuid().to_string());
+            fixture.database.run(&change).await;
+            let domain = "login.example.com";
+            let added = store.add_passkey(&by, domain, &passkey(1), now()).await;
+            assert_eq!(added, Ok(false), "{change}");
+            let have = store.passkey_ids(me.person, domain).await.unwrap();
+            assert!(!have.contains(&passkey(1).credential_id), "{change}");
+        }
     }
 
     #[tokio::test]

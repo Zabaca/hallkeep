@@ -7,7 +7,7 @@ use std::future::Future;
 
 use time::{Duration, OffsetDateTime};
 
-use crate::{AppId, Named, PersonId, RequestId, Role, StepId, Storage};
+use crate::{AppId, FullySignedIn, Named, PersonId, RequestId, Role, Session, StepId, Storage};
 
 /// How long a passkey may take, from asking for it to using it.
 pub const STEP_LASTS: Duration = Duration::minutes(5);
@@ -144,13 +144,15 @@ pub trait SignIns: Storage {
         domain: &str,
     ) -> impl Future<Output = Result<Vec<Vec<u8>>, Self::Error>> + Send;
 
+    /// Adds a passkey for someone who has shown all that it takes to be them. False when their session
+    /// has ended since, or they were disabled.
     fn add_passkey(
         &self,
-        person: PersonId,
+        by: &FullySignedIn,
         domain: &str,
         passkey: &NewPasskey,
         now: OffsetDateTime,
-    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
 
     /// Notes that a passkey was used, and what the library now knows of it. False when that is not
     /// `was` any more: then it was used elsewhere in the same moment, and its counter has moved on.
@@ -196,7 +198,8 @@ pub trait SignIns: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<PendingRequest>, Self::Error>> + Send;
 
-    fn home(&self, person: PersonId) -> impl Future<Output = Result<Home, Self::Error>> + Send;
+    /// What this session may show of its person: see [`Session::tells_of`].
+    fn home(&self, session: &Session) -> impl Future<Output = Result<Home, Self::Error>> + Send;
 
     /// Writes a refused sign-in in the audit log, under the reference that the person is shown.
     /// `person` is None unless the passkey is known to be theirs.

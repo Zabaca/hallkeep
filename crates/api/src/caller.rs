@@ -153,7 +153,7 @@ impl Caller {
                 })
             }
             Self::Person(session) => {
-                let own = storage.organizations_of(session.person).await;
+                let own = storage.organizations_of(&session).await;
                 let own = own.map_err(failed)?;
                 let found = own.iter().find(|one| is(one));
                 let found = found.ok_or_else(Problem::no_organization)?.id;

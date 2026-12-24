@@ -67,7 +67,9 @@ impl Place {
         if !flags && named.is_some() && (server.is_some() || key.is_some()) {
             return Err(Problem::usage(
                 "profile_and_server_given",
-                format!("{PROFILE} is set, and {SERVER} or {KEY} is set too, so it is not clear which of them is meant."),
+                format!(
+                    "{PROFILE} is set, and {SERVER} or {KEY} is set too, so it is not clear which of them is meant."
+                ),
                 "Unset one of the two, or say it with --profile.",
             ));
         }
@@ -80,12 +82,16 @@ impl Place {
             (Some(_), None) => Err(Problem::usage(
                 "key_not_given",
                 "There is a server and no key for it.",
-                format!("Set {KEY}. An admin of the organization makes a key with \"hallkeep key create\". The very first is made on the server's own machine, with \"hallkeep key create --owner\". A saved profile is not looked at when a server is given."),
+                format!(
+                    "Set {KEY}. An admin of the organization makes a key with \"hallkeep key create\". The very first is made on the server's own machine, with \"hallkeep key create --owner\". A saved profile is not looked at when a server is given."
+                ),
             )),
             (None, Some(_)) => Err(Problem::usage(
                 "server_not_given",
                 "There is a key, and nothing says which server it is for.",
-                format!("Set {SERVER}, or give --server, such as https://login.example.com. A saved profile is not looked at when a key is given."),
+                format!(
+                    "Set {SERVER}, or give --server, such as https://login.example.com. A saved profile is not looked at when a key is given."
+                ),
             )),
             (None, None) => self.saved(named.as_deref().unwrap_or("default"), profiles),
         }
@@ -105,14 +111,19 @@ impl Place {
             return Err(Problem::usage(
                 "server_not_given",
                 "Nothing says which Hallkeep to talk to.",
-                format!("Set {SERVER} to its address, such as https://login.example.com, and {KEY} to a key for it. \"hallkeep profile save\" then keeps them for the next time."),
+                format!(
+                    "Set {SERVER} to its address, such as https://login.example.com, and {KEY} to a key for it. \"hallkeep profile save\" then keeps them for the next time."
+                ),
             ));
         }
         let names: Vec<_> = all.keys().map(String::as_str).collect();
         let fix = if names.is_empty() {
             "Nothing is saved yet. \"hallkeep profile save\" saves one.".to_owned()
         } else {
-            format!("Say --profile with one that is there: {}.", names.join(", "))
+            format!(
+                "Say --profile with one that is there: {}.",
+                names.join(", ")
+            )
         };
         Err(Problem::usage(
             "profile_unknown",
@@ -143,8 +154,8 @@ pub fn address(sent: &str, allow_http: bool) -> Result<Url, Problem> {
     if !matches!(url.path(), "" | "/") || url.query().is_some() || url.fragment().is_some() {
         let origin = url.origin().ascii_serialization();
         return wrong(
-            "The server's address goes on after its host.",
-            format!("Give it without what follows: {origin}"),
+            "The server's address has more in it than where the server is.",
+            format!("Give only this much of it: {origin}"),
         );
     }
     if url.scheme() == "http" && !allow_http && !is_this_machine(&url) {
@@ -237,7 +248,11 @@ mod tests {
         let elsewhere = Ok(("https://elsewhere.example.com/".into(), "mine".into()));
         let env_server = (SERVER, "https://elsewhere.example.com");
         let env_key = (KEY, " mine\n");
-        type Case<'a> = (&'a Place, &'a [(&'a str, &'a str)], Result<(String, String), String>);
+        type Case<'a> = (
+            &'a Place,
+            &'a [(&'a str, &'a str)],
+            Result<(String, String), String>,
+        );
         let cases: [Case<'_>; 14] = [
             (&none, &[], of("default")),
             (&none, &[(SERVER, ""), (KEY, " ")], of("default")),

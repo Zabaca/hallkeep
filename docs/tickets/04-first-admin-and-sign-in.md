@@ -32,13 +32,13 @@ Built 2026-12-24. `hallkeep serve` answers on its address, with setup, passkeys,
 | 06 | To send someone to sign in: `SignIns::keep_request` with a path to come back to, then `/sign-in?request=<id>`. They return to that path with the same id. When the decision refuses, send them to `/no-access?request=<id>`, which decides again itself and writes the refusal down. The request stays until its hour is over, so whoever issues a code has to make it count once |
 | 06, 07, 13 | The owner's email address is stored as typed and not verified. Nothing may match on it or hand it to an app as verified |
 | 07 | The program speaks `http` and expects a proxy in front for `https`. The proxy needs no special headers |
-| 25 | A passkey can be added, not listed or removed. After a recovery the old passkeys go on working, and the page says so |
+| 25 | Someone whose organization wants more than a passkey is sent to sign in again when they add one, and nothing asks for the missing proof yet. A passkey can be added, not listed or removed. After a recovery the old passkeys go on working, and the page says so |
 
 **Checked**
 
 | | |
 |---|---|
-| Tests | 28 in `core`, 59 in `keys`, 7 in `signin`, 105 in `store`, 50 in `hallkeep`. `scripts/check` is clean on Postgres 18 |
+| Tests | 33 in `core`, 59 in `keys`, 7 in `signin`, 118 in `store`, 52 in `hallkeep`. `scripts/check` is clean on Postgres 18 |
 | In Chromium, with its virtual passkey | 9 tests in `tests/browser`: empty database to signed in, out and in again; setup by keyboard alone; recovery; a second passkey; and every page at 360 and 1440 px, light and dark, with no fault found by axe, no sideways scrolling and nothing stopped by the content security policy |
 | By eye | Pictures of 11 pages in those four forms (`bun run shots` in `tests/browser`), beside the design |
 | By hand | Missing and wrong settings are listed together. `serve` on an empty database prints its link, answers the health addresses and stops on SIGTERM. It held 18.6 MB after a few pages (debug build, arm64 Mac, one reading) |
@@ -47,7 +47,9 @@ Built 2026-12-24. `hallkeep serve` answers on its address, with setup, passkeys,
 **Decided here**
 
 - *A request's id is in the address, its contents are not.* The id is worth nothing without the browser's own cookie (ADR 0008).
-- *Adding a passkey* needs a sign-in made here in the last 15 minutes. An outside login does not count, as ADR 0007 asks.
+- *Adding a passkey* takes the `FullySignedIn` of ticket 03, not older than 15 minutes, and the store looks again whether that session is still good.
+- *The first owner's role* is given by setup itself and not through an `Acting`, since nobody is there yet who could give it and only the program at the machine may act as the operator. The log names the operator, whose link it was.
+- *The apps page* shows a session that came through an organization's outside login that organization and its apps, and nothing of others.
 - *The setup link goes to standard output and not to the log,* since logs are often sent elsewhere. An earlier link stays good for its hour, because another copy may have shown it.
 - *`serve` does not start with another public address than the stored one,* and says which it is.
 - *A person and a passkey nobody knows* get the same answer, after the same work: the signature is checked against a key that nobody has.
@@ -56,7 +58,7 @@ Built 2026-12-24. `hallkeep serve` answers on its address, with setup, passkeys,
 
 **Changed outside this ticket's files**
 
-- `core`: the `SignIns` trait and its types, two ids, four kinds of audit event. `signin` may not use `store`, so what it asks for has to be there.
+- `core`: the `SignIns` trait and its types, two ids, four kinds of audit event, `Session::tells_of`. `signin` may not use `store`, so what it asks for has to be there.
 - `keys`: two kinds of token, the form token, reference numbers, and the cookies' names and attributes.
 - `scripts/check` and CI run the browser tests. CI now also runs for the three places in `console/` that the pages include.
 

@@ -6,7 +6,7 @@
 mod support;
 
 use serde_json::json;
-use support::{ISSUER, Passkey, SESSION, Server, link_in, owner, run};
+use support::{ISSUER, Passkey, SESSION, Server, altered, link_in, owner, run};
 
 #[tokio::test]
 async fn an_empty_database_becomes_an_organization_with_its_owner_signed_in() {
@@ -94,8 +94,7 @@ async fn a_setup_link_is_refused_late_or_altered() {
     let (link, other) = (server.setup_link(), server.setup_link());
     let mut browser = server.browser();
     let mut passkey = Passkey::new();
-    let altered = format!("{}A", &link[..link.len() - 1]);
-    assert_eq!(browser.get(&altered).await.status, 404);
+    assert_eq!(browser.get(&altered(&link)).await.status, 404);
 
     // A step belongs to the link it was made with.
     let (form, asked) = browser.start(&link, owner()).await;
@@ -172,8 +171,7 @@ async fn a_recovery_link_is_refused_late_altered_or_with_another_links_step() {
     let (one, two) = (link(), link());
     let mut browser = server.browser();
     let mut passkey = Passkey::new();
-    let altered = format!("{}A", &one[..one.len() - 1]);
-    assert_eq!(browser.get(&altered).await.status, 404);
+    assert_eq!(browser.get(&altered(&one)).await.status, 404);
 
     let (form, asked) = browser.start(&one, json!(null)).await;
     let made = passkey.make(&asked["options"]);

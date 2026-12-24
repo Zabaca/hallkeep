@@ -2,7 +2,7 @@
 
 use hallkeep_core::{
     Actor, GroupId, Listed, Member, MemberFilter, MembershipId, Mention, Named, OrganizationId,
-    Page, Role, Thing, Whoami,
+    Page, Thing, Whoami,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -106,28 +106,6 @@ impl Tx<InOrganization> {
             id,
             name: person.name,
         })
-    }
-
-    /// The highest role of a member. None when their membership has ended.
-    pub(crate) async fn role_of_member(&mut self, id: MembershipId) -> Result<Option<Role>> {
-        let held: Option<Vec<String>> = sqlx::query_scalar(
-            "SELECT ARRAY(
-                SELECT r.key::text FROM membership_roles h
-                JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
-                WHERE h.organization_id = m.organization_id AND h.membership_id = m.id)
-            FROM memberships m
-            WHERE m.organization_id = $1 AND m.id = $2 AND m.ended_at IS NULL",
-        )
-        .bind(self.organization())
-        .bind(id.as_uuid())
-        .fetch_optional(self.connection())
-        .await?;
-        let Some(held) = held else { return Ok(None) };
-        let roles: Vec<Role> = held
-            .iter()
-            .map(|name| role(name))
-            .collect::<Result<_, _>>()?;
-        Ok(Some(roles.into_iter().max().unwrap_or(Role::Member)))
     }
 
     pub(crate) async fn whoami(&mut self, actor: Actor) -> Result<Whoami> {

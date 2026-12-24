@@ -117,9 +117,9 @@ fn notes(answer: &Value) -> String {
             "secret_not_shown" if answer.get("oidc").is_some() => format!(
                 "If it is lost, make another with \"hallkeep app new-secret {name}\". The one before then stops working."
             ),
-            "app_is_off" => format!(
-                "Turn it on again with \"hallkeep app change {name} --enabled true\"."
-            ),
+            "app_is_off" => {
+                format!("Turn it on again with \"hallkeep app change {name} --enabled true\".")
+            }
             _ => with_commands(&text(note, "/fix")),
         };
         said.push_str(&format!("\n\n{}\n  {fix}", text(note, "/detail")));
@@ -302,7 +302,10 @@ fn in_full(app: &Value, begins: &str) -> String {
             "Client authentication",
             joined(app, "/settings/client_authentication", "none"),
         ),
-        ("Scopes", joined(app, "/settings/scopes", "none").replace(',', "")),
+        (
+            "Scopes",
+            joined(app, "/settings/scopes", "none").replace(',', ""),
+        ),
         ("PKCE method", at("pkce_method")),
         ("Discovery address", at("discovery_address")),
         ("Authorization address", at("authorization_address")),
@@ -319,14 +322,19 @@ fn in_full(app: &Value, begins: &str) -> String {
 async fn person_id(server: &Server, sent: &str) -> Result<String, Problem> {
     let sent = sent.trim();
     if !sent.contains('@') {
-        return named(sent).map(str::to_owned).map_err(|_| {
-            Problem::new(
-                Exit::Refused,
-                "value_wrong",
-                "What was given for the person is neither an email address nor an id.",
-                "Give one of the two. \"hallkeep person list\" shows them.",
-            )
-        });
+        let is_id = sent.len() == 36
+            && sent
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() || byte == b'-');
+        if is_id {
+            return Ok(sent.to_owned());
+        }
+        return Err(Problem::new(
+            Exit::Refused,
+            "value_wrong",
+            "What was given for the person is neither an email address nor an id.",
+            "Give one of the two. \"hallkeep person list\" shows them.",
+        ));
     }
     let ask = || Ask::get(&["people"]).with("address", Some(sent));
     let found = server.list(ask, ALL).await?;
@@ -595,12 +603,13 @@ async fn person(server: &Server, command: &PersonCommand) -> Done {
                     .with("group", group.as_ref())
                     .with("ended", ended.then_some("true"))
             };
-            Ok(Said::new(server.list(ask, ALL).await?, |list| {
-                match items(list, "/items") {
+            Ok(Said::new(
+                server.list(ask, ALL).await?,
+                |list| match items(list, "/items") {
                     [] => "Nobody fits.".to_owned(),
                     some => people(some),
-                }
-            }))
+                },
+            ))
         }
         PersonCommand::Show { person } => {
             let id = person_id(server, person).await?;

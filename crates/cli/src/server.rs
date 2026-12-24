@@ -75,8 +75,7 @@ impl<'a> Ask<'a> {
 
     /// Without a value it is not sent.
     pub fn with(mut self, name: &'a str, value: Option<impl Into<String>>) -> Self {
-        self.query
-            .extend(value.map(|value| (name, value.into())));
+        self.query.extend(value.map(|value| (name, value.into())));
         self
     }
 
@@ -110,7 +109,10 @@ impl Server {
             Problem::new(
                 Exit::Failed,
                 "http_failed",
-                format!("This machine cannot make a secure connection: {}.", cause(&error)),
+                format!(
+                    "This machine cannot make a secure connection: {}.",
+                    cause(&error)
+                ),
                 "Check that it has the certificates of the usual authorities installed.",
             )
         })?;
@@ -150,11 +152,7 @@ impl Server {
     }
 
     /// The whole of a list, or its first `most`, in the form of one answer.
-    pub async fn list<'a>(
-        &self,
-        ask: impl Fn() -> Ask<'a>,
-        most: usize,
-    ) -> Result<Value, Problem> {
+    pub async fn list<'a>(&self, ask: impl Fn() -> Ask<'a>, most: usize) -> Result<Value, Problem> {
         let mut items = Vec::new();
         let mut next: Option<String> = None;
         loop {
@@ -168,7 +166,10 @@ impl Server {
             };
             let nothing = some.is_empty();
             items.extend(some);
-            next = answer.get("next").and_then(Value::as_str).map(str::to_owned);
+            next = answer
+                .get("next")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
             if next.is_none() || nothing || items.len() >= most {
                 return Ok(json!({ "items": items, "next": next }));
             }
@@ -224,7 +225,10 @@ impl Server {
             return Err(Problem::new(
                 Exit::Failed,
                 "server_sends_on",
-                format!("{} sends on to {to}, and the key does not follow.", self.shown()),
+                format!(
+                    "{} sends on to {to}, and the key does not follow.",
+                    self.shown()
+                ),
                 "If Hallkeep is there, give that address as the server.",
             ));
         }

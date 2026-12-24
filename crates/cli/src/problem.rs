@@ -105,17 +105,22 @@ impl fmt::Display for Problem {
         let faults = faults.map(Vec::as_slice).unwrap_or_default();
         let code = clean(&self.code);
         match faults {
-            [] => write!(f, "{} [{code}]\n  {}", self.text("detail"), self.text("fix"))?,
+            [] => write!(
+                f,
+                "{} [{code}]\n  {}",
+                self.text("detail"),
+                self.text("fix")
+            )?,
             [only] => {
                 let place = given(&text(only, "field"));
-                let (detail, fix) = (text(only, "detail"), text(only, "fix"));
+                let (detail, fix) = (text(only, "detail"), fix_of(only));
                 write!(f, "{place}: {detail} [{code}]\n  {fix}")?;
             }
             several => {
                 write!(f, "{} [{code}]", self.text("detail"))?;
                 for one in several {
                     let place = given(&text(one, "field"));
-                    let (detail, fix) = (text(one, "detail"), text(one, "fix"));
+                    let (detail, fix) = (text(one, "detail"), fix_of(one));
                     write!(f, "\n  {place}: {detail} {fix}")?;
                 }
             }
@@ -129,6 +134,14 @@ impl fmt::Display for Problem {
 }
 
 impl std::error::Error for Problem {}
+
+/// What to do about a fault. A few are done with a flag that the API does not have.
+fn fix_of(fault: &Value) -> String {
+    match text(fault, "field").as_str() {
+        "oidc.pkce_required" => "Leave out --no-pkce, or --pkce false.".to_owned(),
+        _ => text(fault, "fix"),
+    }
+}
 
 /// How a field of the API is given to the command.
 fn given(field: &str) -> String {
@@ -171,6 +184,11 @@ fn in_commands(said: &mut Value) {
 
 /// The parts between quotes that are a request of the API become the command that sends it.
 pub(crate) fn with_commands(text: &str) -> String {
+    if let Some((before, after)) = text.split_once("If-Match: \"")
+        && let Some((version, after)) = after.split_once('"')
+    {
+        return format!("{before}--if-version {version}{after}");
+    }
     let parts: Vec<_> = text
         .split('"')
         .map(|part| command_for(part).unwrap_or_else(|| part.to_owned()))
@@ -220,6 +238,10 @@ mod tests {
             ),
             ("\"GET /api/v1/unheard-of\"", "\"GET /api/v1/unheard-of\""),
             ("Leave it out.", "Leave it out."),
+            (
+                "Send that with If-Match: \"3\".",
+                "Send that with --if-version 3.",
+            ),
         ] {
             assert_eq!(with_commands(fix), told);
         }
@@ -256,7 +278,8 @@ mod tests {
 
     #[test]
     fn every_fault_is_told_by_the_flag_it_was_given_with() {
-        let fault = |field: &str| json!({ "field": field, "detail": "It is wrong.", "fix": "Correct it." });
+        let fault =
+            |field: &str| json!({ "field": field, "detail": "It is wrong.", "fix": "Correct it." });
         let several = json!({
             "code": "request_wrong",
             "detail": "3 things are wrong with it, and nothing was changed.",
@@ -270,9 +293,10 @@ mod tests {
             "3 things are wrong with it, and nothing was changed. [request_wrong]
   --redirect number 2: It is wrong. Correct it.
   The name: It is wrong. Correct it.
-  new\u{fffd}: It is wrong. Correct it."
+  new\u{fffd}field: It is wrong. Correct it."
         );
-        let one = json!({ "code": "name_taken", "detail": "It is wrong.", "faults": [fault("group")] });
+        let one =
+            json!({ "code": "name_taken", "detail": "It is wrong.", "faults": [fault("group")] });
         let one = Problem::from_server(409, one).unwrap();
         assert_eq!(
             one.to_string(),

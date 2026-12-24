@@ -87,7 +87,7 @@ pub async fn me<S: Storage>(
             organizations: vec![mine(storage, &by).await?],
         },
         Caller::Person(session) => {
-            let own = storage.organizations_of(session.person).await;
+            let own = storage.organizations_of(&session).await;
             let mut organizations = Vec::new();
             for one in own.map_err(failed)? {
                 let by = decide_inside(storage, session.person, one.id, session.id, now).await;

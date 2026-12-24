@@ -67,7 +67,7 @@ impl Tx<InOrganization> {
     async fn key_row(&mut self, hash: [u8; 32]) -> Result<Option<KeyRow>> {
         let organization = self.organization();
         let row = sqlx::query(
-            "SELECT k.expires_at, k.ended_at, a.id, a.ended_at AS agent_ended_at, r.key::text
+            "SELECT k.id, k.expires_at, k.ended_at, k.agent_id, a.ended_at AS agent_ended_at, r.key::text
             FROM keys k
             JOIN agents a ON a.organization_id = k.organization_id AND a.id = k.agent_id
             JOIN roles r ON r.organization_id = a.organization_id AND r.id = a.role_id
@@ -79,21 +79,24 @@ impl Tx<InOrganization> {
         .await?;
         let Some(row) = row else { return Ok(None) };
         Ok(Some(KeyRow {
+            id: KeyId::from_uuid(row.try_get("id")?),
             expires_at: row.try_get("expires_at")?,
             ended_at: row.try_get("ended_at")?,
             organization: OrganizationId::from_uuid(organization),
-            agent: AgentId::from_uuid(row.try_get("id")?),
+            agent: AgentId::from_uuid(row.try_get("agent_id")?),
             role: role(row.try_get("key")?)?,
             agent_ended_at: row.try_get("agent_ended_at")?,
         }))
     }
 
-    /// The role of an agent that has not ended.
-    pub(crate) async fn agent_role(&mut self, id: AgentId) -> Result<Option<Role>> {
+    /// The role of the agent that a key belongs to, while both last.
+    pub(crate) async fn role_by_key(&mut self, id: KeyId) -> Result<Option<Role>> {
         let name: Option<String> = sqlx::query_scalar(
-            "SELECT r.key::text FROM agents a
+            "SELECT r.key::text FROM keys k
+            JOIN agents a ON a.organization_id = k.organization_id AND a.id = k.agent_id
             JOIN roles r ON r.organization_id = a.organization_id AND r.id = a.role_id
-            WHERE a.organization_id = $1 AND a.id = $2 AND a.ended_at IS NULL",
+            WHERE k.organization_id = $1 AND k.id = $2 AND k.ended_at IS NULL
+                AND k.expires_at > now() AND a.ended_at IS NULL",
         )
         .bind(self.organization())
         .bind(id.as_uuid())

@@ -4,7 +4,8 @@ use axum::Extension;
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    Decision, Missing, PendingRequest, PersonId, Proven, Reason, Session, SignedInBy, decide_access,
+    Decision, FullySignedIn, Missing, PendingRequest, PersonId, Reason, Session, decide_access,
+    decide_fully_signed_in,
 };
 use hallkeep_keys::new_reference;
 use serde::Deserialize;
@@ -37,7 +38,7 @@ pub async fn apps<S: Storage>(
     let Some(session) = here.session(&app).await? else {
         return Ok(Redirect::to(&here.link("/sign-in")).into_response());
     };
-    let home = app.storage.home(session.person).await;
+    let home = app.storage.home(&session).await;
     show(&AppsPage {
         frame: Frame::of(&here),
         home: home.map_err(Problem::failed)?,
@@ -83,7 +84,7 @@ pub async fn no_access<S: Storage>(
         .storage
         .app_refused(person, &wanted, &refused, &reference);
     noted.await.map_err(Problem::failed)?;
-    let home = app.storage.home(person).await.map_err(Problem::failed)?;
+    let home = app.storage.home(&session).await.map_err(Problem::failed)?;
     show(&NoAccessPage {
         frame: Frame::of(&here),
         name: home.name,
@@ -94,17 +95,20 @@ pub async fn no_access<S: Storage>(
     })
 }
 
-/// The session, when its person proved a moment ago, here, that it is them. The word of an outside
-/// login is not enough: it would outlast that login.
-async fn fresh<S: Storage>(app: &App<S>, here: &Here) -> Result<Option<Session>, Problem> {
-    let since = OffsetDateTime::now_utc() - FRESH_FOR;
-    let session = here.session(app).await?;
-    Ok(session.filter(|session| {
-        session.proofs.iter().any(|proof| {
-            let own = matches!(proof.proven, Proven::SignIn(by) if !matches!(by, SignedInBy::OutsideLogin(_)));
-            own && proof.at > since
-        })
-    }))
+/// Someone who showed a moment ago all that it takes to be them.
+async fn fresh<S: Storage>(
+    app: &App<S>,
+    here: &Here,
+) -> Result<Option<(Session, FullySignedIn)>, Problem> {
+    let Some(session) = here.session(app).await? else {
+        return Ok(None);
+    };
+    let now = OffsetDateTime::now_utc();
+    let decided = decide_fully_signed_in(&app.storage, session.person, session.id, now).await;
+    let full = decided.map_err(Problem::failed)?.ok();
+    Ok(full
+        .filter(|full| full.auth_time() > now - FRESH_FOR)
+        .map(|full| (session, full)))
 }
 
 pub async fn passkey_page<S: Storage>(
@@ -138,14 +142,14 @@ pub async fn passkey_start<S: Storage>(
     Extension(here): Extension<Here>,
     Sent(fields): Sent<Fields>,
 ) -> Result<Response, Problem> {
-    let session = fresh(&app, &here).await?.ok_or(Problem::SignInAgain)?;
+    let (session, _) = fresh(&app, &here).await?.ok_or(Problem::SignInAgain)?;
     let name = fields.name.trim().to_owned();
     if let Some(message) = wrong_title(&name) {
         let name = "name";
         return Err(Problem::Fields(vec![WrongField { name, message }]));
     }
     let person = session.person;
-    let home = app.storage.home(person).await.map_err(Problem::failed)?;
+    let home = app.storage.home(&session).await.map_err(Problem::failed)?;
     let have = app.storage.passkey_ids(person, &here.site.domain);
     let have = have.await.map_err(Problem::failed)?;
     let (options, state) = here.site.passkeys.ask_new(person, &home.name, have)?;
@@ -162,7 +166,7 @@ pub async fn passkey_finish<S: Storage>(
     Extension(here): Extension<Here>,
     Sent(answer): Sent<Answer<RegisterPublicKeyCredential>>,
 ) -> Result<Response, Problem> {
-    let session = fresh(&app, &here).await?.ok_or(Problem::SignInAgain)?;
+    let (_, full) = fresh(&app, &here).await?.ok_or(Problem::SignInAgain)?;
     let step = app.step(&here, answer.step).await?;
     let Step::Add {
         state,
@@ -173,7 +177,7 @@ pub async fn passkey_finish<S: Storage>(
         return Err(Problem::StepOver);
     };
     // The browser can have changed hands between the two steps.
-    if PersonId::from_uuid(person) != session.person {
+    if PersonId::from_uuid(person) != full.person() {
         return Err(Problem::StepOver);
     }
     let passkey = here
@@ -182,9 +186,9 @@ pub async fn passkey_finish<S: Storage>(
         .read_new(&answer.credential, &state, name)?;
     let now = OffsetDateTime::now_utc();
     let domain = &here.site.domain;
-    let added = app
-        .storage
-        .add_passkey(session.person, domain, &passkey, now);
-    added.await.map_err(Problem::failed)?;
+    let added = app.storage.add_passkey(&full, domain, &passkey, now);
+    if !added.await.map_err(Problem::failed)? {
+        return Err(Problem::SignInAgain);
+    }
     Ok(go(&here.link("/apps"), None))
 }

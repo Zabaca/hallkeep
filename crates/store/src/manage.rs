@@ -6,7 +6,7 @@ use hallkeep_core::{
     AccessId, Acting, Actor, AgentId, App, AppChange, AppId, Entry, EntryFilter, EntryId, Event,
     Failure, Grant, GrantFilter, Group, GroupId, Holder, Key, KeyId, Listed, Made, Management,
     Member, MemberFilter, MembershipId, Mention, Named, NewApp, NewGroup, NewKey, NotAllowed,
-    ONCE_LASTS, Once, OrganizationId, Page, Permission, PersonId, Ref, Role, Thing, Whoami,
+    ONCE_LASTS, Once, OrganizationId, Page, Permission, Ref, Role, Session, Thing, Whoami,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -14,7 +14,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::error::{Error, Result, Taken};
-use crate::scope::{InOrganization, Tx};
+use crate::scope::{InOrganization, System, Tx};
 use crate::{Store, access};
 
 impl From<Failure> for Error {
@@ -74,6 +74,18 @@ pub(crate) fn listed<T>(
 }
 
 impl Store {
+    /// Every organization of the installation, for whoever is at the machine itself.
+    pub async fn organizations(&self) -> Result<Vec<Mention<OrganizationId>>> {
+        self.system(System::Setup, |mut tx| async move {
+            let sql = "SELECT id, name::text, title::text FROM organizations ORDER BY name";
+            let rows = sqlx::query(sql).fetch_all(tx.connection()).await?;
+            let read = |row| mention(row, ["id", "name", "title"], OrganizationId::from_uuid);
+            let organizations = rows.iter().map(read).collect::<Result<_>>()?;
+            Ok((tx, organizations))
+        })
+        .await
+    }
+
     async fn read<'a, T, W, F>(&self, by: &'a Acting, work: W) -> Result<T>
     where
         W: Fn(Tx<InOrganization>) -> F + 'a,
@@ -90,7 +102,7 @@ impl Store {
     {
         let work = &work;
         self.in_organization(by.organization(), |mut tx| async move {
-            let role = tx.stands(by, permission).await?;
+            let role = tx.still_may(by, permission).await?;
             work(tx, role).await
         })
         .await
@@ -98,18 +110,6 @@ impl Store {
 }
 
 impl Tx<InOrganization> {
-    /// The role that whoever acts has now, when it allows this.
-    async fn stands(&mut self, by: &Acting, permission: Permission) -> Result<Role> {
-        let role = match by.actor() {
-            Actor::Person(id) => self.role_of_member(id).await?,
-            Actor::Agent(id) => self.agent_role(id).await?,
-            Actor::Operator => Some(by.role()),
-            Actor::System => None,
-        };
-        role.filter(|role| role.may(permission))
-            .ok_or(NotAllowed::Permission.into())
-    }
-
     /// Notes that a request is about to create `id`. When it was sent before, this gives what it
     /// created then, and nothing is to be created. Of two at once, the second waits here.
     async fn once(
@@ -181,9 +181,10 @@ fn before<T>(found: Result<T>) -> Result<Made<T>> {
 }
 
 impl Management for Store {
-    async fn organizations_of(&self, person: PersonId) -> Result<Vec<Mention<OrganizationId>>> {
-        self.as_person(person, |mut tx| async move {
-            let organizations = tx.organizations().await?;
+    async fn organizations_of(&self, session: &Session) -> Result<Vec<Mention<OrganizationId>>> {
+        self.as_person(session.person, |mut tx| async move {
+            let mut organizations = tx.organizations().await?;
+            organizations.retain(|one| session.tells_of(one.id));
             Ok((tx, organizations))
         })
         .await

@@ -571,7 +571,11 @@ async fn a_key_that_opens_nothing_is_told_why() {
         hash: *secret.hash().as_bytes(),
     };
     let now = OffsetDateTime::now_utc();
-    api.fixture.store.add_key(&by, &new, None, now).await.unwrap();
+    api.fixture
+        .store
+        .add_key(&by, &new, None, now)
+        .await
+        .unwrap();
     tokio::time::sleep(std::time::Duration::from_millis(400)).await;
     let brief = As::Key(secret.expose().to_owned());
     assert_eq!(api.get(me, &brief).await.problem(), "key_expired");
@@ -1153,7 +1157,7 @@ async fn the_same_request_creates_once() {
     assert_eq!(send(APPS, &app, &admin).await.problem(), "made_and_removed");
     api.fixture
         .database
-        .run("UPDATE created_once SET expires_at = now()")
+        .run("UPDATE created_once SET expires_at = now() - interval '1 minute'")
         .await;
     assert_eq!(send(APPS, &app, &admin).await.status, 201);
 
@@ -1493,8 +1497,7 @@ async fn everyone_is_told_who_they_are_and_what_they_may_do() {
     assert!(!shared.to_string().contains(&person));
 
     // An organization that asks for more than they have proven.
-    let rules =
-        "UPDATE organizations SET rules = '{\"methods\": [\"outside_login\"]}' WHERE name = 'org-a'";
+    let rules = "UPDATE organizations SET rules = '{\"methods\": [\"outside_login\"]}' WHERE name = 'org-a'";
     api.fixture.database.run(rules).await;
     let console = api.console(a.admin.person).await;
     let held = me(&console).await["organizations"][0].clone();

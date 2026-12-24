@@ -11,7 +11,7 @@ use time::OffsetDateTime;
 
 use crate::{
     AccessId, Acting, AgentId, AppId, Change, Entry, EntryFilter, EntryId, GroupId, KeyId,
-    MembershipId, Named, NewGroup, NotAllowed, OrganizationId, PersonId, Role, Storage,
+    MembershipId, Named, NewGroup, NotAllowed, OrganizationId, Role, Session, Storage,
 };
 
 /// How something is pointed at: by its id, or by the short name it has in its organization.
@@ -312,10 +312,11 @@ pub enum Failure {
 
 /// What the API needs of the database.
 pub trait Management: Storage<Error: Into<Failure>> {
-    /// The organizations that a person belongs to now.
+    /// The organizations that whoever signed in belongs to now, of which this session may show them.
+    /// See [`Session::tells_of`].
     fn organizations_of(
         &self,
-        person: PersonId,
+        session: &Session,
     ) -> impl Future<Output = Result<Vec<Mention<OrganizationId>>, Self::Error>> + Send;
 
     fn whoami(&self, by: &Acting) -> impl Future<Output = Result<Whoami, Self::Error>> + Send;

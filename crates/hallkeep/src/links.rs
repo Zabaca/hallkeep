@@ -86,7 +86,7 @@ fn which(owners: &[Owner]) -> String {
     )
 }
 
-async fn open(url: &str) -> Result<Store, String> {
+pub async fn open(url: &str) -> Result<Store, String> {
     let opened = Store::open(url).await;
     opened.map_err(|error| format!("{error} [{}]", error.code()))
 }

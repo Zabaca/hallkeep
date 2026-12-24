@@ -28,8 +28,7 @@ impl Profiles {
             let folder = variable(name).map(PathBuf::from);
             folder.filter(|folder| folder.is_absolute())
         };
-        let settings =
-            folder("XDG_CONFIG_HOME").or_else(|| Some(folder("HOME")?.join(".config")));
+        let settings = folder("XDG_CONFIG_HOME").or_else(|| Some(folder("HOME")?.join(".config")));
         Self {
             file: settings.map(|settings| settings.join("hallkeep").join("profiles.json")),
         }
@@ -66,7 +65,9 @@ impl Profiles {
             return Err(unreadable(
                 "can be read by others on this machine, so the keys in it may be known to them."
                     .to_owned(),
-                format!("Close it with: chmod 600 {shown}. If others use this machine, end those keys and make new ones."),
+                format!(
+                    "Close it with: chmod 600 {shown}. If others use this machine, end those keys and make new ones."
+                ),
             ));
         }
         serde_json::from_str(&text).map_err(|_| {

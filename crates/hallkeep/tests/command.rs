@@ -1,0 +1,582 @@
+//! The command as someone meets it who has never seen it: the real program, talking to the real
+//! server. Run with `--nocapture` it prints all that is typed and all that is said.
+
+#![cfg(test)]
+
+mod support;
+
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::os::unix::fs::PermissionsExt;
+use std::process::Command;
+use std::sync::mpsc;
+
+use hallkeep_keys::{RandomToken, TokenKind};
+use serde_json::Value;
+use support::{ISSUER, Server, command};
+use tempfile::TempDir;
+
+/// Whoever types: a home folder of their own, and what they have set.
+struct Someone {
+    home: TempDir,
+    set: Vec<(&'static str, String)>,
+}
+
+#[derive(Debug)]
+struct Heard {
+    exit: i32,
+    out: String,
+    err: String,
+}
+
+impl Heard {
+    fn good(self) -> String {
+        assert_eq!((self.exit, self.err.as_str()), (0, ""), "{}", self.out);
+        self.out
+    }
+
+    fn json(self) -> Value {
+        serde_json::from_str(&self.good()).unwrap()
+    }
+
+    /// What a failure said, which is on standard error alone and names its code.
+    fn bad(self, exit: i32, code: &str) -> String {
+        assert_eq!((self.exit, self.out.as_str()), (exit, ""), "{}", self.err);
+        assert!(self.err.contains(&format!("[{code}]")), "{}", self.err);
+        assert!(self.err.starts_with("hallkeep: "), "{}", self.err);
+        self.err
+    }
+}
+
+impl Someone {
+    fn new() -> Self {
+        let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let set = Vec::new();
+        Self { home, set }
+    }
+
+    /// With the server and the key in variables.
+    fn with(server: &str, key: &str) -> Self {
+        let set = vec![
+            ("HALLKEEP_SERVER", server.to_owned()),
+            ("HALLKEEP_KEY", key.to_owned()),
+        ];
+        Self { set, ..Self::new() }
+    }
+
+    fn types(&self, line: &str) -> Heard {
+        let words: Vec<_> = line.split_whitespace().collect();
+        self.types_words(&words)
+    }
+
+    fn types_words(&self, words: &[&str]) -> Heard {
+        let done = Command::new(env!("CARGO_BIN_EXE_hallkeep"))
+            .args(words)
+            .env_clear()
+            .env("HOME", self.home.path())
+            .envs(self.set.iter().map(|(name, value)| (name, value)))
+            .output()
+            .unwrap();
+        let heard = Heard {
+            exit: done.status.code().unwrap(),
+            out: String::from_utf8(done.stdout).unwrap(),
+            err: String::from_utf8(done.stderr).unwrap(),
+        };
+        let typed = words.join(" ");
+        let whole = [heard.out.as_str(), heard.err.as_str()].concat();
+        let shown: String = whole.chars().take(3000).collect();
+        println!("$ hallkeep {typed}\n{shown}");
+        println!("({})\n", heard.exit);
+        let said = whole;
+        assert!(!said.contains('\u{2014}'), "{said}");
+        // Whoever types commands is told of commands, and of no request of the API.
+        assert!(
+            words.contains(&"--json") || !said.contains("/api/v1"),
+            "{said}"
+        );
+        heard
+    }
+}
+
+/// The key that `hallkeep key create --owner` prints at the machine.
+fn owner_key(server: &Server) -> String {
+    let made = command(&server.database, &["key", "create", "--owner"]);
+    let made = { made }.output().unwrap();
+    let said = String::from_utf8(made.stdout).unwrap();
+    println!("$ hallkeep key create --owner\n{said}");
+    assert!(made.status.success(), "{:?}", made.stderr);
+    key_in(&said)
+}
+
+fn key_in(said: &str) -> String {
+    let mut lines = said.lines().map(str::trim);
+    let key = lines.find(|line| line.starts_with("hk_key_"));
+    key.unwrap_or_else(|| panic!("no key in {said}")).to_owned()
+}
+
+/// What ticket 05 is done with: nothing is used but the command.
+#[tokio::test]
+async fn an_app_is_added_and_opened_to_a_group_with_the_command_alone() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server));
+    let said = owner.types("whoami").good();
+    assert!(said.contains("Northwind Dental") && said.contains("owner"));
+
+    let said = owner
+        .types("key create deploy-agent --role admin --days 30")
+        .good();
+    let agent = Someone::with(&server.base, &key_in(&said));
+    let words = [
+        "app",
+        "add",
+        "grafana-prod",
+        "--title",
+        "Grafana",
+        "--redirect",
+        "https://grafana.example.com/login/generic_oauth",
+    ];
+    let said = agent.types_words(&words).good();
+    for part in [
+        "hk_app_",
+        "https://login.example.com/.well-known/openid-configuration",
+        "Nobody can open this app yet",
+        "hallkeep access grant --app grafana-prod --group",
+    ] {
+        assert!(said.contains(part), "{part}");
+    }
+    agent.types("group add staff --title Staff").good();
+    let said = agent
+        .types("group add-member staff --person ROBIN@example.com")
+        .good();
+    assert!(said.contains("Robin Vega is in these groups now: staff."));
+    let said = agent
+        .types("access grant --app grafana-prod --group staff")
+        .good();
+    assert_eq!(
+        said.trim(),
+        "Everyone in the group Staff can open Grafana now."
+    );
+    assert!(
+        agent
+            .types("access list --app grafana-prod")
+            .good()
+            .contains("group staff")
+    );
+    let said = agent.types("app show grafana-prod").good();
+    assert!(!said.contains("Nobody can open") && !said.contains("hk_app_"));
+    assert!(said.contains("hallkeep app new-secret grafana-prod"));
+
+    let log = agent.types("audit").good();
+    for line in [
+        "Whoever runs Hallkeep made a key for the agent owner.",
+        "owner made a key for the agent deploy-agent.",
+        "deploy-agent added the app Grafana.",
+        "deploy-agent put Robin Vega in the group Staff.",
+        "deploy-agent gave the group Staff access to the app Grafana.",
+    ] {
+        assert!(log.contains(line), "{line}\n{log}");
+    }
+    let newest = agent.types("audit --limit 1").good();
+    assert!(newest.contains("access to the app Grafana") && newest.contains("--limit"));
+
+    let said = agent
+        .types("access remove --app grafana-prod --group staff")
+        .good();
+    assert!(said.contains("lost this access"));
+    agent
+        .types("group remove-member staff --person robin@example.com")
+        .good();
+    agent.types("group show staff").good();
+    agent.types("group remove staff").good();
+    agent
+        .types("app change grafana-prod --enabled false --groups-in-id-token true")
+        .good();
+    let said = agent.types("app new-secret grafana-prod").good();
+    assert!(said.contains("hk_app_"));
+    agent.types("app list").good();
+    agent.types("app remove grafana-prod").good();
+    for empty in ["app list", "group list", "access list"] {
+        agent.types(empty).good();
+    }
+    agent.types("person list").good();
+    agent.types("person show robin@example.com").good();
+    agent.types("key list").good();
+}
+
+/// What someone hears who gets it wrong. The exit code says what kind of thing it was.
+#[tokio::test]
+async fn whoever_gets_it_wrong_is_told_what_to_do() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server));
+    let nowhere = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e";
+
+    // Wrong names and ids.
+    let app = "app add wiki --redirect https://wiki.example.com/callback";
+    owner.types(app).good();
+    owner.types("group add staff").good();
+    for line in ["app show wkii", "app remove wkii", "app new-secret wkii"] {
+        let said = owner.types(line).bad(5, "app_not_found");
+        assert!(said.contains("\"hallkeep app list\""));
+    }
+    owner
+        .types(&format!("app show {nowhere}"))
+        .bad(5, "app_not_found");
+    owner.types("group show stff").bad(5, "group_not_found");
+    owner
+        .types("access grant --app wiki --group stff")
+        .bad(5, "group_not_found");
+    owner
+        .types("access grant --app wkii --group staff")
+        .bad(5, "app_not_found");
+    owner
+        .types("access grant --app wiki --person sam@example.com")
+        .bad(5, "person_not_found");
+    owner
+        .types(&format!("access remove {nowhere}"))
+        .bad(5, "access_not_found");
+    owner
+        .types("access remove --app wiki --group staff")
+        .bad(5, "access_not_found");
+    let said = owner.types("person show robin").bad(7, "value_wrong");
+    assert!(said.contains("email address"));
+    owner
+        .types(&format!("key end {nowhere}"))
+        .bad(5, "key_not_found");
+    owner
+        .types("group remove-member staff --person robin@example.com")
+        .bad(5, "not_in_group");
+    for odd in ["..", "a/b", "Wiki App", "", "wiki?x=1", "%2e%2e"] {
+        owner
+            .types_words(&["app", "remove", odd])
+            .bad(7, "value_wrong");
+    }
+    owner.types("audit --kind app_aded").bad(7, "request_wrong");
+    owner.types("audit --about wiki").bad(7, "request_wrong");
+    owner
+        .types("audit --from yesterday")
+        .bad(7, "request_wrong");
+
+    // Values that cannot be taken, all at once.
+    let words = [
+        "app",
+        "add",
+        "My Wiki",
+        "--redirect",
+        "http://wiki.example.com",
+        "--public",
+        "--no-pkce",
+    ];
+    let said = owner.types_words(&words).bad(7, "request_wrong");
+    for part in ["The name", "my-wiki", "--redirect number 1", "PKCE"] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    owner
+        .types("key create ops --role boss")
+        .bad(7, "request_wrong");
+    owner
+        .types("key create ops --role admin --days 400")
+        .bad(7, "request_wrong");
+    owner.types("key create ops").bad(7, "agent_needs_role");
+
+    // What does not go with what is there.
+    owner.types(app).bad(6, "name_taken");
+    owner
+        .types("app change wiki --title Wiki --if-version 7")
+        .bad(6, "version_old");
+    let said = owner.types("app remove wiki --if-version 7");
+    assert!(said.bad(6, "version_old").contains("--if-version 1"));
+    owner.types("access grant --app wiki --group staff").good();
+    owner
+        .types("access grant --app wiki --group staff")
+        .bad(6, "already_has_access");
+
+    // Sent twice with the same key, it is done once.
+    let once = "group add sales --idempotency-key first";
+    owner.types(once).good();
+    owner.types(once).good();
+    owner
+        .types("group add other --idempotency-key first")
+        .bad(6, "idempotency_key_reused");
+
+    // Too little a role, and then a key that has ended.
+    let said = owner.types("key create reader --role auditor").good();
+    let reader = Someone::with(&server.base, &key_in(&said));
+    reader.types("app list").good();
+    for line in [
+        app,
+        "app remove wiki",
+        "group add more",
+        "key create mine --role admin",
+    ] {
+        let said = reader.types(line).bad(4, "not_permitted");
+        assert!(said.contains("auditor") && said.contains("hallkeep whoami"));
+    }
+    let said = owner.types("key create helper --role admin").good();
+    let helper = Someone::with(&server.base, &key_in(&said));
+    helper
+        .types("key create boss --role owner")
+        .bad(4, "role_above_own");
+    let keys = owner.types("key list --json").json();
+    let keys = keys["items"].as_array().unwrap().iter();
+    let of_reader = |key: &&Value| key["agent"]["name"] == "reader";
+    let id = { keys }.find(of_reader).unwrap()["id"].as_str().unwrap();
+    owner.types(&format!("key end {id}")).good();
+    let said = reader.types("app list").bad(3, "key_ended");
+    assert!(said.contains("Ask an admin"));
+
+    // The key where its id belongs is refused without being sent or shown.
+    let secret = &owner.set[1].1;
+    let heard = owner.types(&format!("key end {secret}"));
+    assert!(
+        !heard
+            .bad(7, "value_wrong")
+            .contains(secret.trim_start_matches("hk_key_"))
+    );
+}
+
+#[tokio::test]
+async fn whoever_has_no_good_key_or_server_is_told_which() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let key = owner_key(&server);
+    let nobody = Someone::new();
+    let said = nobody.types("app list").bad(2, "server_not_given");
+    assert!(said.contains("HALLKEEP_SERVER") && said.contains("HALLKEEP_KEY"));
+    let line = format!("app list --server {}", server.base);
+    nobody.types(&line).bad(2, "key_not_given");
+    nobody
+        .types(&format!(
+            "app list --server {}/api --key {key}",
+            server.base
+        ))
+        .bad(2, "server_wrong");
+    nobody
+        .types(&format!(
+            "app list --server http://login.example.com --key {key}"
+        ))
+        .bad(2, "server_not_https");
+
+    let unknown = RandomToken::new(TokenKind::Key).unwrap();
+    for (key, code) in [
+        (unknown.expose(), "key_unknown"),
+        ("hunter2", "key_malformed"),
+        (&key[..20], "key_malformed"),
+        ("hünter2", "key_malformed"),
+    ] {
+        let someone = Someone::with(&server.base, key);
+        let said = someone.types("whoami").bad(3, code);
+        assert!(!said.contains(key), "{said}");
+    }
+
+    // Nothing listens there any more.
+    let gone = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", gone.local_addr().unwrap());
+    drop(gone);
+    let someone = Someone::with(&address, &key);
+    someone.types("app list").bad(8, "server_unreachable");
+}
+
+/// A server that gives the same answer to everyone, and tells what it was asked.
+fn answers(answer: String) -> (String, mpsc::Receiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let (asked, heard) = mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut request = [0; 4096];
+            let read = stream.read(&mut request).unwrap();
+            let request = String::from_utf8_lossy(&request[..read]).into_owned();
+            let _ = stream.write_all(answer.as_bytes());
+            if asked.send(request).is_err() {
+                break;
+            }
+        }
+    });
+    (address, heard)
+}
+
+fn answer(status: &str, header: &str, body: &str) -> String {
+    let length = body.len();
+    format!(
+        "HTTP/1.1 {status}\r\n{header}\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n{body}"
+    )
+}
+
+#[test]
+fn what_is_no_hallkeep_is_told_apart_and_gets_no_key_from_another() {
+    let html = "content-type: text/html";
+    let json = "content-type: application/json";
+    for (status, kind, body) in [
+        ("200 OK", html, "<h1>Welcome</h1>"),
+        ("404 Not Found", html, "<h1>Nothing here</h1>"),
+        ("502 Bad Gateway", html, "<h1>Bad gateway</h1>"),
+        ("200 OK", json, "[]"),
+        ("200 OK", json, "{\"ok\": true}"),
+        ("404 Not Found", json, "{\"error\": \"no\"}"),
+    ] {
+        let (address, _) = answers(answer(status, kind, body));
+        let someone = Someone::with(&address, "hk_key_hunter2");
+        let said = someone.types("app list").bad(1, "not_hallkeep");
+        assert!(!said.contains("hunter2"));
+    }
+
+    let (elsewhere, heard) = answers(answer("200 OK", json, "{}"));
+    let to = format!("location: {elsewhere}/api/v1/me");
+    let (address, _) = answers(answer("302 Found", &to, ""));
+    let someone = Someone::with(&address, "hk_key_hunter2");
+    let heard_there = someone.types_words(&["app", "list", "--json"]);
+    assert_eq!(heard_there.exit, 1);
+    let said: Value = serde_json::from_str(&heard_there.err).unwrap();
+    assert_eq!(said["code"], "server_sends_on");
+    assert!(heard.try_recv().is_err(), "the key went on");
+}
+
+#[tokio::test]
+async fn a_saved_profile_is_for_its_owner_and_its_server() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let key = owner_key(&server);
+    let mut robin = Someone::with(&server.base, "hunter2");
+    // One that does not work is not saved.
+    robin.types("profile save").bad(3, "key_malformed");
+    robin.set[1].1.clone_from(&key);
+    let said = robin.types("profile save").good();
+    assert!(!said.contains(&key), "{said}");
+    robin.types("profile save other").good();
+    robin.set.clear();
+
+    let file = robin.home.path().join(".config/hallkeep/profiles.json");
+    let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    robin.types("app list").good();
+    robin.types("app list --profile other").good();
+    let said = robin.types("profile list").good();
+    assert!(said.contains("default") && !said.contains(&key), "{said}");
+    let said = robin
+        .types("app list --profile third")
+        .bad(2, "profile_unknown");
+    assert!(said.contains("default, other"));
+
+    // The saved key does not go to a server that is named beside it.
+    let (address, heard) = answers(answer("200 OK", "content-type: application/json", "{}"));
+    robin
+        .types(&format!("app list --server {address}"))
+        .bad(2, "key_not_given");
+    assert!(heard.try_recv().is_err());
+
+    std::fs::set_permissions(&file, PermissionsExt::from_mode(0o644)).unwrap();
+    robin.types("app list").bad(2, "profiles_unreadable");
+    std::fs::set_permissions(&file, PermissionsExt::from_mode(0o600)).unwrap();
+    robin.types("profile remove other").good();
+    robin
+        .types("profile remove other")
+        .bad(5, "profile_unknown");
+}
+
+/// A program reads the answers and the errors, and never has to look at words.
+#[tokio::test]
+async fn a_program_gets_json_and_nothing_else() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let made = command(&server.database, &["key", "create", "--owner", "--json"]);
+    let made = { made }.output().unwrap();
+    let made: Value = serde_json::from_slice(&made.stdout).unwrap();
+    assert_eq!(made["role"], "owner");
+    assert_eq!(made["agent"]["name"], "owner");
+    let program = Someone::with(&server.base, made["secret"].as_str().unwrap());
+
+    let app = "app add wiki --redirect https://wiki.example.com/callback --json";
+    let app = program.types(app).json();
+    let secret = app["settings"]["client_secret"].as_str().unwrap();
+    assert!(secret.starts_with("hk_app_"));
+    assert_eq!(app["settings"]["issuer"], ISSUER);
+    assert_eq!(app["notes"][0]["code"], "nobody_has_access");
+    let list = program.types("app list --json").json();
+    assert_eq!(list["items"][0]["name"], "wiki");
+    assert_eq!(list["next"], Value::Null);
+    let log = program.types("audit --limit 2 --json").json();
+    assert_eq!(log["items"].as_array().unwrap().len(), 2);
+    assert!(log["next"].is_string());
+
+    let failed = |line: &str, exit: i32| {
+        let heard = program.types(line);
+        assert_eq!((heard.exit, heard.out.as_str()), (exit, ""));
+        let said: Value = serde_json::from_str(&heard.err).unwrap();
+        for part in ["code", "detail", "fix"] {
+            assert!(said[part].is_string(), "{part}: {said}");
+        }
+        said["code"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(failed("app show wkii --json", 5), "app_not_found");
+    assert_eq!(failed("app shwo wiki --json", 2), "usage_wrong");
+    assert_eq!(failed("app add --json", 2), "usage_wrong");
+    assert_eq!(
+        failed("app list --server nowhere --json", 2),
+        "server_wrong"
+    );
+    // At the machine itself too. Here there is no database.
+    assert_eq!(failed("key create --owner --json", 1), "setting_missing");
+}
+
+/// More than one answer holds, and more than one key may ask for at once.
+#[tokio::test]
+async fn a_long_list_comes_whole() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server));
+    server
+        .database
+        .run(
+            "INSERT INTO groups (id, organization_id, name, title)
+            SELECT gen_random_uuid(), o.id, 'group-' || n, 'Group ' || n
+            FROM organizations o, generate_series(1, 450) n",
+        )
+        .await;
+    let list = owner.types("group list --json").json();
+    let names: std::collections::BTreeSet<_> = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|group| group["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names.len(), 450);
+}
+
+#[tokio::test]
+async fn the_first_key_is_made_at_the_machine_and_says_what_is_wrong() {
+    let server = Server::start().await;
+    let run = |words: &[&str]| support::run(&server.database, words);
+    let (good, said) = run(&["key", "create", "--owner"]);
+    assert!(!good && said.contains("[not_set_up]"), "{said}");
+    server.set_up().await;
+    for (words, code) in [
+        (
+            ["key", "create", "--owner", "--organization", "other"],
+            "[organization_unclear]",
+        ),
+        (
+            ["key", "create", "--owner", "--days", "400"],
+            "[value_wrong]",
+        ),
+        (
+            ["key", "create", "--owner", "Big Boss", "--days=1"],
+            "[value_wrong]",
+        ),
+    ] {
+        let (good, said) = run(&words);
+        assert!(!good && said.contains(code), "{said}");
+    }
+    let made = "SELECT count(*) FROM keys";
+    assert_eq!(server.database.value(made).await, "0");
+    let (good, said) = run(&["key", "create", "boss", "--owner"]);
+    assert!(good, "{said}");
+    let boss = Someone::with(&server.base, &key_in(&said));
+    let said = boss.types("audit --kind key_made").good();
+    assert!(said.contains("Whoever runs Hallkeep made a key for the agent boss."));
+    boss.types("key create helper --role admin").good();
+    let (good, said) = run(&["key", "create", "helper", "--owner"]);
+    assert!(!good && said.contains("[agent_has_another_role]"), "{said}");
+}

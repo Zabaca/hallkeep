@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 /// How often the signing keys are looked at. `keys` counts on it: see `READ_AGAIN_WITHIN` there.
 const EVERY: Duration = Duration::from_secs(60 * 60);
-/// How soon again after a time that failed.
+/// How soon again when that failed, or when there is no issuer yet whose keys could be made.
 const AGAIN: Duration = Duration::from_secs(60);
 
 /// Why Hallkeep does not start.
@@ -73,11 +73,19 @@ pub struct Opened {
 
 impl Opened {
     pub async fn open(database_url: &str, ring: KeyRing) -> Result<Self, StartError> {
-        let store = Store::open(database_url).await?;
+        let verify = |checks: &[Vec<u8>]| {
+            let checks: Vec<_> = checks.iter().cloned().map(Sealed::from_bytes).collect();
+            ring.verify(&checks)
+        };
+        // Once before the database is brought up to date, and once when it has the table for it.
+        let store = Store::open_if(database_url, |checks| -> Result<(), StartError> {
+            // Whether there is one to store is for the second time.
+            Ok(verify(checks).map(drop)?)
+        })
+        .await?;
         store
             .check_key_ring(|checks| {
-                let checks: Vec<_> = checks.iter().cloned().map(Sealed::from_bytes).collect();
-                Ok(match ring.verify(&checks)? {
+                Ok(match verify(checks)? {
                     RingCheck::Known => None,
                     RingCheck::Store(check) => Some(check.as_bytes().to_vec()),
                 })
@@ -92,12 +100,13 @@ impl Opened {
     }
 
     /// Makes, activates, retires and removes the signing keys of every issuer as their time comes.
-    /// Safe to call at any time and from several copies at once.
-    pub async fn rotate_signing_keys(&self, now: OffsetDateTime) -> Result<(), KeysError> {
-        for issuer in self.store.issuers().await? {
-            self.rotate_keys_of(issuer, now).await?;
+    /// Safe to call at any time and from several copies at once. Says how soon to do it again.
+    pub async fn rotate_signing_keys(&self, now: OffsetDateTime) -> Result<Duration, KeysError> {
+        let issuers = self.store.issuers().await?;
+        for issuer in &issuers {
+            self.rotate_keys_of(*issuer, now).await?;
         }
-        Ok(())
+        Ok(if issuers.is_empty() { AGAIN } else { EVERY })
     }
 
     async fn rotate_keys_of(&self, issuer: IssuerId, now: OffsetDateTime) -> Result<(), KeysError> {
@@ -117,16 +126,14 @@ impl Opened {
     }
 
     /// Looks after the signing keys for as long as the program runs, and at once when setup has made
-    /// an issuer that has none.
+    /// an issuer that has none. One time that fails is made up for by the next.
     pub async fn keep_signing_keys(&self, set_up: &Notify) {
         loop {
-            let next = match self.rotate_signing_keys(OffsetDateTime::now_utc()).await {
-                Ok(()) => EVERY,
-                Err(error) => {
-                    tracing::error!(code = error.code(), "{error}");
-                    AGAIN
-                }
-            };
+            let looked = self.rotate_signing_keys(OffsetDateTime::now_utc()).await;
+            let next = looked.unwrap_or_else(|error| {
+                tracing::error!(code = error.code(), "{error}");
+                AGAIN
+            });
             let _ = timeout(next, set_up.notified()).await;
         }
     }
@@ -206,6 +213,28 @@ mod tests {
         assert_eq!(refused(&database, &both).await, "key_ring_check_damaged");
     }
 
+    /// The wrong copy must not bring the database to a schema that the right ones do not know.
+    #[tokio::test]
+    async fn a_wrong_key_ring_leaves_an_older_database_as_it_is() {
+        let database = TestDatabase::create().await;
+        let (right, wrong) = (ring(), ring());
+        open(&database, &right).await.unwrap();
+        // As if the last migration were still to come.
+        let last = "(SELECT max(version) FROM hallkeep._sqlx_migrations)";
+        database
+            .run(format!(
+                "DELETE FROM _sqlx_migrations WHERE version = {last}"
+            ))
+            .await;
+        let done = "SELECT count(*) FROM hallkeep._sqlx_migrations";
+        let before = database.value(done).await;
+        assert_eq!(refused(&database, &wrong).await, "key_ring_wrong");
+        assert_eq!(database.value(done).await, before);
+        // The right one does go on to it. It is there already, which is what stops it here.
+        let went_on = refused(&database, &right).await;
+        assert!(went_on.starts_with("database_"), "{went_on}");
+    }
+
     #[tokio::test]
     async fn two_copies_with_different_new_key_rings_do_not_both_start() {
         let database = TestDatabase::create().await;
@@ -238,11 +267,12 @@ mod tests {
                 copies[0].rotate_signing_keys(at),
                 copies[1].rotate_signing_keys(at)
             );
-            one.unwrap();
-            two.unwrap();
+            let (one, two) = (one.unwrap(), two.unwrap());
+            assert_eq!(one, two);
+            one
         };
-        // Before setup there is no issuer, and so nothing to do.
-        look(start).await;
+        // Before setup there is no issuer, and so nothing to do but to look again soon.
+        assert_eq!(look(start).await, AGAIN);
         assert_eq!(
             database.value("SELECT count(*) FROM signing_keys").await,
             "0"
@@ -256,7 +286,7 @@ mod tests {
             (ACTIVE_FOR, "retired active"),
             (ACTIVE_FOR + RETIRED_FOR, "active"),
         ] {
-            look(start + after).await;
+            assert_eq!(look(start + after).await, EVERY);
             assert_eq!(states(&database).await, expected, "after {after}");
         }
 

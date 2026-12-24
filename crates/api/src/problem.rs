@@ -385,7 +385,12 @@ impl From<Reason> for Problem {
                 Code::PersonDisabled,
                 "Whoever runs Hallkeep can turn it on again.",
             ),
-            Reason::AppOff | Reason::NotAMember | Reason::Ended | Reason::NoAccess => {
+            // To say that another way to sign in is needed would say that they belong there.
+            Reason::ProofMissing(Missing::AnotherWay)
+            | Reason::AppOff
+            | Reason::NotAMember
+            | Reason::Ended
+            | Reason::NoAccess => {
                 return Self::no_organization();
             }
         };
@@ -417,12 +422,12 @@ impl From<Failure> for Problem {
             .as_problem(),
             Failure::AlreadyInGroup => Self::new(
                 Code::AlreadyInGroup,
-                "Nothing was changed.",
+                "The person is in the group already. Nothing was changed.",
                 "There is nothing left to do.",
             ),
             Failure::NotInGroup => Self::new(
                 Code::NotInGroup,
-                "Nothing was changed.",
+                "The person is not in the group. Nothing was changed.",
                 "There is nothing to take away. \"GET /api/v1/organizations/{organization}/groups/{group}/members\" lists who is in it.",
             ),
             Failure::AlreadyHasAccess => Self::new(

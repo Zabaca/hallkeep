@@ -47,6 +47,12 @@ pub fn link_in(said: &str) -> Option<String> {
     links.next().map(|link| link[ISSUER.len()..].to_owned())
 }
 
+/// The link with another last letter than it has.
+pub fn altered(link: &str) -> String {
+    let other = if link.ends_with('A') { 'B' } else { 'A' };
+    format!("{}{other}", &link[..link.len() - 1])
+}
+
 pub struct Server {
     pub database: TestDatabase,
     pub store: Store,
