@@ -1,0 +1,109 @@
+.ruled {
+  container-type: inline-size;
+}
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "name state"
+    "meta meta";
+  gap: var(--space-1) var(--space-5);
+  align-items: center;
+  width: calc(100% + 2 * var(--space-4));
+  margin-inline: calc(-1 * var(--space-4));
+  padding: 0.875rem var(--space-4);
+  border: 0;
+  border-radius: var(--radius-m);
+  background: none;
+  text-align: start;
+  position: relative;
+}
+.ruled li + li .row::before {
+  content: "";
+  position: absolute;
+  inset-inline: var(--space-4);
+  inset-block-start: 0;
+  border-block-start: 1px solid var(--rule);
+}
+button.row:hover {
+  background: var(--sheet-2);
+}
+.ruled li button.row:hover::before,
+.ruled li:has(button.row:hover) + li .row::before,
+.ruled li .row[aria-current]::before,
+.ruled li:has([aria-current]) + li .row::before {
+  border-color: transparent;
+}
+.row[aria-current] {
+  background: var(--ground-2);
+}
+.row-name {
+  grid-area: name;
+  min-width: 0;
+  font-size: 1.25rem;
+}
+.row-name .name {
+  color: var(--ink);
+}
+.row-name .icon {
+  color: var(--name);
+  margin-inline-end: 0.6em;
+}
+.row-meta {
+  grid-area: meta;
+  color: var(--ink-soft);
+  font-size: var(--text-small);
+}
+.row .state {
+  grid-area: state;
+  justify-self: end;
+}
+.state {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: var(--text-small);
+}
+.state .icon {
+  width: 0.875rem;
+  height: 0.875rem;
+  flex: none;
+  translate: 0 1px;
+}
+.state-ok .icon {
+  color: var(--name);
+}
+.state-bad {
+  color: var(--bad);
+  font-weight: 650;
+}
+
+/* Very narrow, a long name keeps its line and the state goes under it. */
+@container (max-width: 30rem) {
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  .row-meta {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .row .state {
+    margin-inline-start: auto;
+  }
+}
+
+@container (min-width: 46rem) {
+  .row {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.8fr) minmax(0, 1.2fr);
+    grid-template-areas: "name meta state";
+  }
+  .row-meta {
+    font-size: var(--text);
+  }
+  .row .state {
+    justify-self: start;
+    font-size: var(--text);
+  }
+}

@@ -1,0 +1,69 @@
+.asks {
+  display: grid;
+}
+.ask.waiting {
+  display: grid;
+  gap: var(--space-3);
+  padding: 1.625rem 1.875rem 1.75rem;
+}
+/* Requests that wait sit together as one block; an answered one stands apart. */
+.ask.waiting:not(.ask.waiting + .ask.waiting) {
+  border-start-start-radius: var(--radius-l);
+  border-start-end-radius: var(--radius-l);
+}
+.ask.waiting:not(:has(+ .ask.waiting)) {
+  border-end-start-radius: var(--radius-l);
+  border-end-end-radius: var(--radius-l);
+}
+.ask.waiting + .ask.waiting {
+  border-block-start: 2px solid color-mix(in oklch, var(--on-accent) 22%, transparent);
+}
+.ask.answered {
+  display: grid;
+  gap: var(--space-2);
+  padding-block: var(--space-4);
+}
+.ask.answered + .ask.answered {
+  border-block-start: 1px solid var(--rule);
+}
+.ask-answer {
+  font-size: var(--text-say);
+  line-height: 1.45;
+}
+.ask-sentence {
+  font-size: var(--text-ask);
+  line-height: 1.28;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+}
+.ask-brief {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-5);
+}
+.ask-brief .ask-sentence {
+  flex: 1 1 20rem;
+  font-size: var(--text-say);
+  line-height: 1.35;
+}
+.ask-buttons {
+  margin-block-start: var(--space-2);
+}
+.ask-copy {
+  margin-inline-start: auto;
+}
+
+@media (max-width: 53.75rem) {
+  .ask.waiting {
+    padding: var(--space-5) 1.125rem;
+  }
+  .ask-brief .ask-sentence {
+    flex-basis: 100%;
+  }
+  .ask-copy {
+    flex-basis: 100%;
+    margin-inline-start: calc(-1 * var(--space-2));
+  }
+}

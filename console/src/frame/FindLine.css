@@ -1,0 +1,107 @@
+.find {
+  width: 100%;
+}
+.find-box {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 3.125rem;
+  padding: 0 var(--space-2) 0 var(--space-4);
+  border: 2px solid var(--edge);
+  border-radius: var(--radius-m);
+  background: var(--sheet);
+  cursor: text;
+}
+.find-box:focus-within {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 2px var(--ink);
+}
+.find-box > .icon {
+  width: 1.125rem;
+  height: 1.125rem;
+  flex: none;
+}
+.find-box input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  padding: 0;
+  background: none;
+  font-size: 1.125rem;
+  outline: none;
+}
+.find-box input::placeholder {
+  color: var(--ink-soft);
+  opacity: 1;
+}
+.find-key {
+  padding: 0.1875rem 0.5625rem;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-s);
+  color: var(--ink-soft);
+  font: 600 0.875rem var(--font-mono);
+}
+.found {
+  max-height: min(35rem, 74vh);
+}
+.found-list {
+  padding: var(--space-2);
+  outline: none;
+}
+.found-list header {
+  padding: var(--space-3) var(--space-3) var(--space-1);
+  color: var(--ink-soft);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.found-item {
+  display: grid;
+  grid-template-columns: 1.125rem minmax(0, 1fr) auto;
+  gap: 2px var(--space-3);
+  align-items: baseline;
+  padding: var(--space-3);
+  border-radius: var(--radius-s);
+  cursor: pointer;
+  outline: none;
+}
+.found-item > .icon {
+  width: 0.8125rem;
+  height: 0.8125rem;
+  align-self: center;
+  color: var(--name);
+}
+.found-item strong {
+  font-weight: 650;
+}
+.found-note,
+.found-detail {
+  color: var(--ink-soft);
+  font-size: var(--text-small);
+}
+.found-detail {
+  grid-column: 2 / -1;
+  line-height: 1.4;
+}
+.found-item[data-focused] {
+  background: var(--ink);
+  color: var(--sheet);
+}
+.found-item[data-focused] > * {
+  color: inherit;
+}
+.found-none {
+  padding: var(--space-3);
+  color: var(--ink-soft);
+}
+@media (max-width: 53.75rem) {
+  .find-box input {
+    font-size: 1rem;
+  }
+  .find-key {
+    display: none;
+  }
+  .found {
+    max-height: 62vh;
+  }
+}

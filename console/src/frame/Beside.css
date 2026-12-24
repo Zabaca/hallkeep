@@ -1,0 +1,121 @@
+/* Two leaves: the left one is where you were, the right one is what you opened. */
+.leaves {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+}
+.leaves.wide-left {
+  grid-template-columns: minmax(0, 7fr) minmax(0, 6fr);
+}
+.leaf {
+  min-width: 0;
+  padding: var(--space-7) var(--pad) 4.5rem;
+}
+.leaf-thing,
+.alone > .leaf {
+  background: var(--sheet);
+  border-start-start-radius: var(--radius-leaf);
+}
+.alone {
+  grid-template-columns: minmax(0, 1fr);
+}
+.alone > .leaf {
+  margin: 0 1.75rem;
+  padding-inline: 1.75rem;
+  border-start-end-radius: var(--radius-leaf);
+}
+.leaf-inner {
+  max-width: 45rem;
+}
+.alone .leaf-inner {
+  max-width: none;
+}
+.leaf-thing {
+  outline: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .leaf-thing {
+    animation: beside var(--motion) var(--ease);
+  }
+}
+@keyframes beside {
+  from {
+    opacity: 0;
+    translate: 24px 0;
+  }
+}
+/* On the ground leaf, a chosen row reaches across to the thing it opened. */
+.leaves:not(.alone) > .leaf-list .row:hover {
+  background: var(--ground-2);
+}
+.leaves:not(.alone) > .leaf-list [aria-current].row,
+.leaves:not(.alone) > .leaf-list .table tbody tr[data-selected] {
+  background: var(--sheet);
+}
+
+/*
+ * Wide, the list is narrow and right there: each line keeps its name and state, the open one
+ * runs on into the thing's leaf, and there is no need for a way back.
+ */
+@media (min-width: 53.8125rem) {
+  .leaves:not(.alone) > .leaf-list .row-meta {
+    display: none;
+  }
+  .leaves:not(.alone) > .leaf-list .row {
+    grid-template-areas: "name state";
+  }
+  .leaves:not(.alone) > .leaf-list [aria-current].row,
+  .leaves:not(.alone) > .leaf-list .table tbody tr[data-selected] {
+    width: calc(100% + var(--space-4) + var(--pad));
+    padding-inline-end: var(--pad);
+    border-start-end-radius: 0;
+    border-end-end-radius: 0;
+  }
+  .leaves:not(.wide-left):not(.alone) > .leaf-thing > .leaf-inner > .way-back {
+    display: none;
+  }
+}
+
+.way-back {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  width: 100%;
+  margin-block-end: 1.375rem;
+  padding: 0 0 0.875rem;
+  border: 0;
+  border-block-end: 1px solid var(--rule);
+  background: none;
+  color: var(--ink-soft);
+  font-size: var(--text-small);
+  line-height: 1.4;
+  text-align: start;
+}
+.way-back .icon {
+  width: 0.8125rem;
+  height: 0.8125rem;
+  flex: none;
+}
+.way-back:hover {
+  color: var(--ink);
+}
+
+@media (max-width: 53.75rem) {
+  .leaves {
+    display: flex;
+    flex-direction: column;
+  }
+  .leaves:not(.alone) > .leaf-list {
+    display: none;
+  }
+  .leaf,
+  .alone > .leaf {
+    flex: 1;
+    margin: 0;
+    padding: 1.375rem var(--pad) 2.5rem;
+  }
+  .leaf-thing,
+  .alone > .leaf {
+    border-radius: 1.25rem 1.25rem 0 0;
+  }
+}

@@ -1,0 +1,54 @@
+.waiting {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* On the accent, everything is written in the accent's ink. */
+.waiting .name,
+.waiting .soft {
+  color: var(--on-accent);
+}
+.waiting .handle[aria-expanded="true"] {
+  background: var(--on-accent);
+  color: var(--accent);
+  box-shadow: 0 0 0 3px var(--on-accent);
+}
+.waiting .button,
+.waiting .link-button {
+  border-color: var(--on-accent);
+  color: var(--on-accent);
+}
+/* The one not chosen, while the other runs: still in the accent's ink. */
+.waiting .button[aria-disabled="true"]:not([aria-busy="true"]) {
+  border-color: var(--on-accent);
+  color: var(--on-accent-soft);
+}
+.waiting .button:hover {
+  background: var(--accent-hover);
+}
+.waiting .button-main,
+.waiting .button-main:hover {
+  background: var(--on-accent);
+  color: var(--in-accent);
+}
+.waiting .button-main:hover {
+  background: color-mix(in oklch, var(--on-accent) 88%, var(--accent));
+}
+.waiting .copy-as {
+  color: var(--on-accent-soft);
+}
+.waiting .copy-as[data-hovered],
+.waiting .copy-as[aria-expanded="true"] {
+  background: var(--accent-hover);
+  color: var(--on-accent);
+}
+.waiting :focus-visible {
+  outline-color: var(--on-accent);
+}
+.waiting .problem {
+  border-color: var(--on-accent);
+}
+.waiting .problem-title,
+.waiting .problem-code {
+  color: var(--on-accent);
+}
