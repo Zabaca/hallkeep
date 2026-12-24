@@ -33,7 +33,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | | **3. Console** | | |
 | 20 | Three design directions, one chosen | 00 | merged |
 | 21a | The console's kit: tokens, frame, parts | 20 | merged |
-| 21 | Console ground: generated client, signing in, built into the program | 21a, 05 | todo |
+| 21 | Console ground: generated client, signing in, built into the program | 21a, 05 | doing |
 | 22 | Apps and test sign-in | 21, 18 | todo |
 | 23 | People, groups, offboarding | 21 | todo |
 | 24 | Audit log, settings, agents, approvals | 21, 17 | todo |
