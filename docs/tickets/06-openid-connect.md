@@ -45,7 +45,7 @@ Built 2026-12-24. An app that is given the issuer, its client id and its secret 
 
 | | |
 |---|---|
-| Mutants | 317 on this ticket's lines. The first run in CI was green and had judged few of them: the time limit was shorter than the tests, and running into it counts as noticed. With a longer one (`.cargo/mutants.toml`), ten survived over two runs. Nine have a test now, and one was a branch that could never run. One of the nine had passed for caught in the run before |
+| Mutants | 415 on this ticket's lines. The first run in CI was green and had judged few of them: the time limit was shorter than the tests, and running into it counts as noticed. With a longer one (`.cargo/mutants.toml`), ten survived over two runs. Nine have a test now, and one was a branch that could never run. One of the nine had passed for caught in the run before. After review two more survived, and have a test |
 | Tests | 31 of the running program as an app sees it, 27 in `oidc`, 7 in the store for codes and requests. The ID token is checked with `jsonwebtoken` against the published keys |
 | In a browser | A small app in `tests/browser/app.ts`, added with the command, signs someone in, in two tabs opened at once too. It checks the ID token by itself. The four new pages at 360 and 1440 px, light and dark, without a finding of axe |
 | Fuzzing | Two minutes each without a crash: 7.9 million authorization requests, 12.2 million token requests. Run with coverage and without the address sanitizer, which needs a nightly compiler |
