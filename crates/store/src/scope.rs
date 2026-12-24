@@ -993,6 +993,28 @@ mod tests {
         assert!(waited < Duration::from_secs(6), "{waited:?}");
     }
 
+    /// Whoever takes something away waits longer for a change than that waits for anything, or both would
+    /// give up at the same moment.
+    #[tokio::test]
+    async fn a_change_gives_up_a_lock_before_an_end_does() {
+        let fixture = Fixture::create().await;
+        let organization = fixture.a.organization;
+        let by = Acting::operator(organization);
+        let mut found = Vec::new();
+        for end in [None, Some((&by).into())] {
+            let limits = fixture
+                .store
+                .change_in(organization, end, |mut tx| async move {
+                    let sql =
+                        "SELECT current_setting('lock_timeout') || ' ' || current_setting('statement_timeout')";
+                    let limits: String = sqlx::query_scalar(sql).fetch_one(tx.connection()).await?;
+                    Ok((tx, limits))
+                });
+            found.push(limits.await.unwrap());
+        }
+        assert_eq!(found, ["2s 4s", "4s 15s"]);
+    }
+
     #[tokio::test]
     async fn a_query_that_goes_on_is_ended_and_not_tried_again() {
         let fixture = Fixture::create().await;

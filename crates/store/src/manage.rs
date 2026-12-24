@@ -1243,6 +1243,32 @@ mod tests {
         assert!(make(&by, "last").await.is_ok());
     }
 
+    /// The session was replaced at the moment the change was to be saved: it goes on with the new one.
+    #[tokio::test]
+    async fn a_change_is_saved_while_whoever_makes_it_proves_something_more() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = inside(store, a, &a.admin).await;
+        let (person, old) = (a.admin.person.as_uuid(), a.admin.session.as_uuid());
+        // What `step_up` does, up to the end.
+        let mut step_up = hold(&fixture, format!("people WHERE id = '{person}'")).await;
+        let replace = format!(
+            "INSERT INTO sessions (id, person_id, cookie_hash, expires_at, replaces)
+            SELECT gen_random_uuid(), person_id, pg_catalog.sha256('new'), expires_at, id
+            FROM sessions WHERE id = '{old}';
+            UPDATE sessions SET revoked_at = now() WHERE id = '{old}'"
+        );
+        step_up.execute(AssertSqlSafe(replace)).await.unwrap();
+        let (app, change) = (Ref::Id(a.app), titled("Other"));
+        let changed = store.change_app(&by, &app, None, &change, OffsetDateTime::now_utc());
+        let saved = async {
+            fixture.database.until_one_waits().await;
+            step_up.execute("COMMIT").await.unwrap();
+        };
+        let (changed, ()) = tokio::join!(changed, saved);
+        assert_eq!(changed.map(drop), Ok(()));
+    }
+
     /// A change that is made with the key holds it, and may hang.
     #[tokio::test]
     async fn that_a_key_was_used_is_noted_without_waiting() {
