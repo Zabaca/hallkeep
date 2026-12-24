@@ -45,9 +45,17 @@ DECLARE
     was jsonb := to_jsonb(OLD);
     becomes jsonb := to_jsonb(NEW);
     name text;
+    -- All that ever changes of what an app or an agent holds, or signed in with.
+    its_end text[] := ARRAY['session_id', 'used_at', 'last_used_at', 'revoked_at', 'ended_at',
+        'expires_at'];
 BEGIN
+    IF TG_TABLE_NAME IN ('app_sessions', 'auth_codes', 'refresh_tokens', 'keys')
+        AND was - its_end IS DISTINCT FROM becomes - its_end THEN
+        RAISE EXCEPTION 'of a row in % only its end changes', TG_TABLE_NAME
+            USING ERRCODE = 'restrict_violation';
+    END IF;
     FOREACH name IN ARRAY ARRAY['organization_id', 'served_organization_id', 'person_id',
-        'membership_id', 'group_id', 'app_id', 'app_session_id', 'agent_id', 'auth_time', 'methods']
+        'membership_id', 'group_id', 'app_id', 'replaces']
     LOOP
         IF was ->> name IS DISTINCT FROM becomes ->> name THEN
             RAISE EXCEPTION '%.% never changes', TG_TABLE_NAME, name
@@ -62,9 +70,15 @@ BEGIN
                 USING ERRCODE = 'restrict_violation';
         END IF;
     END LOOP;
-    -- The browser session can be removed from under an app session, and not exchanged.
+    -- The browser session can be removed from under an app session, and exchanged only for the one
+    -- that took its place.
     IF becomes ->> 'session_id' IS NOT NULL
-        AND was ->> 'session_id' IS DISTINCT FROM becomes ->> 'session_id' THEN
+        AND was ->> 'session_id' IS DISTINCT FROM becomes ->> 'session_id'
+        AND NOT EXISTS (
+            SELECT FROM hallkeep.sessions
+            WHERE id = (becomes ->> 'session_id')::uuid
+                AND replaces = (was ->> 'session_id')::uuid)
+    THEN
         RAISE EXCEPTION '%.session_id never changes', TG_TABLE_NAME
             USING ERRCODE = 'restrict_violation';
     END IF;
@@ -73,6 +87,26 @@ BEGIN
             USING ERRCODE = 'restrict_violation';
     END IF;
     RETURN NEW;
+END
+$$;
+
+-- Nothing is added to what has ended. The arguments are the table of what it would be added to, and
+-- what one of those is called. The row is locked, so that one being ended at this moment is waited
+-- for, which the lock of a foreign key does not do. It runs after the insert, when the walls have
+-- answered.
+CREATE FUNCTION refuse_ended() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    ended timestamptz;
+BEGIN
+    EXECUTE format('SELECT ended_at FROM hallkeep.%I WHERE organization_id = $1 AND id = $2 FOR SHARE',
+            TG_ARGV[0])
+        INTO ended
+        USING NEW.organization_id, (to_jsonb(NEW) ->> (TG_ARGV[1] || '_id'))::uuid;
+    IF ended IS NOT NULL THEN
+        RAISE EXCEPTION 'the % has ended', TG_ARGV[1]
+            USING ERRCODE = 'restrict_violation', CONSTRAINT = TG_ARGV[1] || '_ended';
+    END IF;
+    RETURN NULL;
 END
 $$;
 
@@ -192,7 +226,7 @@ CREATE TRIGGER begins_again_by_joining BEFORE UPDATE ON memberships
     EXECUTE FUNCTION refuse('a membership that ended begins again only by the person joining');
 
 -- An ended membership holds nothing, so that whoever comes back begins with nothing. This takes what
--- it held, and `refuse_ended_membership` keeps it so.
+-- it held and ends what was signed in to with it, and `refuse_ended` keeps it so.
 CREATE FUNCTION empty_ended_membership() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     DELETE FROM hallkeep.membership_roles
@@ -201,6 +235,18 @@ BEGIN
         WHERE organization_id = NEW.organization_id AND membership_id = NEW.id;
     DELETE FROM hallkeep.access
         WHERE organization_id = NEW.organization_id AND membership_id = NEW.id;
+    -- First the sign-ins to apps: from then on no code or token can be added to one.
+    UPDATE hallkeep.app_sessions SET ended_at = NEW.ended_at
+        WHERE organization_id = NEW.organization_id AND membership_id = NEW.id
+            AND ended_at IS NULL;
+    UPDATE hallkeep.auth_codes SET used_at = NEW.ended_at
+        WHERE organization_id = NEW.organization_id AND used_at IS NULL AND app_session_id IN (
+            SELECT id FROM hallkeep.app_sessions
+            WHERE organization_id = NEW.organization_id AND membership_id = NEW.id);
+    UPDATE hallkeep.refresh_tokens SET revoked_at = NEW.ended_at
+        WHERE organization_id = NEW.organization_id AND revoked_at IS NULL AND app_session_id IN (
+            SELECT id FROM hallkeep.app_sessions
+            WHERE organization_id = NEW.organization_id AND membership_id = NEW.id);
     RETURN NULL;
 END
 $$;
@@ -208,23 +254,6 @@ $$;
 CREATE TRIGGER ended AFTER UPDATE ON memberships
     FOR EACH ROW WHEN (OLD.ended_at IS NULL AND NEW.ended_at IS NOT NULL)
     EXECUTE FUNCTION empty_ended_membership();
-
--- It locks the membership, so that one being ended at this moment is waited for. The lock of the
--- foreign key does not do that.
-CREATE FUNCTION refuse_ended_membership() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE
-    ended timestamptz;
-BEGIN
-    SELECT ended_at INTO ended FROM hallkeep.memberships
-        WHERE organization_id = NEW.organization_id AND id = NEW.membership_id
-        FOR SHARE;
-    IF ended IS NOT NULL THEN
-        RAISE EXCEPTION 'the membership has ended'
-            USING ERRCODE = 'restrict_violation', CONSTRAINT = 'membership_ended';
-    END IF;
-    RETURN NEW;
-END
-$$;
 
 CREATE TABLE groups (
     id uuid PRIMARY KEY,
@@ -251,8 +280,8 @@ CREATE TABLE group_members (
 
 CREATE INDEX group_members_of_membership ON group_members (membership_id);
 
-CREATE TRIGGER not_ended BEFORE INSERT ON group_members
-    FOR EACH ROW EXECUTE FUNCTION refuse_ended_membership();
+CREATE TRIGGER not_ended AFTER INSERT ON group_members
+    FOR EACH ROW EXECUTE FUNCTION refuse_ended('memberships', 'membership');
 
 -- Apps --------------------------------------------------------------------------------------------
 
@@ -313,8 +342,8 @@ CREATE TABLE membership_roles (
     FOREIGN KEY (organization_id, role_id, inside) REFERENCES roles (organization_id, id, inside)
 );
 
-CREATE TRIGGER not_ended BEFORE INSERT ON membership_roles
-    FOR EACH ROW EXECUTE FUNCTION refuse_ended_membership();
+CREATE TRIGGER not_ended AFTER INSERT ON membership_roles
+    FOR EACH ROW EXECUTE FUNCTION refuse_ended('memberships', 'membership');
 
 CREATE TABLE invitations (
     id uuid PRIMARY KEY,
@@ -372,9 +401,9 @@ CREATE TABLE access (
 CREATE INDEX access_of_membership ON access (membership_id);
 CREATE INDEX access_of_group ON access (group_id);
 
-CREATE TRIGGER not_ended BEFORE INSERT ON access
+CREATE TRIGGER not_ended AFTER INSERT ON access
     FOR EACH ROW WHEN (NEW.membership_id IS NOT NULL)
-    EXECUTE FUNCTION refuse_ended_membership();
+    EXECUTE FUNCTION refuse_ended('memberships', 'membership');
 
 -- The id an app is given for a person. It belongs to the organization that owns the app, and it is
 -- random: ids made in order of time could be matched between two organizations.
@@ -441,6 +470,9 @@ CREATE TABLE sessions (
     last_seen_at timestamptz NOT NULL DEFAULT now(),
     expires_at timestamptz NOT NULL,
     revoked_at timestamptz,
+    -- Proving something more makes a new session in place of the old one, and what was signed in to
+    -- with the old one goes on with the new one. A session is replaced once.
+    replaces uuid CONSTRAINT sessions_replaces_key UNIQUE,
     UNIQUE (person_id, id)
 );
 
@@ -491,6 +523,9 @@ CREATE TABLE app_sessions (
 CREATE INDEX app_sessions_of_membership ON app_sessions (membership_id);
 CREATE INDEX app_sessions_of_session ON app_sessions (session_id);
 
+CREATE TRIGGER not_ended AFTER INSERT ON app_sessions
+    FOR EACH ROW EXECUTE FUNCTION refuse_ended('memberships', 'membership');
+
 -- A used code stays until what came from it has ended, so that a second use is recognised and can end
 -- it. That is what `upkeep` may remove: see its policy.
 CREATE TABLE auth_codes (
@@ -513,6 +548,9 @@ CREATE TABLE auth_codes (
 CREATE INDEX auth_codes_of_app_session ON auth_codes (app_session_id);
 CREATE INDEX auth_codes_expired ON auth_codes (expires_at);
 
+CREATE TRIGGER not_ended AFTER INSERT ON auth_codes
+    FOR EACH ROW EXECUTE FUNCTION refuse_ended('app_sessions', 'app_session');
+
 -- Each use gives a new token. The tokens of one app session are one family, so a family cannot
 -- belong to two: a token that is used again ends the app session's tokens.
 CREATE TABLE refresh_tokens (
@@ -532,6 +570,9 @@ CREATE TABLE refresh_tokens (
 
 CREATE INDEX refresh_tokens_of_app_session ON refresh_tokens (app_session_id);
 CREATE INDEX refresh_tokens_expired ON refresh_tokens (expires_at);
+
+CREATE TRIGGER not_ended AFTER INSERT ON refresh_tokens
+    FOR EACH ROW EXECUTE FUNCTION refuse_ended('app_sessions', 'app_session');
 
 -- Agents, the record of what happened, and work to do ---------------------------------------------
 
@@ -566,6 +607,9 @@ CREATE TABLE keys (
 );
 
 CREATE INDEX keys_of_agent ON keys (agent_id);
+
+CREATE TRIGGER not_ended AFTER INSERT ON keys
+    FOR EACH ROW EXECUTE FUNCTION refuse_ended('agents', 'agent');
 
 -- Insert only. It names things as they were called at the time and has no foreign keys to them, so
 -- an entry outlives what it is about. `organization_id` is null for what concerns no organization,
@@ -657,6 +701,17 @@ CREATE TABLE jobs (
 CREATE UNIQUE INDEX jobs_waiting_key ON jobs (organization_id, person_id, key) NULLS NOT DISTINCT
     WHERE done_at IS NULL;
 CREATE INDEX jobs_waiting ON jobs (next_at) WHERE done_at IS NULL;
+
+-- What the work needed may be a secret, such as a code to send, and is not kept once it is done.
+CREATE FUNCTION forget_job_data() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.data := '{}';
+    RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER done BEFORE UPDATE ON jobs
+    FOR EACH ROW WHEN (NEW.done_at IS NOT NULL) EXECUTE FUNCTION forget_job_data();
 
 -- The walls ---------------------------------------------------------------------------------------
 -- A policy is named after the scope it is for, or after the purpose of the system scope. A table
@@ -763,6 +818,9 @@ CREATE POLICY organization_changes ON memberships FOR UPDATE
 CREATE POLICY joining ON memberships FOR INSERT
     WITH CHECK (organization_id = scope_organization() AND person_id = scope_person());
 CREATE POLICY person ON memberships FOR SELECT USING (person_id = scope_person());
+-- To lock one, as `refuse_ended` does, takes a policy for changing it. This one lets no change through.
+CREATE POLICY person_locks ON memberships FOR UPDATE
+    USING (person_id = scope_person()) WITH CHECK (false);
 CREATE POLICY operator ON memberships FOR SELECT USING (scope_purpose() = 'operator');
 
 CREATE POLICY organization ON groups USING (organization_id = scope_organization());
@@ -902,6 +960,10 @@ CREATE POLICY upkeep_purges ON audit_log FOR DELETE
 CREATE POLICY organization ON jobs USING (organization_id = scope_organization());
 CREATE POLICY jobs_reads ON jobs FOR SELECT USING (scope_purpose() = 'jobs');
 CREATE POLICY jobs_changes ON jobs FOR UPDATE USING (scope_purpose() = 'jobs');
+CREATE POLICY upkeep_reads ON jobs FOR SELECT
+    USING (scope_purpose() = 'upkeep' AND done_at IS NOT NULL);
+CREATE POLICY upkeep_removes ON jobs FOR DELETE
+    USING (scope_purpose() = 'upkeep' AND done_at IS NOT NULL);
 -- Work that belongs to no organization, such as mail for a recovery. A person's own scope can ask for
 -- it, in the transaction that makes the code to send, and only `jobs` reads it.
 CREATE POLICY person_creates ON jobs FOR INSERT

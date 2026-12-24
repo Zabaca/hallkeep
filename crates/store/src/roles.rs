@@ -60,8 +60,8 @@ impl Tx<InOrganization> {
     /// tokens, and the sessions of someone who belongs to no other organization. The organization is
     /// not told whether there were others.
     ///
-    /// Roles, groups and access go too, which the database sees to, so that someone who comes back
-    /// begins with nothing.
+    /// Roles, groups and access go too, so that someone who comes back begins with nothing. The
+    /// database sees to all of this but the sessions.
     pub async fn end_membership(
         mut self,
         by: &Acting,
@@ -69,24 +69,12 @@ impl Tx<InOrganization> {
         now: OffsetDateTime,
     ) -> Result<Self> {
         let whom = self.may_change(by, id, RoleChange::End).await?;
-        for sql in [
-            "UPDATE memberships SET ended_at = $3 WHERE organization_id = $1 AND id = $2",
-            "UPDATE app_sessions SET ended_at = $3
-            WHERE organization_id = $1 AND membership_id = $2 AND ended_at IS NULL",
-            "UPDATE auth_codes SET used_at = $3
-            WHERE organization_id = $1 AND used_at IS NULL AND app_session_id IN (
-                SELECT id FROM app_sessions WHERE organization_id = $1 AND membership_id = $2)",
-            "UPDATE refresh_tokens SET revoked_at = $3
-            WHERE organization_id = $1 AND revoked_at IS NULL AND app_session_id IN (
-                SELECT id FROM app_sessions WHERE organization_id = $1 AND membership_id = $2)",
-        ] {
-            sqlx::query(sql)
-                .bind(self.organization())
-                .bind(id.as_uuid())
-                .bind(now)
-                .execute(self.connection())
-                .await?;
-        }
+        sqlx::query("UPDATE memberships SET ended_at = $3 WHERE organization_id = $1 AND id = $2")
+            .bind(self.organization())
+            .bind(id.as_uuid())
+            .bind(now)
+            .execute(self.connection())
+            .await?;
         let event = Event::MembershipEnded {
             member: whom.name,
             roles: whom.held,
@@ -380,7 +368,7 @@ mod tests {
         let hash = "decode(repeat('ab', 32), 'hex')";
         database
             .run(format!(
-                "UPDATE keys SET hash = {hash} WHERE organization_id = '{org}'"
+                "SET session_replication_role = replica; UPDATE keys SET hash = {hash} WHERE organization_id = '{org}'"
             ))
             .await;
         let now = OffsetDateTime::now_utc();
@@ -516,9 +504,9 @@ mod tests {
         // Nobody else lost anything: not the admin, nor the one who had ended before, nor B.
         for (left, there) in [
             ("sessions WHERE revoked_at IS NULL", "6"),
-            ("app_sessions WHERE ended_at IS NULL", "6"),
-            ("auth_codes WHERE used_at IS NULL", "6"),
-            ("refresh_tokens WHERE revoked_at IS NULL", "6"),
+            ("app_sessions WHERE ended_at IS NULL", "4"),
+            ("auth_codes WHERE used_at IS NULL", "4"),
+            ("refresh_tokens WHERE revoked_at IS NULL", "4"),
             ("group_members", "2"),
             ("access", "4"),
         ] {

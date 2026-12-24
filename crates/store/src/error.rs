@@ -154,8 +154,8 @@ fn from_database(error: &dyn DatabaseError) -> Error {
     let constraint = error.constraint().unwrap_or_default();
     match state.as_str() {
         "23503" => return Error::Reference,
-        // Whoever has left is not in the organization either.
-        "23001" if constraint == "membership_ended" => return Error::Reference,
+        // Whoever has left is not in the organization either, and what has ended is not there.
+        "23001" if constraint.ends_with("_ended") => return Error::Reference,
         // Postgres keeps every character in a text but this one.
         "22021" | "22P05" => {
             return Error::Invalid {

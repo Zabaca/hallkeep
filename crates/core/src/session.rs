@@ -123,6 +123,28 @@ pub struct ProofRow {
     pub idle: Duration,
 }
 
+/// A sign-in to an app as it is stored. It outlasts the session it was made in, whose proofs go when
+/// that is removed, so it holds what [`crate::Granted`] said then: when they signed in, and how.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppSessionRow {
+    /// Where the membership is that it rests on.
+    pub organization: OrganizationId,
+    /// None when the session is gone.
+    pub session: Option<SessionId>,
+    pub person_disabled_at: Option<OffsetDateTime>,
+    pub ended_at: Option<OffsetDateTime>,
+    pub auth_time: OffsetDateTime,
+    pub methods: Vec<Proven>,
+}
+
+/// What was proven, as far as it counts for one organization.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Counted {
+    /// As old as the oldest of the proofs.
+    pub since: OffsetDateTime,
+    pub proofs: Vec<ProofRow>,
+}
+
 /// One of the organizations a person belongs to now, with its rules.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RulesRow {
@@ -224,29 +246,9 @@ impl SessionRow {
         organization: OrganizationId,
         rules: &Rules,
         now: OffsetDateTime,
-    ) -> Result<Vec<ProofRow>, Missing> {
-        let mut proofs = self.fresh(rules, now);
-        if !proofs.iter().any(|proof| proof.is_sign_in()) {
-            return Err(Missing::SignIn);
-        }
-        proofs.retain(|proof| proof.proven.counts_for(organization));
-
-        let mut allowed = proofs
-            .iter()
-            .filter_map(|proof| proof.proven.signed_in_by())
-            .filter(|method| rules.methods.contains(method))
-            .peekable();
-        if allowed.peek().is_none() {
-            return Err(Missing::Method(rules.methods.clone()));
-        }
-        let second_step = !rules.second_step
-            || proofs
-                .iter()
-                .any(|proof| matches!(proof.proven, Proven::SecondStep(_)));
-        if !second_step && !allowed.any(Method::is_enough_alone) {
-            return Err(Missing::SecondStep);
-        }
-        Ok(proofs.into_iter().cloned().collect())
+    ) -> Result<Counted, Missing> {
+        let fresh = self.fresh(rules, now).into_iter().cloned().collect();
+        counted(fresh, organization, rules)
     }
 
     /// The proofs of the session that takes this one's place when something more was proven. Each
@@ -271,6 +273,66 @@ impl SessionRow {
         proofs.push(ProofRow::new(proven, now));
         proofs
     }
+}
+
+impl AppSessionRow {
+    /// Like [`SessionRow::proofs_for`], from what was written down at the sign-in to the app. How
+    /// long the person has been away since cannot be known here: an app renews on its own.
+    pub(crate) fn proofs_for(
+        &self,
+        rules: &Rules,
+        now: OffsetDateTime,
+    ) -> Result<Counted, Missing> {
+        let fresh = if now - self.auth_time < rules.longest() {
+            let proof = |proven: &Proven| ProofRow::new(*proven, self.auth_time);
+            self.methods.iter().map(proof).collect()
+        } else {
+            Vec::new()
+        };
+        counted(fresh, self.organization, rules)
+    }
+}
+
+/// Holds proofs that are recent enough against an organization's rules.
+///
+/// Of several ways in which they satisfy the rules, the latest one counts, and nothing older than it
+/// does. So whoever writes down one time for all of them makes none younger than it is.
+fn counted(
+    mut proofs: Vec<ProofRow>,
+    organization: OrganizationId,
+    rules: &Rules,
+) -> Result<Counted, Missing> {
+    if !proofs.iter().any(ProofRow::is_sign_in) {
+        return Err(Missing::SignIn);
+    }
+    proofs.retain(|proof| proof.proven.counts_for(organization));
+
+    let second_step = proofs
+        .iter()
+        .filter(|proof| !proof.is_sign_in())
+        .map(|proof| proof.at)
+        .max();
+    let allowed: Vec<_> = proofs
+        .iter()
+        .filter_map(|proof| Some((proof.proven.signed_in_by()?, proof.at)))
+        .filter(|(method, _)| rules.methods.contains(method))
+        .collect();
+    if allowed.is_empty() {
+        return Err(Missing::Method(rules.methods.clone()));
+    }
+    let since = allowed
+        .into_iter()
+        .filter_map(|(method, at)| {
+            if rules.second_step && !method.is_enough_alone() {
+                second_step.map(|step| step.min(at))
+            } else {
+                Some(at)
+            }
+        })
+        .max()
+        .ok_or(Missing::SecondStep)?;
+    proofs.retain(|proof| proof.at >= since);
+    Ok(Counted { since, proofs })
 }
 
 impl ProofRow {
@@ -411,8 +473,7 @@ mod tests {
 
         // Nor is it mentioned among what counts.
         let both = session(&[outside, PASSKEY]).proofs_for(here, &any, NOW);
-        let counted: Vec<_> = both.unwrap().iter().map(|proof| proof.proven).collect();
-        assert_eq!(counted, [PASSKEY]);
+        assert_eq!(both.unwrap().proofs, [ProofRow::new(PASSKEY, NOW - HOUR)]);
     }
 
     #[test]
@@ -432,6 +493,84 @@ mod tests {
         assert_eq!(aged(&[TOTP, PASSWORD], 2 * HOUR - SECOND), None);
         let old_step = aged(&[TOTP, PASSWORD], 2 * HOUR);
         assert_eq!(old_step, Some(Missing::SecondStep));
+    }
+
+    /// One time is written down for all that counts, so none of it may be older.
+    #[test]
+    fn the_latest_way_in_counts_and_nothing_older() {
+        let here = OrganizationId::new();
+        let (usual, open) = (Rules::default(), rules(&[Method::Password], false));
+        let passkeys = rules(&[Method::Passkey], true);
+        // Hours ago, and the numbers of those that count.
+        for (proofs, rules, since, counts) in [
+            (vec![(PASSKEY, 5)], &usual, 5, vec![0]),
+            (vec![(PASSKEY, 5), (TOTP, 1)], &usual, 5, vec![0, 1]),
+            (vec![(PASSWORD, 5), (TOTP, 1)], &usual, 5, vec![0, 1]),
+            (vec![(TOTP, 5), (PASSWORD, 1)], &usual, 5, vec![0, 1]),
+            (vec![(PASSWORD, 5), (PASSKEY, 1)], &usual, 1, vec![1]),
+            // The password alone would not do, so it makes the passkey no younger.
+            (vec![(PASSKEY, 5), (PASSWORD, 1)], &usual, 5, vec![0, 1]),
+            (vec![(PASSKEY, 5), (PASSWORD, 1)], &passkeys, 5, vec![0, 1]),
+            (vec![(TOTP, 5), (PASSWORD, 1)], &open, 1, vec![1]),
+            (
+                vec![(PASSWORD, 5), (TOTP, 4), (PASSKEY, 3)],
+                &usual,
+                3,
+                vec![2],
+            ),
+        ] {
+            let mut session = session(&[]);
+            let proof = |(proven, hours): &(_, i32)| ProofRow::new(*proven, NOW - *hours * HOUR);
+            session.proofs = proofs.iter().map(proof).collect();
+            let expected = Counted {
+                since: NOW - since * HOUR,
+                proofs: counts
+                    .iter()
+                    .map(|at| session.proofs[*at].clone())
+                    .collect(),
+            };
+            let counted = session.proofs_for(here, rules, NOW);
+            assert_eq!(counted, Ok(expected), "{proofs:?}");
+        }
+    }
+
+    #[test]
+    fn a_sign_in_to_an_app_is_held_against_the_rules_of_today() {
+        let here = OrganizationId::new();
+        let outside = Proven::SignIn(SignedInBy::OutsideLogin(here));
+        let app_session = |methods: &[Proven]| AppSessionRow {
+            organization: here,
+            session: None,
+            person_disabled_at: None,
+            ended_at: None,
+            auth_time: NOW - 3 * HOUR,
+            methods: methods.to_vec(),
+        };
+        let usual = Rules::default();
+        let longest = |longest_hours| Rules {
+            longest_hours,
+            ..Rules::default()
+        };
+        for (methods, rules, expected) in [
+            (vec![PASSKEY], &usual, None),
+            (vec![PASSWORD, TOTP], &usual, None),
+            (vec![PASSWORD], &usual, Some(Missing::SecondStep)),
+            (vec![outside], &rules(&[Method::OutsideLogin], true), None),
+            (
+                vec![PASSKEY],
+                &rules(&[Method::OutsideLogin], true),
+                Some(Missing::Method(BTreeSet::from([Method::OutsideLogin]))),
+            ),
+            (vec![PASSKEY], &longest(4), None),
+            (vec![PASSKEY], &longest(3), Some(Missing::SignIn)),
+        ] {
+            let answer = app_session(&methods).proofs_for(rules, NOW);
+            assert_eq!(answer.clone().err(), expected, "{methods:?} for {rules:?}");
+            if let Ok(counted) = answer {
+                assert_eq!(counted.since, NOW - 3 * HOUR);
+                assert_eq!(counted.proofs.len(), methods.len());
+            }
+        }
     }
 
     #[test]

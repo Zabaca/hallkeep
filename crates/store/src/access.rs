@@ -4,8 +4,9 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{
-    AccessRows, AccessStorage, AppId, AppRow, MembershipId, MembershipRow, Named, OrganizationId,
-    OrganizationRow, PersonId, Role, Rules, RulesRow, SessionId,
+    AccessRows, AccessStorage, AppId, AppRow, AppSessionId, AppSessionRows, MembershipId,
+    MembershipRow, Named, OrganizationId, OrganizationRow, PersonId, Role, Rules, RulesRow,
+    SessionId,
 };
 use sqlx::postgres::PgRow;
 use sqlx::types::Json;
@@ -30,14 +31,33 @@ impl AccessStorage for Store {
                 let session = tx.session_row(session).await?;
                 let memberships = tx.membership_rows(app).await?;
                 let mut tx = tx.enter(System::FindApp).await?;
-                let app = match app {
-                    Some(app) => tx.app_row(app, &memberships).await?,
-                    None => None,
-                };
                 let rows = AccessRows {
                     session,
+                    app: tx.app_row(app, &memberships).await?,
                     memberships,
-                    app,
+                };
+                Ok((tx, rows))
+            },
+        )
+        .await
+    }
+
+    async fn app_session_rows(
+        &self,
+        person: PersonId,
+        app_session: AppSessionId,
+    ) -> Result<AppSessionRows> {
+        self.run(
+            Mode::OneMoment,
+            AsPerson::new(person),
+            |mut tx| async move {
+                let (app, app_session) = tx.app_session_row(app_session).await?.unzip();
+                let memberships = tx.membership_rows(app).await?;
+                let mut tx = tx.enter(System::FindApp).await?;
+                let rows = AppSessionRows {
+                    app_session,
+                    app: tx.app_row(app, &memberships).await?,
+                    memberships,
                 };
                 Ok((tx, rows))
             },
@@ -133,9 +153,10 @@ impl Tx<System> {
     /// The app, and which of the organizations in `memberships` it is open to.
     async fn app_row(
         &mut self,
-        id: AppId,
+        id: Option<AppId>,
         memberships: &[MembershipRow],
     ) -> Result<Option<AppRow>> {
+        let Some(id) = id else { return Ok(None) };
         let organizations: Vec<Uuid> = memberships
             .iter()
             .map(|row| row.organization.as_uuid())
@@ -170,8 +191,8 @@ impl Tx<System> {
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{
-        Decision, Granted, Method, Missing, Place, Proven, Reason, Sessions, SignedInBy,
-        decide_access, decide_inside,
+        Decision, Granted, Method, Missing, Place, Proven, Reason, Refused, Sessions, SignedInBy,
+        decide_access, decide_again, decide_inside,
     };
     use sqlx::Executor;
     use time::OffsetDateTime;
@@ -255,7 +276,7 @@ mod tests {
         let direct = granted(&fixture, &a.admin, a.app).await;
         assert_eq!(direct.place(), place(a, &a.admin));
         assert_eq!(direct.person(), a.admin.person);
-        assert_eq!(direct.session(), a.admin.session);
+        assert_eq!(direct.session(), Some(a.admin.session));
         assert_eq!(
             (direct.app().id, direct.app_owner()),
             (a.app, a.organization)
@@ -411,6 +432,96 @@ mod tests {
                 .await;
             assert_eq!(refused(&fixture, &admin, a.app).await, no_session, "{end}");
         }
+    }
+
+    async fn again(fixture: &Fixture, member: &Member) -> Result<Granted, Refused> {
+        let now = OffsetDateTime::now_utc();
+        let mut answers = Vec::new();
+        for store in [&fixture.store, &without_walls(fixture)] {
+            let answer = decide_again(store, member.person, member.app_session, now);
+            answers.push(answer.await.unwrap());
+        }
+        assert_eq!(format!("{:?}", answers[0]), format!("{:?}", answers[1]));
+        answers.remove(0)
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_to_an_app_holds_until_something_ends_it() {
+        let fixture = Fixture::create().await;
+        let (a, database) = (&fixture.a, &fixture.database);
+        let refused = async |member: &Member| {
+            let refused = again(&fixture, member).await.unwrap_err();
+            (refused.reason, refused.places)
+        };
+        let granted = again(&fixture, &a.member).await.unwrap();
+        assert_eq!(granted.app().id, a.app);
+        assert_eq!(granted.place(), place(a, &a.member));
+        assert_eq!(granted.session(), Some(a.member.session));
+        assert_eq!(granted.roles().len(), 1);
+        let passkey = Proven::SignIn(SignedInBy::Passkey);
+        let proven: Vec<_> = granted.proofs().iter().map(|proof| proof.proven).collect();
+        assert_eq!(proven, [passkey]);
+
+        // An app's sign-in is only its person's.
+        let mixed = Member {
+            app_session: a.admin.app_session,
+            ..copy(&a.member)
+        };
+        let over = (Reason::ProofMissing(Missing::SignIn), vec![]);
+        assert_eq!(refused(&mixed).await, over);
+        assert_eq!(refused(&a.ended).await, over);
+
+        // It outlasts the browser's session, also when that is gone with its proofs.
+        database.run("UPDATE sessions SET revoked_at = now()").await;
+        drop(again(&fixture, &a.member).await.unwrap());
+        database.run("DELETE FROM sessions").await;
+        assert_eq!(again(&fixture, &a.member).await.unwrap().session(), None);
+
+        // The rules of today hold for a sign-in of before.
+        let at_a = vec![place(a, &a.member)];
+        for (rules, missing) in [
+            (r#"{"longest_hours":0}"#, Missing::SignIn),
+            (
+                r#"{"methods":["outside_login"]}"#,
+                Missing::Method(BTreeSet::from([Method::OutsideLogin])),
+            ),
+        ] {
+            let sql = format!("UPDATE organizations SET rules = '{rules}'");
+            database.run(sql).await;
+            let expected = (Reason::ProofMissing(missing), at_a.clone());
+            assert_eq!(refused(&a.member).await, expected);
+        }
+        // Everything there is can be read back, and an outside login is the organization's own.
+        let methods = "'{passkey,password,totp,recovery_code,email_code,outside_login}'";
+        database
+            .run(format!(
+                "INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
+                    issuer_id, auth_time, methods)
+                SELECT person_id, organization_id, app_id, membership_id, person_id, issuer_id,
+                    now(), {methods}
+                FROM app_sessions WHERE id = '{}'",
+                a.member.app_session
+            ))
+            .await;
+        let every = Member {
+            app_session: AppSessionId::from_uuid(a.member.person.as_uuid()),
+            ..copy(&a.member)
+        };
+        let granted = again(&fixture, &every).await.unwrap();
+        assert_eq!(granted.proofs().len(), 6);
+        let outside = Proven::SignIn(SignedInBy::OutsideLogin(a.organization));
+        assert!(granted.proofs().iter().any(|proof| proof.proven == outside));
+
+        database.run("UPDATE organizations SET rules = '{}'").await;
+        database.run("DELETE FROM group_members").await;
+        assert_eq!(refused(&a.member).await, (Reason::NoAccess, at_a));
+        drop(again(&fixture, &a.admin).await.unwrap());
+        database.run("UPDATE people SET disabled_at = now()").await;
+        assert_eq!(refused(&a.admin).await, (Reason::Disabled, vec![]));
+        database
+            .run("UPDATE app_sessions SET ended_at = now() WHERE ended_at IS NULL")
+            .await;
+        assert_eq!(refused(&a.admin).await, over);
     }
 
     fn copy(member: &Member) -> Member {

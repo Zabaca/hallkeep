@@ -1,6 +1,6 @@
 use hallkeep_core::{
-    Event, OrganizationId, PersonId, ProofRow, Proven, RulesRow, SecondStep, Session, SessionId,
-    SessionRow, Sessions, SignedInBy, session_ends_at,
+    AppId, AppSessionId, AppSessionRow, Event, OrganizationId, PersonId, ProofRow, Proven,
+    RulesRow, SecondStep, Session, SessionId, SessionRow, Sessions, SignedInBy, session_ends_at,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{Error as SqlError, Row};
@@ -159,6 +159,41 @@ impl Tx<AsPerson> {
         }))
     }
 
+    /// The person's sign-in to an app as it is, and the app.
+    pub(crate) async fn app_session_row(
+        &mut self,
+        id: AppSessionId,
+    ) -> Result<Option<(AppId, AppSessionRow)>> {
+        let row = sqlx::query(
+            "SELECT s.app_id, s.organization_id, s.session_id, p.disabled_at, s.ended_at,
+                s.auth_time, s.methods
+            FROM app_sessions s JOIN people p ON p.id = s.person_id
+            WHERE s.person_id = $1 AND s.id = $2",
+        )
+        .bind(self.person())
+        .bind(id.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        let Some(row) = row else { return Ok(None) };
+        let app: Uuid = row.try_get("app_id")?;
+        let organization = OrganizationId::from_uuid(row.try_get("organization_id")?);
+        let session: Option<Uuid> = row.try_get("session_id")?;
+        let methods: Vec<String> = row.try_get("methods")?;
+        let read = |name: &String| {
+            // Only an outside login of this organization counted for the sign-in.
+            proven(name, (name == "outside_login").then_some(organization))
+        };
+        let row = AppSessionRow {
+            organization,
+            session: session.map(SessionId::from_uuid),
+            person_disabled_at: row.try_get("disabled_at")?,
+            ended_at: row.try_get("ended_at")?,
+            auth_time: row.try_get("auth_time")?,
+            methods: methods.iter().map(read).collect::<Result<_, _>>()?,
+        };
+        Ok(Some((AppId::from_uuid(app), row)))
+    }
+
     /// The session unless it is over, and what that was judged by.
     async fn open_session(
         &mut self,
@@ -309,7 +344,16 @@ fn method(proven: Proven) -> (&'static str, Option<OrganizationId>) {
 fn proof(row: &PgRow) -> Result<ProofRow, SqlError> {
     let name: String = row.try_get("method")?;
     let organization: Option<Uuid> = row.try_get("organization_id")?;
-    let proven = match (name.as_str(), organization.map(OrganizationId::from_uuid)) {
+    Ok(ProofRow {
+        proven: proven(&name, organization.map(OrganizationId::from_uuid))?,
+        at: row.try_get("proven_at")?,
+        idle: idle(row)?,
+    })
+}
+
+/// The reverse of [`method`].
+fn proven(name: &str, organization: Option<OrganizationId>) -> Result<Proven, SqlError> {
+    Ok(match (name, organization) {
         ("passkey", None) => Proven::SignIn(SignedInBy::Passkey),
         ("password", None) => Proven::SignIn(SignedInBy::Password),
         ("email_code", None) => Proven::SignIn(SignedInBy::EmailCode),
@@ -317,17 +361,12 @@ fn proof(row: &PgRow) -> Result<ProofRow, SqlError> {
         ("totp", None) => Proven::SecondStep(SecondStep::Totp),
         ("recovery_code", None) => Proven::SecondStep(SecondStep::RecoveryCode),
         _ => return Err(SqlError::Decode("a proof that is not known".into())),
-    };
-    Ok(ProofRow {
-        proven,
-        at: row.try_get("proven_at")?,
-        idle: idle(row)?,
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{AppSessionId, Decision, Missing, Reason, decide_access};
+    use hallkeep_core::{Decision, Missing, Reason, decide_access};
     use tokio::task::JoinSet;
 
     use super::*;
