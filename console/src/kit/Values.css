@@ -1,0 +1,36 @@
+.values {
+  container-type: inline-size;
+  border-block-start: 1px solid var(--rule);
+}
+.value {
+  display: grid;
+  gap: var(--space-1) var(--space-4);
+  padding-block: var(--space-3);
+  border-block-end: 1px solid var(--rule);
+}
+.value dt {
+  color: var(--ink-soft);
+  font-size: var(--text-small);
+  align-self: center;
+}
+.unusual {
+  display: block;
+  width: fit-content;
+  color: var(--ink);
+  font-weight: 700;
+}
+.value dd {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-4);
+  overflow-wrap: anywhere;
+}
+.value dd > span:first-child {
+  min-width: 0;
+}
+@container (min-width: 32rem) {
+  .value {
+    grid-template-columns: 11.5rem minmax(0, 1fr);
+  }
+}

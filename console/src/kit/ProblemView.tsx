@@ -1,0 +1,31 @@
+import type { Problem } from "../lib/problem.ts";
+import { words } from "./ProblemView.words.ts";
+import "./ProblemView.css";
+
+/** Every error the console shows: what is wrong, how to fix it, and how to find it again. */
+export const ProblemView = ({
+  problem,
+  onRetry,
+  id,
+}: {
+  problem: Problem;
+  onRetry?: (() => void) | undefined;
+  id?: string | undefined;
+}) => (
+  <div className="problem" role="alert" id={id}>
+    <p className="problem-title">{problem.title}</p>
+    {problem.detail !== "" && <p>{problem.detail}</p>}
+    {problem.fix !== undefined && <p className="problem-fix">{problem.fix}</p>}
+    {onRetry !== undefined && (
+      <p>
+        <button type="button" className="link-button" onClick={onRetry}>
+          {words.retry}
+        </button>
+      </p>
+    )}
+    <p className="problem-code">
+      <code>{problem.code}</code>
+      {problem.reference !== undefined && <span> {words.reference(problem.reference)}</span>}
+    </p>
+  </div>
+);

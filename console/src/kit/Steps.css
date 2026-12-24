@@ -1,0 +1,58 @@
+.step {
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr);
+  gap: var(--space-3);
+  padding-block: var(--space-2);
+}
+.step > .icon {
+  width: 1rem;
+  height: 1rem;
+  margin-block-start: 0.3rem;
+}
+.step[data-state="ok"] > .icon {
+  color: var(--name);
+}
+.step[data-state="stopped"] {
+  font-weight: 650;
+}
+.step[data-state="stopped"] > .icon {
+  color: var(--bad);
+}
+.step[data-state="not"] {
+  color: var(--ink-soft);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .step[data-state="running"] > .icon {
+    animation: spin 900ms linear infinite;
+  }
+}
+.step .problem {
+  margin-block: var(--space-2);
+  font-weight: 400;
+}
+.exchange {
+  font-weight: 400;
+  color: var(--ink);
+}
+.exchange > summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--ink-soft);
+  font-size: var(--text-small);
+  padding-block: var(--space-1);
+  text-decoration: underline 1px;
+  text-underline-offset: 0.24em;
+}
+.exchange > div {
+  display: grid;
+  gap: var(--space-3);
+  padding-block: var(--space-2);
+}
+.exchange-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  margin-block-end: var(--space-2);
+  font-size: var(--text-small);
+}

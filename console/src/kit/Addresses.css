@@ -1,0 +1,85 @@
+/*
+ * Every piece says which side and which part it is. Narrow, the parts run down and the two
+ * sides stand beside each other; wide, the sides run down and the address reads across.
+ */
+.addresses {
+  container-type: inline-size;
+  display: grid;
+  gap: var(--space-3);
+}
+.parts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) minmax(0, 1fr);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-m);
+  background: var(--sheet-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+}
+.parts > * {
+  padding: var(--space-2) var(--space-2);
+  overflow-wrap: anywhere;
+  border-block-start: 1px solid var(--rule);
+}
+.parts-side,
+.parts-name {
+  font-family: var(--font-text);
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+.parts-side {
+  grid-column: calc(var(--side) + 2);
+  grid-row: 1;
+  border-block-start: 0;
+}
+.parts-name {
+  grid-column: 1;
+  grid-row: calc(var(--part) + 2);
+  padding-inline-start: 0;
+}
+.parts-value {
+  grid-column: calc(var(--side) + 2);
+  grid-row: calc(var(--part) + 2);
+}
+.addresses mark {
+  padding: 0.2em 0.25em;
+  border-radius: var(--radius-s);
+  background: var(--bad);
+  color: var(--on-bad);
+  font-weight: 700;
+}
+.hole {
+  padding: 0 var(--space-2);
+  border: 2px dashed var(--edge);
+  border-radius: var(--radius-s);
+  font-family: var(--font-text);
+  color: var(--ink-soft);
+}
+
+@container (min-width: 36rem) {
+  .parts {
+    grid-template-columns: max-content repeat(var(--parts), fit-content(100%));
+    justify-content: start;
+    padding-block: var(--space-2);
+  }
+  .parts > * {
+    padding-inline: 0;
+  }
+  .parts-name {
+    display: none;
+  }
+  .parts-side {
+    grid-column: 1;
+    grid-row: calc(var(--side) + 1);
+    padding-inline-end: var(--space-5);
+  }
+  .parts-value {
+    grid-column: calc(var(--part) + 2);
+    grid-row: calc(var(--side) + 1);
+  }
+  /* The rule between the two sides only. */
+  .parts-side[style*="--side: 0"],
+  .parts-value[style*="--side: 0"] {
+    border-block-start: 0;
+  }
+}

@@ -1,0 +1,121 @@
+.table-box {
+  container-type: inline-size;
+}
+.table {
+  display: block;
+  width: calc(100% + 2 * var(--space-4));
+  margin-inline: calc(-1 * var(--space-4));
+  border-collapse: collapse;
+  text-align: start;
+}
+.table thead,
+.table tbody {
+  display: block;
+}
+.table tr {
+  display: block;
+  position: relative;
+  padding: 0.875rem var(--space-4);
+  border-radius: var(--radius-m);
+}
+.table th,
+.table td {
+  display: block;
+  padding: 0;
+  text-align: start;
+  font-weight: inherit;
+  min-width: 0;
+}
+.table thead {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.table tbody th {
+  font-size: 1.25rem;
+}
+.table th .name {
+  color: var(--ink);
+}
+.table th .icon {
+  color: var(--name);
+  margin-inline-end: 0.6em;
+}
+.table td {
+  color: var(--ink-soft);
+  font-size: var(--text-small);
+}
+.table tbody tr + tr::before {
+  content: "";
+  position: absolute;
+  inset-inline: var(--space-4);
+  inset-block-start: 0;
+  border-block-start: 1px solid var(--rule);
+}
+.table tbody tr:has(.table-open):hover {
+  background: var(--sheet-2);
+}
+.table tbody tr[data-selected] {
+  background: var(--ground-2);
+}
+.table tbody tr:hover::before,
+.table tbody tr:hover + tr::before,
+.table tbody tr[data-selected]::before,
+.table tbody tr[data-selected] + tr::before {
+  border-color: transparent;
+}
+.table-open {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: start;
+}
+/* The whole line opens it, while the name stays the one thing a keyboard reaches. */
+.table-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-m);
+}
+.table-open:focus-visible {
+  outline: none;
+}
+.table-open:focus-visible::after {
+  outline: 3px solid var(--ink);
+}
+
+@container (min-width: 46rem) {
+  .table thead {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+    display: block;
+  }
+  .table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) repeat(var(--columns), minmax(0, 1fr));
+    gap: var(--space-5);
+    align-items: center;
+  }
+  .table thead tr {
+    padding-block: 0 var(--space-2);
+    border-block-end: 1px solid var(--rule);
+  }
+  .table thead th {
+    color: var(--ink-soft);
+    font-size: var(--text-small);
+    font-weight: 650;
+  }
+  .table thead tr + tr::before,
+  .table tbody tr:first-child::before {
+    display: none;
+  }
+  .table td {
+    font-size: var(--text);
+  }
+}

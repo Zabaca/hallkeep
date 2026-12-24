@@ -1,0 +1,65 @@
+.log {
+  container-type: inline-size;
+}
+.log section + section {
+  margin-block-start: var(--space-5);
+}
+.log h3 {
+  margin-block-end: var(--space-1);
+}
+.log-line {
+  display: grid;
+  grid-template-columns: 3.5rem minmax(0, 1fr) auto;
+  grid-template-areas:
+    "when what undo"
+    ". who number";
+  gap: var(--space-1) var(--space-3);
+  align-items: baseline;
+  padding-block: var(--space-3);
+}
+.log-line + .log-line {
+  border-block-start: 1px solid var(--rule);
+}
+.log-when {
+  grid-area: when;
+  color: var(--ink-soft);
+  font-size: var(--text-small);
+}
+.log-what {
+  grid-area: what;
+}
+.log-who {
+  grid-area: who;
+  font-size: var(--text-small);
+  color: var(--ink-soft);
+}
+.log-who .name {
+  font-weight: 450;
+  color: inherit;
+}
+.log-number {
+  grid-area: number;
+  justify-self: end;
+  color: var(--ink-soft);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+.log-undo {
+  grid-area: undo;
+  justify-self: end;
+  font-size: var(--text-small);
+}
+.log-problem {
+  grid-column: 2 / -1;
+}
+
+/* Wide enough, the line is A's: when, what, who, number, in one row. */
+@container (min-width: 46rem) {
+  .log-line {
+    grid-template-columns: 3.5rem minmax(0, 1fr) 10rem 4.75rem 3.5rem;
+    grid-template-areas: "when what who number undo";
+  }
+  .log-problem {
+    grid-column: 2 / -1;
+  }
+}

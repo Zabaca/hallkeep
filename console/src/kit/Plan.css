@@ -1,0 +1,58 @@
+.changes {
+  container-type: inline-size;
+  border-block-start: 1px solid var(--rule);
+}
+.change {
+  display: grid;
+  gap: var(--space-1) var(--space-4);
+  padding-block: var(--space-5);
+  border-block-end: 1px solid var(--rule);
+}
+.change-kind {
+  font-weight: 700;
+  color: var(--ink-soft);
+  font-size: var(--text-small);
+}
+.change[data-kind="remove"] .change-kind,
+.change-loses {
+  color: var(--bad);
+  font-weight: 700;
+}
+.change p + p {
+  margin-block-start: var(--space-2);
+}
+.change-sentence {
+  font-size: var(--text-say);
+  line-height: 1.45;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.change-gains {
+  font-weight: 650;
+}
+.change del {
+  color: var(--ink-soft);
+  text-decoration: line-through 2px var(--bad);
+}
+.change ins {
+  text-decoration: none;
+  font-weight: 700;
+  padding: 0 0.2em;
+  border-block-end: 2px solid var(--ink);
+  background: var(--sheet-2);
+}
+.plan-answer {
+  display: grid;
+  gap: var(--space-3);
+  padding-block-start: var(--space-5);
+}
+.plan-tick {
+  grid-template-columns: 1.5rem minmax(0, 1fr);
+  padding-block: 0;
+}
+@container (min-width: 34rem) {
+  .change {
+    grid-template-columns: 6rem minmax(0, 1fr);
+    align-items: baseline;
+  }
+}

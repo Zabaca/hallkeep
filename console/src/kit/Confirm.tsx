@@ -1,0 +1,83 @@
+import { useState } from "react";
+import { Dialog, DialogTrigger, Heading, Modal, ModalOverlay } from "react-aria-components";
+import { Button as AriaButton } from "react-aria-components";
+import { useAction } from "../lib/use-action.ts";
+import { type Act, Button, buttonClass, type Tone } from "./Button.tsx";
+import { ProblemView } from "./ProblemView.tsx";
+import { words } from "./Confirm.words.ts";
+import "./Confirm.css";
+
+/**
+ * Asks before something is lost, naming what. The way out has the focus, the button that
+ * goes on says what it does, and while it runs the dialog cannot be dismissed.
+ */
+export const Confirm = ({
+  trigger,
+  tone = "danger",
+  title,
+  lost,
+  yes,
+  no,
+}: {
+  trigger: string;
+  tone?: Tone;
+  /** "Remove Grafana?" */
+  title: string;
+  /** Each thing that goes, in a sentence of its own. */
+  lost: string[];
+  yes: Act;
+  /** The way out, saying what stays: "Keep Grafana". */
+  no: string;
+}) => {
+  const [open, setOpen] = useState(false);
+  const { busy, problem, run, clear } = useAction();
+  return (
+    <DialogTrigger
+      isOpen={open}
+      onOpenChange={(next) => {
+        if (busy) return;
+        clear();
+        setOpen(next);
+      }}
+    >
+      <AriaButton className={buttonClass(tone)}>{trigger}</AriaButton>
+      <ModalOverlay className="overlay" isDismissable={!busy} isKeyboardDismissDisabled={busy}>
+        <Modal className="modal">
+          <Dialog role="alertdialog" className="dialog">
+            <Heading slot="title">{title}</Heading>
+            <p>{words.lost}</p>
+            <ul className="lost">
+              {lost.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+            {problem !== undefined && <ProblemView problem={problem} />}
+            <div className="buttons">
+              <Button
+                tone="danger"
+                busy={busy}
+                busyLabel={yes.busyLabel}
+                onClick={async () => {
+                  if (await run(yes.action)) setOpen(false);
+                }}
+              >
+                {yes.label}
+              </Button>
+              <Button
+                tone="main"
+                autoFocus
+                aria-disabled={busy}
+                onClick={() => {
+                  clear();
+                  setOpen(false);
+                }}
+              >
+                {no}
+              </Button>
+            </div>
+          </Dialog>
+        </Modal>
+      </ModalOverlay>
+    </DialogTrigger>
+  );
+};

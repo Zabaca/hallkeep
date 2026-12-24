@@ -1,0 +1,116 @@
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 2.875rem;
+  padding: var(--space-2) 1.125rem;
+  border: 2px solid var(--edge);
+  border-radius: var(--radius-m);
+  background: transparent;
+  color: var(--ink);
+  font-weight: 650;
+  line-height: 1.2;
+  text-align: center;
+  text-decoration: none;
+}
+.button:hover {
+  border-color: var(--ink);
+}
+.button:active {
+  translate: 0 1px;
+}
+.button-main {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--sheet);
+}
+.button-main:hover {
+  background: var(--ink-soft);
+  border-color: var(--ink-soft);
+}
+.button-go {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+.button-go:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+.button-danger {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+.button-danger:hover {
+  border-color: var(--bad);
+  background: var(--bad);
+  color: var(--on-bad);
+}
+.button[aria-disabled="true"] {
+  cursor: not-allowed;
+  translate: none;
+}
+.button[aria-busy="true"] {
+  cursor: progress;
+}
+/* Not yet allowed: an outline that says it is waiting for something above it. */
+.button[aria-disabled="true"]:not([aria-busy="true"]) {
+  background: transparent;
+  border-style: dashed;
+  border-color: var(--edge);
+  color: var(--ink-soft);
+}
+
+.spinner {
+  width: 1em;
+  height: 1em;
+  flex: none;
+  border: 2.5px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .spinner {
+    animation: spin 700ms linear infinite;
+  }
+}
+@keyframes spin {
+  to {
+    rotate: 1turn;
+  }
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+.action {
+  display: grid;
+  gap: var(--space-3);
+}
+
+/* A button that reads as a link in a sentence. */
+.link-button {
+  margin: 0;
+  padding: var(--space-1) 0;
+  border: 0;
+  background: none;
+  font-weight: 600;
+  text-decoration: underline 1px;
+  text-underline-offset: 0.24em;
+}
+.link-button:hover {
+  text-decoration-thickness: 2px;
+}
+.link-button[aria-disabled="true"] {
+  cursor: progress;
+}
+
+@media (max-width: 53.75rem) {
+  .buttons > .button {
+    flex: 1 1 auto;
+  }
+}
