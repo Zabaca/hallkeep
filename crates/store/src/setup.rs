@@ -172,31 +172,27 @@ async fn connect(
     patience: Duration,
 ) -> Result<PgConnection, SetupError> {
     let deadline = Instant::now() + patience;
+    let mut reason = "it does not answer".to_owned();
     loop {
-        let reason = match timeout_at(deadline, options.connect()).await {
+        match timeout_at(deadline, options.connect()).await {
+            Err(_) => return Err(SetupError::Connect { reason }),
             Ok(Ok(connection)) => return Ok(connection),
-            Ok(Err(sqlx::Error::Database(error))) => {
-                let state = error.code().unwrap_or_default().into_owned();
-                let reason = error.message().to_owned();
-                if !matches!(state.as_str(), "57P03" | "53300") {
-                    return Err(SetupError::Connect { reason });
-                }
-                reason
-            }
-            Ok(Err(error @ sqlx::Error::Io(_))) => error.to_string(),
+            Ok(Err(error @ sqlx::Error::Io(_))) => reason = error.to_string(),
+            // Starting or stopping, or no connection is free.
+            Ok(Err(error)) if has_state(&error, &["57P03", "53300"]) => reason = error.to_string(),
             Ok(Err(error)) => {
                 return Err(SetupError::Connect {
                     reason: error.to_string(),
                 });
             }
-            Err(_) => "it did not answer".to_owned(),
-        };
-        let pause = Duration::from_millis(250);
-        if Instant::now() + pause >= deadline {
-            return Err(SetupError::Connect { reason });
         }
-        sleep(pause).await;
+        sleep(Duration::from_millis(250)).await;
     }
+}
+
+/// Before 16, Postgres has no separate right to switch to a role, which this asks for and gives.
+fn is_too_old(version: i32) -> bool {
+    version < 160_000
 }
 
 /// Everything before the first query. `guarded` refuses a role that the walls do not hold, before
@@ -217,7 +213,7 @@ async fn prepare(
     .fetch_one(&mut *connection)
     .await
     .map_err(refused)?;
-    if number < 160_000 {
+    if is_too_old(number) {
         return Err(SetupError::TooOld { found });
     }
 
@@ -232,17 +228,23 @@ async fn prepare(
     if guarded {
         check(connection, role, &login).await?;
     }
-    let steps = bring_up_to_date(connection, &login).await?;
-    if role == Role::App && (steps > 0 || !may_use(connection, role).await.map_err(refused)?) {
-        connection
-            .execute(include_str!("rights.sql"))
-            .await
-            .map_err(refused)?;
+    let steps = bring_up_to_date(connection, role, &login).await?;
+    // Restored from a backup, which does not hold what roles may do.
+    if !may_use(connection, role).await.map_err(refused)? {
+        give_rights(connection, role).await.map_err(refused)?;
     }
     if guarded && !may_use(connection, role).await.map_err(refused)? {
         return Err(SetupError::NoRights { login });
     }
     Ok((role, steps))
+}
+
+async fn give_rights(connection: &mut PgConnection, role: Role) -> Result<(), sqlx::Error> {
+    // A login that works as itself owns the tables, or can do nothing about it.
+    if role == Role::App {
+        connection.execute(include_str!("rights.sql")).await?;
+    }
+    Ok(())
 }
 
 /// Which role to work as: `hallkeep_app` if this login can switch to it, made if it is missing.
@@ -327,24 +329,30 @@ async fn check(connection: &mut PgConnection, role: Role, login: &str) -> Result
     })
 }
 
-/// Whether the role can reach the tables.
+/// Whether the role can reach every table.
 async fn may_use(connection: &mut PgConnection, role: Role) -> Result<bool, sqlx::Error> {
     let mut tx = connection.begin().await?;
     tx.execute(AssertSqlSafe(role.set_local())).await?;
     let may = sqlx::query_scalar(
-        "SELECT has_schema_privilege('hallkeep', 'USAGE') AND has_table_privilege(oid, 'INSERT')
+        "SELECT has_schema_privilege('hallkeep', 'USAGE')
+            AND bool_and(has_table_privilege(oid, 'INSERT'))
         FROM pg_class
-        WHERE relname = 'audit_log' AND relnamespace = to_regnamespace('hallkeep')",
+        WHERE relnamespace = 'hallkeep'::regnamespace AND relkind = 'r'
+            AND relname <> '_sqlx_migrations'",
     )
-    .fetch_optional(&mut *tx)
+    .fetch_one(&mut *tx)
     .await?;
     tx.rollback().await?;
-    Ok(may.unwrap_or(false))
+    Ok(may)
 }
 
 /// Runs the migrations that are missing and says how many there were. A login without the right to
 /// change the schema can start on one that is up to date.
-async fn bring_up_to_date(connection: &mut PgConnection, login: &str) -> Result<usize, SetupError> {
+async fn bring_up_to_date(
+    connection: &mut PgConnection,
+    role: Role,
+    login: &str,
+) -> Result<usize, SetupError> {
     let refused = |error| setup_error(error, login);
     let done = migrations_done(connection).await.map_err(refused)?;
     let wanted: Vec<_> = MIGRATIONS
@@ -382,6 +390,7 @@ async fn bring_up_to_date(connection: &mut PgConnection, login: &str) -> Result<
                 reason: other.to_string(),
             },
         })?;
+    give_rights(connection, role).await.map_err(refused)?;
     Ok(wanted.len().saturating_sub(done.len()))
 }
 
@@ -546,6 +555,7 @@ mod tests {
         let name = format!("{}_app", login.name);
         for _ in 0..2 {
             assert!(can_have_role(&mut connection, &name).await.unwrap());
+            assert!(role_exists(&mut connection, &name).await.unwrap());
         }
         let switched = connection.execute(AssertSqlSafe(format!("SET ROLE {name}; RESET ROLE")));
         switched.await.unwrap();
@@ -562,6 +572,39 @@ mod tests {
             .unwrap();
         assert!(!can_have_role(&mut connection, &name).await.unwrap());
         assert!(!role_exists(&mut connection, &name).await.unwrap());
+    }
+
+    /// Two installations are set up at the same moment, and the other one is first.
+    #[tokio::test]
+    async fn a_role_made_by_another_meanwhile_is_not_an_error() {
+        let login = TestLogin::create("CREATEROLE").await;
+        let database = TestDatabase::create_for(&login).await;
+        let mut connection = options(&database.url_as(&login))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let name = format!("{}_app", login.name);
+        let mut other = database.superuser().await;
+        let create = AssertSqlSafe(format!("BEGIN; CREATE ROLE {name}"));
+        other.execute(create).await.unwrap();
+        let (can, ()) = tokio::join!(can_have_role(&mut connection, &name), async {
+            sleep(Duration::from_millis(300)).await;
+            other.execute("COMMIT").await.unwrap();
+        });
+        assert!(!can.unwrap(), "it was not made for this login");
+        let drop = AssertSqlSafe(format!("DROP ROLE {name}"));
+        other.execute(drop).await.unwrap();
+
+        // Any other failure is told.
+        can_have_role(&mut connection, "no name").await.unwrap_err();
+    }
+
+    #[test]
+    fn postgres_16_is_new_enough() {
+        assert!(is_too_old(159_999));
+        assert!(!is_too_old(160_000));
+        assert!(!is_too_old(180_007));
     }
 
     /// Two installations on one Postgres server: `hallkeep_app` is the other one's.
@@ -651,15 +694,18 @@ mod tests {
             .unwrap();
         assert_eq!(error.code(), "database_connection_failed");
         assert!(!format!("{error} {error:?}").contains("hunter2"));
+        assert!(error.to_string().contains("refused"), "{error}");
         assert!(
-            started.elapsed() >= Duration::from_millis(250),
+            started.elapsed() >= Duration::from_millis(400),
             "it is given time to start"
         );
 
         let database = TestDatabase::create().await;
         let missing = database.url().replace("hallkeep_test_", "missing_");
+        let started = Instant::now();
         let error = Store::open(&missing).await.err().unwrap();
         assert!(error.to_string().contains("does not exist"), "{error}");
+        assert!(started.elapsed() < PATIENCE / 2, "waiting would not help");
     }
 
     #[tokio::test]

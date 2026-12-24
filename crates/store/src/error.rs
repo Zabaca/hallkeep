@@ -270,8 +270,16 @@ mod tests {
             assert!(!is_lost(state), "{state}");
         }
         assert_eq!(Error::from(sqlx::Error::PoolTimedOut), Error::Unavailable);
-        let odd = Error::from(sqlx::Error::RowNotFound);
-        assert_eq!(odd.code(), "database_refused");
+        for (error, kind) in [
+            (sqlx::Error::RowNotFound, "row not found"),
+            (sqlx::Error::Encode("a value".into()), "encode"),
+            (sqlx::Error::Decode("a value".into()), "decode"),
+            (sqlx::Error::BeginFailed, "other"),
+        ] {
+            let state = kind.to_owned();
+            assert_eq!(Error::from(error), Error::Refused { state });
+        }
+        let odd = Error::Reference;
         assert_eq!(odd.clone().while_saving(), odd);
     }
 }

@@ -213,4 +213,29 @@ mod tests {
             .await
             .unwrap();
     }
+
+    async fn exists(login: &str) -> bool {
+        let mut connection = server().connect().await.unwrap();
+        sqlx::query_scalar("SELECT EXISTS (SELECT FROM pg_roles WHERE rolname = $1)")
+            .bind(login)
+            .fetch_one(&mut connection)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_login_is_gone_after_its_test_and_one_left_behind_fails_it() {
+        let login = TestLogin::create("").await;
+        let name = login.name.clone();
+        assert!(exists(&name).await);
+        drop(login);
+        assert!(!exists(&name).await);
+
+        let missing = TestLogin {
+            server: server(),
+            name,
+        };
+        let test = tokio::spawn(async move { drop(missing) });
+        assert!(test.await.unwrap_err().is_panic());
+    }
 }

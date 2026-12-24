@@ -277,7 +277,6 @@ impl Store {
         F: Future<Output = Result<(Tx<E>, T)>>,
     {
         let deadline = Instant::now() + self.patience;
-        let mut pause = Duration::from_millis(50);
         loop {
             let attempt = async {
                 let tx = timeout_at(deadline, self.begin(scope))
@@ -288,12 +287,10 @@ impl Store {
                 Ok(answer)
             };
             let result = attempt.await;
-            let retry_at = Instant::now() + pause;
-            if !matches!(result, Err(Error::Unavailable)) || retry_at >= deadline {
+            if !matches!(result, Err(Error::Unavailable)) || Instant::now() >= deadline {
                 return result;
             }
-            sleep(pause).await;
-            pause = (pause * 2).min(Duration::from_secs(1));
+            sleep(Duration::from_millis(100)).await;
         }
     }
 
