@@ -7,9 +7,10 @@ use std::future::Future;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
+use crate::session::Counted;
 use crate::{
-    Acting, AppId, MembershipId, Method, Named, OrganizationId, PersonId, ProofRow, Role, Rules,
-    SessionId, SessionRow, Storage,
+    Acting, AppId, AppSessionId, AppSessionRow, MembershipId, Method, Named, OrganizationId,
+    PersonId, ProofRow, Role, Rules, SessionId, SessionRow, Storage,
 };
 
 /// Where the decision reads. Only the `store` crate implements this.
@@ -22,6 +23,13 @@ pub trait AccessStorage: Storage {
         session: SessionId,
         app: Option<AppId>,
     ) -> impl Future<Output = Result<AccessRows, Self::Error>> + Send;
+
+    /// The same for something that rests on this person's sign-in to an app.
+    fn app_session_rows(
+        &self,
+        person: PersonId,
+        app_session: AppSessionId,
+    ) -> impl Future<Output = Result<AppSessionRows, Self::Error>> + Send;
 }
 
 /// What there is to judge.
@@ -32,6 +40,16 @@ pub struct AccessRows {
     /// All of the person's memberships, also those that have ended.
     pub memberships: Vec<MembershipRow>,
     /// None when none was asked for, or it does not exist.
+    pub app: Option<AppRow>,
+}
+
+/// What there is to judge when a sign-in to an app is used again.
+#[derive(Clone, Debug)]
+pub struct AppSessionRows {
+    /// None when there is no such sign-in, or it is not this person's.
+    pub app_session: Option<AppSessionRow>,
+    /// All of the person's memberships, with their access to the app that this is a sign-in to.
+    pub memberships: Vec<MembershipRow>,
     pub app: Option<AppRow>,
 }
 
@@ -84,10 +102,11 @@ pub struct Granted {
     app: Named<AppId>,
     app_owner: OrganizationId,
     person: PersonId,
-    session: SessionId,
+    session: Option<SessionId>,
     place: Place,
     roles: BTreeSet<String>,
     groups: BTreeSet<String>,
+    auth_time: OffsetDateTime,
     proofs: Vec<ProofRow>,
 }
 
@@ -186,7 +205,8 @@ impl Granted {
         self.person
     }
 
-    pub fn session(&self) -> SessionId {
+    /// The browser's session. Only [`decide_again`] can answer without one.
+    pub fn session(&self) -> Option<SessionId> {
         self.session
     }
 
@@ -203,6 +223,13 @@ impl Granted {
     /// The names of the person's groups in the organization.
     pub fn groups(&self) -> &BTreeSet<String> {
         &self.groups
+    }
+
+    /// When the person signed in, as far as it counts for the organization: none of
+    /// [`Granted::proofs`] is older. A sign-in to an app keeps this and the methods of the proofs, and
+    /// [`decide_again`] holds them against the rules later.
+    pub fn auth_time(&self) -> OffsetDateTime {
+        self.auth_time
     }
 
     /// What was proven, as far as it counts for the organization. An outside login of another one is
@@ -230,6 +257,21 @@ pub async fn decide_access<S: AccessStorage>(
     })
 }
 
+/// Whether a sign-in to an app still holds: for a code, a token or a refresh token that rests on it.
+///
+/// It does not ask for the browser's session, which may be long gone. The organization's rules are
+/// held against what the sign-in to the app says was proven, and when. Signing out of Hallkeep does
+/// not end it; what does is its own end, that of the membership or the access, or the rules.
+pub async fn decide_again<S: AccessStorage>(
+    storage: &S,
+    person: PersonId,
+    app_session: AppSessionId,
+    now: OffsetDateTime,
+) -> Result<Result<Granted, Refused>, S::Error> {
+    let rows = storage.app_session_rows(person, app_session).await?;
+    Ok(judge_again(person, rows, now))
+}
+
 /// Whether a person may act in an organization itself: its console, and the API with the console's
 /// session. What they may do there is in the answer.
 pub async fn decide_inside<S: AccessStorage>(
@@ -250,10 +292,32 @@ struct Live {
 }
 
 impl Live {
-    fn proofs(&self, session: &SessionRow, now: OffsetDateTime) -> Result<Vec<ProofRow>, Refused> {
-        session
-            .proofs_for(self.row.organization, &self.organization.rules, now)
-            .map_err(|missing| Refused::at([&self.row], missing.into()))
+    fn proofs(&self, session: &SessionRow, now: OffsetDateTime) -> Result<Counted, Refused> {
+        self.asks(session.proofs_for(self.row.organization, &self.organization.rules, now))
+    }
+
+    fn asks(&self, proofs: Result<Counted, Missing>) -> Result<Counted, Refused> {
+        proofs.map_err(|missing| Refused::at([&self.row], missing.into()))
+    }
+
+    fn granted(
+        self,
+        app: AppRow,
+        person: PersonId,
+        session: Option<SessionId>,
+        proofs: Counted,
+    ) -> Granted {
+        Granted {
+            app: app.name,
+            app_owner: app.owner,
+            person,
+            session,
+            place: self.row.place(),
+            roles: self.row.access.into_iter().flatten().collect(),
+            groups: self.row.groups,
+            auth_time: proofs.since,
+            proofs: proofs.proofs,
+        }
     }
 }
 
@@ -307,6 +371,26 @@ fn live(memberships: Vec<MembershipRow>) -> Result<Vec<Live>, Refused> {
     }
 }
 
+/// The app, and the memberships through which they have access to it, of which there is at least one.
+fn openings(
+    app: Option<AppRow>,
+    mut memberships: Vec<MembershipRow>,
+    through: Option<OrganizationId>,
+) -> Result<(AppRow, Live, Vec<Live>), Refused> {
+    let app = app
+        .filter(|app| app.disabled_at.is_none())
+        .ok_or_else(|| Refused::at([], Reason::AppOff))?;
+    memberships.retain(|row| {
+        app.serves.contains(&row.organization)
+            && through.is_none_or(|chosen| chosen == row.organization)
+    });
+    let live = live(memberships)?;
+    let no_access = Refused::at(live.iter().map(|live| &live.row), Reason::NoAccess);
+    let mut open = live.into_iter().filter(|live| !live.row.access.is_empty());
+    let first = open.next().ok_or(no_access)?;
+    Ok((app, first, open.collect()))
+}
+
 fn judge_app(
     person: PersonId,
     through: Option<OrganizationId>,
@@ -315,39 +399,37 @@ fn judge_app(
     now: OffsetDateTime,
 ) -> Result<Decision, Refused> {
     let session = session_of(rows.session, now)?;
-    let app = rows
-        .app
-        .filter(|app| app.disabled_at.is_none())
-        .ok_or_else(|| Refused::at([], Reason::AppOff))?;
-
-    let mut memberships = rows.memberships;
-    memberships.retain(|row| {
-        app.serves.contains(&row.organization)
-            && through.is_none_or(|chosen| chosen == row.organization)
-    });
-    let mut live = live(memberships)?;
-    let no_access = Refused::at(live.iter().map(|live| &live.row), Reason::NoAccess);
-    live.retain(|live| !live.row.access.is_empty());
-    if live.len() > 1 {
+    let (app, member, others) = openings(rows.app, rows.memberships, through)?;
+    if !others.is_empty() {
         let choice = |live: Live| Choice {
             place: live.row.place(),
             title: live.organization.title,
         };
-        return Ok(Decision::Choose(live.into_iter().map(choice).collect()));
+        let all = std::iter::once(member).chain(others);
+        return Ok(Decision::Choose(all.map(choice).collect()));
     }
-    let member = live.pop().ok_or(no_access)?;
-
     let proofs = member.proofs(&session, now)?;
-    Ok(Decision::Granted(Granted {
-        app: app.name,
-        app_owner: app.owner,
-        person,
-        session: session_id,
-        place: member.row.place(),
-        roles: member.row.access.into_iter().flatten().collect(),
-        groups: member.row.groups,
-        proofs,
-    }))
+    let granted = member.granted(app, person, Some(session_id), proofs);
+    Ok(Decision::Granted(granted))
+}
+
+fn judge_again(
+    person: PersonId,
+    rows: AppSessionRows,
+    now: OffsetDateTime,
+) -> Result<Granted, Refused> {
+    let signed_in = rows
+        .app_session
+        .filter(|signed_in| signed_in.ended_at.is_none())
+        .ok_or_else(|| Refused::at([], Missing::SignIn.into()))?;
+    if signed_in.person_disabled_at.is_some() {
+        return Err(Refused::at([], Reason::Disabled));
+    }
+    // A person has one membership in an organization, so there are no others.
+    let through = Some(signed_in.organization);
+    let (app, member, _) = openings(rows.app, rows.memberships, through)?;
+    let proofs = member.asks(signed_in.proofs_for(&member.organization.rules, now))?;
+    Ok(member.granted(app, person, signed_in.session, proofs))
 }
 
 fn judge_inside(
@@ -484,6 +566,29 @@ mod tests {
         }
     }
 
+    prop_compose! {
+        fn app_session()(
+            organization in an_organization(),
+            session in of(Just(SessionId::new())),
+            person_disabled_at in weighted(0.1, time()),
+            ended_at in weighted(0.1, time()),
+            age in 0_i64..1500,
+            proofs in vec(proof(), 1..4),
+        ) -> AppSessionRow {
+            // Only what counts for its organization is written down.
+            let methods = proofs.into_iter().map(|proof| match proof.proven {
+                Proven::SignIn(SignedInBy::OutsideLogin(_)) => {
+                    Proven::SignIn(SignedInBy::OutsideLogin(organization))
+                }
+                other => other,
+            }).collect();
+            let auth_time = NOW - Duration::minutes(age);
+            AppSessionRow {
+                organization, session, person_disabled_at, ended_at, auth_time, methods,
+            }
+        }
+    }
+
     /// Whether what was proven is enough, worked out from the other end.
     fn is_enough(session: &SessionRow, organization: OrganizationId, rules: &Rules) -> bool {
         let is_fresh = |proof: &&ProofRow| {
@@ -544,11 +649,12 @@ mod tests {
                     prop_assert_eq!(could, [granted.place()]);
                     prop_assert_eq!(granted.app(), &app.name);
                     prop_assert_eq!(granted.app_owner(), app.owner);
-                    prop_assert_eq!((granted.person(), granted.session()), (person, session));
+                    prop_assert_eq!((granted.person(), granted.session()), (person, Some(session)));
                     let roles: BTreeSet<_> = row.access.into_iter().flatten().collect();
                     prop_assert_eq!(granted.roles(), &roles);
                     prop_assert_eq!(granted.groups(), &row.groups);
-                    prop_assert!(!granted.proofs().is_empty());
+                    let oldest = granted.proofs().iter().map(|proof| proof.at).min();
+                    prop_assert_eq!(oldest, Some(granted.auth_time()));
                 }
                 Ok(Decision::Choose(choices)) => {
                     prop_assert!(choices.len() > 1);
@@ -582,6 +688,57 @@ mod tests {
                         prop_assert_eq!(could, []);
                     }
                 },
+            }
+        }
+
+        #[test]
+        fn nobody_goes_on_in_an_app_who_may_not(
+            app_session in weighted(0.95, app_session()), rows in rows(),
+        ) {
+            let AccessRows { memberships, app, .. } = rows;
+            let row = app_session.as_ref().and_then(|signed_in| {
+                memberships.iter().find(|row| row.organization == signed_in.organization)
+            }).cloned();
+            let could = row.as_ref().is_some_and(|row| {
+                row.ended_at.is_none() && row.shown.is_some() && !row.access.is_empty()
+                    && app.as_ref().is_some_and(|app| {
+                        app.disabled_at.is_none() && app.serves.contains(&row.organization)
+                    })
+            }) && app_session.as_ref().is_some_and(|signed_in| {
+                signed_in.ended_at.is_none() && signed_in.person_disabled_at.is_none()
+            });
+            // As if they had proven it all at that time and were here now.
+            let enough = could && {
+                let signed_in = app_session.as_ref().unwrap();
+                let proof = |proven: &Proven| ProofRow::new(*proven, signed_in.auth_time);
+                let rules = &row.as_ref().unwrap().shown.as_ref().unwrap().rules;
+                let session = SessionRow {
+                    person_disabled_at: None,
+                    revoked_at: None,
+                    expires_at: NOW,
+                    last_seen_at: NOW,
+                    idle: Duration::ZERO,
+                    proofs: signed_in.methods.iter().map(proof).collect(),
+                };
+                let patient = Rules { idle_minutes: u16::MAX, ..rules.clone() };
+                is_enough(&session, signed_in.organization, &patient)
+            };
+            let person = PersonId::new();
+            let rows = AppSessionRows { app_session: app_session.clone(), memberships, app };
+            match judge_again(person, rows, NOW) {
+                Ok(granted) => {
+                    prop_assert!(enough);
+                    let (signed_in, row) = (app_session.unwrap(), row.unwrap());
+                    prop_assert_eq!(granted.place(), row.place());
+                    prop_assert_eq!((granted.person(), granted.session()), (person, signed_in.session));
+                    prop_assert_eq!(granted.auth_time(), signed_in.auth_time);
+                    prop_assert_eq!(granted.proofs().len(), signed_in.methods.len());
+                }
+                Err(refused) => {
+                    prop_assert!(!enough);
+                    let is_proof = matches!(refused.reason, Reason::ProofMissing(_));
+                    prop_assert_eq!(could, is_proof && !refused.places.is_empty());
+                }
             }
         }
 

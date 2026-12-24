@@ -21,7 +21,7 @@ Every reason to refuse has a test through the store with the fixture, and the gr
 
 ## Result
 
-Built 2026-12-24. `decide_access`, `decide_inside` and `decide_key` in `core`; sessions, roles, the end of a membership and the audit log in `store`; `hallkeep serve`, which starts only with the right key ring and rotates the signing keys on a timer, and answers no requests yet. Migration `0002`.
+Built 2026-12-24. `decide_access`, `decide_again`, `decide_inside` and `decide_key` in `core`; sessions, roles, the end of a membership and the audit log in `store`; `hallkeep serve`, which starts only with the right key ring and rotates the signing keys on a timer, and answers no requests yet. Migration `0002`.
 
 **Where the rows are read**
 
@@ -35,7 +35,7 @@ The decision takes ids and reads through a trait that only `store` implements (a
 | 04, 25 | An outside login alone must not be enough to change someone's own sign-in methods (ADR 0007). `Session` lists its proofs with their times; nothing checks this yet |
 | 05 | `decide_key` and `decide_inside` give an `Acting`, which says what it `may` do. The answer names the agent, not the key. A new agent's role must not be above the caller's `role()` |
 | 06 | `Tx<AsPerson>::record` writes `AppOpened` and `AppRefused`, and `Refused::places` says in which organizations' logs. `Granted::proofs` holds only what counts for the organization, so `amr` does not tell of another one |
-| 11 | A refresh after the browser's session is over is refused, since the decision needs an open session. That is the safe answer until offline access is decided |
+| 06, 11 | Authorize asks `decide_access`. A code, an access token and a refresh token ask `decide_again` with their app session, because the browser's session may be gone. Write `Granted::auth_time()` and the methods of `Granted::proofs()` on the app session and nothing else: they are chosen so that one time is true of all. Signing out of Hallkeep ends no app session. Whether it should is for 11 |
 | 13 | Ending a membership takes its roles, groups and direct access away, so someone who comes back starts with nothing |
 | 15 | A decision took 6 ms (median of 500, release build, 2,000 members in each organization, database in a container on a busy Mac), where one query in a transaction took 1 ms. Half of it is Postgres working out the walls |
 
@@ -43,7 +43,7 @@ The decision takes ids and reads through a trait that only `store` implements (a
 
 | | |
 |---|---|
-| Tests | 25 in `core` with 6 examples, of which 2 must not compile; 85 in `store`; 18 in `hallkeep`. `scripts/check` is clean on Postgres 18, and the tests pass on 16 |
+| Tests | 28 in `core` with 6 examples, of which 2 must not compile; 88 in `store`; 18 in `hallkeep`. `scripts/check` is clean on Postgres 18, and the tests pass on 16 |
 | The decision against 20,000 random mixes of rows | Nobody disabled, ended or without access got in. In one run the mixes let in 433, and asked 243 to choose |
 | 50 step ups of one session at once | One wins |
 | Lines broken on purpose (`scripts/mutants`, against ticket 02) | 227 tried: 148 noticed, 79 did not compile, none survived |
@@ -57,13 +57,20 @@ The decision takes ids and reads through a trait that only `store` implements (a
 - *Two ways in:* someone is asked which organization whenever they have access through more than one, also when one of them still wants another proof.
 - *Owner and admin* have the same permissions. Only an owner makes, changes or ends an owner.
 - *A person's sign-ins to Hallkeep are in no organization's audit log,* because they would show it when its people are busy elsewhere. It sees its apps and its console being opened.
-- *A step up makes another session,* and an app session moves to it. The database allows that only to the session that says it replaces the old one, which `0002` adds to the walls of ticket 02.
+- *A step up makes another session,* and an app session moves to it. The database allows that only to the session that says it replaces the old one.
+- *How long someone was away* does not count for a refresh. An app renews on its own, so nothing says whether the person is there. The longest time for a sign-in does count.
 - *Ending someone's last membership ends their sessions.* The organization is not told whether it was the last.
 - *`serve` is new here* rather than in ticket 04, because "does not start without the key ring" needs something that starts.
 
+**Changed in ticket 02's schema** (`0001` in place, so a database made before needs to be made again)
+
+- Ending a membership also ends its app sessions, unused codes and refresh tokens, by the same trigger. A role, group, access, app session, code, token or key that is added while what it belongs to is being ended waits for that and is refused. For that lock a person's scope got a policy on `memberships` that lets no change through.
+- Of an app session, code, refresh token or key only its end can change. Not its hash, scopes or address.
+- An agent that has ended is given no key. That it has ended is in what `decide_key` reads, since that goes on from `find_key` into the organization.
+- A job's data is emptied when it is done, and `upkeep` can remove jobs that are done. A job that is given up has to be marked done too, or its data stays.
+
 **Left**
 
-- A member who is offboarded in the same instant as they sign in to an app can leave an app session that is not marked as ended. It opens nothing: each use asks the decision again.
 - That only `store` implements what the decision reads through is checked by reading the source, so an alias of the trait's name would pass.
 - An owner disabled by an operator still counts as an owner. An organization cannot see that they are disabled.
 - A step up with the outside login of an organization the person is not in fails as `database_refused`, by the walls. The ticket for outside logins should say it better.

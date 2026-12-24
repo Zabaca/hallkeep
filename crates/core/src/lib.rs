@@ -5,15 +5,16 @@
 //!
 //! # Letting someone in
 //!
-//! There are three doors, and each gives back a value that nothing else can make:
+//! There are four doors, and each gives back a value that nothing else can make:
 //!
 //! | Who | Asks | Gets |
 //! |---|---|---|
 //! | a person, to open an app | [`decide_access`] | [`Granted`] |
+//! | what an app was given earlier: a code, a token | [`decide_again`] | [`Granted`] |
 //! | a person, to act in an organization | [`decide_inside`] | [`Acting`] |
 //! | an agent, with its key | [`decide_key`] | [`Acting`] |
 //!
-//! **Where the rows come from.** [`decide_access`] and [`decide_inside`] take ids and never rows.
+//! **Where the rows come from.** The first three take ids and never rows.
 //! They ask [`AccessStorage`] for everything there is to judge, all of it from one moment, each time
 //! they are called. So a caller cannot hand in something it read earlier, and cannot leave a check
 //! out: it has no part in the judging but to be told the answer. The storage judges nothing either.
@@ -41,7 +42,7 @@
 //! ) -> Result<(), S::Error> {
 //!     match decide_access(store, session.person, app, None, session.id, now).await? {
 //!         Decision::Granted(granted) => code_for(granted),
-//!         Decision::Choose(_) => { /* ask, and decide again with the one they chose */ }
+//!         Decision::Choose(_) => { /* ask, and call this again with the one they chose */ }
 //!         Decision::Refused(_) => { /* say why, and write it in the audit log */ }
 //!     }
 //!     Ok(())
@@ -57,9 +58,10 @@
 //!         app,
 //!         app_owner: place.organization,
 //!         person,
-//!         session,
+//!         session: Some(session),
 //!         place,
 //!         roles: Default::default(),
+//!         auth_time: time::OffsetDateTime::now_utc(),
 //!         groups: Default::default(),
 //!         proofs: Vec::new(),
 //!     }
@@ -92,8 +94,8 @@ mod session;
 mod signin;
 
 pub use access::{
-    AccessRows, AccessStorage, AppRow, Choice, Decision, Granted, MembershipRow, Missing,
-    OrganizationRow, Place, Reason, Refused, decide_access, decide_inside,
+    AccessRows, AccessStorage, AppRow, AppSessionRows, Choice, Decision, Granted, MembershipRow,
+    Missing, OrganizationRow, Place, Reason, Refused, decide_access, decide_again, decide_inside,
 };
 pub use audit::{Actor, Event, Named};
 pub use id::{
@@ -107,8 +109,8 @@ pub use roles::{
 };
 pub use rules::Rules;
 pub use session::{
-    Method, ProofRow, Proven, RulesRow, SecondStep, Session, SessionRow, Sessions, SignedInBy,
-    session_ends_at,
+    AppSessionRow, Method, ProofRow, Proven, RulesRow, SecondStep, Session, SessionRow, Sessions,
+    SignedInBy, session_ends_at,
 };
 pub use signin::{
     Home, HomePlace, Installation, LINK_LASTS, NewInstallation, NewPasskey, PendingRequest,

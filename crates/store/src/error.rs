@@ -157,8 +157,8 @@ fn from_database(error: &dyn DatabaseError) -> Error {
         "23503" => return Error::Reference,
         // It ran into the limit on a statement. Another try would take as long.
         "57014" => return Error::Busy,
-        // Whoever has left is not in the organization either.
-        "23001" if constraint == "membership_ended" => return Error::Reference,
+        // Whoever has left is not in the organization either, and what has ended is not there.
+        "23001" if constraint.ends_with("_ended") => return Error::Reference,
         // Postgres keeps every character in a text but this one.
         "22021" | "22P05" => {
             return Error::Invalid {

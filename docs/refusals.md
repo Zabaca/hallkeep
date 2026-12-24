@@ -12,7 +12,7 @@ Tests run against a fixture of two organizations with a person in both. Every AP
 | R4 | Code sent with another redirect address | |
 | R5 | `code_verifier` when no challenge was sent; a missing or wrong one when it was; PKCE `plain` | |
 | R6 | A response without `iss` | |
-| R7 | Refresh token replayed (its family ends), from another app, or after access ended | |
+| R7 | Refresh token replayed (its family ends), from another app, or after access ended | After access ended, the decision: `core` `access::nobody_goes_on_in_an_app_who_may_not`; in the store `access::a_sign_in_to_an_app_holds_until_something_ends_it`. The rest: ticket 11 |
 | R8 | 307 after a password post; a sign-in page inside a frame | |
 | R9 | Session id unchanged after sign-in; a session alive after offboarding | In the store: `sessions::each_sign_in_and_each_step_up_makes_another_session`, `sessions::a_cookie_is_never_used_for_two_sessions`, `roles::ending_a_membership_ends_all_that_rests_on_it`, `roles::two_organizations_parting_with_someone_at_once_sign_them_out`. The cookie itself: ticket 04 |
 | R10 | A pending second step moved to another person | |
