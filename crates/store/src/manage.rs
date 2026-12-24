@@ -4,9 +4,10 @@
 
 use hallkeep_core::{
     AccessId, Acting, Actor, AgentId, App, AppChange, AppId, Entry, EntryFilter, EntryId, Event,
-    Failure, Grant, GrantFilter, Group, GroupId, Holder, Key, KeyId, Listed, Made, Management,
-    Member, MemberFilter, MembershipId, Mention, Named, NewApp, NewGroup, NewKey, NotAllowed,
-    ONCE_LASTS, Once, OrganizationId, Page, Permission, Ref, Role, Session, Thing, Through, Whoami,
+    Failure, Grant, GrantFilter, Group, GroupId, Holder, Key, KeyId, Listed, MOST_KEYS,
+    MOST_KEYS_OF_AGENT, Made, Management, Member, MemberFilter, MembershipId, Mention, Named,
+    NewApp, NewGroup, NewKey, NotAllowed, ONCE_LASTS, Once, OrganizationId, Page, Permission, Ref,
+    Role, Session, Thing, Through, Whoami,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -15,7 +16,7 @@ use uuid::Uuid;
 
 use crate::error::{Error, Result, Taken};
 use crate::scope::{InOrganization, System, Tx};
-use crate::turns::Ender;
+use crate::turns::Caller;
 use crate::{Store, access};
 
 impl From<Failure> for Error {
@@ -30,7 +31,7 @@ impl From<Error> for Failure {
             Error::Management(failure) => failure,
             Error::NotAllowed(why) => Self::NotAllowed(why),
             Error::Unavailable => Self::Unavailable,
-            Error::Busy => Self::Busy,
+            Error::Busy | Error::TooLong => Self::Busy,
             Error::Interrupted => Self::Interrupted,
             Error::Reference => Self::Gone,
             Error::Invalid { rule } => Self::Invalid(rule),
@@ -92,13 +93,28 @@ impl Store {
         W: Fn(Tx<InOrganization>) -> F + 'a,
         F: Future<Output = Result<(Tx<InOrganization>, T)>>,
     {
+        let (store, turn) = self.reader(by).await?;
+        let found = store.in_organization(by.organization(), work).await;
+        turn.done();
+        match found {
+            Err(Error::TooLong) => Err(Failure::TooMuchToRead.into()),
+            found => found,
+        }
+    }
+
+    /// What belongs to finding out who calls, which waits for no list.
+    async fn about_caller<'a, T, W, F>(&self, by: &'a Acting, work: W) -> Result<T>
+    where
+        W: Fn(Tx<InOrganization>) -> F + 'a,
+        F: Future<Output = Result<(Tx<InOrganization>, T)>>,
+    {
         // By what let them in, not by who they are: a stolen key is not in the way of a new one.
         let caller = match by.through() {
             Through::Session { session, .. } => session.as_uuid(),
             Through::Key(key) => key.as_uuid(),
             Through::Machine => Uuid::nil(),
         };
-        let (store, turn) = self.reader(caller).await?;
+        let (store, turn) = self.judge(caller).await?;
         let found = store.in_organization(by.organization(), work).await;
         turn.done();
         found
@@ -128,7 +144,7 @@ impl Store {
     async fn change_as<T, W, F>(
         &self,
         by: &Acting,
-        end: Option<Ender>,
+        end: Option<Caller>,
         permission: Permission,
         work: W,
     ) -> Result<T>
@@ -218,7 +234,7 @@ fn before<T>(found: Result<T>) -> Result<Made<T>> {
 
 impl Management for Store {
     async fn organizations_of(&self, session: &Session) -> Result<Vec<Mention<OrganizationId>>> {
-        let (store, turn) = self.reader(session.id.as_uuid()).await?;
+        let (store, turn) = self.judge(session.id.as_uuid()).await?;
         let found = store.as_person(session.person, |mut tx| async move {
             let mut organizations = tx.organizations().await?;
             organizations.retain(|one| session.tells_of(one.id));
@@ -230,7 +246,7 @@ impl Management for Store {
     }
 
     async fn whoami(&self, by: &Acting) -> Result<Whoami> {
-        self.read(by, |mut tx| async move {
+        self.about_caller(by, |mut tx| async move {
             let whoami = tx.whoami(by.actor()).await?;
             Ok((tx, whoami))
         })
@@ -238,7 +254,7 @@ impl Management for Store {
     }
 
     async fn key_used(&self, by: &Acting, hash: [u8; 32], now: OffsetDateTime) -> Result<()> {
-        self.read(by, |mut tx| async move {
+        self.about_caller(by, |mut tx| async move {
             tx.key_used(&hash, now).await?;
             Ok((tx, ()))
         })
@@ -580,6 +596,16 @@ impl Management for Store {
                 id: there.map_or_else(AgentId::new, |(id, _)| id),
                 name: new.agent.clone(),
             };
+            // Whoever is at the machine can always make one more, to end the others with.
+            if by.through() != Through::Machine {
+                let (all, of_agent) = tx.working_keys(agent.id, now).await?;
+                if of_agent >= i64::from(MOST_KEYS_OF_AGENT) {
+                    return Err(Failure::AgentHasTooManyKeys.into());
+                }
+                if all >= i64::from(MOST_KEYS) {
+                    return Err(Failure::TooManyKeys.into());
+                }
+            }
             if there.is_none() {
                 tx.create_agent(&agent, role).await?;
                 let agent = agent.clone();
@@ -1150,6 +1176,89 @@ mod tests {
         let log = "SELECT count(*) FROM audit_log l JOIN keys k ON l.details ->> 'key' = k.id::text
             WHERE l.kind = 'key_made' AND (l.details ->> 'expires_at')::timestamptz <> k.expires_at";
         assert_eq!(fixture.database.value(log).await, "0");
+    }
+
+    /// Otherwise whoever makes keys without end has more and more of what Hallkeep can do.
+    #[tokio::test]
+    async fn only_so_many_keys_work_at_once() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let now = OffsetDateTime::now_utc();
+        let by = inside(store, a, &a.admin).await;
+        let mut last = 0_u64;
+        let mut make = async |by: &Acting, agent: &str| {
+            last += 1;
+            let mut hash = [0xee; 32];
+            hash[..8].copy_from_slice(&last.to_be_bytes());
+            let made = store.add_key(by, &key(agent, hash), None, now).await;
+            made.map(|made| match made {
+                Made::Now(key) | Made::Before(key) => key.id,
+            })
+        };
+        let first = make(&by, "deploy").await.unwrap();
+        for _ in 1..MOST_KEYS_OF_AGENT {
+            assert!(make(&by, "deploy").await.is_ok());
+        }
+        let refused = Err(Failure::AgentHasTooManyKeys.into());
+        assert_eq!(make(&by, "deploy").await, refused);
+        assert!(make(&by, "other").await.is_ok());
+        assert!(store.end_key(&by, first, now).await.is_ok());
+        assert!(make(&by, "deploy").await.is_ok());
+
+        // One place is left, however many have ended or expired.
+        let fill = format!(
+            "WITH others AS (INSERT INTO agents (id, organization_id, name, role_id)
+                SELECT gen_random_uuid(), organization_id, 'more', id FROM roles
+                WHERE organization_id = '{}' AND app_id IS NULL AND key = 'auditor'
+                RETURNING id, organization_id)
+            INSERT INTO keys (id, organization_id, agent_id, hash, expires_at, ended_at)
+            SELECT gen_random_uuid(), o.organization_id, o.id, sha256(n::text::bytea),
+                now() + CASE WHEN n % 3 = 1 THEN '-1 hour' ELSE '1 hour' END::interval,
+                CASE WHEN n % 3 = 2 THEN now() END
+            FROM others o, generate_series(1, 3 * ({MOST_KEYS} - 1 - (SELECT count(*) FROM keys
+                WHERE organization_id = '{}' AND ended_at IS NULL AND expires_at > now()))) n",
+            a.organization, a.organization
+        );
+        fixture.database.run(fill).await;
+        let last_one = make(&by, "last").await.unwrap();
+        let refused = Err(Failure::TooManyKeys.into());
+        assert_eq!(make(&by, "last").await, refused);
+        // Whoever is at the machine gets in all the same, and so does another organization.
+        assert!(
+            make(&Acting::operator(a.organization), "rescue")
+                .await
+                .is_ok()
+        );
+        assert!(
+            make(&inside(store, b, &b.admin).await, "deploy")
+                .await
+                .is_ok()
+        );
+        assert_eq!(make(&by, "last").await, refused);
+        assert!(store.end_key(&by, last_one, now).await.is_ok());
+        assert_eq!(make(&by, "last").await, refused);
+        let rescue = "UPDATE keys k SET ended_at = now() FROM agents a
+            WHERE a.id = k.agent_id AND a.name = 'rescue'";
+        fixture.database.run(rescue).await;
+        assert!(make(&by, "last").await.is_ok());
+    }
+
+    /// The database stops, and who asked is told what to ask for in place of it.
+    #[tokio::test]
+    async fn a_list_that_takes_too_long_is_given_up_on() {
+        let fixture = Fixture::create().await;
+        let by = Acting::operator(fixture.a.organization);
+        let started = std::time::Instant::now();
+        let slow = fixture.store.read(&by, |mut tx| async move {
+            sqlx::query("SELECT pg_sleep(20)")
+                .execute(tx.connection())
+                .await?;
+            Ok((tx, ()))
+        });
+        assert_eq!(slow.await, Err(Failure::TooMuchToRead.into()));
+        let took = started.elapsed();
+        assert!(took >= std::time::Duration::from_millis(900));
+        assert!(took < std::time::Duration::from_secs(5));
     }
 
     #[tokio::test]

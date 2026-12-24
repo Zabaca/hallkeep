@@ -4,11 +4,14 @@
 
 #![cfg(test)]
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use hallkeep_core::{
-    Acting, AppChange, AppId, Decision, Key, KeyId, Management, NewKey, Page, PersonId, Ref, Role,
-    SessionId, Sessions, SignedInBy, Through, decide_access, decide_inside, decide_key,
+    Acting, AppChange, AppId, Decision, EntryFilter, Key, KeyId, Management, NewKey, NotAllowed,
+    Page, PersonId, Ref, Role, SessionId, Sessions, SignedInBy, Through, decide_access,
+    decide_inside, decide_key,
 };
 use hallkeep_store::testing::{Fixture, Side};
 use hallkeep_store::{Error, Result, Store};
@@ -61,11 +64,14 @@ async fn visitors(fixture: &Fixture) -> [Visitor; 3] {
 }
 
 /// Everything the store does for someone who signs in with their passkey and opens an app, and
-/// then another page with the session they had before.
+/// then another page with the session they have in another browser. This browser had a session too,
+/// which ends.
 async fn sign_in(store: &Store, who: Visitor) -> Result<()> {
     let (now, new) = (OffsetDateTime::now_utc(), cookie());
-    let started = store.start_session(who.person, SignedInBy::Passkey, new, now);
-    started.await?.unwrap();
+    let start = |cookie| store.start_session(who.person, SignedInBy::Passkey, cookie, now);
+    let before = start(cookie()).await?.unwrap();
+    start(new).await?.unwrap();
+    store.end_session(who.person, before, now).await?;
     // Long enough after the last time to be noted.
     let later = now + time::Duration::minutes(2);
     for cookie in [new, who.cookie] {
@@ -155,6 +161,10 @@ async fn copies(fixture: &Fixture, count: usize) -> Vec<Store> {
         copies.push(Store::open(&fixture.database.url()).await.unwrap());
     }
     copies
+}
+
+fn first<I>(limit: u16) -> Page<I> {
+    Page { after: None, limit }
 }
 
 fn titled(title: String) -> AppChange {
@@ -311,12 +321,11 @@ async fn floods_are_ended(count: usize) -> bool {
     for number in 0..11 {
         hashes.push(key(&fixture, number).await);
     }
-    let all = Page {
-        after: None,
-        limit: 100,
-    };
     let admin = async |store: &Store| inside(store, a, a.admin.person, a.admin.session).await;
-    let keys = fixture.store.keys(&admin(&fixture.store).await, all).await;
+    let keys = fixture
+        .store
+        .keys(&admin(&fixture.store).await, first(100))
+        .await;
     let keys = keys.unwrap().items;
     let keys = (0..11).map(|number| {
         let agent = format!("agent-{number}");
@@ -489,4 +498,164 @@ async fn a_key_is_ended_when_the_changes_under_way_give_up() {
     for done in changes.join_all().await {
         assert!(done.is_err());
     }
+}
+
+/// Twelve browsers of A's admin sign in, each with a session it had before, while a change that they are
+/// making hangs. Right after them someone signs in to B.
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_makes_a_change_that_hangs_signs_in_and_out_meanwhile() {
+    let _alone = ONE_AT_A_TIME.lock().await;
+    let fixture = Fixture::create().await;
+    let (a, store, now) = (&fixture.a, &fixture.store, OffsetDateTime::now_utc());
+    let [admin, _, b] = visitors(&fixture).await;
+    let pages = store.with_patience(Duration::from_secs(3));
+    let start = async |store: &Store| {
+        let started = store.start_session(admin.person, SignedInBy::Passkey, cookie(), now);
+        started.await.unwrap().unwrap()
+    };
+    let mut before = Vec::new();
+    for _ in 0..12 {
+        before.push(start(store).await);
+    }
+    let mut holder = fixture.database.superuser().await;
+    let hold = format!("BEGIN; SELECT FROM apps WHERE id = '{}' FOR UPDATE", a.app);
+    holder.execute(AssertSqlSafe(hold)).await.unwrap();
+    let mut changes = Vec::new();
+    for session in [a.admin.session, admin.session] {
+        let (by, store, app) = (
+            inside(store, a, admin.person, session).await,
+            store.clone(),
+            Ref::Id(a.app),
+        );
+        changes.push(tokio::spawn(async move {
+            let change = titled("Other".to_owned());
+            let done = store.change_app(&by, &app, None, &change, now);
+            done.await.map(drop)
+        }));
+        sleep(Duration::from_millis(100)).await;
+    }
+
+    let mut browsers = JoinSet::new();
+    for before in before {
+        let pages = pages.clone();
+        browsers.spawn(async move {
+            let new = pages.start_session(admin.person, SignedInBy::Passkey, cookie(), now);
+            assert!(new.await?.is_some());
+            pages.end_session(admin.person, before, now).await
+        });
+    }
+    sleep(Duration::from_millis(100)).await;
+    let started = Instant::now();
+    assert_eq!(sign_in(&pages, b).await, Ok(()));
+    let took = started.elapsed();
+    assert!(browsers.join_all().await.iter().all(Result::is_ok));
+    let all = started.elapsed();
+    println!("a member of B signed in in {took:?}, and the admin 12 times in {all:?}");
+    assert!(all < Duration::from_secs(1));
+
+    // Nor is the very session waited for that the change is made with, and then nothing is saved.
+    let ended = pages.end_session(admin.person, a.admin.session, now).await;
+    assert_eq!(ended, Ok(()));
+    assert!(started.elapsed() < Duration::from_secs(1));
+    holder.execute("ROLLBACK").await.unwrap();
+    let refused = Err(Error::NotAllowed(NotAllowed::Permission));
+    let mut done = Vec::new();
+    for change in changes {
+        done.push(change.await.unwrap());
+    }
+    assert_eq!(done, [refused, Ok(())]);
+    let by_them = "SELECT count(*) FROM audit_log WHERE kind = 'app_changed'";
+    assert_eq!(fixture.database.value(by_them).await, "1");
+}
+
+/// As many keys as there can be ask the log about something that is not there, without a pause. The
+/// admin finds them in the list and ends one, all within a second, and nobody in B waits.
+async fn keys_that_read_are_ended() -> bool {
+    let fixture = Fixture::create().await;
+    let (a, b, store) = (&fixture.a, &fixture.b, &fixture.store);
+    let rows = format!(
+        "INSERT INTO audit_log (id, organization_id, kind, actor, actor_id, details)
+        SELECT gen_random_uuid(), '{organization}', 'app_opened', 'agent', '{app}',
+            jsonb_build_object('app', jsonb_build_object('id', '{app}'))
+        FROM generate_series(1, 200000);
+        INSERT INTO agents (id, organization_id, name, role_id)
+        SELECT gen_random_uuid(), '{organization}', 'thief-' || n, r.id
+        FROM generate_series(0, 19) n, roles r
+        WHERE r.organization_id = '{organization}' AND r.app_id IS NULL AND r.key = 'admin';
+        INSERT INTO keys (id, organization_id, agent_id, hash, expires_at)
+        SELECT gen_random_uuid(), a.organization_id, a.id,
+            decode(rpad(lpad(to_hex(k + 10 * substr(a.name, 7)::int), 2, '0'), 64, '0'), 'hex'), now() + interval '1 day'
+        FROM agents a, generate_series(1, 10) k WHERE a.name LIKE 'thief-%'",
+        organization = a.organization,
+        app = a.app,
+    );
+    let mut superuser = fixture.database.superuser().await;
+    superuser.execute(AssertSqlSafe(rows)).await.unwrap();
+    let other = {
+        let by = inside(store, b, b.admin.person, b.admin.session).await;
+        let new = NewKey {
+            agent: "reader".to_owned(),
+            role: Some(Role::Auditor),
+            expires_at: OffsetDateTime::now_utc() + time::Duration::DAY,
+            may_end_sooner: false,
+            hash: [9; 32],
+        };
+        let made = store.add_key(&by, &new, None, OffsetDateTime::now_utc());
+        made.await.unwrap();
+        new.hash
+    };
+    let read = async |store: &Store, hash| {
+        let by = decide_key(store, hash, OffsetDateTime::now_utc()).await?;
+        let Ok(by) = by else { return Ok(false) };
+        let filter = EntryFilter {
+            about: Some(Uuid::now_v7()),
+            ..EntryFilter::default()
+        };
+        store.entries(&by, &filter, first(100)).await?;
+        Ok::<_, Error>(true)
+    };
+    let mut flood = JoinSet::new();
+    let over = Arc::new(AtomicBool::new(false));
+    for number in 1..=200_u8 {
+        let (store, over) = (store.clone(), over.clone());
+        flood.spawn(async move {
+            let mut hash = [0; 32];
+            hash[0] = number;
+            let mut count = 0;
+            while !over.load(Ordering::Relaxed) && read(&store, hash).await != Ok(false) {
+                count += 1;
+            }
+            count
+        });
+    }
+    sleep(Duration::from_secs(1)).await;
+    let mut slowest = Duration::ZERO;
+    for _ in 0..20 {
+        let started = Instant::now();
+        assert_eq!(read(store, other).await, Ok(true));
+        slowest = slowest.max(started.elapsed());
+        sleep(EACH).await;
+    }
+
+    let [admin, ..] = visitors(&fixture).await;
+    let (started, now) = (Instant::now(), OffsetDateTime::now_utc());
+    let session = store.session(admin.cookie, now).await.unwrap().unwrap();
+    let own = store.organizations_of(&session).await.unwrap();
+    assert!(own.iter().any(|one| one.id == a.organization));
+    let by = inside(store, a, admin.person, session.id).await;
+    let keys = store.keys(&by, first(200)).await.unwrap().items;
+    let ended = store.end_key(&by, keys.last().unwrap().id, now).await;
+    let took = started.elapsed();
+    assert!(ended.is_ok(), "{ended:?}");
+    over.store(true, Ordering::Relaxed);
+    let asked: usize = flood.join_all().await.into_iter().sum();
+    println!(
+        "200 keys asked the log {asked} times: ending one took {took:?}, and a list in B {slowest:?}"
+    );
+    took < Duration::from_secs(1) && slowest < MORE
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn as_many_keys_as_there_can_be_that_read_are_ended_at_once() {
+    soon_enough(async || keys_that_read_are_ended().await).await;
 }

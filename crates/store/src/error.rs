@@ -15,12 +15,17 @@ pub enum Error {
         "The database cannot be reached, and nothing was changed. Try again in a moment. If this goes on, check that Postgres is running and that Hallkeep can reach it."
     )]
     Unavailable,
-    /// Every connection was in use for as long as one was waited for, or a query took longer than any
-    /// should. Nothing was done.
+    /// Every connection was in use for as long as one was waited for, or too many wait already. Nothing
+    /// was done.
     #[error(
         "Hallkeep is doing as much at once as it can, and nothing was changed. Try again in a moment. If this goes on, look for what keeps the database busy."
     )]
     Busy,
+    /// A query took longer than any should. Nothing was done.
+    #[error(
+        "This takes too long to find, and nothing was changed. Ask for less at once: a smaller limit, or in the audit log a shorter time."
+    )]
+    TooLong,
     /// The connection was lost while the change was being saved.
     #[error(
         "The database went away while this was being saved, so it may or may not have been done. Look before you try again."
@@ -103,7 +108,7 @@ impl Error {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Unavailable => "database_unavailable",
-            Self::Busy => "database_busy",
+            Self::Busy | Self::TooLong => "database_busy",
             Self::Interrupted => "database_interrupted",
             Self::Taken(Taken::Name) => "name_taken",
             Self::Taken(Taken::ExternalId) => "external_id_taken",
@@ -160,7 +165,7 @@ fn from_database(error: &dyn DatabaseError) -> Error {
     match state.as_str() {
         "23503" => return Error::Reference,
         // It ran into the limit on a statement. Another try would take as long.
-        "57014" => return Error::Busy,
+        "57014" => return Error::TooLong,
         // Whoever has left is not in the organization either, and what has ended is not there.
         "23001" if constraint.ends_with("_ended") => return Error::Reference,
         // Postgres keeps every character in a text but this one.

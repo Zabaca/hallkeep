@@ -52,12 +52,18 @@ pub struct Store {
     patience: Duration,
     /// How many transactions are open, to tell a database that is busy from one that is away.
     open: Arc<AtomicU32>,
-    /// For what the API reads.
+    /// How long its transactions wait for what is locked, and for an answer.
+    limits: scope::Limits,
+    /// For finding out who calls the API, which every request begins with.
+    judging: Lane,
+    /// For the lists that the API reads.
     reading: Lane,
     /// For changes, of which each organization makes one at a time.
     changing: Lane,
     turns: Arc<Turns>,
-    /// Whoever asks the API for something reads one thing at a time.
+    /// Each caller is looked up by one connection at a time.
+    callers: Arc<Turns>,
+    /// Each organization reads over half of the connections there are for it, at most.
     readers: Arc<Turns>,
 }
 
@@ -84,7 +90,7 @@ impl hallkeep_core::Storage for Store {
     fn outage(error: &Error) -> Option<Outage> {
         match error {
             Error::Unavailable | Error::Interrupted => Some(Outage::Away),
-            Error::Busy => Some(Outage::Busy),
+            Error::Busy | Error::TooLong => Some(Outage::Busy),
             _ => None,
         }
     }
@@ -100,11 +106,12 @@ impl Store {
     }
 
     /// The same, over the connections of another kind of work.
-    fn over(&self, lane: &Lane) -> Self {
+    fn over(&self, lane: &Lane, limits: scope::Limits) -> Self {
         let Lane { pool, open } = lane.clone();
         Self {
             pool,
             open,
+            limits,
             ..self.clone()
         }
     }

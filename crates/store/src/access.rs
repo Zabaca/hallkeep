@@ -24,7 +24,16 @@ impl AccessStorage for Store {
         session: SessionId,
         app: Option<AppId>,
     ) -> Result<AccessRows> {
-        self.run(
+        // Without an app they ask for something in Hallkeep itself, which is not in the way of whoever
+        // signs in to an app.
+        let (store, turn) = match app {
+            Some(_) => (self.clone(), None),
+            None => {
+                let (store, turn) = self.judge(session.as_uuid()).await?;
+                (store, Some(turn))
+            }
+        };
+        let found = store.run(
             Mode::OneMoment,
             AsPerson::new(person),
             |mut tx| async move {
@@ -38,8 +47,12 @@ impl AccessStorage for Store {
                 };
                 Ok((tx, rows))
             },
-        )
-        .await
+        );
+        let found = found.await;
+        if let Some(turn) = turn {
+            turn.done();
+        }
+        found
     }
 
     async fn app_session_rows(

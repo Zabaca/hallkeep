@@ -933,7 +933,7 @@ async fn a_key_makes_no_key_that_outlives_it() {
 }
 
 /// Of many requests at once for an agent that is not there yet, one makes the agent, and each gets
-/// its key.
+/// its key, up to as many as one agent can have.
 #[tokio::test]
 async fn keys_for_one_new_agent_can_be_asked_for_at_once() {
     let api = Api::start().await;
@@ -948,9 +948,10 @@ async fn keys_for_one_new_agent_can_be_asked_for_at_once() {
                 .send(),
         );
     }
-    for done in running.join_all().await {
-        assert_eq!(done.unwrap().status(), 201);
-    }
+    let done = running.join_all().await.into_iter();
+    let mut done: Vec<_> = done.map(|said| said.unwrap().status().as_u16()).collect();
+    done.sort_unstable();
+    assert_eq!(done, [[201; 10], [409; 10]].concat());
     let agents = "SELECT count(*) FROM agents WHERE name = 'new'";
     assert_eq!(api.fixture.database.value(agents).await, "1");
 }
@@ -1569,6 +1570,43 @@ async fn nobody_makes_or_ends_a_key_above_their_own_role() {
         .find(|key| key["id"] == made["id"]);
     assert!(one.unwrap()["last_used_at"].is_string());
     assert!(!all.to_string().contains("hk_key_"));
+}
+
+/// Refusal R20: hundreds of keys would be a way to keep everyone else waiting.
+#[tokio::test]
+async fn an_agent_and_an_organization_have_only_so_many_keys() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let console = api.console(a.admin.person).await;
+    let keys = "/api/v1/organizations/org-a/keys";
+    let make = async |agent: &str| {
+        let body = json!({ "agent": agent, "role": "admin" });
+        api.post(keys, body, &console).await
+    };
+    let mut last = Value::Null;
+    for _ in 0..10 {
+        last = make("deploy").await.good();
+    }
+    let said = make("deploy").await;
+    assert_eq!(
+        (said.status, said.problem().as_str(), &said.json()["field"]),
+        (409, "too_many_keys", &json!("agent"))
+    );
+    let path = format!("{keys}/{}", last["id"].as_str().unwrap());
+    let end = api.request(&Method::DELETE, &path, &console);
+    api.send(end).await.good();
+    assert_eq!(make("deploy").await.status, 201);
+
+    let fill = "INSERT INTO keys (id, organization_id, agent_id, hash, expires_at)
+        SELECT gen_random_uuid(), organization_id, id, sha256(n::text::bytea), now() + interval '1 day'
+        FROM agents, generate_series(1, 200) n WHERE name = 'deploy'";
+    api.fixture.database.run(fill).await;
+    let said = make("other").await;
+    assert_eq!(
+        (said.status, said.problem().as_str()),
+        (409, "too_many_keys")
+    );
+    assert!(said.json()["field"].is_null());
 }
 
 #[tokio::test]

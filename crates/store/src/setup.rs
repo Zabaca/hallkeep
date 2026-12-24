@@ -14,7 +14,8 @@ use sqlx::{
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use crate::error::Error;
-use crate::scope::{Settings, System, limits};
+use crate::scope::{Limits, Settings, System, limits};
+use crate::turns::Turns;
 use crate::{Lane, Store};
 
 /// Any number will do, as long as every copy of the program uses the same one in a database.
@@ -25,7 +26,7 @@ pub const USUAL_CONNECTIONS: u32 = 20;
 /// With fewer, a single organization could take all that there are for changes.
 pub const FEWEST_CONNECTIONS: u32 = 8;
 /// Of those, the ones for signing in. See [`Store::with_connections`].
-const CONNECTIONS: u32 = USUAL_CONNECTIONS / 2;
+const CONNECTIONS: u32 = USUAL_CONNECTIONS / 5 * 2;
 /// How long a copy waits while another sets the database up, and longer than one that went away in
 /// the middle keeps it waiting.
 const SETUP_WAIT: Duration = Duration::from_secs(60);
@@ -176,16 +177,24 @@ impl Store {
         Self::open_as(options(url)?, PATIENCE, CONNECTIONS, judge).await
     }
 
-    /// The same database over this many connections in all, none of which is open yet. A quarter is
-    /// for changes, a quarter for what the API reads, and the rest for signing in.
+    /// The same database over this many connections in all, none of which is open yet. A fifth is for
+    /// changes, a fifth for what the API reads, a fifth for finding out who calls it, and the rest for
+    /// signing in.
     pub fn with_connections(&self, all: u32) -> Self {
-        let others = (all / 4).max(1);
-        let signing_in = all.saturating_sub(2 * others).max(1);
+        let judging = (all / 5).max(1);
+        // One organization has half of these at most.
+        let others = (all / 5).max(2);
+        let signing_in = all.saturating_sub(judging + 2 * others).max(1);
         let options = PgConnectOptions::clone(&self.pool.connect_options());
-        Self::over_new(options, self.role, self.patience, [signing_in, others])
+        Self::over_new(
+            options,
+            self.role,
+            self.patience,
+            [signing_in, judging, others],
+        )
     }
 
-    /// `connections` are those for signing in. There are half as many for changes, and for reading.
+    /// `connections` are those for signing in. There are half as many of each other kind.
     pub(crate) async fn open_with(
         options: PgConnectOptions,
         patience: Duration,
@@ -204,7 +213,8 @@ impl Store {
         let (role, _) = prepare(&mut connection, true, SETUP_WAIT, judge).await?;
         // Nothing waits on how it closes.
         let _ = connection.close().await;
-        let connections = [connections, (connections / 2).max(1)];
+        let others = (connections / 2).max(1);
+        let connections = [connections, others, others];
         Ok(Self::over_new(options, role, patience, connections))
     }
 
@@ -212,7 +222,7 @@ impl Store {
         options: PgConnectOptions,
         role: Role,
         patience: Duration,
-        [signing_in, others]: [u32; 2],
+        [signing_in, judging, others]: [u32; 3],
     ) -> Self {
         let lane = |connections| Lane {
             pool: pool(options.clone(), role, patience, connections),
@@ -224,12 +234,19 @@ impl Store {
             role,
             patience,
             open,
+            limits: Limits::USUAL,
+            judging: lane(judging),
             reading: lane(others),
             changing: lane(others),
             turns: Arc::default(),
-            readers: Arc::default(),
+            callers: Arc::default(),
+            readers: Arc::new(Turns::with(half(others))),
         }
     }
+}
+
+fn half(connections: u32) -> usize {
+    usize::try_from(connections / 2).unwrap_or(1).max(1)
 }
 
 fn pool(options: PgConnectOptions, role: Role, patience: Duration, connections: u32) -> PgPool {
@@ -1004,6 +1021,43 @@ mod tests {
         .await;
         let store = open(&database.url()).await.unwrap();
         assert_eq!(works_as(&store).await, "hallkeep_app");
+    }
+
+    /// Whoever sets up may own the tables without being let past their walls.
+    #[tokio::test]
+    async fn a_log_from_before_can_be_asked_for_what_it_is_about() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        let mut connection = connect(&options(&url).unwrap(), PATIENCE).await.unwrap();
+        let mut before = migrations();
+        before.migrations = before
+            .iter()
+            .filter(|one| one.version < 5)
+            .cloned()
+            .collect();
+        connection
+            .execute("CREATE SCHEMA hallkeep; SET search_path = hallkeep, pg_temp")
+            .await
+            .unwrap();
+        before.run(&mut connection).await.unwrap();
+        let [organization, entry, app, agent] = [(); 4].map(|()| uuid::Uuid::now_v7());
+        let rows = format!(
+            r#"SET session_replication_role = replica; SET search_path = hallkeep;
+            INSERT INTO organizations (id, name, title) VALUES ('{organization}', 'org', 'Org');
+            INSERT INTO audit_log (id, organization_id, kind, actor, details) VALUES
+                ('{entry}', '{organization}', 'app_added', 'system',
+                    '{{"app": {{"id": "{app}", "name": "x"}}, "to": [{{"id": "{agent}"}}]}}'),
+                (gen_random_uuid(), NULL, 'started', 'system', '{{"id": "{app}"}}')"#
+        );
+        superuser(&database, rows).await;
+        assert!(open(&url).await.is_ok());
+        let about = "SELECT string_agg(concat_ws(' ', organization_id, about, entry_id), ','
+            ORDER BY about) FROM audit_log_about";
+        let expected = [app, agent].map(|id| format!("{organization} {id} {entry}"));
+        assert_eq!(database.value(about).await, expected.join(","));
+        let forced = "SELECT relforcerowsecurity FROM pg_class WHERE relname = 'audit_log'";
+        assert_eq!(database.value(forced).await, "true");
     }
 
     #[tokio::test]

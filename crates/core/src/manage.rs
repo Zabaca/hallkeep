@@ -291,6 +291,12 @@ pub enum Thing {
     Key,
 }
 
+/// How many keys of one organization work at once. Each can ask for as much as any other, so whoever
+/// makes keys without end would have more and more of what Hallkeep can do.
+pub const MOST_KEYS: u32 = 200;
+/// How many keys of one agent work at once. It needs two while it changes from one to the next.
+pub const MOST_KEYS_OF_AGENT: u32 = 10;
+
 /// Why something was not done, or not answered. Unless it says so, nothing was changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
@@ -316,6 +322,12 @@ pub enum Failure {
     AgentHasRole(Role),
     /// The key that makes this one ends then, which is sooner.
     OutlivesOwnKey(OffsetDateTime),
+    /// The organization has [`MOST_KEYS`] that work.
+    TooManyKeys,
+    /// The agent has [`MOST_KEYS_OF_AGENT`] that work.
+    AgentHasTooManyKeys,
+    /// It would take too long to find what was asked for.
+    TooMuchToRead,
     /// The [`Once`] key was sent before, with another request.
     OnceReused,
     /// The same request was done before, and what it made has been removed since.

@@ -410,7 +410,7 @@ async fn side(
     .await;
     insert(
         db,
-        sqlx::query("INSERT INTO audit_log (id, organization_id, kind, actor, actor_id, actor_name) VALUES ($1, $2, 'app_added', 'person', $3, 'admin')")
+        sqlx::query("INSERT INTO audit_log (id, organization_id, kind, actor, actor_id, actor_name, details) VALUES ($1, $2, 'app_added', 'person', $3, 'admin', jsonb_build_object('app', jsonb_build_object('id', $1, 'name', 'wiki', 'title', 'Wiki')))")
             .bind(Uuid::now_v7())
             .bind(id)
             .bind(admin.membership.as_uuid()),

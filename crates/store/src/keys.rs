@@ -73,7 +73,7 @@ fn read(row: &PgRow) -> Result<Key> {
 impl KeyStorage for Store {
     async fn key_row(&self, hash: [u8; 32]) -> Result<Option<KeyRow>> {
         let caller = hash.first_chunk().copied().map(Uuid::from_bytes);
-        let (store, turn) = self.reader(caller.unwrap_or_default()).await?;
+        let (store, turn) = self.judge(caller.unwrap_or_default()).await?;
         let found = store.system(System::FindKey, |mut tx| async move {
             let organization: Option<Uuid> =
                 sqlx::query_scalar("SELECT organization_id FROM keys WHERE hash = $1")
@@ -232,11 +232,33 @@ impl Tx<InOrganization> {
         Ok(ended.rows_affected() == 1)
     }
 
+    /// How many keys work now, in the organization and of this agent.
+    pub(crate) async fn working_keys(
+        &mut self,
+        agent: AgentId,
+        now: OffsetDateTime,
+    ) -> Result<(i64, i64)> {
+        let counted = sqlx::query_as(
+            "SELECT count(*), count(*) FILTER (WHERE agent_id = $2) FROM keys
+            WHERE organization_id = $1 AND ended_at IS NULL AND expires_at > $3",
+        )
+        .bind(self.organization())
+        .bind(agent.as_uuid())
+        .bind(now)
+        .fetch_one(self.connection())
+        .await?;
+        Ok(counted)
+    }
+
+    /// While something else holds the key, such as a change that is made with it, this is left to the
+    /// next request.
     pub(crate) async fn key_used(&mut self, hash: &[u8; 32], now: OffsetDateTime) -> Result<()> {
         sqlx::query(
             "UPDATE keys SET last_used_at = $3
-            WHERE organization_id = $1 AND hash = $2
-                AND (last_used_at IS NULL OR last_used_at < $3)",
+            WHERE organization_id = $1 AND id = (SELECT id FROM keys
+                WHERE organization_id = $1 AND hash = $2
+                    AND (last_used_at IS NULL OR last_used_at < $3)
+                FOR NO KEY UPDATE SKIP LOCKED)",
         )
         .bind(self.organization())
         .bind(hash.as_slice())

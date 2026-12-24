@@ -1,8 +1,9 @@
-//! The changes of one organization wait for each other here, before any of them takes a connection.
+//! The changes of one organization wait for each other here, before any of them takes a connection. So
+//! does what its admins and agents read, of which a few things go on at once.
 //!
-//! The database makes them one at a time as well, because there can be several copies of the program.
-//! But whoever waits there holds a connection, and a single slow change with a few behind it would
-//! hold them all.
+//! The database makes the changes one at a time as well, because there can be several copies of the
+//! program. But whoever waits there holds a connection, and a single slow change with a few behind it
+//! would hold them all.
 //!
 //! What takes something away goes first. Otherwise whoever holds a stolen key could fill the line, and
 //! stay in while the admin who ends that key is told to try again.
@@ -21,14 +22,19 @@ use crate::Lane;
 use crate::error::{Error, Result};
 use crate::setup::ANSWER_WAIT;
 
-/// How many changes of one organization can wait, and how many ends of one key or session. One key may send 100
-/// at once.
+/// How many changes of one organization can wait, and how much of one key or session that goes in turn.
+/// One key may send 100 at once.
 const MOST: usize = 100;
+/// Ends go before changes for this long, and then one change goes first. Otherwise a key that ends
+/// things without a pause would keep everyone else from changing anything.
+const ENDS_ALONE: Duration = Duration::from_millis(500);
 
-/// Whose turn it is in each organization that is changing something. Or, in another of these, which of
-/// the questions of one caller is answered.
-#[derive(Default)]
-pub(crate) struct Turns(Mutex<Lines>);
+/// Whose turn it is in each organization, or in another of these, with each caller.
+pub(crate) struct Turns {
+    /// How many have their turn at once in one organization.
+    at_once: usize,
+    lines: Mutex<Lines>,
+}
 
 #[derive(Default)]
 struct Lines {
@@ -38,11 +44,13 @@ struct Lines {
 }
 
 struct Line {
-    under_way: u64,
-    /// Who takes something away. Each has one turn and then goes behind the others, so that
-    /// nobody's many ends hold up someone else's.
-    ends: VecDeque<(Ender, VecDeque<Waiting>)>,
+    under_way: Vec<u64>,
+    /// Who takes something away, or reads. Each has one turn and then goes behind the others, so that
+    /// nobody's many hold up someone else's.
+    callers: VecDeque<(Caller, VecDeque<Waiting>)>,
     changes: VecDeque<Waiting>,
+    /// When the last change was over, or the line began.
+    changed: Instant,
 }
 
 struct Waiting {
@@ -50,16 +58,17 @@ struct Waiting {
     go: oneshot::Sender<()>,
 }
 
-/// Who takes something away, and as what: a higher role goes first. An admin can make any number of
-/// keys, and none that comes before an owner's. It is the key or session that counts, not whose it is,
-/// so that a stolen one is not in the way of the same agent's new one.
+/// Who asks, and as what: a higher role goes first, and of the same role a person before a key. An
+/// admin can make many keys, and none that comes before an owner's, or before another admin who is
+/// signed in. It is the key or session that counts, not whose it is, so that a stolen one is not in the
+/// way of the same agent's new one.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Ender {
+pub(crate) struct Caller {
     through: Through,
     role: Role,
 }
 
-impl From<&Acting> for Ender {
+impl From<&Acting> for Caller {
     fn from(by: &Acting) -> Self {
         Self {
             through: by.through(),
@@ -68,14 +77,20 @@ impl From<&Acting> for Ender {
     }
 }
 
+impl Caller {
+    fn rank(self) -> (Role, bool) {
+        (self.role, !matches!(self.through, Through::Key(_)))
+    }
+}
+
 impl Line {
-    fn join(&mut self, end: Option<Ender>, new: Waiting) -> Result<()> {
-        let waiting = match end {
+    fn join(&mut self, caller: Option<Caller>, new: Waiting) -> Result<()> {
+        let waiting = match caller {
             None => &mut self.changes,
-            Some(end) => match self.ends.iter_mut().find(|(ender, _)| *ender == end) {
+            Some(caller) => match self.callers.iter_mut().find(|(one, _)| *one == caller) {
                 Some((_, waiting)) => waiting,
                 None => {
-                    self.ends.push_back((end, VecDeque::from([new])));
+                    self.callers.push_back((caller, VecDeque::from([new])));
                     return Ok(());
                 }
             },
@@ -89,56 +104,78 @@ impl Line {
 
     /// Whose turn it is now, who is not in the line any more then.
     fn next(&mut self) -> Option<Waiting> {
-        let highest = self.ends.iter().map(|(ender, _)| ender.role).max();
+        if self.changed.elapsed() >= ENDS_ALONE
+            && let Some(change) = self.changes.pop_front()
+        {
+            return Some(change);
+        }
+        let highest = self.callers.iter().map(|(caller, _)| caller.rank()).max();
         let first = self
-            .ends
+            .callers
             .iter()
-            .position(|(ender, _)| Some(ender.role) == highest);
-        let Some((ender, mut waiting)) = first.and_then(|at| self.ends.remove(at)) else {
+            .position(|(caller, _)| Some(caller.rank()) == highest);
+        let Some((caller, mut waiting)) = first.and_then(|at| self.callers.remove(at)) else {
             return self.changes.pop_front();
         };
         let next = waiting.pop_front();
         if !waiting.is_empty() {
-            self.ends.push_back((ender, waiting));
+            self.callers.push_back((caller, waiting));
         }
         next
     }
 
     fn leave(&mut self, number: u64) {
         self.changes.retain(|waiting| waiting.number != number);
-        for (_, waiting) in &mut self.ends {
+        for (_, waiting) in &mut self.callers {
             waiting.retain(|waiting| waiting.number != number);
         }
-        self.ends.retain(|(_, waiting)| !waiting.is_empty());
+        self.callers.retain(|(_, waiting)| !waiting.is_empty());
+    }
+}
+
+impl Default for Turns {
+    fn default() -> Self {
+        Self::with(1)
     }
 }
 
 impl Turns {
-    /// Waits until nobody else has the turn of this organization or caller. `end` says who takes something away, which
-    /// waits for no more than what is under way and for other ends. [`Error::Busy`] when too many wait
-    /// already, or when it takes too long.
+    /// So many have their turn at once in each organization.
+    pub fn with(at_once: usize) -> Self {
+        Self {
+            at_once,
+            lines: Mutex::default(),
+        }
+    }
+
+    /// Waits for a turn in this organization, or of this caller. `caller` says who takes something
+    /// away, which waits for no more than what is under way and for others who do, or who reads.
+    /// Without it, this is a change. [`Error::Busy`] when too many wait already, or when it takes too
+    /// long.
     pub async fn wait(
         self: &Arc<Self>,
         id: Uuid,
-        end: Option<Ender>,
+        caller: Option<Caller>,
         until: Instant,
     ) -> Result<Turn> {
         let (number, wait) = {
             let mut lines = self.lines();
             lines.last += 1;
             let number = lines.last;
-            if let Some(line) = lines.of.get_mut(&id) {
-                let (go, wait) = oneshot::channel();
-                line.join(end, Waiting { number, go })?;
-                (number, Some(wait))
-            } else {
-                let line = Line {
-                    under_way: number,
-                    ends: VecDeque::new(),
-                    changes: VecDeque::new(),
-                };
-                lines.of.insert(id, line);
+            let line = lines.of.entry(id).or_insert_with(|| Line {
+                under_way: Vec::new(),
+                callers: VecDeque::new(),
+                changes: VecDeque::new(),
+                changed: Instant::now(),
+            });
+            // Whoever waits is given a turn as soon as there is one, so nobody is passed by here.
+            if line.under_way.len() < self.at_once {
+                line.under_way.push(number);
                 (number, None)
+            } else {
+                let (go, wait) = oneshot::channel();
+                line.join(caller, Waiting { number, go })?;
+                (number, Some(wait))
             }
         };
         // From here on, whoever goes away leaves the line.
@@ -146,6 +183,7 @@ impl Turns {
             turns: self.clone(),
             of: id,
             number,
+            is_change: caller.is_none(),
             works_over: None,
         };
         if let Some(wait) = wait {
@@ -169,23 +207,25 @@ impl Turns {
             })
             .unzip();
         let line = Line {
-            under_way: FAR,
-            ends: VecDeque::new(),
+            under_way: vec![FAR],
+            callers: VecDeque::new(),
             changes,
+            changed: Instant::now(),
         };
         assert!(self.lines().of.insert(id, line).is_none());
         async move {
             loop {
                 sleep(Duration::from_millis(1)).await;
                 let done = turns.lines().of.get(&id).and_then(|line| {
-                    let done = line.under_way >= FAR && !line.ends.is_empty();
-                    done.then_some(line.under_way)
+                    let number = line.under_way.first().copied();
+                    number.filter(|number| *number >= FAR && !line.callers.is_empty())
                 });
                 if let Some(number) = done {
                     drop(Turn {
                         turns: turns.clone(),
                         of: id,
                         number,
+                        is_change: true,
                         works_over: None,
                     });
                 }
@@ -195,7 +235,7 @@ impl Turns {
     }
 
     fn lines(&self) -> MutexGuard<'_, Lines> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.lines.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -204,6 +244,7 @@ pub(crate) struct Turn {
     turns: Arc<Turns>,
     of: Uuid,
     number: u64,
+    is_change: bool,
     works_over: Option<Lane>,
 }
 
@@ -213,11 +254,11 @@ impl Turn {
         self.works_over = Some(lane.clone());
     }
 
-    /// Whether someone waits for this who takes something away.
+    /// Whether someone waits for this change who takes something away.
     pub fn holds_up_an_end(&self) -> bool {
         let lines = self.turns.lines();
         let line = lines.of.get(&self.of);
-        line.is_some_and(|line| !line.ends.is_empty())
+        line.is_some_and(|line| !line.callers.is_empty())
     }
 
     /// The change has ended, well or not, and its connection is free.
@@ -238,6 +279,7 @@ impl Drop for Turn {
                 turns: self.turns.clone(),
                 of: self.of,
                 number: self.number,
+                is_change: self.is_change,
                 works_over: None,
             };
             runtime.spawn(async move {
@@ -255,18 +297,24 @@ impl Drop for Turn {
         let Some(line) = lines.of.get_mut(&self.of) else {
             return;
         };
-        if line.under_way != self.number {
+        let Some(at) = line.under_way.iter().position(|one| *one == self.number) else {
             line.leave(self.number);
             return;
+        };
+        line.under_way.remove(at);
+        if self.is_change {
+            line.changed = Instant::now();
         }
         while let Some(next) = line.next() {
-            line.under_way = next.number;
             // Not when they went away at this moment.
             if next.go.send(()).is_ok() {
+                line.under_way.push(next.number);
                 return;
             }
         }
-        lines.of.remove(&self.of);
+        if line.under_way.is_empty() {
+            lines.of.remove(&self.of);
+        }
     }
 }
 
@@ -276,13 +324,15 @@ mod tests {
     use std::time::Duration;
 
     use hallkeep_core::{
-        AppChange, KeyId, KeyStorage, Management, Ref, Sessions, SignedInBy, decide_inside,
+        AppChange, KeyId, KeyStorage, Management, Page, PersonId, Ref, SessionId, Sessions,
+        SignedInBy, decide_access, decide_inside,
     };
     use sqlx::{AssertSqlSafe, Executor};
     use time::OffsetDateTime;
     use tokio::task::JoinSet;
 
     use super::*;
+    use crate::scope::Limits;
     use crate::testing::{Fixture, Side};
     use crate::{Store, System};
 
@@ -383,11 +433,18 @@ mod tests {
         let turns = Arc::new(Turns::default());
         let id = Uuid::now_v7();
         let far = Instant::now() + Duration::from_secs(60);
-        let agent = |role| Ender {
+        let agent = |role| Caller {
             through: Through::Key(KeyId::new()),
             role,
         };
         let (thief, admin, owner) = (agent(Role::Admin), agent(Role::Admin), agent(Role::Owner));
+        let signed_in = Caller {
+            through: Through::Session {
+                person: PersonId::new(),
+                session: SessionId::new(),
+            },
+            role: Role::Admin,
+        };
         let first = turns.wait(id, None, far).await.unwrap();
         let order = Arc::new(Mutex::new(Vec::new()));
         let mut all = JoinSet::new();
@@ -399,6 +456,7 @@ mod tests {
             ("change", None),
             ("admin", Some(admin)),
             ("admin", Some(admin)),
+            ("person", Some(signed_in)),
             ("owner", Some(owner)),
         ]
         .into_iter()
@@ -411,7 +469,12 @@ mod tests {
                 turn.done();
             });
             let waiting = |line: &Line| {
-                line.changes.len() + line.ends.iter().map(|(_, ends)| ends.len()).sum::<usize>()
+                line.changes.len()
+                    + line
+                        .callers
+                        .iter()
+                        .map(|(_, ends)| ends.len())
+                        .sum::<usize>()
             };
             while turns.lines().of.values().any(|line| waiting(line) <= there) {
                 tokio::task::yield_now().await;
@@ -422,11 +485,11 @@ mod tests {
         assert_eq!(gone.err(), Some(Error::Busy));
         assert!(
             turns.lines().of[&id]
-                .ends
+                .callers
                 .iter()
                 .all(|(_, ends)| !ends.is_empty())
         );
-        assert_eq!(turns.lines().of[&id].ends.len(), 3);
+        assert_eq!(turns.lines().of[&id].callers.len(), 4);
         // Nor one who goes away at the moment that their turn comes.
         let (go, _) = oneshot::channel();
         let gone = Waiting { number: 0, go };
@@ -435,7 +498,10 @@ mod tests {
         first.done();
         all.join_all().await;
         let order = order.lock().unwrap().join(" ");
-        assert_eq!(order, "owner thief admin thief admin thief change change");
+        assert_eq!(
+            order,
+            "owner person thief admin thief admin thief change change"
+        );
         assert!(turns.lines().of.is_empty());
     }
 
@@ -445,7 +511,7 @@ mod tests {
         let id = Uuid::now_v7();
         let far = Instant::now() + Duration::from_secs(1);
         let [thief, admin] = [(); 2].map(|()| {
-            Some(Ender {
+            Some(Caller {
                 through: Through::Key(KeyId::new()),
                 role: Role::Admin,
             })
@@ -510,7 +576,7 @@ mod tests {
         assert!(changed.is_ok(), "{changed:?}");
     }
 
-    /// Whoever asks a lot is answered one thing at a time, and nobody else waits for that.
+    /// Whoever asks a lot is looked up one time after another, and nobody else waits for that.
     #[tokio::test]
     async fn nobodys_questions_hold_up_someone_elses() {
         let fixture = Fixture::create().await;
@@ -520,23 +586,47 @@ mod tests {
         started.await.unwrap().unwrap();
         let session = store.session([1; 32], now).await.unwrap().unwrap();
         let inside = async |session| {
-            let by = decide_inside(&store, a.admin.person, a.organization, session, now).await;
-            by.unwrap().unwrap()
+            decide_inside(&store, a.admin.person, a.organization, session, now).await
         };
-        let (thief, admin) = (inside(session.id).await, inside(a.admin.session).await);
+        let thief = inside(session.id).await.unwrap().unwrap();
+        let admin = inside(a.admin.session).await.unwrap().unwrap();
 
-        let (_, _asks) = store.reader(session.id.as_uuid()).await.unwrap();
+        let (_, _asks) = store.judge(session.id.as_uuid()).await.unwrap();
         let started = Instant::now();
         assert_eq!(store.whoami(&thief).await.err(), Some(Error::Busy));
         let took = started.elapsed();
         assert!(took >= Duration::from_millis(500) && took < Duration::from_secs(1));
         let own = store.organizations_of(&session).await;
         assert_eq!(own.err(), Some(Error::Busy));
+        assert_eq!(inside(session.id).await.err(), Some(Error::Busy));
         assert!(store.whoami(&admin).await.is_ok());
+        assert!(inside(a.admin.session).await.is_ok());
+        // Nor do they, when they open an app.
+        let opened = decide_access(&store, a.admin.person, a.app, None, session.id, now);
+        assert!(opened.await.is_ok());
 
-        let (_, _asks) = store.reader(Uuid::from_bytes([2; 16])).await.unwrap();
+        let (_, _asks) = store.judge(Uuid::from_bytes([2; 16])).await.unwrap();
         assert_eq!(store.key_row([2; 32]).await.err(), Some(Error::Busy));
         assert_eq!(store.key_row([3; 32]).await, Ok(None));
+    }
+
+    /// The other half is for other organizations.
+    #[tokio::test]
+    async fn an_organization_reads_over_half_of_the_connections() {
+        let fixture = Fixture::create().await;
+        let store = fixture.store.with_connections(20);
+        let store = store.with_patience(Duration::from_millis(400));
+        let [a, b] = [&fixture.a, &fixture.b].map(|side| Acting::operator(side.organization));
+        let page = Page {
+            after: None,
+            limit: 1,
+        };
+        let (_, first) = store.reader(&a).await.unwrap();
+        let (_, _second) = store.reader(&a).await.unwrap();
+        assert_eq!(store.groups(&a, page).await.err(), Some(Error::Busy));
+        assert!(store.groups(&b, page).await.is_ok());
+        first.done();
+        assert!(store.groups(&a, page).await.is_ok());
     }
 
     /// Each kind of work has connections that no other takes.
@@ -544,14 +634,16 @@ mod tests {
     async fn what_admins_do_leaves_the_connections_for_signing_in() {
         let fixture = Fixture::create().await;
         let sizes = |store: &Store| {
-            let pools = [&store.pool, &store.reading.pool, &store.changing.pool];
+            let lanes = [&store.judging, &store.reading, &store.changing];
+            let [judging, reading, changing] = lanes.map(|lane| &lane.pool);
+            let pools = [&store.pool, judging, reading, changing];
             pools.map(|pool| pool.options().get_max_connections())
         };
         let usual = Store::open(&fixture.database.url()).await.unwrap();
-        assert_eq!(sizes(&usual), [10, 5, 5]);
-        assert_eq!(sizes(&usual.with_connections(20)), [10, 5, 5]);
+        assert_eq!(sizes(&usual), [8, 4, 4, 4]);
+        assert_eq!(sizes(&usual.with_connections(20)), [8, 4, 4, 4]);
         let store = usual.with_connections(8);
-        assert_eq!(sizes(&store), [4, 2, 2]);
+        assert_eq!(sizes(&store), [3, 1, 2, 2]);
         let store = store.with_patience(Duration::from_millis(500));
         let (person, now) = (fixture.a.admin.person, OffsetDateTime::now_utc());
         let started = store.start_session(person, SignedInBy::Passkey, [1; 32], now);
@@ -559,16 +651,19 @@ mod tests {
         let session = store.session([1; 32], now).await.unwrap().unwrap();
         let by = Acting::operator(fixture.a.organization);
         let (app, title) = (Ref::Id(fixture.a.app), titled("Other"));
+        let page = Page {
+            after: None,
+            limit: 1,
+        };
 
-        let (reading, changing) = (store.over(&store.reading), store.over(&store.changing));
+        let [judging, reading, changing] = [&store.judging, &store.reading, &store.changing]
+            .map(|lane| store.over(lane, Limits::USUAL));
         let mut taken = Vec::new();
         for _ in 0..2 {
             taken.push(reading.begin(System::Upkeep).await.unwrap());
         }
-        assert_eq!(store.whoami(&by).await.err(), Some(Error::Busy));
-        assert_eq!(store.key_row([1; 32]).await.err(), Some(Error::Busy));
-        let own = store.organizations_of(&session).await;
-        assert_eq!(own.err(), Some(Error::Busy));
+        assert_eq!(store.groups(&by, page).await.err(), Some(Error::Busy));
+        assert!(store.organizations_of(&session).await.is_ok());
         let changed = store.change_app(&by, &app, None, &title, now).await;
         assert!(changed.is_ok());
         for _ in 0..2 {
@@ -576,10 +671,56 @@ mod tests {
         }
         let changed = store.change_app(&by, &app, None, &title, now).await;
         assert_eq!(changed.err(), Some(Error::Busy));
+        // Whoever calls is found out all the same.
+        assert!(store.whoami(&by).await.is_ok());
+        assert_eq!(store.key_row([1; 32]).await, Ok(None));
+        taken.push(judging.begin(System::Upkeep).await.unwrap());
+        assert_eq!(store.whoami(&by).await.err(), Some(Error::Busy));
+        assert_eq!(store.key_row([1; 32]).await.err(), Some(Error::Busy));
+        let own = store.organizations_of(&session).await;
+        assert_eq!(own.err(), Some(Error::Busy));
         // Or a database that is away would be called busy.
         assert_eq!(store.open.load(Ordering::Relaxed), 0);
         let started = store.start_session(person, SignedInBy::Passkey, [2; 32], now);
         assert!(started.await.unwrap().is_some());
         assert!(store.session([2; 32], now).await.unwrap().is_some());
+    }
+
+    /// Ends that never stop go first, and half a second of them is followed by one change.
+    #[tokio::test(start_paused = true)]
+    async fn a_change_goes_between_ends_that_never_stop() {
+        let turns = Arc::new(Turns::default());
+        let id = Uuid::now_v7();
+        let far = Instant::now() + Duration::from_secs(60);
+        let thief = Caller {
+            through: Through::Key(KeyId::new()),
+            role: Role::Admin,
+        };
+        let begun = Instant::now();
+        let first = turns.wait(id, Some(thief), far).await.unwrap();
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let mut all = JoinSet::new();
+        for (name, end, count) in [("change", None, 2), ("end", Some(thief), 12)] {
+            for _ in 0..count {
+                let (line, order) = (turns.clone(), order.clone());
+                all.spawn(async move {
+                    let turn = line.wait(id, end, far).await.unwrap();
+                    order
+                        .lock()
+                        .unwrap()
+                        .push((name, begun.elapsed().as_millis()));
+                    sleep(Duration::from_millis(100)).await;
+                    turn.done();
+                });
+                tokio::task::yield_now().await;
+            }
+        }
+        sleep(Duration::from_millis(100)).await;
+        first.done();
+        all.join_all().await;
+        let order = order.lock().unwrap();
+        let changes = order.iter().filter(|(name, _)| *name == "change");
+        let changes: Vec<_> = changes.map(|(_, at)| *at).collect();
+        assert_eq!(changes, [500, 1100]);
     }
 }

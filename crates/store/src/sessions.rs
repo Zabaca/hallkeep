@@ -45,7 +45,8 @@ impl Sessions for Store {
         now: OffsetDateTime,
     ) -> Result<Option<SessionId>> {
         self.as_person(person, |mut tx| async move {
-            // Nobody who acts by the old session is caught halfway: they are done, or they wait for the new.
+            // Nobody who opens an app with the old session is caught halfway: they are done, or they wait
+            // for the new one.
             hold(person).fetch_optional(tx.connection()).await?;
             // Of several at once, the others waited there, and now find it revoked.
             let (old, belongs_to) = tx.open_session(session, now).await?;
@@ -124,8 +125,10 @@ struct New {
 /// [`Tx::hold_enabled`].
 ///
 /// Before the row there is a queue for each person, because Postgres lets any number share a row past
-/// whoever waits to have it alone. Someone with a stolen session could begin one thing after another,
-/// and nobody would get to end it. In the queue, who comes after [`hold`] waits behind it.
+/// whoever waits to have it alone. Someone with a stolen session could open one app after another, and
+/// nobody would get to end it. In the queue, who comes after [`hold`] waits behind it. So nothing that
+/// may take long is in it: a change that the person makes only looks at them again when it is saved,
+/// see [`Tx::confirm`].
 pub(crate) fn enabled(person: PersonId) -> Question<'static> {
     sqlx::query_scalar(
         "SELECT disabled_at IS NULL FROM people, (SELECT
@@ -135,23 +138,44 @@ pub(crate) fn enabled(person: PersonId) -> Question<'static> {
     .bind(person.as_uuid())
 }
 
+/// The same for a change that is about to be saved, which passes by the queue.
+pub(crate) fn not_disabled(person: PersonId) -> Question<'static> {
+    sqlx::query_scalar("SELECT disabled_at IS NULL FROM people WHERE id = $1 FOR SHARE")
+        .bind(person.as_uuid())
+}
+
+/// Whether a session is over, or the one that has taken its place since.
+macro_rules! select_last {
+    ($lock:literal) => {
+        concat!(
+            "WITH RECURSIVE line AS (
+                SELECT id FROM sessions WHERE person_id = $1 AND id = $2
+                UNION
+                SELECT s.id FROM sessions s JOIN line ON s.replaces = line.id WHERE s.person_id = $1)
+            SELECT revoked_at IS NULL AND expires_at > clock_timestamp() FROM sessions
+            WHERE person_id = $1 AND id = (SELECT id FROM line
+                WHERE NOT EXISTS (
+                    SELECT FROM sessions n WHERE n.person_id = $1 AND n.replaces = line.id)) ",
+            $lock
+        )
+    };
+}
+
 /// Whether a session is good still, or the one that has taken its place since. That holds until the
 /// transaction ends, because whoever ends it waits. Only for a transaction that has asked whether the
-/// person is [`enabled`] before: that comes first of all locks, and nobody replaces a session while
-/// it is held. And only about someone who was let in: `core` decides who gets in.
+/// person is [`enabled`] or [`not_disabled`] before: that comes first, and nobody replaces a session
+/// while it is held. And only about someone who was let in: `core` decides who gets in.
 pub(crate) fn still_open(person: PersonId, session: SessionId) -> Question<'static> {
-    sqlx::query_scalar(
-        "WITH RECURSIVE line AS (
-            SELECT id FROM sessions WHERE person_id = $1 AND id = $2
-            UNION
-            SELECT s.id FROM sessions s JOIN line ON s.replaces = line.id WHERE s.person_id = $1)
-        SELECT revoked_at IS NULL AND expires_at > clock_timestamp() FROM sessions
-        WHERE person_id = $1 AND id = (SELECT id FROM line
-            WHERE NOT EXISTS (SELECT FROM sessions n WHERE n.person_id = $1 AND n.replaces = line.id))
-        FOR SHARE",
-    )
-    .bind(person.as_uuid())
-    .bind(session.as_uuid())
+    sqlx::query_scalar(select_last!("FOR SHARE"))
+        .bind(person.as_uuid())
+        .bind(session.as_uuid())
+}
+
+/// The same at this moment, and nothing waits for it.
+pub(crate) fn open_now(person: PersonId, session: SessionId) -> Question<'static> {
+    sqlx::query_scalar(select_last!(""))
+        .bind(person.as_uuid())
+        .bind(session.as_uuid())
 }
 
 impl Tx<AsPerson> {

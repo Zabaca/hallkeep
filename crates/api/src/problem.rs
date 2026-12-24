@@ -6,7 +6,10 @@ use std::collections::BTreeMap;
 
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use hallkeep_core::{Failure, KeyRefused, Missing, NotAllowed, Permission, Reason, Role, Thing};
+use hallkeep_core::{
+    Failure, KeyRefused, MOST_KEYS, MOST_KEYS_OF_AGENT, Missing, NotAllowed, Permission, Reason,
+    Role, Thing,
+};
 use serde::Serialize;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -77,6 +80,7 @@ codes! {
     FieldTwice "field_twice" UNPROCESSABLE_ENTITY "A field was sent twice",
     ValueWrong "value_wrong" UNPROCESSABLE_ENTITY "A value cannot be taken",
     HeaderNotTaken "header_not_taken" UNPROCESSABLE_ENTITY "The header means nothing here",
+    TooMuchToRead "too_much_to_read" UNPROCESSABLE_ENTITY "This would take too long to find",
 
     // What is there already.
     NameTaken "name_taken" CONFLICT "The name is in use",
@@ -87,6 +91,7 @@ codes! {
     AgentNeedsRole "agent_needs_role" UNPROCESSABLE_ENTITY "A new agent needs a role",
     AgentHasAnotherRole "agent_has_another_role" CONFLICT "The agent has another role",
     OutlivesOwnKey "outlives_own_key" FORBIDDEN "The key would outlive the caller's own",
+    TooManyKeys "too_many_keys" CONFLICT "There are too many keys that work",
     VersionOld "version_old" PRECONDITION_FAILED "It was changed since you read it",
     RemovedMeanwhile "removed_meanwhile" CONFLICT "Something this names was removed a moment ago",
     IdempotencyKeyReused "idempotency_key_reused" CONFLICT "The Idempotency-Key was used for something else",
@@ -518,6 +523,23 @@ impl From<Failure> for Problem {
                 Code::RemovedMeanwhile,
                 "Nothing was changed.",
                 "Read what is there now, then decide again.",
+            ),
+            Failure::TooManyKeys => Self::new(
+                Code::TooManyKeys,
+                format!("The organization has {MOST_KEYS} keys that work, which is the most there can be. No key was made."),
+                "End keys that nobody needs. \"GET /api/v1/organizations/{organization}/keys\" lists them, with when each was used last.",
+            ),
+            Failure::AgentHasTooManyKeys => Fault::new(
+                "agent",
+                Code::TooManyKeys,
+                format!("This agent has {MOST_KEYS_OF_AGENT} keys that work, which is the most there can be. No key was made."),
+                "End those it does not use any more, or choose another name to make a new agent. \"GET /api/v1/organizations/{organization}/keys\" lists them, with when each was used last.",
+            )
+            .as_problem(),
+            Failure::TooMuchToRead => Self::new(
+                Code::TooMuchToRead,
+                "Hallkeep stopped looking after a second. Nothing is wrong with what was asked, but there is too much to look through.",
+                "Ask for less at once: a smaller \"limit\", or in the audit log a shorter time, with \"from\" and \"until\".",
             ),
             Failure::OnceReused => Fault::new(
                 "Idempotency-Key",
