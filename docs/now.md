@@ -6,7 +6,7 @@ Rewritten by the lead at each step. Git wins where they disagree.
 
 | Ticket | Branch | Worktree | Agent | State |
 |---|---|---|---|---|
-| 05b | `05b-connections` | `../hallkeep-wt/05b` | 05's builder; before 06 is merged | sent |
+| 05b | `05b-connections`, PR 11 | `../hallkeep-wt/05b` | built and measured; adding that ending something goes before every waiting change; one reviewer next | building |
 | 06 | `06-openid-connect`, PR 10 | `../hallkeep-wt/06` | built, `main` merged in (5aa2729), both reviewers: no way in; fifteen smaller fixes in one push | fixing |
 | 07 | `07-container-grafana-conformance` | `../hallkeep-wt/07` | both OpenID plans and the Grafana test pass on the Mac; CI jobs and docs next, on top of 06 | building |
 
