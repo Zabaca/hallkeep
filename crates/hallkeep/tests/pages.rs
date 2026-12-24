@@ -100,6 +100,21 @@ async fn styles_and_the_script_are_kept_and_everything_they_name_is_there() {
     }
 }
 
+/// The words of a refusal are put in at the end, and what was said on the way there has to stay.
+#[tokio::test]
+async fn a_refusal_keeps_the_cookie_and_the_methods() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let first = server.browser().get("/recover/x").await;
+    assert_eq!(first.status, 404);
+    let cookie = first.header("set-cookie");
+    assert!(cookie.starts_with("__Host-hk_browser="), "{cookie}");
+    let mut browser = server.browser();
+    browser.get("/sign-in").await;
+    let wrong = browser.get("/sign-out").await;
+    assert_eq!((wrong.status, wrong.header("allow")), (405, "POST"));
+}
+
 /// Refusal R9: the cookie of a session is another one after each sign-in, and is worth nothing after
 /// signing out.
 #[tokio::test]

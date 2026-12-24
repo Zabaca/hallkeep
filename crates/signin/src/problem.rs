@@ -287,3 +287,17 @@ fn protect(headers: &mut HeaderMap) {
         headers.entry(name).or_insert(value);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fault_of_ours_is_told_by_its_number_alone() {
+        let problem = Problem::failed("the database said this");
+        let shown = problem.shown();
+        assert_eq!(shown.reference.unwrap().len(), 9);
+        let told = serde_json::to_string(&shown).unwrap();
+        assert!(!told.contains("database"), "{told}");
+    }
+}
