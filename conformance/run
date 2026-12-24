@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Has the OpenID Foundation's test suite judge Hallkeep, and prints what it found:
+#
+#   conformance/run              both plans
+#   conformance/run userinfo     only the modules with this in their name
+#   KEEP=1 conformance/run       leaves everything running, to look at the suite's own pages
+#
+# It fails on anything that expected.json does not name with a reason, and on anything there that no
+# longer happens. Needs bun and Docker, and about 3 GB for the suite's images.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-hallkeep-conformance}" COMPOSE_PROGRESS=quiet
+
+finish() {
+  [ -n "${KEEP:-}" ] || docker compose down --volumes --rmi local
+}
+trap finish EXIT
+
+bun install --frozen-lockfile --silent
+bunx playwright install chromium-headless-shell
+docker compose down --volumes
+docker compose up --detach --build --quiet-pull
+bun run.ts "$@"

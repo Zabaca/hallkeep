@@ -1,0 +1,113 @@
+// The Hallkeep that is judged: setting it up, and what a person in a browser does with it.
+
+import { execFileSync } from "node:child_process";
+import { chromium, type Page } from "@playwright/test";
+import { Device, linkIn, setUpAt } from "../tests/browser/device.ts";
+import type { Visit } from "./suite.ts";
+
+export const ISSUER = "https://login.example.com";
+export const SUITE = "https://suite.example.com";
+
+const PERSON = "robin@example.com";
+
+function compose(...words: string[]): string {
+  return execFileSync("docker", ["compose", ...words], { cwd: import.meta.dir, encoding: "utf8" });
+}
+
+/** A browser that finds both addresses at the proxy, whose certificates nobody has vouched for. */
+export async function openBrowser() {
+  const port = process.env.CONFORMANCE_PROXY_PORT ?? 18443;
+  return chromium.launch({
+    args: [
+      `--host-resolver-rules=MAP *.example.com:443 127.0.0.1:${port}`,
+      "--ignore-certificate-errors",
+    ],
+  });
+}
+
+export async function setUp(page: Page) {
+  await Device.in(page.context(), page);
+  // Made anew, since the one that it printed when it started is not there yet at once.
+  const link = await until(() => linkIn(compose("exec", "-T", "hallkeep", "hallkeep", "setup-link")));
+  await setUpAt(link, page);
+  // Nobody can show yet that an address is theirs (ticket 13), and the suite looks at `email`.
+  const verified = "UPDATE hallkeep.person_emails SET verified_at = now()";
+  compose("exec", "-T", "postgres", "psql", "--username=hallkeep", "--quiet", "-c", verified);
+}
+
+async function until<T>(what: () => T): Promise<T> {
+  for (let left = 60; ; left -= 1) {
+    try {
+      return what();
+    } catch (error) {
+      if (left === 0) throw error;
+      await Bun.sleep(1000);
+    }
+  }
+}
+
+/** Adds two apps that the person may open, and gives what the suite has to know of them. */
+export function addApps(redirect: string) {
+  const variables = ["-e", "HALLKEEP_SERVER=http://localhost:8080"];
+  const run = (...words: string[]) =>
+    compose("exec", "-T", ...variables, "hallkeep", "hallkeep", ...words);
+  const { secret } = JSON.parse(run("key", "create", "--owner", "--json"));
+  variables.push("-e", `HALLKEEP_KEY=${secret}`);
+  const add = (name: string) => {
+    // The plan's apps have a secret and no PKCE.
+    const words = ["app", "add", name, "--redirect", redirect, "--no-pkce", "--json"];
+    const { client_id, client_secret } = JSON.parse(run(...words)).settings;
+    run("access", "grant", "--app", name, "--person", PERSON);
+    return { client_id, client_secret };
+  };
+  const client = add("first");
+  return { client, client_secret_post: client, client2: add("second") };
+}
+
+/** What Hallkeep showed the person last. */
+export interface Shown {
+  heading: string;
+  picture: Buffer;
+  at: number;
+}
+
+/**
+ * Goes where the suite sends the browser, as a person would: they use their passkey when they are
+ * asked for it. Ends back at the suite, or on a page of Hallkeep that leads nowhere.
+ */
+export async function go(page: Page, visit: Visit): Promise<Shown | undefined> {
+  if (visit.method === "POST") await post(page, visit.url);
+  else await page.goto(visit.url);
+  let shown: Shown | undefined;
+  while (page.url().startsWith(ISSUER)) {
+    const heading = await page.getByRole("heading", { level: 1 }).innerText();
+    shown = { heading, picture: await page.screenshot(), at: Date.now() };
+    const passkey = page.getByRole("button", { name: "Use your passkey" });
+    if (!(await passkey.isVisible())) return shown;
+    const from = page.url();
+    await passkey.click();
+    await page.waitForURL((url) => url.href !== from);
+  }
+  // The suite's page tells the suite what came back.
+  await page.waitForLoadState("networkidle");
+  return shown;
+}
+
+/** From a page of another site, as an app would. */
+async function post(page: Page, address: string) {
+  await page.goto("about:blank");
+  await page.evaluate((address) => {
+    const url = new URL(address);
+    const form = document.createElement("form");
+    form.method = "post";
+    form.action = url.origin + url.pathname;
+    for (const [name, value] of url.searchParams) {
+      const input = document.createElement("input");
+      Object.assign(input, { type: "hidden", name, value });
+      form.append(input);
+    }
+    document.body.append(form);
+    form.submit();
+  }, address);
+  await page.waitForURL((url) => url.protocol === "https:");
+}

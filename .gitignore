@@ -17,3 +17,6 @@ console/shots/
 # Pages in a browser (node_modules is above)
 tests/browser/shots/
 tests/browser/test-results/
+
+# What the OpenID suite said (node_modules is above)
+conformance/results/

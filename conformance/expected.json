@@ -1,0 +1,57 @@
+[
+  {
+    "module": "oidcc-scope-profile",
+    "result": "WARNING",
+    "condition": "VerifyScopesReturnedInUserInfoClaims",
+    "why": "The scope profile can stand for 14 claims, and Hallkeep tells `name`. It keeps a person's name as they write it and knows none of the others (first and last name apart, birthdate, website and so on). The standard lets a server leave out what it has no value for (OpenID Connect Core, 5.3.2), and discovery names only what there is."
+  },
+  {
+    "module": "oidcc-scope-address",
+    "result": "SKIPPED",
+    "why": "Hallkeep keeps no postal address, and does not offer the scope in discovery."
+  },
+  {
+    "module": "oidcc-scope-phone",
+    "result": "SKIPPED",
+    "why": "Hallkeep keeps no phone number, and does not offer the scope in discovery."
+  },
+  {
+    "module": "oidcc-scope-all",
+    "result": "SKIPPED",
+    "why": "It asks for address and phone too, which Hallkeep does not offer. profile and email have modules of their own."
+  },
+  {
+    "module": "oidcc-prompt-login",
+    "result": "REVIEW",
+    "shows": "Sign in to open first",
+    "why": "A person has to look at the picture. It was taken after the suite sent the browser a second time, and is of the page that asks for the passkey."
+  },
+  {
+    "module": "oidcc-max-age-1",
+    "result": "REVIEW",
+    "shows": "Sign in to open first",
+    "why": "A person has to look at the picture. It was taken after the suite sent the browser a second time, and is of the page that asks for the passkey."
+  },
+  {
+    "module": "oidcc-ensure-registered-redirect-uri",
+    "result": "REVIEW",
+    "shows": "This app cannot sign you in yet",
+    "why": "A person has to look at the picture. It is of the page that says the address is not set up for the app, and the browser went nowhere from it."
+  },
+  {
+    "module": "oidcc-ensure-request-object-with-redirect-uri",
+    "result": "REVIEW",
+    "shows": "This app cannot sign you in yet",
+    "why": "A person has to look at the picture. The registered address is only inside a request object, which Hallkeep does not take, and the one outside it is not registered. So it is the same page."
+  },
+  {
+    "module": "oidcc-unsigned-request-object-supported-correctly-or-rejected-as-unsupported",
+    "result": "SKIPPED",
+    "why": "Hallkeep takes no request objects. It answers request_not_supported, as the standard asks, and with that the suite is done."
+  },
+  {
+    "module": "oidcc-refresh-token",
+    "result": "SKIPPED",
+    "why": "Hallkeep gives no refresh tokens yet. Ticket 11 adds them and takes this line out."
+  }
+]
