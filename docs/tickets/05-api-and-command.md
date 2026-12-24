@@ -23,3 +23,53 @@
 ## Done when
 
 With a fresh server, using only the command: add an app, grant it to a group, read the audit log and see who did it. The two walking tests pass, and fail when a permission is taken away.
+
+## Result
+
+Built 2026-12-24. 24 routes under `/api/v1`, their description at `/api/openapi.json`, and the command. Migration `0004`. The README says how to add an app with it.
+
+**For the tickets that build on it**
+
+| Ticket | What it needs to know |
+|---|---|
+| All with a route | A route is one `Route` in its module's list in `crates/api`: permission, what it takes, what it answers. It is then served, described and walked by the tests. Add its permission to `NEEDS` in `crates/hallkeep/tests/api.rs`, and write `docs/api/openapi.json` again (the command is at the top of `crates/api/src/lib.rs`) |
+| All with a change | In the store, `Store::change` judges the actor again in the change's own transaction. A new change also goes into `every_change` in `manage.rs`, whose test has the actor's key and session end first |
+| 06 | Adding an app already tells people the addresses in `core::OidcAddresses`, the scopes `openid profile email groups roles`, and that the secret goes by `client_secret_basic` or `client_secret_post`. They have to answer there, and so |
+| 06 | An app's secret is a `TokenKind` of its own (`hk_app_`), kept as a hash. A new one replaces the old at once |
+| 21 | The console calls the same routes with its session cookie. A change needs `Origin` to be the issuer. `/api/v1/me` lists the person's organizations, and in one organization what they may do there |
+
+**Checked**
+
+| | |
+|---|---|
+| Tests | 12 in `api`, 10 in `cli`, 120 in `store`, 82 in `hallkeep`, of which 21 are for the API and 8 for the command. `scripts/check` is clean on Postgres 18, the pages in a browser too |
+| The two walking tests | Each fails when a permission is taken away: with one route declared to need less, the table no longer fits `NEEDS`; with the check left out, a member gets an answer. With only the declaration changed, the store still refused the change |
+| Done when | One test starts the program on an empty database, sets it up through its pages, and from then on uses only the command: a key, an app, a group, access, and the audit log with who did it |
+| By hand, as a stranger | About 60 mistakes with the command: wrong names and ids, missing rights, ended and foreign keys, wrong servers. What misled was reworded |
+| Not checked | A client made from the description by a generator. Windows, where a profile's file mode is not looked at. The limits under real load. How a language model fares with it |
+
+**Decided here**
+
+- *Not there and not yours are one answer,* `organization_not_found` or `app_not_found`, in the same words. So is an organization that a session through another's outside login says nothing of.
+- *A key belongs to one organization,* so a wrong organization in the address is answered with the name of the right one. That tells the caller only about itself.
+- *Whoever may not do a thing learns nothing about what they sent:* the permission is judged before the body is read.
+- *An `Idempotency-Key` counts for a day, for one actor.* The same request again answers with what was made, without the secret, which was shown once. Another request with the same key is refused.
+- *No secret in a key's or an app's list,* and none in the audit log.
+- *An agent keeps its role.* A key for an agent that is there cannot give it another one, and nobody makes or ends a key above their own role.
+- *Limits:* 64 KiB for a body, 100 requests at once and 10 a second after that for each key or session, 200 items on a page. The time limit is the server's 20 seconds.
+- *The command sends a key only to the server it was saved with,* never follows a redirect with it, and asks for `https` unless the server is this machine or `--allow-http` is given.
+- *An error's `fix` speaks of the API; the command turns it into commands.* Exit codes are in `hallkeep --help`.
+- *Beyond the list above:* `app change`, `app new-secret`, `group show` and its members, `whoami` and `profile`, since an agent would otherwise have to leave the command for them.
+
+**Changed outside this ticket's files**
+
+- `core`: the `Management` trait and its types, `OidcAddresses`, 13 kinds of audit event, `Role::reaches`. `api` may not use `store`, so what it asks for has to be there.
+- `crates/hallkeep`: the API mounted in `serve`, the commands, and `key create --owner`, which works in the database at the machine itself.
+- `store`: expired idempotency keys go with 04's upkeep.
+- `CONTEXT.md`: the word **profile**.
+
+**Left**
+
+- An unknown key is not counted against any limit, and the limits are per copy of the program (R25).
+- Not in the API yet: changing the organization itself, an app's roles in access, a group's outside id, and seeing at once everyone who can open an app through all their groups.
+- Listing access for a person shows what was given to them directly; the answer and the description say to ask for their groups too.
