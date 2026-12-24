@@ -12,6 +12,10 @@ Single-context: one [`CONTEXT.md`](CONTEXT.md) (the glossary) and [`docs/adr/`](
 
 `scripts/check` runs everything a change must pass: format, lints, tests against a throwaway Postgres, and `cargo deny` when it is installed. CI runs the same script, so there is one list.
 
+## Screens and words people read
+
+[`docs/design.md`](docs/design.md) says how Hallkeep looks and speaks. Read it before drawing a screen or writing an error.
+
 ## Security
 
 This program decides who gets in, so a mistake here is rarely visible.

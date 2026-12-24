@@ -29,8 +29,8 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 17 | Agent keys, approval, MCP | 14 | todo |
 | 18 | Sign-in explainer and test sign-in | 11, 14 | todo |
 | | **3. Console** | | |
-| 20 | Three design directions, one chosen | 00 | doing |
-| 21 | Console ground: shell, components, generated client | 20 | todo |
+| 20 | Three design directions, one chosen | 00 | merged |
+| 21 | Console ground: shell, components, generated client | 10 | todo |
 | 22 | Apps and test sign-in | 21, 18 | todo |
 | 23 | People, groups, offboarding | 21 | todo |
 | 24 | Audit log, settings, agents, approvals | 21, 17 | todo |
