@@ -1,0 +1,24 @@
+[package]
+name = "hallkeep-api"
+description = "The API that the console, the command and agents all use"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum.workspace = true
+hallkeep-core.workspace = true
+hallkeep-keys.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tracing.workspace = true
+utoipa.workspace = true
+utoipa-axum.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

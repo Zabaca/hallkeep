@@ -1,1 +1,6 @@
+# "In tests" means inside a `#[test]` function or a `#[cfg(test)]` module. A file under `tests/` with
+# helper functions starts with `#![cfg(test)]`, so that they count too.
+allow-expect-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-panic-in-tests = true
 allow-unwrap-in-tests = true

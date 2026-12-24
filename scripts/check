@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Says whether a change is good. CI runs this same script.
+#
+#   scripts/check          everything
+#   scripts/check store    one crate and the crates that use it
+#
+# Tests need Postgres: the server at HALLKEEP_TEST_DATABASE_URL when that is set, otherwise a
+# throwaway container (scripts/test-postgres).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+step() {
+  printf '\n== %s\n' "$*"
+  "$@"
+}
+
+packages=(--workspace)
+if [ $# -gt 0 ]; then
+  crate="hallkeep-${1#hallkeep-}"
+  if [ "$1" = hallkeep ]; then crate=hallkeep; fi
+  if [ ! -d "crates/${crate#hallkeep-}" ]; then
+    echo "scripts/check: there is no crate '$1'. There are: $(ls crates | xargs)" >&2
+    exit 1
+  fi
+  packages=()
+  # Only our own crates use our crates, so the inverted tree names nothing else.
+  users="$(cargo tree --locked --workspace --invert "$crate" --edges all --prefix none --format '{p}')"
+  for package in $(cut -d ' ' -f 1 <<<"$users" | sort -u); do
+    packages+=(--package "$package")
+  done
+fi
+
+step cargo fmt --all --check
+step cargo clippy --quiet --locked --all-targets "${packages[@]}" -- -D warnings
+
+HALLKEEP_TEST_DATABASE_URL="${HALLKEEP_TEST_DATABASE_URL:-$(scripts/test-postgres)}"
+export HALLKEEP_TEST_DATABASE_URL
+step cargo test --quiet --locked "${packages[@]}"
+
+if [ $# -eq 0 ]; then
+  if command -v cargo-deny >/dev/null; then
+    step cargo deny --locked check
+  else
+    printf '\n== cargo deny is not installed, so CI checks the dependencies\n'
+  fi
+fi
+
+printf '\nscripts/check: all good\n'

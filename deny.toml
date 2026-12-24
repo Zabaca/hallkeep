@@ -1,11 +1,36 @@
+[graph]
+# What Hallkeep is built for: servers and their containers, and the machines it is worked on.
+# A crate that only another platform would pull in is not checked.
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-musl",
+    "x86_64-unknown-linux-musl",
+]
+
 [advisories]
 yanked = "deny"
 
 [licenses]
 allow = ["Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib"]
+# Passkeys (ADR 0004). MPL-2.0 covers a crate's own files, so these are used unmodified: a change to
+# one would have to be published. Any other crate under it is refused until someone has looked.
+exceptions = [
+    { crate = "crypto-glue", allow = ["MPL-2.0"] },
+    { crate = "webauthn-attestation-ca", allow = ["MPL-2.0"] },
+    { crate = "webauthn-rs", allow = ["MPL-2.0"] },
+    { crate = "webauthn-rs-core", allow = ["MPL-2.0"] },
+    { crate = "webauthn-rs-proto", allow = ["MPL-2.0"] },
+]
 
 [bans]
 wildcards = "deny"
+# Our own crates name each other by path, without a version.
+allow-wildcard-paths = true
+# Two versions of a crate are nearly always our dependencies' doing, and the list hides real faults.
+multiple-versions = "allow"
 
 [sources]
 unknown-registry = "deny"

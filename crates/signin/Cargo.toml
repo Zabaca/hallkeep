@@ -1,0 +1,25 @@
+[package]
+name = "hallkeep-signin"
+description = "The pages on which a person proves who they are"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+askama.workspace = true
+axum.workspace = true
+hallkeep-core.workspace = true
+hallkeep-keys.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
+webauthn-rs.workspace = true
+
+[lints]
+workspace = true
