@@ -1252,6 +1252,11 @@ async fn a_request_is_taken_up_to_a_length() {
         assert_eq!(said["sent"], format!("state of {length} bytes"));
     }
     assert_eq!(count(&server, "pending_requests").await, "0");
+    // As a form too, with the longest there is of everything.
+    let (hint, most) = ("a".repeat(8192), "a".repeat(2048));
+    let sent = app.asks(&[("id_token_hint", &hint), ("state", &most)]);
+    let page = send(&mut server.browser(), "/oauth/authorize", &sent).await;
+    assert!(page.onward().starts_with("/oauth/continue?request="));
 
     // What is no form, or longer than is read at all, leads to no app. Loading the page again would
     // not help, and it does not say so.

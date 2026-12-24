@@ -420,6 +420,8 @@ mod tests {
             r#"{"id_token":{"acr":{"essential":true,"value":"phr","values":["phr"]}}}"#,
         ] {
             let wrong = with("claims", claims).unwrap_err();
+            let of = if claims.contains("acr") { "acr" } else { "sub" };
+            assert!(wrong.detail.contains(of), "{claims}: {}", wrong.detail);
             assert_eq!(wrong.error, "invalid_request", "{claims}");
         }
         let insists = Wanted {
