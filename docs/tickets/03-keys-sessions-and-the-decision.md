@@ -18,3 +18,43 @@
 ## Done when
 
 Every reason to refuse has a test through the store with the fixture, and the grant has one for each way (directly, by group, through a served organization). Property tests: no mix of rows grants access to an ended or disabled person. A compile-fail test shows a `Granted` cannot be made outside `core`. No mutant survives in `core`.
+
+## Result
+
+Built 2026-12-24. `decide_access`, `decide_inside` and `decide_key` in `core`; sessions, roles, the end of a membership and the audit log in `store`; `hallkeep serve`, which starts only with the right key ring and rotates the signing keys on a timer, and answers no requests yet. Migration `0002`.
+
+**Where the rows are read**
+
+The decision takes ids and reads through a trait that only `store` implements (a test holds that), in one read-only transaction that sees one moment. So no caller can pass in rows or leave a check out. It is written in the documentation of `core`, with an example. What issues a token takes `Granted` by value; it cannot be made outside `core`, copied or stored.
+
+**For the tickets that build on it**
+
+| Ticket | What it needs to know |
+|---|---|
+| 04 | `Sessions` (start, step up, find by cookie, end) is a trait in `core`, so `signin` can use it. A browser that already has a session: end that one, `start_session` does not. Setup gives the first owner their role with `Acting::operator`, and calls `rotate_signing_keys` once the issuer exists. `serve` is there to be filled |
+| 04, 25 | An outside login alone must not be enough to change someone's own sign-in methods (ADR 0007). `Session` lists its proofs with their times; nothing checks this yet |
+| 05 | `decide_key` and `decide_inside` give an `Acting`, which says what it `may` do. A new key's role must not be above the caller's `role()` |
+| 06 | `Tx<AsPerson>::record` writes `AppOpened` and `AppRefused`, and `Refused::places` says in which organizations' logs. `Granted::proofs` holds only what counts for the organization, so `amr` does not tell of another one |
+| 11 | A refresh after the browser's session is over is refused, since the decision needs an open session. That is the safe answer until offline access is decided |
+| 13 | Ending a membership takes its roles, groups and direct access away, so someone who comes back starts with nothing |
+| 15 | A decision took 6 ms (median of 500, release build, 2,000 members in each organization, database in a container on a busy Mac), where one query in a transaction took 1 ms. Half of it is Postgres working out the walls |
+
+**Decided here**
+
+- *Rules:* `methods` (passkey and password unless the organization says otherwise), `second_step` (yes, for a password or an emailed code), `idle_minutes` (a day) and `longest_hours` (a week). "Everyone comes through our own login" is `methods` with only `outside_login` in it. A rule this version does not know lets nobody in.
+- *Limits are each organization's own.* A session remembers its longest time away, so that a visit to a patient organization does not make it fresh for a strict one.
+- *Reasons:* a session that is over is a missing proof (`sign_in_missing`), and comes before any other reason.
+- *Two ways in:* someone is asked which organization whenever they have access through more than one, also when one of them still wants another proof.
+- *Owner and admin* have the same permissions. Only an owner makes, changes or ends an owner.
+- *A person's sign-ins to Hallkeep are in no organization's audit log,* because they would show it when its people are busy elsewhere. It sees its apps and its console being opened.
+- *Ending someone's last membership ends their sessions.* The organization is not told whether it was the last.
+- *`serve` is new here* rather than in ticket 04, because "does not start without the key ring" needs something that starts.
+
+**Left**
+
+- A member who is offboarded in the same instant as they sign in to an app can leave an app session that is not marked as ended. It opens nothing: each use asks the decision again.
+- That only `store` implements what the decision reads through is checked by reading the source, so an alias of the trait's name would pass.
+- An owner disabled by an operator still counts as an owner. An organization cannot see that they are disabled.
+- Disabling a person has no function yet. The decision and the sessions heed it.
+- Expired sessions are not removed yet.
+- The running program does not hold the signing keys yet. Ticket 06 reads them on the same timer.

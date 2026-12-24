@@ -21,3 +21,13 @@ Nine login servers published 309 security advisories in three years. The largest
 - An access check costs a database read, on front checks one for each request. This is measured before anyone optimizes it.
 - A second address (an organization's own domain) is a new issuer row, and existing apps keep theirs.
 - Losing the key ring means issuing new keys and re-entering secrets, so the setup has to say to keep it.
+
+## Amended 2026-12-24: how the decision is asked, and what counts for whom
+
+- **The decision reads its own rows.** `decide_access` takes ids and asks the store for everything, from one moment, each time. A caller cannot hand in what it read earlier and cannot skip a check. The store reports what it found and judges nothing. Only `store` may implement what the decision reads through, and a test holds that.
+- **Two more doors work the same way:** `decide_inside` for a person in an organization's console or API, and `decide_key` for an agent. What they may do is a closed list of permissions, and each role is a set of them.
+- **Time limits belong to the organization too.** Each has its own for how long a sign-in counts and how long someone may be away. A session therefore remembers its longest time away, and each proof takes that along into the session that replaces it. Otherwise coming back to a patient organization, or proving something to it, would make a stale session fresh for a strict one.
+- **Someone with access through two organizations is asked which one,** also when only one of them would let them in without another proof. What is asked does not depend on what happens to be proven.
+- **That a session is over comes before every other reason,** so an old cookie learns nothing about its person.
+- **An organization does not see a person's sign-ins to Hallkeep,** only its apps and console being opened. The first would show it when its people are busy elsewhere. An operator can see them.
+- **A role is judged when it is used to change another's,** from rows read in the same transaction, with other such changes in the organization held back. So two owners cannot remove each other at once.

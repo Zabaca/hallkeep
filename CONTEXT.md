@@ -29,6 +29,13 @@ _Avoid_: Permission (one thing a role allows)
 **Admin**:
 A member whose role lets them change their organization's settings, members and apps.
 
+**Owner**:
+An admin whom only another owner can change. An organization always has one.
+_Avoid_: Superuser, root
+
+**Auditor**:
+A member whose role lets them read all of their organization and change nothing.
+
 **Operator**:
 Whoever runs the installation: its machine, database and updates. An operator need not belong to any organization in it.
 _Avoid_: Admin, superuser
@@ -95,6 +102,14 @@ _Avoid_: Identity provider or IdP, upstream, source, social login
 **Proof**:
 What a session holds for each sign-in method that was completed in it: which one, when, and for which organization.
 _Avoid_: Factor, assurance level
+
+**Rules**:
+What an organization asks of whoever opens its apps or its console: which sign-in methods count, whether a second step is needed, how long someone may be away, and how long a sign-in counts.
+_Avoid_: Policy, authentication policy
+
+**Step up**:
+Proving something more in a session that is already open, because an organization's rules ask for it. It makes a new session with the proofs of the old one.
+_Avoid_: Elevation, re-authentication
 
 **Recovery**:
 How a person who lost their sign-in methods gets a new one, always through their own verified address.
