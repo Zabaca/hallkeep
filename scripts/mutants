@@ -2,7 +2,7 @@
 # Breaks each line this branch changed, in turn, and fails when the tests do not notice.
 # What is looked at and what is skipped: .cargo/mutants.toml. CI runs this on every pull request.
 #
-#   scripts/mutants                  changes since origin/main, committed or not
+#   scripts/mutants                  changes since origin/main, in files git knows (git add new ones)
 #   scripts/mutants <base> <args>    since another commit; the rest goes to cargo mutants
 set -euo pipefail
 cd "$(dirname "$0")/.."
