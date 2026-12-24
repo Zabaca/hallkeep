@@ -112,8 +112,8 @@ pub use manage::{
     Thing, Whoami,
 };
 pub use oidc::{
-    ClaimsAsked, CodeIssued, CodeRow, CodeTaken, ConnectedApp, Connections, NewCode, OidcAddresses,
-    Profile,
+    ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp, Connections, NewCode,
+    OidcAddresses, Profile,
 };
 pub use record::{Group, NewGroup};
 pub use roles::{
@@ -127,7 +127,7 @@ pub use session::{
 };
 pub use signin::{
     Home, HomePlace, Installation, LINK_LASTS, NewInstallation, NewPasskey, PendingRequest,
-    REQUEST_LASTS, STEP_LASTS, SignInRefusal, SignIns,
+    REQUEST_LASTS, REQUESTS_IN_ALL, REQUESTS_OF_A_BROWSER, STEP_LASTS, SignInRefusal, SignIns,
 };
 
 /// The database, to a crate that does not know it.

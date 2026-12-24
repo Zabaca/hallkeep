@@ -56,7 +56,7 @@ impl hallkeep_core::Storage for Store {
     fn outage(error: &Error) -> Option<Outage> {
         match error {
             Error::Unavailable | Error::Interrupted => Some(Outage::Away),
-            Error::Busy => Some(Outage::Busy),
+            Error::Busy | Error::TooManyWaiting => Some(Outage::Busy),
             _ => None,
         }
     }

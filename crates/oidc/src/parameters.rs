@@ -6,21 +6,29 @@ use std::collections::BTreeMap;
 
 use url::form_urlencoded;
 
-/// More than any app sends with one request. The longest part is the app's own `state`.
+use crate::problem::Wrong;
+
+/// The longest form that is read. What of it is kept has shorter limits: see `wanted`.
 pub const LONGEST: usize = 16 * 1024;
 
 /// Those of the parameters that mean something to us. Any other is passed over, as the standard asks.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Parameters {
     values: BTreeMap<&'static str, String>,
-    /// Sent twice, or with characters in them that cannot be seen. Their values are not read.
+    /// Sent twice, or with characters in them that cannot be read. Their values are not read.
     faulty: Vec<&'static str>,
 }
 
+/// What cannot be seen, and what stands for bytes that are not UTF-8: an app would get something
+/// else back than it sent.
+fn cannot_be_read(letter: char) -> bool {
+    letter.is_control() || letter == char::REPLACEMENT_CHARACTER
+}
+
 impl Parameters {
-    pub fn read(sent: &str, known: &[&'static str]) -> Self {
+    pub fn read(sent: &[u8], known: &[&'static str]) -> Self {
         let mut read = Self::default();
-        for (name, value) in form_urlencoded::parse(sent.as_bytes()) {
+        for (name, value) in form_urlencoded::parse(sent) {
             let Some(name) = known.iter().copied().find(|known| *known == name) else {
                 continue;
             };
@@ -28,7 +36,7 @@ impl Parameters {
             if value.is_empty() || read.faulty.contains(&name) {
                 continue;
             }
-            if read.values.contains_key(name) || value.chars().any(char::is_control) {
+            if read.values.contains_key(name) || value.chars().any(cannot_be_read) {
                 read.values.remove(name);
                 read.faulty.push(name);
             } else {
@@ -43,16 +51,19 @@ impl Parameters {
         self.values.get(name).map(String::as_str)
     }
 
-    /// One of those that cannot be read.
-    pub fn faulty(&self) -> Option<&'static str> {
-        self.faulty.first().copied()
+    /// How many bytes each has.
+    pub fn lengths(&self) -> impl Iterator<Item = (&'static str, usize)> {
+        self.values.iter().map(|(name, value)| (*name, value.len()))
     }
 
-    /// The same again, without what means nothing to us.
-    pub fn text(&self) -> String {
-        form_urlencoded::Serializer::new(String::new())
-            .extend_pairs(&self.values)
-            .finish()
+    /// Whether all of them can be read.
+    pub fn whole(&self) -> Result<(), Wrong> {
+        self.faulty.first().map_or(Ok(()), |name| {
+            Err(Wrong::unreadable(format!(
+                "The parameter {name} was sent twice, or holds characters that cannot be read. Send it once, as UTF-8."
+            ))
+            .sent(name))
+        })
     }
 }
 
@@ -85,36 +96,45 @@ pub fn cleaned(sent: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use proptest::prelude::*;
-
     use super::*;
 
     const KNOWN: &[&str] = &["state", "nonce"];
 
     #[test]
-    fn what_is_sent_twice_or_cannot_be_seen_is_not_read() {
-        let read = |sent| Parameters::read(sent, KNOWN);
-        let good = read("state=a%20b&nonce=c&other=d&other=e");
+    fn what_is_sent_twice_or_cannot_be_read_is_not_read() {
+        let read = |sent: &[u8]| Parameters::read(sent, KNOWN);
+        let good = read("state=a%20b%C3%A4ä&nonce=c&other=d&other=e&other=%FF".as_bytes());
         assert_eq!(
             (good.get("state"), good.get("nonce")),
-            (Some("a b"), Some("c"))
+            (Some("a bää"), Some("c"))
         );
-        assert_eq!((good.get("other"), good.faulty()), (None, None));
+        assert!(good.get("other").is_none() && good.whole().is_ok());
+        assert_eq!(
+            good.lengths().collect::<Vec<_>>(),
+            [("nonce", 1), ("state", 7)]
+        );
         for bad in [
-            "state=a&state=a",
-            "state=a&state=b&state=c",
-            "state=%00",
-            "state=a%0d%0ab",
-            "state=%00&state=a",
+            &b"state=a&state=a"[..],
+            b"state=a&state=b&state=c",
+            b"state=%00",
+            b"state=a%0d%0ab",
+            b"state=%00&state=a",
+            // Not UTF-8, written both ways, and cut in the middle of a letter.
+            b"state=a%FFb",
+            b"state=a\xffb",
+            b"state=%C3",
         ] {
-            assert_eq!(
-                (read(bad).get("state"), read(bad).faulty()),
-                (None, Some("state")),
-                "{bad}"
+            assert!(read(bad).get("state").is_none(), "{bad:?}");
+            assert!(
+                read(bad)
+                    .whole()
+                    .unwrap_err()
+                    .detail
+                    .contains("parameter state")
             );
         }
-        assert_eq!(read("state=&state=a").get("state"), Some("a"));
-        assert_eq!(read("state=").get("state"), None);
+        assert_eq!(read(b"state=&state=a").get("state"), Some("a"));
+        assert_eq!(read(b"state=").get("state"), None);
     }
 
     #[test]
@@ -130,15 +150,5 @@ mod tests {
             format!("{} (cut)", "ä".repeat(500))
         );
         assert!(!cleaned("https://a.example.com?code=hk_code_abc").contains("abc"));
-    }
-
-    proptest! {
-        #[test]
-        fn what_was_read_is_read_again_the_same(sent in "([a-z%&=+0-9]|state=|nonce=|&){0,60}") {
-            let read = Parameters::read(&sent, KNOWN);
-            let again = Parameters::read(&read.text(), KNOWN);
-            prop_assert_eq!(&again.values, &read.values);
-            prop_assert_eq!(again.faulty(), None);
-        }
     }
 }

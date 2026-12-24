@@ -36,18 +36,20 @@ Built 2026-12-24. An app that is given the issuer, its client id and its secret 
 | 07 | Discovery is at `/.well-known/openid-configuration`; the rest is where `core::OidcAddresses` says. Until the first signing key is made, a moment after setup, keys, token and userinfo answer 503 |
 | 11 | `CodeTaken` and `end_app_session` are in `core::Connections`. An app session's `sid` is in both tokens. At token and userinfo, `decide_again` is the last thing read before the answer: keep that for refresh |
 | 11 | `KeySet::check_hint` takes an ID token that has expired and is otherwise right |
-| 14, 18 | The event `app_request_refused` holds which fault it was, what was sent and what is allowed, cut and cleaned, never a code, secret or token. The entry is found by the reference on the page, or in the answer to the app |
+| 14, 42 | `Granted::groups` is None when the person came through another organization than the app's own: a group there can have the same name as one here. SAML gets the same. Roles are the app's own and stay. Once apps are told the `organization`, groups can be told beside it |
+| 10 | A visitor can have 20,000 requests kept, and nobody who is signed out can begin a sign-in to an app until the first of them are an hour old. How many a network may make is yours |
+| 14, 18 | The event `app_request_refused` holds which fault it was, what was sent and what is allowed, cut and cleaned, never a code, secret or token. It names the person and the sign-in (`sid`) where they are known, the person only when they came through the app's own organization. The entry is found by the reference on the page, or in the answer to the app. `app_opened` says in `without` that the app asked for an address and got none |
 | All with a parser | A fuzz target goes into `fuzz/`, and what it calls into the crate, with a property test over the same function |
 
 **Checked**
 
 | | |
 |---|---|
-| Mutants | 317 on this ticket's lines. The first run in CI was green and had judged few of them: the time limit was shorter than the tests, and running into it counts as noticed. With a longer one (`.cargo/mutants.toml`), ten survived over two runs. Nine have a test now, and one was a branch that could never run. One of the nine had passed for caught in the run before |
-| Tests | 22 of the running program as an app sees it, 26 in `oidc`, 6 in the store for codes. The ID token is checked with `jsonwebtoken` against the published keys |
+| Mutants | 415 on this ticket's lines. The first run in CI was green and had judged few of them: the time limit was shorter than the tests, and running into it counts as noticed. With a longer one (`.cargo/mutants.toml`), ten survived over two runs. Nine have a test now, and one was a branch that could never run. One of the nine had passed for caught in the run before. After review two more survived, and have a test |
+| Tests | 31 of the running program as an app sees it, 27 in `oidc`, 7 in the store for codes and requests. The ID token is checked with `jsonwebtoken` against the published keys |
 | In a browser | A small app in `tests/browser/app.ts`, added with the command, signs someone in, in two tabs opened at once too. It checks the ID token by itself. The four new pages at 360 and 1440 px, light and dark, without a finding of axe |
-| Fuzzing | Two minutes each without a crash: 6.9 million authorization requests, 18.6 million token requests. Run with coverage and without the address sanitizer, which needs a nightly compiler |
-| Guards taken out by hand | Reading the profile after the decision gave an app tokens after access was lost. One cookie for all tabs lost the first tab's request. A test failed for each |
+| Fuzzing | Two minutes each without a crash: 7.9 million authorization requests, 12.2 million token requests. Run with coverage and without the address sanitizer, which needs a nightly compiler |
+| Guards taken out by hand | Reading the profile after the decision gave an app tokens after access was lost. One cookie for all tabs lost the first tab's request. After review, eleven more: the entry of a refusal that shows no page, the keys before the code, where a kept request goes on, the subject at userinfo, the address on the way back, the code lost with the database, `HEAD`, the groups, the kept choice, the oldest cookies, and who is named to whom. A test failed for each |
 | Not checked | The OpenID suite and a real product: ticket 07. Safari and Firefox |
 
 **Decided here**
@@ -59,19 +61,26 @@ Built 2026-12-24. An app that is given the issuer, its client id and its secret 
 - *Through which organization* is chosen by a link, because the pages may not send a form that ends at an app.
 - *`prompt`:* `select_account` is a new sign-in, and `consent` is passed over. With `none` the app gets `login_required`, `interaction_required` or `access_denied`. A hint that does not check counts only with `none`. When someone else signs in than the app meant, it gets `login_required`.
 - *What scopes ask for is told at userinfo,* and in the ID token only through the claims parameter or, for groups and roles, the app's setting.
-- *`acr`* is `phr` for a passkey, `mfa` or `sfa`.
+- *`acr`* is `phr` for a passkey, `mfa` or `sfa`. An app that insists on one (`essential` in `claims`) gets exactly that or `unmet_authentication_requirements`, so one that insists on `mfa` alone does not take a passkey.
+- *How long a request may be:* 2 KiB for each parameter and 4 KiB together, but 8 KiB for `id_token_hint`, which is looked at and not kept. What is kept is what was understood, and it is held against the app again when the person comes back.
+- *How many wait:* ten for a browser, the oldest goes, with its cookie; 20,000 in all, and then 503. With that many a request takes 9 ms instead of 4.
+- *When the database goes away after a code was used up,* the app hears `invalid_grant` and to begin again. With 503 it would send the code again, and that ends the sign-in.
+- *A caller that is not who it says it is* is answered after 50 ms, whether or not there is such an app. Without that an app that there is took 0.15 ms longer.
+- *`HEAD` at authorize* is answered 405.
 - *The free port* is for apps without a secret, on `127.0.0.1` and `[::1]`, not `localhost`.
 - *Userinfo that is refused is in the program's log and not in the audit log,* because an app asks as often as it likes.
 
 **Changed outside this ticket's files**
 
-- `core`: the trait `Connections`, the event `app_request_refused`, and the scopes in `app_opened`. `api` says both in its log.
+- `core`: the trait `Connections`, the event `app_request_refused`, and what was asked for in `app_opened`. `api` says both in its log, with what was sent and what is allowed. `Granted::groups`, and the limits in `SignIns::keep_request`.
+- `store`: `keep_request` with its limits, the error `too_many_waiting`, and entries that name a member.
 - `keys`: a cookie for each request, the check for hints, and the two hashes of the standards.
-- `signin`: finds that cookie, and has the page for choosing and three for refusals. `hallkeep` joins the two crates, and passes the signing keys on when they are read again.
+- `signin`: finds that cookie, keeps the organization that was chosen on the way through `/sign-in`, and has the page for choosing and four for refusals. `hallkeep` joins the two crates, and passes the signing keys on when they are read again.
 - `.cargo/mutants.toml` leaves out what the fuzz targets call, and `docs/api/openapi.json` lists the new event.
 
 **Left**
 
 - Anyone can fill an app owner's audit log with wrong requests. It needs a limit for visitors who have not signed in, which the API has only for keys and sessions.
-- A page that sends a browser here over and over leaves a cookie each time, for an hour.
+- First visits of a browser that are all under way at once can leave more than ten cookies, until the next one.
+- An app that asks for someone else than who chose an organization: the choice stays in the address while the other signs in, and they are told if it is not theirs.
 - Signing out at `sign_out_address`, refresh and revocation: ticket 11.

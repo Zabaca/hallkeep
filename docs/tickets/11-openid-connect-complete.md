@@ -10,9 +10,9 @@
 
 - **Refresh tokens** for apps that ask for `offline_access` and are set to have it. Each use gives a new one. A replayed one ends its whole family and the app session, and is written down. An app that sends the same one twice within a few seconds because its answer was lost gets one answer, not a sign-out: decide how, write it here, and test both.
 - Every refresh asks `decide_again`. Groups and roles in the new ID token are today's.
-- **What signing out of Hallkeep ends:** the app sessions begun from that session. A refresh token given for `offline_access` ends with them unless the app is set otherwise. Write this in the docs in one sentence.
+- **What signing out of Hallkeep ends:** the app sessions begun from that session. A refresh token given for `offline_access` ends with them unless the app is set otherwise. Write this in the docs in one sentence. **Signing in again is not signing out:** `prompt=login`, `max_age` or a second tab put a new session in the old one's place (`start_session` revokes the old), and the app sessions still name the old one. Carry them over, or one app's `prompt=login` signs the person out of all the others.
 - **Revocation and introspection,** for the app the token belongs to and no other.
-- **Signing out, started by the app:** `id_token_hint` checked with a function of its own that takes an expired token and nothing else that is wrong; a registered address to return to, exact match; without a hint, a page that asks.
+- **Signing out, started by the app:** `id_token_hint` checked with a function of its own that takes an expired token and nothing else that is wrong, finds the app by the token when `client_id` is left out, and knows keys retired since (they leave the published set 30 hours after they are); a registered address to return to, exact match; without a hint, a page that asks.
 - **Signing out, sent to the apps** (back-channel): a job for each app session, tried again with growing delays, given up after a day and written down. The address is the app's registered one, never a private network address unless the operator allows it. Offboarding, disabling someone and ending access use the same jobs.
 - The jobs' runner itself (one table, several copies of the program, a crash in the middle), which ticket 33 uses again.
 

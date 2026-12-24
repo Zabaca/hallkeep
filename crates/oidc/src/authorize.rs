@@ -6,17 +6,18 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::{
     CodeIssued, ConnectedApp, Decision, Granted, Missing, NewCode, OrganizationId, PendingRequest,
-    PersonId, REQUEST_LASTS, Reason, Refused, RequestFault, RequestId, Session, decide_access,
+    PersonId, REQUEST_LASTS, REQUESTS_OF_A_BROWSER, Reason, Refused, RequestFault, RequestId,
+    Session, decide_access,
 };
 use hallkeep_keys::{Cookies, RandomToken, TokenKind, new_reference};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
-use crate::claims::with_groups;
-use crate::parameters::{LONGEST, Parameters};
+use crate::claims::{ACR_VALUES, BY_PASSKEY, how, with_groups};
+use crate::parameters::Parameters;
 use crate::problem::{Failed, PageProblem, Wrong};
 use crate::redirect::{Back, is_allowed};
-use crate::wanted::{PARAMETERS, Wanted};
+use crate::wanted::{LONGEST_VALUE, PARAMETERS, Wanted};
 use crate::{App, CODE_LASTS, CONTINUE, Pages, Storage};
 
 /// What someone is asked who has an app through several organizations.
@@ -36,13 +37,16 @@ pub struct Choose {
     pub address: String,
 }
 
-/// What is kept of a request while the person signs in.
-#[derive(Serialize, Deserialize)]
-struct Kept {
-    /// What the app sent, to be judged again from the start.
-    sent: String,
+/// What an app asked for, as far as it was understood. This is what is kept while the person signs
+/// in, and never what was sent, which anyone can make long.
+#[derive(Clone, Serialize, Deserialize)]
+struct Asked {
+    client_id: String,
+    address: String,
+    state: Option<String>,
+    wanted: Wanted,
     #[serde(with = "time::serde::timestamp::microseconds")]
-    asked_at: OffsetDateTime,
+    at: OffsetDateTime,
 }
 
 /// The kept request that the person came back with.
@@ -51,7 +55,6 @@ struct Return {
     request: RequestId,
     /// The hash of the cookie it was found with.
     browser: [u8; 32],
-    asked_at: OffsetDateTime,
     through: Option<OrganizationId>,
 }
 
@@ -60,9 +63,7 @@ struct Turn {
     issuer: String,
     app: ConnectedApp,
     back: Back,
-    wanted: Wanted,
-    /// The same as text, to keep.
-    sent: String,
+    asked: Asked,
     now: OffsetDateTime,
     returned: Option<Return>,
 }
@@ -76,7 +77,7 @@ pub async fn by_get<S: Storage, P: Pages>(
     headers: HeaderMap,
 ) -> Response {
     let answer = async {
-        match app.judge(&sent.unwrap_or_default(), None).await? {
+        match app.judge(sent.unwrap_or_default().as_bytes()).await? {
             Ok(turn) => app.answer(&headers, turn).await,
             Err(wrong) => Ok(wrong),
         }
@@ -92,14 +93,24 @@ pub async fn by_post<S: Storage, P: Pages>(
     sent: Result<RawForm, RawFormRejection>,
 ) -> Response {
     let answer = async {
-        let RawForm(sent) = sent.map_err(|_| PageProblem::Unreadable)?;
-        let sent = std::str::from_utf8(&sent).map_err(|_| PageProblem::Unreadable)?;
-        match app.judge(sent, None).await? {
+        let Ok(RawForm(sent)) = sent else {
+            let wrong = Wrong::unreadable("The request is no form, or a longer one than is read.");
+            let reference = app.note(None, &wrong).await?;
+            return Err(PageProblem::Unreadable { reference });
+        };
+        match app.judge(&sent).await? {
             Ok(turn) => app.send_on(&headers, &turn, CONTINUE).await,
             Err(wrong) => Ok(wrong),
         }
     };
     app.show(answer.await, &headers)
+}
+
+/// `HEAD` only looks, so it gets no code and nothing is kept for it. Without this it would be answered
+/// as `GET` is, with all that comes of that.
+pub fn no_head(allowed: &'static str) -> Response {
+    let allow = [(header::ALLOW, allowed)];
+    (StatusCode::METHOD_NOT_ALLOWED, allow).into_response()
 }
 
 #[derive(Deserialize)]
@@ -116,8 +127,8 @@ pub async fn go_on<S: Storage, P: Pages>(
 ) -> Response {
     let answer = async {
         let Query(asked) = asked.map_err(|_| PageProblem::RequestOver)?;
-        let (kept, returned) = app.kept(&headers, &asked).await?;
-        match app.judge(&kept.sent, Some(returned)).await? {
+        let (asked, returned) = app.kept(&headers, &asked).await?;
+        match app.judge_again(asked, returned).await? {
             Ok(turn) => app.answer(&headers, turn).await,
             Err(wrong) => Ok(wrong),
         }
@@ -144,6 +155,11 @@ fn set_cookie(response: &mut Response, cookie: &str) -> Result<(), PageProblem> 
     Ok(())
 }
 
+/// Tells the app that nothing came of it.
+fn refuse(back: &Back, error: &str, detail: &str) -> Result<Response, PageProblem> {
+    redirect(&back.with(&[("error", error), ("error_description", detail)]))
+}
+
 /// The names that the standard has for why nothing came of a request that shows nothing.
 fn quiet_error(reason: &Reason) -> &'static str {
     match reason {
@@ -162,15 +178,13 @@ impl<S: Storage, P: Pages> App<S, P> {
         answer.unwrap_or_else(|problem| self.pages.problem(problem, asked))
     }
 
-    /// Reads what an app sent. Until it is known that the address to send the person back to is the
-    /// app's own, what is wrong is told on a page, and after that to the app (refusal R1).
-    async fn judge(&self, sent: &str, returned: Option<Return>) -> Result<Judged, PageProblem> {
-        let issuer = self.issuer().await?.ok_or(PageProblem::NotSetUp)?;
-        if sent.len() > LONGEST {
-            return Err(PageProblem::Unreadable);
-        }
-        let sent = Parameters::read(sent, PARAMETERS);
-        let client_id = sent.get("client_id");
+    /// The app that sent someone, when it may have them sent to this address. Until that is known,
+    /// what is wrong is told on a page, and after that to the app (refusal R1).
+    async fn whose(
+        &self,
+        client_id: Option<&str>,
+        address: &str,
+    ) -> Result<ConnectedApp, PageProblem> {
         let Some(app) = self.app(client_id).await? else {
             let detail = "No app has this client_id.";
             let wrong = Wrong::new(RequestFault::AppUnknown, "invalid_client", detail)
@@ -178,7 +192,6 @@ impl<S: Storage, P: Pages> App<S, P> {
             let reference = self.note(None, &wrong).await?;
             return Err(PageProblem::AppUnknown { reference });
         };
-        let address = sent.get("redirect_uri").unwrap_or_default();
         if !is_allowed(&app, address) {
             let detail = "This redirect_uri is not one of the app's.";
             let wrong = Wrong::new(RequestFault::RedirectAddress, "invalid_request", detail)
@@ -188,35 +201,120 @@ impl<S: Storage, P: Pages> App<S, P> {
             let app = app.app.title;
             return Err(PageProblem::RedirectAddress { app, reference });
         }
+        Ok(app)
+    }
+
+    /// Reads what an app sent.
+    async fn judge(&self, sent: &[u8]) -> Result<Judged, PageProblem> {
+        let issuer = self.issuer().await?.ok_or(PageProblem::NotSetUp)?;
+        let sent = Parameters::read(sent, PARAMETERS);
+        let address = sent.get("redirect_uri").unwrap_or_default();
+        let app = self.whose(sent.get("client_id"), address).await?;
+        // One that is too long is not given back. Not every server takes an address of that length, and
+        // the app would not hear what is wrong.
+        let state = sent.get("state");
+        let state = state.filter(|state| state.len() <= LONGEST_VALUE);
         let back = Back {
             address: address.to_owned(),
-            state: sent.get("state").map(str::to_owned),
+            state: state.map(str::to_owned),
             issuer: issuer.to_string(),
         };
-        let wanted = match Wanted::read(&sent, &app) {
+        let mut wanted = match Wanted::read(&sent, &app) {
             Ok(wanted) => wanted,
-            Err(wrong) => {
-                self.note(Some(&app), &wrong).await?;
-                let answer = [
-                    ("error", wrong.error),
-                    ("error_description", wrong.detail.as_str()),
-                ];
-                return Ok(Err(redirect(&back.with(&answer))?));
+            Err(wrong) => return self.tell_app(&app, &back, &wrong).await.map(Err),
+        };
+        let now = OffsetDateTime::now_utc();
+        if let Some(hint) = wanted.hint.take() {
+            match self.named(&hint, &issuer, &app, now)? {
+                Some(subject) => wanted.meant.push(subject),
+                // Without a word to the person, it cannot be said to be the one who was meant.
+                None if wanted.quietly => {
+                    let detail =
+                        "The id_token_hint is no ID token that this app has from Hallkeep.";
+                    let wrong = Wrong::new(RequestFault::Unreadable, "login_required", detail);
+                    let wrong = wrong.sent("id_token_hint");
+                    return self.tell_app(&app, &back, &wrong).await.map(Err);
+                }
+                None => {}
             }
+        }
+        let asked = Asked {
+            client_id: app.client_id.clone(),
+            address: back.address.clone(),
+            state: back.state.clone(),
+            wanted,
+            at: now,
         };
         Ok(Ok(Turn {
             issuer: issuer.to_string(),
             app,
             back,
-            wanted,
-            sent: sent.text(),
-            now: OffsetDateTime::now_utc(),
-            returned,
+            asked,
+            now,
+            returned: None,
         }))
     }
 
+    /// Judges a kept request as if the app had just sent it: how the app is set can have changed
+    /// since.
+    async fn judge_again(&self, asked: Asked, returned: Return) -> Result<Judged, PageProblem> {
+        let issuer = self.issuer().await?.ok_or(PageProblem::NotSetUp)?;
+        let app = self.whose(Some(&asked.client_id), &asked.address).await?;
+        let back = Back {
+            address: asked.address.clone(),
+            state: asked.state.clone(),
+            issuer: issuer.to_string(),
+        };
+        if let Err(wrong) = asked.wanted.fits(&app) {
+            return self.tell_app(&app, &back, &wrong).await.map(Err);
+        }
+        Ok(Ok(Turn {
+            issuer: issuer.to_string(),
+            app,
+            back,
+            asked,
+            now: OffsetDateTime::now_utc(),
+            returned: Some(returned),
+        }))
+    }
+
+    /// Whom an ID token names that this app was given, which may have expired.
+    fn named(
+        &self,
+        hint: &str,
+        issuer: &str,
+        app: &ConnectedApp,
+        now: OffsetDateTime,
+    ) -> Result<Option<String>, Failed> {
+        #[derive(Deserialize)]
+        struct Hint {
+            sub: String,
+        }
+        let keys = self.keys(now)?;
+        let hint = keys
+            .published
+            .check_hint::<Hint>(hint, issuer, &app.client_id, now);
+        Ok(hint.ok().map(|hint| hint.sub))
+    }
+
+    /// Writes down what is wrong and tells it to the app, with the number it is found by.
+    async fn tell_app(
+        &self,
+        app: &ConnectedApp,
+        back: &Back,
+        wrong: &Wrong,
+    ) -> Result<Response, PageProblem> {
+        let reference = self.note(Some(app), wrong).await?;
+        let detail = format!("{} Reference {reference}.", wrong.detail);
+        refuse(back, wrong.error, &detail)
+    }
+
     /// The kept request that is named, if it is this browser's.
-    async fn kept(&self, headers: &HeaderMap, asked: &GoOn) -> Result<(Kept, Return), PageProblem> {
+    async fn kept(
+        &self,
+        headers: &HeaderMap,
+        asked: &GoOn,
+    ) -> Result<(Asked, Return), PageProblem> {
         let issuer = self.issuer().await?.ok_or(PageProblem::NotSetUp)?;
         let over = PageProblem::RequestOver;
         let request: RequestId = asked.request.parse().map_err(|_| over.clone())?;
@@ -231,11 +329,10 @@ impl<S: Storage, P: Pages> App<S, P> {
         let found = found.map_err(Failed::stored::<S>)?;
         // One of another page of ours is not for here.
         let found = found.filter(|found| found.continue_at == CONTINUE);
-        let kept: Kept = serde_json::from_str(&found.ok_or(over)?.data).map_err(Failed::new)?;
+        let kept = serde_json::from_str(&found.ok_or(over)?.data).map_err(Failed::new)?;
         let returned = Return {
             request,
             browser,
-            asked_at: kept.asked_at,
             // One that is no id is of no organization, and so not a choice.
             through: asked.through.as_deref().and_then(|id| id.parse().ok()),
         };
@@ -255,24 +352,24 @@ impl<S: Storage, P: Pages> App<S, P> {
         let Some(session) = session else {
             return self.sign_in(headers, &turn).await;
         };
-        let asked_at = turn.returned.map(|returned| returned.asked_at);
+        let wanted = &turn.asked.wanted;
+        let asked_at = turn.returned.map(|_| turn.asked.at);
         // Before they are asked to choose anything, which they would be asked again after signing in.
         let signed_in_at = session.proofs.iter().map(|proof| proof.at).max();
-        let recent = |at| turn.wanted.takes(at, asked_at, turn.now);
+        let recent = |at| wanted.takes(at, asked_at, turn.now);
         if !signed_in_at.is_some_and(recent) {
             return self.sign_in(headers, &turn).await;
         }
+        // Someone who has just signed in for this is not asked over and over.
+        let just_now = asked_at.is_some_and(|asked_at| signed_in_at >= Some(asked_at));
         if !self.is_whom_the_app_means(&turn, session.person).await? {
-            // Someone who has just signed in for this is not asked over and over.
-            let just_now = asked_at.is_some_and(|asked_at| signed_in_at >= Some(asked_at));
-            return if just_now {
-                turn.refuse(
-                    "login_required",
-                    "Someone else signed in than the app asked for.",
-                )
-            } else {
-                self.sign_in(headers, &turn).await
-            };
+            if !just_now {
+                return self.sign_in(headers, &turn).await;
+            }
+            let detail = "Someone else signed in than the app asked for.";
+            let wrong = Wrong::new(RequestFault::SomeoneElse, "login_required", detail);
+            let wrong = wrong.by(session.person);
+            return self.tell_app(&turn.app, &turn.back, &wrong).await;
         }
 
         let through = turn.returned.and_then(|returned| returned.through);
@@ -283,9 +380,26 @@ impl<S: Storage, P: Pages> App<S, P> {
             Decision::Granted(granted) if !recent(granted.auth_time()) => {
                 self.sign_in(headers, &turn).await
             }
-            Decision::Granted(granted) => self.issue(headers, &turn, granted).await,
+            Decision::Granted(granted) => {
+                let (_, way) = how(granted.proofs());
+                if wanted.takes_way(way) {
+                    return self.issue(headers, &turn, granted).await;
+                }
+                // It is asked for where it can help: a passkey is the way there is.
+                if !just_now && !wanted.quietly && wanted.takes_way(Some(BY_PASSKEY)) {
+                    return self.sign_in(headers, &turn).await;
+                }
+                let detail = "The parameter claims insists on an acr that this sign-in does not have. Hallkeep gives phr for a passkey, mfa for two steps and sfa for one.";
+                let error = "unmet_authentication_requirements";
+                let wrong = Wrong::new(RequestFault::WayOfSignIn, error, detail)
+                    .sent(&wanted.ways.join(" "))
+                    .allowed(ACR_VALUES)
+                    .by(session.person);
+                self.tell_app(&turn.app, &turn.back, &wrong).await
+            }
             Decision::Refused(refused) => self.refuse(headers, &turn, &session, &refused).await,
-            Decision::Choose(_) if turn.wanted.quietly => turn.refuse(
+            Decision::Choose(_) if wanted.quietly => refuse(
+                &turn.back,
                 "interaction_required",
                 "The person has to choose one of their organizations.",
             ),
@@ -315,36 +429,19 @@ impl<S: Storage, P: Pages> App<S, P> {
         turn: &Turn,
         person: PersonId,
     ) -> Result<bool, PageProblem> {
-        #[derive(Deserialize)]
-        struct Hint {
-            sub: String,
-        }
-        let mut meant = Vec::from_iter(turn.wanted.subject.clone());
-        if let Some(hint) = &turn.wanted.hint {
-            let keys = self.keys(turn.now)?;
-            let (issuer, audience) = (&turn.issuer, &turn.app.client_id);
-            let hint = keys
-                .published
-                .check_hint::<Hint>(hint, issuer, audience, turn.now);
-            match hint {
-                Ok(hint) => meant.push(hint.sub),
-                // Without a word to the person, it cannot be said to be the one who was meant.
-                Err(_) if turn.wanted.quietly => return Ok(false),
-                Err(_) => {}
-            }
-        }
+        let meant = &turn.asked.wanted.meant;
         if meant.is_empty() {
             return Ok(true);
         }
         let profile = self.storage.profile(person, turn.app.owner).await;
         let subject = profile.map_err(Failed::stored::<S>)?.subject;
         let subject = subject.map(|subject| subject.to_string());
-        Ok(meant.into_iter().all(|meant| Some(meant) == subject))
+        Ok(meant.iter().all(|meant| Some(meant) == subject.as_ref()))
     }
 
     async fn sign_in(&self, headers: &HeaderMap, turn: &Turn) -> Result<Response, PageProblem> {
-        if turn.wanted.quietly {
-            return turn.refuse("login_required", "The person has to sign in.");
+        if turn.asked.wanted.quietly {
+            return refuse(&turn.back, "login_required", "The person has to sign in.");
         }
         self.send_on(headers, turn, "/sign-in").await
     }
@@ -361,7 +458,7 @@ impl<S: Storage, P: Pages> App<S, P> {
         if refused.reason == Reason::ProofMissing(Missing::SignIn) {
             return self.sign_in(headers, turn).await;
         }
-        if !turn.wanted.quietly {
+        if !turn.asked.wanted.quietly {
             return self.send_on(headers, turn, "/no-access").await;
         }
         let reference = new_reference().map_err(Failed::new)?;
@@ -370,7 +467,8 @@ impl<S: Storage, P: Pages> App<S, P> {
             .storage
             .app_refused(session.person, app, refused, &reference);
         noted.await.map_err(Failed::stored::<S>)?;
-        turn.refuse(
+        refuse(
+            &turn.back,
             quiet_error(&refused.reason),
             &format!("The app does not open for this person. Reference {reference}."),
         )
@@ -383,7 +481,7 @@ impl<S: Storage, P: Pages> App<S, P> {
         granted: Granted,
     ) -> Result<Response, PageProblem> {
         let token = RandomToken::new(TokenKind::Code).map_err(Failed::new)?;
-        let wanted = &turn.wanted;
+        let wanted = &turn.asked.wanted;
         let mut claims = wanted.claims.clone();
         if turn.app.groups_in_id_token {
             claims.id_token = with_groups(claims.id_token, &wanted.scopes);
@@ -420,6 +518,7 @@ impl<S: Storage, P: Pages> App<S, P> {
     ///
     /// A browser that shows no cookie gets one for this request alone. It may be opening several tabs
     /// at once, and with one cookie for all of them the last would take the others' requests away.
+    /// Such cookies are as few as the requests that a browser may have: the oldest go with theirs.
     async fn send_on(
         &self,
         headers: &HeaderMap,
@@ -428,48 +527,43 @@ impl<S: Storage, P: Pages> App<S, P> {
     ) -> Result<Response, PageProblem> {
         let to = |request| format!("{}{path}?request={request}", turn.issuer);
         if let Some(returned) = turn.returned {
-            let through = returned.through.filter(|_| path == "/no-access");
-            let through = through.map(|id| format!("&through={id}"));
+            let through = returned.through.map(|id| format!("&through={id}"));
             let to = to(returned.request);
             return redirect(&format!("{to}{}", through.unwrap_or_default()));
         }
-        let ours = Cookies::of(&turn.issuer);
-        let known = ours.read(cookies(headers), TokenKind::Browser);
+        let (ours, kind) = (Cookies::of(&turn.issuer), TokenKind::Browser);
+        let known = ours.read(cookies(headers), kind);
         let new = match &known {
             Some(_) => None,
-            None => Some(RandomToken::new(TokenKind::Browser).map_err(Failed::new)?),
+            None => Some(RandomToken::new(kind).map_err(Failed::new)?),
         };
         let Some(browser) = known.as_ref().or(new.as_ref()) else {
             return Err(Failed::new("a browser without a cookie got none").into());
         };
-        let kept = Kept {
-            sent: turn.sent.clone(),
-            asked_at: turn.now,
-        };
+        let each = ours.read_each(cookies(headers), kind);
+        let also = each.iter().map(|(_, browser)| *browser.hash().as_bytes());
+        let also: Vec<_> = also.collect();
         let request = PendingRequest {
             app: Some(turn.app.app.clone()),
             continue_at: CONTINUE.to_owned(),
-            data: serde_json::to_string(&kept).map_err(Failed::new)?,
+            data: serde_json::to_string(&turn.asked).map_err(Failed::new)?,
         };
         let browser = *browser.hash().as_bytes();
-        let kept = self.storage.keep_request(browser, &request, turn.now).await;
+        let kept = self
+            .storage
+            .keep_request(browser, &also, &request, turn.now)
+            .await;
         let request = kept.map_err(Failed::stored::<S>)?;
         let mut response = redirect(&to(request))?;
         if let Some(new) = &new {
-            let (kind, id) = (TokenKind::Browser, request.as_uuid());
-            set_cookie(&mut response, &ours.set_for(kind, id, new, REQUEST_LASTS))?;
+            // With the new one.
+            let too_many = (each.len() + 1).saturating_sub(REQUESTS_OF_A_BROWSER);
+            for (oldest, _) in each.iter().take(too_many) {
+                set_cookie(&mut response, &ours.clear_for(kind, *oldest))?;
+            }
+            let set = ours.set_for(kind, request.as_uuid(), new, REQUEST_LASTS);
+            set_cookie(&mut response, &set)?;
         }
         Ok(response)
-    }
-}
-
-impl Turn {
-    /// Tells the app that nothing came of it.
-    fn refuse(&self, error: &str, detail: &str) -> Result<Response, PageProblem> {
-        redirect(
-            &self
-                .back
-                .with(&[("error", error), ("error_description", detail)]),
-        )
     }
 }

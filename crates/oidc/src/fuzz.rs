@@ -34,12 +34,7 @@ fn app(secret: bool) -> ConnectedApp {
 
 /// The query of an authorization request, or its form.
 pub fn authorize(sent: &str) {
-    let sent = Parameters::read(sent, wanted::PARAMETERS);
-    // What is kept while the person signs in is read again as it was.
-    let again = Parameters::read(&sent.text(), wanted::PARAMETERS);
-    for name in wanted::PARAMETERS {
-        assert_eq!(sent.get(name), again.get(name));
-    }
+    let sent = Parameters::read(sent.as_bytes(), wanted::PARAMETERS);
     for app in [app(true), app(false)] {
         let address = sent.get("redirect_uri").unwrap_or_default();
         if is_allowed(&app, address) {
@@ -57,8 +52,16 @@ pub fn authorize(sent: &str) {
             assert!(["wiki.example.com", "127.0.0.1", "[::1]"].contains(&host.as_str()));
         }
         match Wanted::read(&sent, &app) {
-            Ok(wanted) => {
+            Ok(mut wanted) => {
                 assert!(wanted.scopes.iter().any(|scope| scope == "openid"));
+                // What is kept while the person signs in is short, and read again as it was.
+                wanted.hint = None;
+                let kept = serde_json::to_string(&wanted).unwrap_or_default();
+                assert!(kept.len() < 10 * 1024, "{}", kept.len());
+                assert_eq!(
+                    serde_json::from_str::<Wanted>(&kept).ok(),
+                    Some(wanted.clone())
+                );
                 // Refusal R5.
                 assert!(app.secret.is_some() || wanted.challenge.is_some());
             }
@@ -70,7 +73,7 @@ pub fn authorize(sent: &str) {
 /// The header `Authorization` on the first line, and the form of a token request on the rest.
 pub fn token(sent: &str) {
     let (header, form) = sent.split_once('\n').unwrap_or(("", sent));
-    let form = Parameters::read(form, token::PARAMETERS);
+    let form = Parameters::read(form.as_bytes(), token::PARAMETERS);
     let header = HeaderValue::from_str(header).ok();
     let header = header.filter(|header| !header.is_empty());
     if let Err(wrong) = Credentials::read(&header, &form) {

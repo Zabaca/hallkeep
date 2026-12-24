@@ -6,10 +6,11 @@
 //! # From an app and back
 //!
 //! 1. The app sends the person to `authorize`. Someone who is signed in and may open the app goes back
-//!    with a code at once. For anyone else the request is kept, and they go to the sign-in pages, or
-//!    to the page that says why the app does not open, with nothing in the address but its id.
-//! 2. They come back to [`CONTINUE`], where the kept request is read again from the start, as if the
-//!    app had just sent it. It is answered once.
+//!    with a code at once. For anyone else what was understood of the request is kept, and they go to
+//!    the sign-in pages, or to the page that says why the app does not open, with nothing in the
+//!    address but its id.
+//! 2. They come back to [`CONTINUE`], where the kept request is held against the app again, as it is
+//!    set by then. It is answered once.
 //! 3. The app exchanges the code at `token`, and asks at `userinfo`.
 //!
 //! Someone is sent to an app's address only by [`redirect::Back`], which is made only for an address
@@ -49,6 +50,7 @@ mod wanted;
 pub use authorize::{Choose, Choosing};
 pub use problem::PageProblem;
 
+use authorize::no_head;
 use problem::{Failed, Wrong};
 
 /// Where a person comes back to from the sign-in pages.
@@ -122,9 +124,14 @@ pub fn routes<S: Storage, P: Pages>(storage: S, pages: P, keys: KeysNow) -> Rout
     Router::new()
         .route(
             OidcAddresses::AUTHORIZATION,
-            get(authorize::by_get::<S, P>).post(authorize::by_post::<S, P>),
+            get(authorize::by_get::<S, P>)
+                .post(authorize::by_post::<S, P>)
+                .head(async || no_head("GET, POST")),
         )
-        .route(CONTINUE, get(authorize::go_on::<S, P>))
+        .route(
+            CONTINUE,
+            get(authorize::go_on::<S, P>).head(async || no_head("GET")),
+        )
         .merge(for_scripts)
         .layer(DefaultBodyLimit::max(parameters::LONGEST))
         .layer(from_fn(protect))
@@ -191,7 +198,9 @@ impl<S: Storage, P: Pages> App<S, P> {
         let reference = new_reference().map_err(Failed::new)?;
         let event = wrong.event(app.map(|app| app.app.clone()));
         let owner = app.map(|app| app.owner);
-        let noted = self.storage.app_request_refused(owner, &event, &reference);
+        let noted = self
+            .storage
+            .app_request_refused(owner, wrong.person, &event, &reference);
         noted.await.map_err(Failed::stored::<S>)?;
         Ok(reference)
     }

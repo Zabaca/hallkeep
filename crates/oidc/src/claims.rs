@@ -74,14 +74,14 @@ pub fn with_groups(mut id_token: Vec<String>, scopes: &[String]) -> Vec<String> 
 }
 
 /// Those of the claims that there is something to say about. Without an address that the person
-/// showed to be theirs, there is none.
+/// showed to be theirs, there is none, and [`Granted::groups`] says when there are no groups.
 pub fn tell(names: &[String], granted: &Granted, profile: &Profile) -> Map<String, Value> {
     let list = |set: &BTreeSet<String>| Value::from_iter(set.iter().cloned());
     let value = |name: &str| match name {
         "name" => Some(profile.name.clone().into()),
         "email" => profile.address.clone().map(Value::from),
         "email_verified" => profile.address.as_ref().map(|_| true.into()),
-        "groups" => Some(list(granted.groups())),
+        "groups" => granted.groups().map(list),
         "roles" => Some(list(granted.roles())),
         _ => None,
     };
@@ -118,7 +118,7 @@ pub fn how(proofs: &[ProofRow]) -> (Vec<&'static str>, Option<&'static str>) {
         }
     }
     let acr = match (passkey, other, second_step) {
-        (true, _, _) => Some("phr"),
+        (true, _, _) => Some(BY_PASSKEY),
         (false, _, true) => Some("mfa"),
         (false, true, false) => Some("sfa"),
         (false, false, false) => None,
@@ -128,7 +128,8 @@ pub fn how(proofs: &[ProofRow]) -> (Vec<&'static str>, Option<&'static str>) {
 
 /// `phr` resists phishing, and is the name that OpenID gave to it. `mfa` took two steps, and `sfa`
 /// one.
-pub const ACR_VALUES: [&str; 3] = ["phr", "mfa", "sfa"];
+pub const ACR_VALUES: [&str; 3] = [BY_PASSKEY, "mfa", "sfa"];
+pub const BY_PASSKEY: &str = "phr";
 
 #[cfg(test)]
 mod tests {

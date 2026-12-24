@@ -58,6 +58,7 @@ pub struct SignInPage {
     /// The title of the app they are on their way to.
     pub app: Option<String>,
     pub request: Option<String>,
+    pub through: Option<String>,
     pub signed_out: bool,
 }
 

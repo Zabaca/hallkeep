@@ -3,6 +3,7 @@
 
 use std::future::Future;
 
+use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -60,7 +61,7 @@ pub struct ConnectedApp {
 }
 
 /// The names of the claims an app is to get in each place.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClaimsAsked {
     pub id_token: Vec<String>,
     pub userinfo: Vec<String>,
@@ -91,13 +92,23 @@ pub enum CodeIssued {
     RequestOver,
 }
 
+/// The sign-in to an app that a code is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CodeOf {
+    pub person: PersonId,
+    /// The one they came through.
+    pub organization: OrganizationId,
+    /// What the app knows the sign-in by.
+    pub sid: Uuid,
+}
+
 /// A code as it is stored, once it is used up. What was sent with it is still to be held against it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CodeRow {
-    pub person: PersonId,
+    pub of: CodeOf,
     pub app_session: AppSessionId,
-    /// What the app knows the sign-in by.
-    pub sid: Uuid,
+    /// Read in the same moment.
+    pub profile: Profile,
     pub redirect_address: String,
     pub code_challenge: Option<String>,
     pub nonce: Option<String>,
@@ -108,15 +119,15 @@ pub struct CodeRow {
 /// What came of [`Connections::take_code`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CodeTaken {
-    Taken(CodeRow),
+    Taken(Box<CodeRow>),
     Unknown,
     /// It is not touched, so that no app can spoil another's.
-    OfAnotherApp,
-    Expired,
+    OfAnotherApp(CodeOf),
+    Expired(CodeOf),
     /// It was used before. What came of that has now ended.
-    Used,
+    Used(CodeOf),
     /// The sign-in that it was for had ended before.
-    Over,
+    Over(CodeOf),
 }
 
 /// What an app can be told of a person beside their groups and roles.
@@ -153,13 +164,14 @@ pub trait Connections: AccessStorage {
     ) -> impl Future<Output = Result<CodeIssued, Self::Error>> + Send;
 
     /// Uses up a code that this app sent. Of any number of tries at once, one gets it. Any other ends
-    /// what came of it.
+    /// what came of it. `owner` is the organization that the app belongs to, for the profile.
     ///
     /// It says nothing of whether the person may still open the app: ask
     /// [`decide_again`](crate::decide_again) after this, and after everything else that is read.
     fn take_code(
         &self,
         app: AppId,
+        owner: OrganizationId,
         hash: [u8; 32],
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<CodeTaken, Self::Error>> + Send;
@@ -172,11 +184,13 @@ pub trait Connections: AccessStorage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
-    /// The sign-in that an app knows by this id, ended or not.
+    /// The sign-in that an app of `owner` knows by this id, ended or not, and what can be told of the
+    /// person.
     fn app_session(
         &self,
         sid: Uuid,
-    ) -> impl Future<Output = Result<Option<(PersonId, AppSessionId)>, Self::Error>> + Send;
+        owner: OrganizationId,
+    ) -> impl Future<Output = Result<Option<(PersonId, AppSessionId, Profile)>, Self::Error>> + Send;
 
     /// `owner` is the organization that the app belongs to.
     fn profile(
@@ -186,10 +200,12 @@ pub trait Connections: AccessStorage {
     ) -> impl Future<Output = Result<Profile, Self::Error>> + Send;
 
     /// Writes down an [`Event::AppRequestRefused`], in the log of the app's owner, or where the app
-    /// is not known, in no organization's.
+    /// is not known, in no organization's. `person` is named in it if the owner knows them as a
+    /// member.
     fn app_request_refused(
         &self,
         owner: Option<OrganizationId>,
+        person: Option<PersonId>,
         event: &Event,
         reference: &str,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;

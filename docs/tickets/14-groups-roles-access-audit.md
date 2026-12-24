@@ -13,7 +13,7 @@
 - **Roles inside Hallkeep:** owner, admin, helper (starts recoveries, reads), auditor (reads), member. What each may do is one table in the docs, made from the code.
 - **Sign-in rules** of an organization: methods, second step, how long a session lasts and may idle. A change that would shut out the one making it, or every owner, is refused with the reason.
 - **Audit log:** filter by person, app, kind, time and reference; export as JSON lines; kept for a set time (a year unless changed), and what is older goes by itself.
-- **Opening an app to another organization** is asked of that organization and takes effect when it says yes.
+- **Opening an app to another organization** is asked of that organization and takes effect when it says yes. **A group's name means something only where it was made:** the admin of the other organization could name one `admins`. So an app never receives groups of an organization that does not own it, only its own roles, and which organization the person came through (06 leaves the groups out already).
 
 ## Done when
 

@@ -228,9 +228,11 @@ impl Granted {
         &self.roles
     }
 
-    /// The names of the person's groups in the organization.
-    pub fn groups(&self) -> &BTreeSet<String> {
-        &self.groups
+    /// The names of the person's groups, for the app to be told. None when they came through another
+    /// organization than the app's own: a group there can have the same name as one here, and its
+    /// admins would decide who is in it.
+    pub fn groups(&self) -> Option<&BTreeSet<String>> {
+        (self.place.organization == self.app_owner).then_some(&self.groups)
     }
 
     /// When the person signed in, as far as it counts for the organization: none of
@@ -769,7 +771,8 @@ mod tests {
                     prop_assert_eq!((granted.person(), granted.session()), (person, Some(session)));
                     let roles: BTreeSet<_> = row.access.into_iter().flatten().collect();
                     prop_assert_eq!(granted.roles(), &roles);
-                    prop_assert_eq!(granted.groups(), &row.groups);
+                    let own = row.organization == app.owner;
+                    prop_assert_eq!(granted.groups(), own.then_some(&row.groups));
                     let oldest = granted.proofs().iter().map(|proof| proof.at).min();
                     prop_assert_eq!(oldest, Some(granted.auth_time()));
                 }

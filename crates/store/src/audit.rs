@@ -22,11 +22,17 @@ impl Tx<InOrganization> {
         entry.write(self.connection()).await
     }
 
-    /// Something that happened to somebody, when it is not known who. `reference` is what they were
-    /// shown.
-    pub(crate) async fn record_for(&mut self, reference: &str, event: &Event) -> Result<()> {
+    /// Something that happened to somebody. `member` is None when it is not known who, or they are
+    /// no member. `reference` is what they were shown.
+    pub(crate) async fn record_for(
+        &mut self,
+        member: Option<Uuid>,
+        reference: &str,
+        event: &Event,
+    ) -> Result<()> {
         let entry = Entry {
             organization: Some(self.organization()),
+            actor_id: member,
             ..Entry::for_somebody(reference, event)
         };
         entry.write(self.connection()).await

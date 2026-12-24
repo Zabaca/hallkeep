@@ -1,6 +1,7 @@
 //! What an app asks for when it sends someone to sign in. Nothing here looks at who they are.
 
 use hallkeep_core::{ClaimsAsked, ConnectedApp, RequestFault};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use time::{Duration, OffsetDateTime};
 
@@ -34,7 +35,17 @@ pub const PARAMETERS: &[&str] = &[
 /// The length of a hash in base64.
 const CHALLENGE: usize = 43;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// How many bytes one parameter may have, and all of them together. That is more than apps send, and
+/// anyone can have a request kept for an hour.
+pub const LONGEST_VALUE: usize = 2 * 1024;
+const LONGEST_IN_ALL: usize = 4 * 1024;
+/// The hint is an ID token of ours, which can name many groups. It is looked at once and not kept,
+/// so it does not count with the others.
+const HINT: &str = "id_token_hint";
+const LONGEST_HINT: usize = 8 * 1024;
+
+/// What was understood of a request. It is kept as it is while the person signs in.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Wanted {
     /// Those of [`SCOPES`] that were asked for.
     pub scopes: Vec<String>,
@@ -45,20 +56,23 @@ pub struct Wanted {
     pub quietly: bool,
     /// The person has to sign in, also when they are signed in.
     pub again: bool,
-    pub max_age: Option<Duration>,
-    /// An ID token of the person it has to be.
+    /// In seconds.
+    pub max_age: Option<u32>,
+    /// An ID token of the person it has to be, until it is known whom it names.
+    #[serde(skip)]
     pub hint: Option<String>,
-    /// The person it has to be, by the id the app knows them by.
-    pub subject: Option<String>,
+    /// The person it has to be, by the id the app knows them by. When there are several, it has to be
+    /// each of them.
+    pub meant: Vec<String>,
+    /// The person has to have signed in in one of these ways, by the names that `acr` has. Any will do
+    /// when it is empty.
+    pub ways: Vec<String>,
 }
 
 impl Wanted {
     pub fn read(sent: &Parameters, app: &ConnectedApp) -> Result<Self, Wrong> {
-        if let Some(name) = sent.faulty() {
-            return Err(Wrong::unreadable(format!(
-                "The parameter {name} was sent twice, or with characters in it that cannot be seen. Send it once."
-            )));
-        }
+        sent.whole()?;
+        short_enough(sent)?;
         for (name, error) in [
             ("request", "request_not_supported"),
             ("request_uri", "request_uri_not_supported"),
@@ -130,22 +144,33 @@ impl Wanted {
                     Wrong::unreadable("The parameter claims has to be a JSON object.")
                 })?,
         };
-        let subject = claims
-            .pointer("/id_token/sub/value")
-            .and_then(Value::as_str);
-        Ok(Self {
+        let wanted = Self {
             claims: claims::asked(&scopes, &claims),
             scopes,
             nonce: sent.get("nonce").map(str::to_owned),
-            challenge: challenge(sent, app.pkce_required || app.secret.is_none())?,
+            challenge: challenge(sent)?,
             quietly,
             again,
-            max_age: max_age
-                .transpose()?
-                .map(|seconds| Duration::seconds(seconds.into())),
-            hint: sent.get("id_token_hint").map(str::to_owned),
-            subject: subject.map(str::to_owned),
-        })
+            max_age: max_age.transpose()?,
+            hint: sent.get(HINT).map(str::to_owned),
+            meant: meant(&claims)?,
+            ways: ways(&claims)?,
+        };
+        wanted.fits(app)?;
+        Ok(wanted)
+    }
+
+    /// What depends on how the app is set, which can change while the person signs in (refusal R5).
+    pub fn fits(&self, app: &ConnectedApp) -> Result<(), Wrong> {
+        if self.challenge.is_none() && (app.pkce_required || app.secret.is_none()) {
+            return Err(pkce_missing());
+        }
+        Ok(())
+    }
+
+    /// Whether the app takes this way of signing in, by its name in `acr`.
+    pub fn takes_way(&self, way: Option<&str>) -> bool {
+        self.ways.is_empty() || self.ways.iter().any(|one| Some(one.as_str()) == way)
     }
 
     /// Whether a sign-in at `at` is recent enough. `asked_at` is when the app asked, if the person was
@@ -157,8 +182,103 @@ impl Wanted {
         now: OffsetDateTime,
     ) -> bool {
         asked_at.is_some_and(|asked_at| at >= asked_at)
-            || !self.again && self.max_age.is_none_or(|longest| now - at <= longest)
+            || !self.again
+                && self
+                    .max_age
+                    .is_none_or(|longest| now - at <= Duration::seconds(longest.into()))
     }
+}
+
+fn short_enough(sent: &Parameters) -> Result<(), Wrong> {
+    let mut in_all = 0;
+    for (name, length) in sent.lengths() {
+        let longest = if name == HINT {
+            LONGEST_HINT
+        } else {
+            in_all += length;
+            LONGEST_VALUE
+        };
+        if length > longest {
+            let detail = format!(
+                "The parameter {name} has {length} bytes, and Hallkeep takes {longest}. Send a shorter one."
+            );
+            return Err(Wrong::unreadable(detail)
+                .sent(&format!("{name} of {length} bytes"))
+                .allowed([format!("{longest} bytes")]));
+        }
+    }
+    if in_all > LONGEST_IN_ALL {
+        let detail = format!(
+            "The parameters have {in_all} bytes together, and Hallkeep takes {LONGEST_IN_ALL}. Send less, such as a shorter state."
+        );
+        return Err(Wrong::unreadable(detail)
+            .sent(&format!("{in_all} bytes together"))
+            .allowed([format!("{LONGEST_IN_ALL} bytes")]));
+    }
+    Ok(())
+}
+
+/// Whom the app means by the claim `sub`. It would be signed in as someone else if that were passed
+/// over, so what cannot be read is refused (OpenID Connect Core, 5.5.1).
+fn meant(claims: &Value) -> Result<Vec<String>, Wrong> {
+    let mut meant = Vec::new();
+    for place in ["id_token", "userinfo"] {
+        let asked = claims.get(place).and_then(|place| place.get("sub"));
+        match asked {
+            None | Some(Value::Null) => {}
+            Some(Value::Object(asked)) if !asked.contains_key("values") => {
+                match asked.get("value") {
+                    None => {}
+                    Some(Value::String(subject)) => meant.push(subject.clone()),
+                    Some(_) => return Err(wrong_claim("sub")),
+                }
+            }
+            Some(_) => return Err(wrong_claim("sub")),
+        }
+    }
+    Ok(meant)
+}
+
+/// The ways of signing in that the app insists on (OpenID Connect Core, 5.5.1.1). When it does not
+/// insist, it reads in the ID token which it was.
+fn ways(claims: &Value) -> Result<Vec<String>, Wrong> {
+    let Some(asked) = claims.pointer("/id_token/acr") else {
+        return Ok(Vec::new());
+    };
+    if asked.get("essential") != Some(&Value::Bool(true)) {
+        return Ok(Vec::new());
+    }
+    let ways = match (asked.get("value"), asked.get("values")) {
+        (None, None) => return Ok(Vec::new()),
+        (Some(one), None) => std::slice::from_ref(one),
+        (None, Some(Value::Array(several))) if !several.is_empty() => several,
+        _ => return Err(wrong_claim("acr")),
+    };
+    let text = |way: &Value| way.as_str().map(str::to_owned);
+    let ways: Option<Vec<_>> = ways.iter().map(text).collect();
+    ways.ok_or_else(|| wrong_claim("acr"))
+}
+
+fn wrong_claim(name: &str) -> Wrong {
+    let detail = match name {
+        "sub" => {
+            "The parameter claims asks for a sub that is not one id. Send it as text, in value."
+        }
+        _ => {
+            "The parameter claims insists on an acr and does not say which. Send text in value, or a list of texts in values."
+        }
+    };
+    Wrong::unreadable(detail).sent(name)
+}
+
+const SEND_PKCE: &str = "Send code_challenge with code_challenge_method=S256.";
+
+fn pkce_missing() -> Wrong {
+    Wrong::new(
+        RequestFault::PkceMissing,
+        "invalid_request",
+        format!("This app has to use PKCE. {SEND_PKCE}"),
+    )
 }
 
 /// Whether nothing may be shown, and whether the person has to sign in again. Someone who is to
@@ -176,18 +296,11 @@ fn prompt(sent: &Parameters) -> Result<(bool, bool), Wrong> {
 }
 
 /// Refusal R5: plain is no protection, and is what a method that is left out means.
-fn challenge(sent: &Parameters, required: bool) -> Result<Option<String>, Wrong> {
-    const SEND: &str = "Send code_challenge with code_challenge_method=S256.";
+fn challenge(sent: &Parameters) -> Result<Option<String>, Wrong> {
     let method = sent.get("code_challenge_method");
     let Some(challenge) = sent.get("code_challenge") else {
-        if required || method.is_some() {
-            return Err(Wrong::new(
-                RequestFault::PkceMissing,
-                "invalid_request",
-                format!("This app has to use PKCE. {SEND}"),
-            ));
-        }
-        return Ok(None);
+        // A method and nothing to go with it is a mistake in any app.
+        return method.map_or(Ok(None), |_| Err(pkce_missing()));
     };
     let is_hash = challenge.len() == CHALLENGE
         && challenge
@@ -197,7 +310,7 @@ fn challenge(sent: &Parameters, required: bool) -> Result<Option<String>, Wrong>
         return Err(Wrong::new(
             RequestFault::PkceMethod,
             "invalid_request",
-            format!("Hallkeep takes PKCE only with the method S256. {SEND}"),
+            format!("Hallkeep takes PKCE only with the method S256. {SEND_PKCE}"),
         )
         .sent(method.unwrap_or("plain"))
         .allowed(["S256"]));
@@ -230,7 +343,10 @@ mod tests {
     }
 
     fn read(sent: &str) -> Result<Wanted, Wrong> {
-        Wanted::read(&Parameters::read(sent, PARAMETERS), &app(true, true))
+        Wanted::read(
+            &Parameters::read(sent.as_bytes(), PARAMETERS),
+            &app(true, true),
+        )
     }
 
     /// `GOOD` with one parameter in place of the one it has.
@@ -253,9 +369,99 @@ mod tests {
         assert_eq!(with("nonce", "a%20b").unwrap().nonce.unwrap(), "a b");
         assert!(with("response_mode", "query").is_ok());
         let longest = with("max_age", "4294967295").unwrap().max_age;
-        assert_eq!(longest, Some(Duration::seconds(4_294_967_295)));
-        let subject = with("claims", "{\"id_token\":{\"sub\":{\"value\":\"a\"}}}").unwrap();
-        assert_eq!(subject.subject.as_deref(), Some("a"));
+        assert_eq!(longest, Some(4_294_967_295));
+    }
+
+    /// Whom and which way of signing in an app insists on is either understood or refused, and never
+    /// passed over.
+    #[test]
+    fn what_an_app_insists_on_is_understood_or_refused() {
+        let none: &[&str] = &[];
+        for (claims, meant, ways) in [
+            (r#"{"id_token":{"sub":{"value":"a"}}}"#, &["a"][..], none),
+            (
+                r#"{"id_token":{"sub":{"value":"a"}},"userinfo":{"sub":{"value":"b"}}}"#,
+                &["a", "b"],
+                none,
+            ),
+            (r#"{"id_token":{"sub":null,"acr":null}}"#, none, none),
+            (r#"{"id_token":{"sub":{"essential":true}}}"#, none, none),
+            (
+                r#"{"id_token":{"acr":{"essential":true,"value":"phr"}}}"#,
+                none,
+                &["phr"],
+            ),
+            (
+                r#"{"id_token":{"acr":{"essential":true,"values":["a","mfa"]}}}"#,
+                none,
+                &["a", "mfa"],
+            ),
+            // It only would like to have it.
+            (r#"{"id_token":{"acr":{"values":["a"]}}}"#, none, none),
+            (r#"{"id_token":{"acr":{"essential":true}}}"#, none, none),
+        ] {
+            let wanted = with("claims", claims).unwrap();
+            assert_eq!(
+                (&wanted.meant[..], &wanted.ways[..]),
+                (&owned(meant)[..], &owned(ways)[..])
+            );
+        }
+        for claims in [
+            r#"{"id_token":{"sub":{"value":7}}}"#,
+            r#"{"id_token":{"sub":{"value":null}}}"#,
+            r#"{"id_token":{"sub":{"values":["a"]}}}"#,
+            r#"{"id_token":{"sub":{"value":"a","values":["a"]}}}"#,
+            r#"{"id_token":{"sub":"a"}}"#,
+            r#"{"userinfo":{"sub":{"value":7}}}"#,
+            r#"{"id_token":{"acr":{"essential":true,"value":7}}}"#,
+            r#"{"id_token":{"acr":{"essential":true,"values":"phr"}}}"#,
+            r#"{"id_token":{"acr":{"essential":true,"values":[]}}}"#,
+            r#"{"id_token":{"acr":{"essential":true,"values":["phr",7]}}}"#,
+            r#"{"id_token":{"acr":{"essential":true,"value":"phr","values":["phr"]}}}"#,
+        ] {
+            let wrong = with("claims", claims).unwrap_err();
+            let of = if claims.contains("acr") { "acr" } else { "sub" };
+            assert!(wrong.detail.contains(of), "{claims}: {}", wrong.detail);
+            assert_eq!(wrong.error, "invalid_request", "{claims}");
+        }
+        let insists = Wanted {
+            ways: owned(&["phr", "mfa"]),
+            ..Wanted::default()
+        };
+        assert!(insists.takes_way(Some("mfa")) && !insists.takes_way(Some("sfa")));
+        assert!(!insists.takes_way(None) && Wanted::default().takes_way(None));
+    }
+
+    fn owned(texts: &[&str]) -> Vec<String> {
+        texts.iter().map(|text| (*text).to_owned()).collect()
+    }
+
+    /// What is too long is refused by its limit, which the app is told. Bytes count and not letters.
+    #[test]
+    fn a_request_has_limits_that_the_app_is_told() {
+        let long = |length: usize| "a".repeat(length);
+        assert!(with("state", &long(2048)).is_ok());
+        assert!(with("id_token_hint", &long(8192)).is_ok());
+        for (name, value, limit) in [
+            ("state", long(2049), "2048"),
+            ("nonce", "ä".repeat(1025), "2048"),
+            ("login_hint", long(2049), "2048"),
+            ("id_token_hint", long(8193), "8192"),
+        ] {
+            let wrong = with(name, &value).unwrap_err();
+            assert_eq!(wrong.error, "invalid_request");
+            assert!(wrong.detail.contains(name) && wrong.detail.contains(limit));
+        }
+        // All together, without the hint. `GOOD` has 57 bytes in its four values.
+        let both = |nonce: usize| {
+            let (hint, state, nonce) = (long(8192), long(2048), long(nonce));
+            read(&format!(
+                "{GOOD}&id_token_hint={hint}&state={state}&nonce={nonce}"
+            ))
+        };
+        assert!(both(4096 - 57 - 2048).is_ok());
+        let wrong = both(4096 - 57 - 2047).unwrap_err();
+        assert!(wrong.detail.contains("4096"), "{}", wrong.detail);
     }
 
     #[test]
@@ -299,7 +505,7 @@ mod tests {
     /// Refusal R5.
     #[test]
     fn pkce_is_left_out_only_by_an_app_with_a_secret_that_is_set_so() {
-        let without = Parameters::read("response_type=code&scope=openid", PARAMETERS);
+        let without = Parameters::read(b"response_type=code&scope=openid", PARAMETERS);
         for (secret, required, allowed) in [
             (true, false, true),
             (true, true, false),
@@ -309,8 +515,7 @@ mod tests {
             let read = Wanted::read(&without, &app(secret, required));
             assert_eq!(read.is_ok(), allowed, "{secret} {required}");
         }
-        // A method and nothing to go with it is a mistake in any app.
-        let half = "response_type=code&scope=openid&code_challenge_method=S256";
+        let half = b"response_type=code&scope=openid&code_challenge_method=S256";
         let half = Parameters::read(half, PARAMETERS);
         assert!(Wanted::read(&half, &app(true, false)).is_err());
     }
@@ -322,7 +527,7 @@ mod tests {
         let any = Wanted::default();
         assert!(any.takes(ago(1000), None, now));
         let recent = Wanted {
-            max_age: Some(Duration::seconds(10)),
+            max_age: Some(10),
             ..Wanted::default()
         };
         assert!(recent.takes(ago(10), None, now));
@@ -339,7 +544,7 @@ mod tests {
         // The edge of the calendar.
         let end = time::macros::datetime!(9999-12-31 23:59:59 UTC);
         let longest = Wanted {
-            max_age: Some(Duration::seconds(i64::from(u32::MAX))),
+            max_age: Some(u32::MAX),
             ..Wanted::default()
         };
         assert!(!longest.takes(OffsetDateTime::UNIX_EPOCH, None, end));

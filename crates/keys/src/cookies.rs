@@ -85,13 +85,13 @@ impl Cookies {
         read(headers, &self.name_for(kind, what), kind)
     }
 
-    /// The tokens of all cookies that [`Cookies::set_for`] wrote. As in [`Cookies::read`], what is
-    /// there twice is not there.
+    /// The tokens of all cookies that [`Cookies::set_for`] wrote, with what each is for and in the
+    /// order of that. As in [`Cookies::read`], what is there twice is not there.
     pub fn read_each<'a>(
         self,
         headers: impl IntoIterator<Item = &'a str>,
         kind: TokenKind,
-    ) -> Vec<RandomToken> {
+    ) -> Vec<(Uuid, RandomToken)> {
         let start = format!("{}_", self.name(kind));
         let mut found = BTreeMap::new();
         for (name, value) in pairs(headers) {
@@ -101,10 +101,10 @@ impl Cookies {
                 found.insert(what, once.then_some(value));
             }
         }
-        let values = found.into_values().flatten();
-        values
-            .filter_map(|value| RandomToken::presented(kind, value).ok())
-            .collect()
+        let read = |(what, value): (Uuid, Option<&str>)| {
+            Some((what, RandomToken::presented(kind, value?).ok()?))
+        };
+        found.into_iter().filter_map(read).collect()
     }
 
     fn name_for(self, kind: TokenKind, what: Uuid) -> String {
@@ -237,6 +237,12 @@ mod tests {
         let plain = format!("__Host-hk_browser={shown}");
         let each = |sent: &[&str]| cookies.read_each(sent.iter().copied(), BROWSER).len();
         assert_eq!(each(&[&format!("{sent}; {second}"), &plain]), 2);
+        let both = cookies.read_each([second, sent.as_str()], BROWSER);
+        assert_eq!(
+            both.iter().map(|(what, _)| *what).collect::<Vec<_>>(),
+            [one, other]
+        );
+        assert_eq!(both[0].1.hash(), token.hash());
         assert_eq!(each(&[&sent, second, &sent]), 1);
         assert_eq!(each(&[&sent, &sent, &sent]), 0);
         assert_eq!(each(&[&plain, "__Host-hk_browser_x=a"]), 0);

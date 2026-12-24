@@ -3,7 +3,7 @@
 use axum::http::Method;
 use hallkeep_core::{
     AppId, Entry, EntryFilter, EntryId, Event, GroupId, Holder, MembershipId, Mention, Named,
-    Permission, Proven, SecondStep, SignInRefusal, SignedInBy,
+    Permission, Proven, RequestFault, SecondStep, SignInRefusal, SignedInBy,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -160,6 +160,22 @@ pub struct Details {
     /// Why the app was refused.
     #[schema(nullable = false)]
     reason: Option<String>,
+    /// What was wrong with what an app sent, or why nobody was signed in.
+    #[schema(nullable = false, example = "redirect_address")]
+    why: Option<String>,
+    /// The sign-in that a wrong request was about, as the app knows it: `sid` in its tokens.
+    sign_in: Option<Uuid>,
+    /// What the app sent that was wrong. It is cut, and never a secret, a code or a token.
+    sent: Option<String>,
+    /// What would have been right, when that is a list.
+    #[schema(nullable = false)]
+    allowed: Option<Vec<String>>,
+    /// What the app asked to be told of the person.
+    #[schema(nullable = false)]
+    scopes: Option<Vec<String>>,
+    /// What it asked for and was not told: `email`, when the person has shown no address to be theirs.
+    #[schema(nullable = false)]
+    without: Option<Vec<String>>,
 }
 
 /// With a role it is the person, and with access it is one of the two others.
@@ -264,14 +280,45 @@ fn did(event: &Event) -> String {
             }
         ),
         Event::PasskeyAdded => "added a passkey".to_owned(),
-        Event::AppOpened { app: one, .. } => format!("was signed in to {}", app(one)),
-        Event::AppRequestRefused { app: one, why, .. } => {
+        Event::AppOpened {
+            app: one, without, ..
+        } => {
+            let signed_in = format!("was signed in to {}", app(one));
+            if without.is_empty() {
+                return signed_in;
+            }
+            let without = without.join(", ");
+            format!(
+                "{signed_in}, which asked for {without} and was not told: they have shown no address to be theirs"
+            )
+        }
+        Event::AppRequestRefused {
+            app: one,
+            why,
+            sent,
+            allowed,
+            ..
+        } => {
             let of = one
                 .as_ref()
                 .map_or("an app that is not known".to_owned(), app);
-            let why = json!(why);
-            let why = why.as_str().unwrap_or_default().replace('_', " ");
-            format!("sent a wrong request for {of} ({why})")
+            let why = match why {
+                RequestFault::SomeoneElse => "it asked for someone else".to_owned(),
+                RequestFault::WayOfSignIn => "it insists on another way of signing in".to_owned(),
+                other => {
+                    let code = json!(other);
+                    let code = code.as_str().unwrap_or_default().replace('_', " ");
+                    format!("what it sent was wrong ({code})")
+                }
+            };
+            let mut said = format!("was not signed in to {of}: {why}");
+            if let Some(sent) = sent {
+                said.push_str(&format!(". It sent \"{sent}\""));
+                if !allowed.is_empty() {
+                    said.push_str(&format!(", and may send \"{}\"", allowed.join("\", \"")));
+                }
+            }
+            said
         }
         Event::AppRefused { app: one, reason } => format!(
             "was not let in to {} ({})",
@@ -427,8 +474,21 @@ mod tests {
         let refused = |app| Event::AppRequestRefused {
             app,
             why: RequestFault::CodeUsed,
+            sign_in: None,
             sent: None,
             allowed: Vec::new(),
+        };
+        let sent = |allowed: &[&str]| Event::AppRequestRefused {
+            app: Some(app.clone()),
+            why: RequestFault::RedirectAddress,
+            sign_in: None,
+            sent: Some("https://b.example.com".to_owned()),
+            allowed: allowed.iter().map(|one| (*one).to_owned()).collect(),
+        };
+        let opened = |without: &[&str]| Event::AppOpened {
+            app: app.clone(),
+            scopes: vec!["openid".to_owned()],
+            without: without.iter().map(|one| (*one).to_owned()).collect(),
         };
         for (event, said) in [
             (
@@ -440,11 +500,44 @@ mod tests {
             ),
             (
                 refused(Some(app.clone())),
-                "ops sent a wrong request for the app Wiki (code used).",
+                "ops was not signed in to the app Wiki: what it sent was wrong (code used).",
             ),
             (
                 refused(None),
-                "ops sent a wrong request for an app that is not known (code used).",
+                "ops was not signed in to an app that is not known: what it sent was wrong (code used).",
+            ),
+            (
+                sent(&["https://a.example.com", "https://c.example.com"]),
+                "ops was not signed in to the app Wiki: what it sent was wrong (redirect address). It sent \"https://b.example.com\", and may send \"https://a.example.com\", \"https://c.example.com\".",
+            ),
+            (
+                sent(&[]),
+                "ops was not signed in to the app Wiki: what it sent was wrong (redirect address). It sent \"https://b.example.com\".",
+            ),
+            (
+                Event::AppRequestRefused {
+                    app: Some(app.clone()),
+                    why: RequestFault::SomeoneElse,
+                    sign_in: None,
+                    sent: None,
+                    allowed: Vec::new(),
+                },
+                "ops was not signed in to the app Wiki: it asked for someone else.",
+            ),
+            (
+                Event::AppRequestRefused {
+                    app: Some(app.clone()),
+                    why: RequestFault::WayOfSignIn,
+                    sign_in: None,
+                    sent: Some("mfa".to_owned()),
+                    allowed: vec!["phr".to_owned()],
+                },
+                "ops was not signed in to the app Wiki: it insists on another way of signing in. It sent \"mfa\", and may send \"phr\".",
+            ),
+            (opened(&[]), "ops was signed in to the app Wiki."),
+            (
+                opened(&["email"]),
+                "ops was signed in to the app Wiki, which asked for email and was not told: they have shown no address to be theirs.",
             ),
             (
                 Event::AppChanged {

@@ -13,6 +13,11 @@ use crate::{AppId, FullySignedIn, Mention, PersonId, RequestId, Role, Session, S
 pub const STEP_LASTS: Duration = Duration::minutes(5);
 /// How long someone has to finish signing in to what they came for.
 pub const REQUEST_LASTS: Duration = Duration::hours(1);
+/// How many requests wait for one browser, which is more than the tabs it opens at once. The oldest
+/// goes when there is another.
+pub const REQUESTS_OF_A_BROWSER: usize = 10;
+/// How many wait in all. Anyone can begin one, and they are not to fill the disk.
+pub const REQUESTS_IN_ALL: u32 = 20_000;
 /// How long a link from the machine itself is good for.
 pub const LINK_LASTS: Duration = Duration::hours(1);
 
@@ -182,10 +187,13 @@ pub trait SignIns: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<String>, Self::Error>> + Send;
 
-    /// Keeps a request while the person signs in, for [`REQUEST_LASTS`].
+    /// Keeps a request while the person signs in, for [`REQUEST_LASTS`]. `also` is what else the
+    /// browser is known by: all its requests together are at most [`REQUESTS_OF_A_BROWSER`].
+    /// Fails, as when the database is busy, while there are [`REQUESTS_IN_ALL`].
     fn keep_request(
         &self,
         browser: [u8; 32],
+        also: &[[u8; 32]],
         request: &PendingRequest,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<RequestId, Self::Error>> + Send;
