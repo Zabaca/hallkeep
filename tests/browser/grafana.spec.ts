@@ -146,6 +146,33 @@ test("Grafana signs in who Hallkeep lets in, as what Hallkeep says they are", as
   expect(kinds.filter((kind: string) => kind === "app_opened")).toHaveLength(2);
 });
 
+const inGrafana = (...words: string[]) => composeThere("exec", "-T", "grafana", ...words);
+
+// Each looks for Hallkeep in the same way first, so that it is not a way that finds nothing.
+test("Grafana finds Hallkeep and not its database by name", () => {
+  const find = (name: string) => () => inGrafana("getent", "hosts", name);
+  expect(find("hallkeep")()).toContain("hallkeep");
+  expect(find("postgres")).toThrow();
+});
+
+test("Grafana does not reach the database by its number either", () => {
+  const docker = run(checkout, "docker", ["info", "--format", "{{.OperatingSystem}}"]).trim();
+  test.skip(
+    docker === "OrbStack",
+    "OrbStack lets containers of different networks reach each other",
+  );
+  const reach = (host: string, port: string) => () => inGrafana("nc", "-z", "-w", "3", host, port);
+  expect(reach("hallkeep", "8080")).not.toThrow();
+  const postgres = compose("ps", "--quiet", "postgres").trim();
+  const numbers = "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}";
+  const found = run(checkout, "docker", ["inspect", "-f", numbers, postgres]).trim().split(" ");
+  expect(found.length).toBeGreaterThan(0);
+  for (const number of found) {
+    expect(number).toMatch(/^[\d.]+$/);
+    expect(reach(number, "5432")).toThrow();
+  }
+});
+
 test("a second start keeps everything and prints no link", async () => {
   composeThere("--profile", "grafana", "down");
   const from = new Date().toISOString();

@@ -22,6 +22,8 @@ services:
     # Only for this machine. If another program has the port: HALLKEEP_PORT=8090 docker compose up
     ports: ["127.0.0.1:${HALLKEEP_PORT:-8080}:8080"]
     volumes: ["key-ring:/var/lib/hallkeep:ro"]
+    # Apps that are added beside it are on `default` and find it there.
+    networks: [default, database]
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -53,13 +55,17 @@ services:
     security_opt: ["no-new-privileges:true"]
     attach: false
 
-  # Nothing outside these containers reaches it, so its password is no secret.
+  # Only Hallkeep reaches it, so its password is no secret. Whoever reaches the database can make
+  # themselves an owner, so nothing else may join its network: an app such as Grafana lets its own
+  # admins ask any database that it reaches. OrbStack keeps networks apart by name only, and there an
+  # app still reaches the database by its number.
   postgres:
     image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
     environment:
       POSTGRES_USER: hallkeep
       POSTGRES_PASSWORD: hallkeep
     volumes: ["database:/var/lib/postgresql"]
+    networks: [database]
     healthcheck:
       # Over TCP, because the image first runs a server that answers only on its socket.
       test: [CMD, pg_isready, --quiet, --host=127.0.0.1, --username=hallkeep]
@@ -68,6 +74,11 @@ services:
     restart: unless-stopped
     # What it says would hide the link.
     attach: false
+
+networks:
+  database:
+    # The database has no way to the internet either.
+    internal: true
 
 volumes:
   database:
