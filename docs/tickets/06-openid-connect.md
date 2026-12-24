@@ -10,6 +10,7 @@
 
 - Discovery, keys, authorize (GET and POST), token, userinfo (GET and POST). Code flow only. Client authentication: basic, post, none for public apps. PKCE S256, required unless the app's setting turns it off, and always required for public apps.
 - ID token and access token (JWT, `at+jwt`, five minutes, audience set) signed with the issuer's active key. `sub` from `subjects`, the same for this person and the organization that owns the app, forever. `iss` in every authorization response. `nonce`, `auth_time`, `acr`, `amr`, `at_hash`, `sid`.
+- `email` and `email_verified` come from the person's own verified address, or are left out. The address on a membership is only what an organization wrote: sent to another organization's app it would let one admin pass for someone else's person.
 - Scopes openid, profile, email, groups, roles; claims parameter as far as the Basic plan needs. An app may be set to receive groups and roles in the ID token, since many read them only there.
 - `prompt` (none, login, consent, select_account), `max_age`, `login_hint`, `id_token_hint`, `acr_values`. Consent is not asked for a company's own apps.
 - Redirect addresses match exactly. One exception, for native apps: the port of `http://127.0.0.1` and `http://[::1]`.
