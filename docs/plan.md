@@ -19,7 +19,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 05 | API and command line: add an app, give access | 03 | merged |
 | 05b | Changes never hold up signing in | 05 | doing |
 | 06 | OpenID Connect: code flow, discovery, userinfo | 05 | done |
-| 07 | Container image, real Grafana, OpenID suite | 06 | doing |
+| 07 | Container image, real Grafana, OpenID suite | 06 | review |
 | | **2. Company login** | | |
 | 10 | Contract: schema, types, routes, dependencies for stage 2 | 07 | todo |
 | 11 | OIDC complete: refresh, revocation, both logouts | 10 | todo |
