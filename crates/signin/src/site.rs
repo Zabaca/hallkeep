@@ -191,7 +191,8 @@ async fn prepare<S: Storage>(app: &App<S>, request: &Parts) -> Result<(Here, boo
     let kind = TokenKind::Browser;
     let mut browsers = Vec::from_iter(cookies.read(sent(), kind).map(Arc::new));
     let of_all = browsers.first().cloned();
-    browsers.extend(cookies.read_each(sent(), kind).into_iter().map(Arc::new));
+    let of_requests = cookies.read_each(sent(), kind).into_iter();
+    browsers.extend(of_requests.map(|(_, browser)| Arc::new(browser)));
     let known = if request.method.is_safe() {
         // A page about one request belongs to the cookie of that request, when it has one.
         let named = Query::<Asked>::try_from_uri(&request.uri);

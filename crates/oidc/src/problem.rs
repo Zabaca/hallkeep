@@ -4,8 +4,9 @@
 use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use hallkeep_core::{Event, Mention, Outage, RequestFault};
+use hallkeep_core::{AppId, CodeOf, ConnectedApp, Event, Mention, Outage, PersonId, RequestFault};
 use serde::Serialize;
+use uuid::Uuid;
 
 use crate::parameters::cleaned;
 
@@ -20,6 +21,10 @@ pub struct Wrong {
     pub detail: String,
     sent: Option<String>,
     allowed: Vec<String>,
+    /// Whom to name in the audit log.
+    pub person: Option<PersonId>,
+    /// The sign-in that it is about, as the app knows it.
+    sign_in: Option<Uuid>,
 }
 
 impl Wrong {
@@ -30,6 +35,8 @@ impl Wrong {
             detail: detail.into(),
             sent: None,
             allowed: Vec::new(),
+            person: None,
+            sign_in: None,
         }
     }
 
@@ -53,10 +60,28 @@ impl Wrong {
         }
     }
 
-    pub fn event(&self, app: Option<Mention<hallkeep_core::AppId>>) -> Event {
+    pub fn by(self, person: PersonId) -> Self {
+        Self {
+            person: Some(person),
+            ..self
+        }
+    }
+
+    /// The sign-in to `app` that it is about. Who it was is told to the app's owner only when they
+    /// came through that organization.
+    pub fn about(self, of: CodeOf, app: &ConnectedApp) -> Self {
+        Self {
+            person: (of.organization == app.owner).then_some(of.person),
+            sign_in: Some(of.sid),
+            ..self
+        }
+    }
+
+    pub fn event(&self, app: Option<Mention<AppId>>) -> Event {
         Event::AppRequestRefused {
             app,
             why: self.why,
+            sign_in: self.sign_in,
             sent: self.sent.clone(),
             allowed: self.allowed.clone(),
         }
@@ -75,8 +100,10 @@ pub enum PageProblem {
         app: String,
         reference: String,
     },
-    /// What the app sent is too long to be read.
-    Unreadable,
+    /// What the app sent is no form, or too long to be read.
+    Unreadable {
+        reference: String,
+    },
     /// The request was answered, is too old, or was begun in another browser.
     RequestOver,
     NotSetUp,

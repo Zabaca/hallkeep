@@ -324,7 +324,9 @@ async fn pending(server: &Server, browser: &mut Browser, app: Option<Mention<App
         data: r#"{"state": "a secret of the app"}"#.to_owned(),
     };
     let now = OffsetDateTime::now_utc();
-    let kept = server.store.keep_request(browser.hash(), &request, now);
+    let kept = server
+        .store
+        .keep_request(browser.hash(), &[], &request, now);
     kept.await.unwrap().to_string()
 }
 

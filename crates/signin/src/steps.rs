@@ -7,7 +7,7 @@ use axum::extract::{FromRequest, Request};
 use axum::http::StatusCode;
 use axum::http::header::{HeaderValue, SET_COOKIE};
 use axum::response::{IntoResponse, Response};
-use hallkeep_core::{RequestId, StepId};
+use hallkeep_core::{OrganizationId, RequestId, StepId};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -26,6 +26,8 @@ pub enum Step {
     SignIn {
         state: DiscoverableAuthentication,
         request: Option<RequestId>,
+        /// The organization that they chose to open the app through.
+        through: Option<OrganizationId>,
     },
     SetUp {
         state: PasskeyRegistration,

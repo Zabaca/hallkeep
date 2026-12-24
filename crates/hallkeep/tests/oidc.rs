@@ -9,6 +9,8 @@ mod support;
 use std::collections::BTreeMap;
 
 use aws_lc_rs::digest::{SHA256, digest};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use hallkeep_core::{AppId, PersonId, Sessions, SignedInBy};
@@ -231,10 +233,28 @@ async fn logged(server: &Server, page: &Page) -> Value {
 
 async fn entry(server: &Server, reference: &str) -> Value {
     let entry = server.database.value(format!(
-        "SELECT details || jsonb_build_object('kind', kind, 'told', organization_id IS NOT NULL)
+        "SELECT details || jsonb_build_object('kind', kind, 'told', organization_id IS NOT NULL,
+            'by', actor_name)
         FROM audit_log WHERE reference = '{reference}'"
     ));
     serde_json::from_str(&entry.await).unwrap()
+}
+
+/// The same for what was told to the app, which has the number at the end of what is wrong.
+async fn told(server: &Server, app: &App, page: &Page) -> Value {
+    let detail = app.answer(page)["error_description"].clone();
+    let (_, number) = detail.split_once(" Reference ").unwrap();
+    entry(server, &number[..9]).await
+}
+
+/// And in an answer to the app itself.
+async fn noted(server: &Server, page: &Page) -> Value {
+    entry(server, page.json()["reference"].as_str().unwrap()).await
+}
+
+async fn count(server: &Server, table: &str) -> String {
+    let count = format!("SELECT count(*) FROM {table}");
+    server.database.value(count).await
 }
 
 /// Sends someone without a session through the sign-in page and back.
@@ -373,7 +393,18 @@ async fn an_address_is_told_only_when_the_person_showed_it_to_be_theirs() {
             let verified = claims.get("email_verified").and_then(Value::as_bool);
             assert_eq!(verified, expected.map(|_| true));
         }
+        // Whoever wonders why the app has no address finds it in the log.
+        let without = "SELECT details -> 'without' FROM audit_log WHERE kind = 'app_opened'
+            ORDER BY id DESC LIMIT 1";
+        let without = server.database.value(without).await;
+        assert_eq!(without.contains("email"), expected.is_none(), "{without}");
     }
+    // Who did not ask for it misses nothing.
+    let none = "UPDATE person_emails SET verified_at = NULL";
+    server.database.run(none).await;
+    app.code(&browser.get(&app.asking(&[("scope", "openid")])).await);
+    let without = "SELECT count(*) FROM audit_log WHERE details -> 'without' ? 'email'";
+    assert_eq!(server.database.value(without).await, "1");
 }
 
 #[tokio::test]
@@ -485,9 +516,84 @@ async fn nobody_is_sent_to_an_address_that_is_not_the_apps() {
         assert_eq!((&said["told"], &said["app"]), (&json!(false), &Value::Null));
         assert!(said["sent"].as_str().unwrap().len() < 520);
     }
-    let long = app.asking(&[("state", &"a".repeat(17_000))]);
-    let page = signed_in.get(&long).await;
+}
+
+/// Refusals R1 and R5 for someone who was signing in meanwhile: what counts is how the app is set
+/// when they come back.
+#[tokio::test]
+async fn a_kept_request_is_held_against_the_app_as_it_is_now() {
+    let server = Server::start().await;
+    let (mut browser, mut passkey) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let own = app.redirect.as_str();
+    let set = |set: &str| format!("UPDATE oidc_connections SET {set}");
+    let login = ("prompt", "login");
+    let without = [login, ("code_challenge", ""), ("code_challenge_method", "")];
+
+    let sign_in = browser.get(&app.asking(&[login])).await.onward();
+    let done = browser.sign_in(&sign_in, &mut passkey).await.onward();
+    let other = "redirect_addresses = '{https://wiki.example.com/other}'";
+    server.database.run(set(other)).await;
+    let page = browser.get(&done).await;
     assert_eq!((page.status, page.header("location")), (400, ""));
+    let said = logged(&server, &page).await;
+    assert_eq!(
+        (&said["why"], &said["sent"]),
+        (&json!("redirect_address"), &json!(own))
+    );
+    assert_eq!(count(&server, "auth_codes").await, "0");
+    // The same one works once the address is back, so it was that and nothing else.
+    let back = format!("redirect_addresses = '{{{own}}}', pkce_required = false");
+    server.database.run(set(&back)).await;
+    app.code(&browser.get(&done).await);
+
+    let sign_in = browser.get(&app.asking(&without)).await.onward();
+    let done = browser.sign_in(&sign_in, &mut passkey).await.onward();
+    server.database.run(set("pkce_required = true")).await;
+    let page = browser.get(&done).await;
+    assert_eq!(app.error(&page), "invalid_request");
+    assert_eq!(told(&server, &app, &page).await["why"], "pkce_missing");
+    assert_eq!(count(&server, "auth_codes").await, "1");
+}
+
+/// Refusal R3: whoever only looks gets no code, and nothing is written down or kept for them.
+#[tokio::test]
+async fn looking_with_head_changes_nothing() {
+    let server = Server::start().await;
+    let (mut browser, mut passkey) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let sign_in = browser.get(&app.asking(&[("prompt", "login")])).await;
+    let done = browser.sign_in(&sign_in.onward(), &mut passkey).await;
+    let done = done.onward();
+    let counts = async || {
+        let tables = [
+            "auth_codes",
+            "app_sessions",
+            "pending_requests",
+            "audit_log",
+        ];
+        let mut counts = Vec::new();
+        for table in tables {
+            counts.push(count(&server, table).await);
+        }
+        counts
+    };
+    let before = counts().await;
+    let evil = app.asking(&[("redirect_uri", "https://other.example.com")]);
+    for (path, allowed) in [
+        (app.asking(&[]), "GET, POST"),
+        (evil, "GET, POST"),
+        (done.clone(), "GET"),
+    ] {
+        for mut visitor in [browser.clone(), server.browser()] {
+            let page = visitor.head(&path).await;
+            assert_eq!((page.status, page.header("location")), (405, ""));
+            assert_eq!(page.header("allow"), allowed);
+            assert_eq!(page.header("set-cookie"), "");
+        }
+    }
+    assert_eq!(counts().await, before);
+    app.code(&browser.get(&done).await);
 }
 
 /// Someone else's app on this machine can take any port, so only an app without a secret may.
@@ -551,7 +657,17 @@ async fn an_app_is_told_what_is_wrong_with_its_request() {
         let mut stranger = server.browser();
         let page = send(&mut stranger, "/oauth/authorize", &app.asks(changes)).await;
         assert_eq!(app.error(&page), error, "{changes:?}");
+        let said = told(&server, &app, &page).await;
+        assert_eq!(said["kind"], "app_request_refused", "{changes:?}");
     }
+    // A state that is no text would come back as another one, which the app would not take. It is
+    // told without it.
+    let garbled = format!("{}&state=%FF", app.asking(&[("state", "")]));
+    let to = signed_in.get(&garbled).await.header("location").to_owned();
+    assert!(
+        to.contains("error=invalid_request") && !to.contains("state="),
+        "{to}"
+    );
     let twice = format!("{}&scope=openid", app.asking(&[]));
     let page = signed_in.get(&twice).await;
     assert_eq!(app.error(&page), "invalid_request");
@@ -575,13 +691,19 @@ async fn a_code_counts_once_in_time_and_for_its_own_app() {
     let tokens = wiki.tokens(&server, &used).await;
     let kept = wiki.tokens(&server, &other).await;
     assert_eq!(userinfo(&server, &tokens["access_token"]).await.status, 200);
-    let page = wiki.exchange(&server, &used, &[]).await;
-    assert_eq!(refused(&page), grant);
-    let said = entry(&server, page.json()["reference"].as_str().unwrap()).await;
-    assert_eq!(
-        (&said["why"], &said["sent"]),
-        (&json!("code_used"), &Value::Null)
-    );
+    let sid = async |tokens: &Value| {
+        let token = claims(&server, &wiki, &tokens["id_token"], "JWT").await;
+        token["sid"].clone()
+    };
+    let me = json!("Robin Vega");
+    for why in ["code_used", "code_over"] {
+        let page = wiki.exchange(&server, &used, &[]).await;
+        assert_eq!(refused(&page), grant);
+        let said = noted(&server, &page).await;
+        assert_eq!((&said["why"], &said["by"]), (&json!(why), &me));
+        assert_eq!(said["sign_in"], sid(&tokens).await);
+        assert_eq!(said["sent"], Value::Null);
+    }
     let page = userinfo(&server, &tokens["access_token"]).await;
     assert_eq!(refused(&page), (401, "invalid_token".to_owned()));
     assert_eq!(userinfo(&server, &kept["access_token"]).await.status, 200);
@@ -597,7 +719,20 @@ async fn a_code_counts_once_in_time_and_for_its_own_app() {
         none.json()["error_description"],
         theirs.json()["error_description"]
     );
-    wiki.tokens(&server, &taken).await;
+    let (said, tokens) = (
+        noted(&server, &theirs).await,
+        wiki.tokens(&server, &taken).await,
+    );
+    assert_eq!(
+        (&said["why"], &said["by"]),
+        (&json!("code_of_another_app"), &me)
+    );
+    assert_eq!(said["sign_in"], sid(&tokens).await);
+    let said = noted(&server, &none).await;
+    assert_eq!(
+        (&said["why"], &said["by"]),
+        (&json!("code_unknown"), &Value::Null)
+    );
 
     // Late.
     let late = code().await;
@@ -609,6 +744,8 @@ async fn a_code_counts_once_in_time_and_for_its_own_app() {
         .await;
     let page = wiki.exchange(&server, &late, &[]).await;
     assert_eq!(refused(&page), grant);
+    let said = noted(&server, &page).await;
+    assert_eq!((&said["why"], &said["by"]), (&json!("code_expired"), &me));
 
     // Not whole.
     let short = code().await;
@@ -655,8 +792,12 @@ async fn a_code_is_exchanged_only_with_what_it_was_made_with() {
         let code = app.code(&browser.get(&app.asking(asked)).await);
         let page = app.exchange(&server, &code, &[sent]).await;
         assert_eq!(refused(&page), grant, "{sent:?}");
-        let said = entry(&server, page.json()["reference"].as_str().unwrap()).await;
-        assert_eq!(said["why"], why);
+        let said = noted(&server, &page).await;
+        assert_eq!(
+            (&said["why"], &said["by"]),
+            (&json!(why), &json!("Robin Vega"))
+        );
+        assert!(said["sign_in"].is_string());
         assert!(!page.body.contains(VERIFIER) && !said.to_string().contains(VERIFIER));
         let open = "SELECT count(*) FROM app_sessions WHERE ended_at IS NULL";
         assert_eq!(server.database.value(open).await, "0", "{sent:?}");
@@ -797,11 +938,12 @@ async fn an_app_gets_nothing_for_someone_who_may_not_open_it() {
             "access_denied"
         };
         assert_eq!(error, expected);
+        // Nobody saw a page, so the number that the app has is all there is to find it by.
+        assert_eq!(told(&server, &app, &quiet).await["kind"], "app_refused");
 
         let page = app.exchange(&server, &code, &[]).await;
         assert_eq!(refused(&page), (400, "invalid_grant".to_owned()));
-        let said = entry(&server, page.json()["reference"].as_str().unwrap()).await;
-        assert_eq!(said["kind"], "app_refused");
+        assert_eq!(noted(&server, &page).await["kind"], "app_refused");
         let page = userinfo(&server, &tokens["access_token"]).await;
         assert_eq!(refused(&page), (401, "invalid_token".to_owned()));
 
@@ -887,6 +1029,82 @@ async fn access_that_is_lost_while_an_app_asks_is_gone() {
     assert_eq!(refused(&page), (401, "invalid_token".to_owned()));
 }
 
+/// The code is used up by then, and using one twice ends the sign-in. So the app is not told to try
+/// again.
+#[tokio::test]
+async fn an_app_whose_code_was_lost_with_the_database_begins_again() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let tokens = app
+        .tokens(&server, &app.code(&browser.get(&app.asking(&[])).await))
+        .await;
+    let code = app.code(&browser.get(&app.asking(&[])).await);
+    // The database gives up on whoever asks for access, as it does when a question takes too long.
+    let stall = "CREATE FUNCTION stalls() RETURNS boolean LANGUAGE plpgsql AS
+            $$ BEGIN RAISE EXCEPTION 'too long' USING ERRCODE = '57014'; END $$;
+        CREATE POLICY stalls ON access AS RESTRICTIVE FOR SELECT USING (stalls())";
+    server.database.run(stall).await;
+    let page = app.exchange(&server, &code, &[]).await;
+    assert_eq!(refused(&page), (400, "invalid_grant".to_owned()));
+    let said = page.json();
+    let detail = said["error_description"].as_str().unwrap();
+    assert!(detail.contains("Begin again"), "{detail}");
+    assert!(said["reference"].is_string());
+    // Nothing is used up here, and trying again helps.
+    let page = userinfo(&server, &tokens["access_token"]).await;
+    assert_eq!(refused(&page), (503, "temporarily_unavailable".to_owned()));
+    server.database.run("DROP POLICY stalls ON access").await;
+    assert_eq!(userinfo(&server, &tokens["access_token"]).await.status, 200);
+}
+
+/// Nothing is seen of these here.
+#[derive(Clone)]
+struct NoPages;
+
+impl hallkeep_oidc::Pages for NoPages {
+    fn problem(&self, _: hallkeep_oidc::PageProblem, _: &HeaderMap) -> Response {
+        StatusCode::IM_A_TEAPOT.into_response()
+    }
+
+    fn choose(&self, _: hallkeep_oidc::Choosing) -> Response {
+        StatusCode::IM_A_TEAPOT.into_response()
+    }
+}
+
+/// Another server over the same database, which has not read the keys yet.
+#[tokio::test]
+async fn a_code_is_not_used_up_where_there_are_no_keys() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let code = app.code(&browser.get(&app.asking(&[])).await);
+    let (_none, keys) = tokio::sync::watch::channel(None);
+    let routes = hallkeep_oidc::routes(server.store.clone(), NoPages, keys);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut without_keys = app.caller(&server);
+    without_keys.base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, routes).await });
+    let sent = app.exchanges(&code, &[]);
+    let page = send(&mut without_keys, "/oauth/token", &sent).await;
+    assert_eq!(refused(&page), (503, "temporarily_unavailable".to_owned()));
+    app.tokens(&server, &code).await;
+}
+
+/// The sign-in pages keep requests for pages of their own too.
+#[tokio::test]
+async fn a_request_for_another_page_opens_no_app() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    connect(&server, "Wiki", true).await;
+    let an_hour_later = "UPDATE session_proofs SET proven_at = proven_at - interval '1 hour'";
+    server.database.run(an_hour_later).await;
+    let sign_in = browser.get("/passkeys/new").await.onward();
+    let elsewhere = sign_in.replace("/sign-in", "/oauth/continue");
+    assert!(elsewhere.starts_with("/oauth/continue?request="));
+    assert_eq!(browser.get(&elsewhere).await.status, 410);
+}
+
 #[tokio::test]
 async fn an_app_can_ask_for_a_fresh_sign_in_or_for_none() {
     let server = Server::start().await;
@@ -947,23 +1165,141 @@ async fn an_app_can_ask_for_a_fresh_sign_in_or_for_none() {
     assert_eq!(app.error(&page), "login_required");
 }
 
-/// Up to the most that is taken, which an app reaches with a long `nonce`.
+/// An app can insist on how someone signed in. It then gets that or an error, and never a sign-in of
+/// another kind that it would have to look for.
 #[tokio::test]
-async fn a_request_is_read_up_to_its_longest() {
+async fn an_app_can_insist_on_a_way_of_signing_in() {
     let server = Server::start().await;
-    let (mut browser, _) = server.set_up().await;
+    let (mut browser, mut passkey) = server.set_up().await;
     let app = connect(&server, "Wiki", true).await;
-    let sent = |length: usize| {
-        let short = app.asking(&[("nonce", "a")]);
-        let (_, query) = short.split_once('?').unwrap();
-        let nonce = "a".repeat(length - query.len() + 1);
-        app.asking(&[("nonce", &nonce)])
+    let insists = |ways: &str| format!(r#"{{"id_token":{{"acr":{{"essential":true,{ways}}}}}}}"#);
+    let by_passkey = insists(r#""values":["phr","other"]"#);
+    let by_two_steps = insists(r#""value":"mfa""#);
+    let unmet = "unmet_authentication_requirements";
+
+    app.code(&browser.get(&app.asking(&[("claims", &by_passkey)])).await);
+    let page = browser.get(&app.asking(&[("claims", &by_two_steps)])).await;
+    assert_eq!(app.error(&page), unmet);
+    let said = told(&server, &app, &page).await;
+    assert_eq!(
+        (&said["why"], &said["sent"]),
+        (&json!("way_of_sign_in"), &json!("mfa"))
+    );
+    assert_eq!(said["allowed"], json!(["phr", "mfa", "sfa"]));
+    assert_eq!(said["by"], "Robin Vega");
+
+    // With a password alone they are asked for the passkey, unless the app wants no page.
+    let one_step = r#"UPDATE organizations SET rules = '{"second_step": false}'"#;
+    server.database.run(one_step).await;
+    let password = "UPDATE session_proofs SET method = 'password'";
+    server.database.run(password).await;
+    let asks = [("claims", by_passkey.as_str())];
+    let quiet = [asks[0], ("prompt", "none")];
+    let page = browser.get(&app.asking(&quiet)).await;
+    assert_eq!(app.error(&page), unmet);
+    let page = through_sign_in(&mut browser, &mut passkey, &app.asking(&asks)).await;
+    app.code(&page);
+    // Once is enough: it would be the same again.
+    server.database.run(password).await;
+    let sign_in = browser.get(&app.asking(&asks)).await.onward();
+    let done = browser.sign_in(&sign_in, &mut passkey).await.onward();
+    server.database.run(password).await;
+    assert_eq!(app.error(&browser.get(&done).await), unmet);
+
+    for unclear in [
+        r#"{"id_token": {"sub": {"value": 7}}}"#,
+        r#"{"id_token": {"sub": {"values": ["a"]}}}"#,
+        r#"{"id_token": {"acr": {"essential": true, "value": 7}}}"#,
+    ] {
+        let page = browser.get(&app.asking(&[("claims", unclear)])).await;
+        assert_eq!(app.error(&page), "invalid_request", "{unclear}");
+    }
+}
+
+/// Anyone can have a request kept, so it is short, and the app is told how short.
+#[tokio::test]
+async fn a_request_is_taken_up_to_a_length() {
+    let server = Server::start().await;
+    let (mut browser, mut passkey) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    // Signs that are three times as long in an address, there and back: what arrives counts.
+    let longest = ":".repeat(2048);
+    let path = app.asking(&[("prompt", "login"), ("state", &longest)]);
+    let sign_in = browser.get(&path).await.onward();
+    let done = browser.sign_in(&sign_in, &mut passkey).await.onward();
+    let answer = |page: &Page| -> BTreeMap<_, _> {
+        let to = Url::parse(page.header("location")).unwrap();
+        to.query_pairs().into_owned().collect()
     };
-    let longest = 16 * 1024;
-    app.code(&browser.get(&sent(longest)).await);
-    let page = browser.get(&sent(longest + 1)).await;
-    assert_eq!(page.status, 400);
-    assert!(page.body.contains("could not read what was sent"));
+    let got = answer(&browser.get(&done).await);
+    assert!(got["state"] == longest && got.contains_key("code"));
+
+    for length in [2049, 6000, 17_000] {
+        let path = app.asking(&[("state", &":".repeat(length))]);
+        let got = answer(&server.browser().get(&path).await);
+        assert_eq!(got["error"], "invalid_request");
+        let detail = &got["error_description"];
+        assert!(
+            detail.contains("state") && detail.contains("2048"),
+            "{detail}"
+        );
+        assert!(!got.contains_key("state"));
+        let (_, number) = detail.split_once(" Reference ").unwrap();
+        let said = entry(&server, &number[..9]).await;
+        assert_eq!(said["sent"], format!("state of {length} bytes"));
+    }
+    assert_eq!(count(&server, "pending_requests").await, "0");
+
+    // What is no form, or longer than is read at all, leads to no app. Loading the page again would
+    // not help, and it does not say so.
+    let long = app.asks(&[("state", &"a".repeat(17_000))]);
+    let mut other = server.browser().with("content-type", "text/plain");
+    for page in [
+        send(&mut browser, "/oauth/authorize", &long).await,
+        send(&mut other, "/oauth/authorize", &app.asks(&[])).await,
+    ] {
+        assert_eq!((page.status, page.header("location")), (400, ""));
+        assert!(page.body.contains("could not read what the app sent"));
+        assert!(page.body.contains("16 KiB") && !page.body.contains("again"));
+        let said = logged(&server, &page).await;
+        assert_eq!(
+            (&said["why"], &said["told"]),
+            (&json!("unreadable"), &json!(false))
+        );
+    }
+}
+
+/// A browser that is sent here over and over, without anyone signing in, has a cookie and a request
+/// for each of the last ten visits.
+#[tokio::test]
+async fn visits_that_lead_nowhere_do_not_pile_up() {
+    let server = Server::start().await;
+    let (mut signed_in, mut passkey) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let mut stranger = server.browser();
+    let mut visits = Vec::new();
+    for _ in 0..80 {
+        let page = stranger.get(&app.asking(&[])).await;
+        visits.push(page.onward().replace("/sign-in", "/oauth/continue"));
+        assert!(stranger.cookies.len() <= 10);
+    }
+    assert_eq!(stranger.cookies.len(), 10);
+    assert_eq!(count(&server, "pending_requests").await, "10");
+    assert_eq!(stranger.clone().get(&visits[69]).await.status, 410);
+    for visit in [&visits[70], &visits[79]] {
+        let page = through_sign_in(&mut stranger.clone(), &mut passkey, visit).await;
+        app.code(&page);
+    }
+
+    // When there are too many of everyone's, nobody new is kept. Who needs none is let in.
+    let fill = "INSERT INTO pending_requests (id, browser_hash, continue_at, data, expires_at)
+        SELECT gen_random_uuid(), sha256(n::text::bytea), '/a', '{}', now() + interval '1 hour'
+        FROM generate_series(1, 20000) AS n";
+    server.database.run(fill).await;
+    let page = server.browser().get(&app.asking(&[])).await;
+    assert_eq!(page.status, 503, "{}", page.body);
+    assert_eq!(page.header("set-cookie"), "");
+    app.code(&signed_in.get(&app.asking(&[])).await);
 }
 
 /// Another member, in a browser where they are signed in.
@@ -1041,6 +1377,11 @@ async fn someone_else_than_the_app_means_is_not_signed_in() {
         // They are asked to sign in as someone else, and once is enough.
         let page = through_sign_in(&mut browser, &mut passkey, &path).await;
         assert_eq!(app.error(&page), "login_required");
+        let said = told(&server, &app, &page).await;
+        assert_eq!(
+            (&said["why"], &said["by"]),
+            (&json!("someone_else"), &json!("Robin Vega"))
+        );
         app.code(&colleague.get(&path).await);
     }
 }
@@ -1166,11 +1507,8 @@ async fn an_app_can_send_its_request_as_a_form() {
     }
 }
 
-#[tokio::test]
-async fn someone_in_two_organizations_chooses_through_which() {
-    let server = Server::start().await;
-    let (mut browser, _) = server.set_up().await;
-    let app = connect(&server, "Wiki", true).await;
+/// A second organization that the app is opened to, where everyone is a member too. Its id.
+async fn second_organization(server: &Server, app: &App) -> String {
     server
         .database
         .run(format!(
@@ -1186,16 +1524,20 @@ async fn someone_in_two_organizations_chooses_through_which() {
             INSERT INTO access (id, organization_id, app_id, membership_id)
             SELECT gen_random_uuid(), m.organization_id, '{}', m.id
             FROM memberships m JOIN organizations o ON o.id = m.organization_id
-            WHERE o.name = 'southwind';
-            INSERT INTO groups (id, organization_id, name, title)
-            SELECT gen_random_uuid(), id, 'south', 'South' FROM organizations
-            WHERE name = 'southwind';
-            INSERT INTO group_members (organization_id, group_id, membership_id)
-            SELECT g.organization_id, g.id, m.id FROM groups g
-            JOIN memberships m ON m.organization_id = g.organization_id",
+            WHERE o.name = 'southwind'",
             app.id
         ))
         .await;
+    let id = "SELECT id FROM organizations WHERE name = 'southwind'";
+    server.database.value(id).await
+}
+
+#[tokio::test]
+async fn someone_in_two_organizations_chooses_through_which() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let south = second_organization(&server, &app).await;
     let quiet = browser.get(&app.asking(&[("prompt", "none")])).await;
     assert_eq!(app.error(&quiet), "interaction_required");
     let to = browser.get(&app.asking(&[])).await.onward();
@@ -1208,10 +1550,6 @@ async fn someone_in_two_organizations_chooses_through_which() {
         page.header("content-security-policy")
             .contains("frame-ancestors 'none'")
     );
-    let south = server
-        .database
-        .value("SELECT id FROM organizations WHERE name = 'southwind'")
-        .await;
     let (_, link) = page.body.split_once(&format!("href=\"{ISSUER}")).unwrap();
     assert!(link.contains(&south));
     let choice = format!("{to}&through={south}");
@@ -1235,11 +1573,75 @@ async fn someone_in_two_organizations_chooses_through_which() {
     assert!(refused.starts_with("/no-access?"), "{refused}");
     assert_eq!(browser.get(&refused).await.status, 200);
 
-    let code = app.code(&browser.get(&choice).await);
-    let tokens = app.tokens(&server, &code).await;
-    let told = userinfo(&server, &tokens["access_token"]).await.json();
-    assert_eq!(told["groups"], json!(["south"]));
+    app.code(&browser.get(&choice).await);
     assert_eq!(browser.get(&choice).await.status, 410);
+}
+
+/// Refusal R21: an app takes a group's name for what it is in the organization that owns it. Another
+/// that the app is opened to could make one of the same name.
+#[tokio::test]
+async fn groups_of_an_organization_that_does_not_own_the_app_are_not_told() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let south = second_organization(&server, &app).await;
+    server
+        .database
+        .run(format!(
+            "UPDATE oidc_connections SET groups_in_id_token = true;
+            INSERT INTO groups (id, organization_id, name, title)
+            SELECT gen_random_uuid(), id, 'admins', 'Admins' FROM organizations;
+            INSERT INTO group_members (organization_id, group_id, membership_id)
+            SELECT g.organization_id, g.id, m.id FROM groups g
+            JOIN memberships m ON m.organization_id = g.organization_id;
+            INSERT INTO roles (id, organization_id, app_id, key, title)
+            SELECT gen_random_uuid(), organization_id, id, 'editor', 'Editor' FROM apps;
+            UPDATE access SET role_id = (SELECT id FROM roles WHERE app_id = '{}')",
+            app.id
+        ))
+        .await;
+    let own = "SELECT organization_id FROM apps";
+    let own = server.database.value(own).await;
+    let claimed = r#"{"id_token": {"groups": {"essential": true}}, "userinfo": {"groups": null}}"#;
+    for asks in [("scope", ALL_SCOPES), ("claims", claimed)] {
+        for (through, groups) in [(&own, Some(json!(["admins"]))), (&south, None)] {
+            let to = browser.get(&app.asking(&[asks])).await.onward();
+            let page = browser.get(&format!("{to}&through={through}")).await;
+            let tokens = app.tokens(&server, &app.code(&page)).await;
+            let id = claims(&server, &app, &tokens["id_token"], "JWT").await;
+            let told = userinfo(&server, &tokens["access_token"]).await.json();
+            for claims in [id, told] {
+                assert_eq!(claims.get("groups"), groups.as_ref(), "{claims}");
+                // The app's own, which nobody but its owner makes.
+                assert_eq!(claims["roles"], json!(["editor"]));
+            }
+        }
+    }
+}
+
+/// One of the two asks for a sign-in of the last hour. Who picked it has picked it, also after that.
+#[tokio::test]
+async fn a_choice_is_kept_while_someone_signs_in_for_it() {
+    let server = Server::start().await;
+    let (mut browser, mut passkey) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let south = second_organization(&server, &app).await;
+    server
+        .database
+        .run(format!(
+            "UPDATE organizations SET rules = '{{\"longest_hours\": 1}}' WHERE id = '{south}';
+            UPDATE session_proofs SET proven_at = proven_at - interval '2 hours'"
+        ))
+        .await;
+    let to = browser.get(&app.asking(&[])).await.onward();
+    let choice = format!("{to}&through={south}");
+    let sign_in = browser.get(&choice).await.onward();
+    assert!(sign_in.starts_with("/sign-in?request="), "{sign_in}");
+    let done = browser.sign_in(&sign_in, &mut passkey).await.onward();
+    assert_eq!(done, choice);
+    app.code(&browser.get(&done).await);
+    let through = "SELECT organization_id FROM app_sessions";
+    assert_eq!(server.database.value(through).await, south);
 }
 
 /// Refusal R14: what a visitor says of the address changes nothing.
@@ -1364,6 +1766,13 @@ async fn only_an_access_token_of_ours_is_told_anything() {
     let tokens = taken.tokens(&server, &code).await;
     let page = userinfo(&server, &tokens["access_token"]).await;
     assert_eq!(page.status, 200, "{}", page.body);
+    // The app would take the answer for the person that the token names. The database does not let
+    // that id change, which is switched off here.
+    let other = "SET LOCAL session_replication_role = replica;
+        UPDATE subjects SET subject = gen_random_uuid()";
+    server.database.run(other).await;
+    let page = userinfo(&server, &tokens["access_token"]).await;
+    assert_eq!(refused(&page), wrong);
 }
 
 #[tokio::test]

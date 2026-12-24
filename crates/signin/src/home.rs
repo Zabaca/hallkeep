@@ -5,8 +5,8 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    Decision, FullySignedIn, Missing, OrganizationId, PendingRequest, PersonId, Reason, Session,
-    decide_access, decide_fully_signed_in,
+    Decision, FullySignedIn, Missing, PendingRequest, PersonId, Reason, Session, decide_access,
+    decide_fully_signed_in,
 };
 use hallkeep_keys::new_reference;
 use serde::Deserialize;
@@ -61,18 +61,16 @@ pub async fn no_access<S: Storage>(
     let Some(wanted) = request.app else {
         return to("/apps");
     };
-    let sign_in = onward("/sign-in", id);
+    let through = asked.through();
+    let sign_in = onward("/sign-in", id, through);
     let Some(session) = here.session(&app).await? else {
         return to(&sign_in);
     };
     let (person, now) = (session.person, OffsetDateTime::now_utc());
-    let through: Option<OrganizationId> = asked.through.and_then(|id| id.parse().ok());
     let decided = decide_access(&app.storage, person, wanted.id, through, session.id, now).await;
     let refused = match decided.map_err(Problem::stored::<S>)? {
         Decision::Granted(_) | Decision::Choose(_) => {
-            let back = onward(&request.continue_at, id);
-            let through = through.map(|id| format!("&through={id}"));
-            return to(&format!("{back}{}", through.unwrap_or_default()));
+            return to(&onward(&request.continue_at, id, through));
         }
         Decision::Refused(refused) => refused,
     };
@@ -135,9 +133,10 @@ pub async fn passkey_page<S: Storage>(
             data: "{}".to_owned(),
         };
         let now = OffsetDateTime::now_utc();
-        let kept = app.storage.keep_request(here.browser(), &back, now);
+        let kept = app.storage.keep_request(here.browser(), &[], &back, now);
         let id = kept.await.map_err(Problem::stored::<S>)?;
-        return Ok(Redirect::to(&here.link(&onward("/sign-in", id))).into_response());
+        let sign_in = here.link(&onward("/sign-in", id, None));
+        return Ok(Redirect::to(&sign_in).into_response());
     }
     show(&PasskeyPage {
         frame: Frame::of(&here),

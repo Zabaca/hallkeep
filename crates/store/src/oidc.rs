@@ -2,8 +2,8 @@
 //! to the end.
 
 use hallkeep_core::{
-    AppId, AppSessionId, ClaimsAsked, CodeIssued, CodeRow, CodeTaken, ConnectedApp, Connections,
-    Event, Granted, Mention, NewCode, OrganizationId, PersonId, Profile, RequestId,
+    AppId, AppSessionId, ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp,
+    Connections, Event, Granted, Mention, NewCode, OrganizationId, PersonId, Profile, RequestId,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::error::{Error, Result};
-use crate::scope::{AsPerson, System, Tx};
+use crate::scope::{AsPerson, InOrganization, System, Tx};
 
 impl Connections for Store {
     async fn connected_app(&self, client_id: &str) -> Result<Option<ConnectedApp>> {
@@ -75,9 +75,15 @@ impl Connections for Store {
             let session = session.ok_or(Error::Reference)?;
             tx.create_subject(granted.app_owner()).await?;
             tx.create_code(granted, session, code).await?;
+            let mut claims = code.claims.id_token.iter().chain(&code.claims.userinfo);
+            let without = match claims.find(|claim| *claim == "email") {
+                Some(email) if !tx.has_shown_an_address().await? => vec![email.clone()],
+                _ => Vec::new(),
+            };
             let event = Event::AppOpened {
                 app: granted.app().clone(),
                 scopes: code.scopes.clone(),
+                without,
             };
             tx.record(Some(granted.place()), None, &event).await?;
             Ok((tx, CodeIssued::Issued))
@@ -88,13 +94,15 @@ impl Connections for Store {
     async fn take_code(
         &self,
         app: AppId,
+        owner: OrganizationId,
         hash: [u8; 32],
         now: OffsetDateTime,
     ) -> Result<CodeTaken> {
         self.system(System::FindToken, |mut tx| async move {
             let row = sqlx::query(
-                "SELECT c.person_id, c.app_id, c.app_session_id, s.sid, c.redirect_address,
-                    c.code_challenge, c.nonce, c.scopes, c.id_token_claims, c.userinfo_claims
+                "SELECT c.person_id, c.organization_id, c.app_id, c.app_session_id, s.sid,
+                    c.redirect_address, c.code_challenge, c.nonce, c.scopes, c.id_token_claims,
+                    c.userinfo_claims
                 FROM auth_codes c JOIN app_sessions s ON s.id = c.app_session_id
                 WHERE c.hash = $1",
             )
@@ -102,24 +110,25 @@ impl Connections for Store {
             .fetch_optional(tx.connection())
             .await?;
             // Without a code there is no person either, and none has the id zero.
-            let code = row.as_ref().map(code_row).transpose()?;
-            let person = code.as_ref().map(|(_, code)| code.person);
-            let person = person.unwrap_or(PersonId::from_uuid(Uuid::nil()));
+            let of = row.as_ref().map(code_of).transpose()?;
+            let person = of.map_or(PersonId::from_uuid(Uuid::nil()), |of| of.person);
             let mut tx = tx.as_person(person).await?;
-            let Some((of, code)) = code else {
+            let (Some(row), Some(of)) = (row, of) else {
                 return Ok((tx, CodeTaken::Unknown));
             };
-            if of != app {
-                return Ok((tx, CodeTaken::OfAnotherApp));
+            if AppId::from_uuid(row.try_get("app_id")?) != app {
+                return Ok((tx, CodeTaken::OfAnotherApp(of)));
             }
+            let app_session = AppSessionId::from_uuid(row.try_get("app_session_id")?);
             let taken = if tx.use_auth_code(&hash, now).await?.is_some() {
-                CodeTaken::Taken(code)
+                let profile = tx.profile(owner).await?;
+                CodeTaken::Taken(Box::new(code_row(&row, of, app_session, profile)?))
             } else if !tx.was_used(&hash).await? {
-                CodeTaken::Expired
-            } else if tx.end_app_session(code.app_session, now).await? {
-                CodeTaken::Used
+                CodeTaken::Expired(of)
+            } else if tx.end_app_session(app_session, now).await? {
+                CodeTaken::Used(of)
             } else {
-                CodeTaken::Over
+                CodeTaken::Over(of)
             };
             Ok((tx, taken))
         })
@@ -139,41 +148,33 @@ impl Connections for Store {
         .await
     }
 
-    async fn app_session(&self, sid: Uuid) -> Result<Option<(PersonId, AppSessionId)>> {
+    async fn app_session(
+        &self,
+        sid: Uuid,
+        owner: OrganizationId,
+    ) -> Result<Option<(PersonId, AppSessionId, Profile)>> {
         self.system(System::FindToken, |mut tx| async move {
             let found: Option<(Uuid, Uuid)> =
                 sqlx::query_as("SELECT person_id, id FROM app_sessions WHERE sid = $1")
                     .bind(sid)
                     .fetch_optional(tx.connection())
                     .await?;
-            let ids = |(person, id)| (PersonId::from_uuid(person), AppSessionId::from_uuid(id));
-            Ok((tx, found.map(ids)))
+            // As in `take_code`: none has the id zero.
+            let person = found.map_or(Uuid::nil(), |(person, _)| person);
+            let person = PersonId::from_uuid(person);
+            let mut tx = tx.as_person(person).await?;
+            let Some((_, id)) = found else {
+                return Ok((tx, None));
+            };
+            let profile = tx.profile(owner).await?;
+            Ok((tx, Some((person, AppSessionId::from_uuid(id), profile))))
         })
         .await
     }
 
     async fn profile(&self, person: PersonId, owner: OrganizationId) -> Result<Profile> {
         self.as_person(person, |mut tx| async move {
-            // The address they showed to be theirs first, so that it stays the same.
-            let row = sqlx::query(
-                "SELECT p.name::text,
-                    (SELECT subject FROM subjects WHERE organization_id = $2 AND person_id = p.id)
-                        AS subject,
-                    (SELECT address::text FROM person_emails
-                        WHERE person_id = p.id AND verified_at IS NOT NULL
-                        ORDER BY verified_at, id LIMIT 1) AS address
-                FROM people p WHERE p.id = $1",
-            )
-            .bind(tx.person())
-            .bind(owner.as_uuid())
-            .fetch_optional(tx.connection())
-            .await?;
-            let row = row.ok_or(Error::Reference)?;
-            let profile = Profile {
-                subject: row.try_get("subject")?,
-                name: row.try_get("name")?,
-                address: row.try_get("address")?,
-            };
+            let profile = tx.profile(owner).await?;
             Ok((tx, profile))
         })
         .await
@@ -182,6 +183,7 @@ impl Connections for Store {
     async fn app_request_refused(
         &self,
         owner: Option<OrganizationId>,
+        person: Option<PersonId>,
         event: &Event,
         reference: &str,
     ) -> Result<()> {
@@ -194,7 +196,11 @@ impl Connections for Store {
                 .await;
         };
         self.in_organization(owner, |mut tx| async move {
-            tx.record_for(reference, event).await?;
+            let member = match person {
+                Some(person) => tx.membership_of(person).await?,
+                None => None,
+            };
+            tx.record_for(member, reference, event).await?;
             Ok((tx, ()))
         })
         .await
@@ -219,12 +225,24 @@ fn connected_app(row: &PgRow) -> Result<ConnectedApp, sqlx::Error> {
     })
 }
 
-/// With the app that it was given to.
-fn code_row(row: &PgRow) -> Result<(AppId, CodeRow), sqlx::Error> {
-    let code = CodeRow {
+fn code_of(row: &PgRow) -> Result<CodeOf, sqlx::Error> {
+    Ok(CodeOf {
         person: PersonId::from_uuid(row.try_get("person_id")?),
-        app_session: AppSessionId::from_uuid(row.try_get("app_session_id")?),
+        organization: OrganizationId::from_uuid(row.try_get("organization_id")?),
         sid: row.try_get("sid")?,
+    })
+}
+
+fn code_row(
+    row: &PgRow,
+    of: CodeOf,
+    app_session: AppSessionId,
+    profile: Profile,
+) -> Result<CodeRow, sqlx::Error> {
+    Ok(CodeRow {
+        of,
+        app_session,
+        profile,
         redirect_address: row.try_get("redirect_address")?,
         code_challenge: row.try_get("code_challenge")?,
         nonce: row.try_get("nonce")?,
@@ -233,8 +251,21 @@ fn code_row(row: &PgRow) -> Result<(AppId, CodeRow), sqlx::Error> {
             id_token: row.try_get("id_token_claims")?,
             userinfo: row.try_get("userinfo_claims")?,
         },
-    };
-    Ok((AppId::from_uuid(row.try_get("app_id")?), code))
+    })
+}
+
+impl Tx<InOrganization> {
+    /// Also one that has ended: its name is still in this organization's log.
+    async fn membership_of(&mut self, person: PersonId) -> Result<Option<Uuid>> {
+        let id = sqlx::query_scalar(
+            "SELECT id FROM memberships WHERE organization_id = $1 AND person_id = $2",
+        )
+        .bind(self.organization())
+        .bind(person.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(id)
+    }
 }
 
 impl Tx<System> {
@@ -260,6 +291,41 @@ impl Tx<System> {
 }
 
 impl Tx<AsPerson> {
+    async fn profile(&mut self, owner: OrganizationId) -> Result<Profile> {
+        // The address they showed to be theirs first, so that it stays the same.
+        let row = sqlx::query(
+            "SELECT p.name::text,
+                (SELECT subject FROM subjects WHERE organization_id = $2 AND person_id = p.id)
+                    AS subject,
+                (SELECT address::text FROM person_emails
+                    WHERE person_id = p.id AND verified_at IS NOT NULL
+                    ORDER BY verified_at, id LIMIT 1) AS address
+            FROM people p WHERE p.id = $1",
+        )
+        .bind(self.person())
+        .bind(owner.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        let row = row.ok_or(Error::Reference)?;
+        Ok(Profile {
+            subject: row.try_get("subject")?,
+            name: row.try_get("name")?,
+            address: row.try_get("address")?,
+        })
+    }
+
+    /// Whether there is an address that they have shown to be theirs.
+    async fn has_shown_an_address(&mut self) -> Result<bool> {
+        let has = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM person_emails
+                WHERE person_id = $1 AND verified_at IS NOT NULL)",
+        )
+        .bind(self.person())
+        .fetch_one(self.connection())
+        .await?;
+        Ok(has)
+    }
+
     /// The id that the owner of an app has for the person, which is made once.
     async fn create_subject(&mut self, owner: OrganizationId) -> Result<()> {
         sqlx::query(
@@ -377,7 +443,8 @@ mod tests {
             continue_at: "/oauth/continue".to_owned(),
             data: "{}".to_owned(),
         };
-        store.keep_request(BROWSER, &request, now()).await.unwrap()
+        let kept = store.keep_request(BROWSER, &[], &request, now()).await;
+        kept.unwrap()
     }
 
     #[tokio::test]
@@ -429,6 +496,7 @@ mod tests {
         let fixture = Fixture::create().await;
         let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
         let me = &a.member;
+        let take = |app, hash, at| store.take_code(app, a.organization, hash, at);
         let subject = async || {
             let profile = store.profile(me.person, a.organization).await;
             profile.unwrap().subject
@@ -440,27 +508,38 @@ mod tests {
         assert_eq!(issued, Ok(CodeIssued::Issued));
         let first = subject().await.unwrap();
         assert!(before.is_none_or(|before| before == first));
+        // Whose it is, is told of any code there is.
+        let sid = async |hash: u8| {
+            let of =
+                "SELECT s.sid FROM app_sessions s JOIN auth_codes c ON c.app_session_id = s.id";
+            let hash = format!("{of} WHERE c.hash = decode(repeat('0{hash}', 32), 'hex')");
+            fixture.database.value(hash).await.parse().unwrap()
+        };
+        let of = CodeOf {
+            person: me.person,
+            organization: a.organization,
+            sid: sid(7).await,
+        };
 
         assert_eq!(
-            store.take_code(b.app, [7; 32], now()).await,
-            Ok(CodeTaken::OfAnotherApp)
+            take(b.app, [7; 32], now()).await,
+            Ok(CodeTaken::OfAnotherApp(of))
         );
-        assert_eq!(
-            store.take_code(a.app, [8; 32], now()).await,
-            Ok(CodeTaken::Unknown)
-        );
-        let taken = store.take_code(a.app, [7; 32], now()).await.unwrap();
+        assert_eq!(take(a.app, [8; 32], now()).await, Ok(CodeTaken::Unknown));
+        let taken = take(a.app, [7; 32], now()).await.unwrap();
         let CodeTaken::Taken(code) = taken else {
             panic!("{taken:?}");
         };
-        assert_eq!(code.person, me.person);
+        assert_eq!((code.of, code.profile.subject), (of, Some(first)));
         assert_eq!(code.redirect_address, new.redirect_address);
         assert_eq!(code.code_challenge, new.code_challenge);
         assert_eq!((&code.nonce, &code.scopes), (&new.nonce, &new.scopes));
         assert_eq!(code.claims, new.claims);
-        let session = store.app_session(code.sid).await;
-        assert_eq!(session, Ok(Some((me.person, code.app_session))));
-        assert_eq!(store.app_session(Uuid::now_v7()).await, Ok(None));
+        let session = store.app_session(of.sid, a.organization).await;
+        let found = (me.person, code.app_session, code.profile.clone());
+        assert_eq!(session, Ok(Some(found)));
+        let none = store.app_session(Uuid::now_v7(), a.organization).await;
+        assert_eq!(none, Ok(None));
         let holds = async || {
             let decided = decide_again(store, me.person, code.app_session, now()).await;
             decided.unwrap().is_ok()
@@ -468,15 +547,9 @@ mod tests {
         assert!(holds().await);
 
         // The second use ends what the first began, and the third finds it over.
-        assert_eq!(
-            store.take_code(a.app, [7; 32], now()).await,
-            Ok(CodeTaken::Used)
-        );
+        assert_eq!(take(a.app, [7; 32], now()).await, Ok(CodeTaken::Used(of)));
         assert!(!holds().await);
-        assert_eq!(
-            store.take_code(a.app, [7; 32], now()).await,
-            Ok(CodeTaken::Over)
-        );
+        assert_eq!(take(a.app, [7; 32], now()).await, Ok(CodeTaken::Over(of)));
 
         // The next sign-in finds the same id, and an exact end.
         let new = new_code(9, None);
@@ -484,11 +557,14 @@ mod tests {
         store.issue_code(one, &new, now()).await.unwrap();
         assert_eq!(subject().await, Some(first));
         assert_eq!(
-            store.take_code(a.app, [9; 32], new.expires_at).await,
-            Ok(CodeTaken::Expired)
+            take(a.app, [9; 32], new.expires_at).await,
+            Ok(CodeTaken::Expired(CodeOf {
+                sid: sid(9).await,
+                ..of
+            }))
         );
         let in_time = new.expires_at - Duration::seconds(1);
-        let taken = store.take_code(a.app, [9; 32], in_time).await.unwrap();
+        let taken = take(a.app, [9; 32], in_time).await.unwrap();
         let CodeTaken::Taken(code) = taken else {
             panic!("{taken:?}");
         };
@@ -583,24 +659,33 @@ mod tests {
         let event = Event::AppRequestRefused {
             app: None,
             why: RequestFault::AppUnknown,
+            sign_in: None,
             sent: None,
             allowed: Vec::new(),
         };
         let owner = Some(fixture.a.organization);
-        store
-            .app_request_refused(owner, &event, "R1")
-            .await
-            .unwrap();
-        store.app_request_refused(None, &event, "R2").await.unwrap();
+        let (me, other) = (fixture.a.member.person, fixture.b.member.person);
+        for (owner, person, reference) in [
+            (owner, None, "R1"),
+            (None, None, "R2"),
+            (owner, Some(me), "R3"),
+            // Someone who is no member of the owner's is not named there.
+            (owner, Some(other), "R4"),
+        ] {
+            let noted = store.app_request_refused(owner, person, &event, reference);
+            noted.await.unwrap();
+        }
         let log = format!(
             "SELECT string_agg(concat_ws(' ', reference, actor, details ->> 'why',
-                organization_id = '{}'), ', ' ORDER BY reference)
+                organization_id = '{0}', actor_id = (SELECT id FROM memberships
+                    WHERE organization_id = '{0}' AND person_id = '{1}')), ', ' ORDER BY reference)
             FROM audit_log WHERE kind = 'app_request_refused'",
-            fixture.a.organization
+            fixture.a.organization,
+            me.as_uuid()
         );
         assert_eq!(
             fixture.database.value(log).await,
-            "R1 person app_unknown t, R2 person app_unknown"
+            "R1 person app_unknown t, R2 person app_unknown, R3 person app_unknown t t, R4 person app_unknown t"
         );
     }
 

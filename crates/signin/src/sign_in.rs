@@ -5,7 +5,7 @@ use axum::extract::{Query, State};
 use axum::http::header::SET_COOKIE;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form};
-use hallkeep_core::{PendingRequest, PersonId, RequestId, SignInRefusal};
+use hallkeep_core::{OrganizationId, PendingRequest, PersonId, RequestId, SignInRefusal};
 use hallkeep_keys::{TokenKind, new_reference};
 use serde::Deserialize;
 use time::OffsetDateTime;
@@ -36,11 +36,17 @@ impl Asked {
     pub fn of(read: Result<Query<Self>, QueryRejection>) -> Self {
         read.map(|Query(asked)| asked).unwrap_or_default()
     }
+
+    /// One that is no id is of no organization, and so not a choice.
+    pub fn through(&self) -> Option<OrganizationId> {
+        self.through.as_deref().and_then(|id| id.parse().ok())
+    }
 }
 
-/// The way to where someone was going.
-pub fn onward(path: &str, request: RequestId) -> String {
-    format!("{path}?request={request}")
+/// The way to where someone was going, with the organization that they chose to go through.
+pub fn onward(path: &str, request: RequestId, through: Option<OrganizationId>) -> String {
+    let through = through.map(|id| format!("&through={id}"));
+    format!("{path}?request={request}{}", through.unwrap_or_default())
 }
 
 impl<S: Storage> App<S> {
@@ -89,6 +95,7 @@ pub async fn page<S: Storage>(
         frame: Frame::of(&here),
         app: request.and_then(|request| request.app).map(|app| app.title),
         request: id.map(|id| id.to_string()),
+        through: asked.through().map(|id| id.to_string()),
         signed_out: asked.signed_out.is_some(),
     })
 }
@@ -102,6 +109,7 @@ pub async fn start<S: Storage>(
     let step = Step::SignIn {
         state,
         request: request.map(|(id, _)| id),
+        through: asked.through(),
     };
     app.ask(&here, &step, options).await
 }
@@ -112,7 +120,13 @@ pub async fn finish<S: Storage>(
     State(app): State<App<S>>,
     Sent(here, answer): Sent<Answer<PublicKeyCredential>>,
 ) -> Result<Response, Problem> {
-    let Step::SignIn { state, request } = app.step(&here, answer.step).await? else {
+    let step = app.step(&here, answer.step).await?;
+    let Step::SignIn {
+        state,
+        request,
+        through,
+    } = step
+    else {
         return Err(Problem::StepOver);
     };
     let credential = &answer.credential;
@@ -149,7 +163,7 @@ pub async fn finish<S: Storage>(
     };
     let id = request.map(|id| id.to_string());
     let onward = match app.request(&here, id.as_deref()).await? {
-        Some((id, request)) => onward(&request.continue_at, id),
+        Some((id, request)) => onward(&request.continue_at, id, through),
         None => "/apps".to_owned(),
     };
     Ok(go(&here.link(&onward), Some(session)))
@@ -175,7 +189,8 @@ pub async fn out<S: Storage>(
         ended.await.map_err(Problem::stored::<S>)?;
     }
     let to = match app.request(&here, sent.request.as_deref()).await? {
-        Some((id, _)) => onward("/sign-in", id),
+        // What one chose says nothing of whoever comes next.
+        Some((id, _)) => onward("/sign-in", id, None),
         None => "/sign-in?signed-out".to_owned(),
     };
     // 303, so that the browser does not send the form on (refusal R8).

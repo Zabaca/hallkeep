@@ -4,8 +4,8 @@
 use hallkeep_core::{
     Actor, AppId, Event, FullySignedIn, Home, HomePlace, Installation, IssuerId, LINK_LASTS,
     MembershipId, Mention, Named, NewInstallation, NewPasskey, OrganizationId, PendingRequest,
-    PersonId, REQUEST_LASTS, Refused, RequestId, Role, RoleId, STEP_LASTS, Session, SignInRefusal,
-    SignIns, StepId,
+    PersonId, REQUEST_LASTS, REQUESTS_IN_ALL, REQUESTS_OF_A_BROWSER, Refused, RequestId, Role,
+    RoleId, STEP_LASTS, Session, SignInRefusal, SignIns, StepId,
 };
 use sqlx::Row;
 use time::OffsetDateTime;
@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::access::role;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::manage::mention;
 use crate::scope::{AsPerson, InOrganization, Joining, System, Tx};
 use crate::sessions::still_open;
@@ -275,11 +275,38 @@ impl SignIns for Store {
     async fn keep_request(
         &self,
         browser: [u8; 32],
+        also: &[[u8; 32]],
         request: &PendingRequest,
         now: OffsetDateTime,
     ) -> Result<RequestId> {
         let id = RequestId::new();
+        let browsers = also.iter().chain([&browser]);
+        let browsers: Vec<_> = browsers.map(<[u8; 32]>::as_slice).collect();
+        let others = i64::try_from(REQUESTS_OF_A_BROWSER)
+            .unwrap_or(i64::MAX)
+            .saturating_sub(1);
+        let browsers = &browsers;
         self.system(System::SignIn, |mut tx| async move {
+            // An id begins with its time, so these are the oldest.
+            sqlx::query(
+                "DELETE FROM pending_requests WHERE id IN (
+                    SELECT id FROM pending_requests WHERE browser_hash = ANY($1)
+                    ORDER BY id DESC OFFSET $2)",
+            )
+            .bind(browsers)
+            .bind(others)
+            .execute(tx.connection())
+            .await?;
+            // Those at once do not see each other, so it can be a few more.
+            let full: bool = sqlx::query_scalar(
+                "SELECT count(*) >= $1 FROM (SELECT FROM pending_requests LIMIT $1) AS waiting",
+            )
+            .bind(i64::from(REQUESTS_IN_ALL))
+            .fetch_one(tx.connection())
+            .await?;
+            if full {
+                return Err(Error::TooManyWaiting);
+            }
             sqlx::query(
                 "INSERT INTO pending_requests
                     (id, browser_hash, app_id, app_title, app_name, continue_at, data, expires_at)
@@ -1208,7 +1235,10 @@ mod tests {
         };
         let began = now();
         for request in [request(Some(app)), request(None)] {
-            let id = store.keep_request(BROWSER, &request, began).await.unwrap();
+            let id = store
+                .keep_request(BROWSER, &[], &request, began)
+                .await
+                .unwrap();
             let late = began + REQUEST_LASTS;
             assert_eq!(store.request(id, [9; 32], began).await, Ok(None));
             assert_eq!(store.request(id, BROWSER, late).await, Ok(None));
@@ -1227,9 +1257,61 @@ mod tests {
                 continue_at: elsewhere.to_owned(),
                 ..request(None)
             };
-            let kept = store.keep_request(BROWSER, &request, began).await;
+            let kept = store.keep_request(BROWSER, &[], &request, began).await;
             assert!(matches!(kept, Err(Error::Invalid { .. })), "{elsewhere:?}");
         }
+    }
+
+    /// Anyone can have requests kept, without signing in.
+    #[tokio::test]
+    async fn requests_that_wait_are_bounded_for_a_browser_and_for_all() {
+        const OTHER: [u8; 32] = [2; 32];
+        let fixture = Fixture::create().await;
+        let store = &fixture.store;
+        let database = &fixture.database;
+        database.run("DELETE FROM pending_requests").await;
+        let request = PendingRequest {
+            app: None,
+            continue_at: "/oauth/continue".to_owned(),
+            data: "{}".to_owned(),
+        };
+        let keep = |browser, also| store.keep_request(browser, also, &request, now());
+        let others = keep([3; 32], &[]).await.unwrap();
+        // The cookies of one browser, turn by turn: it is their requests together that count.
+        let mut kept = Vec::new();
+        for turn in 0..=REQUESTS_OF_A_BROWSER {
+            let (browser, also) = if turn % 2 == 0 {
+                (BROWSER, &[OTHER])
+            } else {
+                (OTHER, &[BROWSER])
+            };
+            kept.push((browser, keep(browser, also).await.unwrap()));
+        }
+        for (turn, (browser, id)) in kept.into_iter().enumerate() {
+            let found = store.request(id, browser, now()).await.unwrap();
+            assert_eq!(found.is_some(), turn > 0, "{turn}");
+        }
+        let found = store.request(others, [3; 32], now()).await.unwrap();
+        assert!(found.is_some());
+
+        let count = "SELECT count(*) FROM pending_requests";
+        let waiting = REQUESTS_OF_A_BROWSER + 1;
+        assert_eq!(database.value(count).await, waiting.to_string());
+        let room = usize::try_from(REQUESTS_IN_ALL).unwrap() - waiting;
+        database
+            .run(format!(
+                "INSERT INTO pending_requests (id, browser_hash, continue_at, data, expires_at)
+                SELECT gen_random_uuid(), sha256(n::text::bytea), '/a', '{{}}', now() + interval '1 hour'
+                FROM generate_series(2, {room}) AS n"
+            ))
+            .await;
+        // The last that there is room for, and one more.
+        assert!(keep([4; 32], &[]).await.is_ok());
+        assert_eq!(keep([5; 32], &[]).await, Err(Error::TooManyWaiting));
+        assert_eq!(database.value(count).await, REQUESTS_IN_ALL.to_string());
+        // Someone with a request of their own gives up the oldest of it only for a new one.
+        assert_eq!(keep(BROWSER, &[OTHER]).await.map(|_| ()), Ok(()));
+        assert_eq!(database.value(count).await, REQUESTS_IN_ALL.to_string());
     }
 
     #[tokio::test]

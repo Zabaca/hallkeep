@@ -16,7 +16,7 @@ impl Pages for Drawn {
             PageProblem::RedirectAddress { app, reference } => {
                 Problem::AppAddress { app, reference }
             }
-            PageProblem::Unreadable => Problem::Unreadable,
+            PageProblem::Unreadable { reference } => Problem::AppRequest { reference },
             PageProblem::RequestOver => Problem::RequestOver,
             PageProblem::NotSetUp => Problem::NotSetUp,
             PageProblem::Failed {

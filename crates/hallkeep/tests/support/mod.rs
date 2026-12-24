@@ -211,7 +211,7 @@ impl Page {
 #[derive(Clone)]
 pub struct Browser {
     http: reqwest::Client,
-    base: String,
+    pub base: String,
     pub cookies: BTreeMap<String, String>,
     /// Sent with everything, in place of what the browser would send.
     pub headers: HeaderMap,
@@ -272,6 +272,12 @@ impl Browser {
 
     pub async fn get(&mut self, path: &str) -> Page {
         self.send(self.http.get(format!("{}{path}", self.base)))
+            .await
+    }
+
+    /// Only asks what `get` would be answered.
+    pub async fn head(&mut self, path: &str) -> Page {
+        self.send(self.http.head(format!("{}{path}", self.base)))
             .await
     }
 
@@ -365,12 +371,13 @@ impl Browser {
     }
 }
 
-/// The hidden field of the sign-in page.
+/// The hidden fields of the sign-in page, which are what its address holds.
 pub fn sign_in_fields(path: &str) -> Value {
-    match path.split_once("request=") {
-        Some((_, request)) => json!({ "request": request }),
-        None => json!({}),
-    }
+    let fields = path.split_once('?').map_or("", |(_, fields)| fields);
+    let fields = fields.split('&').filter_map(|field| field.split_once('='));
+    fields
+        .map(|(name, value)| (name.to_owned(), json!(value)))
+        .collect()
 }
 
 /// A passkey in software. What a real one would never do is set in its fields.

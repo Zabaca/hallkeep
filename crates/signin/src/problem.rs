@@ -59,6 +59,10 @@ pub enum Problem {
         app: String,
         reference: String,
     },
+    /// What an app sent with someone is no form, or a longer one than Hallkeep reads.
+    AppRequest {
+        reference: String,
+    },
     /// What someone was on the way to was finished, is too old, or was begun in another browser.
     RequestOver,
     TookTooLong,
@@ -119,9 +123,10 @@ impl Problem {
             | Self::PasskeyRefused { .. }
             | Self::PersonDisabled { .. }
             | Self::SignInAgain => StatusCode::FORBIDDEN,
-            Self::Unreadable | Self::AppUnknown { .. } | Self::AppAddress { .. } => {
-                StatusCode::BAD_REQUEST
-            }
+            Self::Unreadable
+            | Self::AppUnknown { .. }
+            | Self::AppAddress { .. }
+            | Self::AppRequest { .. } => StatusCode::BAD_REQUEST,
             Self::RequestOver => StatusCode::GONE,
             Self::TooLong => StatusCode::PAYLOAD_TOO_LARGE,
             Self::Fields(_) | Self::PasskeyNotMade => StatusCode::UNPROCESSABLE_ENTITY,
@@ -224,6 +229,11 @@ impl Problem {
                     reference: Some(reference),
                 };
             }
+            Self::AppRequest { .. } => (
+                "app_request_unreadable",
+                "Hallkeep could not read what the app sent",
+                "Nothing is wrong with your sign-in, and there is nothing for you to change. Whoever looks after the app can put it right: it has to send its request in the address, or as a form of at most 16 KiB (application/x-www-form-urlencoded).",
+            ),
             Self::RequestOver => (
                 "request_over",
                 "This sign-in is over",
@@ -267,7 +277,8 @@ impl Problem {
             reference: match self {
                 Self::PasskeyRefused { reference }
                 | Self::PersonDisabled { reference }
-                | Self::AppUnknown { reference } => Some(reference),
+                | Self::AppUnknown { reference }
+                | Self::AppRequest { reference } => Some(reference),
                 Self::Outage { reference, .. } | Self::Failed { reference } => reference.as_deref(),
                 _ => None,
             },
