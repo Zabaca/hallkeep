@@ -527,7 +527,8 @@ impl Management for Store {
             if !own.reaches(role) {
                 return Err(NotAllowed::AboveOwnRole.into());
             }
-            let mut expires_at = new.expires_at;
+            // As Postgres keeps it, so that the log and the row say the same.
+            let mut expires_at = new.expires_at.truncate_to_microsecond();
             if let Through::Key(own) = by.through() {
                 let end = tx.key(own).await?.expires_at;
                 if expires_at > end && !new.may_end_sooner {
@@ -1009,7 +1010,7 @@ mod tests {
         for (hash, asked, may_end_sooner, got) in [
             (2, own.expires_at, false, own.expires_at),
             (3, past, true, own.expires_at),
-            (4, shorter, true, shorter),
+            (4, shorter + Duration::nanoseconds(900), true, shorter),
         ] {
             let made = made(&by_key, hash, asked, may_end_sooner).await;
             assert_eq!(made, Ok((got, agent.clone())));
