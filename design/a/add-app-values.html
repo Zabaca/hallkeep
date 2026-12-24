@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connect Grafana, Northwind Dental</title>
+<link rel="stylesheet" href="register.css">
+<script src="register.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+<header class="head">
+<div class="org">Northwind Dental</div>
+<nav aria-label="Console"><a href="home.html">Home</a><a href="apps.html" aria-current="page">Apps</a><a href="people.html">People</a><a href="plan.html">Plans</a></nav>
+<div class="who">Ines Falk</div>
+</header>
+<main id="main">
+<section class="line title bare">
+<div class="m"><a href="add-app.html#filled">Back</a></div>
+<div class="e">
+<h1>Grafana is added. Now tell Grafana.</h1><p>It is open to <b>Clinicians</b> and <b>Operations</b>: 22 people. They can use it once Grafana has these values.</p>
+</div>
+</section>
+<section class="line open">
+<div class="m">1. Copy these</div>
+<div class="e">
+<p>They go into <code>grafana.ini</code>, under <code>[auth.generic_oauth]</code></p>
+<ul class="pairs">
+<li><span class="k"><code>client_id</code></span><span><code>grafana-7c2e91</code></span><button data-copy="grafana-7c2e91">Copy<span class="vh"> <code>client_id</code></span></button></li>
+<li><span class="k"><code>client_secret</code></span><span><code>hk_example_not_a_secret</code></span><button data-copy="hk_example_not_a_secret">Copy<span class="vh"> <code>client_secret</code></span></button></li>
+<li><span class="k"><code>auth_url</code></span><span><code>https://login.northwind.example/authorize</code></span><button data-copy="https://login.northwind.example/authorize">Copy<span class="vh"> <code>auth_url</code></span></button></li>
+<li><span class="k"><code>token_url</code></span><span><code>https://login.northwind.example/token</code></span><button data-copy="https://login.northwind.example/token">Copy<span class="vh"> <code>token_url</code></span></button></li>
+<li><span class="k"><code>api_url</code></span><span><code>https://login.northwind.example/userinfo</code></span><button data-copy="https://login.northwind.example/userinfo">Copy<span class="vh"> <code>api_url</code></span></button></li>
+</ul>
+<p><b>Copy the secret now.</b> It is not shown again; you can always make a new one.</p>
+<div class="row"><button class="go" data-copy="[auth.generic_oauth]
+enabled = true
+client_id = grafana-7c2e91
+client_secret = hk_example_not_a_secret
+auth_url = https://login.northwind.example/authorize
+token_url = https://login.northwind.example/token
+api_url = https://login.northwind.example/userinfo">Copy all five as text</button><a href="#">Where this goes in Grafana</a></div>
+</div>
+</section>
+<section class="line ">
+<div class="m">2. Restart Grafana</div>
+<div class="e">
+<p>It reads the file only when it starts.</p>
+</div>
+</section>
+<section class="line ">
+<div class="m">3. Test it</div>
+<div class="e">
+<p>You go through a real sign-in, and see each step. The 22 people notice nothing.</p>
+<div class="row"><a class="btn" href="add-app-test.html">Test sign-in</a></div>
+</div>
+</section>
+</main>
+</body>
+</html>

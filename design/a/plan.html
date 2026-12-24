@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A plan from ops-agent, Northwind Dental</title>
+<link rel="stylesheet" href="register.css">
+<script src="register.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+<header class="head">
+<div class="org">Northwind Dental</div>
+<nav aria-label="Console"><a href="home.html">Home</a><a href="apps.html">Apps</a><a href="people.html">People</a><a href="plan.html" aria-current="page">Plans</a></nav>
+<div class="who">Ines Falk</div>
+</header>
+<main id="main">
+<section class="line title bare">
+<div class="m">Today, 08:50</div>
+<div class="e">
+<h1>An agent wants to change 4 things</h1><p><span class="agent">ops-agent</span> drew this up from 3 files. <b>Nothing has happened yet.</b> Apply all four, or refuse and none of them happen.</p>
+</div>
+</section>
+<section class="line ">
+<div class="m">1. Add</div>
+<div class="e">
+<h2>Add <b>Vaultwarden</b>, open to <b>Operations</b>.</h2><p>8 people will see a new app, a place to keep shared passwords, at <code>vault.northwind.example</code></p>
+</div>
+</section>
+<section class="line ">
+<div class="m">2. Change</div>
+<div class="e">
+<h2>Let <b>Grafana</b> also use port <ins><span class="vh">new: </span>3000</ins></h2><p>This would fix the sign-ins refused this morning. <a href="app.html#difference">See them</a></p>
+</div>
+</section>
+<section class="line ">
+<div class="m">3. Change</div>
+<div class="e">
+<h2>A sign-in to <b>Paperless</b> lasts <del><span class="vh">was </span>30 days</del> <ins><span class="vh">will be </span>12 hours</ins></h2><p>22 people will sign in to Paperless about once a day, not once a month.</p>
+</div>
+</section>
+<section class="line ">
+<div class="m"><span class="red">4. Take away</span></div>
+<div class="e">
+<h2><b>Nextcloud</b> is open to <del><span class="vh">no longer </span>Clinicians and</del> Operations</h2><p><b class="red">14 people lose it</b>, and 9 of them used it this week. The 8 in Operations keep it. Their files stay where they are.</p>
+</div>
+</section>
+<section class="line open">
+<div class="m">Your answer</div>
+<div class="e">
+<label class="pick" data-hide-when-answered><input type="checkbox" data-must="apply"> <span>I have seen that 14 people lose Nextcloud.</span></label>
+<div class="answer"><div class="row"><button class="go" id="apply" disabled data-say="Applied. All 4 changes are made, and ops-agent has been told.">Apply all 4 changes</button><button data-say="Refused. Nothing was changed, and ops-agent has been told.">Refuse the plan</button></div><div class="signature"><span>No answer yet</span></div></div>
+<p class="soft">If anything named here changes before you answer, this plan can no longer be applied and <span class="agent">ops-agent</span> has to draw up a new one.</p>
+</div>
+</section>
+<section class="line ">
+<div class="m">Advanced</div>
+<div class="e">
+<details id="advanced"><summary><span>The same plan as the files say it</span></summary>
+<ul class="pairs">
+<li><span class="k"><code>vault.toml</code></span><span><ins><code>[app.vaultwarden]</code></ins></span></li>
+<li><span class="k"><code>grafana.toml</code></span><span><code>redirect_addresses</code> <ins><code>https://grafana.northwind.example:3000/login/generic_oauth</code></ins></span></li>
+<li><span class="k"><code>files.toml</code></span><span><code>app.paperless.session</code> <del><code>"30d"</code></del> <ins><code>"12h"</code></ins></span></li>
+<li><span class="k"><code>files.toml</code></span><span><code>app.nextcloud.access</code> <del><code>"clinicians"</code></del></span></li>
+</ul><p class="soft">Plan <code>pl_7f3a</code></p></details>
+</div>
+</section>
+</main>
+</body>
+</html>
