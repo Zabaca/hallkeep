@@ -18,7 +18,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 04 | First admin with a passkey, sign-in pages | 03 | merged |
 | 05 | API and command line: add an app, give access | 03 | merged |
 | 05b | Changes never hold up signing in | 05 | doing |
-| 06 | OpenID Connect: code flow, discovery, userinfo | 05 | doing |
+| 06 | OpenID Connect: code flow, discovery, userinfo | 05 | review |
 | 07 | Container image, real Grafana, OpenID suite | 06 | doing |
 | | **2. Company login** | | |
 | 10 | Contract: schema, types, routes, dependencies for stage 2 | 07 | todo |
