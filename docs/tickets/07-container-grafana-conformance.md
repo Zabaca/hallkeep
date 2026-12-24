@@ -29,7 +29,7 @@ Built 2026-12-24. `docker compose up` starts Hallkeep from nothing and prints it
 | Plan | Passed | Passed with a warning | A picture to look at | Not run by the suite | Failed |
 |---|---|---|---|---|---|
 | Config | 1 of 1 | 0 | 0 | 0 | 0 |
-| Basic | 22 of 32 | 1 | 4 | 5 | 0 |
+| Basic | 25 of 35 | 1 | 4 | 5 | 0 |
 
 Each of the ten that is not a plain pass has its reason in `conformance/expected.json`. The warning: the scope `profile` can stand for 14 claims, and Hallkeep knows only the name. Not run: the scopes address and phone (three modules), request objects, and refresh tokens, which ticket 11 adds.
 
@@ -54,7 +54,7 @@ Packed, the image is 19 MB. All memory is the program's alone, without Postgres.
 | 35 | Grafana reads the ID token first and takes a role from it even when the groups are only at userinfo, so it needs `--groups-in-id-token`. It refuses a sign-in that would make its last admin a viewer |
 | 52 | `scripts/measure` is a start |
 
-**What they found in our code:** nothing that is wrong. All 32 modules came out as they do now at the first run. To know that the runner would notice, the nonce was left out of the ID token and `prompt=login` was passed over: the suite failed both.
+**What they found in our code:** nothing that is wrong. All 36 modules came out as they do now at the first run. To know that the runner would notice, the nonce was left out of the ID token and `prompt=login` was passed over: the suite failed both.
 
 **Decided here**
 

@@ -17,6 +17,7 @@ finish() {
 }
 trap finish EXIT
 
+rm -rf results
 bun install --frozen-lockfile --silent
 bunx playwright install chromium-headless-shell
 docker compose down --volumes
