@@ -15,7 +15,7 @@ use crate::caller::failed;
 use crate::description::Shape;
 use crate::groups::PEOPLE;
 use crate::problem::{Code, Problem};
-use crate::route::{Answer, Call, Parameter, Route, a_reference, an_id, page};
+use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, an_id, page};
 use crate::shown::{List, Short, Who};
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
@@ -35,16 +35,19 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
                 name: "app",
                 what: "Only to this app. Its id or its short name.",
                 example: "grafana-prod",
+                takes: Takes::Text,
             },
             Parameter {
                 name: "person",
                 what: "Only what was given to this person directly, and not to their groups. Their id.",
                 example: "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                takes: Takes::Id,
             },
             Parameter {
                 name: "group",
                 what: "Only what was given to this group. Its id or its short name.",
                 example: "staff",
+                takes: Takes::Text,
             },
         ]),
         Route::inside(
@@ -78,11 +81,13 @@ pub struct Access {
     id: Uuid,
     app: Short,
     /// Whom it was given to. Null when that is a group.
+    #[schema(required = true)]
     person: Option<Who>,
     /// Which group it was given to. Null when that is a person.
+    #[schema(required = true)]
     group: Option<Short>,
     /// What it makes them in the app. Null when it says nothing about that.
-    #[schema(example = json!(null))]
+    #[schema(required = true, example = json!(null))]
     role: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]

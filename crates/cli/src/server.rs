@@ -1,5 +1,6 @@
 //! The requests to a Hallkeep, and what comes back in the place of an answer.
 
+use std::collections::HashSet;
 use std::error::Error;
 use std::time::Duration;
 
@@ -21,6 +22,9 @@ const TRIES: u8 = 4;
 
 /// The most that one answer lists.
 const PART: usize = 200;
+/// The most that is read of one answer. The longest that Hallkeep gives, a full part of a list, is far
+/// below it.
+const LONGEST_ANSWER: usize = 32 * 1024 * 1024;
 
 pub struct Server {
     http: reqwest::Client,
@@ -38,6 +42,8 @@ pub struct Ask<'a> {
     query: Vec<(&'a str, String)>,
     headers: Vec<(&'static str, String)>,
     body: Option<Value>,
+    /// What to do when it is not known whether it was done.
+    if_lost: &'static str,
 }
 
 impl<'a> Ask<'a> {
@@ -48,6 +54,7 @@ impl<'a> Ask<'a> {
             query: Vec::new(),
             headers: Vec::new(),
             body: None,
+            if_lost: "Look whether it was done before you try again.",
         }
     }
 
@@ -79,7 +86,16 @@ impl<'a> Ask<'a> {
         self
     }
 
+    /// For what the server does only once for each key, whether one is given or not.
     pub fn once(mut self, key: Option<&str>) -> Self {
+        self.if_lost = match key {
+            Some(_) => {
+                "Send the same again, with the same --idempotency-key. If it was done, it is not done twice."
+            }
+            None => {
+                "Look whether it was done before you try again. With an --idempotency-key from the start, sending the same again is safe."
+            }
+        };
         let key = key.map(|key| ("idempotency-key", key.to_owned()));
         self.headers.extend(key);
         self
@@ -155,6 +171,7 @@ impl Server {
     pub async fn list<'a>(&self, ask: impl Fn() -> Ask<'a>, most: usize) -> Result<Value, Problem> {
         let mut items = Vec::new();
         let mut next: Option<String> = None;
+        let mut seen = HashSet::new();
         loop {
             let part = (most - items.len()).min(PART);
             let ask = ask()
@@ -172,6 +189,9 @@ impl Server {
                 .map(str::to_owned);
             if next.is_none() || nothing || items.len() >= most {
                 return Ok(json!({ "items": items, "next": next }));
+            }
+            if !next.iter().all(|next| seen.insert(next.clone())) {
+                return Err(self.not_hallkeep("a list that goes round in a circle"));
             }
         }
     }
@@ -201,7 +221,7 @@ impl Server {
                 request = request.json(body);
             }
             let sent = request.send().await;
-            let response = sent.map_err(|error| self.no_answer(&error, &ask.method))?;
+            let response = sent.map_err(|error| self.no_answer(&error, ask))?;
             if response.status() == StatusCode::TOO_MANY_REQUESTS
                 && tries < TRIES
                 && let Some(wait) = wait(&response)
@@ -210,11 +230,11 @@ impl Server {
                 tokio::time::sleep(wait).await;
                 continue;
             }
-            return self.read(response, &ask.method).await;
+            return self.read(response, ask).await;
         }
     }
 
-    async fn read(&self, response: Response, method: &Method) -> Result<Value, Problem> {
+    async fn read(&self, mut response: Response, ask: &Ask<'_>) -> Result<Value, Problem> {
         let status = response.status();
         let header = |name| {
             let value = response.headers().get(name);
@@ -233,9 +253,14 @@ impl Server {
             ));
         }
         let kind = header(CONTENT_TYPE).unwrap_or_else(|| "nothing it names".to_owned());
-        let body = response.text().await;
-        let body = body.map_err(|error| self.no_answer(&error, method))?;
-        let answer = serde_json::from_str(&body).ok();
+        let mut body = Vec::new();
+        while let Some(part) = response.chunk().await.transpose() {
+            body.extend(part.map_err(|error| self.no_answer(&error, ask))?);
+            if body.len() > LONGEST_ANSWER {
+                return Err(self.not_hallkeep("more than any answer of Hallkeep has"));
+            }
+        }
+        let answer = serde_json::from_slice(&body).ok();
         if status.is_success() {
             answer.filter(Value::is_object)
         } else {
@@ -265,7 +290,7 @@ impl Server {
         )
     }
 
-    fn no_answer(&self, error: &reqwest::Error, method: &Method) -> Problem {
+    fn no_answer(&self, error: &reqwest::Error, ask: &Ask<'_>) -> Problem {
         let shown = self.shown();
         if error.is_connect() {
             return Problem::new(
@@ -275,7 +300,7 @@ impl Server {
                 "Nothing was done. Check the address, and whether Hallkeep runs there.",
             );
         }
-        if method == Method::GET {
+        if ask.method == Method::GET {
             return Problem::new(
                 Exit::Later,
                 "answer_lost",
@@ -290,7 +315,7 @@ impl Server {
                 "The answer of {shown} did not arrive ({}), so this may or may not have been done.",
                 cause(error)
             ),
-            "Look whether it was done before you try again. With the same --idempotency-key, trying again is safe.",
+            ask.if_lost,
         )
     }
 }

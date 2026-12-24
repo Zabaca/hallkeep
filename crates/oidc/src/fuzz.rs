@@ -2,7 +2,7 @@
 //! that is. Each panics when it does not.
 
 use axum::http::HeaderValue;
-use hallkeep_core::{AppId, ConnectedApp, Named, OrganizationId};
+use hallkeep_core::{AppId, ConnectedApp, Mention, OrganizationId};
 use url::Url;
 
 use crate::parameters::Parameters;
@@ -18,9 +18,10 @@ const REGISTERED: [&str; 3] = [
 
 fn app(secret: bool) -> ConnectedApp {
     ConnectedApp {
-        app: Named {
+        app: Mention {
             id: AppId::new(),
-            name: "Wiki".to_owned(),
+            name: "wiki".to_owned(),
+            title: "Wiki".to_owned(),
         },
         owner: OrganizationId::new(),
         client_id: "wiki".to_owned(),

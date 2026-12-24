@@ -1,6 +1,6 @@
 //! What the answers of several routes are made of.
 
-use hallkeep_core::{Listed, Mention, Named, Role};
+use hallkeep_core::{AgentId, Listed, Maker, MembershipId, Mention, Named, Role};
 use serde::Serialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -9,16 +9,16 @@ use uuid::Uuid;
 #[derive(Serialize, ToSchema)]
 pub struct List<T: ToSchema> {
     pub items: Vec<T>,
-    /// Send this as `after` to go on. Null when there is nothing after these.
-    #[schema(example = json!(null))]
-    pub next: Option<Uuid>,
+    /// Send this as `after`, just as it is, to go on. Null when there is nothing after these.
+    #[schema(required = true, example = json!(null))]
+    pub next: Option<String>,
 }
 
 impl<T: ToSchema> List<T> {
-    pub fn of<R>(listed: Listed<R>, id: fn(&R) -> Uuid, show: fn(R) -> T) -> Self {
+    pub fn of<R>(listed: Listed<R>, id: fn(&R) -> Uuid, show: impl Fn(R) -> T) -> Self {
         let last = listed.items.last().map(id);
         Self {
-            next: last.filter(|_| listed.more),
+            next: last.filter(|_| listed.more).map(|id| id.to_string()),
             items: listed.items.into_iter().map(show).collect(),
         }
     }
@@ -60,6 +60,47 @@ impl Who {
             id: id(named.id),
             name: named.name,
         }
+    }
+}
+
+/// Who did something.
+#[derive(Serialize, ToSchema)]
+#[schema(as = Actor)]
+pub struct ActorShown {
+    pub kind: ActorKind,
+    /// Of the agent, or of the person's place in this organization. Null for the others.
+    #[schema(required = true, example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    pub id: Option<Uuid>,
+    /// Null for `operator` and `system`.
+    #[schema(required = true, example = "deploy-agent")]
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(example = "agent")]
+pub enum ActorKind {
+    Person,
+    /// A program with a key.
+    Agent,
+    /// Whoever runs Hallkeep, at the machine itself.
+    Operator,
+    /// Hallkeep on its own.
+    System,
+}
+
+impl From<Maker> for ActorShown {
+    fn from(maker: Maker) -> Self {
+        let (kind, who) = match maker {
+            Maker::Person(person) => (
+                ActorKind::Person,
+                Some(Who::of(person, MembershipId::as_uuid)),
+            ),
+            Maker::Agent(agent) => (ActorKind::Agent, Some(Who::of(agent, AgentId::as_uuid))),
+            Maker::Operator => (ActorKind::Operator, None),
+        };
+        let (id, name) = who.map(|who| (who.id, who.name)).unzip();
+        Self { kind, id, name }
     }
 }
 

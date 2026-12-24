@@ -290,6 +290,9 @@ async fn whoever_gets_it_wrong_is_told_what_to_do() {
     owner
         .types("app change wiki --title Wiki --if-version 7")
         .bad(6, "version_old");
+    owner
+        .types("app new-secret wiki --if-version 7")
+        .bad(6, "version_old");
     let said = owner.types("app remove wiki --if-version 7");
     assert!(said.bad(6, "version_old").contains("--if-version 1"));
     owner.types("access grant --app wiki --group staff").good();
@@ -385,6 +388,12 @@ async fn whoever_has_no_good_key_or_server_is_told_which() {
 
 /// A server that gives the same answer to everyone, and tells what it was asked.
 fn answers(answer: String) -> (String, mpsc::Receiver<String>) {
+    answers_with(move |_| answer.clone())
+}
+
+fn answers_with(
+    answer: impl Fn(&str) -> String + Send + 'static,
+) -> (String, mpsc::Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
     let (asked, heard) = mpsc::channel();
@@ -394,7 +403,7 @@ fn answers(answer: String) -> (String, mpsc::Receiver<String>) {
             let mut request = [0; 4096];
             let read = stream.read(&mut request).unwrap();
             let request = String::from_utf8_lossy(&request[..read]).into_owned();
-            let _ = stream.write_all(answer.as_bytes());
+            let _ = stream.write_all(answer(&request).as_bytes());
             if asked.send(request).is_err() {
                 break;
             }
@@ -408,6 +417,38 @@ fn answer(status: &str, header: &str, body: &str) -> String {
     format!(
         "HTTP/1.1 {status}\r\n{header}\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n{body}"
     )
+}
+
+/// What answers can be anything, so neither its length nor its number of parts is believed.
+#[test]
+fn no_server_keeps_the_command_reading() {
+    let json = "content-type: application/json";
+    let long = "x".repeat(40 * 1024 * 1024);
+    let long = format!("{{\"organizations\": [{{\"id\": \"{long}\"}}]}}");
+    let circle = "{\"organizations\": [{\"id\": \"a\"}], \"items\": [{}], \"next\": \"b\"}";
+    for body in [&long, circle] {
+        let (address, _heard) = answers(answer("200 OK", json, body));
+        let someone = Someone::with(&address, "hk_key_hunter2");
+        someone.types("app list").bad(1, "not_hallkeep");
+    }
+}
+
+/// Nothing is advised that the command does not take.
+#[test]
+fn a_change_whose_answer_is_lost_says_how_to_go_on() {
+    let (address, _heard) = answers_with(|request| {
+        let me = "{\"organizations\": [{\"id\": \"a\"}]}";
+        if request.starts_with("POST") {
+            return String::new();
+        }
+        answer("200 OK", "content-type: application/json", me)
+    });
+    let someone = Someone::with(&address, "hk_key_hunter2");
+    let lost = |line: &str| someone.types(line).bad(1, "answer_lost");
+    assert!(!lost("app new-secret wiki").contains("--idempotency-key"));
+    assert!(lost("group add staff").contains("--idempotency-key from the start"));
+    let said = lost("group add staff --idempotency-key first");
+    assert!(said.contains("with the same --idempotency-key"));
 }
 
 #[test]
@@ -574,6 +615,21 @@ async fn the_first_key_is_made_at_the_machine_and_says_what_is_wrong() {
         let (good, said) = run(&words);
         assert!(!good && said.contains(code), "{said}");
     }
+    let someone = Someone::new();
+    for days in ["0", "9999"] {
+        let line = format!("key create --owner --days {days}");
+        let said = someone.types(&line).bad(2, "value_wrong");
+        assert!(said.contains("Give --days a number from 1 to 365"));
+    }
+    for flag in [
+        "--server https://login.example.com",
+        "--key a",
+        "--profile a",
+    ] {
+        let line = format!("key create --owner {flag}");
+        let said = someone.types(&line).bad(2, "owner_and_server_given");
+        assert!(said.contains("machine that Hallkeep runs on"));
+    }
     let made = "SELECT count(*) FROM keys";
     assert_eq!(server.database.value(made).await, "0");
     let (good, said) = run(&["key", "create", "boss", "--owner"]);
@@ -582,6 +638,12 @@ async fn the_first_key_is_made_at_the_machine_and_says_what_is_wrong() {
     let said = boss.types("audit --kind key_made").good();
     assert!(said.contains("Whoever runs Hallkeep made a key for the agent boss."));
     boss.types("key create helper --role admin").good();
+    let said = boss.types("key list").good();
+    assert!(said.contains("at the machine") && said.contains("agent boss"));
+    let said = boss
+        .types("key create later --role admin --days 91")
+        .bad(4, "outlives_own_key");
+    assert!(said.contains("--days") && said.contains("at most 89"));
     let (good, said) = run(&["key", "create", "helper", "--owner"]);
     assert!(!good && said.contains("[agent_has_another_role]"), "{said}");
 }

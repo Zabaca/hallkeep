@@ -464,7 +464,7 @@ async fn nobody_is_sent_to_an_address_that_is_not_the_apps() {
             assert_eq!(said["sent"], address);
             assert_eq!(said["allowed"], json!([app.redirect]));
             assert_eq!(
-                (&said["told"], &said["app"]["name"]),
+                (&said["told"], &said["app"]["title"]),
                 (&json!(true), &json!("Wiki"))
             );
         }

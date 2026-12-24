@@ -176,8 +176,9 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
             let ask = ask.if_version(change.version.if_version);
             Ok(Said::new(server.ask(ask).await?, app_shown))
         }
-        AppCommand::NewSecret { app } => {
+        AppCommand::NewSecret { app, version } => {
             let ask = Ask::post(&["apps", named(app)?, "secret"], json!({}));
+            let ask = ask.if_version(version.if_version);
             Ok(Said::new(server.ask(ask).await?, |app| {
                 let begins = format!(
                     "The app {} has a new secret, and the one before has stopped working. Nobody can sign in to it until it has this one:",
@@ -654,10 +655,19 @@ async fn key<M: Args>(server: &Server, command: &KeyCommand<M>) -> Done {
                         time(key, "/expires_at"),
                         used.filter(|used| !used.is_empty())
                             .unwrap_or_else(|| "never".to_owned()),
+                        maker(key),
                         text(key, "/id"),
                     ]
                 });
-                let headings = ["AGENT", "ROLE", "STATE", "UNTIL", "LAST USED", "ID"];
+                let headings = [
+                    "AGENT",
+                    "ROLE",
+                    "STATE",
+                    "UNTIL",
+                    "LAST USED",
+                    "MADE BY",
+                    "ID",
+                ];
                 table(headings, rows.collect())
             }))
         }
@@ -673,10 +683,21 @@ async fn key<M: Args>(server: &Server, command: &KeyCommand<M>) -> Done {
     }
 }
 
+/// Who made a key. Whoever did it at the machine itself has no name.
+fn maker(key: &Value) -> String {
+    let kind = text(key, "/made_by/kind");
+    if kind == "operator" {
+        return "at the machine".to_owned();
+    }
+    format!("{kind} {}", text(key, "/made_by/name"))
+}
+
 async fn create_key<M: Args>(server: &Server, new: &KeyToCreate<M>) -> Done {
-    let mut body = json!({ "agent": new.agent, "expires_in_days": new.days });
-    if let (Some(role), Some(body)) = (&new.role, body.as_object_mut()) {
-        body.insert("role".to_owned(), json!(role));
+    let mut body = json!({ "agent": new.agent });
+    if let Some(body) = body.as_object_mut() {
+        body.extend(new.role.iter().map(|role| ("role".to_owned(), json!(role))));
+        let days = new.days.iter();
+        body.extend(days.map(|days| ("expires_in_days".to_owned(), json!(days))));
     }
     let once = new.once.idempotency_key.as_deref();
     let key = server.ask(Ask::post(&["keys"], body).once(once)).await?;

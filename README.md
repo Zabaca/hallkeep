@@ -24,7 +24,7 @@ Then add an app, from another terminal on the same machine with the same variabl
 ```sh
 target/debug/hallkeep key create --owner
 export HALLKEEP_SERVER=http://localhost:8080
-export HALLKEEP_KEY=hk_key_...
+read -rs HALLKEEP_KEY && export HALLKEEP_KEY    # paste the key here, and press Enter
 target/debug/hallkeep app add wiki --redirect https://wiki.example.com/callback
 target/debug/hallkeep group add staff
 target/debug/hallkeep access grant --app wiki --group staff
@@ -32,6 +32,8 @@ target/debug/hallkeep audit
 ```
 
 `app add` prints what the app's own settings page asks for. An app that takes the address of its login server and finds the rest itself needs only that, the client id and the secret.
+
+`read` waits for the key and shows nothing, so that the key is in no history of the shell. `hallkeep profile save` then keeps both for the next time, in a file that only you can read.
 
 These commands take `--json`, and their exit code says what kind of thing went wrong (`hallkeep --help`). Programs can call the API themselves: a running Hallkeep describes it at `/api/openapi.json`, and [docs/api/openapi.json](docs/api/openapi.json) is the same text.
 

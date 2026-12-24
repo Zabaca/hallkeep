@@ -54,7 +54,7 @@
 //!
 //! ```compile_fail,E0451
 //! # use hallkeep_core::*;
-//! fn let_in(app: Named<AppId>, person: PersonId, session: SessionId, place: Place) -> Granted {
+//! fn let_in(app: Mention<AppId>, person: PersonId, session: SessionId, place: Place) -> Granted {
 //!     Granted {
 //!         app,
 //!         app_owner: place.organization,
@@ -107,9 +107,9 @@ pub use id::{
     OrganizationId, PersonId, RequestId, RoleId, SessionId, StepId,
 };
 pub use manage::{
-    App, AppChange, Failure, Grant, GrantFilter, Holder, Key, Listed, Made, Management, Member,
-    MemberFilter, Mention, NewApp, NewKey, ONCE_LASTS, OidcConnection, Once, Page, Ref, Thing,
-    Whoami,
+    App, AppChange, Failure, Grant, GrantFilter, Holder, Key, Listed, Made, Maker, Management,
+    Member, MemberFilter, Mention, NewApp, NewKey, ONCE_LASTS, OidcConnection, Once, Page, Ref,
+    Thing, Whoami,
 };
 pub use oidc::{
     ClaimsAsked, CodeIssued, CodeRow, CodeTaken, ConnectedApp, Connections, NewCode, OidcAddresses,

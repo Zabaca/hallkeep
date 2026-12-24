@@ -4,7 +4,7 @@
 use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use hallkeep_core::{Event, Named, Outage, RequestFault};
+use hallkeep_core::{Event, Mention, Outage, RequestFault};
 use serde::Serialize;
 
 use crate::parameters::cleaned;
@@ -53,7 +53,7 @@ impl Wrong {
         }
     }
 
-    pub fn event(&self, app: Option<Named<hallkeep_core::AppId>>) -> Event {
+    pub fn event(&self, app: Option<Mention<hallkeep_core::AppId>>) -> Event {
         Event::AppRequestRefused {
             app,
             why: self.why,

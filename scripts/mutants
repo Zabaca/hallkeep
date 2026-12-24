@@ -28,6 +28,10 @@ cargo mutants --in-diff target/mutants.diff --output target "$@" || code=$?
 # 3 means a mutant ran into the time limit, usually in an endless loop. That is noticed, not
 # survived. But 3 also hides survivors, so those are read from the list.
 if [ "$code" -eq 3 ] && [ ! -s target/mutants.out/missed.txt ]; then code=0; fi
+if [ -s target/mutants.out/timeout.txt ]; then
+  echo "scripts/mutants: these ran into the time limit. Look whether each is an endless loop; if not, no test has judged it:" >&2
+  cat target/mutants.out/timeout.txt >&2
+fi
 if [ "$code" -ne 0 ]; then
   echo "scripts/mutants: failed. A survivor needs a test that notices it, or a line in .cargo/mutants.toml that says why not." >&2
 fi

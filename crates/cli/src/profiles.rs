@@ -1,6 +1,7 @@
 //! Servers with their keys, kept in a file that only its owner may read.
 
 use std::collections::BTreeMap;
+use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -79,6 +80,7 @@ impl Profiles {
     }
 
     pub fn save(&self, name: &str, profile: Profile) -> Result<PathBuf, Problem> {
+        let _alone = self.alone()?;
         let mut all = self.read()?;
         all.insert(name.to_owned(), profile);
         self.write(&all)
@@ -86,6 +88,10 @@ impl Profiles {
 
     /// Whether there was one with this name.
     pub fn remove(&self, name: &str) -> Result<bool, Problem> {
+        if !self.read()?.contains_key(name) {
+            return Ok(false);
+        }
+        let _alone = self.alone()?;
         let mut all = self.read()?;
         let there = all.remove(name).is_some();
         if there {
@@ -94,16 +100,45 @@ impl Profiles {
         Ok(there)
     }
 
+    /// Waits until no other command changes the profiles, and keeps others waiting until what it
+    /// gives is dropped. The lock is on a file of its own, since the other is replaced each time.
+    fn alone(&self) -> Result<Option<File>, Problem> {
+        let mut lock = None;
+        self.changing(|file, _| {
+            let mut options = File::options();
+            let options = options.create(true).append(true);
+            let held = options.open(file.with_extension("lock"))?;
+            match held.lock() {
+                // Some shared folders have no locks. Saving there is still better than not.
+                Err(error) if error.kind() == io::ErrorKind::Unsupported => {}
+                done => done?,
+            }
+            lock = Some(held);
+            Ok(())
+        })?;
+        Ok(lock)
+    }
+
     /// The file changes as a whole or not at all, and nobody else can read it at any moment.
     fn write(&self, all: &BTreeMap<String, Profile>) -> Result<PathBuf, Problem> {
-        let write = |file: &Path| {
-            let folder = file.parent().unwrap_or(Path::new("."));
-            make_folder(folder)?;
+        self.changing(|file, folder| {
             let mut whole = NamedTempFile::new_in(folder)?;
             whole.write_all(format!("{:#}\n", serde_json::to_value(all)?).as_bytes())?;
             whole.as_file().sync_all()?;
             whole.persist(file)?;
             Ok(())
+        })
+    }
+
+    /// Does something with the file and its folder, which is there by then.
+    fn changing(
+        &self,
+        change: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    ) -> Result<PathBuf, Problem> {
+        let write = |file: &Path| {
+            let folder = file.parent().unwrap_or(Path::new("."));
+            make_folder(folder)?;
+            change(file, folder)
         };
         let Some(file) = &self.file else {
             return Err(Problem::usage(
@@ -189,6 +224,24 @@ mod tests {
         std::fs::write(&file, "{\"default\": \"hunter2\"}").unwrap();
         let refused = profiles.read().err().unwrap();
         assert!(!refused.to_string().contains("hunter2"));
+    }
+
+    #[test]
+    fn those_saved_at_once_are_all_kept() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("hallkeep/profiles.json");
+        std::thread::scope(|all| {
+            for at in 0..20 {
+                let profiles = Profiles::at(file.clone());
+                all.spawn(move || {
+                    profiles.save(&format!("p{at}"), profile("one")).unwrap();
+                    if at % 2 == 0 {
+                        assert!(profiles.remove(&format!("p{at}")).unwrap());
+                    }
+                });
+            }
+        });
+        assert_eq!(Profiles::at(file).read().unwrap().len(), 10);
     }
 
     #[test]

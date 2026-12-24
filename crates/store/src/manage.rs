@@ -6,7 +6,7 @@ use hallkeep_core::{
     AccessId, Acting, Actor, AgentId, App, AppChange, AppId, Entry, EntryFilter, EntryId, Event,
     Failure, Grant, GrantFilter, Group, GroupId, Holder, Key, KeyId, Listed, Made, Management,
     Member, MemberFilter, MembershipId, Mention, Named, NewApp, NewGroup, NewKey, NotAllowed,
-    ONCE_LASTS, Once, OrganizationId, Page, Permission, Ref, Role, Session, Thing, Whoami,
+    ONCE_LASTS, Once, OrganizationId, Page, Permission, Ref, Role, Session, Thing, Through, Whoami,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -258,7 +258,7 @@ impl Management for Store {
             }
             let group = tx.create_group(id, new).await?;
             let event = Event::GroupAdded {
-                group: named(&group),
+                group: group_named(&group),
             };
             tx.record(by.actor(), &event).await?;
             Ok((tx, Made::Now(group)))
@@ -273,7 +273,7 @@ impl Management for Store {
                 return Err(missing(Thing::Group));
             }
             let event = Event::GroupRemoved {
-                group: named(&group),
+                group: group_named(&group),
             };
             tx.record(by.actor(), &event).await?;
             Ok((tx, group))
@@ -292,7 +292,7 @@ impl Management for Store {
             let member = tx.person_now(person).await?;
             tx.add_group_member(group.id, person).await?;
             let event = Event::GroupMemberAdded {
-                group: named(&group),
+                group: group_named(&group),
                 member,
             };
             tx.record(by.actor(), &event).await?;
@@ -315,7 +315,7 @@ impl Management for Store {
                 return Err(Failure::NotInGroup.into());
             }
             let event = Event::GroupMemberRemoved {
-                group: named(&group),
+                group: group_named(&group),
                 member,
             };
             tx.record(by.actor(), &event).await?;
@@ -356,7 +356,9 @@ impl Management for Store {
             }
             tx.create_app(id, new).await?;
             let app = tx.app(&Ref::Id(id)).await?;
-            let event = Event::AppAdded { app: title(&app) };
+            let event = Event::AppAdded {
+                app: app_named(&app),
+            };
             tx.record(by.actor(), &event).await?;
             Ok((tx, Made::Now(app)))
         })
@@ -382,7 +384,7 @@ impl Management for Store {
             }
             tx.save_app(&becomes, now).await?;
             let event = Event::AppChanged {
-                app: title(&becomes),
+                app: app_named(&becomes),
                 changes,
             };
             tx.record(by.actor(), &event).await?;
@@ -396,21 +398,31 @@ impl Management for Store {
         self.change(by, Permission::ManageApps, |mut tx, _| async move {
             let app = tx.app_to_change(app, version).await?;
             tx.delete_app(app.id).await?;
-            let event = Event::AppRemoved { app: title(&app) };
+            let event = Event::AppRemoved {
+                app: app_named(&app),
+            };
             tx.record(by.actor(), &event).await?;
             Ok((tx, app))
         })
         .await
     }
 
-    async fn new_app_secret(&self, by: &Acting, app: &Ref<AppId>, secret: [u8; 32]) -> Result<App> {
+    async fn new_app_secret(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        version: Option<i64>,
+        secret: [u8; 32],
+    ) -> Result<App> {
         self.change(by, Permission::ManageApps, |mut tx, _| async move {
-            let app = tx.app_to_change(app, None).await?;
+            let app = tx.app_to_change(app, version).await?;
             if app.oidc.public {
                 return Err(Failure::AppIsPublic.into());
             }
             tx.set_app_secret(app.id, &secret).await?;
-            let event = Event::AppSecretMade { app: title(&app) };
+            let event = Event::AppSecretMade {
+                app: app_named(&app),
+            };
             tx.record(by.actor(), &event).await?;
             let app = tx.app(&Ref::Id(app.id)).await?;
             Ok((tx, app))
@@ -456,8 +468,8 @@ impl Management for Store {
             tx.create_grant(id, app.id, &to).await?;
             let grant = tx.grant(id).await?;
             let event = Event::AccessGiven {
-                app: title(&app),
-                to: holder(&grant),
+                app: app_named(&app),
+                to: grant.to.clone(),
             };
             tx.record(by.actor(), &event).await?;
             Ok((tx, Made::Now(grant)))
@@ -472,11 +484,8 @@ impl Management for Store {
                 return Err(missing(Thing::Access));
             }
             let event = Event::AccessTaken {
-                app: Named {
-                    id: grant.app.id,
-                    name: grant.app.title.clone(),
-                },
-                from: holder(&grant),
+                app: grant.app.clone(),
+                from: grant.to.clone(),
             };
             tx.record(by.actor(), &event).await?;
             Ok((tx, grant))
@@ -518,6 +527,15 @@ impl Management for Store {
             if !own.reaches(role) {
                 return Err(NotAllowed::AboveOwnRole.into());
             }
+            // As Postgres keeps it, so that the log and the row say the same.
+            let mut expires_at = new.expires_at.truncate_to_microsecond();
+            if let Through::Key(own) = by.through() {
+                let end = tx.key(own).await?.expires_at;
+                if expires_at > end && !new.may_end_sooner {
+                    return Err(Failure::OutlivesOwnKey(end).into());
+                }
+                expires_at = expires_at.min(end);
+            }
             let agent = Named {
                 id: there.map_or_else(AgentId::new, |(id, _)| id),
                 name: new.agent.clone(),
@@ -528,11 +546,12 @@ impl Management for Store {
                 let event = Event::AgentAdded { agent, role };
                 tx.record(by.actor(), &event).await?;
             }
-            tx.create_key(id, agent.id, new).await?;
+            tx.create_key(id, agent.id, by.actor(), &new.hash, expires_at)
+                .await?;
             let event = Event::KeyMade {
                 agent,
                 key: id,
-                expires_at: new.expires_at,
+                expires_at,
             };
             tx.record(by.actor(), &event).await?;
             let key = tx.key(id).await?;
@@ -574,27 +593,19 @@ impl Management for Store {
     }
 }
 
-fn named(group: &Group) -> Named<GroupId> {
-    Named {
+fn group_named(group: &Group) -> Mention<GroupId> {
+    Mention {
         id: group.id,
-        name: group.title.clone(),
+        name: group.name.clone(),
+        title: group.title.clone(),
     }
 }
 
-fn title(app: &App) -> Named<AppId> {
-    Named {
+fn app_named(app: &App) -> Mention<AppId> {
+    Mention {
         id: app.id,
-        name: app.title.clone(),
-    }
-}
-
-fn holder(grant: &Grant) -> Holder<Named<MembershipId>, Named<GroupId>> {
-    match &grant.to {
-        Holder::Person(person) => Holder::Person(person.clone()),
-        Holder::Group(group) => Holder::Group(Named {
-            id: group.id,
-            name: group.title.clone(),
-        }),
+        name: app.name.clone(),
+        title: app.title.clone(),
     }
 }
 
@@ -616,13 +627,22 @@ pub(crate) fn role_in(row: &PgRow, column: &str) -> Result<Role> {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{ProofRow, Proven, SessionId, SignedInBy, decide_inside, decide_key};
+    use hallkeep_core::{
+        Maker, ProofRow, Proven, SecondStep, SessionId, Sessions, SignedInBy, decide_inside,
+        decide_key,
+    };
+    use sqlx::{AssertSqlSafe, Executor, PgConnection};
     use time::Duration;
+    use tokio::task::JoinSet;
 
     use super::*;
-    use crate::testing::{Fixture, Side};
+    use crate::testing::{Fixture, Member as Person, Side};
 
     const HASH: [u8; 32] = [0xcd; 32];
+    const PAGE: Page<KeyId> = Page {
+        after: None,
+        limit: 50,
+    };
 
     fn app() -> NewApp {
         NewApp {
@@ -641,8 +661,41 @@ mod tests {
             agent: agent.to_owned(),
             role: Some(Role::Admin),
             expires_at: OffsetDateTime::now_utc() + Duration::DAY,
+            may_end_sooner: false,
             hash,
         }
+    }
+
+    /// The agent `name`, with a key made for it now.
+    async fn agent(store: &Store, side: &Side, name: &str, hash: [u8; 32]) -> (Acting, KeyId) {
+        let (now, operator) = (
+            OffsetDateTime::now_utc(),
+            Acting::operator(side.organization),
+        );
+        let made = store.add_key(&operator, &key(name, hash), None, now).await;
+        let agent = decide_key(store, hash, now).await.unwrap().unwrap();
+        (agent, made.unwrap().into_inner().id)
+    }
+
+    async fn inside(store: &Store, side: &Side, person: &Person) -> Acting {
+        let (now, session) = (OffsetDateTime::now_utc(), person.session);
+        let by = decide_inside(store, person.person, side.organization, session, now).await;
+        by.unwrap().unwrap()
+    }
+
+    fn titled(title: &str) -> AppChange {
+        AppChange {
+            title: Some(title.to_owned()),
+            ..AppChange::default()
+        }
+    }
+
+    /// Keeps a row from everyone else until the connection is closed or rolls back.
+    async fn hold(fixture: &Fixture, row: String) -> PgConnection {
+        let mut holder = fixture.database.superuser().await;
+        let sql = format!("BEGIN; SELECT FROM {row} FOR UPDATE");
+        holder.execute(AssertSqlSafe(sql)).await.unwrap();
+        holder
     }
 
     /// Every change there is, and what became of it.
@@ -688,7 +741,10 @@ mod tests {
                 .change_app(by, &app_ref, None, &title, now)
                 .await
                 .map(drop),
-            store.new_app_secret(by, &app_ref, [3; 32]).await.map(drop),
+            store
+                .new_app_secret(by, &app_ref, None, [3; 32])
+                .await
+                .map(drop),
             store.remove_grant(by, access).await.map(drop),
             store.grant(by, &app_ref, &to, None, now).await.map(drop),
             store.remove_from_group(by, &group, person).await.map(drop),
@@ -706,12 +762,9 @@ mod tests {
         let (store, a) = (&fixture.store, &fixture.a);
         let now = OffsetDateTime::now_utc();
         let operator = Acting::operator(a.organization);
-        let new = store.add_key(&operator, &key("ops", HASH), None, now).await;
-        let id = new.unwrap().into_inner().id;
-        let agent = decide_key(store, HASH, now).await.unwrap().unwrap();
+        let (agent, id) = agent(store, a, "ops", HASH).await;
         let admin = &a.admin;
-        let person = decide_inside(store, admin.person, a.organization, admin.session, now).await;
-        let person = person.unwrap().unwrap();
+        let person = inside(store, a, admin).await;
         store.end_key(&operator, id, now).await.unwrap();
         fixture
             .database
@@ -737,6 +790,245 @@ mod tests {
                 "{at} {done:?}"
             );
         }
+    }
+
+    /// The ways to lose what lets someone act.
+    #[derive(Clone, Copy, Debug)]
+    enum End {
+        Key,
+        Agent,
+        Role,
+        Membership,
+        Disabled,
+        SignedOut,
+    }
+
+    /// A change is halfway when what lets its maker act ends. Whoever is told that it ended finds the
+    /// change saved by then, or it never is.
+    async fn ends_during_a_change(end: End) {
+        let fixture = Fixture::create().await;
+        let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+        let (now, operator) = (OffsetDateTime::now_utc(), Acting::operator(a.organization));
+        let (by_key, key) = agent(store, a, "ops", HASH).await;
+        let by = match end {
+            End::Key | End::Agent => by_key,
+            _ => inside(store, a, &a.admin).await,
+        };
+        let (admin, app) = (&a.admin, Ref::Id(a.app));
+        let title = format!("SELECT title FROM apps WHERE id = '{}'", a.app);
+
+        let mut holder = hold(&fixture, format!("apps WHERE id = '{}'", a.app)).await;
+        let change = titled("Other");
+        let change = store.change_app(&by, &app, None, &change, now);
+        let ending = async {
+            database.until_one_waits().await;
+            let organization = a.organization;
+            match end {
+                End::Key => store.end_key(&operator, key, now).await.map(drop),
+                End::Agent => {
+                    let sql = "UPDATE agents SET ended_at = now()";
+                    database.run(sql).await;
+                    Ok(())
+                }
+                End::Role => {
+                    let take = store.in_organization(organization, |mut tx| async {
+                        tx.take_role(&operator, admin.membership, Role::Admin)
+                            .await?;
+                        Ok((tx, ()))
+                    });
+                    take.await
+                }
+                End::Membership => {
+                    let leave = store.in_organization(organization, |tx| async {
+                        let tx = tx.end_membership(&operator, admin.membership, now).await?;
+                        Ok((tx, ()))
+                    });
+                    leave.await
+                }
+                End::Disabled => {
+                    let id = admin.person.as_uuid();
+                    let sql = format!("UPDATE people SET disabled_at = now() WHERE id = '{id}'");
+                    database.run(sql).await;
+                    Ok(())
+                }
+                End::SignedOut => store.end_session(admin.person, admin.session, now).await,
+            }
+            .unwrap();
+            database.value(title.clone()).await
+        };
+        let release = async {
+            database.until_one_waits().await;
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            holder.execute("ROLLBACK").await.unwrap();
+        };
+        let (_, when_told, ()) = tokio::join!(change, ending, release);
+        assert_eq!(database.value(title).await, when_told, "{end:?}");
+        let change = titled("Late");
+        let late = store.change_app(&by, &app, None, &change, now).await;
+        let refused = Err(Error::NotAllowed(NotAllowed::Permission));
+        assert_eq!(late.map(drop), refused, "{end:?}");
+    }
+
+    #[tokio::test]
+    async fn nothing_is_saved_by_someone_after_the_answer_that_they_ended() {
+        tokio::join!(
+            ends_during_a_change(End::Key),
+            ends_during_a_change(End::Agent),
+            ends_during_a_change(End::Role),
+            ends_during_a_change(End::Membership),
+            ends_during_a_change(End::Disabled),
+            ends_during_a_change(End::SignedOut),
+        );
+    }
+
+    #[tokio::test]
+    async fn a_key_or_session_that_expires_while_its_change_waits_changes_nothing() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (agent, _) = agent(store, a, "ops", HASH).await;
+        let person = inside(store, a, &a.admin).await;
+        let soon = "SET expires_at = now() + interval '1 second'";
+        let sql = format!(
+            "SET session_replication_role = replica; UPDATE keys {soon}; UPDATE sessions {soon}"
+        );
+        fixture.database.run(sql).await;
+        let mut holder = hold(&fixture, "organizations".to_owned()).await;
+        let (now, app, change) = (OffsetDateTime::now_utc(), Ref::Id(a.app), titled("Other"));
+        let release = async {
+            tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+            holder.execute("ROLLBACK").await.unwrap();
+        };
+        let (by_agent, by_person, ()) = tokio::join!(
+            store.change_app(&agent, &app, None, &change, now),
+            store.change_app(&person, &app, None, &change, now),
+            release
+        );
+        for done in [by_agent, by_person] {
+            let refused = Err(Error::NotAllowed(NotAllowed::Permission));
+            assert_eq!(done.map(drop), refused);
+        }
+    }
+
+    /// Two keys that end each other, one that ends itself, and people who change something, prove
+    /// something more, sign out and leave, all at once. Nobody stands in another's way for good.
+    #[tokio::test]
+    async fn changes_and_ends_at_once_never_lock_each_other_out() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let now = OffsetDateTime::now_utc();
+        let admin = inside(store, a, &a.admin).await;
+        let mut tasks = JoinSet::new();
+        for round in 0..3_u8 {
+            let of = move |which: u8| [round * 10 + which + 1; 32];
+            let (one, one_id) = agent(store, a, &format!("one-{round}"), of(0)).await;
+            let (two, two_id) = agent(store, a, &format!("two-{round}"), of(1)).await;
+            for (by, id) in [
+                (one.clone(), two_id),
+                (two.clone(), one_id),
+                (two.clone(), two_id),
+            ] {
+                let store = store.clone();
+                tasks.spawn(async move { store.end_key(&by, id, now).await.map(drop) });
+            }
+            for by in [one, two, admin.clone()] {
+                let (store, app) = (store.clone(), Ref::Id(a.app));
+                let change = titled(&format!("Title {round}"));
+                tasks.spawn(async move {
+                    let done = store.change_app(&by, &app, None, &change, now).await;
+                    done.map(drop)
+                });
+            }
+            let (person, session) = (a.admin.person, a.admin.session);
+            let store = store.clone();
+            tasks.spawn(async move {
+                let totp = Proven::SecondStep(SecondStep::Totp);
+                let step_up = store.step_up(person, session, totp, of(2), now);
+                step_up.await.map(drop)
+            });
+        }
+        let (person, session) = (a.admin.person, a.admin.session);
+        let ending = store.clone();
+        tasks.spawn(async move { ending.end_session(person, session, now).await });
+        for (organization, membership) in [
+            (a.organization, a.shared.membership),
+            (b.organization, b.shared.membership),
+        ] {
+            let store = store.clone();
+            tasks.spawn(async move {
+                let operator = Acting::operator(organization);
+                let leave = store.in_organization(organization, |tx| async {
+                    let tx = tx.end_membership(&operator, membership, now).await?;
+                    Ok((tx, ()))
+                });
+                leave.await
+            });
+        }
+        assert_eq!(tasks.len(), 24);
+        for done in tasks.join_all().await {
+            let refused = Err(Error::NotAllowed(NotAllowed::Permission));
+            assert!(done == Ok(()) || done == refused, "{done:?}");
+        }
+        // Of two keys that end each other, one was first.
+        let left = "SELECT count(*) <= 3 FROM keys k JOIN agents a ON a.id = k.agent_id
+            WHERE k.ended_at IS NULL AND a.name ~ '^(one|two)-'";
+        assert_eq!(fixture.database.value(left).await, "true");
+
+        // Postgres counts them when a connection ends.
+        store.pool.close().await;
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let deadlocks = "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()";
+        assert_eq!(fixture.database.value(deadlocks).await, "0");
+    }
+
+    #[tokio::test]
+    async fn a_key_makes_none_that_outlives_it_and_says_who_made_it() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let now = OffsetDateTime::now_utc();
+        let (by_key, own) = agent(store, a, "ops", HASH).await;
+        let person = inside(store, a, &a.admin).await;
+        let first = store.keys(&person, PAGE).await.unwrap().items;
+        let own = first.into_iter().find(|key| key.id == own).unwrap();
+        assert_eq!(own.made_by, Maker::Operator);
+
+        let later = |by: Duration| own.expires_at + by;
+        let made = async |by: &Acting, hash: u8, expires_at, may_end_sooner| {
+            let new = NewKey {
+                expires_at,
+                may_end_sooner,
+                ..key("other", [hash; 32])
+            };
+            let made = store.add_key(by, &new, None, now).await;
+            let made = made.map(Made::into_inner);
+            made.map(|key| (key.expires_at, key.made_by))
+        };
+        let agent = Maker::Agent(own.agent.clone());
+        let refused = Err(Failure::OutlivesOwnKey(own.expires_at).into());
+        let past = later(Duration::MICROSECOND);
+        assert_eq!(made(&by_key, 1, past, false).await, refused);
+        let shorter = later(-Duration::MICROSECOND);
+        for (hash, asked, may_end_sooner, got) in [
+            (2, own.expires_at, false, own.expires_at),
+            (3, past, true, own.expires_at),
+            (4, shorter + Duration::nanoseconds(900), true, shorter),
+        ] {
+            let made = made(&by_key, hash, asked, may_end_sooner).await;
+            assert_eq!(made, Ok((got, agent.clone())));
+        }
+        // A person's session is no such bound, and neither is the machine itself.
+        let admin = Maker::Person(Named {
+            id: a.admin.membership,
+            name: "admin".to_owned(),
+        });
+        let far = later(Duration::weeks(9));
+        assert_eq!(made(&person, 5, far, false).await, Ok((far, admin)));
+        let operator = Acting::operator(a.organization);
+        let made = made(&operator, 6, far, false).await;
+        assert_eq!(made, Ok((far, Maker::Operator)));
+        // The log says when the key really ends.
+        let log = "SELECT count(*) FROM audit_log l JOIN keys k ON l.details ->> 'key' = k.id::text
+            WHERE l.kind = 'key_made' AND (l.details ->> 'expires_at')::timestamptz <> k.expires_at";
+        assert_eq!(fixture.database.value(log).await, "0");
     }
 
     #[tokio::test]

@@ -45,7 +45,8 @@ impl Sessions for Store {
         now: OffsetDateTime,
     ) -> Result<Option<SessionId>> {
         self.as_person(person, |mut tx| async move {
-            tx.hold_enabled().await?;
+            // Nobody who acts by the old session is caught halfway: they are done, or they wait for the new.
+            hold(person).fetch_optional(tx.connection()).await?;
             // Of several at once, the others wait here and then find it revoked.
             tx.lock_session(session).await?;
             let (old, belongs_to) = tx.open_session(session, now).await?;
@@ -119,17 +120,27 @@ struct New {
     replaces: Option<SessionId>,
 }
 
-/// Whether a session is good still, or the one that has taken its place since, and its person not
-/// disabled. Only for [`Tx::ask_as`]: `core` decides who gets in.
+/// Whether the person is not disabled, which holds until the transaction ends. See
+/// [`Tx::hold_enabled`].
+pub(crate) fn enabled(person: PersonId) -> Question<'static> {
+    sqlx::query_scalar("SELECT disabled_at IS NULL FROM people WHERE id = $1 FOR SHARE")
+        .bind(person.as_uuid())
+}
+
+/// Whether a session is good still, or the one that has taken its place since. That holds until the
+/// transaction ends, because whoever ends it waits. Only for a transaction that has asked whether the
+/// person is [`enabled`] before: that comes first of all locks, and nobody replaces a session while
+/// it is held. And only about someone who was let in: `core` decides who gets in.
 pub(crate) fn still_open(person: PersonId, session: SessionId) -> Question<'static> {
     sqlx::query_scalar(
         "WITH RECURSIVE line AS (
-            SELECT id, revoked_at, expires_at FROM sessions WHERE person_id = $1 AND id = $2
+            SELECT id FROM sessions WHERE person_id = $1 AND id = $2
             UNION
-            SELECT s.id, s.revoked_at, s.expires_at FROM sessions s
-            JOIN line ON s.replaces = line.id WHERE s.person_id = $1)
-        SELECT EXISTS (SELECT FROM people WHERE id = $1 AND disabled_at IS NULL)
-            AND EXISTS (SELECT FROM line WHERE revoked_at IS NULL AND expires_at > now())",
+            SELECT s.id FROM sessions s JOIN line ON s.replaces = line.id WHERE s.person_id = $1)
+        SELECT revoked_at IS NULL AND expires_at > clock_timestamp() FROM sessions
+        WHERE person_id = $1 AND id = (SELECT id FROM line
+            WHERE NOT EXISTS (SELECT FROM sessions n WHERE n.person_id = $1 AND n.replaces = line.id))
+        FOR SHARE",
     )
     .bind(person.as_uuid())
     .bind(session.as_uuid())
@@ -190,11 +201,8 @@ impl Tx<AsPerson> {
     /// them, or ends a membership of theirs, waits for it, and then ends what was begun here as well.
     /// It comes before every other lock.
     pub(crate) async fn hold_enabled(&mut self) -> Result<bool> {
-        let enabled: Option<bool> =
-            sqlx::query_scalar("SELECT disabled_at IS NULL FROM people WHERE id = $1 FOR SHARE")
-                .bind(self.person())
-                .fetch_optional(self.connection())
-                .await?;
+        let person = PersonId::from_uuid(self.person());
+        let enabled = enabled(person).fetch_optional(self.connection()).await?;
         Ok(enabled.unwrap_or(false))
     }
 

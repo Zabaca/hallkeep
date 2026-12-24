@@ -185,7 +185,7 @@ impl<S: Storage, P: Pages> App<S, P> {
                 .sent(address)
                 .allowed(&app.redirect_addresses);
             let reference = self.note(Some(&app), &wrong).await?;
-            let app = app.app.name;
+            let app = app.app.title;
             return Err(PageProblem::RedirectAddress { app, reference });
         }
         let back = Back {
@@ -302,7 +302,7 @@ impl<S: Storage, P: Pages> App<S, P> {
                     title: choice.title,
                 });
                 Ok(self.pages.choose(Choosing {
-                    app: turn.app.app.name.clone(),
+                    app: turn.app.app.title.clone(),
                     choices: choices.collect(),
                 }))
             }

@@ -3,7 +3,7 @@
 
 use hallkeep_core::{
     AppId, AppSessionId, ClaimsAsked, CodeIssued, CodeRow, CodeTaken, ConnectedApp, Connections,
-    Event, Granted, Named, NewCode, OrganizationId, PersonId, Profile, RequestId,
+    Event, Granted, Mention, NewCode, OrganizationId, PersonId, Profile, RequestId,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -18,7 +18,7 @@ impl Connections for Store {
     async fn connected_app(&self, client_id: &str) -> Result<Option<ConnectedApp>> {
         self.system(System::FindApp, |mut tx| async move {
             let row = sqlx::query(
-                "SELECT a.id, a.title::text, a.organization_id, c.client_id, c.client_secret_hash,
+                "SELECT a.id, a.name::text, a.title::text, a.organization_id, c.client_id, c.client_secret_hash,
                     c.pkce_required, c.redirect_addresses, c.groups_in_id_token
                 FROM oidc_connections c
                 JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
@@ -205,9 +205,10 @@ fn connected_app(row: &PgRow) -> Result<ConnectedApp, sqlx::Error> {
     let secret: Option<Vec<u8>> = row.try_get("client_secret_hash")?;
     let secret = secret.map(<[u8; 32]>::try_from).transpose();
     Ok(ConnectedApp {
-        app: Named {
+        app: Mention {
             id: AppId::from_uuid(row.try_get("id")?),
-            name: row.try_get("title")?,
+            name: row.try_get("name")?,
+            title: row.try_get("title")?,
         },
         owner: OrganizationId::from_uuid(row.try_get("organization_id")?),
         client_id: row.try_get("client_id")?,
@@ -387,7 +388,7 @@ mod tests {
         let id = fixture.database.value(of(a.app)).await;
         let app = store.connected_app(&id).await.unwrap().unwrap();
         assert_eq!((app.app.id, app.owner), (a.app, a.organization));
-        assert_eq!((app.app.name.as_str(), &app.client_id), ("Wiki", &id));
+        assert_eq!((app.app.title.as_str(), &app.client_id), ("Wiki", &id));
         assert_eq!(
             app.redirect_addresses,
             ["https://wiki.example.com/callback"]

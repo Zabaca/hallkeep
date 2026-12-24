@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use hallkeep_core::{
     AccessRows, AccessStorage, AppId, AppRow, AppSessionId, AppSessionRows, MembershipId,
-    MembershipRow, Named, OrganizationId, OrganizationRow, PersonId, Role, Rules, RulesRow,
+    MembershipRow, Mention, OrganizationId, OrganizationRow, PersonId, Role, Rules, RulesRow,
     SessionId,
 };
 use serde_json::Value;
@@ -181,7 +181,7 @@ impl Tx<System> {
             .map(|row| row.organization.as_uuid())
             .collect();
         let row = sqlx::query(
-            "SELECT organization_id, title::text, disabled_at,
+            "SELECT organization_id, name::text, title::text, disabled_at,
                 ARRAY(SELECT s.served_organization_id FROM app_organizations s
                     WHERE s.app_id = a.id AND s.served_organization_id = ANY ($2)) AS serves
             FROM apps a WHERE id = $1",
@@ -193,9 +193,10 @@ impl Tx<System> {
         let Some(row) = row else { return Ok(None) };
         let serves: Vec<Uuid> = row.try_get("serves")?;
         Ok(Some(AppRow {
-            name: Named {
+            name: Mention {
                 id,
-                name: row.try_get("title")?,
+                name: row.try_get("name")?,
+                title: row.try_get("title")?,
             },
             owner: OrganizationId::from_uuid(row.try_get("organization_id")?),
             disabled_at: row.try_get("disabled_at")?,
@@ -300,7 +301,8 @@ mod tests {
             (direct.app().id, direct.app_owner()),
             (a.app, a.organization)
         );
-        assert_eq!(direct.app().name, "Wiki");
+        let app = direct.app();
+        assert_eq!((app.name.as_str(), app.title.as_str()), ("wiki", "Wiki"));
         assert_eq!(direct.roles(), &editor);
         assert_eq!(direct.groups(), &BTreeSet::new());
         assert_eq!(direct.proofs().len(), 1);

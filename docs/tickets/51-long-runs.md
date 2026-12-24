@@ -1,0 +1,15 @@
+# 51. The long runs
+
+**Outcome:** what takes hours runs every week without anyone thinking of it, and says when something broke.
+
+## Build
+
+- Weekly in CI: every fuzz target for an hour (kept inputs in the repository's cache), all mutants of `core`, `keys`, `store`, `oidc`, `saml`, `front-check`, `signin` and, for the first time, `api` and `cli`; every conformance plan; the containers of 32, 33, 35 and 36; dependencies and their advisories, `samael`'s issues; browser journeys in three browsers; upgrades from each earlier version.
+- One result: a page with what ran, what failed, since when. A failure opens an issue once, not weekly.
+- "Caught" does not say by what: a test that fails for another reason counts too (it did, 11 times in 174 for `signin`). The weekly run uses `--cargo-test-arg=--no-fail-fast` and lists each mutant that only one test in another crate noticed, for a look.
+- A survivor or a crash gets a test, or a line that says why not.
+- Everything can be run by hand with one command, on a Mac too.
+
+## Done when
+
+It ran once in full, and its findings are fixed or listed with their reason.

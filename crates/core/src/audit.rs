@@ -7,8 +7,8 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
-    AgentId, AppId, EntryId, GroupId, Holder, KeyId, MembershipId, OrganizationId, Proven, Reason,
-    Role, SignInRefusal, SignedInBy,
+    AgentId, AppId, EntryId, GroupId, Holder, KeyId, MembershipId, Mention, OrganizationId, Proven,
+    Reason, Role, SignInRefusal, SignedInBy,
 };
 
 /// Who did something.
@@ -23,7 +23,8 @@ pub enum Actor {
     System,
 }
 
-/// Something with what it was called at the time, because the entry can outlive it.
+/// A person or an agent with what they were called at the time, because the entry can outlive them.
+/// What has a short name and a title is a [`Mention`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Named<I> {
     pub id: I,
@@ -100,18 +101,18 @@ pub enum Event {
 
     /// A sign-in to an app was allowed and issued. Whether the app took it, nobody tells us.
     AppOpened {
-        app: Named<AppId>,
+        app: Mention<AppId>,
         /// What the app asked to be told, of what there is.
         scopes: Vec<String>,
     },
     AppRefused {
-        app: Named<AppId>,
+        app: Mention<AppId>,
         reason: Reason,
     },
     /// An app asked for a sign-in, or for what came of one, in a way that is wrong. It says nothing
     /// about the person. `app` is None when it is not known.
     AppRequestRefused {
-        app: Option<Named<AppId>>,
+        app: Option<Mention<AppId>>,
         why: RequestFault,
         /// What was wrong, cut and cleaned. Never a secret, a code or a verifier.
         sent: Option<String>,
@@ -120,7 +121,7 @@ pub enum Event {
     },
 
     OrganizationMade {
-        organization: Named<OrganizationId>,
+        organization: Mention<OrganizationId>,
     },
     /// Someone at the machine itself made a link with which this owner can add a passkey.
     RecoveryLinkMade {
@@ -141,43 +142,43 @@ pub enum Event {
     },
 
     GroupAdded {
-        group: Named<GroupId>,
+        group: Mention<GroupId>,
     },
     /// The access that was given to it went with it.
     GroupRemoved {
-        group: Named<GroupId>,
+        group: Mention<GroupId>,
     },
     GroupMemberAdded {
-        group: Named<GroupId>,
+        group: Mention<GroupId>,
         member: Named<MembershipId>,
     },
     GroupMemberRemoved {
-        group: Named<GroupId>,
+        group: Mention<GroupId>,
         member: Named<MembershipId>,
     },
 
     AppAdded {
-        app: Named<AppId>,
+        app: Mention<AppId>,
     },
     AppChanged {
-        app: Named<AppId>,
+        app: Mention<AppId>,
         changes: Vec<Change>,
     },
     /// All access to it went with it.
     AppRemoved {
-        app: Named<AppId>,
+        app: Mention<AppId>,
     },
     /// The one before stopped working.
     AppSecretMade {
-        app: Named<AppId>,
+        app: Mention<AppId>,
     },
     AccessGiven {
-        app: Named<AppId>,
-        to: Holder<Named<MembershipId>, Named<GroupId>>,
+        app: Mention<AppId>,
+        to: Holder<Named<MembershipId>, Mention<GroupId>>,
     },
     AccessTaken {
-        app: Named<AppId>,
-        from: Holder<Named<MembershipId>, Named<GroupId>>,
+        app: Mention<AppId>,
+        from: Holder<Named<MembershipId>, Mention<GroupId>>,
     },
 
     AgentAdded {
@@ -300,28 +301,30 @@ mod tests {
             id: MembershipId::from_uuid(id),
             name: "Robin".to_owned(),
         };
-        let app = Named {
+        let app = Mention {
             id: AppId::from_uuid(id),
-            name: "Wiki".to_owned(),
+            name: "wiki".to_owned(),
+            title: "Wiki".to_owned(),
         };
         let robin = json!({ "id": id, "name": "Robin" });
-        let wiki = json!({ "id": id, "name": "Wiki" });
+        let wiki = json!({ "id": id, "name": "wiki", "title": "Wiki" });
         let refused = |reason| Event::AppRefused {
             app: app.clone(),
             reason,
         };
         let outside = SignedInBy::OutsideLogin(OrganizationId::from_uuid(id));
         let totp = Proven::SecondStep(SecondStep::Totp);
-        let group = Named {
+        let group = Mention {
             id: GroupId::from_uuid(id),
-            name: "Staff".to_owned(),
+            name: "staff".to_owned(),
+            title: "Staff".to_owned(),
         };
         let agent = Named {
             id: AgentId::from_uuid(id),
             name: "ops".to_owned(),
         };
         let key = KeyId::from_uuid(id);
-        let staff = json!({ "id": id, "name": "Staff" });
+        let staff = json!({ "id": id, "name": "staff", "title": "Staff" });
         let ops = json!({ "id": id, "name": "ops" });
         let mut kinds = Vec::new();
         for (event, stored) in [
@@ -361,12 +364,14 @@ mod tests {
             (Event::PasskeyAdded, json!({ "kind": "passkey_added" })),
             (
                 Event::OrganizationMade {
-                    organization: Named {
+                    organization: Mention {
                         id: OrganizationId::from_uuid(id),
-                        name: "Robin".to_owned(),
+                        name: "northwind".to_owned(),
+                        title: "Northwind".to_owned(),
                     },
                 },
-                json!({ "kind": "organization_made", "organization": robin }),
+                json!({ "kind": "organization_made",
+                    "organization": { "id": id, "name": "northwind", "title": "Northwind" } }),
             ),
             (
                 Event::RecoveryLinkMade {

@@ -5,7 +5,7 @@
 
 mod support;
 
-use hallkeep_core::{AppId, Named, PendingRequest, SignIns};
+use hallkeep_core::{AppId, Mention, PendingRequest, SignIns};
 use serde_json::json;
 use support::{BROWSER, Browser, ISSUER, Page, SESSION, Server, link_in, run};
 use time::OffsetDateTime;
@@ -314,7 +314,7 @@ async fn what_cannot_be_read_is_refused_and_nothing_breaks() {
 }
 
 /// Keeps a request for a browser as the way in of an app will.
-async fn pending(server: &Server, browser: &mut Browser, app: Option<Named<AppId>>) -> String {
+async fn pending(server: &Server, browser: &mut Browser, app: Option<Mention<AppId>>) -> String {
     if !browser.cookies.contains_key(BROWSER) {
         browser.get("/sign-in").await;
     }
@@ -328,7 +328,7 @@ async fn pending(server: &Server, browser: &mut Browser, app: Option<Named<AppId
     kept.await.unwrap().to_string()
 }
 
-async fn app(server: &Server, name: &str) -> Named<AppId> {
+async fn app(server: &Server, name: &str) -> Mention<AppId> {
     let id = AppId::new();
     server
         .database
@@ -340,8 +340,11 @@ async fn app(server: &Server, name: &str) -> Named<AppId> {
             name.to_lowercase()
         ))
         .await;
-    let name = name.to_owned();
-    Named { id, name }
+    Mention {
+        id,
+        name: name.to_lowercase(),
+        title: name.to_owned(),
+    }
 }
 
 #[tokio::test]
@@ -470,8 +473,8 @@ async fn a_name_cannot_put_anything_on_a_page() {
     browser.make(&link, fields, &mut passkey).await;
     let recover = link_in(&run(&server.database, &["recover-owner"]).1).unwrap();
     let wiki = app(&server, "Wiki").await;
-    let request = Named {
-        name: name.to_owned(),
+    let request = Mention {
+        title: name.to_owned(),
         ..wiki
     };
     let id = pending(&server, &mut browser, Some(request)).await;

@@ -7,7 +7,7 @@ use std::future::Future;
 
 use time::{Duration, OffsetDateTime};
 
-use crate::{AppId, FullySignedIn, Named, PersonId, RequestId, Role, Session, StepId, Storage};
+use crate::{AppId, FullySignedIn, Mention, PersonId, RequestId, Role, Session, StepId, Storage};
 
 /// How long a passkey may take, from asking for it to using it.
 pub const STEP_LASTS: Duration = Duration::minutes(5);
@@ -53,7 +53,7 @@ pub struct NewInstallation {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingRequest {
     /// None when it is a page of Hallkeep's own.
-    pub app: Option<Named<AppId>>,
+    pub app: Option<Mention<AppId>>,
     /// Where on this server it goes on once they are signed in: a path, to which `?request=` and
     /// the id are added.
     pub continue_at: String,
@@ -215,7 +215,7 @@ pub trait SignIns: Storage {
     fn app_refused(
         &self,
         person: PersonId,
-        app: &Named<AppId>,
+        app: &Mention<AppId>,
         refused: &crate::Refused,
         reference: &str,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
