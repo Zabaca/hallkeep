@@ -1,0 +1,313 @@
+//! The requests to a Hallkeep, and what comes back in the place of an answer.
+
+use std::error::Error;
+use std::time::Duration;
+
+use reqwest::header::{CONTENT_TYPE, HeaderValue, LOCATION, RETRY_AFTER};
+use reqwest::redirect::Policy;
+use reqwest::{Method, Response, StatusCode, Url};
+use serde_json::{Value, json};
+
+use crate::place::Found;
+use crate::problem::{Exit, Problem};
+use crate::shown::{clean, text};
+
+/// Longer than Hallkeep takes to give up by itself.
+const PATIENCE: Duration = Duration::from_secs(30);
+const TO_CONNECT: Duration = Duration::from_secs(10);
+/// How long to wait when there were too many requests, and how often. A refused one did nothing.
+const LONGEST_WAIT: u64 = 10;
+const TRIES: u8 = 4;
+
+/// The most that one answer lists.
+const PART: usize = 200;
+
+pub struct Server {
+    http: reqwest::Client,
+    base: Url,
+    key: HeaderValue,
+    /// Who the key is for, and in which organization.
+    pub me: Value,
+    organization: String,
+}
+
+/// A request inside the organization.
+pub struct Ask<'a> {
+    method: Method,
+    path: Vec<&'a str>,
+    query: Vec<(&'a str, String)>,
+    headers: Vec<(&'static str, String)>,
+    body: Option<Value>,
+}
+
+impl<'a> Ask<'a> {
+    fn new(method: Method, path: &[&'a str]) -> Self {
+        Self {
+            method,
+            path: path.to_vec(),
+            query: Vec::new(),
+            headers: Vec::new(),
+            body: None,
+        }
+    }
+
+    pub fn get(path: &[&'a str]) -> Self {
+        Self::new(Method::GET, path)
+    }
+
+    pub fn post(path: &[&'a str], body: Value) -> Self {
+        Self {
+            body: Some(body),
+            ..Self::new(Method::POST, path)
+        }
+    }
+
+    pub fn patch(path: &[&'a str], body: Value) -> Self {
+        Self {
+            body: Some(body),
+            ..Self::new(Method::PATCH, path)
+        }
+    }
+
+    pub fn delete(path: &[&'a str]) -> Self {
+        Self::new(Method::DELETE, path)
+    }
+
+    /// Without a value it is not sent.
+    pub fn with(mut self, name: &'a str, value: Option<impl Into<String>>) -> Self {
+        self.query
+            .extend(value.map(|value| (name, value.into())));
+        self
+    }
+
+    pub fn once(mut self, key: Option<&str>) -> Self {
+        let key = key.map(|key| ("idempotency-key", key.to_owned()));
+        self.headers.extend(key);
+        self
+    }
+
+    pub fn if_version(mut self, version: Option<i64>) -> Self {
+        let version = version.map(|version| ("if-match", format!("\"{version}\"")));
+        self.headers.extend(version);
+        self
+    }
+}
+
+impl Server {
+    /// Finds out who the key is for, which also says whether a Hallkeep is there at all.
+    pub async fn meet(found: &Found) -> Result<Self, Problem> {
+        let mut http = reqwest::Client::builder()
+            // The key goes to the server that was named, and nowhere it sends us on to.
+            .redirect(Policy::none())
+            .timeout(PATIENCE)
+            .connect_timeout(TO_CONNECT)
+            .user_agent(concat!("hallkeep/", env!("CARGO_PKG_VERSION")));
+        if found.server.scheme() == "http" {
+            // A proxy would read it.
+            http = http.no_proxy();
+        }
+        let http = http.build().map_err(|error| {
+            Problem::new(
+                Exit::Failed,
+                "http_failed",
+                format!("This machine cannot make a secure connection: {}.", cause(&error)),
+                "Check that it has the certificates of the usual authorities installed.",
+            )
+        })?;
+        let mut key = HeaderValue::from_str(&format!("Bearer {}", found.key)).map_err(|_| {
+            Problem::new(
+                Exit::Key,
+                "key_malformed",
+                "The key has characters in it that no key has.",
+                "Copy it again, from hk_key_ to its end.",
+            )
+        })?;
+        key.set_sensitive(true);
+        let mut server = Self {
+            http,
+            base: found.server.clone(),
+            key,
+            me: Value::Null,
+            organization: String::new(),
+        };
+        let me = server.send(server.at(&["me"]), &Ask::get(&[])).await?;
+        let mine = me.pointer("/organizations/0").cloned();
+        let mine = mine.ok_or_else(|| server.not_hallkeep("something else"))?;
+        server.organization = text(&mine, "/id");
+        server.me = mine;
+        Ok(server)
+    }
+
+    /// What it answers to a request inside the organization.
+    pub async fn ask(&self, ask: Ask<'_>) -> Result<Value, Problem> {
+        let mut path = vec!["organizations", &self.organization];
+        path.extend(&ask.path);
+        let mut url = self.at(&path);
+        if !ask.query.is_empty() {
+            url.query_pairs_mut().extend_pairs(&ask.query);
+        }
+        self.send(url, &ask).await
+    }
+
+    /// The whole of a list, or its first `most`, in the form of one answer.
+    pub async fn list<'a>(
+        &self,
+        ask: impl Fn() -> Ask<'a>,
+        most: usize,
+    ) -> Result<Value, Problem> {
+        let mut items = Vec::new();
+        let mut next: Option<String> = None;
+        loop {
+            let part = (most - items.len()).min(PART);
+            let ask = ask()
+                .with("limit", Some(part.to_string()))
+                .with("after", next.take());
+            let mut answer = self.ask(ask).await?;
+            let Some(Value::Array(some)) = answer.get_mut("items").map(Value::take) else {
+                return Err(self.not_hallkeep("something that is no list"));
+            };
+            let nothing = some.is_empty();
+            items.extend(some);
+            next = answer.get("next").and_then(Value::as_str).map(str::to_owned);
+            if next.is_none() || nothing || items.len() >= most {
+                return Ok(json!({ "items": items, "next": next }));
+            }
+        }
+    }
+
+    fn at(&self, path: &[&str]) -> Url {
+        let mut url = self.base.clone();
+        if let Ok(mut parts) = url.path_segments_mut() {
+            parts.clear().extend(["api", "v1"]).extend(path);
+        }
+        url
+    }
+
+    async fn send(&self, url: Url, ask: &Ask<'_>) -> Result<Value, Problem> {
+        let mut tries = 1;
+        loop {
+            let mut request = self
+                .http
+                .request(ask.method.clone(), url.clone())
+                .header("authorization", self.key.clone())
+                .header("accept", "application/json, application/problem+json");
+            for (name, value) in &ask.headers {
+                // Anything else is for the server to refuse, with the reason.
+                let value = HeaderValue::from_bytes(value.as_bytes());
+                request = request.header(*name, value.unwrap_or(HeaderValue::from_static("")));
+            }
+            if let Some(body) = &ask.body {
+                request = request.json(body);
+            }
+            let sent = request.send().await;
+            let response = sent.map_err(|error| self.no_answer(&error, &ask.method))?;
+            if response.status() == StatusCode::TOO_MANY_REQUESTS
+                && tries < TRIES
+                && let Some(wait) = wait(&response)
+            {
+                tries += 1;
+                tokio::time::sleep(wait).await;
+                continue;
+            }
+            return self.read(response, &ask.method).await;
+        }
+    }
+
+    async fn read(&self, response: Response, method: &Method) -> Result<Value, Problem> {
+        let status = response.status();
+        let header = |name| {
+            let value = response.headers().get(name);
+            value.and_then(|value| value.to_str().ok()).map(clean)
+        };
+        if status.is_redirection() {
+            let to = header(LOCATION).unwrap_or_else(|| "another address".to_owned());
+            return Err(Problem::new(
+                Exit::Failed,
+                "server_sends_on",
+                format!("{} sends on to {to}, and the key does not follow.", self.shown()),
+                "If Hallkeep is there, give that address as the server.",
+            ));
+        }
+        let kind = header(CONTENT_TYPE).unwrap_or_else(|| "nothing it names".to_owned());
+        let body = response.text().await;
+        let body = body.map_err(|error| self.no_answer(&error, method))?;
+        let answer = serde_json::from_str(&body).ok();
+        if status.is_success() {
+            answer.filter(Value::is_object)
+        } else {
+            if let Some(problem) =
+                answer.and_then(|said| Problem::from_server(status.as_u16(), said))
+            {
+                return Err(problem);
+            }
+            None
+        }
+        .ok_or_else(|| self.not_hallkeep(&format!("{kind}, with the status {}", status.as_u16())))
+    }
+
+    fn shown(&self) -> String {
+        self.base.origin().ascii_serialization()
+    }
+
+    fn not_hallkeep(&self, what: &str) -> Problem {
+        Problem::new(
+            Exit::Failed,
+            "not_hallkeep",
+            format!(
+                "{} answers, and not as Hallkeep does. It sent {what}.",
+                self.shown()
+            ),
+            "Check the server's address. If Hallkeep is behind a proxy, the proxy may have answered: it has to pass on everything under /api.",
+        )
+    }
+
+    fn no_answer(&self, error: &reqwest::Error, method: &Method) -> Problem {
+        let shown = self.shown();
+        if error.is_connect() {
+            return Problem::new(
+                Exit::Later,
+                "server_unreachable",
+                format!("{shown} could not be reached: {}.", cause(error)),
+                "Nothing was done. Check the address, and whether Hallkeep runs there.",
+            );
+        }
+        if method == Method::GET {
+            return Problem::new(
+                Exit::Later,
+                "answer_lost",
+                format!("The answer of {shown} did not arrive: {}.", cause(error)),
+                "This was only a question, so ask it again.",
+            );
+        }
+        Problem::new(
+            Exit::Failed,
+            "answer_lost",
+            format!(
+                "The answer of {shown} did not arrive ({}), so this may or may not have been done.",
+                cause(error)
+            ),
+            "Look whether it was done before you try again. With the same --idempotency-key, trying again is safe.",
+        )
+    }
+}
+
+fn wait(response: &Response) -> Option<Duration> {
+    let after = response.headers().get(RETRY_AFTER)?.to_str().ok()?;
+    let after: u64 = after.parse().ok()?;
+    if after > LONGEST_WAIT {
+        return None;
+    }
+    Some(Duration::from_secs(after.max(1)))
+}
+
+/// What lies at the bottom of an error, which is what someone can do something about.
+fn cause(error: &reqwest::Error) -> String {
+    if error.is_timeout() {
+        return "it took too long".to_owned();
+    }
+    let mut cause: &dyn Error = error;
+    while let Some(deeper) = cause.source() {
+        cause = deeper;
+    }
+    clean(cause.to_string().trim_end_matches('.'))
+}

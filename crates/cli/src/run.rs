@@ -1,0 +1,789 @@
+//! What each command asks of the server, and what it says of the answer.
+
+use clap::Args;
+use serde_json::{Map, Value, json};
+
+use crate::commands::{
+    AccessCommand, AccessToRemove, AppCommand, AppToChange, AuditFilter, Command, GroupCommand,
+    KeyCommand, KeyToCreate, PersonCommand, ProfileCommand,
+};
+use crate::place::Place;
+use crate::problem::{Exit, Problem, with_commands};
+use crate::profiles::{Profile, Profiles};
+use crate::server::{Ask, Server};
+use crate::shown::{flag, items, joined, pairs, table, text, time};
+
+const ALL: usize = usize::MAX;
+
+/// What a command says when it went well: the answer for programs, and the words for people.
+struct Said {
+    answer: Value,
+    words: String,
+}
+
+impl Said {
+    fn new(answer: Value, words: impl FnOnce(&Value) -> String) -> Self {
+        Self {
+            words: words(&answer),
+            answer,
+        }
+    }
+}
+
+type Done = Result<Said, Problem>;
+
+/// Does what was typed, and gives what to print. `variable` reads the environment.
+pub async fn run<M: Args>(
+    command: &Command<M>,
+    variable: &dyn Fn(&str) -> Option<String>,
+) -> Result<String, Problem> {
+    let place = command.place();
+    let profiles = Profiles::of(variable);
+    let said = if let Command::Profile { command, .. } = command {
+        profile(place, command, variable, &profiles).await?
+    } else {
+        let server = Server::meet(&place.find(variable, &profiles)?).await?;
+        ask(&server, command).await?
+    };
+    Ok(if place.json {
+        format!("{:#}", said.answer)
+    } else {
+        said.words
+    })
+}
+
+async fn ask<M: Args>(server: &Server, command: &Command<M>) -> Done {
+    match command {
+        // Handled by `run`, which has no server to ask.
+        Command::Whoami { .. } | Command::Profile { .. } => {
+            Ok(Said::new(server.me.clone(), whoami))
+        }
+        Command::App { command, .. } => app(server, command).await,
+        Command::Access { command, .. } => access(server, command).await,
+        Command::Group { command, .. } => group(server, command).await,
+        Command::Person { command, .. } => person(server, command).await,
+        Command::Key { command, .. } => key(server, command).await,
+        Command::Audit { filter, .. } => audit(server, filter).await,
+    }
+}
+
+/// A part of an address. Whatever is no id and no short name is told so here, for in an address it
+/// could mean another one.
+fn named(sent: &str) -> Result<&str, Problem> {
+    let sent = sent.trim();
+    let whole = !sent.is_empty()
+        && sent
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
+    if whole {
+        return Ok(sent);
+    }
+    let fix = if sent.starts_with("hk_") {
+        // Not repeated: it is a secret.
+        "This is a secret, and what is asked for is an id. \"hallkeep key list\" shows the ids of keys."
+    } else {
+        "Give one of the two, as the list of them shows it. A title is not a name."
+    };
+    Err(Problem::new(
+        Exit::Refused,
+        "value_wrong",
+        "What was given is neither an id nor a short name.",
+        fix,
+    ))
+}
+
+fn whoami(me: &Value) -> String {
+    let mut said = format!(
+        "{} is an agent of {} with the role {}.\nIt may: {}.",
+        text(me, "/caller_name"),
+        text(me, "/title"),
+        text(me, "/role"),
+        joined(me, "/permissions", "nothing"),
+    );
+    said.push_str(&notes(me));
+    said
+}
+
+/// What the server adds to an answer. For some there are better words here, where commands are what
+/// someone types.
+fn notes(answer: &Value) -> String {
+    let name = text(answer, "/name");
+    let mut said = String::new();
+    for note in items(answer, "/notes") {
+        let fix = match text(note, "/code").as_str() {
+            "nobody_has_access" => format!(
+                "Let a group in with \"hallkeep access grant --app {name} --group GROUP\", or one person with \"--person ADDRESS\"."
+            ),
+            "secret_not_shown" if answer.get("oidc").is_some() => format!(
+                "If it is lost, make another with \"hallkeep app new-secret {name}\". The one before then stops working."
+            ),
+            "app_is_off" => format!(
+                "Turn it on again with \"hallkeep app change {name} --enabled true\"."
+            ),
+            _ => with_commands(&text(note, "/fix")),
+        };
+        said.push_str(&format!("\n\n{}\n  {fix}", text(note, "/detail")));
+    }
+    said
+}
+
+async fn app(server: &Server, command: &AppCommand) -> Done {
+    match command {
+        AppCommand::Add {
+            name,
+            title,
+            redirects,
+            logouts,
+            public,
+            no_pkce,
+            groups_in_id_token,
+            once,
+        } => {
+            let mut body = json!({
+                "name": name,
+                "oidc": {
+                    "redirect_addresses": redirects,
+                    "logout_addresses": logouts,
+                    "public": public,
+                    "pkce_required": !no_pkce,
+                    "groups_in_id_token": groups_in_id_token,
+                },
+            });
+            if let (Some(title), Some(body)) = (title, body.as_object_mut()) {
+                body.insert("title".to_owned(), json!(title));
+            }
+            let ask = Ask::post(&["apps"], body).once(once.idempotency_key.as_deref());
+            let app = server.ask(ask).await?;
+            Ok(Said::new(app, |app| {
+                let begins = format!(
+                    "The app {} is there, as {}. Its own settings page asks for some of these:",
+                    text(app, "/title"),
+                    text(app, "/name")
+                );
+                in_full(app, &begins)
+            }))
+        }
+        AppCommand::List => {
+            let apps = server.list(|| Ask::get(&["apps"]), ALL).await?;
+            Ok(Said::new(apps, apps_shown))
+        }
+        AppCommand::Show { app } => {
+            let app = server.ask(Ask::get(&["apps", named(app)?])).await?;
+            Ok(Said::new(app, app_shown))
+        }
+        AppCommand::Change(change) => {
+            let ask = Ask::patch(&["apps", named(&change.app)?], changes(change)?);
+            let ask = ask.if_version(change.version.if_version);
+            Ok(Said::new(server.ask(ask).await?, app_shown))
+        }
+        AppCommand::NewSecret { app } => {
+            let ask = Ask::post(&["apps", named(app)?, "secret"], json!({}));
+            Ok(Said::new(server.ask(ask).await?, |app| {
+                let begins = format!(
+                    "The app {} has a new secret, and the one before has stopped working. Nobody can sign in to it until it has this one:",
+                    text(app, "/title")
+                );
+                in_full(app, &begins)
+            }))
+        }
+        AppCommand::Remove { app, version } => {
+            let ask = Ask::delete(&["apps", named(app)?]).if_version(version.if_version);
+            Ok(Said::new(server.ask(ask).await?, |app| {
+                format!(
+                    "The app {} was removed. Nobody can sign in to it any more. All access to it is gone too: {} given.",
+                    text(app, "/title"),
+                    text(app, "/grants")
+                )
+            }))
+        }
+    }
+}
+
+fn changes(change: &AppToChange) -> Result<Value, Problem> {
+    let mut oidc = Map::new();
+    let mut body = Map::new();
+    for (name, value) in [
+        ("name", change.name.as_ref().map(|name| json!(name))),
+        ("title", change.title.as_ref().map(|title| json!(title))),
+        ("enabled", change.enabled.map(|enabled| json!(enabled))),
+    ] {
+        body.extend(value.map(|value| (name.to_owned(), value)));
+    }
+    let some = |addresses: &Vec<String>| (!addresses.is_empty()).then(|| json!(addresses));
+    for (name, value) in [
+        ("redirect_addresses", some(&change.redirects)),
+        ("logout_addresses", some(&change.logouts)),
+        ("pkce_required", change.pkce.map(|pkce| json!(pkce))),
+        (
+            "groups_in_id_token",
+            change.groups_in_id_token.map(|groups| json!(groups)),
+        ),
+    ] {
+        oidc.extend(value.map(|value| (name.to_owned(), value)));
+    }
+    if !oidc.is_empty() {
+        body.insert("oidc".to_owned(), Value::Object(oidc));
+    }
+    if body.is_empty() {
+        return Err(Problem::usage(
+            "nothing_to_change",
+            "Nothing was said to change.",
+            "Give at least one, such as --title. \"hallkeep app change --help\" lists them.",
+        ));
+    }
+    Ok(Value::Object(body))
+}
+
+fn apps_shown(apps: &Value) -> String {
+    let rows: Vec<_> = items(apps, "/items")
+        .iter()
+        .map(|app| {
+            let state = if flag(app, "/enabled") { "on" } else { "off" };
+            let grants = match text(app, "/grants").as_str() {
+                "0" => "nobody".to_owned(),
+                grants => format!("{grants} given"),
+            };
+            [
+                text(app, "/name"),
+                text(app, "/title"),
+                state.to_owned(),
+                grants,
+                text(app, "/id"),
+            ]
+        })
+        .collect();
+    if rows.is_empty() {
+        return "There are no apps yet. Add one with \"hallkeep app add\".".to_owned();
+    }
+    table(["NAME", "TITLE", "IS", "ACCESS", "ID"], rows)
+}
+
+fn app_shown(app: &Value) -> String {
+    let yes = |at| if flag(app, at) { "yes" } else { "no" }.to_owned();
+    let about = pairs(&[
+        ("Name", text(app, "/name")),
+        ("Id", text(app, "/id")),
+        ("Version", text(app, "/version")),
+        ("Turned on", yes("/enabled")),
+        ("Access given", text(app, "/grants")),
+        (
+            "After sign-in",
+            joined(app, "/oidc/redirect_addresses", "nowhere"),
+        ),
+        (
+            "After sign-out",
+            joined(app, "/oidc/logout_addresses", "nowhere"),
+        ),
+        ("PKCE needed", yes("/oidc/pkce_required")),
+        ("Groups in ID token", yes("/oidc/groups_in_id_token")),
+    ]);
+    let begins = format!(
+        "{}\n{about}\n\nIts own settings page asks for some of these:",
+        text(app, "/title")
+    );
+    in_full(app, &begins)
+}
+
+/// The names are those that settings pages use.
+fn in_full(app: &Value, begins: &str) -> String {
+    let at = |name: &str| text(app, &format!("/settings/{name}"));
+    let secret = if flag(app, "/oidc/public") {
+        "none, it uses PKCE".to_owned()
+    } else {
+        Some(at("client_secret"))
+            .filter(|secret| !secret.is_empty())
+            .unwrap_or_else(|| "not shown again".to_owned())
+    };
+    let settings = pairs(&[
+        ("Issuer", at("issuer")),
+        ("Client ID", at("client_id")),
+        ("Client secret", secret),
+        (
+            "Client authentication",
+            joined(app, "/settings/client_authentication", "none"),
+        ),
+        ("Scopes", joined(app, "/settings/scopes", "none").replace(',', "")),
+        ("PKCE method", at("pkce_method")),
+        ("Discovery address", at("discovery_address")),
+        ("Authorization address", at("authorization_address")),
+        ("Token address", at("token_address")),
+        ("Userinfo address", at("userinfo_address")),
+        ("Keys address", at("keys_address")),
+        ("Sign-out address", at("sign_out_address")),
+    ]);
+    format!("{begins}\n\n{settings}{}", notes(app))
+}
+
+/// The id of a person given by id or by email address. Two people can share an address, and then it
+/// does not say who is meant.
+async fn person_id(server: &Server, sent: &str) -> Result<String, Problem> {
+    let sent = sent.trim();
+    if !sent.contains('@') {
+        return named(sent).map(str::to_owned).map_err(|_| {
+            Problem::new(
+                Exit::Refused,
+                "value_wrong",
+                "What was given for the person is neither an email address nor an id.",
+                "Give one of the two. \"hallkeep person list\" shows them.",
+            )
+        });
+    }
+    let ask = || Ask::get(&["people"]).with("address", Some(sent));
+    let found = server.list(ask, ALL).await?;
+    match items(&found, "/items") {
+        [] => Err(Problem::new(
+            Exit::NotFound,
+            "person_not_found",
+            "The organization has nobody with this email address.",
+            "\"hallkeep person list\" shows who is there, and with --ended also who has left.",
+        )),
+        [one] => Ok(text(one, "/id")),
+        several => {
+            let several: Vec<_> = several
+                .iter()
+                .map(|one| format!("{} ({})", text(one, "/id"), text(one, "/name")))
+                .collect();
+            Err(Problem::new(
+                Exit::Conflict,
+                "person_unclear",
+                "Several people have this email address, so nothing was done.",
+                format!("Give the id of the one you mean: {}.", several.join(", ")),
+            ))
+        }
+    }
+}
+
+async fn holder(
+    server: &Server,
+    group: Option<&String>,
+    person: Option<&String>,
+) -> Result<(Option<String>, Option<String>), Problem> {
+    let person = match person {
+        Some(person) => Some(person_id(server, person).await?),
+        None => None,
+    };
+    Ok((group.cloned(), person))
+}
+
+async fn access(server: &Server, command: &AccessCommand) -> Done {
+    match command {
+        AccessCommand::Grant { app, to, once } => {
+            let (group, person) = holder(server, to.group.as_ref(), to.person.as_ref()).await?;
+            let mut body = json!({ "app": app });
+            if let Some(body) = body.as_object_mut() {
+                body.extend(group.map(|group| ("group".to_owned(), json!(group))));
+                body.extend(person.map(|person| ("person".to_owned(), json!(person))));
+            }
+            let ask = Ask::post(&["access"], body).once(once.idempotency_key.as_deref());
+            Ok(Said::new(server.ask(ask).await?, |access| {
+                format!(
+                    "{} can open {} now.",
+                    whose(access, true),
+                    text(access, "/app/title")
+                )
+            }))
+        }
+        AccessCommand::List { app, group, person } => {
+            let list = grants(server, app.as_ref(), group.as_ref(), person.as_ref()).await?;
+            Ok(Said::new(list, |list| access_shown(list, app.is_some())))
+        }
+        AccessCommand::Remove(remove) => {
+            let id = access_id(server, remove).await?;
+            let access = server.ask(Ask::delete(&["access", named(&id)?])).await?;
+            Ok(Said::new(access, |access| {
+                format!(
+                    "{} lost this access to {}. Whoever also has it in another way keeps that: see \"hallkeep access list --app {}\".",
+                    whose(access, true),
+                    text(access, "/app/title"),
+                    text(access, "/app/name")
+                )
+            }))
+        }
+    }
+}
+
+async fn grants(
+    server: &Server,
+    app: Option<&String>,
+    group: Option<&String>,
+    person: Option<&String>,
+) -> Result<Value, Problem> {
+    let (group, person) = holder(server, group, person).await?;
+    let ask = || {
+        Ask::get(&["access"])
+            .with("app", app)
+            .with("group", group.as_ref())
+            .with("person", person.as_ref())
+    };
+    server.list(ask, ALL).await
+}
+
+async fn access_id(server: &Server, remove: &AccessToRemove) -> Result<String, Problem> {
+    if let Some(id) = &remove.id {
+        return Ok(id.clone());
+    }
+    let (group, person) = (remove.group.as_ref(), remove.person.as_ref());
+    let found = grants(server, remove.app.as_ref(), group, person).await?;
+    match items(&found, "/items") {
+        [one, ..] => Ok(text(one, "/id")),
+        [] => Err(Problem::new(
+            Exit::NotFound,
+            "access_not_found",
+            "They were not given access to this app, so there is nothing to take away.",
+            "A person can have it through a group. \"hallkeep access list\" with --app shows all that was given.",
+        )),
+    }
+}
+
+/// Whom access was given to.
+fn whose(access: &Value, begins: bool) -> String {
+    let person = text(access, "/person/name");
+    if !person.is_empty() {
+        return person;
+    }
+    let everyone = if begins { "Everyone" } else { "everyone" };
+    format!("{everyone} in the group {}", text(access, "/group/title"))
+}
+
+fn access_shown(list: &Value, of_one_app: bool) -> String {
+    let rows: Vec<_> = items(list, "/items")
+        .iter()
+        .map(|access| {
+            let group = text(access, "/group/name");
+            let to = if group.is_empty() {
+                format!("person {}", text(access, "/person/name"))
+            } else {
+                format!("group {group}")
+            };
+            [
+                text(access, "/app/name"),
+                to,
+                time(access, "/created_at"),
+                text(access, "/id"),
+            ]
+        })
+        .collect();
+    if rows.is_empty() {
+        let none = "No access was given that fits.";
+        return if of_one_app {
+            format!("{none} Nobody gets in to an app without it.")
+        } else {
+            none.to_owned()
+        };
+    }
+    table(["APP", "GIVEN TO", "SINCE", "ID"], rows)
+}
+
+async fn group(server: &Server, command: &GroupCommand) -> Done {
+    match command {
+        GroupCommand::Add { name, title, once } => {
+            let mut body = json!({ "name": name });
+            if let (Some(title), Some(body)) = (title, body.as_object_mut()) {
+                body.insert("title".to_owned(), json!(title));
+            }
+            let ask = Ask::post(&["groups"], body).once(once.idempotency_key.as_deref());
+            Ok(Said::new(server.ask(ask).await?, |group| {
+                let name = text(group, "/name");
+                format!(
+                    "The group {} is there, as {name}. Put people in it with \"hallkeep group add-member {name} --person ADDRESS\".",
+                    text(group, "/title"),
+                )
+            }))
+        }
+        GroupCommand::List => {
+            let groups = server.list(|| Ask::get(&["groups"]), ALL).await?;
+            Ok(Said::new(groups, |groups| {
+                let rows: Vec<_> = items(groups, "/items")
+                    .iter()
+                    .map(|group| ["/name", "/title", "/id"].map(|at| text(group, at)))
+                    .collect();
+                if rows.is_empty() {
+                    return "There are no groups yet. Add one with \"hallkeep group add\"."
+                        .to_owned();
+                }
+                table(["NAME", "TITLE", "ID"], rows)
+            }))
+        }
+        GroupCommand::Show { group } => {
+            let group = named(group)?;
+            let mut shown = server.ask(Ask::get(&["groups", group])).await?;
+            let members = || Ask::get(&["groups", group, "members"]);
+            let mut members = server.list(members, ALL).await?;
+            if let Some(shown) = shown.as_object_mut() {
+                let members = members.get_mut("items").map(Value::take);
+                shown.insert("members".to_owned(), members.unwrap_or_default());
+            }
+            Ok(Said::new(shown, |group| {
+                let about = pairs(&[("Name", text(group, "/name")), ("Id", text(group, "/id"))]);
+                let members = match items(group, "/members") {
+                    [] => "Nobody is in it.".to_owned(),
+                    members => people(members),
+                };
+                format!("{}\n{about}\n\n{members}", text(group, "/title"))
+            }))
+        }
+        GroupCommand::Remove { group } => {
+            let group = server.ask(Ask::delete(&["groups", named(group)?])).await?;
+            Ok(Said::new(group, |group| {
+                format!(
+                    "The group {} was removed, and with it the access it had. Whoever had an app through it alone has lost it.",
+                    text(group, "/title")
+                )
+            }))
+        }
+        GroupCommand::AddMember { group, person } => {
+            let person = person_id(server, person).await?;
+            let path = ["groups", named(group)?, "members"];
+            let ask = Ask::post(&path, json!({ "person": person }));
+            Ok(Said::new(server.ask(ask).await?, in_groups))
+        }
+        GroupCommand::RemoveMember { group, person } => {
+            let person = person_id(server, person).await?;
+            let path = ["groups", named(group)?, "members", &person];
+            Ok(Said::new(server.ask(Ask::delete(&path)).await?, in_groups))
+        }
+    }
+}
+
+fn group_names(person: &Value) -> String {
+    let names: Vec<_> = items(person, "/groups")
+        .iter()
+        .map(|group| text(group, "/name"))
+        .collect();
+    names.join(", ")
+}
+
+fn in_groups(person: &Value) -> String {
+    let (name, groups) = (text(person, "/name"), group_names(person));
+    if groups.is_empty() {
+        format!("{name} is in no group now.")
+    } else {
+        format!("{name} is in these groups now: {groups}.")
+    }
+}
+
+fn people(people: &[Value]) -> String {
+    let rows = people
+        .iter()
+        .map(|person| {
+            let mut roles = joined(person, "/roles", "member");
+            if !text(person, "/ended_at").is_empty() {
+                roles = "has left".to_owned();
+            }
+            [
+                text(person, "/name"),
+                text(person, "/address"),
+                roles,
+                group_names(person),
+                text(person, "/id"),
+            ]
+        })
+        .collect();
+    table(["NAME", "ADDRESS", "ROLES", "GROUPS", "ID"], rows)
+}
+
+async fn person(server: &Server, command: &PersonCommand) -> Done {
+    match command {
+        PersonCommand::List {
+            address,
+            group,
+            ended,
+        } => {
+            let ask = || {
+                Ask::get(&["people"])
+                    .with("address", address.as_ref())
+                    .with("group", group.as_ref())
+                    .with("ended", ended.then_some("true"))
+            };
+            Ok(Said::new(server.list(ask, ALL).await?, |list| {
+                match items(list, "/items") {
+                    [] => "Nobody fits.".to_owned(),
+                    some => people(some),
+                }
+            }))
+        }
+        PersonCommand::Show { person } => {
+            let id = person_id(server, person).await?;
+            let person = server.ask(Ask::get(&["people", &id])).await?;
+            Ok(Said::new(person, |person| {
+                let mut about = vec![
+                    ("Address", text(person, "/address")),
+                    ("Id", text(person, "/id")),
+                    ("Roles", joined(person, "/roles", "member")),
+                    ("Groups", group_names(person)),
+                    ("Since", time(person, "/joined_at")),
+                ];
+                let left = time(person, "/ended_at");
+                if !left.is_empty() {
+                    about.push(("Left", left));
+                }
+                format!("{}\n{}", text(person, "/name"), pairs(&about))
+            }))
+        }
+    }
+}
+
+async fn key<M: Args>(server: &Server, command: &KeyCommand<M>) -> Done {
+    match command {
+        KeyCommand::Create(new) => create_key(server, new).await,
+        KeyCommand::List => {
+            let keys = server.list(|| Ask::get(&["keys"]), ALL).await?;
+            Ok(Said::new(keys, |keys| {
+                let rows = items(keys, "/items").iter().map(|key| {
+                    let used = Some(time(key, "/last_used_at"));
+                    [
+                        text(key, "/agent/name"),
+                        text(key, "/role"),
+                        text(key, "/state"),
+                        time(key, "/expires_at"),
+                        used.filter(|used| !used.is_empty())
+                            .unwrap_or_else(|| "never".to_owned()),
+                        text(key, "/id"),
+                    ]
+                });
+                let headings = ["AGENT", "ROLE", "STATE", "UNTIL", "LAST USED", "ID"];
+                table(headings, rows.collect())
+            }))
+        }
+        KeyCommand::End { id } => {
+            let key = server.ask(Ask::delete(&["keys", named(id)?])).await?;
+            Ok(Said::new(key, |key| {
+                format!(
+                    "The key of the agent {} has ended, and opens nothing any more.",
+                    text(key, "/agent/name")
+                )
+            }))
+        }
+    }
+}
+
+async fn create_key<M: Args>(server: &Server, new: &KeyToCreate<M>) -> Done {
+    let mut body = json!({ "agent": new.agent, "expires_in_days": new.days });
+    if let (Some(role), Some(body)) = (&new.role, body.as_object_mut()) {
+        body.insert("role".to_owned(), json!(role));
+    }
+    let once = new.once.idempotency_key.as_deref();
+    let key = server.ask(Ask::post(&["keys"], body).once(once)).await?;
+    Ok(Said::new(key, |key| {
+        let secret = text(key, "/secret");
+        let key_or_not = if secret.is_empty() {
+            String::new()
+        } else {
+            format!("\n\n  {secret}")
+        };
+        format!(
+            "A key for the agent {}, with the role {}. It works until {}.{key_or_not}{}",
+            text(key, "/agent/name"),
+            text(key, "/role"),
+            time(key, "/expires_at"),
+            notes(key)
+        )
+    }))
+}
+
+async fn audit(server: &Server, filter: &AuditFilter) -> Done {
+    let ask = || {
+        Ask::get(&["audit-log"])
+            .with("kind", filter.kind.as_ref())
+            .with("actor", filter.actor.as_ref())
+            .with("about", filter.about.as_ref())
+            .with("from", filter.from.as_ref())
+            .with("until", filter.until.as_ref())
+    };
+    let most = usize::try_from(filter.limit).unwrap_or(ALL);
+    Ok(Said::new(server.list(ask, most).await?, |list| {
+        let lines: Vec<_> = items(list, "/items")
+            .iter()
+            .map(|entry| {
+                let mut line = format!("{}  {}", time(entry, "/at"), text(entry, "/sentence"));
+                let reference = text(entry, "/reference");
+                if !reference.is_empty() {
+                    line.push_str(&format!("  [{reference}]"));
+                }
+                line
+            })
+            .collect();
+        if lines.is_empty() {
+            return "Nothing that fits is in the audit log.".to_owned();
+        }
+        let mut said = lines.join("\n");
+        if !text(list, "/next").is_empty() {
+            said.push_str(&format!(
+                "\n\nThere are older entries. These are the newest {}: see more with --limit, or earlier ones with --until.",
+                lines.len()
+            ));
+        }
+        said
+    }))
+}
+
+async fn profile(
+    place: &Place,
+    command: &ProfileCommand,
+    variable: &dyn Fn(&str) -> Option<String>,
+    profiles: &Profiles,
+) -> Done {
+    match command {
+        ProfileCommand::Save { name } => {
+            let found = place.find(variable, profiles)?;
+            let server = Server::meet(&found).await?;
+            let address = found.server.origin().ascii_serialization();
+            let profile = Profile {
+                server: address.clone(),
+                key: found.key,
+                allow_http: found.allow_http,
+            };
+            let file = profiles.save(name, profile)?;
+            let answer = json!({
+                "name": name,
+                "server": address,
+                "file": file.display().to_string(),
+                "caller": server.me,
+            });
+            Ok(Said::new(answer, |answer| {
+                let used = if name == "default" {
+                    "It is used whenever nothing else is said.".to_owned()
+                } else {
+                    format!("Use it with --profile {name}.")
+                };
+                format!(
+                    "Saved {name} in {}, readable only by you. {used}\n{}",
+                    text(answer, "/file"),
+                    whoami(&server.me)
+                )
+            }))
+        }
+        ProfileCommand::List => {
+            let all = profiles.read()?;
+            let items_: Vec<_> = all
+                .iter()
+                .map(|(name, one)| json!({ "name": name, "server": one.server }))
+                .collect();
+            Ok(Said::new(json!({ "items": items_ }), |list| {
+                let rows: Vec<_> = items(list, "/items")
+                    .iter()
+                    .map(|one| ["/name", "/server"].map(|at| text(one, at)))
+                    .collect();
+                if rows.is_empty() {
+                    return "Nothing is saved.".to_owned();
+                }
+                table(["NAME", "SERVER"], rows)
+            }))
+        }
+        ProfileCommand::Remove { name } => {
+            if !profiles.remove(name)? {
+                return Err(Problem::new(
+                    Exit::NotFound,
+                    "profile_unknown",
+                    "No profile is saved with this name.",
+                    "\"hallkeep profile list\" shows what is saved.",
+                ));
+            }
+            Ok(Said::new(json!({ "name": name }), |_| {
+                format!(
+                    "Forgot {name}. Its key still works. If nobody needs it, end it with \"hallkeep key end\"."
+                )
+            }))
+        }
+    }
+}

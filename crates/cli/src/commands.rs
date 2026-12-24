@@ -1,0 +1,391 @@
+//! What can be typed after `hallkeep` to talk to a running Hallkeep.
+
+use clap::{Args, Subcommand};
+
+use crate::place::Place;
+
+/// `M` is what `key create --owner` needs at the machine itself. That is for the program to do, since
+/// nothing here reaches the database.
+#[derive(Subcommand)]
+pub enum Command<M: Args> {
+    /// Say who the key is for, and what it may do.
+    Whoami {
+        #[command(flatten)]
+        place: Place,
+    },
+    /// The apps that people sign in to.
+    App {
+        #[command(flatten)]
+        place: Place,
+        #[command(subcommand)]
+        command: AppCommand,
+    },
+    /// Who may open which app.
+    Access {
+        #[command(flatten)]
+        place: Place,
+        #[command(subcommand)]
+        command: AccessCommand,
+    },
+    /// Groups, and who is in them.
+    Group {
+        #[command(flatten)]
+        place: Place,
+        #[command(subcommand)]
+        command: GroupCommand,
+    },
+    /// The people of the organization.
+    Person {
+        #[command(flatten)]
+        place: Place,
+        #[command(subcommand)]
+        command: PersonCommand,
+    },
+    /// Keys for agents: programs that call Hallkeep, as this command does.
+    Key {
+        #[command(flatten)]
+        place: Place,
+        #[command(subcommand)]
+        command: KeyCommand<M>,
+    },
+    /// Show what happened and who did it, the newest first.
+    Audit {
+        #[command(flatten)]
+        place: Place,
+        #[command(flatten)]
+        filter: AuditFilter,
+    },
+    /// Servers with their keys, saved so that they need not be given each time.
+    Profile {
+        #[command(flatten)]
+        place: Place,
+        #[command(subcommand)]
+        command: ProfileCommand,
+    },
+}
+
+impl<M: Args> Command<M> {
+    pub(crate) fn place(&self) -> &Place {
+        match self {
+            Self::Whoami { place }
+            | Self::App { place, .. }
+            | Self::Access { place, .. }
+            | Self::Group { place, .. }
+            | Self::Person { place, .. }
+            | Self::Key { place, .. }
+            | Self::Audit { place, .. }
+            | Self::Profile { place, .. } => place,
+        }
+    }
+
+    /// Whether whoever typed this wants JSON.
+    pub fn json(&self) -> bool {
+        self.place().json
+    }
+
+    /// The first key, when that is what was asked for. It is made at the machine itself.
+    pub fn owner_key(&self) -> Option<&KeyToCreate<M>> {
+        match self {
+            Self::Key {
+                command: KeyCommand::Create(create),
+                ..
+            } if create.owner => Some(create),
+            _ => None,
+        }
+    }
+}
+
+/// So that a creation can be repeated without being done twice.
+#[derive(Args)]
+pub struct Once {
+    /// Any text of your own for this one creation. Sent again within a day with the same request, it
+    /// gives what was made before instead of making another
+    #[arg(long, value_name = "TEXT")]
+    pub idempotency_key: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub enum AppCommand {
+    /// Add an app. Prints what its own settings page asks for, with the secret, once.
+    Add {
+        /// Its short name, for commands and files, such as grafana-prod
+        name: String,
+        /// What people read, such as "Grafana". Without it, the name
+        #[arg(long)]
+        title: Option<String>,
+        /// Where people may be sent after they signed in. The app's documentation calls it redirect
+        /// URI or callback URL. Repeat it for more
+        #[arg(long = "redirect", value_name = "ADDRESS", required = true)]
+        redirects: Vec<String>,
+        /// Where people may be sent after they signed out. Repeat it for more
+        #[arg(long = "logout", value_name = "ADDRESS")]
+        logouts: Vec<String>,
+        /// The app cannot keep a secret, as in a browser or on a phone. It gets none and uses PKCE
+        #[arg(long)]
+        public: bool,
+        /// Let the app do without PKCE. Only for one that cannot do it
+        #[arg(long)]
+        no_pkce: bool,
+        /// Name the person's groups and roles in the ID token too, for an app that reads them only
+        /// there
+        #[arg(long)]
+        groups_in_id_token: bool,
+        #[command(flatten)]
+        once: Once,
+    },
+    /// List the apps.
+    List,
+    /// Show one app, with what its own settings page asks for, but for the secret.
+    Show {
+        /// Its short name or its id
+        app: String,
+    },
+    /// Change what is given of an app, and leave the rest as it is.
+    Change(AppToChange),
+    /// Make a new secret for an app. The one before stops working at once.
+    NewSecret {
+        /// Its short name or its id
+        app: String,
+    },
+    /// Remove an app, and all access to it. Adding it again gives it another client id and secret.
+    Remove {
+        /// Its short name or its id
+        app: String,
+        #[command(flatten)]
+        version: Version,
+    },
+}
+
+#[derive(Args)]
+pub struct AppToChange {
+    /// Its short name or its id
+    pub app: String,
+    /// Another short name. Commands and files that use the old one no longer find it
+    #[arg(long)]
+    pub name: Option<String>,
+    #[arg(long, help = "What people read")]
+    pub title: Option<String>,
+    /// With false, nobody can sign in to it, and nothing else about it is lost
+    #[arg(long, value_name = "true|false")]
+    pub enabled: Option<bool>,
+    /// Where people may be sent after they signed in. These take the place of all that are there
+    #[arg(long = "redirect", value_name = "ADDRESS")]
+    pub redirects: Vec<String>,
+    /// Where people may be sent after they signed out. These take the place of all that are there
+    #[arg(long = "logout", value_name = "ADDRESS")]
+    pub logouts: Vec<String>,
+    /// Whether the app has to use PKCE
+    #[arg(long, value_name = "true|false")]
+    pub pkce: Option<bool>,
+    /// Whether the ID token names the person's groups and roles too
+    #[arg(long, value_name = "true|false")]
+    pub groups_in_id_token: Option<bool>,
+    #[command(flatten)]
+    pub version: Version,
+}
+
+#[derive(Args)]
+pub struct Version {
+    /// Do it only when the app is still at this version
+    #[arg(long, value_name = "NUMBER")]
+    pub if_version: Option<i64>,
+}
+
+/// Whom access is given to.
+#[derive(Args)]
+#[group(required = true, multiple = false)]
+pub struct To {
+    /// A group's short name or id
+    #[arg(long)]
+    pub group: Option<String>,
+    /// A person's email address or id
+    #[arg(long)]
+    pub person: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub enum AccessCommand {
+    /// Let a person, or everyone in a group, open an app.
+    Grant {
+        /// The app's short name or id
+        #[arg(long)]
+        app: String,
+        #[command(flatten)]
+        to: To,
+        #[command(flatten)]
+        once: Once,
+    },
+    /// List the access that was given.
+    List {
+        /// Only to this app: its short name or id
+        #[arg(long)]
+        app: Option<String>,
+        /// Only what was given to this group: its short name or id
+        #[arg(long)]
+        group: Option<String>,
+        /// Only what was given to this person directly, and not to their groups: their email address
+        /// or id
+        #[arg(long)]
+        person: Option<String>,
+    },
+    /// Take access away. Whoever also has it in another way, such as through a group, keeps that.
+    Remove(AccessToRemove),
+}
+
+#[derive(Args)]
+pub struct AccessToRemove {
+    /// Its id, from "hallkeep access list". Or say whose access to what with the flags
+    #[arg(required_unless_present = "app", conflicts_with_all = ["app", "group", "person"])]
+    pub id: Option<String>,
+    /// The app's short name or id
+    #[arg(long)]
+    pub app: Option<String>,
+    /// A group's short name or id
+    #[arg(long, requires = "app", conflicts_with = "person")]
+    pub group: Option<String>,
+    /// A person's email address or id
+    #[arg(long, requires = "app", required_unless_present_any = ["id", "group"])]
+    pub person: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub enum GroupCommand {
+    /// Add a group with nobody in it.
+    Add {
+        /// Its short name, for commands and files, such as staff
+        name: String,
+        /// What people read, such as "Staff". Without it, the name
+        #[arg(long)]
+        title: Option<String>,
+        #[command(flatten)]
+        once: Once,
+    },
+    /// List the groups.
+    List,
+    /// Show one group and who is in it.
+    Show {
+        /// Its short name or its id
+        group: String,
+    },
+    /// Remove a group and the access it has. Its members lose the apps they had through it alone.
+    Remove {
+        /// Its short name or its id
+        group: String,
+    },
+    /// Put a person in a group, which gives them the access that the group has.
+    AddMember {
+        /// The group's short name or its id
+        group: String,
+        /// The person's email address or id
+        #[arg(long)]
+        person: String,
+    },
+    /// Take a person out of a group, and with it the access they had through it.
+    RemoveMember {
+        /// The group's short name or its id
+        group: String,
+        /// The person's email address or id
+        #[arg(long)]
+        person: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum PersonCommand {
+    /// List the people.
+    List {
+        /// Only who has this email address
+        #[arg(long)]
+        address: Option<String>,
+        /// Only who is in this group: its short name or id
+        #[arg(long)]
+        group: Option<String>,
+        /// Also those who have left
+        #[arg(long)]
+        ended: bool,
+    },
+    /// Show one person, with their roles and groups.
+    Show {
+        /// Their email address or id
+        person: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum KeyCommand<M: Args> {
+    /// Make a key for an agent, and the agent too when it is not there yet. Prints the key, once.
+    Create(KeyToCreate<M>),
+    /// List the keys, also those that have ended.
+    List,
+    /// End a key. It stops working at once.
+    End {
+        /// Its id, from "hallkeep key list". This is not the key itself
+        id: String,
+    },
+}
+
+#[derive(Args)]
+pub struct KeyToCreate<M: Args> {
+    /// The short name of the agent that will use it, such as deploy-agent. With --owner it can be
+    /// left out
+    #[arg(required_unless_present = "owner")]
+    pub agent: Option<String>,
+    /// What the agent may do: auditor reads everything, admin changes everything but who is an owner,
+    /// owner everything. Needed for a new agent. One that is there keeps the role it has
+    #[arg(long, conflicts_with = "owner")]
+    pub role: Option<String>,
+    /// How many days it works, up to 365
+    #[arg(long, default_value_t = 90)]
+    pub days: u16,
+    #[command(flatten)]
+    pub once: Once,
+    /// Make a key that may do everything, at the machine Hallkeep runs on and without another key.
+    /// This is how the first one is made. It works in the database, and not over --server
+    #[arg(
+        long,
+        help_heading = "At the machine itself",
+        conflicts_with = "idempotency_key"
+    )]
+    pub owner: bool,
+    /// The organization's short name, when there are several
+    #[arg(long, help_heading = "At the machine itself", requires = "owner")]
+    pub organization: Option<String>,
+    #[command(flatten, next_help_heading = "At the machine itself")]
+    pub machine: M,
+}
+
+#[derive(Args)]
+pub struct AuditFilter {
+    /// Only this kind of entry, such as access_given
+    #[arg(long)]
+    pub kind: Option<String>,
+    /// Only what this person or agent did: their id
+    #[arg(long, value_name = "ID")]
+    pub actor: Option<String>,
+    /// Only what names this app, group, person, agent or key: its id
+    #[arg(long, value_name = "ID")]
+    pub about: Option<String>,
+    /// Only from this time on, such as 2027-01-10T00:00:00Z
+    #[arg(long, value_name = "TIME")]
+    pub from: Option<String>,
+    /// Only before this time
+    #[arg(long, value_name = "TIME")]
+    pub until: Option<String>,
+    /// How many entries at most
+    #[arg(long, value_name = "NUMBER", default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..))]
+    pub limit: u32,
+}
+
+#[derive(Subcommand)]
+pub enum ProfileCommand {
+    /// Save the server and the key that are given with flags or variables, after trying them.
+    Save {
+        /// What to call it. "default" is used whenever nothing else is said
+        #[arg(default_value = "default")]
+        name: String,
+    },
+    /// List what is saved, without the keys.
+    List,
+    /// Forget one. Its key goes on working until it is ended.
+    Remove { name: String },
+}

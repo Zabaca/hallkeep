@@ -1255,11 +1255,11 @@ name = "hallkeep-cli"
 version = "0.0.0"
 dependencies = [
  "clap",
- "hallkeep-core",
  "reqwest",
  "serde",
  "serde_json",
- "thiserror 2.0.24",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
