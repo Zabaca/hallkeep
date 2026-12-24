@@ -1,0 +1,24 @@
+# 8. Sign-in pages are HTML from the server, and the console is a separate React client
+
+Status: accepted, 2026-12-23
+
+## Context
+
+The sign-in pages see passwords and codes, load on every device a person owns, and have to work in the OpenID conformance suite's browser, which cannot run a React page. The console is an application with many screens and state, used by few.
+
+## Decision
+
+- **Sign-in pages** are rendered by the server as HTML forms. They carry only the script a passkey needs, as one small file of our own, under a content security policy that allows nothing else and no framing.
+- **The console** is React and TypeScript, with its API client generated from the API description (ADR 0005). It is built to static files and included in the one program (ADR 0003).
+- **Simple first, advanced on demand.** A form shows what most people need. Whatever else the API holds sits under "Advanced", and a form that does not show a value says it is set and never clears it.
+
+## Consequences
+
+- A sign-in works without script, except with a passkey.
+- Building the program needs the console built first. A plain `cargo build` still works, with a page that says the console is not included.
+- Two places draw screens, so they share one file of colours, type and spacing.
+
+## Alternatives considered
+
+- **Everything from the server.** One toolchain, but a console with live previews, plans and search turns into script by hand.
+- **Everything in React.** The failure the conformance suite shows is also the one an old phone shows.

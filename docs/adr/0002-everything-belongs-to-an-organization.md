@@ -21,3 +21,11 @@ Memberships, groups, apps, access, rules and look belong to exactly one organiza
 
 - **People inside organizations**, as Keycloak's realms do it: the walls are simpler, and a person in two of them is two people with two passkeys.
 - **One installation per organization**: the strongest wall, at the cost of a program and a database for each customer of an app.
+
+## Amended 2026-12-23: what a person shared by organizations means
+
+- **An app belongs to one organization and can be opened to others.** In app login the app's customers are other organizations, so an app has a list of organizations it serves. Access is granted inside the organization the member belongs to.
+- **No admin can take over a shared person.** An admin cannot reset someone's passkey, set their password or change the address they sign in with, because that would let an admin of one organization into another. An admin can start a recovery, which goes to the person's own verified address. An operator can do more, from the machine itself, and it is written in the audit log.
+- **The id an app receives for a person belongs to the organization that owns the app.** Two organizations cannot find a shared person by comparing ids. That id never changes.
+- **Ids are made by the server.** Another server let callers choose them, and that allowed taking over records across organizations. A customer's own id goes in a field for it.
+- **The database is the second wall.** Queries run in a transaction opened for one organization, and row level security refuses rows of any other. The program refuses to start with a database role that skips it.

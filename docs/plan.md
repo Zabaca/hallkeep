@@ -1,0 +1,64 @@
+# The plan
+
+One page: what is built, in what order, and where it stands. What is happening right now is in [now.md](now.md); a ticket's spec and result are in [tickets](tickets).
+
+**Done** means: on a clean machine, a fresh agent with only the docs, and separately a person at the console, each go from nothing to signed in to a real Grafana in under ten minutes; every row of [refusals.md](refusals.md) has a test; and the outside judges pass (OpenID conformance, `xmlsec1`, real proxies, real apps).
+
+Status: `todo`, `doing`, `review`, `merged`, `held`.
+
+| # | Ticket | Needs | Status |
+|---|---|---|---|
+| | **0. Ground** | | |
+| 00 | State files, agents, research, decisions 0006 to 0008 | | merged |
+| 01 | Workspace, `scripts/check`, CI with Postgres, pinned actions | 00 | doing |
+| | **1. One thread, end to end** (one builder at a time) | | |
+| 02 | Schema, organization walls, two-organization fixture | 01 | todo |
+| 03 | Keys, sessions and `decide_access` | 02 | todo |
+| 04 | First admin with a passkey, sign-in pages | 03 | todo |
+| 05 | API and command line: add an app, give access | 04 | todo |
+| 06 | OpenID Connect: code flow, discovery, userinfo | 05 | todo |
+| 07 | Container image, real Grafana, OpenID suite | 06 | todo |
+| | **2. Company login** | | |
+| 10 | Contract: schema, types, routes, dependencies for stage 2 | 07 | todo |
+| 11 | OIDC complete: refresh, revocation, both logouts | 10 | todo |
+| 12 | Passwords with a second step, emailed codes, recovery | 10 | todo |
+| 13 | People, invitations and mail | 10 | todo |
+| 14 | Groups, roles, access and audit log in the API | 10 | todo |
+| 15 | Front check behind nginx, Caddy, Traefik, Envoy | 10 | todo |
+| 16 | Configuration files: export, plan, apply | 14 | todo |
+| 17 | Agent keys, approval, MCP | 14 | todo |
+| 18 | Sign-in explainer and test sign-in | 11, 14 | todo |
+| | **3. Console** | | |
+| 20 | Three design directions, one chosen | 10 | todo |
+| 21 | Console ground: shell, components, generated client | 20 | todo |
+| 22 | Apps and test sign-in | 21, 18 | todo |
+| 23 | People, groups, offboarding | 21 | todo |
+| 24 | Audit log, settings, agents, approvals | 21, 17 | todo |
+| 25 | Sign-in pages in the chosen look, own page for a person | 20, 12 | todo |
+| 26 | Browser tests: passkey, phone, dark, keyboard, screen reader | 22 to 25 | todo |
+| 27 | Private trial with a real Grafana | 26 | todo |
+| | **4. SAML, provisioning, moving in** | | |
+| 30 | SAML library decision | 07 | todo |
+| 31 | Contract for stage 4 | 27, 30 | todo |
+| 32 | SAML sign-in, checked by outside judges | 31 | todo |
+| 33 | Jobs, provisioning over SCIM, with a preview | 31 | todo |
+| 34 | Offboarding with its report | 33 | todo |
+| 35 | Templates: 25 apps and two general ones | 32 | todo |
+| 36 | Importer from authentik | 31 | todo |
+| | **5. App login** | | |
+| 40 | Contract for stage 5 | 34 | todo |
+| 41 | Open sign-up, protection from fake sign-ups | 40 | todo |
+| 42 | Customer organizations | 40 | todo |
+| 43 | Look for each organization and app | 40 | todo |
+| 44 | Outside logins: Google, GitHub, any OIDC | 40 | todo |
+| 45 | A customer's own SAML login, with its decision | 44, 32 | todo |
+| 46 | TypeScript library and example app | 41 | todo |
+| | **6. Hardening** | | |
+| 50 | Attackers, one for each area | 46 | todo |
+| 51 | Fuzzing, all mutants, every conformance plan, weekly | 46 | todo |
+| 52 | Memory and speed beside authentik | 46 | todo |
+| 53 | Database lost and restored; upgrades | 46 | todo |
+| 54 | Docs for people and agents, one-command install | 50 | todo |
+| 55 | Cold start by a fresh agent and by a browser | 54 | todo |
+| | **7. Hand over** | | |
+| 60 | Demo with sample data, guided tour, honest list of what is weak | 55 | todo |

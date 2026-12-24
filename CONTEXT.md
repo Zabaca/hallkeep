@@ -33,6 +33,14 @@ A member whose role lets them change their organization's settings, members and 
 Whoever runs the installation: its machine, database and updates. An operator need not belong to any organization in it.
 _Avoid_: Admin, superuser
 
+**Agent**:
+A program that acts through the API with a key of its own, tied to one organization and one role, and named in the audit log.
+_Avoid_: Service account, bot, machine user
+
+**Key**:
+The secret an agent or a script shows the API. It belongs to one agent and has an end date.
+_Avoid_: API token, access token (OAuth's word for something else)
+
 **Installation**:
 One running Hallkeep with its database, holding one or more organizations.
 _Avoid_: Instance, server (for the whole)
@@ -50,6 +58,13 @@ _Avoid_: Provider, integration
 **Front check**:
 The connection for an app with no login of its own: a proxy asks Hallkeep about each request before the app sees it.
 _Avoid_: Forward auth, proxy provider, outpost
+
+**Template**:
+What Hallkeep already knows about connecting one well-known product, so that an admin fills in only what differs.
+_Avoid_: Integration, catalog entry
+
+**Test sign-in**:
+An admin trying an app's connection before anyone depends on it, shown step by step with what was sent and what came back.
 
 **Access**:
 Whether a member may sign in to an app, granted to them directly or through a group.
@@ -77,6 +92,14 @@ _Avoid_: Factor, authenticator, credential
 Another login server whose word Hallkeep takes for who a person is, such as a customer's own company login.
 _Avoid_: Identity provider or IdP, upstream, source, social login
 
+**Proof**:
+What a session holds for each sign-in method that was completed in it: which one, when, and for which organization.
+_Avoid_: Factor, assurance level
+
+**Recovery**:
+How a person who lost their sign-in methods gets a new one, always through their own verified address.
+_Avoid_: Reset (an admin cannot reset another person)
+
 **Session**:
 A person's signed-in state with Hallkeep in one browser. An app keeps a session of its own, which can outlast it.
 _Avoid_: Token
@@ -103,6 +126,25 @@ _Avoid_: Account (alone)
 **Console**:
 The pages where admins run their organization.
 _Avoid_: Admin UI, dashboard
+
+**Issuer**:
+The one permanent public address of an installation, which apps know it by and check.
+_Avoid_: Base URL, domain
+
+**Key ring**:
+The secret, kept outside the database, that opens what the database holds encrypted.
+_Avoid_: Master key, cookie key
+
+**Configuration file**:
+Text that says how part of an organization should be set up. What it sets is **managed**, and the console says which file manages it.
+_Avoid_: Blueprint, manifest
+
+**Plan**:
+The exact changes applying configuration files would make, worked out by the server before anything happens.
+_Avoid_: Diff, dry run
+
+**Approval**:
+A person's yes to a risky change an agent has asked for. Without it the change does not happen.
 
 **Audit log**:
 The record of what changed and who signed in or was refused, with who did it and when.

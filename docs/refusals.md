@@ -1,0 +1,37 @@
+# What must be refused
+
+Each row has at least one test that fails if the refusal is removed. The builder who covers a row writes the test's name in it. A row without a name is not done. Where the rows come from: [docs/research/proving-it.md](research/proving-it.md).
+
+Tests run against a fixture of two organizations with a person in both. Every API route is run as organization B on organization A's ids.
+
+| # | Must be refused | Test |
+|---|---|---|
+| R1 | Redirect address that is not an exact match, including `user@host` and `//host` tricks | |
+| R2 | Any redirect to an unregistered address, also on an error or `prompt=none` | |
+| R3 | Code used twice (its tokens end too), expired, from another app | |
+| R4 | Code sent with another redirect address | |
+| R5 | `code_verifier` when no challenge was sent; a missing or wrong one when it was; PKCE `plain` | |
+| R6 | A response without `iss` | |
+| R7 | Refresh token replayed (its family ends), from another app, or after access ended | |
+| R8 | 307 after a password post; a sign-in page inside a frame | |
+| R9 | Session id unchanged after sign-in; a session alive after offboarding | |
+| R10 | A pending second step moved to another person | |
+| R11 | An outside login finished in another browser | |
+| R12 | Linking by an unverified email; matching on anything but issuer and subject | |
+| R13 | A different answer or time for people who do not exist | |
+| R14 | A link built from `Host` or `X-Forwarded-Host` | |
+| R15 | Front check: original address or identity headers sent by the visitor, a malformed cookie, path tricks | |
+| R16 | A front check's cookie used as a session, or at another app | |
+| R17 | Any id from another organization, on every route, and creating with a chosen id | |
+| R18 | A one-time thing used by more than one of 50 parallel tries | |
+| R19 | Granting, changing or removing a role above one's own | |
+| R20 | Input that makes the program panic or hold unbounded memory | |
+| R21 | A person who is disabled, ended or without access, by every way in | |
+| R22 | A sign-in that lacks a proof the organization requires, or has it only from another organization | |
+| R23 | A write to the API from another site, using the console's session | |
+| R24 | Passkey: replayed, wrong origin, another person's, missing user verification, bad signature | |
+| R25 | Too many tries at a password or code, spread over connections and program copies | |
+| R26 | An agent's risky change without approval; an agent approving, or turning approval off | |
+| R27 | Applying a plan after what it read has changed; a plan from another organization | |
+| R28 | Starting without the key ring, with the wrong one, or with a database role that skips row security | |
+| R29 | A value encrypted for one row or purpose, opened as another | |

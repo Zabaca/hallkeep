@@ -9,3 +9,6 @@ One file per decision, numbered in the order they were recorded. When one is wri
 | [0003](0003-one-rust-program-over-postgres.md) | The server is one Rust program over Postgres, its only store |
 | [0004](0004-cryptography-comes-from-established-libraries.md) | Signatures, hashing and token formats come from established libraries |
 | [0005](0005-the-console-has-no-private-door.md) | The console has no private door: what it does, the public API does |
+| [0006](0006-agents-are-the-main-admins.md) | Agents are the main admins, so configuration is files, a plan and an apply |
+| [0007](0007-one-issuer-and-one-access-decision.md) | An installation has one issuer, and one function decides every access |
+| [0008](0008-sign-in-pages-are-html-and-the-console-is-a-client.md) | Sign-in pages are HTML from the server, and the console is a separate React client |

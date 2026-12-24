@@ -1,6 +1,6 @@
 # Hallkeep: one login server for a company's people and for the apps it builds
 
-Written in Rust over Postgres. Company login comes first, app login second (ADR 0001). Nothing is built or deployed yet.
+Written in Rust over Postgres. Company login comes first, app login second (ADR 0001). What is built and what comes next: [`docs/plan.md`](docs/plan.md), and [`docs/now.md`](docs/now.md) for this moment.
 
 When weighing a change, favor what the product is for: a company of 5 to 100 people sets it up in ten minutes and likes using it. The interface is the bet. An error says what is wrong and what to do about it, and lightness is kept, not claimed: measure memory before saying a number.
 
@@ -10,25 +10,20 @@ Single-context: one [`CONTEXT.md`](CONTEXT.md) (the glossary) and [`docs/adr/`](
 
 ## Checking a change
 
-```bash
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
-```
-
-CI runs these and `cargo deny check` (known vulnerabilities, licenses, where a crate comes from).
+`scripts/check` runs everything a change must pass: format, lints, tests against a throwaway Postgres, and `cargo deny` when it is installed. CI runs the same script, so there is one list.
 
 ## Security
 
 This program decides who gets in, so a mistake here is rarely visible.
 
 - **Signatures, hashing and token formats come from established libraries** (ADR 0004). A new one that touches them is named in the pull request with why it can be trusted.
-- **Test the refusal.** Every check that lets someone in has tests for what it must turn away: expired, replayed, altered, meant for another app, from another organization.
+- **Test the refusal.** Every check that lets someone in has tests for what it must turn away: expired, replayed, altered, meant for another app, from another organization. The list is [`docs/refusals.md`](docs/refusals.md), and each row names its test.
 - **Secrets stay out of logs and errors:** passwords, tokens, codes, session ids, private keys.
 - **Every query is scoped to an organization** (ADR 0002).
 
 ## Working here
 
+- The build is led by `.claude/agents/lead.md`; `builder.md` and `reviewer.md` beside it say how a ticket is built and reviewed.
 - Change code on a branch in its own worktree. A change to how anyone signs in, or to how organizations are kept apart, is reviewed by an agent that did not write it.
 - Moving or renaming something repoints every use and deletes the old path in the same change.
 - **This repository is public**, history included. No file or commit message names a real person, client, company that uses it, private host or private record: say "the owner". Other login products may be named.
