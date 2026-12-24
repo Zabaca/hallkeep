@@ -3,6 +3,7 @@ import { Button } from "./Button.tsx";
 import { CopyButton } from "./CopyButton.tsx";
 import { words } from "./SecretOnce.words.ts";
 import "./SecretOnce.css";
+import "./Waiting.css";
 
 /**
  * A secret, the one time it can be seen. Once the person says they have it, it is taken out
@@ -17,7 +18,9 @@ export const SecretOnce = ({
   value: string;
   onKept?: (() => void) | undefined;
 }) => {
-  const [kept, setKept] = useState(false);
+  // Which secret was kept: a new one in the same place is shown again.
+  const [keptValue, setKeptValue] = useState<string>();
+  const kept = keptValue === value;
   const after = useRef<HTMLParagraphElement>(null);
   const id = useId();
 
@@ -50,7 +53,7 @@ export const SecretOnce = ({
         <Button
           tone="main"
           onClick={() => {
-            setKept(true);
+            setKeptValue(value);
             onKept?.();
           }}
         >

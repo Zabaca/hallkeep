@@ -37,6 +37,12 @@
   flex-wrap: wrap;
   gap: var(--space-4) var(--space-6);
 }
+.slab {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-5) 1.125rem;
+  border-radius: var(--radius-l);
+}
 .swatch-title {
   color: inherit;
   font-size: var(--text-say);

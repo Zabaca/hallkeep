@@ -59,7 +59,8 @@ export const Beside = ({
     } else if (was !== undefined) {
       window.scrollTo(0, scrolled.current);
       const row = leaf.current?.querySelector<HTMLElement>(`[data-thing="${CSS.escape(was)}"]`);
-      row?.focus({ preventScroll: true });
+      // A row that is gone, as after removing its thing, leaves the page to hold the focus.
+      (row ?? leaf.current?.closest<HTMLElement>("main"))?.focus({ preventScroll: true });
     }
   }, [open]);
 

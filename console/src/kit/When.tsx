@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { clockTime, exactTime, shortTime } from "../lib/time.ts";
 import "./When.css";
 
@@ -19,11 +19,22 @@ export const When = ({
   const id = useId();
   const [dismissed, setDismissed] = useState(false);
   const moment = new Date(at);
+  const exact = useRef<HTMLSpanElement>(null);
+  /** Keeps the exact time inside the window, for a time near its right edge. */
+  const place = () => {
+    const tip = exact.current;
+    if (tip === null) return;
+    tip.style.translate = "";
+    const over = tip.getBoundingClientRect().right - (document.documentElement.clientWidth - 8);
+    if (over > 0) tip.style.translate = `${-over}px`;
+  };
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: hover and focus only show the exact time
     <span
       className="when"
       data-dismissed={dismissed || undefined}
+      onMouseEnter={place}
+      onFocus={place}
       onMouseLeave={() => setDismissed(false)}
       onBlur={() => setDismissed(false)}
       onKeyDown={(event) => {
@@ -37,7 +48,7 @@ export const When = ({
       <time dateTime={at} tabIndex={0} aria-describedby={id}>
         {clockOnly ? clockTime(moment) : shortTime(moment, now ?? new Date())}
       </time>
-      <span className="when-exact" role="tooltip" id={id}>
+      <span ref={exact} className="when-exact" role="tooltip" id={id}>
         {exactTime(moment)}
       </span>
     </span>

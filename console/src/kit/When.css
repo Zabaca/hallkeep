@@ -22,12 +22,13 @@
   font-size: var(--text-small);
   font-weight: 450;
   line-height: 1.4;
-  visibility: hidden;
+  /* Not merely unseen: an unseen box past the edge would still make the page scroll. */
+  display: none;
 }
 .when:hover .when-exact,
 .when:focus-within .when-exact {
-  visibility: visible;
+  display: block;
 }
 .when[data-dismissed] .when-exact {
-  visibility: hidden;
+  display: none;
 }

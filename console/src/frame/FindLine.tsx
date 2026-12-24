@@ -16,6 +16,7 @@ import { words } from "./FindLine.words.ts";
 import "./FindLine.css";
 
 export interface Found {
+  /** Unique among all the results shown together, across groups. */
   id: string;
   /** The thing's kind, or `job` for something that can be done. */
   kind: IconName;

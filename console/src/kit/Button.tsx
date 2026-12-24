@@ -27,22 +27,25 @@ export const Button = ({
   onClick,
   type = "button",
   ...rest
-}: Props) => (
-  <button
-    {...rest}
-    type={type}
-    className={buttonClass(tone)}
-    aria-busy={busy || undefined}
-    aria-disabled={busy || rest["aria-disabled"] || undefined}
-    onClick={(event) => {
-      if (busy || rest["aria-disabled"] === true) event.preventDefault();
-      else onClick?.(event);
-    }}
-  >
-    {busy && <span className="spinner" aria-hidden="true" />}
-    {busy ? (busyLabel ?? children) : children}
-  </button>
-);
+}: Props) => {
+  const off = busy || rest["aria-disabled"] === true || rest["aria-disabled"] === "true";
+  return (
+    <button
+      {...rest}
+      type={type}
+      className={buttonClass(tone)}
+      aria-busy={busy || undefined}
+      aria-disabled={off || undefined}
+      onClick={(event) => {
+        if (off) event.preventDefault();
+        else onClick?.(event);
+      }}
+    >
+      {busy && <span className="spinner" aria-hidden="true" />}
+      {busy ? (busyLabel ?? children) : children}
+    </button>
+  );
+};
 
 export interface Act {
   /** Says what will happen: "Yes, make Tom an admin", not "Confirm". */

@@ -26,6 +26,7 @@ import { accentFor } from "../theme/accent.ts";
 import * as sample from "./sample.tsx";
 import { AppsView, HomeView, PeopleView, useAsks } from "./Views.tsx";
 import "../frame/Beside.css";
+import "../kit/Waiting.css";
 import "./kit-page.css";
 
 const sections = [
@@ -87,7 +88,7 @@ const TryForm = () => {
   const [address, setAddress] = useState("grafana.example.com");
   const [groups, setGroups] = useState<string[]>(["managers"]);
   const [logout, setLogout] = useState("");
-  const [saved, setSaved] = useState({ name: "Grafana", address: "" });
+  const [saved, setSaved] = useState({ name: "Grafana", address: "grafana.example.com" });
   return (
     <Form
       label="Add Grafana"

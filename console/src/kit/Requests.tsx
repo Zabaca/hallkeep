@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useId, useRef } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { Load } from "../lib/load.ts";
 import { useAction } from "../lib/use-action.ts";
 import { type Act, Button } from "./Button.tsx";
@@ -8,6 +8,7 @@ import { ProblemView } from "./ProblemView.tsx";
 import { words } from "./Requests.words.ts";
 import { When } from "./When.tsx";
 import "./Requests.css";
+import "./Waiting.css";
 
 export interface Answer {
   said: "yes" | "no";
@@ -32,7 +33,15 @@ export interface Ask {
   answer?: Answer | undefined;
 }
 
-const Waiting = ({ ask, run }: { ask: Ask; run: (act: Act, which: "yes" | "no") => void }) => {
+const Waiting = ({
+  ask,
+  run,
+  running,
+}: {
+  ask: Ask;
+  run: (act: Act, which: "yes" | "no") => void;
+  running: "yes" | "no" | undefined;
+}) => {
   const { choice } = ask;
   const id = useId();
   if ("read" in choice) {
@@ -51,10 +60,23 @@ const Waiting = ({ ask, run }: { ask: Ask; run: (act: Act, which: "yes" | "no") 
       {ask.consequence !== undefined && <p>{ask.consequence}</p>}
       {ask.reason !== undefined && <p>{words.reason(ask.reason)}</p>}
       <div className="buttons ask-buttons">
-        <Button tone="main" aria-describedby={id} onClick={() => run(choice.yes, "yes")}>
+        <Button
+          tone="main"
+          busy={running === "yes"}
+          busyLabel={choice.yes.busyLabel}
+          aria-disabled={running === "no"}
+          aria-describedby={id}
+          onClick={() => run(choice.yes, "yes")}
+        >
           {choice.yes.label}
         </Button>
-        <Button aria-describedby={id} onClick={() => run(choice.no, "no")}>
+        <Button
+          busy={running === "no"}
+          busyLabel={choice.no.busyLabel}
+          aria-disabled={running === "yes"}
+          aria-describedby={id}
+          onClick={() => run(choice.no, "no")}
+        >
           {choice.no.label}
         </Button>
         {ask.copy !== undefined && (
@@ -77,12 +99,15 @@ export const Request = ({ ask, now }: { ask: Ask; now?: Date | undefined }) => {
   const item = useRef<HTMLLIElement>(null);
   const answered = ask.answer !== undefined;
   const before = useRef(answered);
+  const [last, setLast] = useState<"yes" | "no" | "undo">();
 
   useEffect(() => {
     if (before.current === answered) return;
     before.current = answered;
     if (chosen.current === undefined) return;
-    const next = item.current?.querySelector<HTMLElement>(answered ? "[data-answered]" : "button");
+    const next = item.current?.querySelector<HTMLElement>(
+      answered ? "[data-answered]" : ".ask-buttons button",
+    );
     next?.focus();
     chosen.current = undefined;
   }, [answered]);
@@ -90,19 +115,22 @@ export const Request = ({ ask, now }: { ask: Ask; now?: Date | undefined }) => {
   const act = (it: Act, which: "yes" | "no" | "undo") => {
     if (busy) return;
     chosen.current = which;
-    run(it.action);
+    setLast(which);
+    run(it.action).then((ok) => {
+      // Nothing changed, so a later change that someone else made takes no focus from here.
+      if (!ok) chosen.current = undefined;
+    });
   };
-  const waitingFor =
-    !busy || "read" in ask.choice || chosen.current === undefined || chosen.current === "undo"
-      ? undefined
-      : ask.choice[chosen.current].busyLabel;
+  const running = busy && (last === "yes" || last === "no") ? last : undefined;
+  const announced =
+    running === undefined || "read" in ask.choice ? undefined : ask.choice[running].busyLabel;
   const { answer } = ask;
   const undo = answer?.undo;
 
   return (
     <li ref={item} className={answer === undefined ? "ask waiting" : "ask answered"}>
       {answer === undefined ? (
-        <Waiting ask={ask} run={act} />
+        <Waiting ask={ask} run={act} running={running} />
       ) : (
         <p className="ask-answer">
           <span data-answered tabIndex={-1}>
@@ -123,8 +151,8 @@ export const Request = ({ ask, now }: { ask: Ask; now?: Date | undefined }) => {
           )}
         </p>
       )}
-      <p role="status" className="ask-busy">
-        {waitingFor}
+      <p role="status" className="visually-hidden">
+        {announced}
       </p>
       {problem !== undefined && <ProblemView problem={problem} />}
     </li>

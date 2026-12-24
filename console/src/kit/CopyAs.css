@@ -12,24 +12,6 @@
   background: var(--sheet-2);
   color: var(--ink);
 }
-.popover {
-  border: 2px solid var(--ink);
-  border-radius: var(--radius-m);
-  background: var(--sheet);
-  color: var(--ink);
-  overflow: auto;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .popover[data-entering] {
-    animation: appear var(--motion) var(--ease);
-  }
-}
-@keyframes appear {
-  from {
-    opacity: 0;
-    translate: 0 4px;
-  }
-}
 .copy-as-popover {
   width: min(31rem, calc(100vw - 1.5rem));
 }
@@ -44,12 +26,4 @@
   justify-content: space-between;
   align-items: center;
   margin-block-end: var(--space-2);
-}
-.code {
-  padding: var(--space-3);
-  border-radius: var(--radius-s);
-  background: var(--sheet-2);
-  font: 400 var(--text-small) / 1.5 var(--font-mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }

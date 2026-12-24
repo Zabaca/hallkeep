@@ -75,42 +75,7 @@
     animation: spin 700ms linear infinite;
   }
 }
-@keyframes spin {
-  to {
-    rotate: 1turn;
-  }
-}
-
-.buttons {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3);
-}
 .action {
   display: grid;
   gap: var(--space-3);
-}
-
-/* A button that reads as a link in a sentence. */
-.link-button {
-  margin: 0;
-  padding: var(--space-1) 0;
-  border: 0;
-  background: none;
-  font-weight: 600;
-  text-decoration: underline 1px;
-  text-underline-offset: 0.24em;
-}
-.link-button:hover {
-  text-decoration-thickness: 2px;
-}
-.link-button[aria-disabled="true"] {
-  cursor: progress;
-}
-
-@media (max-width: 53.75rem) {
-  .buttons > .button {
-    flex: 1 1 auto;
-  }
 }
