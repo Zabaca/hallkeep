@@ -642,7 +642,7 @@ export interface components {
          * @description Every code there is. A code never changes, so programs decide by it and not by the words.
          * @enum {string}
          */
-        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed";
+        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed";
         /** @description One thing that is wrong with what was sent. */
         Fault: {
             code: components["schemas"]["Code"];
@@ -1126,6 +1126,7 @@ export interface components {
          *     | `field_twice` | 422 | A field was sent twice |
          *     | `value_wrong` | 422 | A value cannot be taken |
          *     | `header_not_taken` | 422 | The header means nothing here |
+         *     | `too_much_to_read` | 422 | This would take too long to find |
          *     | `name_taken` | 409 | The name is in use |
          *     | `already_in_group` | 409 | The person is in the group already |
          *     | `not_in_group` | 404 | The person is not in the group |
@@ -1134,6 +1135,7 @@ export interface components {
          *     | `agent_needs_role` | 422 | A new agent needs a role |
          *     | `agent_has_another_role` | 409 | The agent has another role |
          *     | `outlives_own_key` | 403 | The key would outlive the caller's own |
+         *     | `too_many_keys` | 409 | There are too many keys that work |
          *     | `version_old` | 412 | It was changed since you read it |
          *     | `removed_meanwhile` | 409 | Something this names was removed a moment ago |
          *     | `idempotency_key_reused` | 409 | The Idempotency-Key was used for something else |

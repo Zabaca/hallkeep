@@ -26,7 +26,7 @@ Two tests that fail today pass: one stuck change with 50 waiting in A, and 10 ke
 - *Nobody waits for a change to sign in, to sign out or to prove something more,* not even whoever makes it. A change no longer holds the person and their session from beginning to end. It looks at both once more right before it is saved, and only from there on whoever ends one of them waits. So a change that hangs while its session ends is refused when it goes on, and nothing is saved after an end was answered.
 - *Whoever ends something of a person's waits only for what is under way.* Postgres lets any number share a row past someone who waits to have it alone, so whoever had a stolen session could keep it by opening apps without a pause. There is a queue for each person now.
 - *Four sets of connections:* two fifths for signing in, and a fifth each for changes, for what the API reads, and for finding out who calls it. No list and no change is in the way of that. One organization reads over half of its fifth at most, higher roles first and then each key or session in turn, and its keys are looked up over half of theirs.
-- *The log is read by index* (migration 0006): by time, kind, who did it, and what it is about, for which a table of its own holds the ids that each entry names. A list that takes more than a second is stopped, and the answer, `too_much_to_read`, says how to ask for less.
+- *The log is read by index* (migration 0006): by time, kind, who did it, the reference someone was shown, and what it is about, for which a table of its own holds the ids that each entry names. A list that takes more than a second is stopped, and the answer, `too_much_to_read`, says how to ask for less.
 - *At most 200 keys of an organization work at once, and 10 of an agent.* One more is `too_many_keys`, which says what to end. Whoever is at the machine can always make one.
 - *A setting,* `HALLKEEP_DATABASE_CONNECTIONS` or `--database-connections`: 20 unless said otherwise, 8 at least. The README says how to choose it.
 - Noting that someone is there, or that a key was used, skips a session or key that is held. Changing an app, or turning it off, no longer waits for those who sign in to it.
@@ -80,6 +80,7 @@ After an end was answered, the audit log had nothing more by that key, in each r
 - *8 is the least,* because with fewer there is one connection for changes, and one organization would have it. Of 8, three are for signing in, one for finding out who calls, and two each for the others.
 - *200 and 10 keys.* An agent needs two while it changes from one to the next. The limit is on keys that work: those that ended or expired do not count, so an admin always has a way to make room.
 - *The log is in the order of time and not of ids any more,* which are the same for all that Hallkeep wrote. Whoever asks for the page after an entry that is gone gets an empty one.
+- *Searching people, groups and apps by what they are called* (ticket 06) goes through all of an organization's. It has the same second.
 - *The ids of an entry are found by the database as it is written,* so that nothing that writes to the log can forget them, and they go with it.
 - *Whose a key is, is remembered in memory* (10,000 keys), and only to say in which line it waits. Each request looks the key up.
 - *The tests that compare times are a program of their own* (`tests/busy.rs`), one at a time. One of three tries has to be within the quarter of a second, since anything else on the machine can take that long; that nobody fails is asked in each.
@@ -87,8 +88,8 @@ After an end was answered, the audit log had nothing more by that key, in each r
 
 **Changed outside this ticket's files**
 
-- `store`: `turns.rs` is new; the locks above in `sessions.rs`, `roles.rs` and `apps.rs`; which connections are used in `access.rs`, `keys.rs` and `manage.rs`; how the log is read in `audit.rs`; `error.rs`, `lib.rs`, `walls.rs` and the fixture. **Migration 0006**, because 0005 is ticket 06's; they do not touch the same tables, and either can come first.
-- `core`: `MOST_KEYS`, `MOST_KEYS_OF_AGENT` and three kinds of `Failure`. `api`: the codes `too_many_keys` and `too_much_to_read`, in the description too. `cli`: `"limit"`, `"from"` and `"until"` in a fix are told as flags.
+- `store`: `turns.rs` is new; the locks above in `sessions.rs`, `roles.rs` and `apps.rs`; which connections are used in `access.rs`, `keys.rs` and `manage.rs`; how the log is read in `audit.rs`; `error.rs`, `lib.rs`, `walls.rs` and the fixture. **Migration 0006**, after ticket 06's 0005.
+- `core`: `MOST_KEYS`, `MOST_KEYS_OF_AGENT` and three kinds of `Failure`. `api`: the codes `too_many_keys` and `too_much_to_read`, in the description too. `cli`: `"limit"`, `"from"` and `"until"` in a fix are told as flags. `console`: the types made from the description.
 - `api`: `route.rs`, for the body of `/me`. `hallkeep`: `Opened::with_connections` in `keys.rs`, one line in `serve.rs`. The README.
 
 **Left**
