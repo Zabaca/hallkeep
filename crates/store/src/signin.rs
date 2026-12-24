@@ -883,7 +883,7 @@ mod tests {
             ("Northwind Dental", "northwind-dental"),
             ("  A.B. & C!  ", "a-b-c"),
             ("東京", "organization"),
-            (long.as_str(), &long[..62]),
+            (long.as_str(), long.trim_end_matches("-b")),
         ] {
             assert_eq!(short_name(title), name);
         }

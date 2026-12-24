@@ -19,7 +19,7 @@
 </section>
 <section class="leaf sheet" aria-label="My apps">
 {% if home.apps.is_empty() %}
-<p class="lede">An app is listed here once someone who may has opened it to you.</p>
+<p class="lede">An app is listed here once an admin has opened it to you.</p>
 {% else %}
 <ul class="mine">
 {% for app in &home.apps %}<li><span class="tile" aria-hidden="true">{{ self::letter(app) }}</span><strong>{{ app }}</strong></li>

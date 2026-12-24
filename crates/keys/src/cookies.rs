@@ -67,6 +67,8 @@ impl Cookies {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::string_slice, reason = "a test may panic")]
+
     use super::*;
 
     const KIND: TokenKind = TokenKind::Session;

@@ -133,13 +133,16 @@ code {
   grid-template-columns: auto minmax(0, 1fr);
   justify-content: normal;
   gap: var(--space-5);
-  margin-top: var(--space-5);
   padding: 2.25rem 2rem;
   border-radius: 1.375rem;
   font-size: 2.0625rem;
   line-height: 1.1;
   letter-spacing: -0.02em;
   text-align: left;
+}
+.f ~ .b.key,
+.trouble:not([hidden]) ~ .b.key {
+  margin-top: var(--space-5);
 }
 .b.key svg {
   width: 4.75rem;
@@ -273,11 +276,13 @@ code {
   padding: 0 0.75rem;
 }
 .trouble {
-  margin-top: var(--space-5);
   padding: var(--space-4) 1.125rem;
   border-radius: var(--radius-m);
   background: var(--in-accent);
   color: var(--on-accent);
+}
+.f ~ .trouble {
+  margin-top: var(--space-5);
 }
 .trouble b {
   display: block;

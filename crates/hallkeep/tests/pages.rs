@@ -1,6 +1,7 @@
 //! How the pages protect whoever uses them, against the running program.
 
 #![cfg(test)]
+#![allow(clippy::string_slice, reason = "a test may panic")]
 
 mod support;
 

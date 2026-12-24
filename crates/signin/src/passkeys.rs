@@ -38,7 +38,6 @@ impl Passkeys {
         name: &str,
         have: Vec<Vec<u8>>,
     ) -> Result<Asked<PasskeyRegistration>, Problem> {
-        let have = have.into_iter().map(Into::into).collect();
         let (options, state) = self
             .0
             .start_passkey_registration(person.as_uuid(), name, name, Some(have))

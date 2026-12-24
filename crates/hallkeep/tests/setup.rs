@@ -1,6 +1,7 @@
 //! From an empty database to an owner, and an owner's way back in, against the running program.
 
 #![cfg(test)]
+#![allow(clippy::string_slice, reason = "a test may panic")]
 
 mod support;
 
