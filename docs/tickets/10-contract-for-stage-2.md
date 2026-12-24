@@ -27,6 +27,11 @@
   - A browser with very many request cookies is told to drop a few at a time, not all in one answer (`authorize.rs`).
   - A public app that is sent a secret gets the same answer as an unknown one (`token.rs`).
 
+- **From the review of 05b:**
+  - Made-up keys need no key at all and delay an admin who wants to end a stolen one: 2 s with 2000 requests at once, 20 s with 30,000. Sessions are looked up before keys nobody knows, and unknown keys are limited by where they come from (R25). Done when an admin's end stays under a second with 30,000.
+  - Someone with 190 stolen admin keys makes new ones as fast as an owner makes room under the limit of 200. An owner can end every key of a person, or of the organization, in one step that no new key slips past (17 gives it a face).
+  - Whoever opens an app in the moment it is removed gets `Error::Reference` from `issue_code`: say what happened, on a page.
+
 ## Done when
 
 `scripts/check` passes with the empty modules in place, R25 has its tests (50 tries at once, over two copies of the program), and each of 11 to 18 can name the files that are its own.
