@@ -18,6 +18,9 @@ The sign-in pages see passwords and codes, load on every device a person owns, a
 - Building the program needs the console built first. A plain `cargo build` still works, with a page that says the console is not included.
 - Two places draw screens, so they share one file of colours, type and spacing.
 
+- What someone was on their way to is kept in the database and never in an address: the address holds only an id, `?request=<id>`, that is worth nothing without the browser's own cookie. With the id in a cookie instead, two apps opened in two tabs would get in each other's way.
+- Every link is made from the stored issuer. `Host` and what a proxy adds are never read, so a proxy in front needs no special settings and a visitor cannot choose where a link leads.
+
 ## Alternatives considered
 
 - **Everything from the server.** One toolchain, but a console with live previews, plans and search turns into script by hand.
