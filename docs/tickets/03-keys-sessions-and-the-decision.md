@@ -43,9 +43,10 @@ The decision takes ids and reads through a trait that only `store` implements (a
 
 | | |
 |---|---|
-| Tests | 25 in `core` with 6 examples, of which 2 must not compile; 85 in `store`; 18 in `hallkeep`. `scripts/check` is clean, on Postgres 18 |
+| Tests | 25 in `core` with 6 examples, of which 2 must not compile; 85 in `store`; 18 in `hallkeep`. `scripts/check` is clean on Postgres 18, and the tests pass on 16 |
 | The decision against 20,000 random mixes of rows | Nobody disabled, ended or without access got in. In one run the mixes let in 433, and asked 243 to choose |
 | 50 step ups of one session at once | One wins |
+| Lines broken on purpose (`scripts/mutants`, against ticket 02) | 227 tried: 148 noticed, 79 did not compile, none survived |
 | By hand | `serve` without a key ring, with a missing file and with another ring: refused with what to do, and without a ring no table is made. With the right one it starts, makes the signing keys of an issuer, and stops on SIGTERM and ctrl-c |
 
 **Decided here**
