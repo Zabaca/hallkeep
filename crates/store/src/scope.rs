@@ -6,6 +6,8 @@
 //! message that begins it, so there is no moment without them and nothing to clean up after.
 
 use std::future::Future;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use hallkeep_core::{OrganizationId, PersonId};
@@ -15,6 +17,13 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::error::{Error, Result};
+
+/// When a connection breaks without a word, Postgres does not notice, and what the transaction had
+/// locked stays locked. So Postgres ends one that does nothing for this long...
+const IDLE: Duration = Duration::from_secs(5);
+/// ...and a statement waits no longer than this for what another has locked. Together they leave time
+/// to try again before the caller has waited for `Store::patience`.
+const LOCK_WAIT: Duration = Duration::from_secs(4);
 
 /// The rows of one organization.
 #[derive(Clone, Copy, Debug)]
@@ -172,6 +181,23 @@ impl From<System> for Settings {
 pub struct Tx<S> {
     inner: Transaction<'static, Postgres>,
     scope: S,
+    open: Open,
+}
+
+/// Counts as an open transaction until it is dropped.
+struct Open(Arc<AtomicU32>);
+
+impl Open {
+    fn new(count: &Arc<AtomicU32>) -> Self {
+        count.fetch_add(1, Ordering::Relaxed);
+        Self(count.clone())
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 impl<S> Tx<S> {
@@ -205,6 +231,7 @@ impl<S> Tx<S> {
         Ok(Tx {
             inner: self.inner,
             scope,
+            open: self.open,
         })
     }
 
@@ -304,9 +331,7 @@ impl Store {
         let deadline = Instant::now() + self.patience;
         loop {
             let attempt = async {
-                let tx = timeout_at(deadline, self.begin_in(mode, scope))
-                    .await
-                    .unwrap_or(Err(Error::Unavailable))?;
+                let tx = self.begin_by(deadline, mode, scope).await?;
                 let (tx, answer) = work(tx).await?;
                 tx.commit().await?;
                 Ok(answer)
@@ -321,20 +346,55 @@ impl Store {
 
     #[cfg(test)]
     pub(crate) async fn begin<S: Copy + Into<Settings>>(&self, scope: S) -> Result<Tx<S>> {
-        self.begin_in(Mode::Changes, scope).await
+        let deadline = Instant::now() + self.patience;
+        self.begin_by(deadline, Mode::Changes, scope).await
     }
 
-    async fn begin_in<S: Copy + Into<Settings>>(&self, mode: Mode, scope: S) -> Result<Tx<S>> {
+    async fn begin_by<S: Copy + Into<Settings>>(
+        &self,
+        deadline: Instant,
+        mode: Mode,
+        scope: S,
+    ) -> Result<Tx<S>> {
         let settings: Settings = scope.into();
+        let left = deadline.saturating_duration_since(Instant::now());
+        // Nothing would mean no limit.
+        let lock_wait = left.clamp(Duration::from_millis(100), LOCK_WAIT);
         let statement = format!(
-            "{}; {}; {}",
+            "{}; {}; {}; {}",
             mode.begin(),
             self.role.set_local(),
+            limits(lock_wait, IDLE),
             settings.sql()
         );
-        let inner = self.pool.begin_with(AssertSqlSafe(statement)).await?;
-        Ok(Tx { inner, scope })
+        let begun = timeout_at(deadline, self.pool.begin_with(AssertSqlSafe(statement))).await;
+        let inner = match begun {
+            Ok(Ok(inner)) => inner,
+            Err(_) | Ok(Err(sqlx::Error::PoolTimedOut)) => {
+                let open = self.open.load(Ordering::Relaxed);
+                return Err(if open >= self.pool.options().get_max_connections() {
+                    Error::Busy
+                } else {
+                    Error::Unavailable
+                });
+            }
+            Ok(Err(error)) => return Err(error.into()),
+        };
+        Ok(Tx {
+            inner,
+            scope,
+            open: Open::new(&self.open),
+        })
     }
+}
+
+/// How long a transaction waits for a lock, and how long it may do nothing.
+pub(crate) fn limits(lock_wait: Duration, idle: Duration) -> String {
+    format!(
+        "SET LOCAL lock_timeout = {}; SET LOCAL idle_in_transaction_session_timeout = {}",
+        lock_wait.as_millis(),
+        idle.as_millis()
+    )
 }
 
 #[cfg(test)]
@@ -367,6 +427,16 @@ mod tests {
         Store::open_with(url.parse().unwrap(), Duration::from_secs(10), 1)
             .await
             .unwrap()
+    }
+
+    /// A store with two connections that gives up early, but not on a slow server while it opens.
+    async fn impatient(fixture: &Fixture, patience: Duration) -> Store {
+        let options = fixture.database.url().parse().unwrap();
+        let mut store = Store::open_with(options, Duration::from_secs(10), 2)
+            .await
+            .unwrap();
+        store.patience = patience;
+        store
     }
 
     async fn state(connection: &mut PgConnection) -> [String; 5] {
@@ -561,6 +631,8 @@ mod tests {
         up: Arc<AtomicBool>,
         /// The connection is cut after a message with this in it has gone to Postgres.
         cut_after: Arc<Mutex<Option<&'static str>>>,
+        /// Whether Postgres is left thinking that a connection that was cut is still there.
+        silently: Arc<AtomicBool>,
         port: u16,
     }
 
@@ -570,15 +642,18 @@ mod tests {
             let proxy = Self {
                 up: Arc::new(AtomicBool::new(true)),
                 cut_after: Arc::default(),
+                silently: Arc::default(),
                 port: listener.local_addr().unwrap().port(),
             };
             let target = (server.get_host().to_owned(), server.get_port());
             let (up, cut_after) = (proxy.up.clone(), proxy.cut_after.clone());
+            let silently = proxy.silently.clone();
             tokio::spawn(async move {
                 while let Ok((client, _)) = listener.accept().await {
                     if up.load(SeqCst) {
                         let server = TcpStream::connect(target.clone()).await.unwrap();
-                        tokio::spawn(carry(client, server, up.clone(), cut_after.clone()));
+                        let (up, cut_after) = (up.clone(), cut_after.clone());
+                        tokio::spawn(carry(client, server, up, cut_after, silently.clone()));
                     }
                 }
             });
@@ -597,6 +672,7 @@ mod tests {
         mut server: TcpStream,
         up: Arc<AtomicBool>,
         cut_after: Arc<Mutex<Option<&'static str>>>,
+        silently: Arc<AtomicBool>,
     ) {
         let (mut from_client, mut from_server) = ([0; 8192], [0; 8192]);
         while up.load(SeqCst) {
@@ -609,6 +685,11 @@ mod tests {
                     if cut.is_some() {
                         // Postgres has it, and its answer never arrives.
                         let _ = server.read(&mut from_server).await.unwrap();
+                        drop(client);
+                        if silently.load(SeqCst) {
+                            // Longer than any test takes.
+                            sleep(Duration::from_secs(600)).await;
+                        }
                         return;
                     }
                 }
@@ -669,6 +750,60 @@ mod tests {
         let (result, runs) = create(&store, &fixture, "saving").await;
         assert_eq!((result, runs), (Err(Error::Interrupted), 1));
         assert_eq!(count(&fixture, "saving").await, 1);
+    }
+
+    /// The first try is still open for Postgres, and holds the name that the second one wants.
+    #[tokio::test]
+    async fn a_connection_that_broke_silently_does_not_block_the_next_try() {
+        let fixture = Fixture::create().await;
+        let server = fixture.database.url().parse().unwrap();
+        let proxy = Proxy::start(&server).await;
+        let store = proxy.store(&fixture, Duration::from_secs(10)).await;
+        proxy.silently.store(true, SeqCst);
+        *proxy.cut_after.lock().unwrap() = Some("INSERT INTO groups");
+        let started = Instant::now();
+        let (result, runs) = create(&store, &fixture, "sales").await;
+        assert_eq!(result, Ok(()));
+        assert!(runs >= 2, "{runs}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert_eq!(count(&fixture, "sales").await, 1);
+    }
+
+    /// Something else holds the name for longer than the caller is to wait.
+    #[tokio::test]
+    async fn a_lock_is_not_waited_for_longer_than_anything_else() {
+        let fixture = Fixture::create().await;
+        let store = impatient(&fixture, Duration::from_secs(1)).await;
+        let mut holder = fixture.database.superuser().await;
+        let hold = format!(
+            "BEGIN; INSERT INTO groups (id, organization_id, name, title)
+            VALUES (gen_random_uuid(), '{}', 'sales', 'Sales')",
+            fixture.a.organization
+        );
+        holder.execute(AssertSqlSafe(hold)).await.unwrap();
+        let started = Instant::now();
+        let (result, _) = create(&store, &fixture, "sales").await;
+        assert_eq!(result, Err(Error::Unavailable));
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[tokio::test]
+    async fn a_store_with_every_connection_in_use_says_that_it_is_busy() {
+        let fixture = Fixture::create().await;
+        let store = impatient(&fixture, Duration::from_millis(500)).await;
+        let first = store.begin(System::Upkeep).await.unwrap();
+        let second = store.begin(System::Upkeep).await.unwrap();
+        let (result, runs) = create(&store, &fixture, "sales").await;
+        assert_eq!((result, runs), (Err(Error::Busy), 0));
+        // It is not the one that moved on to another scope that is free again.
+        let second = second
+            .in_organization(fixture.a.organization)
+            .await
+            .unwrap();
+        assert_eq!(create(&store, &fixture, "sales").await.0, Err(Error::Busy));
+        second.commit().await.unwrap();
+        assert_eq!(create(&store, &fixture, "sales").await.0, Ok(()));
+        drop(first);
     }
 
     #[tokio::test]
