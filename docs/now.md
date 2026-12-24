@@ -6,9 +6,10 @@ Rewritten by the lead at each step. Git wins where they disagree.
 
 | Ticket | Branch | Worktree | Agent | State |
 |---|---|---|---|---|
-| 01 | `01-workspace` | `../hallkeep-wt/01` | builder | sent |
+| 02 | `02-schema` | `../hallkeep-wt/02` | builder | sent |
+| 03a | `03a-keys` | `../hallkeep-wt/03a` | builder | sent |
 
-**Next:** merge 01 on green CI, then send 02. Design C is chosen as the base, with parts of A: [design.md](design.md). The designs stay on their branches.
+**Next:** two reviewers for 02 (organization walls), two for 03a (keys), merge, then 03.
 
 **Waits on the owner:** nothing.
 

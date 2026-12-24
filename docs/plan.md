@@ -10,10 +10,11 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 |---|---|---|---|
 | | **0. Ground** | | |
 | 00 | State files, agents, research, decisions 0006 to 0008 | | merged |
-| 01 | Workspace, `scripts/check`, CI with Postgres, pinned actions | 00 | doing |
+| 01 | Workspace, `scripts/check`, CI with Postgres, pinned actions | 00 | merged |
 | | **1. One thread, end to end** (one builder at a time) | | |
-| 02 | Schema, organization walls, two-organization fixture | 01 | todo |
-| 03 | Keys, sessions and `decide_access` | 02 | todo |
+| 02 | Schema, organization walls, two-organization fixture | 01 | doing |
+| 03a | The keys crate | 01 | doing |
+| 03 | Sessions and `decide_access` | 02, 03a | todo |
 | 04 | First admin with a passkey, sign-in pages | 03 | todo |
 | 05 | API and command line: add an app, give access | 04 | todo |
 | 06 | OpenID Connect: code flow, discovery, userinfo | 05 | todo |

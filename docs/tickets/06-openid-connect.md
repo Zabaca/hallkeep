@@ -21,4 +21,4 @@
 
 ## Done when
 
-An integration test signs in with the `openidconnect` crate as the app. Every refusal row above has a test that swaps one thing at a time. Property tests cover redirect matching. Fuzz targets exist for the authorize and token parsers.
+An integration test signs in as the app would, checking the ID token with `jsonwebtoken` against the published keys. (The `openidconnect` crate fails `cargo deny`: it brings `rsa` 0.9 with an open advisory. The outside judge is the OpenID suite, in ticket 07.) Every refusal row above has a test that swaps one thing at a time. Property tests cover redirect matching. Fuzz targets exist for the authorize and token parsers.
