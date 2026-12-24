@@ -113,3 +113,56 @@ fn stored(event: &Event) -> Result<(String, Value)> {
         state: "encode".to_owned(),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use hallkeep_core::{Named, OrganizationId, Reason};
+
+    use super::*;
+    use crate::testing::Fixture;
+
+    #[tokio::test]
+    async fn an_entry_goes_to_the_log_of_its_organization_with_its_change_or_not_at_all() {
+        let fixture = Fixture::create().await;
+        let (a, b) = (&fixture.a, &fixture.b);
+        let event = &Event::AppRefused {
+            app: Named {
+                id: a.app,
+                name: "Wiki".to_owned(),
+            },
+            reason: Reason::NoAccess,
+        };
+        let place = |organization: OrganizationId| Place {
+            organization,
+            membership: a.member.membership,
+        };
+        let record = async |organization, fail: bool| {
+            let done = fixture
+                .store
+                .as_person(a.member.person, |mut tx| async move {
+                    tx.record(Some(place(organization)), Some("K7Q2"), event)
+                        .await?;
+                    if fail {
+                        return Err(Error::Reference);
+                    }
+                    Ok((tx, ()))
+                });
+            done.await
+        };
+        assert_eq!(record(a.organization, false).await, Ok(()));
+        assert_eq!(record(a.organization, true).await, Err(Error::Reference));
+        let elsewhere = record(b.organization, false).await;
+        assert!(matches!(elsewhere, Err(Error::Refused { .. })));
+
+        let sql = "SELECT string_agg(concat_ws(' ', organization_id, person_id, actor, actor_id,
+            actor_name, reference, details), ',') FROM audit_log WHERE kind = 'app_refused'";
+        let expected = format!(
+            r#"{} {} person {} member K7Q2 {{"app": {{"id": "{}", "name": "Wiki"}}, "reason": "no_access"}}"#,
+            a.organization,
+            a.member.person.as_uuid(),
+            a.member.membership,
+            a.app
+        );
+        assert_eq!(fixture.database.value(sql).await, expected);
+    }
+}

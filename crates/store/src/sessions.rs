@@ -306,3 +306,306 @@ fn proof(row: &PgRow) -> Result<ProofRow, SqlError> {
         idle: idle(row)?,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use hallkeep_core::{Decision, Missing, Reason, decide_access};
+    use tokio::task::JoinSet;
+
+    use super::*;
+    use crate::Error;
+    use crate::testing::Fixture;
+
+    const PASSKEY: Proven = Proven::SignIn(SignedInBy::Passkey);
+    const PASSWORD: Proven = Proven::SignIn(SignedInBy::Password);
+    const TOTP: Proven = Proven::SecondStep(SecondStep::Totp);
+
+    /// Postgres keeps microseconds.
+    fn now() -> OffsetDateTime {
+        let now = OffsetDateTime::now_utc();
+        now.replace_nanosecond(now.microsecond() * 1000).unwrap()
+    }
+
+    fn proven(session: &Session) -> Vec<Proven> {
+        session.proofs.iter().map(|proof| proof.proven).collect()
+    }
+
+    /// The entries for no organization, in order.
+    async fn log(fixture: &Fixture, person: PersonId) -> String {
+        let sql = format!(
+            "SELECT coalesce(string_agg(kind || ' ' || details || ' ' || actor, ', ' ORDER BY id), '')
+            FROM audit_log WHERE organization_id IS NULL AND actor_id IS NULL AND person_id = '{}'",
+            person.as_uuid()
+        );
+        fixture.database.value(sql).await
+    }
+
+    #[tokio::test]
+    async fn each_sign_in_and_each_step_up_makes_another_session() {
+        let fixture = Fixture::create().await;
+        let (store, member, now) = (&fixture.store, &fixture.a.member, now());
+        let person = member.person;
+        let start = store.start_session(person, SignedInBy::Password, [1; 32], now);
+        let first = start.await.unwrap().unwrap();
+        let start = store.start_session(person, SignedInBy::Password, [2; 32], now);
+        assert_ne!(start.await.unwrap().unwrap(), first);
+
+        let found = store.session([1; 32], now).await.unwrap().unwrap();
+        assert_eq!((found.id, found.person), (first, person));
+        assert_eq!(proven(&found), [PASSWORD]);
+
+        let app_session = member.app_session;
+        fixture
+            .database
+            .run(format!(
+                "UPDATE app_sessions SET session_id = '{}' WHERE id = '{app_session}'",
+                first.as_uuid()
+            ))
+            .await;
+        let later = now + Duration::seconds(30);
+        let step_up = store.step_up(person, first, TOTP, [3; 32], later);
+        let second = step_up.await.unwrap().unwrap();
+        assert_ne!(second, first);
+        assert_eq!(store.session([1; 32], later).await.unwrap(), None);
+        let found = store.session([3; 32], later).await.unwrap().unwrap();
+        assert_eq!(found.id, second);
+        assert_eq!(proven(&found), [PASSWORD, TOTP]);
+        assert_eq!((found.proofs[0].at, found.proofs[1].at), (now, later));
+        let moved = format!("SELECT session_id FROM app_sessions WHERE id = '{app_session}'");
+        assert_eq!(
+            fixture.database.value(moved).await,
+            second.as_uuid().to_string()
+        );
+
+        assert_eq!(
+            log(&fixture, person).await,
+            r#"session_started {"by": "password"} person, session_started {"by": "password"} person, session_stepped_up {"with": {"second_step": "totp"}} person"#
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cookie_is_never_used_for_two_sessions() {
+        let fixture = Fixture::create().await;
+        let (store, person, now) = (&fixture.store, fixture.a.member.person, now());
+        let start = store.start_session(person, SignedInBy::Passkey, [1; 32], now);
+        let session = start.await.unwrap().unwrap();
+        let again = store
+            .start_session(person, SignedInBy::Passkey, [1; 32], now)
+            .await;
+        assert!(matches!(again, Err(Error::Refused { .. })));
+        let step_up = store.step_up(person, session, TOTP, [1; 32], now).await;
+        assert!(matches!(step_up, Err(Error::Refused { .. })));
+        // What failed did not end the session there was.
+        assert!(store.session([1; 32], now).await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn of_50_step_ups_of_a_session_at_once_one_wins() {
+        let fixture = Fixture::create().await;
+        let (person, session, now) = (
+            fixture.a.member.person,
+            fixture.a.member.session,
+            OffsetDateTime::now_utc(),
+        );
+        let mut tries = JoinSet::new();
+        for at in 0..50 {
+            let store = fixture.store.clone();
+            tries.spawn(async move {
+                let step_up = store.step_up(person, session, TOTP, [at; 32], now);
+                step_up.await.unwrap()
+            });
+        }
+        assert_eq!(tries.join_all().await.into_iter().flatten().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_session_is_only_its_persons_and_ends_when_they_say() {
+        let fixture = Fixture::create().await;
+        let (store, a, now) = (&fixture.store, &fixture.a, now());
+        let (mine, other) = (a.member.person, a.admin.person);
+        let start = store.start_session(mine, SignedInBy::Passkey, [1; 32], now);
+        let session = start.await.unwrap().unwrap();
+
+        let step_up = store.step_up(other, session, TOTP, [2; 32], now);
+        assert_eq!(step_up.await.unwrap(), None);
+        store.end_session(other, session, now).await.unwrap();
+        assert!(store.session([1; 32], now).await.unwrap().is_some());
+
+        store.end_session(mine, session, now).await.unwrap();
+        store.end_session(mine, session, now).await.unwrap();
+        assert_eq!(store.session([1; 32], now).await.unwrap(), None);
+        let step_up = store.step_up(mine, session, TOTP, [2; 32], now);
+        assert_eq!(step_up.await.unwrap(), None);
+        assert_eq!(store.session([9; 32], now).await.unwrap(), None);
+        assert_eq!(
+            log(&fixture, mine).await,
+            r#"session_started {"by": "passkey"} person, session_ended {} person"#
+        );
+        assert_eq!(log(&fixture, other).await, "");
+    }
+
+    #[tokio::test]
+    async fn a_disabled_person_has_no_session() {
+        let fixture = Fixture::create().await;
+        let (store, person, now) = (&fixture.store, fixture.a.member.person, now());
+        let start = store.start_session(person, SignedInBy::Passkey, [1; 32], now);
+        let session = start.await.unwrap().unwrap();
+        fixture
+            .database
+            .run("UPDATE people SET disabled_at = now()")
+            .await;
+        assert_eq!(store.session([1; 32], now).await.unwrap(), None);
+        let step_up = store.step_up(person, session, TOTP, [2; 32], now);
+        assert_eq!(step_up.await.unwrap(), None);
+        for person in [person, PersonId::new()] {
+            let start = store.start_session(person, SignedInBy::Passkey, [2; 32], now);
+            assert_eq!(start.await.unwrap(), None);
+        }
+    }
+
+    #[tokio::test]
+    async fn every_kind_of_proof_is_read_back() {
+        let fixture = Fixture::create().await;
+        let (store, person, now) = (&fixture.store, fixture.a.member.person, now());
+        let here = fixture.a.organization;
+        let start = store.start_session(person, SignedInBy::Passkey, [0; 32], now);
+        let mut session = start.await.unwrap().unwrap();
+        let more = [
+            PASSWORD,
+            Proven::SignIn(SignedInBy::EmailCode),
+            Proven::SignIn(SignedInBy::OutsideLogin(here)),
+            TOTP,
+            Proven::SecondStep(SecondStep::RecoveryCode),
+        ];
+        for (proven, cookie) in more.into_iter().zip(1..) {
+            let step_up = store.step_up(person, session, proven, [cookie; 32], now);
+            session = step_up.await.unwrap().unwrap();
+        }
+        let found = store.session([5; 32], now).await.unwrap().unwrap();
+        let mut expected = vec![PASSKEY];
+        expected.extend(more);
+        assert_eq!(proven(&found), expected);
+    }
+
+    /// Someone belongs to a strict organization and to a patient one. Coming back to the patient one
+    /// does not make them someone who was never away.
+    #[tokio::test]
+    async fn time_away_is_not_hidden_from_a_stricter_organization() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        fixture
+            .database
+            .run(format!(
+                r#"UPDATE organizations SET rules = '{{"idle_minutes":60}}' WHERE id = '{}'"#,
+                a.organization
+            ))
+            .await;
+        let (person, now) = (fixture.shared, now());
+        let hours = |hours| now + Duration::hours(hours);
+        let opens = async |app, session, at| {
+            let decision = decide_access(store, person, app, None, session, at).await;
+            match decision.unwrap() {
+                Decision::Granted(_) => true,
+                Decision::Refused(refused) => {
+                    assert_eq!(refused.reason, Reason::ProofMissing(Missing::SignIn));
+                    false
+                }
+                other => panic!("{other:?}"),
+            }
+        };
+        let start = store.start_session(person, SignedInBy::Passkey, [1; 32], now);
+        let session = start.await.unwrap().unwrap();
+        assert!(opens(a.app, session, now).await && opens(b.app, session, now).await);
+
+        // Two at once, and one of them is late.
+        let (one, two) = tokio::join!(
+            store.session([1; 32], hours(2)),
+            store.session([1; 32], hours(2) + Duration::MINUTE)
+        );
+        assert!(one.unwrap().is_some() && two.unwrap().is_some());
+        let back = hours(2) + Duration::MINUTE;
+        assert!(!opens(a.app, session, back).await);
+        assert!(opens(b.app, session, back).await);
+
+        // Nor does proving something else: a second step, or the login of the other organization.
+        let step_up = store.step_up(person, session, TOTP, [2; 32], back);
+        let session = step_up.await.unwrap().unwrap();
+        let theirs = Proven::SignIn(SignedInBy::OutsideLogin(b.organization));
+        let step_up = store.step_up(person, session, theirs, [3; 32], back);
+        let session = step_up.await.unwrap().unwrap();
+        assert!(!opens(b.app, session, hours(30)).await);
+        assert!(opens(b.app, session, back).await);
+        let decision = decide_access(store, person, a.app, None, session, back).await;
+        assert!(matches!(decision.unwrap(), Decision::Refused(_)));
+
+        // A passkey does.
+        let step_up = store.step_up(person, session, PASSKEY, [4; 32], back);
+        let session = step_up.await.unwrap().unwrap();
+        assert!(opens(a.app, session, back).await);
+    }
+
+    #[tokio::test]
+    async fn a_session_ends_after_the_longest_any_organization_allows() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let rules = |hours: u16, organization| {
+            format!(
+                r#"UPDATE organizations SET rules = '{{"longest_hours":{hours},"idle_minutes":60000}}' WHERE id = '{organization}';"#
+            )
+        };
+        fixture
+            .database
+            .run(rules(10, a.organization) + &rules(20, b.organization))
+            .await;
+        let now = now();
+        for (person, hours) in [(a.admin.person, 10), (fixture.shared, 20)] {
+            let cookie = [hours; 32];
+            let start = store.start_session(person, SignedInBy::Passkey, cookie, now);
+            let session = start.await.unwrap().unwrap();
+            let end = now + Duration::hours(hours.into());
+            let before = end - Duration::SECOND;
+            let row = store.session(cookie, before).await.unwrap();
+            assert_eq!(row.map(|session| session.id), Some(session));
+            assert_eq!(store.session(cookie, end).await.unwrap(), None);
+            let stored = format!(
+                "SELECT expires_at = created_at + interval '{hours} hours' FROM sessions WHERE id = '{}'",
+                session.as_uuid()
+            );
+            assert_eq!(fixture.database.value(stored).await, "true");
+        }
+        // The rules of now count, and not those of when they signed in.
+        fixture.database.run(rules(5, a.organization)).await;
+        let later = now + Duration::hours(6);
+        assert_eq!(store.session([10; 32], later).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn that_someone_is_there_is_noted_and_never_taken_back() {
+        let fixture = Fixture::create().await;
+        let (store, person, now) = (&fixture.store, fixture.a.member.person, now());
+        let start = store.start_session(person, SignedInBy::Passkey, [1; 32], now);
+        let session = start.await.unwrap().unwrap();
+        let sql = format!(
+            "SELECT extract(epoch FROM last_seen_at - created_at)::integer || ' ' || idle_seconds
+            FROM sessions WHERE id = '{}'",
+            session.as_uuid()
+        );
+        for (at, noted) in [
+            (59, "0 0"),
+            (60, "60 60"),
+            (600, "600 540"),
+            (700, "700 540"),
+            // From a copy of the program whose clock is behind.
+            (30, "700 540"),
+        ] {
+            let found = store.session([1; 32], now + Duration::seconds(at)).await;
+            assert!(found.unwrap().is_some());
+            assert_eq!(fixture.database.value(&sql).await, noted, "after {at}");
+        }
+        let mut tx = store.begin(AsPerson::new(person)).await.unwrap();
+        let early = now + Duration::seconds(30);
+        tx.note_session(session, early).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(fixture.database.value(&sql).await, "700 540");
+    }
+}

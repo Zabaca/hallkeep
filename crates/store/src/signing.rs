@@ -178,3 +178,152 @@ impl Tx<System> {
         Ok(event)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use tokio::task::JoinSet;
+
+    use super::*;
+    use crate::testing::{Fixture, TestDatabase};
+
+    fn row(id: u128, issuer: Uuid, state: &str, since: OffsetDateTime) -> SigningKeyRow {
+        SigningKeyRow {
+            id: Uuid::from_u128(id),
+            issuer,
+            algorithm: "ES256".to_owned(),
+            state: state.to_owned(),
+            since,
+            public_key: json!({ "id": id.to_string() }),
+            private_key: vec![7; 3],
+        }
+    }
+
+    async fn log(database: &TestDatabase) -> String {
+        let sql = "SELECT string_agg(kind || ' ' || details || ' ' || actor, ', ' ORDER BY id)
+            FROM audit_log WHERE kind LIKE '%_key_%'";
+        database.value(sql).await
+    }
+
+    /// Two copies of the program with key rings of their own, each of which would be the first.
+    #[tokio::test]
+    async fn of_two_key_rings_at_once_on_a_new_database_one_is_refused() {
+        let database = TestDatabase::create().await;
+        let mut tries = JoinSet::new();
+        for ring in 0..20_u8 {
+            let store = Store::open(&database.url()).await.unwrap();
+            tries.spawn(async move {
+                let judge = |checks: &[Vec<u8>]| match checks {
+                    [] => Ok(Some(vec![ring % 2])),
+                    [check] if *check == [ring % 2] => Ok(None),
+                    _ => Err(()),
+                };
+                store.check_key_ring(judge).await.unwrap()
+            });
+        }
+        let opened = tries.join_all().await.iter().filter(|r| r.is_ok()).count();
+        assert_eq!(opened, 10);
+        let stored = database.value("SELECT count(*) FROM key_ring_checks").await;
+        assert_eq!(stored, "1");
+        assert_eq!(log(&database).await, "ring_key_added {} system");
+    }
+
+    #[tokio::test]
+    async fn of_20_copies_that_miss_a_signing_key_one_makes_it() {
+        let fixture = Fixture::create().await;
+        let (issuer, now) = (fixture.issuer, OffsetDateTime::UNIX_EPOCH);
+        let mut tries = JoinSet::new();
+        for id in 1..=20 {
+            let store = fixture.store.clone();
+            tries.spawn(async move {
+                let judge = |keys: &[SigningKeyRow]| {
+                    let there = keys.iter().any(|key| key.algorithm == "ES256");
+                    let new = row(id, issuer.as_uuid(), "active", now);
+                    Ok::<_, ()>(Vec::from_iter(
+                        (!there).then_some(SigningKeyChange::Add(new)),
+                    ))
+                };
+                let keys = store.change_signing_keys(issuer, now, judge).await;
+                assert_eq!(keys.unwrap().unwrap().len(), 2);
+            });
+        }
+        tries.join_all().await;
+    }
+
+    #[tokio::test]
+    async fn signing_keys_change_in_order_or_not_at_all() {
+        let fixture = Fixture::create().await;
+        let (store, issuer) = (&fixture.store, fixture.issuer);
+        assert_eq!(store.issuers().await.unwrap(), [issuer]);
+        fixture.database.run("DELETE FROM signing_keys").await;
+        let (then, now) = (
+            OffsetDateTime::UNIX_EPOCH,
+            OffsetDateTime::UNIX_EPOCH + time::Duration::DAY,
+        );
+        let key = |id, state, since| row(id, issuer.as_uuid(), state, since);
+        let id = Uuid::from_u128;
+
+        let add = |_: &[SigningKeyRow]| {
+            let keys = [("retired", 1), ("active", 2), ("next", 3)];
+            let add = |(state, id)| SigningKeyChange::Add(key(id, state, then));
+            Ok::<_, ()>(keys.map(add).into())
+        };
+        let keys = store.change_signing_keys(issuer, then, add).await;
+        let before = vec![
+            key(1, "retired", then),
+            key(2, "active", then),
+            key(3, "next", then),
+        ];
+        assert_eq!(keys.unwrap(), Ok(before.clone()));
+
+        // Only one can be active, so in another order the database refuses, and nothing is changed.
+        let wrong = |_: &[SigningKeyRow]| {
+            Ok::<_, ()>(vec![
+                SigningKeyChange::Remove(id(1)),
+                SigningKeyChange::Activate(id(3)),
+                SigningKeyChange::Retire(id(2)),
+            ])
+        };
+        assert!(store.change_signing_keys(issuer, now, wrong).await.is_err());
+        let rotate = |keys: &[SigningKeyRow]| {
+            assert_eq!(keys, before);
+            Ok::<_, ()>(vec![
+                SigningKeyChange::Retire(id(2)),
+                SigningKeyChange::Activate(id(3)),
+                SigningKeyChange::Remove(id(1)),
+            ])
+        };
+        let keys = store.change_signing_keys(issuer, now, rotate).await;
+        let after = vec![key(2, "retired", now), key(3, "active", now)];
+        assert_eq!(keys.unwrap(), Ok(after.clone()));
+
+        let fails = store.change_signing_keys(issuer, now, |_| Err("no randomness"));
+        assert_eq!(fails.await.unwrap(), Err("no randomness"));
+        // Another issuer's keys are not touched.
+        let remove = |_: &[SigningKeyRow]| Ok::<_, ()>(vec![SigningKeyChange::Remove(id(3))]);
+        let other = store
+            .change_signing_keys(IssuerId::new(), now, remove)
+            .await;
+        assert_eq!(other.unwrap(), Ok(vec![]));
+        let nothing = |_: &[SigningKeyRow]| Ok::<_, ()>(vec![]);
+        let keys = store.change_signing_keys(issuer, now, nothing).await;
+        assert_eq!(keys.unwrap(), Ok(after));
+
+        let kinds: Vec<_> = log(&fixture.database)
+            .await
+            .split(", ")
+            .map(|entry| entry.split(' ').next().unwrap().to_owned())
+            .collect();
+        assert_eq!(
+            kinds[..6],
+            [
+                "signing_key_added",
+                "signing_key_added",
+                "signing_key_added",
+                "signing_key_retired",
+                "signing_key_activated",
+                "signing_key_removed"
+            ]
+        );
+    }
+}

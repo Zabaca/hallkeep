@@ -17,15 +17,19 @@ hallkeep-keys.workspace = true
 hallkeep-oidc.workspace = true
 hallkeep-signin.workspace = true
 hallkeep-store.workspace = true
+serde_json.workspace = true
 tempfile.workspace = true
+thiserror.workspace = true
+time.workspace = true
 tokio.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 hallkeep-store = { workspace = true, features = ["testing"] }
-serde_json.workspace = true
 
 [lints]
 workspace = true

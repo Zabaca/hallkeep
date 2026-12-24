@@ -4,6 +4,7 @@
 
 #![cfg(test)]
 
+use std::path::Path;
 use std::process::Command;
 
 use serde_json::{Value, json};
@@ -89,4 +90,40 @@ fn a_forbidden_or_unlisted_crate_is_reported() {
             "hallkeep-new is not in MAY_USE"
         ]
     );
+}
+
+/// What the decisions in `core` read through. Whoever implements one of these could make up the rows
+/// and with them a `Granted`, so only the store does.
+const JUDGED: [&str; 2] = ["AccessStorage", "KeyStorage"];
+
+/// The files under `folder` that implement one of [`JUDGED`].
+fn implementing(folder: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(implementing(&path));
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let words: Vec<_> = text.split_whitespace().collect();
+            // The trait's name can be written with the crate's before it.
+            let implements = |pair: &[&str]| {
+                pair[1] == "for" && JUDGED.iter().any(|name| pair[0].ends_with(name))
+            };
+            if words.windows(2).any(implements) {
+                found.push(path.to_str().unwrap().to_owned());
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn only_the_store_gives_the_decisions_their_rows() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let store = crates.join("store/src");
+    let expected =
+        ["access.rs", "keys.rs"].map(|file| store.join(file).to_str().unwrap().to_owned());
+    assert_eq!(implementing(crates), expected);
 }

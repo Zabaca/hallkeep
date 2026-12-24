@@ -1216,10 +1216,14 @@ dependencies = [
  "hallkeep-store",
  "serde_json",
  "tempfile",
+ "thiserror 2.0.24",
+ "time",
  "tokio",
  "tower-http 0.7.1",
  "tracing",
  "tracing-subscriber",
+ "uuid",
+ "zeroize",
 ]
 
 [[package]]

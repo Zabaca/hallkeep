@@ -218,3 +218,389 @@ impl Tx<InOrganization> {
         self.record(by.actor(), event).await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use hallkeep_core::{
+        Decision, KeyStorage, OrganizationId, Reason, Sessions, decide_access, decide_inside,
+        decide_key,
+    };
+
+    use super::*;
+    use crate::Store;
+    use crate::testing::{Fixture, Member};
+
+    #[derive(Clone, Copy, Debug)]
+    enum Do {
+        Give(Role),
+        Take(Role),
+        End,
+    }
+    use Do::*;
+
+    async fn change(
+        store: &Store,
+        organization: OrganizationId,
+        by: &Acting,
+        to: MembershipId,
+        what: Do,
+    ) -> Result<()> {
+        let now = OffsetDateTime::now_utc();
+        store
+            .in_organization(organization, |mut tx| async move {
+                match what {
+                    Give(role) => tx.give_role(by, to, role, now).await?,
+                    Take(role) => tx.take_role(by, to, role, now).await?,
+                    End => tx = tx.end_membership(by, to, now).await?,
+                }
+                Ok((tx, ()))
+            })
+            .await
+    }
+
+    async fn acting(fixture: &Fixture, organization: OrganizationId, member: &Member) -> Acting {
+        let now = OffsetDateTime::now_utc();
+        let (person, session) = (member.person, member.session);
+        decide_inside(&fixture.store, person, organization, session, now)
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    /// Roles held in organization A, as "name:role".
+    async fn held(fixture: &Fixture) -> String {
+        let sql = format!(
+            "SELECT string_agg(m.name || ':' || r.key, ' ' ORDER BY m.name, r.key)
+            FROM membership_roles h JOIN memberships m ON m.id = h.membership_id
+            JOIN roles r ON r.id = h.role_id WHERE h.organization_id = '{}'",
+            fixture.a.organization
+        );
+        fixture.database.value(sql).await
+    }
+
+    /// What was written since the fixture was made.
+    async fn log(fixture: &Fixture) -> String {
+        let sql = "SELECT string_agg(
+                actor || ' ' || coalesce(actor_name, '-') || ' ' || kind || ' ' || details,
+                E'\\n' ORDER BY id)
+            FROM audit_log WHERE kind LIKE 'role%' OR kind LIKE 'membership%'";
+        fixture.database.value(sql).await
+    }
+
+    const ABOVE: Result<()> = Err(Error::NotAllowed(NotAllowed::AboveOwnRole));
+    const NOT_PERMITTED: Result<()> = Err(Error::NotAllowed(NotAllowed::Permission));
+    const LAST_OWNER: Result<()> = Err(Error::NotAllowed(NotAllowed::LastOwner));
+
+    #[tokio::test]
+    async fn nobody_changes_a_role_above_their_own() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (org, member) = (a.organization, a.member.membership);
+        let owner = a.shared.membership;
+        let operator = Acting::operator(org);
+        let made = change(store, org, &operator, owner, Give(Role::Owner)).await;
+        assert_eq!(made, Ok(()));
+
+        let admin = acting(&fixture, org, &a.admin).await;
+        for (to, what) in [
+            (member, Give(Role::Owner)),
+            (a.admin.membership, Give(Role::Owner)),
+            (owner, Take(Role::Owner)),
+            (owner, End),
+        ] {
+            assert_eq!(change(store, org, &admin, to, what).await, ABOVE);
+        }
+        let nobody = acting(&fixture, org, &a.member).await;
+        for by in [&nobody] {
+            for what in [Give(Role::Member), Take(Role::Admin), End] {
+                let to = a.admin.membership;
+                assert_eq!(change(store, org, by, to, what).await, NOT_PERMITTED);
+            }
+        }
+        let before = "admin:admin ended:member member:member shared:member shared:owner";
+        assert_eq!(held(&fixture).await, before);
+
+        for (to, what) in [
+            (member, Give(Role::Admin)),
+            (member, Take(Role::Admin)),
+            (member, Give(Role::Auditor)),
+        ] {
+            assert_eq!(change(store, org, &admin, to, what).await, Ok(()));
+        }
+        let auditor = acting(&fixture, org, &a.member).await;
+        assert_eq!(auditor.role(), Role::Auditor);
+        let up = change(store, org, &auditor, member, Give(Role::Auditor)).await;
+        assert_eq!(up, NOT_PERMITTED);
+        let after =
+            "admin:admin ended:member member:auditor member:member shared:member shared:owner";
+        assert_eq!(held(&fixture).await, after);
+
+        let named = |id: MembershipId, name: &str| format!(r#"{{"id": "{id}", "name": "{name}"}}"#);
+        let (member, owner) = (named(member, "member"), named(owner, "shared"));
+        assert_eq!(
+            log(&fixture).await.lines().collect::<Vec<_>>(),
+            [
+                format!(r#"operator - role_given {{"to": {owner}, "role": "owner"}}"#),
+                format!(r#"person admin role_given {{"to": {member}, "role": "admin"}}"#),
+                format!(r#"person admin role_taken {{"from": {member}, "role": "admin"}}"#),
+                format!(r#"person admin role_given {{"to": {member}, "role": "auditor"}}"#),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_change_names_someone_here_and_a_role_that_fits() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let org = a.organization;
+        let by = Acting::operator(org);
+        for (to, what, refused) in [
+            (b.member.membership, Give(Role::Admin), Error::Reference),
+            (b.member.membership, End, Error::Reference),
+            (a.ended.membership, Give(Role::Admin), Error::Reference),
+            (a.ended.membership, End, Error::Reference),
+            (a.member.membership, Take(Role::Admin), Error::Reference),
+            (
+                a.member.membership,
+                Give(Role::Member),
+                Error::Taken(crate::Taken::MemberRole),
+            ),
+        ] {
+            assert_eq!(change(store, org, &by, to, what).await, Err(refused));
+        }
+        // Someone acting in B does nothing in A, whatever they are there.
+        let elsewhere = Acting::operator(b.organization);
+        let to = a.member.membership;
+        let refused = change(store, org, &elsewhere, to, Give(Role::Admin)).await;
+        assert_eq!(refused, NOT_PERMITTED);
+        // Nor does an admin of B who also belongs to A, as a member.
+        let admin_of_b = change(
+            store,
+            b.organization,
+            &elsewhere,
+            b.shared.membership,
+            Give(Role::Admin),
+        );
+        assert_eq!(admin_of_b.await, Ok(()));
+        let in_a = acting(&fixture, org, &a.shared).await;
+        let refused = change(store, org, &in_a, to, Give(Role::Auditor)).await;
+        assert_eq!(refused, NOT_PERMITTED);
+    }
+
+    /// The role that counts is the one held when the change is made.
+    #[tokio::test]
+    async fn someone_who_lost_their_role_meanwhile_changes_nothing() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let org = a.organization;
+        let operator = Acting::operator(org);
+        let to = a.member.membership;
+        for what in [Take(Role::Admin), End] {
+            let admin = acting(&fixture, org, &a.admin).await;
+            let lost = change(store, org, &operator, a.admin.membership, what).await;
+            assert_eq!(lost, Ok(()));
+            let refused = change(store, org, &admin, to, Give(Role::Auditor)).await;
+            assert_eq!(refused, NOT_PERMITTED, "{what:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_agent_does_what_its_key_allows_while_it_lasts() {
+        let fixture = Fixture::create().await;
+        let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+        let (org, to) = (a.organization, a.member.membership);
+        let hash = "decode(repeat('ab', 32), 'hex')";
+        database
+            .run(format!(
+                "UPDATE keys SET hash = {hash} WHERE organization_id = '{org}'"
+            ))
+            .await;
+        let now = OffsetDateTime::now_utc();
+        let hash = [0xab; 32];
+        assert_eq!(store.key_row([1; 32]).await.unwrap(), None);
+        let agent = decide_key(store, hash, now).await.unwrap().unwrap();
+        assert_eq!((agent.organization(), agent.role()), (org, Role::Admin));
+
+        let given = change(store, org, &agent, to, Give(Role::Auditor)).await;
+        assert_eq!(given, Ok(()));
+        let owner = change(store, org, &agent, to, Give(Role::Owner)).await;
+        assert_eq!(owner, ABOVE);
+        assert!(
+            log(&fixture)
+                .await
+                .starts_with("agent ops-agent role_given")
+        );
+
+        for (end, code) in [
+            ("expires_at = now()", "key_expired"),
+            ("ended_at = now()", "key_ended"),
+        ] {
+            database.run(format!("UPDATE keys SET {end}")).await;
+            let refused = change(store, org, &agent, to, Take(Role::Auditor)).await;
+            assert_eq!(refused, NOT_PERMITTED);
+            let now = OffsetDateTime::now_utc();
+            let refused = decide_key(store, hash, now).await.unwrap().unwrap_err();
+            assert_eq!(refused.code(), code);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_organization_keeps_an_owner() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let org = a.organization;
+        let (one, two) = (a.admin.membership, a.member.membership);
+        let operator = Acting::operator(org);
+        // An owner whose membership has ended is none.
+        fixture
+            .database
+            .run(format!(
+                "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+                VALUES ('{org}', '{}', '{}')",
+                a.ended.membership, a.roles.owner
+            ))
+            .await;
+        let made = change(store, org, &operator, one, Give(Role::Owner)).await;
+        assert_eq!(made, Ok(()));
+        let owner = acting(&fixture, org, &a.admin).await;
+        for by in [&owner, &operator] {
+            for what in [Take(Role::Owner), End] {
+                assert_eq!(change(store, org, by, one, what).await, LAST_OWNER);
+            }
+        }
+
+        // Two owners who remove each other at once: one of them stays.
+        for what in [Take(Role::Owner), End] {
+            let owners = [one, two];
+            let given = change(store, org, &operator, two, Give(Role::Owner)).await;
+            assert_eq!(given, Ok(()));
+            let by = [
+                acting(&fixture, org, &a.admin).await,
+                acting(&fixture, org, &a.member).await,
+            ];
+            let (first, second) = tokio::join!(
+                change(store, org, &by[0], owners[1], what),
+                change(store, org, &by[1], owners[0], what)
+            );
+            let refused = match (first, second) {
+                (Ok(()), Err(refused)) | (Err(refused), Ok(())) => refused,
+                other => panic!("{other:?}"),
+            };
+            // The loser is no owner any more. As an admin they are too low, else they may nothing.
+            assert!(matches!(refused, Error::NotAllowed(_)), "{refused:?}");
+            let owners = held(&fixture).await.matches(":owner").count();
+            assert_eq!(owners, 2, "one of them is the ended one's");
+            if matches!(what, Take(_)) {
+                // Again from one owner, who is `one`.
+                let _ = change(store, org, &operator, one, Give(Role::Owner)).await;
+                let _ = change(store, org, &operator, two, Take(Role::Owner)).await;
+            }
+        }
+    }
+
+    async fn count(fixture: &Fixture, sql: String) -> String {
+        fixture
+            .database
+            .value(format!("SELECT count(*) FROM {sql}"))
+            .await
+    }
+
+    #[tokio::test]
+    async fn ending_a_membership_ends_all_that_rests_on_it() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let org = a.organization;
+        let now = OffsetDateTime::now_utc();
+        let admin = acting(&fixture, org, &a.admin).await;
+        for (member, cookie) in [(&a.member, [1; 32]), (&a.shared, [2; 32])] {
+            fixture
+                .database
+                .run(format!(
+                    "UPDATE sessions SET cookie_hash = decode(repeat('0{}', 32), 'hex') WHERE id = '{}'",
+                    cookie[0],
+                    member.session.as_uuid()
+                ))
+                .await;
+            assert!(store.session(cookie, now).await.unwrap().is_some());
+            let ended = change(store, org, &admin, member.membership, End).await;
+            assert_eq!(ended, Ok(()));
+
+            let (id, app_session) = (member.membership, member.app_session);
+            for left in [
+                format!("memberships WHERE id = '{id}' AND ended_at IS NULL"),
+                format!("app_sessions WHERE membership_id = '{id}' AND ended_at IS NULL"),
+                format!("auth_codes WHERE app_session_id = '{app_session}' AND used_at IS NULL"),
+                format!(
+                    "refresh_tokens WHERE app_session_id = '{app_session}' AND revoked_at IS NULL"
+                ),
+                format!("membership_roles WHERE membership_id = '{id}'"),
+                format!("group_members WHERE membership_id = '{id}'"),
+                format!("access WHERE membership_id = '{id}'"),
+            ] {
+                assert_eq!(count(&fixture, left.clone()).await, "0", "{left}");
+            }
+        }
+
+        // Whoever belongs nowhere now is signed out, and the other goes on in B alone.
+        assert_eq!(store.session([1; 32], now).await.unwrap(), None);
+        assert!(store.session([2; 32], now).await.unwrap().is_some());
+        let (person, session) = (fixture.shared, fixture.shared_session);
+        let to_a = decide_access(store, person, a.app, None, session, now).await;
+        let Decision::Refused(refused) = to_a.unwrap() else {
+            panic!("still let in");
+        };
+        assert_eq!(refused.reason, Reason::Ended);
+        let to_b = decide_access(store, person, b.app, None, session, now).await;
+        assert!(matches!(to_b.unwrap(), Decision::Granted(_)));
+
+        // Nobody else lost anything: not the admin, nor the one who had ended before, nor B.
+        for (left, there) in [
+            ("sessions WHERE revoked_at IS NULL", "6"),
+            ("app_sessions WHERE ended_at IS NULL", "6"),
+            ("auth_codes WHERE used_at IS NULL", "6"),
+            ("refresh_tokens WHERE revoked_at IS NULL", "6"),
+            ("group_members", "4"),
+            ("access", "4"),
+        ] {
+            assert_eq!(count(&fixture, left.to_owned()).await, there, "{left}");
+        }
+        let id = a.member.membership;
+        let first = format!(
+            r#"person admin membership_ended {{"roles": ["member"], "member": {{"id": "{id}", "name": "member"}}}}"#
+        );
+        assert_eq!(log(&fixture).await.lines().next(), Some(first.as_str()));
+
+        // Someone who signs in again finds out why.
+        let by = hallkeep_core::SignedInBy::Passkey;
+        let start = store.start_session(a.member.person, by, [3; 32], now);
+        let session = start.await.unwrap().unwrap();
+        let again = decide_access(store, a.member.person, a.app, None, session, now).await;
+        let Decision::Refused(refused) = again.unwrap() else {
+            panic!("still let in");
+        };
+        assert_eq!(refused.reason, Reason::Ended);
+    }
+
+    #[tokio::test]
+    async fn two_organizations_parting_with_someone_at_once_sign_them_out() {
+        let fixture = Fixture::create().await;
+        let (a, b) = (&fixture.a, &fixture.b);
+        let by = [
+            Acting::operator(a.organization),
+            Acting::operator(b.organization),
+        ];
+        let end = |by, organization, membership| {
+            change(&fixture.store, organization, by, membership, End)
+        };
+        let (one, two) = tokio::join!(
+            end(&by[0], a.organization, a.shared.membership),
+            end(&by[1], b.organization, b.shared.membership)
+        );
+        assert_eq!((one, two), (Ok(()), Ok(())));
+        let revoked = format!(
+            "SELECT revoked_at IS NOT NULL FROM sessions WHERE id = '{}'",
+            fixture.shared_session.as_uuid()
+        );
+        assert_eq!(fixture.database.value(revoked).await, "true");
+    }
+}
