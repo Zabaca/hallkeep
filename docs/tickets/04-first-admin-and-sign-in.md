@@ -38,7 +38,7 @@ Built 2026-12-24. `hallkeep serve` answers on its address, with setup, passkeys,
 
 | | |
 |---|---|
-| Tests | 33 in `core`, 59 in `keys`, 11 in `signin`, 119 in `store`, 56 in `hallkeep`. `scripts/check` is clean on Postgres 18 |
+| Tests | 33 in `core`, 59 in `keys`, 11 in `signin`, 120 in `store`, 56 in `hallkeep`. `scripts/check` is clean on Postgres 18 |
 | In Chromium, with its virtual passkey | 9 tests in `tests/browser`: empty database to signed in, out and in again; setup by keyboard alone; recovery; a second passkey; and every page at 360 and 1440 px, light and dark, with no fault found by axe, no sideways scrolling and nothing stopped by the content security policy |
 | By eye | Pictures of 11 pages in those four forms (`bun run shots` in `tests/browser`), beside the design |
 | By hand | Missing and wrong settings are listed together. `serve` on an empty database prints its link, answers the health addresses and stops on SIGTERM. It held 18.6 MB after a few pages (debug build, arm64 Mac, one reading) |
