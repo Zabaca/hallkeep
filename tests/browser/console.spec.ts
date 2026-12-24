@@ -1,10 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
-import { addPeople, ask, northwind } from "./console.ts";
+import { addPeople, ask, beside, northwind, pictures, title } from "./console.ts";
 import { type Device, expect, type Hallkeep, setUp, test } from "./hallkeep.ts";
-
-const title = (page: Page) => page.getByRole("heading", { level: 1 });
-const beside = (page: Page) => page.locator("section.leaf-thing");
 
 /** Ends every session, as somebody does who signs out everywhere. */
 const endSessions = (hallkeep: Hallkeep) =>
@@ -183,6 +179,90 @@ test.describe("two people change one app", () => {
     expect(sent).toEqual([{ title: "Handbook" }, { title: "Handbook" }]);
   });
 
+  test("what is changed while the rest is being saved stays, and is not called saved", async ({
+    hallkeep,
+    device,
+    page,
+  }) => {
+    const { now } = await opened(hallkeep, page, device);
+    let go = () => {};
+    const held = new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    await field(page).fill("Handbook");
+    await page.route("**/audit-log?**", async (route) => {
+      await held;
+      await route.continue();
+    });
+    const answered = page.waitForResponse((one) => one.request().method() === "PATCH");
+    await save(page).click();
+    await answered;
+    await tick(page).check();
+    go();
+    await expect(save(page)).toBeVisible();
+    await expect(tick(page)).toBeChecked();
+    await expect(page.getByText("Not saved yet")).toBeVisible();
+    await expect(page.getByText("Saved", { exact: true })).toBeHidden();
+    await save(page).click();
+    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    const app = await now();
+    expect([app.title, app.oidc.groups_in_id_token]).toEqual(["Handbook", true]);
+  });
+
+  test("what is changed before the answer to a save stays too", async ({
+    hallkeep,
+    device,
+    page,
+  }) => {
+    const { now } = await opened(hallkeep, page, device);
+    let go = () => {};
+    const held = new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    await page.route("**/apps/*", async (route) => {
+      if (route.request().method() === "PATCH") await held;
+      await route.fallback();
+    });
+    await field(page).fill("Handbook");
+    const sent = page.waitForRequest((one) => one.method() === "PATCH");
+    await save(page).click();
+    await sent;
+    await field(page).fill("Handbook of the practice");
+    await tick(page).check();
+    go();
+    await expect(page.getByText("Not saved yet")).toBeVisible();
+    await expect(save(page)).toBeVisible();
+    await expect(field(page)).toHaveValue("Handbook of the practice");
+    await expect(both(page)).toBeHidden();
+    expect((await now()).title).toBe("Handbook");
+    await save(page).click();
+    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    const app = await now();
+    expect([app.title, app.oidc.groups_in_id_token]).toEqual(["Handbook of the practice", true]);
+  });
+
+  test("what was saved is shown when nothing can be read again, and that is said", async ({
+    hallkeep,
+    device,
+    page,
+  }) => {
+    await opened(hallkeep, page, device);
+    await expect(page.locator(".log li").first()).toBeVisible();
+    await field(page).fill("Handbook");
+    await page.route("**/api/v1/**", (route) =>
+      route.request().method() === "GET" ? route.abort() : route.fallback(),
+    );
+    await save(page).click();
+    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    await expect(field(page)).toHaveValue("Handbook");
+    await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText("Handbook");
+    await expect(page.getByText("could not be read again")).toBeVisible();
+    await page.unroute("**/api/v1/**");
+    await page.getByRole("button", { name: "Read it again" }).click();
+    await expect(page.getByText("could not be read again")).toBeHidden();
+    await expect(field(page)).toHaveValue("Handbook");
+  });
+
   test("the same field, and both are shown before either is lost", async ({
     hallkeep,
     device,
@@ -290,17 +370,6 @@ test("the line finds anyone among 5,000 people, and what can be done", async ({
   await expect(page.getByLabel("What people call it")).toBeVisible();
   await line.fill("zzzz");
   await expect(page.getByText("Nothing here is called that")).toBeVisible();
-
-  // A person is put in a group by the same search.
-  await page.goto(`${home}/groups?open=group.${groups.get("bookkeeping")}`);
-  await page.getByLabel("Put someone in").fill("number77");
-  await expect(page.getByText("There are others.")).toBeVisible();
-  await page.getByLabel("Put someone in").fill("number777");
-  const found = page.getByRole("list", { name: "People who could be put in" });
-  await expect(found.getByRole("listitem")).toHaveText([/Member Number777/]);
-  await page.getByRole("button", { name: "Put in" }).click();
-  await expect(page.getByText("2 people in it")).toBeVisible();
-  await expect(page.getByText("Already in it")).toBeVisible();
 });
 
 test("a refused sign-in is found by the number that was shown", async ({
@@ -318,20 +387,6 @@ test("a refused sign-in is found by the number that was shown", async ({
   await page.getByRole("combobox").fill("7kq2m4xd");
   await page.getByRole("option", { name: /was not let in to/ }).click();
   await expect(beside(page).getByText(/was not let in to/)).toBeVisible();
-});
-
-test("removing a group says what is lost, and asks", async ({ hallkeep, device: _, page }) => {
-  const { home, groups } = await northwind(hallkeep, page);
-  await page.goto(`${home}/groups?open=group.${groups.get("front-desk")}`);
-  await page.getByRole("button", { name: "Take out" }).first().click();
-  await expect(page.getByText("2 people in it")).toBeVisible();
-  await page.getByRole("button", { name: "Remove this group" }).click();
-  const ask = page.getByRole("alertdialog");
-  await expect(ask).toContainText("2 people are no longer in it.");
-  await expect(ask).toContainText("They can no longer open Patient recall");
-  await ask.getByRole("button", { name: "Yes, remove Front desk" }).click();
-  await expect(page).toHaveURL(`${home}/groups`);
-  await expect(title(page)).toHaveText("2 groups");
 });
 
 test("what a person may not do is not offered, and says so when asked for", async ({
@@ -362,6 +417,133 @@ test("what a person may not do is not offered, and says so when asked for", asyn
   await page.goto(home);
   await page.getByRole("main").getByRole("link", { name: "Go to my apps" }).click();
   await expect(page).toHaveURL(`${hallkeep.address}/apps`);
+});
+
+test("someone else who signed in meanwhile gets pages of their own", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, people } = await northwind(hallkeep, page);
+  await page.goto(`${home}/groups?open=new-group`);
+  await page.getByLabel("What people call it").fill("Night shift");
+  await page.route("**/api/v1/me", async (route) => {
+    const answer = await route.fetch();
+    const me = await answer.json();
+    const [one] = me.organizations;
+    Object.assign(one, { caller_id: people.get("Ana Duarte"), caller_name: "Ana Duarte" });
+    await route.fulfill({ response: answer, json: me });
+  });
+  // As when they come back to the tab.
+  await expect(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(page.getByRole("button", { name: "Ana Duarte" })).toBeVisible({ timeout: 300 });
+  }).toPass();
+  await expect(page.getByLabel("What people call it")).toHaveValue("");
+  expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain("Night shift");
+});
+
+test("an organization that asks for more offers another sign-in, and keeps what was typed", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/groups?open=new-group`);
+  await page.getByLabel("What people call it").fill("Night shift");
+  await hallkeep.database`UPDATE organizations SET rules = '{"methods": ["password"]}'`;
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.reload();
+  await expect(title(page)).toHaveText("Northwind Dental asks for more before you can go in");
+  await page.getByRole("button", { name: "Sign in another way" }).click();
+  await expect(page).toHaveURL(/\/sign-in\?request=/);
+  await hallkeep.database`UPDATE organizations SET rules = '{}'`;
+  await page.getByRole("button", { name: "Use your passkey" }).click();
+  await expect(page).toHaveURL(`${home}/groups?open=new-group`);
+  await expect(page.getByLabel("What people call it")).toHaveValue("Night shift");
+});
+
+test("while it is not known who is signed in, that is shown", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  let go = () => {};
+  const held = new Promise<void>((resolve) => {
+    go = resolve;
+  });
+  await page.route("**/api/v1/me", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto(home);
+  await expect(page.locator(".skeleton-row").first()).toBeVisible();
+  go();
+  await expect(page.locator(".log li").first()).toBeVisible();
+});
+
+test("the line shows what it found when a part of it failed, and says which", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(home);
+  await page.route("**/apps?search=**", (route) => route.abort());
+  await page.getByRole("combobox").fill("an");
+  await expect(page.getByRole("option", { name: /Ana Duarte/ })).toBeVisible();
+  await expect(page.getByText(/Not looked through.*: Apps\./)).toBeVisible();
+  await page.getByRole("combobox").fill("wiki");
+  await expect(page.getByText("Nothing in the others is called that.")).toBeVisible();
+});
+
+test("names of 200 letters without a space fit on a phone", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  const { home, groups, apps } = await northwind(hallkeep, page);
+  const long = "W".repeat(200);
+  const app = apps.get("wiki");
+  await ask(page, hallkeep, "PATCH", `/apps/${app}`, { title: long });
+  const group = groups.get("front-desk");
+  const db = hallkeep.database;
+  await db`UPDATE organizations SET title = ${long}`;
+  await db`UPDATE memberships SET name = ${long} WHERE name IN ('Ana Duarte', 'Robin Vega')`;
+  await db`UPDATE groups SET title = ${long} WHERE id = ${group ?? ""}`;
+  await ask(page, hallkeep, "POST", "/access", { app, group });
+  const fits = async (what: string) => {
+    const over = await page.evaluate(() => {
+      const wide = document.documentElement.clientWidth;
+      const out = [...document.querySelectorAll("#main *, [role=alertdialog] *, .popover *")];
+      return [
+        document.documentElement.scrollWidth - wide,
+        ...out.filter((one) => one.getBoundingClientRect().right > wide + 1).map((one) => one.outerHTML),
+      ];
+    });
+    expect(over, what).toEqual([0]);
+  };
+  for (const path of ["", "/groups", `?open=app.${app}`, `/groups?open=group.${group}`]) {
+    await page.goto(home + path, { waitUntil: "networkidle" });
+    await fits(path);
+  }
+  await page.getByRole("button", { name: "Remove this group" }).click();
+  const dialog = page.getByRole("alertdialog");
+  await dialog.waitFor();
+  await fits("the dialog");
+  for (const button of await dialog.getByRole("button").all()) {
+    await button.scrollIntoViewIfNeeded();
+    await expect(button).toBeInViewport({ ratio: 0.99 });
+  }
+  await page.keyboard.press("Escape");
+  await page.getByRole("combobox").fill("WWW");
+  await page.getByRole("option").first().waitFor();
+  await fits("the line");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(home, { waitUntil: "networkidle" });
+  await fits("Home, wide");
 });
 
 test("the way between organizations is there only for two", async ({
@@ -435,63 +617,28 @@ test("going back and forth with the browser, and with the keyboard", async ({
   await expect(page.getByText("What happened")).toBeVisible();
 });
 
-for (const colorScheme of ["light", "dark"] as const) {
-  for (const width of [360, 1440]) {
-    test(`every page of the console at ${width} px in ${colorScheme}`, async ({
-      hallkeep,
-      device: _,
-      page,
-    }) => {
-      const { home, apps, groups, people } = await northwind(hallkeep, page);
-      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
-      await page.setViewportSize({ width, height: width === 360 ? 780 : 900 });
-      const look = async (name: string, path: string, act?: () => Promise<unknown>) => {
-        await page.goto(home + path, { waitUntil: "networkidle" });
-        await act?.();
-        await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
-        const { violations } = await new AxeBuilder({ page })
-          .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
-          // React Aria hides the rest of the page while the line's list is open: nothing in it can
-          // be reached until Tab closes the list.
-          .disableRules(name.startsWith("line") ? ["aria-hidden-focus"] : [])
-          .analyze();
-        expect(violations, name).toEqual([]);
-        const over = await page.evaluate(
-          () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-        );
-        expect(over, name).toBe(0);
-        if (process.env.SHOTS === undefined) return;
-        await page.screenshot({ path: `shots/console-${name}-${width}-${colorScheme}.png` });
-      };
-      await look("home", "");
-      await look("home-beside", `?open=group.${groups.get("front-desk")}`);
-      await look("groups", "/groups");
-      await look("group", `/groups?open=group.${groups.get("front-desk")}`);
-      await look("new-group", "/groups?open=new-group", async () => {
-        await page.getByLabel("What people call it").fill("Front desk");
-        await page.getByRole("button", { name: "Add the group" }).click();
-        await expect(page.locator("[aria-invalid=true]").first()).toBeVisible();
-      });
-      page.on("dialog", (dialog) => dialog.accept());
-      await look("person", `?open=person.${people.get("Ana Duarte")}`);
-      await look("app", `?open=app.${apps.get("wiki")}`, async () => {
-        await page.getByLabel("What people call it").fill("Handbook");
-        await ask(page, hallkeep, "PATCH", `/apps/${apps.get("wiki")}`, { title: "Knowledge" });
-        await page.getByRole("button", { name: "Save", exact: true }).click();
-        await expect(page.getByText("Use theirs")).toBeVisible();
-      });
-      await look("line", "", async () => {
-        await page.getByRole("combobox").fill("an");
-        await page.getByRole("option", { name: /Ana Duarte/ }).waitFor();
-      });
-      await look("line-empty", "", () => page.getByRole("combobox").click());
-      await look("nothing", "/none");
-      await look("session-over", "/groups?open=new-group", async () => {
-        await page.context().clearCookies();
-        await page.getByLabel("What people call it").fill("Night shift");
-        await page.getByRole("button", { name: "Add the group" }).click();
-        await page.getByRole("alertdialog").waitFor();
-      });
+pictures(async ({ look, page }) => {
+  await look("home", "");
+  await look("line", "", async () => {
+    await page.getByRole("combobox").fill("an");
+    await page.getByRole("option", { name: /Ana Duarte/ }).waitFor();
+  });
+  await look("line-empty", "", () => page.getByRole("combobox").click());
+  await look("nothing", "/none");
+  await look("out-of-date", "", async () => {
+    await page.route("**/audit-log?**", (route) => route.abort());
+    await page.evaluate(() => {
+      const now = Date.now();
+      Date.now = () => now + 10_000;
+      window.dispatchEvent(new Event("focus"));
     });
-  }
-}
+    await page.getByRole("button", { name: "Read it again" }).waitFor();
+    await page.unroute("**/audit-log?**");
+  });
+  await look("session-over", "/groups?open=new-group", async () => {
+    await page.context().clearCookies();
+    await page.getByLabel("What people call it").fill("Night shift");
+    await page.getByRole("button", { name: "Add the group" }).click();
+    await page.getByRole("alertdialog").waitFor();
+  });
+});

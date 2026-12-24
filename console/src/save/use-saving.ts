@@ -4,6 +4,7 @@ import { useOrganization } from "../api/organization.ts";
 import { type Read, readAgain } from "../api/read.ts";
 import { ProblemError } from "../lib/problem.ts";
 import {
+  afterSaving,
   change,
   changesTo,
   conflictsWith,
@@ -14,7 +15,7 @@ import {
   type Value,
   without,
 } from "./draft.ts";
-import { keepDraft, keptDraft } from "./kept.ts";
+import { forgetOnce, keepDraft, keptDraft, onceFor } from "./kept.ts";
 
 /** What a `Field` or a form's other parts take. */
 export interface FieldOf<V> {
@@ -36,6 +37,16 @@ export interface Saving<T extends Fields = Fields> {
   save: () => Promise<void>;
   /** Whether it was saved, and nothing was changed since. */
   saved: boolean;
+  /** Of what was just added, until they have it. */
+  secret?: MadeSecret | undefined;
+}
+
+export interface MadeSecret {
+  label: string;
+  /** Null when it was made and cannot be shown any more. */
+  value: string | null;
+  another: () => Promise<void>;
+  done: () => void;
 }
 
 const useDraft = (name: string) => {
@@ -61,9 +72,10 @@ const TRIES = 3;
 
 /**
  * The one way to change something that is there. Only the fields that were changed are sent, held to
- * the version they rest on; where the API has none, the thing is read again first. When somebody else
- * changed other fields meanwhile, both stay. When it was the same field, nothing is sent until one of
- * the two is chosen (`SavingForm` shows them).
+ * the version they rest on, which the API gives for everything that can be changed. When somebody
+ * else changed other fields meanwhile, both stay. When it was the same field, nothing is sent until
+ * one of the two is chosen (`SavingForm` shows them). What is changed while the rest is being saved
+ * stays, and is not saved yet.
  *
  * `name` is what the draft is kept under, such as `app.<id>`. Give the part a `key` with the same id.
  */
@@ -80,33 +92,38 @@ export const useSaving = <A, T extends Fields>({
   value: A;
   /** The fields that the form changes, by their names in the API. */
   fields: (value: A) => T;
-  send: (changes: Partial<T>, version: string | undefined) => Promise<unknown>;
+  /** Answers with the thing as it is then. */
+  send: (changes: Partial<T>, version: string) => Promise<Got<A>>;
 }): Saving<T> => {
   const { draft, latest, put } = useDraft(name);
   const [saved, setSaved] = useState(false);
   const now = fields(value);
 
   const save = async () => {
-    const { version, fresh } = read;
-    let on: Got<A> = version === undefined ? await fresh() : { value, version };
+    let on: Got<A> = { value, version: read.version };
     for (let tried = 1; ; tried += 1) {
       const there = fields(on.value);
       if (conflictsWith(there, latest.current).length > 0) return;
       const changes = changesTo(there, latest.current);
-      if (Object.keys(changes).length === 0) break;
+      if (Object.keys(changes).length === 0) {
+        put({});
+        break;
+      }
+      if (on.version === undefined) throw new Error(`what ${name} changes has no version`);
       try {
-        await send(changes, on.version);
+        const got = await send(changes, on.version);
+        // The page shows this from here on, whether or not anything can be read again.
+        read.put(got);
+        put(afterSaving(latest.current, changes, fields(got.value)));
         break;
       } catch (thrown) {
         const old = thrown instanceof ProblemError && thrown.problem.code === "version_old";
         if (!old || tried === TRIES) throw thrown;
-        on = await fresh();
+        on = await read.fresh();
       }
     }
-    // First what is there now, so that the form never shows the old value again.
-    await readAgain();
-    put({});
-    setSaved(true);
+    setSaved(Object.keys(latest.current).length === 0);
+    readAgain();
   };
 
   const set = (field: string, to: Value) => {
@@ -131,24 +148,43 @@ export const useSaving = <A, T extends Fields>({
   };
 };
 
+/** Where trying again cannot give what the first try made. */
+const startsOver = /^(made_and_removed|idempotency_key_reused)$/;
+
 /**
- * The one way to create something. Trying again after no answer came creates nothing twice, because
- * the same thing goes with the same `once`.
+ * The one way to create something. When no answer came, trying again gives what the first try made and
+ * creates nothing twice, also after the page was loaded again: the same thing goes with the same
+ * `once`. Nothing can be typed while it is being added, because it would be in no form afterwards.
+ *
+ * When what is made has a secret, say so with `secret`. `SavingForm` then shows it once before
+ * `onMade`. When its answer was lost the API gives it no second time, and another one is offered.
  */
 export const useAdding = <T extends Fields, Made>({
   name,
   empty,
   send,
   onMade,
+  secret,
 }: {
   /** What the draft is kept under, such as `new-group`. */
   name: string;
   empty: T;
   send: (values: T, once: string) => Promise<Got<Made>>;
   onMade: (made: Made) => void;
+  secret?: {
+    /** "client secret" */
+    label: string;
+    /** Null when the API does not give it again, undefined when this one has none. */
+    of: (made: Made) => string | null | undefined;
+    /** Puts another secret in the place of the lost one, and gives the thing with it. */
+    another: (made: Made) => Promise<Made>;
+  };
 }): Saving<T> => {
+  const organization = useOrganization();
   const { draft, latest, put } = useDraft(name);
-  const once = useRef({ of: "", key: "" });
+  // With its secret, so it is in no storage and goes with the page.
+  const [made, setMade] = useState<{ it: Made }>();
+  const adding = useRef(false);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -159,17 +195,32 @@ export const useAdding = <T extends Fields, Made>({
 
   const save = async () => {
     const values = shownOver(empty, latest.current);
-    const of = JSON.stringify(values);
-    if (once.current.of !== of) once.current = { of, key: crypto.randomUUID() };
-    const { value } = await send(values, once.current.key);
-    put({});
-    await readAgain();
-    if (alive.current) onMade(value);
+    const once = onceFor(organization, name, JSON.stringify(values));
+    adding.current = true;
+    try {
+      const { value } = await send(values, once);
+      put({});
+      forgetOnce(organization, name);
+      readAgain();
+      if (!alive.current) return;
+      if (secret?.of(value) === undefined) onMade(value);
+      else setMade({ it: value });
+    } catch (thrown) {
+      if (thrown instanceof ProblemError && startsOver.test(thrown.problem.code)) {
+        forgetOnce(organization, name);
+      }
+      throw thrown;
+    } finally {
+      adding.current = false;
+    }
   };
 
+  const set = (field: string, to: Value) => {
+    if (!adding.current) put(change(latest.current, empty, field, to));
+  };
   const shown = shownOver(empty, draft);
   return {
-    field: fieldsOf(shown, (field, to) => put(change(latest.current, empty, field, to))),
+    field: fieldsOf(shown, set),
     values: shown,
     unsaved: Object.keys(changesTo(empty, draft)).length > 0,
     undo: () => put({}),
@@ -178,5 +229,18 @@ export const useAdding = <T extends Fields, Made>({
     take: () => {},
     save,
     saved: false,
+    secret:
+      made === undefined || secret === undefined
+        ? undefined
+        : {
+            label: secret.label,
+            value: secret.of(made.it) ?? null,
+            another: async () => {
+              const it = await secret.another(made.it);
+              readAgain();
+              if (alive.current) setMade({ it });
+            },
+            done: () => onMade(made.it),
+          },
   };
 };

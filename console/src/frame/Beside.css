@@ -122,3 +122,14 @@
     border-radius: 1.25rem 1.25rem 0 0;
   }
 }
+
+/* Who is signed in comes in a moment. Only when it does not is there anything to see. */
+.starting {
+  min-height: 100vh;
+  padding-block-start: var(--head);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .starting {
+    animation: appear var(--motion) var(--ease) 200ms backwards;
+  }
+}

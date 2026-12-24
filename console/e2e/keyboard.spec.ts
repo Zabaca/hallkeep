@@ -56,9 +56,16 @@ test.describe("the frame", () => {
     // Enter alone does nothing: the person has to have pointed at something.
     await page.keyboard.press("Enter");
     await expect(page.getByTestId("chosen")).toHaveText("");
+    await expect(line).toHaveAttribute("aria-expanded", "false");
 
-    await line.press("ArrowDown");
+    // That closed the list. The arrow opens it, and points at the first at once or when pressed again.
+    const pointed = page.locator("[role=option][data-focused]");
+    await expect(async () => {
+      if ((await pointed.count()) === 0) await line.press("ArrowDown");
+      await expect(pointed).toHaveText(/Give Priya/, { timeout: 500 });
+    }).toPass();
     await page.keyboard.press("ArrowDown");
+    await expect(pointed).toHaveText(/^Priya Raman/);
     await page.keyboard.press("Enter");
     await expect(page.getByTestId("chosen")).toHaveText("Priya Raman");
     await expect(line).toHaveValue("");

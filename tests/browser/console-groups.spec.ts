@@ -1,0 +1,139 @@
+import { addPeople, ask, beside, northwind, pictures, title } from "./console.ts";
+import { expect, test } from "./hallkeep.ts";
+
+const lostAnswer = "Hallkeep did not answer, so this may have been";
+
+test("someone is found among 5,000 people and put in a group", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, groups } = await northwind(hallkeep, page);
+  const many = Array.from({ length: 5000 }, (_none, at) => ({
+    name: `Member Number${at}`,
+    address: `n${at}@example.com`,
+  }));
+  await addPeople(hallkeep, many);
+  await page.goto(`${home}/groups?open=group.${groups.get("bookkeeping")}`);
+  await page.getByLabel("Put someone in").fill("number77");
+  await expect(page.getByText("There are others.")).toBeVisible();
+  await page.getByLabel("Put someone in").fill("number777");
+  const found = page.getByRole("list", { name: "People who could be put in" });
+  await expect(found.getByRole("listitem")).toHaveText([/Member Number777/]);
+  await page.getByRole("button", { name: "Put in" }).click();
+  await expect(page.getByText("2 people in it")).toBeVisible();
+  await expect(page.getByText("Already in it")).toBeVisible();
+});
+
+test("removing a group says what is lost, and asks", async ({ hallkeep, device: _, page }) => {
+  const { home, groups } = await northwind(hallkeep, page);
+  await page.goto(`${home}/groups?open=group.${groups.get("front-desk")}`);
+  await page.getByRole("button", { name: "Take out" }).first().click();
+  await expect(page.getByText("2 people in it")).toBeVisible();
+  await page.getByRole("button", { name: "Remove this group" }).click();
+  const ask = page.getByRole("alertdialog");
+  await expect(ask).toContainText("2 people are no longer in it.");
+  await expect(ask).toContainText("They can no longer open Patient recall");
+  await ask.getByRole("button", { name: "Yes, remove Front desk" }).click();
+  await expect(page).toHaveURL(`${home}/groups`);
+  await expect(title(page)).toHaveText("2 groups");
+});
+
+test("whoever was taken out or put in is shown so when nothing can be read again", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, groups } = await northwind(hallkeep, page);
+  await page.goto(`${home}/groups?open=group.${groups.get("front-desk")}`);
+  await page.getByLabel("Put someone in").fill("mina");
+  await expect(page.getByRole("button", { name: "Put in" })).toBeVisible();
+  await page.route("**/api/v1/**", (route) =>
+    route.request().method() === "GET" ? route.abort() : route.fallback(),
+  );
+  const members = page.getByRole("list", { name: "Who is in it" });
+  await members
+    .getByRole("listitem")
+    .filter({ hasText: "Jonas Weber" })
+    .getByRole("button", { name: "Take out" })
+    .click();
+  await expect(members).not.toContainText("Jonas Weber");
+  await expect(page.getByText("could not be read again")).toBeVisible();
+  await page.getByRole("button", { name: "Put in" }).click();
+  await expect(members).toContainText("Mina Okafor");
+  await expect(page.getByText("Already in it")).toBeVisible();
+
+  await page.getByRole("button", { name: "Remove this group" }).click();
+  await page.getByRole("button", { name: "Yes, remove Front desk" }).click();
+  await expect(page).toHaveURL(`${home}/groups`);
+  await expect(title(page)).toHaveText("2 groups");
+});
+
+test("a group whose answer was lost is added once, also after loading the page again", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.goto(`${home}/groups?open=new-group`);
+  await page.getByLabel("What people call it").fill("Night shift");
+  await page.route("**/groups", async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  await page.getByRole("button", { name: "Add the group" }).click();
+  await expect(page.getByText(lostAnswer)).toBeVisible();
+  await expect(page.getByText("It is not added twice.")).toBeVisible();
+  await page.unroute("**/groups");
+  await page.reload();
+  await expect(page.getByLabel("What people call it")).toHaveValue("Night shift");
+  await page.getByRole("button", { name: "Add the group" }).click();
+  await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText("Night shift");
+  await expect(title(page).first()).toHaveText("4 groups");
+});
+
+test("a group that was added, lost and removed meanwhile can be added again", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/groups?open=new-group`);
+  await page.getByLabel("What people call it").fill("Night shift");
+  await page.route("**/groups", async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  const add = page.getByRole("button", { name: "Add the group" });
+  await add.click();
+  await expect(page.getByText(lostAnswer)).toBeVisible();
+  await page.unroute("**/groups");
+  await ask(page, hallkeep, "DELETE", "/groups/night-shift");
+  await add.click();
+  await expect(page.getByText("Add it again to make a new one.")).toBeVisible();
+  await add.click();
+  await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText("Night shift");
+});
+
+test("a change whose answer was lost is looked up", async ({ hallkeep, device: _, page }) => {
+  const { home, groups } = await northwind(hallkeep, page);
+  await page.goto(`${home}/groups?open=group.${groups.get("bookkeeping")}`);
+  await page.route("**/members/*", async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  await page.getByRole("button", { name: "Take out" }).click();
+  await expect(page.getByText("Nobody is in it yet")).toBeVisible();
+});
+
+pictures(async ({ look, page, groups }) => {
+  await look("home-beside", `?open=group.${groups.get("front-desk")}`);
+  await look("groups", "/groups");
+  await look("group", `/groups?open=group.${groups.get("front-desk")}`);
+  await look("new-group", "/groups?open=new-group", async () => {
+    await page.getByLabel("What people call it").fill("Front desk");
+    await page.getByRole("button", { name: "Add the group" }).click();
+    await expect(page.locator("[aria-invalid=true]").first()).toBeVisible();
+  });
+});

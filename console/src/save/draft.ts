@@ -48,6 +48,18 @@ export const keepMine = (draft: Draft, saved: Fields, name: string): Draft => {
     : { ...draft, [name]: { was: theirs, now: mine.now } };
 };
 
+/**
+ * What is left once these changes were made. A field that was changed again while they were on their
+ * way stays, and rests on what the server has made of it.
+ */
+export const afterSaving = (draft: Draft, sent: Partial<Fields>, saved: Fields): Draft =>
+  Object.fromEntries(
+    Object.entries(draft).flatMap(([name, { was, now }]) => {
+      if (same(now, saved[name]) || (name in sent && same(now, sent[name]))) return [];
+      return [[name, { was: name in sent ? (saved[name] ?? was) : was, now }]];
+    }),
+  );
+
 export const without = (draft: Draft, name: string): Draft => {
   const { [name]: _, ...rest } = draft;
   return rest;

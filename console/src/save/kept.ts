@@ -29,11 +29,54 @@ export const keepDraft = (of: Organization, name: string, draft: Draft): void =>
   }
 };
 
-/** Drops the drafts of everyone who is none of these. */
-export const dropDraftsOfOthers = (callers: readonly string[]): void => {
-  for (const key of Object.keys(sessionStorage)) {
-    if (!key.startsWith(PREFIX)) continue;
-    const mine = callers.some((caller) => key.startsWith(`${PREFIX}${caller}:`));
-    if (!mine) sessionStorage.removeItem(key);
+const onceKeyOf = (of: Organization, name: string) => `${keyOf(of, name)}#once`;
+
+/**
+ * What goes with each try to create the same thing, so that it is created once. Kept with the draft,
+ * because the answer can be lost along with the page.
+ */
+export const onceFor = (of: Organization, name: string, what: string): string => {
+  const key = onceKeyOf(of, name);
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(key) ?? "{}") as {
+      what?: string;
+      once?: string;
+    };
+    if (kept.what === what && kept.once !== undefined) return kept.once;
+  } catch {
+    // Then this is the first try.
+  }
+  const once = crypto.randomUUID();
+  try {
+    sessionStorage.setItem(key, JSON.stringify({ what, once }));
+  } catch {
+    // Then only the server can say that there is one of that name already.
+  }
+  return once;
+};
+
+export const forgetOnce = (of: Organization, name: string): void =>
+  sessionStorage.removeItem(onceKeyOf(of, name));
+
+/**
+ * Which of these keys hold drafts of somebody else. An organization that wants another sign-in does
+ * not say who the reader is there: what is kept for it stays, and nobody but its writer is shown it.
+ */
+export const keptByOthers = (
+  keys: readonly string[],
+  organizations: readonly { id: string; caller_id: string | null }[],
+): string[] =>
+  keys.filter((key) => {
+    if (!key.startsWith(PREFIX)) return false;
+    const [caller, id] = key.slice(PREFIX.length).split(":");
+    const there = organizations.find((one) => one.id === id);
+    return there === undefined || (there.caller_id !== null && there.caller_id !== caller);
+  });
+
+export const dropDraftsOfOthers = (
+  organizations: readonly { id: string; caller_id: string | null }[],
+): void => {
+  for (const key of keptByOthers(Object.keys(sessionStorage), organizations)) {
+    sessionStorage.removeItem(key);
   }
 };

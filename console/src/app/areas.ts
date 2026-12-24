@@ -1,3 +1,4 @@
+import { addFixes } from "../api/words.ts";
 import type { Area, ThingKind } from "./area.ts";
 
 const found = import.meta.glob<Area>(["../*/area.ts", "!../app/area.ts"], {
@@ -7,6 +8,12 @@ const found = import.meta.glob<Area>(["../*/area.ts", "!../app/area.ts"], {
 
 /** Every folder that has an `area.ts`. */
 export const areas: readonly Area[] = Object.values(found).sort((a, b) => a.order - b.order);
+
+for (const { fixes } of areas) addFixes(fixes ?? {});
+
+/** All that the areas say about one matter, by name. */
+export const fromAreas = (what: "told" | "settings"): Record<string, string> =>
+  Object.assign({}, ...areas.map((area) => area[what] ?? {}));
 
 const kinds = new Map<string, ThingKind>(
   areas.flatMap((area) => Object.entries(area.things ?? {})),

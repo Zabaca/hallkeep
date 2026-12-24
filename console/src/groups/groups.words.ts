@@ -54,4 +54,14 @@ export const words = {
     busy: "Removing…",
     no: (group: string) => `Keep ${group}`,
   },
+  told: {
+    group_added: "added the group {group}",
+    group_removed: "removed the group {group} and the access it had",
+    group_member_added: "put {member} in {group}",
+    group_member_removed: "took {member} out of {group}",
+  },
+  fixes: {
+    group_not_found: "It may have been removed meanwhile. Look in the list of groups.",
+    not_in_group: "There is nothing to take away. Someone may have done it meanwhile.",
+  },
 } as const;

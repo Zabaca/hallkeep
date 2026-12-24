@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
+import type { Answer } from "../api/client.ts";
 import { useApi } from "../api/organization.ts";
-import { readAgain, useRead } from "../api/read.ts";
+import { readAgain, useInLists, useRead } from "../api/read.ts";
 import { Line, Lines } from "../app/Lines.tsx";
 import { Field } from "../kit/Form.tsx";
 import { Loaded } from "../kit/Loaded.tsx";
@@ -11,8 +12,10 @@ const text = words.members;
 const PAUSE = 200;
 const MOST = 6;
 
+type Of = Answer<"get", "/groups/{group}">;
+
 /** Finds someone among all the people by what is typed, and puts them in with one press. */
-export const PutIn = ({ group }: { group: string }) => {
+export const PutIn = ({ group }: { group: Of }) => {
   const [typed, setTyped] = useState("");
   const [asked, setAsked] = useState("");
   useEffect(() => {
@@ -33,8 +36,9 @@ export const PutIn = ({ group }: { group: string }) => {
   );
 };
 
-const Candidates = ({ group, search }: { group: string; search: string }) => {
+const Candidates = ({ group, search }: { group: Of; search: string }) => {
   const api = useApi();
+  const inLists = useInLists();
   const { load } = useRead("/people", {}, { search, limit: MOST });
   return (
     <Loaded of={load} what={text.found} rows={1}>
@@ -45,7 +49,7 @@ const Candidates = ({ group, search }: { group: string; search: string }) => {
           ) : (
             <Lines label={text.found}>
               {items.map((person) => {
-                const there = person.groups.some((one) => one.id === group);
+                const there = person.groups.some((one) => one.id === group.id);
                 return (
                   <Line
                     key={person.id}
@@ -57,8 +61,19 @@ const Candidates = ({ group, search }: { group: string; search: string }) => {
                             busyLabel: text.putting,
                             action: async () => {
                               const body = { person: person.id };
-                              await api.post("/groups/{group}/members", { group }, body);
-                              await readAgain();
+                              await api.post("/groups/{group}/members", { group: group.id }, body);
+                              const { id, name, title } = group;
+                              inLists("/groups/{group}/members", (all) => [...all, person], {
+                                group: id,
+                              });
+                              inLists("/people", (all) =>
+                                all.map((one) =>
+                                  one.id === person.id
+                                    ? { ...one, groups: [...one.groups, { id, name, title }] }
+                                    : one,
+                                ),
+                              );
+                              readAgain();
                             },
                           }
                     }

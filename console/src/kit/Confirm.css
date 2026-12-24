@@ -20,6 +20,8 @@
 }
 .dialog {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: var(--space-4);
   padding: var(--space-6);
   outline: none;

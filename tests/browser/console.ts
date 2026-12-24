@@ -1,7 +1,11 @@
 // The console with something in it, for its tests.
 
+import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
-import { type Hallkeep, setUp } from "./hallkeep.ts";
+import { type Hallkeep, setUp, test } from "./hallkeep.ts";
+
+export const title = (page: Page) => page.getByRole("heading", { level: 1 });
+export const beside = (page: Page) => page.locator("section.leaf-thing");
 
 /** Asks the API as the person who is signed in in this browser. */
 export async function ask<T = { id: string }>(
@@ -86,4 +90,47 @@ export async function northwind(hallkeep: Hallkeep, page: Page) {
     person: people.get("Mina Okafor"),
   });
   return { people, groups, apps, home: `${hallkeep.address}/console/northwind-dental` };
+}
+
+type Looking = Awaited<ReturnType<typeof northwind>> & {
+  page: Page;
+  hallkeep: Hallkeep;
+  /** Goes to an address under the organization's, does something there, and holds it to the rules. */
+  look: (name: string, path: string, act?: () => Promise<unknown>) => Promise<void>;
+};
+
+/**
+ * Looks at the pages of one area at both widths, light and dark: WCAG AA as axe reads it, and nothing
+ * that scrolls sideways. With SHOTS=1 there are pictures in shots/ to look at.
+ */
+export function pictures(looks: (at: Looking) => Promise<void>) {
+  for (const colorScheme of ["light", "dark"] as const) {
+    for (const width of [360, 1440]) {
+      test(`every page at ${width} px in ${colorScheme}`, async ({ hallkeep, device: _, page }) => {
+        const filled = await northwind(hallkeep, page);
+        await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+        await page.setViewportSize({ width, height: width === 360 ? 780 : 900 });
+        page.on("dialog", (dialog) => dialog.accept());
+        const look: Looking["look"] = async (name, path, act) => {
+          await page.goto(filled.home + path, { waitUntil: "networkidle" });
+          await act?.();
+          await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
+          const { violations } = await new AxeBuilder({ page })
+            .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+            // React Aria hides the rest of the page while the line's list is open: nothing in it can
+            // be reached until Tab closes the list.
+            .disableRules(name.startsWith("line") ? ["aria-hidden-focus"] : [])
+            .analyze();
+          expect(violations, name).toEqual([]);
+          const over = await page.evaluate(
+            () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          );
+          expect(over, name).toBe(0);
+          if (process.env.SHOTS === undefined) return;
+          await page.screenshot({ path: `shots/console-${name}-${width}-${colorScheme}.png` });
+        };
+        await looks({ ...filled, page, hallkeep, look });
+      });
+    }
+  }
 }

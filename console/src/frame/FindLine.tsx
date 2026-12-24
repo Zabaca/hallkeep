@@ -30,6 +30,8 @@ export interface Found {
 export interface FoundGroup {
   title: string;
   items: Found[];
+  /** Whether these could not be looked through. */
+  missed?: boolean | undefined;
 }
 
 /**
@@ -53,6 +55,7 @@ export const FindLine = ({
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState<number>();
   const groups = results.state === "ready" ? results.value.filter((g) => g.items.length > 0) : [];
+  const missed = results.state === "ready" ? results.value.filter((g) => g.missed) : [];
   const found = new Map(groups.flatMap((g) => g.items.map((item) => [item.id, item])));
 
   useEffect(() => {
@@ -110,7 +113,13 @@ export const FindLine = ({
               {results.state === "failed" ? (
                 <ProblemView problem={results.problem} onRetry={results.retry} />
               ) : (
-                <p>{results.state === "loading" ? words.looking : words.none}</p>
+                <p>
+                  {results.state === "loading"
+                    ? words.looking
+                    : missed.length > 0
+                      ? words.noneInRest
+                      : words.none}
+                </p>
               )}
             </div>
           )}
@@ -134,6 +143,11 @@ export const FindLine = ({
             </ListBoxSection>
           ))}
         </ListBox>
+        {missed.length > 0 && (
+          <p className="found-missed" role="status">
+            {words.missed(missed.map((group) => group.title))}
+          </p>
+        )}
       </Popover>
     </ComboBox>
   );

@@ -1,5 +1,5 @@
 import { useApi, useOrganization } from "../api/organization.ts";
-import { readAgain, useList, useRead } from "../api/read.ts";
+import { readAgain, useInLists, useList, useRead } from "../api/read.ts";
 import { Line, Lines } from "../app/Lines.tsx";
 import { Handle, Section, Thing } from "../app/Page.tsx";
 import { useOpen } from "../frame/use-open.ts";
@@ -16,6 +16,7 @@ const countOf = (load: Load<unknown[]>) => (load.state === "ready" ? load.value.
 export default function Group({ id }: { id: string }) {
   const api = useApi();
   const organization = useOrganization();
+  const inLists = useInLists();
   const { close } = useOpen();
   const group = useRead("/groups/{group}", { group: id });
   const members = useList("/groups/{group}/members", { group: id });
@@ -27,7 +28,7 @@ export default function Group({ id }: { id: string }) {
 
   return (
     <Thing of={group.load} kind={words.kind} title={(it) => it.title} under={(it) => it.name}>
-      {({ title }) => (
+      {(it) => (
         <>
           <Section title={words.members.title(count, many)}>
             <Loaded
@@ -48,7 +49,22 @@ export default function Group({ id }: { id: string }) {
                               action: async () => {
                                 const params = { group: id, person: person.id };
                                 await api.remove("/groups/{group}/members/{person}", params);
-                                await readAgain();
+                                inLists(
+                                  "/groups/{group}/members",
+                                  (all) => all.filter((one) => one.id !== person.id),
+                                  { group: id },
+                                );
+                                inLists("/people", (all) =>
+                                  all.map((one) =>
+                                    one.id === person.id
+                                      ? {
+                                          ...one,
+                                          groups: one.groups.filter((group) => group.id !== id),
+                                        }
+                                      : one,
+                                  ),
+                                );
+                                readAgain();
                               },
                             }
                           : undefined
@@ -61,7 +77,7 @@ export default function Group({ id }: { id: string }) {
               )}
             </Loaded>
             <More of={members} />
-            {may && <PutIn group={id} />}
+            {may && <PutIn group={it} />}
           </Section>
 
           <Section title={words.apps.title}>
@@ -90,22 +106,23 @@ export default function Group({ id }: { id: string }) {
             <div className="buttons">
               <Confirm
                 trigger={words.remove.trigger}
-                title={words.remove.title(title)}
+                title={words.remove.title(it.title)}
                 lost={[
                   words.remove.group,
                   ...(count === 0 ? [] : [words.remove.members(count, many)]),
                   ...(count === 0 || apps.length === 0 ? [] : [words.remove.apps(apps.join(", "))]),
                 ]}
                 yes={{
-                  label: words.remove.yes(title),
+                  label: words.remove.yes(it.title),
                   busyLabel: words.remove.busy,
                   action: async () => {
                     await api.remove("/groups/{group}", { group: id });
+                    inLists("/groups", (all) => all.filter((one) => one.id !== id));
                     close();
-                    await readAgain();
+                    readAgain();
                   },
                 }}
-                no={words.remove.no(title)}
+                no={words.remove.no(it.title)}
               />
             </div>
           )}

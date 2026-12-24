@@ -7,6 +7,9 @@
 .saved:empty {
   position: absolute;
 }
+.made {
+  outline: none;
+}
 .meanwhile {
   display: grid;
   gap: var(--space-4);

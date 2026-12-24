@@ -4,8 +4,21 @@ export const words = {
   unreachable: {
     code: "unreachable",
     title: "Hallkeep did not answer",
-    detail: "The request may not have arrived, so nothing should be taken as changed.",
+    detail: "It may be away, or your connection is.",
     fix: "Check your connection and try again.",
+  },
+  // The same code, because it is the same thing that happened.
+  maybeDone: {
+    code: "unreachable",
+    title: "Hallkeep did not answer, so this may have been done or not",
+    detail: "What is on this page is being read again.",
+    fix: "Look whether it was done before you try again.",
+  },
+  maybeMade: {
+    code: "unreachable",
+    title: "Hallkeep did not answer, so this may have been added or not",
+    detail: "",
+    fix: "Try again just as it is. It is not added twice.",
   },
   unexpected: {
     code: "unexpected",

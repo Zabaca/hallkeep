@@ -67,6 +67,13 @@ export const onSessionOver = (tell: (problem: Problem) => void): void => {
   sessionOver = tell;
 };
 
+let unsure: () => void = () => {};
+
+/** Who is told when a change may have been made and nobody can say whether it was. */
+export const onUnsure = (tell: () => void): void => {
+  unsure = tell;
+};
+
 const LONGEST = 30_000;
 const TRIES = 4;
 
@@ -78,6 +85,15 @@ const wait = (seconds: number, signal: AbortSignal | undefined) =>
       reject(signal.reason);
     });
   });
+
+/** No answer came. What was asked for may be done all the same, unless it was only to read. */
+const lost = (method: string, extra: Extra): Problem => {
+  if (method === "GET") return words.unreachable;
+  unsure();
+  return extra.once === undefined ? words.maybeDone : words.maybeMade;
+};
+
+const maybeDone = /^(took_too_long|database_interrupted)$/;
 
 const send = async (method: string, path: string, body: unknown, extra: Extra) => {
   const headers: Record<string, string> = { accept: "application/json" };
@@ -94,7 +110,7 @@ const send = async (method: string, path: string, body: unknown, extra: Extra) =
     return { answer, text: await answer.text() };
   } catch (thrown) {
     if (extra.signal?.aborted === true) throw thrown;
-    throw new ProblemError(words.unreachable);
+    throw new ProblemError(lost(method, extra));
   }
 };
 
@@ -126,9 +142,10 @@ export const request = async <T>(
     }
     const sent = fromBody(value);
     // Something in between answered, such as a proxy whose Hallkeep is away.
-    if (sent === undefined)
-      throw new ProblemError(answer.ok ? words.unexpected : words.unreachable);
-    const problem = inOurWords(sent);
+    if (sent === undefined) throw new ProblemError(lost(method.toUpperCase(), extra));
+    const ours = inOurWords(sent);
+    const open = maybeDone.test(sent.code);
+    const problem = open ? { ...ours, fix: lost(method.toUpperCase(), extra).fix } : ours;
     if (answer.status === 401) sessionOver(problem);
     throw new ProblemError(problem);
   }

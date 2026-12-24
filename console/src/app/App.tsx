@@ -1,14 +1,16 @@
 import { useEffect, useRef } from "react";
 import type { MyOrganization } from "../api/client.ts";
 import { type Organization, OrganizationContext, organizationOf } from "../api/organization.ts";
-import { useMe } from "../api/read.ts";
+import { readAgain, useMe, useOutOfDate } from "../api/read.ts";
 import { inOurWords } from "../api/words.ts";
 import { Find } from "../find/Find.tsx";
 import { Frame, type Places, useOnline } from "../frame/Frame.tsx";
 import { DeadEnd, NotAllowed, NotFound, Offline } from "../frame/States.tsx";
 import { Button, buttonClass } from "../kit/Button.tsx";
+import { Loaded } from "../kit/Loaded.tsx";
 import { ProblemView } from "../kit/ProblemView.tsx";
 import { followLinks, replaceAddress, usePath } from "../lib/address-bar.ts";
+import { loading } from "../lib/load.ts";
 import type { Problem } from "../lib/problem.ts";
 import { dropDraftsOfOthers } from "../save/kept.ts";
 import { SessionOver } from "../session/SessionOver.tsx";
@@ -21,6 +23,8 @@ import "../frame/States.css";
 
 const LAST = "hallkeep:organization";
 const signsIn = /^(not_signed_in|sign_in_missing)$/;
+/** What the sign-in page can help with when they are signed in, but not as the organization asks. */
+const signsInAnotherWay = /^(another_way|sign_in_method|second_step)_missing$/;
 
 /** Who is signed in decides everything else, so nothing is shown before that is known. */
 export const App = () => {
@@ -35,8 +39,12 @@ export const App = () => {
   if (load.state === "ready") return <Inside organizations={load.value.organizations} />;
   if (load.state === "loading" || signedOut) {
     return (
-      <main id="main" className="visually-hidden" aria-busy="true">
-        {words.loading}
+      <main id="main" className="leaves alone starting">
+        <div className="leaf">
+          <Loaded of={loading} what={words.console}>
+            {() => null}
+          </Loaded>
+        </div>
       </main>
     );
   }
@@ -67,7 +75,7 @@ const Inside = ({ organizations }: { organizations: readonly MyOrganization[] })
   const organization = mine === undefined ? undefined : organizationOf(mine);
 
   useEffect(() => {
-    dropDraftsOfOthers(organizations.flatMap((one) => one.caller_id ?? []));
+    dropDraftsOfOthers(organizations);
   }, [organizations]);
   useEffect(() => {
     if (named === "" && mine !== undefined) replaceAddress(addressIn(mine.name));
@@ -114,7 +122,8 @@ const Inside = ({ organizations }: { organizations: readonly MyOrganization[] })
     );
   }
   return (
-    <OrganizationContext value={organization}>
+    // Someone else who signed in meanwhile gets pages of their own, with nothing typed in them.
+    <OrganizationContext key={organization.caller.id} value={organization}>
       <Pages
         organization={organization}
         within={asked === undefined && named !== "" ? undefined : within}
@@ -132,18 +141,30 @@ const Barred = ({ note }: { note: Problem }) => {
     <DeadEnd title={title}>
       <p>{detail}</p>
       {fix !== undefined && <p>{fix}</p>}
-      {signsIn.test(note.code) ? (
-        <Button tone="go" onClick={goSignIn}>
-          {words.signIn}
-        </Button>
-      ) : (
+      <div className="buttons">
+        {(signsIn.test(note.code) || signsInAnotherWay.test(note.code)) && (
+          <Button tone="go" onClick={goSignIn}>
+            {signsIn.test(note.code) ? words.signIn : words.anotherWay}
+          </Button>
+        )}
         <a className={buttonClass()} href="/apps">
           {words.mine}
         </a>
-      )}
+      </div>
     </DeadEnd>
   );
 };
+
+/** What is on screen stays when it cannot be read again, and then this says so. */
+const OutOfDate = () =>
+  useOutOfDate() ? (
+    <>
+      {words.outOfDate}{" "}
+      <button type="button" className="link-button" onClick={() => readAgain()}>
+        {words.readAgain}
+      </button>
+    </>
+  ) : null;
 
 const Pages = ({
   organization,
@@ -191,6 +212,7 @@ const Pages = ({
       more={more.map(linkTo)}
       mine={places}
       current={area === undefined ? undefined : linkTo(area).href}
+      notice={<OutOfDate />}
       find={<Find beside={area !== undefined} home={home} />}
     >
       {page()}

@@ -23,6 +23,7 @@ import { When } from "../kit/When.tsx";
 import { type Load, loading, ready } from "../lib/load.ts";
 import { ProblemError } from "../lib/problem.ts";
 import { accentFor } from "../theme/accent.ts";
+import { AddingWithSecret } from "./Adding.tsx";
 import * as sample from "./sample.tsx";
 import { AppsView, HomeView, PeopleView, useAsks } from "./Views.tsx";
 import "../frame/Beside.css";
@@ -351,6 +352,9 @@ const Parts = () => {
             label="secret for Grafana"
             value="example-secret-9fK2-0Ol1-Iq7v-not-a-real-one"
           />
+          <Case title="Adding something that has one. Call it “lost” to lose the answer">
+            <AddingWithSecret />
+          </Case>
         </Part>
 
         <Part id="addresses" title="Two addresses compared">

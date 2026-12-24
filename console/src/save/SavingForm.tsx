@@ -1,10 +1,11 @@
 import { type ReactNode, useEffect, useRef } from "react";
-import { Button, type Tone } from "../kit/Button.tsx";
+import { ActionButton, Button, type Tone } from "../kit/Button.tsx";
 import { Form } from "../kit/Form.tsx";
+import { SecretOnce } from "../kit/SecretOnce.tsx";
 import type { Fields, Value } from "./draft.ts";
 import { unknownIn } from "./draft.ts";
 import { words } from "./SavingForm.words.ts";
-import type { Saving } from "./use-saving.ts";
+import type { MadeSecret, Saving } from "./use-saving.ts";
 import "./SavingForm.css";
 
 const said = (value: Value): string => {
@@ -15,7 +16,8 @@ const said = (value: Value): string => {
 
 /**
  * A form for `useSaving` or `useAdding`: it says what is not saved, puts it back, shows what the API
- * says at the field it is about, and both values when somebody else changed the same field.
+ * says at the field it is about, and both values when somebody else changed the same field. Once
+ * something with a secret was added, that stands in its place.
  */
 export function SavingForm<T extends Fields>({
   saving,
@@ -43,6 +45,7 @@ export function SavingForm<T extends Fields>({
   useEffect(() => {
     if (some) box.current?.focus();
   }, [some]);
+  if (saving.secret !== undefined) return <Secret of={saving.secret} />;
   const save = async () => {
     await saving.save();
     // Nothing was sent while there is still one to choose.
@@ -94,6 +97,33 @@ export function SavingForm<T extends Fields>({
     </Form>
   );
 }
+
+/** The secret of what was just added, or that it is lost and how to get another. */
+const Secret = ({ of }: { of: MadeSecret }) => {
+  const { label, value } = of;
+  const box = useRef<HTMLElement>(null);
+  useEffect(() => box.current?.focus(), []);
+  return (
+    <section ref={box} tabIndex={-1} className="made" aria-label={words.made}>
+      {value === null ? (
+        <div className="stack-tight">
+          <h2>{words.lost.title(label)}</h2>
+          <p>{words.lost.detail}</p>
+          <ActionButton
+            tone="main"
+            label={words.lost.another(label)}
+            busyLabel={words.lost.making}
+            action={of.another}
+          >
+            <Button onClick={of.done}>{words.lost.without}</Button>
+          </ActionButton>
+        </div>
+      ) : (
+        <SecretOnce label={label} value={value} onKept={of.done} />
+      )}
+    </section>
+  );
+};
 
 /**
  * Says which settings are there that the page has no place for, as after an update that this page

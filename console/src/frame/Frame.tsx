@@ -100,6 +100,7 @@ export const Frame = ({
   mine = [],
   current,
   find,
+  notice,
   children,
 }: {
   organization: string;
@@ -115,6 +116,8 @@ export const Frame = ({
   current?: string | undefined;
   /** The line: a `FindLine`, which the caller gives its results. */
   find?: ReactNode;
+  /** About the whole page, under the bar. That they are offline goes before it. */
+  notice?: ReactNode;
   children: ReactNode;
 }) => {
   const online = useOnline();
@@ -162,7 +165,7 @@ export const Frame = ({
           ))}
       </header>
       <p className="offline-banner" role="status">
-        {online ? "" : words.offlineBanner}
+        {online ? notice : words.offlineBanner}
       </p>
       <main id="main" tabIndex={-1}>
         {children}

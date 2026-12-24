@@ -21,4 +21,29 @@ export const words = {
     shown: "Shown once, when it was made",
   },
   lately: "What happened lately",
+  told: {
+    app_opened: "opened {app}",
+    app_refused: "was not let in to {app}{reason}",
+    app_added: "added the app {app}",
+    app_changed: "changed {changes} of {app}",
+    app_removed: "removed the app {app} and all access to it",
+    app_secret_made: "made a new secret for {app}, and the one before stopped working",
+    access_given: "gave {to} access to {app}",
+    access_taken: "took access to {app} from {from}",
+  },
+  /** What a setting is called in the log, by its name in the API. */
+  changed: {
+    name: "the short name",
+    title: "the title",
+    enabled: "whether anyone can open it",
+    "oidc.redirect_addresses": "where people are sent after signing in",
+    "oidc.logout_addresses": "where people are sent after signing out",
+    "oidc.pkce_required": "whether PKCE is needed",
+    "oidc.groups_in_id_token": "whether the ID token names groups and roles",
+  },
+  fixes: {
+    app_not_found: "It may have been removed meanwhile. Look in the list of apps.",
+    access_not_found: "It may have been taken away meanwhile. Load the page again.",
+    nobody_has_access: "Give a group or a person access to it.",
+  },
 } as const;

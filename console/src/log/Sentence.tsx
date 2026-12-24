@@ -1,9 +1,13 @@
 import { Fragment, type ReactNode } from "react";
 import { useOrganization } from "../api/organization.ts";
 import type { components } from "../api/schema.ts";
+import { fromAreas } from "../app/areas.ts";
 import { Handle } from "../app/Page.tsx";
 import { fill } from "./fill.ts";
 import { words } from "./sentence.words.ts";
+
+const sentences: Record<string, string> = { ...words.told, ...fromAreas("told") };
+const settings = fromAreas("settings");
 
 type Schemas = components["schemas"];
 export type AuditEntry = Schemas["AuditEntry"];
@@ -46,7 +50,7 @@ const namedIn = (details: Details): Record<string, ReactNode> => {
   const { app, group, organization, member, owner, agent, to, from, role, changes, reason } =
     details;
   const why = reason === undefined ? undefined : words.reasons[reason];
-  const settings = changes?.map(({ field }) => words.settings[field] ?? field);
+  const changed = changes?.map(({ field }) => settings[field] ?? field);
   return {
     app: app && <Handle kind="app" id={app.id} name={app.title} />,
     group: group && <Group of={group} />,
@@ -57,7 +61,7 @@ const namedIn = (details: Details): Record<string, ReactNode> => {
     to: to && <Holder of={to} />,
     from: from && <Holder of={from} />,
     role,
-    changes: settings && joined(settings),
+    changes: changed && joined(changed),
     // Said as a clause of its own; without a reason that is known, nothing is.
     reason: why === undefined ? "" : `: ${why}`,
   };
@@ -65,7 +69,7 @@ const namedIn = (details: Details): Record<string, ReactNode> => {
 
 /** What happened, with everything it names as something to press. */
 export const Sentence = ({ entry }: { entry: AuditEntry }) => {
-  const told = words.told[entry.kind];
+  const told = sentences[entry.kind];
   const parts = told === undefined ? undefined : fill(told, namedIn(entry.details));
   // The API has a sentence for each kind, also for those of a later version.
   if (parts === undefined) return entry.sentence.replace(/\.$/, "");

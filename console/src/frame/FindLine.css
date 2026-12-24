@@ -90,6 +90,12 @@
 .found-item[data-focused] > * {
   color: inherit;
 }
+.found-missed {
+  margin: 0 var(--space-2) var(--space-2);
+  padding: var(--space-3);
+  border-block-start: 1px solid var(--rule);
+  font-size: var(--text-small);
+}
 .found-none {
   padding: var(--space-3);
   color: var(--ink-soft);
