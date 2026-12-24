@@ -431,6 +431,13 @@ async fn access_id(server: &Server, remove: &AccessToRemove) -> Result<String, P
         return Ok(id.clone());
     }
     let (group, person) = (remove.group.as_ref(), remove.person.as_ref());
+    if group.is_none() && person.is_none() {
+        return Err(Problem::usage(
+            "holder_not_given",
+            "Nothing says whose access to take away. Nothing was changed.",
+            "Add --group with a group's short name, or --person with an email address. \"hallkeep access list\" with --app shows who has access.",
+        ));
+    }
     let found = grants(server, remove.app.as_ref(), group, person).await?;
     match items(&found, "/items") {
         [one, ..] => Ok(text(one, "/id")),

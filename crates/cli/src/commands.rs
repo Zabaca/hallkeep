@@ -244,7 +244,7 @@ pub struct AccessToRemove {
     #[arg(long, requires = "app", conflicts_with = "person")]
     pub group: Option<String>,
     /// A person's email address or id
-    #[arg(long, requires = "app", required_unless_present_any = ["id", "group"])]
+    #[arg(long, requires = "app")]
     pub person: Option<String>,
 }
 

@@ -26,8 +26,8 @@ pub struct Place {
     /// A server and its key, as "hallkeep profile save" saved them [env: HALLKEEP_PROFILE]
     #[arg(long, global = true, value_name = "NAME", help_heading = HEADING)]
     pub profile: Option<String>,
-    /// Send the key over http too, where anyone on the way can read it. To this machine itself it may
-    /// go without
+    /// Send the key over http too, where anyone on the way can read it. A server on this machine
+    /// itself does not need this
     #[arg(long, global = true, help_heading = HEADING)]
     pub allow_http: bool,
     /// Answer in JSON, for programs. An error is JSON too, on standard error

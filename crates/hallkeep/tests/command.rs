@@ -2,6 +2,7 @@
 //! server. Run with `--nocapture` it prints all that is typed and all that is said.
 
 #![cfg(test)]
+#![allow(clippy::string_slice, reason = "a test may panic")]
 
 mod support;
 
@@ -239,6 +240,10 @@ async fn whoever_gets_it_wrong_is_told_what_to_do() {
     owner
         .types("access remove --app wiki --group staff")
         .bad(5, "access_not_found");
+    let said = owner
+        .types("access remove --app wiki")
+        .bad(2, "holder_not_given");
+    assert!(said.contains("--group") && said.contains("--person"));
     let said = owner.types("person show robin").bad(7, "value_wrong");
     assert!(said.contains("email address"));
     owner
