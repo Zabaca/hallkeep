@@ -2,6 +2,8 @@
 //! organization's rows from another. It depends on `core`, whose traits it implements, and on no
 //! other crate of ours. No other crate writes SQL.
 
+use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
 use std::time::Duration;
 
 use sqlx::PgPool;
@@ -29,4 +31,6 @@ pub struct Store {
     role: setup::Role,
     /// How long a lost database is waited for.
     patience: Duration,
+    /// How many transactions are open, to tell a database that is busy from one that is away.
+    open: Arc<AtomicU32>,
 }

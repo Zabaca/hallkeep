@@ -14,6 +14,11 @@ pub enum Error {
         "The database cannot be reached, and nothing was changed. Try again in a moment. If this goes on, check that Postgres is running and that Hallkeep can reach it."
     )]
     Unavailable,
+    /// Every connection was in use for as long as one was waited for. Nothing was done.
+    #[error(
+        "Hallkeep is doing as much at once as it can, and nothing was changed. Try again in a moment. If this goes on, look for what keeps the database busy."
+    )]
+    Busy,
     /// The connection was lost while the change was being saved.
     #[error(
         "The database went away while this was being saved, so it may or may not have been done. Look before you try again."
@@ -90,6 +95,7 @@ impl Error {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Unavailable => "database_unavailable",
+            Self::Busy => "database_busy",
             Self::Interrupted => "database_interrupted",
             Self::Taken(Taken::Name) => "name_taken",
             Self::Taken(Taken::ExternalId) => "external_id_taken",
@@ -143,6 +149,14 @@ fn from_database(error: &dyn DatabaseError) -> Error {
     let constraint = error.constraint().unwrap_or_default();
     match state.as_str() {
         "23503" => return Error::Reference,
+        // Whoever has left is not in the organization either.
+        "23001" if constraint == "membership_ended" => return Error::Reference,
+        // Postgres keeps every character in a text but this one.
+        "22021" | "22P05" => {
+            return Error::Invalid {
+                rule: "no_zero_bytes".to_owned(),
+            };
+        }
         "23514" => {
             return Error::Invalid {
                 rule: constraint.to_owned(),
@@ -161,12 +175,13 @@ fn from_database(error: &dyn DatabaseError) -> Error {
 }
 
 /// Whether Postgres rolled the transaction back for a reason that passes: connections cut or not yet
-/// taken, a server that is stopping or starting, or two transactions in each other's way.
+/// taken, a server that is stopping or starting, two transactions in each other's way, or one that
+/// ran into the time limits that src/scope.rs sets.
 fn is_lost(state: &str) -> bool {
     state.starts_with("08")
         || matches!(
             state,
-            "57P01" | "57P02" | "57P03" | "53300" | "40001" | "40P01"
+            "57P01" | "57P02" | "57P03" | "53300" | "40001" | "40P01" | "55P03" | "25P03"
         )
 }
 
@@ -201,6 +216,23 @@ mod tests {
                 format!("{insert} 'secret'::uuid, 'new@example.com', now()"),
                 "database_refused",
             ),
+            (
+                "UPDATE people SET name = convert_from('\\x610062', 'UTF8')".to_owned(),
+                "value_not_allowed",
+            ),
+            (
+                "UPDATE organizations SET title = '{\"a\": \"secret\\u0000\"}'::jsonb ->> 'a'"
+                    .to_owned(),
+                "value_not_allowed",
+            ),
+            (
+                "INSERT INTO group_members (organization_id, group_id, membership_id)
+                SELECT m.organization_id, g.id, m.id FROM memberships m
+                JOIN groups g USING (organization_id) WHERE m.ended_at IS NOT NULL"
+                    .to_owned(),
+                "not_in_organization",
+            ),
+            ("DELETE FROM memberships".to_owned(), "database_refused"),
             ("UPDATE issuers SET id = id".to_owned(), "database_refused"),
         ] {
             let error = superuser
@@ -246,6 +278,7 @@ mod tests {
         assert_eq!(taken.len(), 8);
         let codes = [
             Error::Unavailable,
+            Error::Busy,
             Error::Interrupted,
             Error::Reference,
             Error::Invalid {
@@ -256,13 +289,13 @@ mod tests {
             },
         ]
         .map(|error| error.code());
-        assert_eq!(taken.union(&codes.into_iter().collect()).count(), 13);
+        assert_eq!(taken.union(&codes.into_iter().collect()).count(), 14);
     }
 
     #[test]
     fn a_fault_that_passes_is_told_from_one_that_does_not() {
         for state in [
-            "08006", "57P01", "57P02", "57P03", "53300", "40001", "40P01",
+            "08006", "57P01", "57P02", "57P03", "53300", "40001", "40P01", "55P03", "25P03",
         ] {
             assert!(is_lost(state), "{state}");
         }
