@@ -120,6 +120,7 @@ impl Connections for Store {
                 return Ok((tx, CodeTaken::OfAnotherApp(of)));
             }
             let app_session = AppSessionId::from_uuid(row.try_get("app_session_id")?);
+            tx.hold_app_session(app_session).await?;
             let taken = if tx.use_auth_code(&hash, now).await?.is_some() {
                 let profile = tx.profile(owner).await?;
                 CodeTaken::Taken(Box::new(code_row(&row, of, app_session, profile)?))
@@ -365,6 +366,18 @@ impl Tx<AsPerson> {
         .bind(code.expires_at)
         .execute(self.connection())
         .await?;
+        Ok(())
+    }
+
+    /// Keeps others from ending the sign-in to an app until the transaction ends. It comes before its
+    /// codes, as when a membership ends: whoever finds a code used holds that too by then, and goes on to
+    /// end this.
+    async fn hold_app_session(&mut self, id: AppSessionId) -> Result<()> {
+        sqlx::query("SELECT FROM app_sessions WHERE person_id = $1 AND id = $2 FOR NO KEY UPDATE")
+            .bind(self.person())
+            .bind(id.as_uuid())
+            .execute(self.connection())
+            .await?;
         Ok(())
     }
 
@@ -631,15 +644,18 @@ mod tests {
         SignedOut,
         /// By the browser that still shows the session from before they proved something more.
         SignedOutOfTheNext,
+        /// By something that knows nothing of the queue for each person.
+        Revoked,
         Membership,
         Access,
         Disabled,
     }
 
     impl End {
-        const ALL: [Self; 5] = [
+        const ALL: [Self; 6] = [
             Self::SignedOut,
             Self::SignedOutOfTheNext,
+            Self::Revoked,
             Self::Membership,
             Self::Access,
             Self::Disabled,
@@ -647,7 +663,10 @@ mod tests {
 
         /// Signing out ends the session and no sign-in to an app (ADR 0007).
         fn leaves_apps(self) -> bool {
-            matches!(self, Self::SignedOut | Self::SignedOutOfTheNext)
+            matches!(
+                self,
+                Self::SignedOut | Self::SignedOutOfTheNext | Self::Revoked
+            )
         }
 
         /// Makes A's member lose it, in another copy of the program than theirs.
@@ -661,6 +680,13 @@ mod tests {
                     let next = store.step_up(me.person, me.session, more, [99; 32], now());
                     assert!(next.await.unwrap().is_some());
                     store.end_session(me.person, me.session, now()).await
+                }
+                Self::Revoked => {
+                    let id = me.session.as_uuid();
+                    let revoke =
+                        format!("UPDATE sessions SET revoked_at = now() WHERE id = '{id}'");
+                    fixture.database.run(revoke).await;
+                    Ok(())
                 }
                 Self::Membership => {
                     let end = store.in_organization(a.organization, |tx| async {
@@ -743,7 +769,7 @@ mod tests {
         let open = open_app_sessions(&fixture).await;
         let expected = match end {
             End::Membership | End::Disabled => "0",
-            End::SignedOut | End::SignedOutOfTheNext | End::Access => "2",
+            _ => "2",
         };
         assert_eq!(open, expected, "{end:?}");
         let in_open_sessions = "SELECT count(*) FROM app_sessions a
@@ -762,8 +788,8 @@ mod tests {
 
     #[tokio::test]
     async fn whatever_ends_while_a_code_is_given_out_takes_it_along() {
-        let [a, b, c, d, e] = End::ALL.map(ends_while_a_code_is_given_out);
-        tokio::join!(a, b, c, d, e);
+        let [a, b, c, d, e, f] = End::ALL.map(ends_while_a_code_is_given_out);
+        tokio::join!(a, b, c, d, e, f);
     }
 
     /// What one browser and its app saw: codes given out, and tokens that were given or worked, each
@@ -840,6 +866,7 @@ mod tests {
             app: fixture.a.app,
             owner: fixture.a.organization,
         };
+        let begun = "SELECT count(*) FROM app_sessions";
         let over = Arc::new(AtomicBool::new(false));
         let mut browsers = JoinSet::new();
         for number in 0..8 {
@@ -850,13 +877,13 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(700)).await;
             end.happens(&fixture, &copies[2]).await;
             let answered = Instant::now();
-            let open = open_app_sessions(&fixture).await;
+            let begun = fixture.database.value(begun).await;
             // They find out by themselves, and would go on for ever if they did not.
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
             over.store(true, Ordering::SeqCst);
-            (answered, open)
+            (answered, begun)
         };
-        let (seen, (answered, open)) = tokio::join!(browsers.join_all(), ending);
+        let (seen, (answered, begun_by_then)) = tokio::join!(browsers.join_all(), ending);
 
         let codes: Vec<_> = seen.iter().flat_map(|seen| &seen.codes).collect();
         let tokens: Vec<_> = seen.iter().flat_map(|seen| &seen.tokens).collect();
@@ -865,10 +892,11 @@ mod tests {
         assert!(codes.iter().all(|(_, asked)| *asked < answered), "{end:?}");
         // Nothing is begun after the answer, whatever was under way.
         if end != End::Access {
-            assert_eq!(open_app_sessions(&fixture).await, open, "{end:?}");
+            let begun = fixture.database.value(begun).await;
+            assert_eq!(begun, begun_by_then, "{end:?}");
         }
         if matches!(end, End::Membership | End::Disabled) {
-            assert_eq!(open, "0", "{end:?}");
+            assert_eq!(open_app_sessions(&fixture).await, "0", "{end:?}");
         }
         if !end.leaves_apps() {
             assert!(tokens.iter().all(|(_, asked)| *asked < answered), "{end:?}");
@@ -883,18 +911,58 @@ mod tests {
                 }
             }
         }
-        // Whoever closes a connection leaves its counts behind.
+        assert_eq!(deadlocks(&fixture, &copies).await, "0", "{end:?}");
+    }
+
+    /// How often Postgres had to stop one of two that waited for each other. Each closes its
+    /// connections for this, because only then are its counts sure to be there.
+    async fn deadlocks(fixture: &Fixture, copies: &[Store]) -> String {
         for copy in copies {
             copy.pool.close().await;
             copy.changing.pool.close().await;
         }
         let deadlocks = "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()";
-        assert_eq!(fixture.database.value(deadlocks).await, "0", "{end:?}");
+        fixture.database.value(deadlocks).await
+    }
+
+    /// The second use ends the sign-in to the app, and so does the end of the membership, which uses up
+    /// the codes as well.
+    #[tokio::test]
+    async fn a_code_used_twice_and_the_end_of_the_membership_do_not_wait_for_each_other() {
+        let fixture = Fixture::create().await;
+        let (a, me) = (&fixture.a, &fixture.a.member);
+        let mut copies = Vec::new();
+        for _ in 0..2 {
+            copies.push(Store::open(&fixture.database.url()).await.unwrap());
+        }
+        let mut first = fixture.database.superuser().await;
+        first.execute("BEGIN").await.unwrap();
+        sqlx::query("UPDATE auth_codes SET used_at = now() WHERE hash = $1")
+            .bind(me.code.as_slice())
+            .execute(&mut first)
+            .await
+            .unwrap();
+        let second = copies[0].take_code(a.app, a.organization, me.code, now());
+        let ending = async {
+            fixture.database.until_one_waits().await;
+            End::Membership.happens(&fixture, &copies[1]).await;
+        };
+        let release = async {
+            fixture.database.until_one_waits().await;
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            first.execute("COMMIT").await.unwrap();
+        };
+        let (second, (), ()) = tokio::join!(second, ending, release);
+        assert!(matches!(second, Ok(CodeTaken::Used(_))), "{second:?}");
+        assert_eq!(open_app_sessions(&fixture).await, "0");
+        assert_eq!(deadlocks(&fixture, &copies).await, "0");
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn no_code_or_token_works_after_the_answer_that_what_it_rests_on_ended() {
-        for end in End::ALL {
+        // Whoever passes by the queue may never get their turn while someone opens apps like this.
+        let queued = End::ALL.into_iter().filter(|end| *end != End::Revoked);
+        for end in queued {
             ends_while_apps_are_opened(end).await;
         }
     }

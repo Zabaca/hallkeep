@@ -25,6 +25,7 @@ Two tests that fail today pass: one stuck change with 50 waiting in A, and 10 ke
 - *What takes something away goes first:* ending a key, removing an app, a group, access or someone from a group, turning an app off, a new app secret. It is not counted among the 100, and waits in this copy only for the change under way and for other ends. A higher role goes first, and of the same role a person before a key; then each key or session has one turn and goes behind the others, with at most 100 waiting each. A change that hangs does not begin again while an end waits. After half a second of ends without a pause, one change goes first.
 - *Nobody waits for a change to sign in, to sign out or to prove something more,* not even whoever makes it. A change no longer holds the person and their session from beginning to end. It looks at both once more right before it is saved, and only from there on whoever ends one of them waits. So a change that hangs while its session ends is refused when it goes on, and nothing is saved after an end was answered.
 - *Whoever ends something of a person's waits only for what is under way.* Postgres lets any number share a row past someone who waits to have it alone, so whoever had a stolen session could keep it by opening apps without a pause. There is a queue for each person now.
+- *No code outlives what it was given for.* Whoever gives an app a code holds the person and their session until it is saved. So whoever ends the session or the membership, or disables the person, waits for that and finds the sign-in to the app that was begun meanwhile. Exchanging a code holds that sign-in before the code, in the order in which a membership ends: before, the two could wait for each other when a code was sent twice at that moment, until Postgres noticed after a second.
 - *Four sets of connections:* two fifths for signing in, and a fifth each for changes, for what the API reads, and for finding out who calls it. No list and no change is in the way of that. One organization reads over half of its fifth at most, higher roles first and then each key or session in turn, and its keys are looked up over half of theirs.
 - *The log is read by index* (migration 0006): by time, kind, who did it, the reference someone was shown, and what it is about, for which a table of its own holds the ids that each entry names. A list that takes more than a second is stopped, and the answer, `too_much_to_read`, says how to ask for less.
 - *At most 200 keys of an organization work at once, and 10 of an agent.* One more is `too_many_keys`, which says what to end. Whoever is at the machine can always make one.
@@ -43,6 +44,8 @@ Two tests that fail today pass: one stuck change with 50 waiting in A, and 10 ke
 | 10 keys, 100 changes each | 74 to 75 | 5.8 to 6.0 s | 0 | 100 to 150 ms | 100 to 128 ms |
 | The same over two copies | 75 | 5.8 to 6.0 s | 0 | 117 to 176 ms | 96 to 141 ms |
 
+Since ticket 06 each of them also signs in to the app over OpenID Connect: a request that waits, a code, its exchange, and what the app asks with the token. In three runs of that, on a machine that was busier with other things, none of the 936 failed. The longest took 201 to 746 ms, and 175 ms to 1.1 s on the quiet server at the same moment: 63 ms more at most.
+
 Before the last round the first of these took 2.6 s once each browser also ended the session it had before. And of 12 browsers in which the admin with the stuck change signed in again, 10 to 11 failed, and a member of B waited 3 s. Now all 12 are done in 45 ms, and so is the member of B.
 
 How long until an end is answered, while others keep Hallkeep busy:
@@ -56,8 +59,8 @@ How long until an end is answered, while others keep Hallkeep busy:
 | The real program over HTTP, 10 keys with 500 requests at once | 1.7 s for the first | 20 to 34 ms |
 | The same with 40 keys that also read the audit log, 2000 requests at once | not measured | 60 to 125 ms |
 | The same with 180 keys, 9000 requests at once | not measured | 42 to 733 ms, and the list of keys 618 ms |
-| Signing out, while the session opens apps from 40 loops over two copies | 1.5 s | 15 to 40 ms |
-| Ending the membership meanwhile | 16 s | 90 to 106 ms |
+| Signing out, while the session opens apps from 40 loops over two copies, each time with a code | 1.5 s | 15 to 40 ms |
+| Ending the membership meanwhile | 16 s | 65 to 126 ms |
 | Disabling the person meanwhile | 60 s | 41 ms |
 | A change hangs on a locked row in each of two copies, with more behind it | refused after 5 s | 1.7 to 3.7 s |
 
@@ -69,7 +72,8 @@ After an end was answered, the audit log had nothing more by that key, in each r
 |---|---|
 | What it costs | Of the 1000 changes sent at once, 206 to 264 are saved and the rest are told to try again. Before, most runs saved nearly all of them, in the time in which nobody could sign in |
 | The real program over HTTP, with 8 connections | 25 sign-ins with a passkey, one after another: the longest took 38 ms on a quiet server, 110 ms with 1000 changes sent at once, 127 ms with those and a stuck one. Every change was answered with 200 or `database_busy` |
-| Lines broken by hand | In the third round 12: the last look before saving, the two limits, the halves, who goes first, the change let through, and the connections for finding out who calls. Three were noticed by no test at first, and have one now. In the first two 17: the locks, the queue for each person, who goes first and who comes next, giving way, the connections for changes, the half of the time, and the two in the API. Three were noticed by no test at first, and have one now. One of those showed that turning an app off did wait for sign-ins |
+| Codes against ends | Eight browsers over two copies open an app without a pause and exchange each code, every other one twice at once, while in a third copy the person signs out, is disabled, or loses the membership or the access. 16 runs in a row: no code and no token worked after the answer where it takes the app away, none was given out after signing out, and Postgres found no two that waited for each other. Before the locks were put in order it did, in one run of ten |
+| Lines broken by hand | In the last round 6, the locks around giving out a code: one was noticed by no test at first, and has one now. In the third round 12: the last look before saving, the two limits, the halves, who goes first, the change let through, and the connections for finding out who calls. Three were noticed by no test at first, and have one now. In the first two 17: the locks, the queue for each person, who goes first and who comes next, giving way, the connections for changes, the half of the time, and the two in the API. Three were noticed by no test at first, and have one now. One of those showed that turning an app off did wait for sign-ins |
 | Mutants | In the first round 64 on this ticket's lines: 33 caught, 30 did not compile, none ran into the time limit. One survived: connections of one kind counted with those of another, which would call a database that is away busy. It is looked at now. In the second round one survived, `<=` for `<` at the end of a wait, which changes nothing; the line does without it now |
 
 **Decided here**
@@ -88,12 +92,14 @@ After an end was answered, the audit log had nothing more by that key, in each r
 
 **Changed outside this ticket's files**
 
-- `store`: `turns.rs` is new; the locks above in `sessions.rs`, `roles.rs` and `apps.rs`; which connections are used in `access.rs`, `keys.rs` and `manage.rs`; how the log is read in `audit.rs`; `error.rs`, `lib.rs`, `walls.rs` and the fixture. **Migration 0006**, after ticket 06's 0005.
+- `store`: in `oidc.rs`, exchanging a code holds the sign-in to the app first; `turns.rs` is new; the locks above in `sessions.rs`, `roles.rs` and `apps.rs`; which connections are used in `access.rs`, `keys.rs` and `manage.rs`; how the log is read in `audit.rs`; `error.rs`, `lib.rs`, `walls.rs` and the fixture. **Migration 0006**, after ticket 06's 0005.
 - `core`: `MOST_KEYS`, `MOST_KEYS_OF_AGENT` and three kinds of `Failure`. `api`: the codes `too_many_keys` and `too_much_to_read`, in the description too. `cli`: `"limit"`, `"from"` and `"until"` in a fix are told as flags. `console`: the types made from the description.
 - `api`: `route.rs`, for the body of `/me`. `hallkeep`: `Opened::with_connections` in `keys.rs`, one line in `serve.rs`. The README.
 
 **Left**
 
+- Signing out ends no sign-in to an app, as ADR 0007 says, so a code given before the answer can still be exchanged within its minute, and its tokens work. Ticket 11 changes that. It can rely on this: whoever ends a session finds every sign-in to an app that was begun with it, and none is begun after.
+- Taking someone's access away marks no sign-in to an app as ended. Each use of a code or token asks again and is refused, and would be let in again if the access came back meanwhile.
 - Asking the log for two things at once, such as an app and who opened it, reads along one index. When both are common and never come together, that is a long way, which ends after a second. Meanwhile it has one of the two connections of its organization.
 - Two organizations that read as much as they can fill the connections for reading. Others then wait behind at most two lists of each.
 - Requests with made-up keys are looked up one by one, each over a line of its own, since nobody knows whose they are. That can slow down the API of others, and nobody who signs in. The proxy in front can limit each address.
