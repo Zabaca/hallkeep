@@ -1,0 +1,219 @@
+//! What is said when something is not as it should be: to an app in the words of the standard, and to
+//! a person on a page, which others draw.
+
+use axum::Json;
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use hallkeep_core::{Event, Named, Outage, RequestFault};
+use serde::Serialize;
+
+use crate::parameters::cleaned;
+
+/// What is wrong with what an app sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wrong {
+    pub why: RequestFault,
+    /// One of the names that the standard has.
+    pub error: &'static str,
+    /// For whoever set the app up. Without quotes and backslashes, which the standard does not allow
+    /// here.
+    pub detail: String,
+    sent: Option<String>,
+    allowed: Vec<String>,
+}
+
+impl Wrong {
+    pub fn new(why: RequestFault, error: &'static str, detail: impl Into<String>) -> Self {
+        Self {
+            why,
+            error,
+            detail: detail.into(),
+            sent: None,
+            allowed: Vec::new(),
+        }
+    }
+
+    pub fn unreadable(detail: impl Into<String>) -> Self {
+        Self::new(RequestFault::Unreadable, "invalid_request", detail)
+    }
+
+    /// What was wrong, for the audit log only.
+    pub fn sent(self, sent: &str) -> Self {
+        Self {
+            sent: Some(cleaned(sent)),
+            ..self
+        }
+    }
+
+    /// What would have been right, for the audit log only.
+    pub fn allowed(self, allowed: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self {
+            allowed: allowed.into_iter().map(Into::into).collect(),
+            ..self
+        }
+    }
+
+    pub fn event(&self, app: Option<Named<hallkeep_core::AppId>>) -> Event {
+        Event::AppRequestRefused {
+            app,
+            why: self.why,
+            sent: self.sent.clone(),
+            allowed: self.allowed.clone(),
+        }
+    }
+}
+
+/// What a person has to be told on a page, because they cannot be sent back to the app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PageProblem {
+    /// No app has the client id that was sent, or none was.
+    AppUnknown {
+        reference: String,
+    },
+    /// The app did not say where to send the person back to, or not to one of its own addresses.
+    RedirectAddress {
+        app: String,
+        reference: String,
+    },
+    /// What the app sent is too long to be read.
+    Unreadable,
+    /// The request was answered, is too old, or was begun in another browser.
+    RequestOver,
+    NotSetUp,
+    /// Something of ours did not work, or the database is away.
+    Failed {
+        outage: Option<Outage>,
+        reference: Option<String>,
+    },
+}
+
+/// The same for whoever asks from a program.
+#[derive(Debug)]
+pub enum AppProblem {
+    Wrong {
+        status: StatusCode,
+        error: &'static str,
+        detail: String,
+        /// Finds the entry in the audit log.
+        reference: Option<String>,
+        /// How to say who one is.
+        authenticate: Option<HeaderValue>,
+    },
+    NotSetUp,
+    Failed(Failed),
+}
+
+/// Something of ours did not work.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failed {
+    pub outage: Option<Outage>,
+    /// Finds the line in the log that says what it was.
+    pub reference: Option<String>,
+}
+
+impl Failed {
+    pub fn new(error: impl std::fmt::Display) -> Self {
+        let reference = hallkeep_keys::new_reference().ok();
+        tracing::error!(reference, "a sign-in to an app could not go on: {error}");
+        Self {
+            outage: None,
+            reference,
+        }
+    }
+
+    pub fn stored<S: hallkeep_core::Storage>(error: S::Error) -> Self {
+        Self {
+            outage: S::outage(&error),
+            ..Self::new(error)
+        }
+    }
+}
+
+impl From<Failed> for PageProblem {
+    fn from(failed: Failed) -> Self {
+        Self::Failed {
+            outage: failed.outage,
+            reference: failed.reference,
+        }
+    }
+}
+
+impl From<Failed> for AppProblem {
+    fn from(failed: Failed) -> Self {
+        Self::Failed(failed)
+    }
+}
+
+#[derive(Serialize)]
+struct Shown<'a> {
+    error: &'a str,
+    error_description: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reference: Option<&'a str>,
+}
+
+impl IntoResponse for AppProblem {
+    fn into_response(self) -> Response {
+        const LATER: &str = "Hallkeep cannot answer at the moment. Try again in a moment.";
+        let unavailable = StatusCode::SERVICE_UNAVAILABLE;
+        let (status, error, detail, reference) = match &self {
+            Self::Wrong {
+                status,
+                error,
+                detail,
+                reference,
+                ..
+            } => (*status, *error, detail.as_str(), reference.as_deref()),
+            Self::NotSetUp => (
+                unavailable,
+                "temporarily_unavailable",
+                "Hallkeep is not set up yet. Open the link that it printed when it started.",
+                None,
+            ),
+            Self::Failed(failed) => {
+                let reference = failed.reference.as_deref();
+                match failed.outage {
+                    Some(_) => (unavailable, "temporarily_unavailable", LATER, reference),
+                    None => (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "server_error",
+                        "Something went wrong in Hallkeep. Whoever runs it finds the reference in its log.",
+                        reference,
+                    ),
+                }
+            }
+        };
+        let shown = Shown {
+            error,
+            error_description: detail,
+            reference,
+        };
+        let mut response = (status, Json(shown)).into_response();
+        if let Self::Wrong {
+            authenticate: Some(authenticate),
+            ..
+        } = self
+        {
+            let headers = response.headers_mut();
+            headers.insert(header::WWW_AUTHENTICATE, authenticate);
+        }
+        response
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_was_sent_is_cleaned_before_it_is_written_down() {
+        let wrong = Wrong::unreadable("a").sent("b\n\u{202e}c").allowed(["d"]);
+        let Event::AppRequestRefused { sent, allowed, .. } = wrong.event(None) else {
+            panic!("another event");
+        };
+        assert_eq!(
+            (sent.as_deref(), allowed),
+            (Some("bc"), vec!["d".to_owned()])
+        );
+    }
+}

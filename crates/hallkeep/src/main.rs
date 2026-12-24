@@ -16,6 +16,7 @@ mod key_ring;
 mod keys;
 mod links;
 mod owner_key;
+mod pages;
 mod serve;
 mod server;
 

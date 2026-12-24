@@ -24,6 +24,9 @@ pub struct Asked {
     /// The id of a pending request. It is text here, so that one that is no id is none.
     #[serde(default)]
     pub request: Option<String>,
+    /// The id of the organization that they chose to open the app through.
+    #[serde(default)]
+    pub through: Option<String>,
     #[serde(default, rename = "signed-out")]
     signed_out: Option<String>,
 }
@@ -92,8 +95,7 @@ pub async fn page<S: Storage>(
 
 pub async fn start<S: Storage>(
     State(app): State<App<S>>,
-    Extension(here): Extension<Here>,
-    Sent(asked): Sent<Asked>,
+    Sent(here, asked): Sent<Asked>,
 ) -> Result<Response, Problem> {
     let request = app.request(&here, asked.request.as_deref()).await?;
     let (options, state) = here.site.passkeys.ask()?;
@@ -108,8 +110,7 @@ pub async fn start<S: Storage>(
 /// answer (refusal R13).
 pub async fn finish<S: Storage>(
     State(app): State<App<S>>,
-    Extension(here): Extension<Here>,
-    Sent(answer): Sent<Answer<PublicKeyCredential>>,
+    Sent(here, answer): Sent<Answer<PublicKeyCredential>>,
 ) -> Result<Response, Problem> {
     let Step::SignIn { state, request } = app.step(&here, answer.step).await? else {
         return Err(Problem::StepOver);
@@ -167,9 +168,7 @@ pub async fn out<S: Storage>(
     sent: Result<Form<SignOut>, FormRejection>,
 ) -> Result<Response, Problem> {
     let Form(sent) = sent.map_err(|_| Problem::Unreadable)?;
-    if !here.visitor.browser.made_form_token(&sent.form) {
-        return Err(Problem::PageOver);
-    }
+    let here = here.of_form(&sent.form).ok_or(Problem::PageOver)?;
     if let Some(session) = here.session(&app).await? {
         let now = OffsetDateTime::now_utc();
         let ended = app.storage.end_session(session.person, session.id, now);

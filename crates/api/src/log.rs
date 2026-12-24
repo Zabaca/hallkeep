@@ -179,7 +179,15 @@ fn did(event: &Event) -> String {
             }
         ),
         Event::PasskeyAdded => "added a passkey".to_owned(),
-        Event::AppOpened { app: one } => format!("was signed in to {}", app(one)),
+        Event::AppOpened { app: one, .. } => format!("was signed in to {}", app(one)),
+        Event::AppRequestRefused { app: one, why, .. } => {
+            let of = one
+                .as_ref()
+                .map_or("an app that is not known".to_owned(), app);
+            let why = json!(why);
+            let why = why.as_str().unwrap_or_default().replace('_', " ");
+            format!("sent a wrong request for {of} ({why})")
+        }
         Event::AppRefused { app: one, reason } => format!(
             "was not let in to {} ({})",
             app(one),
@@ -304,7 +312,7 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::Change;
+    use hallkeep_core::{Change, RequestFault};
 
     use super::*;
 
@@ -323,6 +331,12 @@ mod tests {
             from: "a".to_owned(),
             to: "b".to_owned(),
         };
+        let refused = |app| Event::AppRequestRefused {
+            app,
+            why: RequestFault::CodeUsed,
+            sent: None,
+            allowed: Vec::new(),
+        };
         for (event, said) in [
             (
                 Event::AccessGiven {
@@ -330,6 +344,14 @@ mod tests {
                     to: Holder::Group(group),
                 },
                 "ops gave the group Staff access to the app Wiki.",
+            ),
+            (
+                refused(Some(app.clone())),
+                "ops sent a wrong request for the app Wiki (code used).",
+            ),
+            (
+                refused(None),
+                "ops sent a wrong request for an app that is not known (code used).",
             ),
             (
                 Event::AppChanged {

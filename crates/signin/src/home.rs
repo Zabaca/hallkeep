@@ -5,8 +5,8 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    Decision, FullySignedIn, Missing, PendingRequest, PersonId, Reason, Session, decide_access,
-    decide_fully_signed_in,
+    Decision, FullySignedIn, Missing, OrganizationId, PendingRequest, PersonId, Reason, Session,
+    decide_access, decide_fully_signed_in,
 };
 use hallkeep_keys::new_reference;
 use serde::Deserialize;
@@ -54,10 +54,8 @@ pub async fn no_access<S: Storage>(
     asked: Result<Query<Asked>, QueryRejection>,
 ) -> Result<Response, Problem> {
     let to = |path: &str| Ok(Redirect::to(&here.link(path)).into_response());
-    let Some((id, request)) = app
-        .request(&here, Asked::of(asked).request.as_deref())
-        .await?
-    else {
+    let asked = Asked::of(asked);
+    let Some((id, request)) = app.request(&here, asked.request.as_deref()).await? else {
         return to("/apps");
     };
     let Some(wanted) = request.app else {
@@ -68,10 +66,13 @@ pub async fn no_access<S: Storage>(
         return to(&sign_in);
     };
     let (person, now) = (session.person, OffsetDateTime::now_utc());
-    let decided = decide_access(&app.storage, person, wanted.id, None, session.id, now).await;
+    let through: Option<OrganizationId> = asked.through.and_then(|id| id.parse().ok());
+    let decided = decide_access(&app.storage, person, wanted.id, through, session.id, now).await;
     let refused = match decided.map_err(Problem::stored::<S>)? {
         Decision::Granted(_) | Decision::Choose(_) => {
-            return to(&onward(&request.continue_at, id));
+            let back = onward(&request.continue_at, id);
+            let through = through.map(|id| format!("&through={id}"));
+            return to(&format!("{back}{}", through.unwrap_or_default()));
         }
         Decision::Refused(refused) => refused,
     };
@@ -151,8 +152,7 @@ pub struct Fields {
 
 pub async fn passkey_start<S: Storage>(
     State(app): State<App<S>>,
-    Extension(here): Extension<Here>,
-    Sent(fields): Sent<Fields>,
+    Sent(here, fields): Sent<Fields>,
 ) -> Result<Response, Problem> {
     let (session, _) = fresh(&app, &here).await?.ok_or(Problem::SignInAgain)?;
     let name = fields.name.trim().to_owned();
@@ -179,8 +179,7 @@ pub async fn passkey_start<S: Storage>(
 
 pub async fn passkey_finish<S: Storage>(
     State(app): State<App<S>>,
-    Extension(here): Extension<Here>,
-    Sent(answer): Sent<Answer<RegisterPublicKeyCredential>>,
+    Sent(here, answer): Sent<Answer<RegisterPublicKeyCredential>>,
 ) -> Result<Response, Problem> {
     let (_, full) = fresh(&app, &here).await?.ok_or(Problem::SignInAgain)?;
     let step = app.step(&here, answer.step).await?;

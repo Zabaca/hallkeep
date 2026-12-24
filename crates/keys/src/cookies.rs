@@ -1,5 +1,7 @@
 //! The cookies a browser holds a token in, written and read in one place.
 
+use std::collections::BTreeMap;
+
 use time::Duration;
 use uuid::Uuid;
 
@@ -83,6 +85,28 @@ impl Cookies {
         read(headers, &self.name_for(kind, what), kind)
     }
 
+    /// The tokens of all cookies that [`Cookies::set_for`] wrote. As in [`Cookies::read`], what is
+    /// there twice is not there.
+    pub fn read_each<'a>(
+        self,
+        headers: impl IntoIterator<Item = &'a str>,
+        kind: TokenKind,
+    ) -> Vec<RandomToken> {
+        let start = format!("{}_", self.name(kind));
+        let mut found = BTreeMap::new();
+        for (name, value) in pairs(headers) {
+            let what = name.strip_prefix(&start);
+            if let Some(what) = what.and_then(|what| Uuid::try_parse(what).ok()) {
+                let once = !found.contains_key(&what);
+                found.insert(what, once.then_some(value));
+            }
+        }
+        let values = found.into_values().flatten();
+        values
+            .filter_map(|value| RandomToken::presented(kind, value).ok())
+            .collect()
+    }
+
     fn name_for(self, kind: TokenKind, what: Uuid) -> String {
         format!("{}_{}", self.name(kind), what.simple())
     }
@@ -103,16 +127,22 @@ fn read<'a>(
     name: &str,
     kind: TokenKind,
 ) -> Option<RandomToken> {
-    let mut found = headers
-        .into_iter()
-        .flat_map(|header| header.split(';'))
-        .filter_map(|cookie| cookie.trim_matches([' ', '\t']).split_once('='))
-        .filter(|(named, _)| *named == name);
+    let mut found = pairs(headers).filter(|(named, _)| *named == name);
     let (_, value) = found.next()?;
     if found.next().is_some() {
         return None;
     }
     RandomToken::presented(kind, value).ok()
+}
+
+/// Every cookie there is, by name and value.
+fn pairs<'a>(
+    headers: impl IntoIterator<Item = &'a str>,
+) -> impl Iterator<Item = (&'a str, &'a str)> {
+    headers
+        .into_iter()
+        .flat_map(|header| header.split(';'))
+        .filter_map(|cookie| cookie.trim_matches([' ', '\t']).split_once('='))
 }
 
 #[cfg(test)]
@@ -200,5 +230,17 @@ mod tests {
         assert_eq!(read(one).unwrap().hash(), token.hash());
         assert!(read(other).is_none());
         assert!(cookies.read([sent.as_str()], BROWSER).is_none());
+
+        let second = RandomToken::new(BROWSER).unwrap();
+        let second = cookies.set_for(BROWSER, other, &second, Duration::HOUR);
+        let (second, _) = second.split_once(';').unwrap();
+        let plain = format!("__Host-hk_browser={shown}");
+        let each = |sent: &[&str]| cookies.read_each(sent.iter().copied(), BROWSER).len();
+        assert_eq!(each(&[&format!("{sent}; {second}"), &plain]), 2);
+        assert_eq!(each(&[&sent, second, &sent]), 1);
+        assert_eq!(each(&[&sent, &sent, &sent]), 0);
+        assert_eq!(each(&[&plain, "__Host-hk_browser_x=a"]), 0);
+        assert_eq!(each(&[&sent.replace("hk_browser_0", "hk_session_0")]), 0);
+        assert_eq!(each(&[&format!("{name}=nonsense")]), 0);
     }
 }

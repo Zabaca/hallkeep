@@ -12,6 +12,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use hallkeep_oidc::KeysNow;
 use hallkeep_signin::{Problem, PublicAddress};
 use hallkeep_store::Store;
 use hyper::server::conn::http1;
@@ -22,6 +23,8 @@ use tokio::net::TcpListener;
 use tokio::sync::Notify;
 use tokio::time::{sleep, timeout};
 use tower_http::catch_panic::CatchPanicLayer;
+
+use crate::pages::Drawn;
 
 #[derive(Clone, Copy)]
 pub struct Limits {
@@ -52,6 +55,7 @@ pub fn router(
     store: &Store,
     address: PublicAddress,
     set_up: Arc<Notify>,
+    keys: KeysNow,
     limits: Limits,
 ) -> Router {
     let health = Router::new()
@@ -59,8 +63,9 @@ pub fn router(
         .route("/readyz", get(ready))
         .with_state(store.clone());
     let pages = hallkeep_signin::routes(store.with_patience(PAGE_PATIENCE), address, set_up);
+    let apps = hallkeep_oidc::routes(store.with_patience(PAGE_PATIENCE), Drawn, keys);
     let api = hallkeep_api::routes(store.clone());
-    limited(health.merge(pages).merge(api), limits.request)
+    limited(health.merge(pages).merge(apps).merge(api), limits.request)
 }
 
 fn limited(routes: Router, limit: Duration) -> Router {
@@ -232,12 +237,22 @@ mod tests {
         "https://login.example.com".parse().unwrap()
     }
 
+    /// Everything, before there are any signing keys.
+    fn whole(store: &Store, limits: Limits) -> Router {
+        let (_, keys) = tokio::sync::watch::channel(None);
+        router(store, address(), Arc::default(), keys, limits)
+    }
+
     /// More requests than there are connections to the database, all of them given up on, and
     /// afterwards the next one is answered.
     #[tokio::test]
     async fn a_request_that_waits_for_the_database_ends_and_leaves_nothing_behind() {
         let fixture = Fixture::create().await;
-        let server = serve(router(&fixture.store, address(), Arc::default(), SHORT)).await;
+        let server = serve(whole(&fixture.store, SHORT)).await;
+        // Without keys nothing is signed, and an app is told that it passes.
+        let keys = server.get("/oauth/keys").await;
+        assert!(keys.starts_with("HTTP/1.1 503"), "{keys}");
+        assert!(keys.contains("temporarily_unavailable"), "{keys}");
         assert!(server.get("/sign-in").await.starts_with("HTTP/1.1 200"));
         fixture
             .database
@@ -281,7 +296,7 @@ mod tests {
     async fn health_says_whether_the_database_answers() {
         let database = TestDatabase::create().await;
         let store = Store::open(&database.url()).await.unwrap();
-        let server = serve(router(&store, address(), Arc::default(), SHORT)).await;
+        let server = serve(whole(&store, SHORT)).await;
         for path in ["/healthz", "/readyz"] {
             let answer = server.get(path).await;
             assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
@@ -321,7 +336,7 @@ mod tests {
         let store = Store::open(&url).await.unwrap();
         // The API waits as long as the store does.
         let store = store.with_patience(Duration::from_secs(1));
-        let server = serve(router(&store, address(), Arc::default(), LIMITS)).await;
+        let server = serve(whole(&store, LIMITS)).await;
         assert!(server.get("/sign-in").await.contains("not set up yet"));
         passing.abort();
         let started = Instant::now();

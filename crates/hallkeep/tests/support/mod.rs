@@ -300,6 +300,25 @@ impl Browser {
         self.send(request).await
     }
 
+    /// As a program sends it, or a page of another site: nothing says that it is ours.
+    pub async fn send_form(&mut self, path: &str, fields: &[(&str, &str)]) -> Page {
+        let mut url = reqwest::Url::parse("https://a.example.com").unwrap();
+        url.query_pairs_mut().extend_pairs(fields);
+        let request = self
+            .http
+            .post(format!("{}{path}", self.base))
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(url.query().unwrap_or_default().to_owned());
+        self.send(request).await
+    }
+
+    /// What a browser asks before a page of another site may send something.
+    pub async fn ask_before(&mut self, path: &str) -> Page {
+        let url = format!("{}{path}", self.base);
+        let request = self.http.request(reqwest::Method::OPTIONS, url);
+        self.send(request).await
+    }
+
     /// The page at `path` and the first step on it: the form's token, and what was asked.
     pub async fn start(&mut self, path: &str, fields: Value) -> (String, Value) {
         let page = self.get(path).await;

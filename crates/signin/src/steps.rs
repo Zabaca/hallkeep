@@ -47,8 +47,9 @@ pub enum Step {
     },
 }
 
-/// What the script sends, once it is known to come from a page made for this browser.
-pub struct Sent<T>(pub T);
+/// What the script sends, once it is known to come from a page made for this browser, and what that
+/// page was made with.
+pub struct Sent<T>(pub Here, pub T);
 
 #[derive(Deserialize)]
 struct Envelope<T> {
@@ -77,11 +78,8 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Sent<T> {
                 Problem::Unreadable
             }
         })?;
-        if here.visitor.browser.made_form_token(&sent.form) {
-            Ok(Self(sent.data))
-        } else {
-            Err(Problem::PageOver)
-        }
+        let here = here.of_form(&sent.form).ok_or(Problem::PageOver)?;
+        Ok(Self(here, sent.data))
     }
 }
 
