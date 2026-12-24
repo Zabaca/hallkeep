@@ -51,6 +51,10 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # One machine took 22 minutes over a large change, so eight share it.
+    strategy:
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     services:
       postgres: *postgres
     steps:
@@ -64,7 +68,9 @@ jobs:
         with:
           tool: cargo-mutants@27.1.0
       # In place, because nobody else works in this checkout, so it can use the build cache.
-      - run: scripts/mutants "origin/$GITHUB_BASE_REF" --in-place
+      - run: scripts/mutants "origin/$GITHUB_BASE_REF" --in-place --shard "$SHARD/8"
+        env:
+          SHARD: ${{ matrix.shard }}
 
   dependencies:
     runs-on: ubuntu-latest

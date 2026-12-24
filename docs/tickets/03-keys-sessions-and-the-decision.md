@@ -4,7 +4,7 @@
 
 **Read:** ADRs 0004, 0007; research on architecture, sections 2 to 4.
 
-**Owns:** `crates/core`, the wiring of `crates/keys`, their queries in `crates/store`; refusals R9, R18, R19, R21, R22, R28.
+**Owns:** `crates/core`, the wiring of `crates/keys`, their queries in `crates/store`, migration `0002`; refusals R9, R18, R19, R21, R22, R28.
 
 ## Build
 
