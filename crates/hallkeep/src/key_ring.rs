@@ -7,7 +7,7 @@ use hallkeep_keys::KeyRing;
 use tempfile::NamedTempFile;
 
 /// Never writes over a file: whoever loses a key ring loses what it encrypted.
-pub fn new(file: &Path) -> Result<String, String> {
+pub fn new(file: &Path, if_missing: bool) -> Result<String, String> {
     if KeyRing::is_in(file) {
         return Err("a key ring was given where the name of a new file belongs. Give a file name without `hk_ring_` in it.".to_owned());
     }
@@ -18,15 +18,26 @@ pub fn new(file: &Path) -> Result<String, String> {
             file.join("key-ring").display()
         ));
     }
+    let kept = || Ok(format!("{shown} is there and was left as it is."));
+    if if_missing && file.exists() {
+        return kept();
+    }
     let line = KeyRing::new_line().map_err(|error| error.to_string())?;
-    write_new(file, line.as_bytes()).map_err(|error| match error.kind() {
-        io::ErrorKind::AlreadyExists => format!(
-            "{shown} already exists and was left as it is. If it is a key ring in use, keep it. Otherwise give another file name."
-        ),
-        _ => format!(
-            "{shown} could not be written: {error}. Nothing was left behind. Give a file in a folder you may write to, on a disk with room."
-        ),
-    })?;
+    match write_new(file, line.as_bytes()) {
+        Ok(()) => {}
+        // Another start was quicker.
+        Err(error) if if_missing && error.kind() == io::ErrorKind::AlreadyExists => return kept(),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            return Err(format!(
+                "{shown} already exists and was left as it is. If it is a key ring in use, keep it. Otherwise give another file name."
+            ));
+        }
+        Err(error) => {
+            return Err(format!(
+                "{shown} could not be written: {error}. Nothing was left behind. Give a file in a folder you may write to, on a disk with room."
+            ));
+        }
+    }
     Ok(format!(
         "\
 Wrote a new key ring to {shown}, readable only by you.

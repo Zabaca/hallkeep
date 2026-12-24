@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Adds Grafana to a Hallkeep that has been set up, lets one person open it as an admin there, and
+# starts it:
+#
+#   ./add-grafana you@example.com
+#
+# All of it is done with the command that comes with Hallkeep. Needs jq.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+person="${1:?Say who may open Grafana: ./add-grafana you@example.com}"
+command -v jq >/dev/null || { echo "add-grafana: jq is not installed." >&2; exit 1; }
+grafana="http://localhost:${GRAFANA_PORT:-3000}"
+
+hallkeep() {
+  docker compose exec -T -e HALLKEEP_KEY -e HALLKEEP_SERVER=http://localhost:8080 hallkeep hallkeep "$@"
+}
+
+# The first key can only be made at the machine Hallkeep runs on. It is good for one day here.
+HALLKEEP_KEY="$(hallkeep key create --owner --days 1 --json | jq -r .secret)"
+export HALLKEEP_KEY
+
+# Only its owner may read the file with the secret.
+umask 077
+hallkeep app add grafana --title Grafana --redirect "$grafana/login/generic_oauth" \
+  --groups-in-id-token --json |
+  jq -r '.settings |
+    "GF_AUTH_GENERIC_OAUTH_CLIENT_ID=\(.client_id)",
+    "GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET=\(.client_secret)"' >.env.grafana
+
+# Whoever is in this group may open Grafana, and is an admin there (compose.yaml says so).
+hallkeep group add grafana-admins --title "Grafana admins"
+hallkeep access grant --app grafana --group grafana-admins
+hallkeep group add-member grafana-admins --person "$person"
+
+docker compose up --detach --no-deps grafana
+echo "Grafana starts at $grafana. Sign in there with Hallkeep."

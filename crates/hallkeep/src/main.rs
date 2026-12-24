@@ -64,7 +64,13 @@ enum Command {
 #[derive(Subcommand)]
 enum KeyRingCommand {
     /// Write a new key ring to a file that does not exist yet.
-    New { file: PathBuf },
+    New {
+        file: PathBuf,
+        /// Leave a file that is there as it is, and say that this went well. For whatever starts
+        /// Hallkeep the same way each time
+        #[arg(long)]
+        if_missing: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -89,7 +95,9 @@ fn main() -> ExitCode {
 
 async fn run(command: Command) -> Result<String, (String, Exit)> {
     let done = match command {
-        Command::KeyRing(KeyRingCommand::New { file }) => key_ring::new(&file),
+        Command::KeyRing(KeyRingCommand::New { file, if_missing }) => {
+            key_ring::new(&file, if_missing)
+        }
         Command::Serve(settings) => serve::serve(&settings).await,
         Command::Migrate(database) => migrate(&database).await,
         Command::SetupLink { database, address } => links::setup_link(&database, &address).await,

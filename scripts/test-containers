@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Builds the image, and goes through compose.yaml and examples/grafana in a real browser, as someone
+# would who follows their READMEs. Needs bun, Docker and jq. What it starts has a name of its own,
+# and is gone afterwards.
+set -euo pipefail
+cd "$(dirname "$0")/../tests/browser"
+
+export CONTAINERS=1 COMPOSE_PROJECT_NAME=hallkeep-test-grafana COMPOSE_PROGRESS=quiet
+export HALLKEEP_PORT="${HALLKEEP_PORT:-18080}" GRAFANA_PORT="${GRAFANA_PORT:-13000}"
+
+bun install --frozen-lockfile --silent
+bunx playwright install chromium-headless-shell
+exec bunx playwright test --workers 1 grafana.spec.ts "$@"

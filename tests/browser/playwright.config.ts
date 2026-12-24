@@ -1,9 +1,13 @@
 import { defineConfig, devices } from "@playwright/test";
 
 const ci = process.env.CI !== undefined;
+// With the image and Grafana, which is slow to draw its first page: scripts/test-containers.
+const containers = process.env.CONTAINERS !== undefined;
 
 export default defineConfig({
   testDir: ".",
+  testIgnore: containers ? undefined : "grafana.spec.ts",
+  expect: { timeout: containers ? 20_000 : 5_000 },
   fullyParallel: true,
   forbidOnly: ci,
   retries: 0,

@@ -1,0 +1,61 @@
+# Hallkeep and its database on this machine, to try it out:
+#
+#   docker compose up
+#
+# It prints a link to set it up with, for a browser on the same machine. The first time it is built,
+# which takes a few minutes. `docker compose down` stops it and keeps what is in it, and
+# `docker compose down --volumes` throws that away too.
+#
+# Where people depend on it, Hallkeep gets an https address that stays, with a proxy in front, and a
+# database with a password of its own.
+name: hallkeep
+
+services:
+  hallkeep:
+    build: .
+    environment:
+      HALLKEEP_PUBLIC_ADDRESS: http://localhost:${HALLKEEP_PORT:-8080}
+      HALLKEEP_DATABASE_URL: postgres://hallkeep:hallkeep@postgres/hallkeep
+      HALLKEEP_KEY_RING_FILE: /var/lib/hallkeep/key-ring
+    # Only for this machine. If another program has the port: HALLKEEP_PORT=8090 docker compose up
+    ports: ["127.0.0.1:${HALLKEEP_PORT:-8080}:8080"]
+    volumes: ["key-ring:/var/lib/hallkeep:ro"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+      key-ring: { condition: service_completed_successfully }
+
+  # Makes the key ring at the first start. It is apart from the database on purpose: whoever has a
+  # copy of the database alone cannot open the secrets in it.
+  key-ring:
+    build: .
+    command: [key-ring, new, --if-missing, /var/lib/hallkeep/key-ring]
+    volumes: ["key-ring:/var/lib/hallkeep"]
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    attach: false
+
+  # Nothing outside these containers reaches it, so its password is no secret.
+  postgres:
+    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    environment:
+      POSTGRES_USER: hallkeep
+      POSTGRES_PASSWORD: hallkeep
+    volumes: ["database:/var/lib/postgresql"]
+    healthcheck:
+      # Over TCP, because the image first runs a server that answers only on its socket.
+      test: [CMD, pg_isready, --quiet, --host=127.0.0.1, --username=hallkeep]
+      interval: 1s
+      retries: 60
+    restart: unless-stopped
+    # What it says would hide the link.
+    attach: false
+
+volumes:
+  database:
+  key-ring:

@@ -1,0 +1,7 @@
+# Only what the image is built from, so that nothing else changes it or gets into it.
+*
+!Cargo.toml
+!Cargo.lock
+!crates
+!console/src/styles
+!console/src/fonts

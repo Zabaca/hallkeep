@@ -67,6 +67,24 @@ fn a_new_key_ring_is_for_its_owner_only_and_never_overwritten() {
     assert_eq!(files_in(&folder), 1);
 }
 
+/// As compose.yaml starts it each time.
+#[test]
+fn a_key_ring_that_is_there_can_be_kept_without_a_failure() {
+    let folder = folder();
+    let file = folder.path().join("key-ring");
+    let new = || {
+        let out = hallkeep(&["key-ring", "new", "--if-missing", file.to_str().unwrap()]);
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert!(new().contains("Wrote a new key ring"));
+    KeyRing::load(Some(&file), None).unwrap();
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert!(new().contains("left as it is"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), written);
+    assert_eq!(files_in(&folder), 1);
+}
+
 #[test]
 fn a_key_ring_is_written_to_a_file_named_without_a_folder() {
     let folder = folder();
