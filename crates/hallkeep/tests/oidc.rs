@@ -831,9 +831,13 @@ async fn lose_access_meanwhile(server: &Server, asked: impl Future<Output = Page
         )
     };
     let until = async |kind: &str| {
-        while server.database.value(waits(kind)).await == "0" {
+        for _ in 0..300 {
+            if server.database.value(waits(kind)).await != "0" {
+                return;
+            }
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
+        panic!("nothing waits for the table");
     };
     let held = server.database.run(
         "BEGIN; LOCK TABLE person_emails IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(1.5); COMMIT",
