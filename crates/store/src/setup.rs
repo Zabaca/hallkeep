@@ -227,6 +227,7 @@ impl Store {
             reading: lane(others),
             changing: lane(others),
             turns: Arc::default(),
+            readers: Arc::default(),
         }
     }
 }

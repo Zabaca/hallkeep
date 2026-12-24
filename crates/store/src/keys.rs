@@ -72,7 +72,8 @@ fn read(row: &PgRow) -> Result<Key> {
 
 impl KeyStorage for Store {
     async fn key_row(&self, hash: [u8; 32]) -> Result<Option<KeyRow>> {
-        let store = self.for_reading();
+        let caller = hash.first_chunk().copied().map(Uuid::from_bytes);
+        let (store, turn) = self.reader(caller.unwrap_or_default()).await?;
         let found = store.system(System::FindKey, |mut tx| async move {
             let organization: Option<Uuid> =
                 sqlx::query_scalar("SELECT organization_id FROM keys WHERE hash = $1")
@@ -85,7 +86,9 @@ impl KeyStorage for Store {
             let key = tx.key_row(hash).await?;
             Ok((tx, key))
         });
-        found.await
+        let found = found.await;
+        turn.done();
+        found
     }
 }
 

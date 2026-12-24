@@ -72,7 +72,8 @@ impl Tx<InOrganization> {
     }
 
     /// The app, which nobody else can change until this transaction ends. `version` is the one that is
-    /// expected, if any.
+    /// expected, if any. Signing in to the app goes on meanwhile and is not waited for, so that however
+    /// many do, it can be turned off.
     pub(crate) async fn app_to_change(
         &mut self,
         app: &Ref<AppId>,
@@ -81,7 +82,8 @@ impl Tx<InOrganization> {
         let (id, name) = id_and_name(app, AppId::as_uuid);
         // Reading comes after, so that it sees what whoever was waited for has saved.
         let id = sqlx::query_scalar(
-            "SELECT id FROM apps WHERE organization_id = $1 AND (id = $2 OR name = $3) FOR UPDATE",
+            "SELECT id FROM apps WHERE organization_id = $1 AND (id = $2 OR name = $3)
+            FOR NO KEY UPDATE",
         )
         .bind(self.organization())
         .bind(id)

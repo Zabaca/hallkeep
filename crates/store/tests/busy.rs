@@ -7,8 +7,8 @@
 use std::time::Duration;
 
 use hallkeep_core::{
-    Acting, AppChange, AppId, Decision, Management, NewKey, PersonId, Ref, Role, SessionId,
-    Sessions, SignedInBy, decide_access, decide_inside, decide_key,
+    Acting, AppChange, AppId, Decision, Key, KeyId, Management, NewKey, Page, PersonId, Ref, Role,
+    SessionId, Sessions, SignedInBy, Through, decide_access, decide_inside, decide_key,
 };
 use hallkeep_store::testing::{Fixture, Side};
 use hallkeep_store::{Error, Result, Store};
@@ -299,4 +299,194 @@ async fn a_flood_of_changes_keeps_nobody_from_signing_in() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_flood_of_changes_in_two_copies_keeps_nobody_from_signing_in() {
     soon_enough(async || many_change(2).await).await;
+}
+
+/// Ten keys of A do what they can over all copies, and take things away too, which goes first as well.
+/// Meanwhile the admin ends one after the other. Whether each was ended about as soon as on a quiet
+/// server.
+async fn floods_are_ended(count: usize) -> bool {
+    let fixture = Fixture::create().await;
+    let (a, copies) = (&fixture.a, copies(&fixture, count).await);
+    let mut hashes = Vec::new();
+    for number in 0..11 {
+        hashes.push(key(&fixture, number).await);
+    }
+    let all = Page {
+        after: None,
+        limit: 100,
+    };
+    let admin = async |store: &Store| inside(store, a, a.admin.person, a.admin.session).await;
+    let keys = fixture.store.keys(&admin(&fixture.store).await, all).await;
+    let keys = keys.unwrap().items;
+    let keys = (0..11).map(|number| {
+        let agent = format!("agent-{number}");
+        let key = keys.iter().find(|key| key.agent.name == agent);
+        key.unwrap().clone()
+    });
+    let mut keys: Vec<_> = keys.collect();
+    let end = async |store: &Store, key: &Key| {
+        let started = Instant::now();
+        let now = OffsetDateTime::now_utc();
+        let ended = store.end_key(&admin(store).await, key.id, now).await;
+        assert!(ended.is_ok(), "{ended:?}");
+        started.elapsed()
+    };
+    let usual = end(&fixture.store, &keys.pop().unwrap()).await;
+
+    let mut flood = JoinSet::new();
+    for number in 0..800 {
+        let (store, app) = (copies[number % copies.len()].clone(), Ref::Id(a.app));
+        let hash = hashes[number / 4 % 10];
+        flood.spawn(async move {
+            let mut told_to_wait = 0;
+            for round in 0.. {
+                let now = OffsetDateTime::now_utc();
+                let by = match decide_key(&store, hash, now).await {
+                    Ok(Ok(by)) => by,
+                    Ok(Err(_)) => break,
+                    Err(_) => continue,
+                };
+                let done = if number % 4 < 2 {
+                    store.end_key(&by, KeyId::new(), now).await.map(drop)
+                } else {
+                    let change = titled(format!("Title {number} {round}"));
+                    let done = store.change_app(&by, &app, None, &change, now);
+                    done.await.map(drop)
+                };
+                if done == Err(Error::Busy) {
+                    told_to_wait += 1;
+                    sleep(Duration::from_millis(20)).await;
+                }
+            }
+            told_to_wait
+        });
+    }
+    sleep(Duration::from_secs(1)).await;
+    let mut longest = Duration::ZERO;
+    let mut saved = Vec::new();
+    for (key, store) in keys.iter().zip(copies.iter().cycle()) {
+        longest = longest.max(end(store, key).await);
+        let by_it = format!(
+            "SELECT count(*) FROM audit_log WHERE actor_id = '{}'",
+            key.agent.id
+        );
+        saved.push((fixture.database.value(&by_it).await, by_it));
+    }
+    let told_to_wait: usize = flood.join_all().await.into_iter().sum();
+    println!(
+        "10 keys that flood, {count} copies: the longest end took {longest:?}, and {usual:?} on a quiet server; {told_to_wait} times one was told to wait"
+    );
+    assert!(told_to_wait > 0);
+    for (then, by_it) in saved {
+        assert_eq!(fixture.database.value(by_it).await, then);
+    }
+    longest <= usual + MORE
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_that_flood_are_ended_at_once() {
+    soon_enough(async || floods_are_ended(1).await).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_that_flood_two_copies_are_ended_at_once() {
+    soon_enough(async || floods_are_ended(2).await).await;
+}
+
+/// Someone with a stolen session opens apps without a pause, over two copies. Whether it is over within
+/// a second.
+async fn used_session_is_over(how: &str) -> bool {
+    let fixture = Fixture::create().await;
+    let (a, copies) = (&fixture.a, copies(&fixture, 2).await);
+    let thief = visitors(&fixture).await[1];
+    let mut flood = JoinSet::new();
+    for number in 0..40 {
+        let store = copies[number % 2].clone();
+        flood.spawn(async move {
+            let now = OffsetDateTime::now_utc();
+            let decided = decide_access(&store, thief.person, thief.app, None, thief.session, now);
+            let Ok(Decision::Granted(granted)) = decided.await else {
+                panic!("they were not let in");
+            };
+            loop {
+                let opened = store.as_person(thief.person, |mut tx| {
+                    let granted = &granted;
+                    async move {
+                        let opened = tx.start_app_session(granted).await?;
+                        Ok((tx, opened))
+                    }
+                });
+                if opened.await == Ok(None) {
+                    break;
+                }
+            }
+        });
+    }
+    sleep(Duration::from_millis(500)).await;
+    let store = Store::open(&fixture.database.url()).await.unwrap();
+    let by = inside(&store, a, a.admin.person, a.admin.session).await;
+    let (now, started) = (OffsetDateTime::now_utc(), Instant::now());
+    let ended = if how == "signing out" {
+        store.end_session(thief.person, thief.session, now).await
+    } else {
+        let ended = store.in_organization(a.organization, |tx| {
+            let by = &by;
+            async move {
+                let tx = tx.end_membership(by, a.member.membership, now).await?;
+                Ok((tx, ()))
+            }
+        });
+        ended.await
+    };
+    let took = started.elapsed();
+    println!("{how} while the session opens apps without a pause: {took:?}");
+    assert_eq!(ended, Ok(()));
+    // Each of them finds that it is over.
+    flood.join_all().await;
+    took < Duration::from_secs(1)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_is_over_however_much_it_is_used() {
+    for how in ["signing out", "ending the membership"] {
+        soon_enough(async || used_session_is_over(how).await).await;
+    }
+}
+
+/// The longest that an end can take: a change hangs in each copy, one behind the other in the database,
+/// and more come after them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_is_ended_when_the_changes_under_way_give_up() {
+    let _alone = ONE_AT_A_TIME.lock().await;
+    let fixture = Fixture::create().await;
+    let (a, copies) = (&fixture.a, copies(&fixture, 2).await);
+    let hash = key(&fixture, 0).await;
+    let now = OffsetDateTime::now_utc();
+    let thief = decide_key(&copies[0], hash, now).await.unwrap().unwrap();
+    let Through::Key(id) = thief.through() else {
+        panic!("not a key");
+    };
+    let mut holder = fixture.database.superuser().await;
+    let hold = format!("BEGIN; SELECT FROM apps WHERE id = '{}' FOR UPDATE", a.app);
+    holder.execute(AssertSqlSafe(hold)).await.unwrap();
+    let mut changes = JoinSet::new();
+    for number in 0..200 {
+        let (store, by, app) = (copies[number % 2].clone(), thief.clone(), Ref::Id(a.app));
+        changes.spawn(async move {
+            let change = titled(format!("Title {number}"));
+            let done = store.change_app(&by, &app, None, &change, now);
+            done.await.map(drop)
+        });
+    }
+    sleep(Duration::from_millis(300)).await;
+    let started = Instant::now();
+    let by = inside(&copies[0], a, a.admin.person, a.admin.session).await;
+    let ended = copies[0].end_key(&by, id, now).await;
+    let took = started.elapsed();
+    println!("behind a change that hangs in each of two copies, an end took {took:?}");
+    assert!(ended.is_ok(), "{ended:?}");
+    assert!(took < Duration::from_secs(10));
+    for done in changes.join_all().await {
+        assert!(done.is_err());
+    }
 }

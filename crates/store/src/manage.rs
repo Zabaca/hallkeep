@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::error::{Error, Result, Taken};
 use crate::scope::{InOrganization, System, Tx};
+use crate::turns::Ender;
 use crate::{Store, access};
 
 impl From<Failure> for Error {
@@ -91,18 +92,52 @@ impl Store {
         W: Fn(Tx<InOrganization>) -> F + 'a,
         F: Future<Output = Result<(Tx<InOrganization>, T)>>,
     {
-        let store = self.for_reading();
-        store.in_organization(by.organization(), work).await
+        // By what let them in, not by who they are: a stolen key is not in the way of a new one.
+        let caller = match by.through() {
+            Through::Session { session, .. } => session.as_uuid(),
+            Through::Key(key) => key.as_uuid(),
+            Through::Machine => Uuid::nil(),
+        };
+        let (store, turn) = self.reader(caller).await?;
+        let found = store.in_organization(by.organization(), work).await;
+        turn.done();
+        found
     }
 
     /// A change by someone who may make it when it is made. `work` is given the role they have then.
+    /// For what takes something away from someone there is [`Store::take_away`].
     async fn change<T, W, F>(&self, by: &Acting, permission: Permission, work: W) -> Result<T>
     where
         W: Fn(Tx<InOrganization>, Role) -> F,
         F: Future<Output = Result<(Tx<InOrganization>, T)>>,
     {
+        self.change_as(by, None, permission, work).await
+    }
+
+    /// The same for ending a key, an agent, a membership or a role, for taking access, for turning an
+    /// app off and for a new secret. It goes before every change that waits, because those can come from
+    /// whoever is to be kept out.
+    async fn take_away<T, W, F>(&self, by: &Acting, permission: Permission, work: W) -> Result<T>
+    where
+        W: Fn(Tx<InOrganization>, Role) -> F,
+        F: Future<Output = Result<(Tx<InOrganization>, T)>>,
+    {
+        self.change_as(by, Some(by.into()), permission, work).await
+    }
+
+    async fn change_as<T, W, F>(
+        &self,
+        by: &Acting,
+        end: Option<Ender>,
+        permission: Permission,
+        work: W,
+    ) -> Result<T>
+    where
+        W: Fn(Tx<InOrganization>, Role) -> F,
+        F: Future<Output = Result<(Tx<InOrganization>, T)>>,
+    {
         let work = &work;
-        self.change_in(by.organization(), |mut tx| async move {
+        self.change_in(by.organization(), end, |mut tx| async move {
             let role = tx.still_may(by, permission).await?;
             work(tx, role).await
         })
@@ -183,13 +218,15 @@ fn before<T>(found: Result<T>) -> Result<Made<T>> {
 
 impl Management for Store {
     async fn organizations_of(&self, session: &Session) -> Result<Vec<Mention<OrganizationId>>> {
-        let store = self.for_reading();
+        let (store, turn) = self.reader(session.id.as_uuid()).await?;
         let found = store.as_person(session.person, |mut tx| async move {
             let mut organizations = tx.organizations().await?;
             organizations.retain(|one| session.tells_of(one.id));
             Ok((tx, organizations))
         });
-        found.await
+        let found = found.await;
+        turn.done();
+        found
     }
 
     async fn whoami(&self, by: &Acting) -> Result<Whoami> {
@@ -269,7 +306,7 @@ impl Management for Store {
     }
 
     async fn remove_group(&self, by: &Acting, group: &Ref<GroupId>) -> Result<Group> {
-        self.change(by, Permission::ManageGroups, |mut tx, _| async move {
+        self.take_away(by, Permission::ManageGroups, |mut tx, _| async move {
             let group = tx.group(group).await?;
             if !tx.remove_group(group.id).await? {
                 return Err(missing(Thing::Group));
@@ -310,7 +347,7 @@ impl Management for Store {
         group: &Ref<GroupId>,
         person: MembershipId,
     ) -> Result<Member> {
-        self.change(by, Permission::ManageGroups, |mut tx, _| async move {
+        self.take_away(by, Permission::ManageGroups, |mut tx, _| async move {
             let group = tx.group(group).await?;
             let member = tx.person_now(person).await?;
             if !tx.remove_group_member(group.id, person).await? {
@@ -375,7 +412,8 @@ impl Management for Store {
         change: &AppChange,
         now: OffsetDateTime,
     ) -> Result<App> {
-        self.change(by, Permission::ManageApps, |mut tx, _| async move {
+        let end = (change.enabled == Some(false)).then(|| by.into());
+        self.change_as(by, end, Permission::ManageApps, |mut tx, _| async move {
             let was = tx.app_to_change(app, version).await?;
             let (becomes, changes) = was.changed(change);
             if changes.is_empty() {
@@ -397,7 +435,7 @@ impl Management for Store {
     }
 
     async fn remove_app(&self, by: &Acting, app: &Ref<AppId>, version: Option<i64>) -> Result<App> {
-        self.change(by, Permission::ManageApps, |mut tx, _| async move {
+        self.take_away(by, Permission::ManageApps, |mut tx, _| async move {
             let app = tx.app_to_change(app, version).await?;
             tx.delete_app(app.id).await?;
             let event = Event::AppRemoved {
@@ -416,7 +454,7 @@ impl Management for Store {
         version: Option<i64>,
         secret: [u8; 32],
     ) -> Result<App> {
-        self.change(by, Permission::ManageApps, |mut tx, _| async move {
+        self.take_away(by, Permission::ManageApps, |mut tx, _| async move {
             let app = tx.app_to_change(app, version).await?;
             if app.oidc.public {
                 return Err(Failure::AppIsPublic.into());
@@ -480,7 +518,7 @@ impl Management for Store {
     }
 
     async fn remove_grant(&self, by: &Acting, id: AccessId) -> Result<Grant> {
-        self.change(by, Permission::ManageAccess, |mut tx, _| async move {
+        self.take_away(by, Permission::ManageAccess, |mut tx, _| async move {
             let grant = tx.grant(id).await?;
             if !tx.delete_grant(id).await? {
                 return Err(missing(Thing::Access));
@@ -563,7 +601,7 @@ impl Management for Store {
     }
 
     async fn end_key(&self, by: &Acting, id: KeyId, now: OffsetDateTime) -> Result<Key> {
-        self.change(by, Permission::ManageAgents, |mut tx, own| async move {
+        self.take_away(by, Permission::ManageAgents, |mut tx, own| async move {
             let key = tx.key(id).await?;
             if !own.reaches(key.role) {
                 return Err(NotAllowed::AboveOwnRole.into());
@@ -760,6 +798,45 @@ mod tests {
             store.remove_group(by, &group).await.map(drop),
             store.remove_app(by, &app_ref, None).await.map(drop),
         ]
+    }
+
+    /// Someone with a stolen key can fill the line, and does not stay in by it.
+    #[tokio::test]
+    async fn what_takes_something_away_goes_past_a_full_line() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = inside(store, a, &a.admin).await;
+        let full = store.turns.keep_full(a.organization.as_uuid());
+        let off = AppChange {
+            enabled: Some(false),
+            ..AppChange::default()
+        };
+        let on = AppChange {
+            enabled: Some(true),
+            ..AppChange::default()
+        };
+        let (app, now) = (Ref::Id(a.app), OffsetDateTime::now_utc());
+        let changes = async {
+            let off = store.change_app(&by, &app, None, &off, now).await;
+            assert!(off.is_ok());
+            let on = store.change_app(&by, &app, None, &on, now).await;
+            assert_eq!(on.err(), Some(Error::Busy));
+            every_change(store, &by, a).await
+        };
+        let done = tokio::select! {
+            () = full => unreachable!(),
+            done = changes => done,
+        };
+        let busy: Vec<_> = done.iter().map(|done| *done == Err(Error::Busy)).collect();
+        let ends = [4, 5, 7, 9, 10, 11];
+        for (number, done) in done.iter().enumerate() {
+            let expected = if ends.contains(&number) {
+                Ok(())
+            } else {
+                Err(Error::Busy)
+            };
+            assert_eq!(*done, expected, "{number} {busy:?}");
+        }
     }
 
     /// Whoever was let in a moment before changes nothing once that has ended, by any way there is.

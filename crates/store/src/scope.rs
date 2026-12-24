@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::error::{Error, Result};
+use crate::turns::{Ender, Turn};
 
 /// When a connection breaks without a word, Postgres does not notice, and what the transaction had
 /// locked stays locked. So Postgres ends one that does nothing for this long...
@@ -363,20 +364,42 @@ impl Store {
 
     /// A change in an organization, which begins when those before it are done, and takes no
     /// connection until then. Half of the time that is waited for the database goes to that at most,
-    /// so that whoever has their turn can still try again.
-    pub(crate) async fn change_in<T, E, W, F>(&self, id: OrganizationId, work: W) -> Result<T>
+    /// so that whoever has their turn can still try again. `end` says who takes something away, which
+    /// goes before what only changes something.
+    pub(crate) async fn change_in<T, E, W, F>(
+        &self,
+        id: OrganizationId,
+        end: Option<Ender>,
+        work: W,
+    ) -> Result<T>
     where
         W: Fn(Tx<InOrganization>) -> F,
         F: Future<Output = Result<(Tx<E>, T)>>,
     {
         let now = Instant::now();
-        let turn = self.turns.wait(id, now + self.patience / 2).await?;
+        let mut turn = self
+            .turns
+            .wait(id.as_uuid(), end, now + self.patience / 2)
+            .await?;
+        turn.begin(&self.changing);
         let store = self.over(&self.changing);
         let deadline = now + self.patience;
-        let done = store.run_until(deadline, Mode::Changes, InOrganization(id), work);
+        // What hangs does not begin again while someone waits who goes first.
+        let goes_on = || end.is_some() || !turn.holds_up_an_end();
+        let scope = InOrganization(id);
+        let done = store.run_until(deadline, goes_on, Mode::Changes, scope, work);
         let done = done.await;
         turn.done();
         done
+    }
+
+    /// For what `caller` reads, and for finding out who they are: one thing at a time for each, before it
+    /// takes a connection. So nobody's many questions hold up someone else's.
+    pub(crate) async fn reader(&self, caller: Uuid) -> Result<(Self, Turn)> {
+        let until = Instant::now() + self.patience / 2;
+        let mut turn = self.readers.wait(caller, None, until).await?;
+        turn.begin(&self.reading);
+        Ok((self.over(&self.reading), turn))
     }
 
     pub(crate) async fn run<S, T, E, W, F>(&self, mode: Mode, scope: S, work: W) -> Result<T>
@@ -386,12 +409,13 @@ impl Store {
         F: Future<Output = Result<(Tx<E>, T)>>,
     {
         let deadline = Instant::now() + self.patience;
-        self.run_until(deadline, mode, scope, work).await
+        self.run_until(deadline, || true, mode, scope, work).await
     }
 
     async fn run_until<S, T, E, W, F>(
         &self,
         deadline: Instant,
+        goes_on: impl Fn() -> bool,
         mode: Mode,
         scope: S,
         work: W,
@@ -409,7 +433,8 @@ impl Store {
                 Ok(answer)
             };
             let result = attempt.await;
-            if !matches!(result, Err(Error::Unavailable)) || Instant::now() >= deadline {
+            let over = Instant::now() >= deadline || !goes_on();
+            if !matches!(result, Err(Error::Unavailable)) || over {
                 return result;
             }
             sleep(Duration::from_millis(100)).await;

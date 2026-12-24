@@ -3,7 +3,7 @@
 //! other crate of ours. No other crate writes SQL.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use hallkeep_core::Outage;
@@ -57,6 +57,8 @@ pub struct Store {
     /// For changes, of which each organization makes one at a time.
     changing: Lane,
     turns: Arc<Turns>,
+    /// Whoever asks the API for something reads one thing at a time.
+    readers: Arc<Turns>,
 }
 
 /// Connections for one kind of work.
@@ -64,6 +66,16 @@ pub struct Store {
 struct Lane {
     pool: PgPool,
     open: Arc<AtomicU32>,
+}
+
+impl Lane {
+    /// Whether a connection is neither idle nor used by a transaction: the one of someone who gave up,
+    /// until its answer has come, or one that is just being taken.
+    fn has_one_left_behind(&self) -> bool {
+        let size = usize::try_from(self.pool.size()).unwrap_or(usize::MAX);
+        let open = usize::try_from(self.open.load(Ordering::Relaxed)).unwrap_or(usize::MAX);
+        size.saturating_sub(self.pool.num_idle()) > open
+    }
 }
 
 impl hallkeep_core::Storage for Store {
@@ -95,10 +107,5 @@ impl Store {
             open,
             ..self.clone()
         }
-    }
-
-    /// For what the API reads, and for whom a key belongs to.
-    fn for_reading(&self) -> Self {
-        self.over(&self.reading)
     }
 }
