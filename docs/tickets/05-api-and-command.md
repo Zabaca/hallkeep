@@ -42,7 +42,7 @@ Built 2026-12-24. 24 routes under `/api/v1`, their description at `/api/openapi.
 
 | | |
 |---|---|
-| Tests | 12 in `api`, 10 in `cli`, 120 in `store`, 83 in `hallkeep`, of which 22 are for the API and 8 for the command. `scripts/check` is clean on Postgres 18, the pages in a browser too |
+| Tests | 12 in `api`, 10 in `cli`, 120 in `store`, 84 in `hallkeep`, of which 22 are for the API and 8 for the command. `scripts/check` is clean on Postgres 18, the pages in a browser too |
 | The two walking tests | Each fails when a permission is taken away: with one route declared to need less, the table no longer fits `NEEDS`; with the check left out, a member gets an answer. With only the declaration changed, the store still refused the change |
 | Mutants | 204 on this ticket's lines in `core` and `store`. Three survived, and showed two things no test looked at: that ending a key is written down once, and that an app without a secret cannot turn PKCE off. Both have a test now. `api` and `cli` are not in `scripts/mutants` |
 | Done when | One test starts the program on an empty database, sets it up through its pages, and from then on uses only the command: a key, an app, a group, access, and the audit log with who did it |

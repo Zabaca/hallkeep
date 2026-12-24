@@ -69,6 +69,9 @@ async fn styles_and_the_script_are_kept_and_everything_they_name_is_there() {
     assert_eq!(paths.len(), 4);
     let fonts = browser.get(&paths[0]).await;
     let folder = paths[0].trim_end_matches("/styles/fonts.css").to_owned();
+    let version = folder.strip_prefix("/assets/").unwrap();
+    let is_hex = |letter: char| letter.is_ascii_hexdigit();
+    assert!(version.len() == 16 && version.chars().all(is_hex));
     for part in fonts.body.split("url(\"..").skip(1) {
         paths.push(format!("{folder}{}", part.split_once('"').unwrap().0));
     }
@@ -95,6 +98,21 @@ async fn styles_and_the_script_are_kept_and_everything_they_name_is_there() {
         let asset = browser.get(&format!("{folder}/{none}")).await;
         assert_eq!(asset.status, 404, "{none}");
     }
+}
+
+/// The words of a refusal are put in at the end, and what was said on the way there has to stay.
+#[tokio::test]
+async fn a_refusal_keeps_the_cookie_and_the_methods() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let first = server.browser().get("/recover/x").await;
+    assert_eq!(first.status, 404);
+    let cookie = first.header("set-cookie");
+    assert!(cookie.starts_with("__Host-hk_browser="), "{cookie}");
+    let mut browser = server.browser();
+    browser.get("/sign-in").await;
+    let wrong = browser.get("/sign-out").await;
+    assert_eq!((wrong.status, wrong.header("allow")), (405, "POST"));
 }
 
 /// Refusal R9: the cookie of a session is another one after each sign-in, and is worth nothing after
@@ -144,6 +162,7 @@ async fn a_session_cookie_is_new_with_each_sign_in_and_over_with_sign_out() {
     // The other browser is still signed in.
     assert_eq!(fixed.get("/apps").await.status, 200);
     assert_eq!(fixed.get("/sign-in").await.onward(), "/apps");
+    assert_eq!(fixed.get("/").await.onward(), "/apps");
 }
 
 impl Browser {
@@ -259,6 +278,9 @@ async fn what_cannot_be_read_is_refused_and_nothing_breaks() {
             (400, "request_unreadable")
         );
     }
+    // The longest there may be is 64 KB.
+    let fits = json!({ "form": form, "data": { "request": "a".repeat(60_000) } });
+    assert_eq!(browser.post("/sign-in/start", &fits).await.status, 200);
     let long = json!({ "form": form, "data": { "request": "a".repeat(70_000) } });
     let answer = browser.post("/sign-in/start", &long).await;
     assert_eq!(

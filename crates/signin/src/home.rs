@@ -95,6 +95,10 @@ pub async fn no_access<S: Storage>(
     })
 }
 
+fn is_fresh(signed_in_at: OffsetDateTime, now: OffsetDateTime) -> bool {
+    now - signed_in_at < FRESH_FOR
+}
+
 /// Someone who showed a moment ago all that it takes to be them.
 async fn fresh<S: Storage>(
     app: &App<S>,
@@ -107,7 +111,7 @@ async fn fresh<S: Storage>(
     let decided = decide_fully_signed_in(&app.storage, session.person, session.id, now).await;
     let full = decided.map_err(Problem::failed)?.ok();
     Ok(full
-        .filter(|full| full.auth_time() > now - FRESH_FOR)
+        .filter(|full| is_fresh(full.auth_time(), now))
         .map(|full| (session, full)))
 }
 
@@ -191,4 +195,18 @@ pub async fn passkey_finish<S: Storage>(
         return Err(Problem::SignInAgain);
     }
     Ok(go(&here.link("/apps"), None))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sign_in_is_fresh_for_less_than_a_quarter_of_an_hour() {
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let second = Duration::seconds(1);
+        assert!(is_fresh(now, now));
+        assert!(is_fresh(now - FRESH_FOR + second, now));
+        assert!(!is_fresh(now - FRESH_FOR, now));
+    }
 }

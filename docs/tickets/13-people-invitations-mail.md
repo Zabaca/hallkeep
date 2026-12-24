@@ -1,0 +1,19 @@
+# 13. People, invitations and mail
+
+**Outcome:** an admin or an agent adds a colleague by address, and that person is in within two minutes.
+
+**Read:** ADR 0002, `docs/design.md`.
+
+**Owns:** its modules in `api`, `signin` and `store`; the mail sender; refusals R12, R14, R19 as far as invitations go.
+
+## Build
+
+- **Invitations:** to an address, with groups and a role not above the inviter's own. A link good for seven days and for one use; sent by mail, or shown once to be passed on by hand when no mail is set up. Someone who is here already accepts with their own sign-in and does not make a second self. An invitation can be ended and sent again.
+- **An address is verified** only by a link or a code sent to it. An invitation passed on by hand verifies nothing. The owner made at setup gets a way to verify theirs.
+- **People in the API:** invite, list, show, change the name and address an organization shows, end a membership, begin one again. Beginning again is by invitation, brings no old groups, access or outside login back, and keeps the id apps know the person by.
+- **Mail:** SMTP by settings or variables, with TLS required unless switched off by name; a test message that says in plain words what is wrong. Text and simple HTML, no pictures or tracking. Every link from the stored issuer. Sending is a job.
+- Without mail everything still works by links that are passed on, and says so.
+
+## Done when
+
+A test mail server receives an invitation, and a browser goes from its link to signed in to an app. The same for someone who already belongs to another organization. No answer tells an admin that an address is known elsewhere.

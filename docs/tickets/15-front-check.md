@@ -1,0 +1,20 @@
+# 15. The front check
+
+**Outcome:** an app that knows nothing of single sign-on is closed to everyone but those chosen, by a proxy asking Hallkeep about each request.
+
+**Read:** ADRs 0004, 0007; `docs/research/architecture-from-rivals.md` section 4; `docs/research/proving-it.md`.
+
+**Owns:** `crates/front-check`, its modules in `store` and `api`, examples under `docs/front-check`; refusals R15, R16.
+
+## Build
+
+- One address for each proxy's way of asking: nginx `auth_request`, Caddy `forward_auth`, Traefik `forwardAuth`, Envoy `ext_authz` over HTTP. An app is found by its registered host, and never by what a visitor sent if the proxy did not say it.
+- **Signing in** goes through the same authorize path as an OIDC app, and ends in a cookie on the app's own host, for that app and that host only. It is worth nothing at Hallkeep or at another app.
+- **Every request** asks the decision again. Measure what that costs behind each proxy; nothing about access is cached unless the measurement says it must, and then for the lead to decide.
+- **What the app receives:** headers for the person's id, name, address, groups and roles, and one signed token. The examples remove the same headers when a visitor sends them, and a setting checks that a proxy really does so.
+- Paths open to everyone, by exact path or prefix, compared after the path was put in its plain form. Something that asks for JSON gets 401 and not a redirect. WebSockets work.
+- A header that says which proxy may be believed is wrong by default: the operator names the proxy's address or gives it a key.
+
+## Done when
+
+The same set of tests runs behind the four real proxies in containers, in CI: let in, turned away, access ended between two requests, forged headers, encoded paths, a broken cookie, two cookies of one name, a very long address.

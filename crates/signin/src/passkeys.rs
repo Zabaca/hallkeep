@@ -80,7 +80,7 @@ impl Passkeys {
     }
 
     /// Checks an answer against what is known of the passkey, and gives what is known of it now.
-    /// None when it does not fit, or nobody has it.
+    /// None when it does not fit. Without anything known it takes as long, and is worth nothing.
     pub fn check(
         &self,
         answer: &PublicKeyCredential,
@@ -95,12 +95,11 @@ impl Passkeys {
             .0
             .finish_discoverable_authentication_v2(answer, state, &passkey);
         match checked {
-            Ok(result) if known.is_some() => {
+            Ok(result) => {
                 passkey.update_credential(&result);
                 let known = serde_json::to_string(&passkey);
                 known.map(Some).map_err(Problem::failed)
             }
-            Ok(_) => Ok(None),
             Err(error) => {
                 // The kind of fault, which holds nothing of what was sent.
                 tracing::info!("a passkey was refused: {error:?}");

@@ -38,10 +38,11 @@ Built 2026-12-24. `hallkeep serve` answers on its address, with setup, passkeys,
 
 | | |
 |---|---|
-| Tests | 33 in `core`, 59 in `keys`, 7 in `signin`, 118 in `store`, 52 in `hallkeep`. `scripts/check` is clean on Postgres 18 |
+| Tests | 33 in `core`, 59 in `keys`, 9 in `signin`, 117 in `store`, 53 in `hallkeep`. `scripts/check` is clean on Postgres 18 |
 | In Chromium, with its virtual passkey | 9 tests in `tests/browser`: empty database to signed in, out and in again; setup by keyboard alone; recovery; a second passkey; and every page at 360 and 1440 px, light and dark, with no fault found by axe, no sideways scrolling and nothing stopped by the content security policy |
 | By eye | Pictures of 11 pages in those four forms (`bun run shots` in `tests/browser`), beside the design |
 | By hand | Missing and wrong settings are listed together. `serve` on an empty database prints its link, answers the health addresses and stops on SIGTERM. It held 18.6 MB after a few pages (debug build, arm64 Mac, one reading) |
+| Lines broken on purpose | `scripts/mutants` found six that no test noticed in `signin`. They have tests now, or are gone because they did nothing |
 | Not checked | A real phone or security key, Safari and Firefox, a real screen reader, a proxy in front |
 
 **Decided here**
@@ -60,7 +61,7 @@ Built 2026-12-24. `hallkeep serve` answers on its address, with setup, passkeys,
 
 - `core`: the `SignIns` trait and its types, two ids, four kinds of audit event, `Session::tells_of`. `signin` may not use `store`, so what it asks for has to be there.
 - `keys`: two kinds of token, the form token, reference numbers, and the cookies' names and attributes.
-- `scripts/check` and CI run the browser tests. CI now also runs for the three places in `console/` that the pages include.
+- `scripts/check` and CI run the browser tests. The mutants of a pull request run to the end when one part fails, so that one run names them all. CI now also runs for the three places in `console/` that the pages include.
 
 **Left**
 
