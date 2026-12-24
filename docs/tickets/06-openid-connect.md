@@ -19,6 +19,7 @@
 - **Refusals people see:** no redirect to an address that is not registered. The page says what happened in plain words, whether their account is fine, and gives a reference. The audit log holds what was sent and what is allowed. No access: "You are signed in as ..., but you do not have access to ...", with a way to switch person. The page never lists groups, rules or allowed addresses.
 - The audit log says a sign-in was **issued** to an app, since we cannot see the app accept it.
 - CORS on token, userinfo, keys and discovery only, for the app's registered origins.
+- Tabs opened at once by a browser without our cookie each get another one, and the last wins, so the first tab's request is lost and it ends on the apps page. Restored tabs do this. Make each find its own request again, with a test of two.
 
 ## Done when
 
