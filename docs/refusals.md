@@ -34,4 +34,4 @@ Tests run against a fixture of two organizations with a person in both. Every AP
 | R26 | An agent's risky change without approval; an agent approving, or turning approval off | |
 | R27 | Applying a plan after what it read has changed; a plan from another organization | |
 | R28 | Starting without the key ring, with the wrong one, or with a database role that skips row security | |
-| R29 | A value encrypted for one row or purpose, opened as another | |
+| R29 | A value encrypted for one row or purpose, opened as another | `keys`: `a_sealed_value_moved_elsewhere_does_not_open`, `a_sealed_value_with_any_bit_flipped_does_not_open`, `another_ring_does_not_open_a_sealed_value`, `a_private_key_opens_only_in_its_own_row` |
