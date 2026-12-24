@@ -15,9 +15,9 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 02 | Schema, organization walls, two-organization fixture | 01 | merged |
 | 03a | The keys crate | 01 | merged |
 | 03 | Sessions and `decide_access` | 02, 03a | merged |
-| 04 | First admin with a passkey, sign-in pages | 03 | review |
-| 05 | API and command line: add an app, give access | 03 | doing |
-| 06 | OpenID Connect: code flow, discovery, userinfo | 05 | todo |
+| 04 | First admin with a passkey, sign-in pages | 03 | merged |
+| 05 | API and command line: add an app, give access | 03 | review |
+| 06 | OpenID Connect: code flow, discovery, userinfo | 05 | doing |
 | 07 | Container image, real Grafana, OpenID suite | 06 | todo |
 | | **2. Company login** | | |
 | 10 | Contract: schema, types, routes, dependencies for stage 2 | 07 | todo |
