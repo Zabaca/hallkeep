@@ -1205,7 +1205,9 @@ dependencies = [
 name = "hallkeep"
 version = "0.0.0"
 dependencies = [
+ "aws-lc-rs",
  "axum",
+ "base64 0.23.1",
  "clap",
  "hallkeep-api",
  "hallkeep-cli",
@@ -1214,6 +1216,9 @@ dependencies = [
  "hallkeep-oidc",
  "hallkeep-signin",
  "hallkeep-store",
+ "hyper",
+ "hyper-util",
+ "reqwest",
  "serde_json",
  "tempfile",
  "thiserror 2.0.24",
@@ -1308,12 +1313,14 @@ version = "0.0.0"
 dependencies = [
  "askama",
  "axum",
+ "base64 0.23.1",
  "hallkeep-core",
  "hallkeep-keys",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
  "time",
+ "tokio",
  "tracing",
  "url",
  "uuid",

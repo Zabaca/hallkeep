@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Goes through the sign-in pages in a real browser, against the real program (tests/browser). What is
+# given goes to Playwright: `scripts/test-browser -g keyboard`. Needs bun, and Postgres like
+# scripts/check.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+HALLKEEP_TEST_DATABASE_URL="${HALLKEEP_TEST_DATABASE_URL:-$(scripts/test-postgres)}"
+export HALLKEEP_TEST_DATABASE_URL
+
+cargo build --quiet --locked --package hallkeep
+cd tests/browser
+bun install --frozen-lockfile --silent
+# A machine that has the browser already is left as it is.
+bunx playwright install chromium-headless-shell
+exec bunx playwright test "$@"

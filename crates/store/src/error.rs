@@ -15,7 +15,8 @@ pub enum Error {
         "The database cannot be reached, and nothing was changed. Try again in a moment. If this goes on, check that Postgres is running and that Hallkeep can reach it."
     )]
     Unavailable,
-    /// Every connection was in use for as long as one was waited for. Nothing was done.
+    /// Every connection was in use for as long as one was waited for, or a query took longer than any
+    /// should. Nothing was done.
     #[error(
         "Hallkeep is doing as much at once as it can, and nothing was changed. Try again in a moment. If this goes on, look for what keeps the database busy."
     )]
@@ -154,6 +155,8 @@ fn from_database(error: &dyn DatabaseError) -> Error {
     let constraint = error.constraint().unwrap_or_default();
     match state.as_str() {
         "23503" => return Error::Reference,
+        // It ran into the limit on a statement. Another try would take as long.
+        "57014" => return Error::Busy,
         // Whoever has left is not in the organization either, and what has ended is not there.
         "23001" if constraint.ends_with("_ended") => return Error::Reference,
         // Postgres keeps every character in a text but this one.

@@ -115,6 +115,10 @@ _Avoid_: Elevation, re-authentication
 How a person who lost their sign-in methods gets a new one, always through their own verified address.
 _Avoid_: Reset (an admin cannot reset another person)
 
+**Pending request**:
+What someone was on their way to when they were asked to sign in, kept until they are there. Only the browser it was made for can go on with it.
+_Avoid_: Return address, flow, transaction
+
 **Session**:
 A person's signed-in state with Hallkeep in one browser. An app keeps a session of its own, which can outlast it.
 _Avoid_: Token
@@ -145,6 +149,14 @@ _Avoid_: Admin UI, dashboard
 **Issuer**:
 The one permanent public address of an installation, which apps know it by and check.
 _Avoid_: Base URL, domain
+
+**Setup link**:
+The address, printed at the machine itself, at which the first organization and its owner are made. It works once, and not at all once that has been done.
+_Avoid_: Bootstrap token, first-run wizard
+
+**Recovery link**:
+The address, printed at the machine itself, with which an owner who lost their passkeys makes a new one. For everyone else, and for an owner with a verified address, there is **recovery**.
+_Avoid_: Magic link, reset link
 
 **Key ring**:
 The secret, kept outside the database, that opens what the database holds encrypted. It holds one or more **ring keys**; the newest encrypts, any opens.

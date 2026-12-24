@@ -19,3 +19,49 @@
 ## Done when
 
 A browser test (Playwright with its virtual passkey, in `tests/browser`, run by `bun` or `npm`, in CI) goes from an empty database to signed in, signs out and in again. The refusal rows are tested against the API directly. With hostile `Host` and `X-Forwarded-Host` headers every link still shows the stored issuer.
+
+## Result
+
+Built 2026-12-24. `hallkeep serve` answers on its address, with setup, passkeys, sign-in, sign-out, the apps page and the no access page; `hallkeep setup-link` and `hallkeep recover-owner`. Migration `0003`. How to try it is in the README.
+
+**For the tickets that build on it**
+
+| Ticket | What it needs to know |
+|---|---|
+| 05 | An app has no launch address yet, so the apps page names the apps and links to none |
+| 06 | To send someone to sign in: `SignIns::keep_request` with a path to come back to, then `/sign-in?request=<id>`. They return to that path with the same id. When the decision refuses, send them to `/no-access?request=<id>`, which decides again itself and writes the refusal down. The request stays until its hour is over, so whoever issues a code has to make it count once |
+| 06, 07, 13 | The owner's email address is stored as typed and not verified. Nothing may match on it or hand it to an app as verified |
+| 07 | The program speaks `http` and expects a proxy in front for `https`. The proxy needs no special headers |
+| 25 | A passkey can be added, not listed or removed. After a recovery the old passkeys go on working, and the page says so |
+
+**Checked**
+
+| | |
+|---|---|
+| Tests | 28 in `core`, 59 in `keys`, 7 in `signin`, 105 in `store`, 50 in `hallkeep`. `scripts/check` is clean on Postgres 18 |
+| In Chromium, with its virtual passkey | 9 tests in `tests/browser`: empty database to signed in, out and in again; setup by keyboard alone; recovery; a second passkey; and every page at 360 and 1440 px, light and dark, with no fault found by axe, no sideways scrolling and nothing stopped by the content security policy |
+| By eye | Pictures of 11 pages in those four forms (`bun run shots` in `tests/browser`), beside the design |
+| By hand | Missing and wrong settings are listed together. `serve` on an empty database prints its link, answers the health addresses and stops on SIGTERM. It held 18.6 MB after a few pages (debug build, arm64 Mac, one reading) |
+| Not checked | A real phone or security key, Safari and Firefox, a real screen reader, a proxy in front |
+
+**Decided here**
+
+- *A request's id is in the address, its contents are not.* The id is worth nothing without the browser's own cookie (ADR 0008).
+- *Adding a passkey* needs a sign-in made here in the last 15 minutes. An outside login does not count, as ADR 0007 asks.
+- *The setup link goes to standard output and not to the log,* since logs are often sent elsewhere. An earlier link stays good for its hour, because another copy may have shown it.
+- *`serve` does not start with another public address than the stored one,* and says which it is.
+- *A person and a passkey nobody knows* get the same answer, after the same work: the signature is checked against a key that nobody has.
+- *Time limits:* 20 seconds for a request, 15 for a query, after which the database ends it, and 2 for a pooled connection to show that it still answers.
+- *On `http://localhost`* the cookies have neither the `__Host-` prefix nor `Secure`, which not every browser takes there.
+
+**Changed outside this ticket's files**
+
+- `core`: the `SignIns` trait and its types, two ids, four kinds of audit event. `signin` may not use `store`, so what it asks for has to be there.
+- `keys`: two kinds of token, the form token, reference numbers, and the cookies' names and attributes.
+- `scripts/check` and CI run the browser tests. CI now also runs for the three places in `console/` that the pages include.
+
+**Left**
+
+- No limit on tries (R25). Each refused passkey writes an audit entry, and anyone can cause them. So does each view of the no access page.
+- Someone who reads an answer very slowly holds a connection; only requests have a time limit.
+- "Ask for access" from the design is not built, since nothing receives it yet.

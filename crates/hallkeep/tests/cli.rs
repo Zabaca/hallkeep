@@ -166,30 +166,24 @@ fn the_password_in_the_databases_address_is_never_shown() {
     }
 }
 
-/// `serve` with these as its key ring's variables, until it stops by itself.
-fn serve_refused(database_url: &str, ring: &[(&str, &str)]) -> String {
+const ADDRESS: (&str, &str) = ("HALLKEEP_PUBLIC_ADDRESS", "https://login.example.com");
+const LISTEN: (&str, &str) = ("HALLKEEP_LISTEN", "127.0.0.1:0");
+
+/// `serve` with these variables, until it stops by itself.
+fn serve_refused(variables: &[(&str, &str)]) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_hallkeep"))
         .arg("serve")
-        .env("HALLKEEP_DATABASE_URL", database_url)
-        .envs(ring.iter().copied())
+        .envs(variables.iter().copied())
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     String::from_utf8(out.stderr).unwrap()
 }
 
-#[tokio::test]
-async fn serve_starts_with_its_key_ring_and_stops_when_told() {
-    let database = TestDatabase::create().await;
-    let url = database.url();
-    let said = serve_refused(&url, &[]);
-    assert!(said.contains("[key_ring_not_given]"), "{said}");
-
-    let ring = KeyRing::new_line().unwrap();
-    let mut running = Command::new(env!("CARGO_BIN_EXE_hallkeep"))
+/// Its log until it has started, and what it says when it is stopped.
+fn serve_and_stop(command: &mut Command) -> (String, String) {
+    let mut running = command
         .arg("serve")
-        .env("HALLKEEP_DATABASE_URL", &url)
-        .env(KeyRing::VARIABLE, ring.as_str())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -204,13 +198,134 @@ async fn serve_starts_with_its_key_ring_and_stops_when_told() {
     assert!(stopped.success());
     let out = running.wait_with_output().unwrap();
     assert!(out.status.success(), "{out:?}");
-    assert_eq!(
-        String::from_utf8_lossy(&out.stdout).trim(),
-        "Hallkeep has stopped."
-    );
+    let rest: Vec<_> = lines.map(Result::unwrap).collect();
+    let said = String::from_utf8(out.stdout).unwrap();
+    assert!(said.trim().ends_with("Hallkeep has stopped."), "{said}");
+    (format!("{started}\n{}", rest.join("\n")), said)
+}
+
+#[tokio::test]
+async fn serve_starts_with_its_key_ring_and_stops_when_told() {
+    let database = TestDatabase::create().await;
+    let url = database.url();
+    let settings = [("HALLKEEP_DATABASE_URL", url.as_str()), ADDRESS, LISTEN];
+    let said = serve_refused(&settings);
+    assert!(said.contains("[key_ring_not_given]"), "{said}");
+    // Without the ring the database is not even set up.
+    let schema = "SELECT to_regnamespace('hallkeep') IS NULL";
+    assert_eq!(database.value(schema).await, "true");
+
+    let ring = KeyRing::new_line().unwrap();
+    let mut serve = Command::new(env!("CARGO_BIN_EXE_hallkeep"));
+    serve.envs(settings).env(KeyRing::VARIABLE, ring.as_str());
+    let (log, said) = serve_and_stop(&mut serve);
+    // The setup link is printed, and kept out of the log.
+    assert!(said.contains("https://login.example.com/setup/hk_setup_"));
+    assert!(!log.contains("hk_setup_"), "{log}");
 
     let other = KeyRing::new_line().unwrap();
-    let said = serve_refused(&url, &[(KeyRing::VARIABLE, other.as_str())]);
+    let ring_given = [(KeyRing::VARIABLE, other.as_str())];
+    let said = serve_refused(&[settings.as_slice(), &ring_given].concat());
     assert!(said.contains("[key_ring_wrong]"), "{said}");
     assert!(!said.contains(other.trim()) && !said.contains(ring.trim()));
+}
+
+#[test]
+fn serve_says_all_that_is_missing_or_wrong_at_once() {
+    let said = serve_refused(&[]);
+    assert!(said.contains("3 settings are missing or wrong"), "{said}");
+    for setting in ["DATABASE_URL", "KEY_RING", "PUBLIC_ADDRESS"] {
+        assert!(
+            said.contains(&format!("Set HALLKEEP_{setting}"))
+                || said.contains("set HALLKEEP_KEY_RING_FILE")
+        );
+        assert!(said.contains(&format!("HALLKEEP_{setting}_FILE")), "{said}");
+    }
+    // What is given and wrong is not shown: it can be a secret in the wrong place.
+    let said = serve_refused(&[
+        ("HALLKEEP_DATABASE_URL", "postgres://hunter2@localhost/a"),
+        ("HALLKEEP_DATABASE_URL_FILE", "/hunter2"),
+        ("HALLKEEP_KEY_RING", "hunter2"),
+        ("HALLKEEP_PUBLIC_ADDRESS", "http://hunter2.example.com"),
+        ("HALLKEEP_LISTEN", "hunter2"),
+    ]);
+    for code in [
+        "4 settings",
+        "[setting_given_twice]",
+        "[key_ring_",
+        "[public_address_wrong]",
+        "[listen_wrong]",
+    ] {
+        assert!(said.contains(code), "{code} {said}");
+    }
+    assert!(!said.contains("hunter2"), "{said}");
+    let said = serve_refused(&[
+        ("HALLKEEP_DATABASE_URL_FILE", "/none/hunter2"),
+        ("HALLKEEP_LISTEN_FILE", "/none"),
+    ]);
+    assert_eq!(said.matches("[setting_unreadable]").count(), 2, "{said}");
+    assert!(!said.contains("hunter2"), "{said}");
+}
+
+#[tokio::test]
+async fn every_setting_is_read_from_a_file_or_a_flag() {
+    let database = TestDatabase::create().await;
+    let folder = folder();
+    let ring = KeyRing::new_line().unwrap();
+    let url = database.url();
+    let mut serve = Command::new(env!("CARGO_BIN_EXE_hallkeep"));
+    for (name, content) in [
+        ("HALLKEEP_DATABASE_URL", url.as_str()),
+        ("HALLKEEP_KEY_RING", ring.as_str()),
+        ADDRESS,
+        LISTEN,
+    ] {
+        let file = folder.path().join(name);
+        // As an editor leaves it, with a line break at the end.
+        std::fs::write(&file, format!("{content}\n")).unwrap();
+        std::fs::set_permissions(&file, PermissionsExt::from_mode(0o600)).unwrap();
+        serve.env(format!("{name}_FILE"), file);
+        // What compose files make of a variable that is not set.
+        serve.env(name, "");
+    }
+    serve.env("HALLKEEP_LOG_FORMAT", "json");
+    let (log, _) = serve_and_stop(&mut serve);
+    for line in log.lines() {
+        let line: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert_eq!(line["level"], "INFO");
+    }
+
+    let mut serve = Command::new(env!("CARGO_BIN_EXE_hallkeep"));
+    serve.env(KeyRing::VARIABLE, ring.as_str());
+    let out = serve
+        .args(["serve", "--database-url", &url, "--listen", "192.0.2.1:1"])
+        .args(["--public-address", ADDRESS.1])
+        .output()
+        .unwrap();
+    let said = String::from_utf8(out.stderr).unwrap();
+    assert!(said.contains("[listen_failed]"), "{said}");
+}
+
+#[tokio::test]
+async fn an_installation_does_not_start_at_another_address() {
+    let database = TestDatabase::create().await;
+    let url = database.url();
+    assert!(migrate(&[], &url).status.success());
+    database
+        .run("INSERT INTO issuers (id, origin, passkey_domain) VALUES (gen_random_uuid(), 'https://first.example.com', 'first.example.com')")
+        .await;
+    let ring = KeyRing::new_line().unwrap();
+    let mut settings = [
+        ("HALLKEEP_DATABASE_URL", url.as_str()),
+        (KeyRing::VARIABLE, ring.as_str()),
+        ADDRESS,
+        LISTEN,
+    ];
+    let said = serve_refused(&settings);
+    assert!(said.contains("[public_address_changed]"), "{said}");
+    assert!(said.contains("https://first.example.com"));
+    settings[2].1 = "https://first.example.com/";
+    let mut serve = Command::new(env!("CARGO_BIN_EXE_hallkeep"));
+    let (_, said) = serve_and_stop(serve.envs(settings));
+    assert_eq!(said.trim(), "Hallkeep has stopped.");
 }

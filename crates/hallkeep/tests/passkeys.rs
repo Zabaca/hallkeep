@@ -1,0 +1,428 @@
+//! What a passkey must be refused for (R24), and what nobody can tell from a refusal (R13), against
+//! the running program.
+
+#![cfg(test)]
+#![allow(clippy::string_slice, reason = "a test may panic")]
+
+mod support;
+
+use std::time::{Duration, Instant};
+
+use hallkeep_core::{PersonId, Sessions, SignedInBy};
+use hallkeep_keys::{RandomToken, TokenKind};
+use serde_json::{Value, json};
+use support::{Browser, Page, Passkey, SESSION, Server, text};
+use time::OffsetDateTime;
+
+/// Signs in with a passkey that something is wrong with.
+async fn refused(server: &Server, passkey: &mut Passkey) -> Page {
+    let mut browser = server.browser();
+    let answer = browser.sign_in("/sign-in", passkey).await;
+    assert_eq!(answer.status, 403, "{}", answer.body);
+    assert_eq!(answer.code(), "passkey_refused");
+    assert!(!browser.cookies.contains_key(SESSION));
+    answer
+}
+
+/// Each refusal is in the audit log under the number that the person was given.
+async fn noted(server: &Server, answer: &Page) -> String {
+    let reference = answer.json()["reference"].as_str().unwrap().to_owned();
+    let entry = format!(
+        "SELECT kind || ' ' || (details ->> 'why') || ' ' || (person_id IS NOT NULL)
+        FROM audit_log WHERE reference = '{reference}'"
+    );
+    server.database.value(entry).await
+}
+
+#[tokio::test]
+async fn a_passkey_that_lies_is_refused() {
+    let server = Server::start().await;
+    let (_, good) = server.set_up().await;
+    type Lie = fn(&mut Passkey);
+    let lies: [(&str, Lie); 6] = [
+        ("another origin", |key| {
+            key.origin = "https://login.example.com.evil.example".to_owned();
+        }),
+        ("another port", |key| {
+            key.origin = "https://login.example.com:8443".to_owned();
+        }),
+        ("another domain", |key| {
+            key.domain = "example.com".to_owned();
+        }),
+        ("no finger or PIN", |key| key.flags = 1),
+        ("nobody there", |key| key.flags = 4),
+        ("a bad signature", |key| key.spoil_signature = true),
+    ];
+    for (name, lie) in lies {
+        let mut passkey = good.clone();
+        lie(&mut passkey);
+        let answer = refused(&server, &mut passkey).await;
+        let entry = noted(&server, &answer).await;
+        assert_eq!(entry, "sign_in_refused passkey_failed true", "{name}");
+    }
+    let mut passkey = good;
+    let answer = server.browser().sign_in("/sign-in", &mut passkey).await;
+    assert_eq!(answer.onward(), "/apps");
+
+    // A copy of it is one use behind.
+    let mut copy = passkey.clone();
+    let answer = server.browser().sign_in("/sign-in", &mut passkey).await;
+    assert_eq!(answer.onward(), "/apps");
+    let answer = refused(&server, &mut copy).await;
+    let entry = noted(&server, &answer).await;
+    assert_eq!(entry, "sign_in_refused passkey_failed true");
+}
+
+#[tokio::test]
+async fn a_new_passkey_that_lies_is_not_kept() {
+    let server = Server::start().await;
+    type Lie = fn(&mut Passkey);
+    let lies: [Lie; 4] = [
+        |key| key.origin = "https://evil.example".to_owned(),
+        |key| key.domain = "evil.example".to_owned(),
+        |key| key.flags = 1,
+        |key| key.flags = 4,
+    ];
+    for lie in lies {
+        let mut passkey = Passkey::new();
+        lie(&mut passkey);
+        let mut browser = server.browser();
+        let link = server.setup_link();
+        let answer = browser.make(&link, support::owner(), &mut passkey).await;
+        assert_eq!(
+            (answer.status, answer.code().as_str()),
+            (422, "passkey_not_made")
+        );
+    }
+    assert_eq!(
+        server.database.value("SELECT count(*) FROM people").await,
+        "0"
+    );
+}
+
+/// A second person, with a passkey of their own.
+async fn second_person(server: &Server, passkey: &mut Passkey) {
+    let own = &passkey.handle;
+    let person = uuid(own);
+    let other = "019b4e6a-0000-7000-8000-000000000002";
+    let mut new = Passkey::new();
+    new.handle = other
+        .replace('-', "")
+        .as_bytes()
+        .chunks(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+        .collect();
+    let owner = format!("SELECT count(*) FROM people WHERE id = '{person}'");
+    assert_eq!(server.database.value(owner).await, "1");
+    server
+        .database
+        .run(format!(
+            "INSERT INTO people (id, name) VALUES ('{other}', 'Sam Ito')"
+        ))
+        .await;
+    *passkey = new;
+}
+
+fn uuid(bytes: &[u8]) -> String {
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    let part = |from: usize, to: usize| &hex[from..to];
+    [
+        part(0, 8),
+        part(8, 12),
+        part(12, 16),
+        part(16, 20),
+        part(20, 32),
+    ]
+    .join("-")
+}
+
+#[tokio::test]
+async fn a_passkey_signs_in_nobody_but_its_own_person() {
+    let server = Server::start().await;
+    let (_, owners) = server.set_up().await;
+    let mut second = owners.clone();
+    second_person(&server, &mut second).await;
+
+    // The owner's passkey, saying that it is the second person's.
+    let mut moved = owners.clone();
+    moved.handle = second.handle.clone();
+    let answer = refused(&server, &mut moved).await;
+    let unknown = "sign_in_refused passkey_unknown false";
+    assert_eq!(noted(&server, &answer).await, unknown);
+
+    // One nobody has, saying that it is the owner's, also under the id of the owner's own.
+    let mut made_up = Passkey::new();
+    made_up.handle = owners.handle.clone();
+    let answer = refused(&server, &mut made_up).await;
+    assert_eq!(noted(&server, &answer).await, unknown);
+    made_up.id = owners.id.clone();
+    let answer = refused(&server, &mut made_up).await;
+    let failed = "sign_in_refused passkey_failed true";
+    assert_eq!(noted(&server, &answer).await, failed);
+
+    // One that does not say whose it is.
+    for handle in [vec![], vec![0; 16], vec![7; 5]] {
+        let mut nameless = owners.clone();
+        nameless.handle = handle;
+        let answer = refused(&server, &mut nameless).await;
+        assert_eq!(noted(&server, &answer).await, unknown);
+    }
+}
+
+/// Refusal R13. What differs between the two answers is only the number.
+#[tokio::test]
+async fn nobody_can_tell_whether_a_passkey_is_known() {
+    let server = Server::start().await;
+    let (_, known) = server.set_up().await;
+    let mut known = Passkey {
+        spoil_signature: true,
+        ..known
+    };
+    let mut unknown = Passkey::new();
+    unknown.handle = vec![9; 16];
+    let without_number = |page: &Page| {
+        let mut body = page.json();
+        assert_eq!(body["reference"].take().as_str().unwrap().len(), 9);
+        let names: Vec<_> = page.headers.keys().map(ToString::to_string).collect();
+        (page.status, names, body)
+    };
+    let (mut quickest_known, mut quickest_unknown) = (Duration::MAX, Duration::MAX);
+    for _ in 0..20 {
+        let mut answers = Vec::new();
+        for (passkey, quickest) in [
+            (&mut known, &mut quickest_known),
+            (&mut unknown, &mut quickest_unknown),
+        ] {
+            let mut browser = server.browser();
+            let (form, asked) = browser.start("/sign-in", json!({})).await;
+            let used = passkey.sign(&asked["options"]);
+            let started = Instant::now();
+            let answer = browser.finish("/sign-in", &form, &asked, used).await;
+            *quickest = started.elapsed().min(*quickest);
+            answers.push(without_number(&answer));
+        }
+        assert_eq!(answers[0], answers[1]);
+    }
+    // The quickest of many has the least noise in it. Leaving out the check for one of them would
+    // make it several times quicker.
+    let ratio = quickest_known.as_secs_f64() / quickest_unknown.as_secs_f64();
+    assert!(
+        (0.6..1.7).contains(&ratio),
+        "{quickest_known:?} {quickest_unknown:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_answer_counts_once_in_time_and_in_the_browser_that_was_asked() {
+    let server = Server::start().await;
+    let (_, mut passkey) = server.set_up().await;
+    let mut browser = server.browser();
+    let (form, asked) = browser.start("/sign-in", json!({})).await;
+    let used = passkey.sign(&asked["options"]);
+
+    // Another browser that has seen everything but the cookie.
+    let mut thief = server.browser();
+    let own_form = thief.get("/sign-in").await.form_token();
+    let stolen = thief
+        .finish("/sign-in", &own_form, &asked, used.clone())
+        .await;
+    assert_eq!(
+        (stolen.status, stolen.code().as_str()),
+        (409, "passkey_step_over")
+    );
+    let stolen = thief.finish("/sign-in", &form, &asked, used.clone()).await;
+    assert_eq!(stolen.code(), "page_out_of_date");
+
+    let mut tries = tokio::task::JoinSet::new();
+    for _ in 0..50 {
+        let (mut browser, form) = (browser.clone(), form.clone());
+        let (asked, used) = (asked.clone(), used.clone());
+        tries.spawn(async move { browser.finish("/sign-in", &form, &asked, used).await.status });
+    }
+    let mut answers = tries.join_all().await;
+    answers.sort_unstable();
+    assert_eq!((answers[0], answers[1], answers[49]), (200, 409, 409));
+
+    let (form, asked) = browser.start("/sign-in", json!({})).await;
+    let used = passkey.sign(&asked["options"]);
+    server
+        .database
+        .run("UPDATE passkey_steps SET expires_at = now() - interval '1 minute'")
+        .await;
+    let late = browser.finish("/sign-in", &form, &asked, used).await;
+    assert_eq!(late.code(), "passkey_step_over");
+
+    // An answer to an earlier question, sent as the answer to this one.
+    let (_, before) = browser.start("/sign-in", json!({})).await;
+    let old = passkey.sign(&before["options"]);
+    let (form, asked) = browser.start("/sign-in", json!({})).await;
+    let replayed = browser.finish("/sign-in", &form, &asked, old).await;
+    assert_eq!(replayed.code(), "passkey_refused");
+}
+
+#[tokio::test]
+async fn a_disabled_person_is_told_only_after_their_passkey_was_right() {
+    let server = Server::start().await;
+    let (_, mut passkey) = server.set_up().await;
+    server
+        .database
+        .run("UPDATE people SET disabled_at = now()")
+        .await;
+    let mut browser = server.browser();
+    let answer = browser.sign_in("/sign-in", &mut passkey).await;
+    assert_eq!(
+        (answer.status, answer.code().as_str()),
+        (403, "person_disabled")
+    );
+    assert!(!browser.cookies.contains_key(SESSION));
+    let entry = noted(&server, &answer).await;
+    assert_eq!(entry, "sign_in_refused person_disabled true");
+    passkey.spoil_signature = true;
+    refused(&server, &mut passkey).await;
+}
+
+#[tokio::test]
+async fn a_browser_is_asked_for_a_passkey_that_needs_no_address() {
+    let server = Server::start().await;
+    let link = server.setup_link();
+    let mut browser = server.browser();
+    let (_, asked) = browser.start(&link, support::owner()).await;
+    let selection = &asked["options"]["authenticatorSelection"];
+    assert_eq!(selection["residentKey"], "required");
+    assert_eq!(selection["requireResidentKey"], true);
+    assert_eq!(selection["userVerification"], "required");
+    assert_eq!(asked["options"]["rp"]["id"], "login.example.com");
+
+    let mut passkey = Passkey::new();
+    browser.make(&link, support::owner(), &mut passkey).await;
+    let (_, asked) = server.browser().start("/sign-in", json!({})).await;
+    assert_eq!(asked["options"]["userVerification"], "required");
+    assert_eq!(asked["options"]["allowCredentials"], json!([]));
+    // What is needed to check the answer stays here.
+    let names: Vec<_> = asked.as_object().unwrap().keys().collect();
+    assert_eq!(names, ["options", "step"]);
+}
+
+/// The browser's session with its sign-in moved into the past.
+async fn age(server: &Server, minutes: u32) {
+    let sql = format!("UPDATE session_proofs SET proven_at = now() - interval '{minutes} minutes'");
+    server.database.run(sql).await;
+}
+
+#[tokio::test]
+async fn another_passkey_is_added_by_someone_who_just_signed_in() {
+    let server = Server::start().await;
+    let (mut browser, mut first) = server.set_up().await;
+    let mut second = Passkey::new();
+    let fields = json!({ "name": "Phone" });
+    let (_, asked) = browser.start("/passkeys/new", fields.clone()).await;
+    let excluded = &asked["options"]["excludeCredentials"][0]["id"];
+    assert_eq!(excluded, &Value::from(text(&first.id)));
+    let done = browser
+        .make("/passkeys/new", fields.clone(), &mut second)
+        .await;
+    assert_eq!(done.onward(), "/apps");
+    let form = browser.get("/passkeys/new").await.form_token();
+    let nameless = json!({ "form": form, "data": { "name": " " } });
+    let nameless = browser.post("/passkeys/new/start", &nameless).await;
+    assert_eq!(nameless.code(), "fields_wrong");
+    let answer = server.browser().sign_in("/sign-in", &mut second).await;
+    assert_eq!(answer.onward(), "/apps");
+
+    // After a quarter of an hour they are asked again first, and come back to the same page.
+    let (form, asked) = browser.start("/passkeys/new", fields.clone()).await;
+    let made = Passkey::new().make(&asked["options"]);
+    age(&server, 16).await;
+    let late = browser.finish("/passkeys/new", &form, &asked, made).await;
+    assert_eq!(late.code(), "sign_in_again");
+    let sent = json!({ "form": form, "data": fields });
+    let late = browser.post("/passkeys/new/start", &sent).await;
+    assert_eq!(late.code(), "sign_in_again");
+    let to = browser.get("/passkeys/new").await.onward();
+    assert!(to.starts_with("/sign-in?request="), "{to}");
+    let back = browser.sign_in(&to, &mut first).await.onward();
+    assert!(back.starts_with("/passkeys/new?request="), "{back}");
+    assert_eq!(browser.get(&back).await.status, 200);
+    age(&server, 14).await;
+    assert_eq!(browser.get("/passkeys/new").await.status, 200);
+
+    // Nobody who is not signed in adds one, and the word of an outside login is not enough.
+    let mut stranger = server.browser();
+    let form = stranger.get("/sign-in").await.form_token();
+    let sent = json!({ "form": form, "data": { "name": "Phone" } });
+    let answer = stranger.post("/passkeys/new/start", &sent).await;
+    assert_eq!(answer.code(), "sign_in_again");
+    let organization = server.database.value("SELECT id FROM organizations").await;
+    let by = SignedInBy::OutsideLogin(organization.parse().unwrap());
+    adopt(&server, &mut browser, &first.handle, by).await;
+    assert_eq!(browser.get("/apps").await.status, 200);
+    let to = browser.get("/passkeys/new").await.onward();
+    assert!(to.starts_with("/sign-in?request="), "{to}");
+}
+
+/// Puts a session of this person's into the browser, as another way to sign in would.
+async fn adopt(server: &Server, browser: &mut Browser, handle: &[u8], by: SignedInBy) {
+    let token = RandomToken::new(TokenKind::Session).unwrap();
+    let person = PersonId::from_uuid(uuid(handle).parse().unwrap());
+    let (hash, now) = (*token.hash().as_bytes(), OffsetDateTime::now_utc());
+    let started = server.store.start_session(person, by, hash, now).await;
+    assert!(started.unwrap().is_some());
+    let token = token.expose().to_owned();
+    assert!(browser.cookies.insert(SESSION.to_owned(), token).is_some());
+}
+
+/// Someone begins to add a passkey, and before they finish another person signs in there.
+#[tokio::test]
+async fn a_passkey_is_added_only_to_the_person_who_asked() {
+    let server = Server::start().await;
+    let (mut browser, owners) = server.set_up().await;
+    let mut second = owners.clone();
+    second_person(&server, &mut second).await;
+    let (form, asked) = browser
+        .start("/passkeys/new", json!({ "name": "Phone" }))
+        .await;
+    let made = Passkey::new().make(&asked["options"]);
+    adopt(&server, &mut browser, &second.handle, SignedInBy::Passkey).await;
+    let answer = browser.finish("/passkeys/new", &form, &asked, made).await;
+    assert_eq!(answer.code(), "passkey_step_over");
+    assert_eq!(
+        server.database.value("SELECT count(*) FROM passkeys").await,
+        "1"
+    );
+}
+
+/// The state of one button is no good for another.
+#[tokio::test]
+async fn a_step_is_good_only_for_its_own_button() {
+    let server = Server::start().await;
+    let (mut browser, mut passkey) = server.set_up().await;
+    let recover = support::link_in(&support::run(&server.database, &["recover-owner"]).1).unwrap();
+    let fields = json!({ "name": "Phone" });
+    let begin = async |browser: &mut Browser, path: &str| {
+        let fields = match path {
+            "/passkeys/new" => fields.clone(),
+            "/sign-in" => json!({}),
+            _ => json!(null),
+        };
+        let form = browser.get("/passkeys/new").await.form_token();
+        let sent = json!({ "form": form, "data": fields });
+        let asked = browser.post(&format!("{path}/start"), &sent).await;
+        assert_eq!(asked.status, 200, "{}", asked.body);
+        (form, asked.json())
+    };
+    let paths = ["/sign-in", "/passkeys/new", recover.as_str()];
+    for from in paths {
+        for to in paths.into_iter().filter(|to| *to != from) {
+            let (form, asked) = begin(&mut browser, from).await;
+            let credential = if to == "/sign-in" {
+                passkey.sign(&asked["options"])
+            } else {
+                let mut options = asked["options"].clone();
+                options["user"]["id"] = text(&passkey.handle).into();
+                Passkey::new().make(&options)
+            };
+            let answer = browser.finish(to, &form, &asked, credential).await;
+            assert_eq!(answer.code(), "passkey_step_over", "{from} {to}");
+        }
+    }
+}

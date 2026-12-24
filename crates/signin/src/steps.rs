@@ -1,0 +1,115 @@
+//! The two steps of using a passkey: Hallkeep asks, and the browser answers. What is needed to check
+//! the answer stays in the database in between, for one use.
+
+use axum::Json;
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{FromRequest, Request};
+use axum::http::StatusCode;
+use axum::http::header::{HeaderValue, SET_COOKIE};
+use axum::response::{IntoResponse, Response};
+use hallkeep_core::{RequestId, StepId};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use time::OffsetDateTime;
+use uuid::Uuid;
+use webauthn_rs::prelude::{DiscoverableAuthentication, PasskeyRegistration};
+
+use crate::problem::Problem;
+use crate::site::Here;
+use crate::{App, Storage};
+
+/// What is kept between the steps. Each kind is good only for the button that made it. Whose passkey
+/// it is stays on the server: a person's id is not for others to see.
+#[derive(Serialize, Deserialize)]
+pub enum Step {
+    SignIn {
+        state: DiscoverableAuthentication,
+        request: Option<RequestId>,
+    },
+    SetUp {
+        state: PasskeyRegistration,
+        link: [u8; 32],
+        person: Uuid,
+        organization: String,
+        name: String,
+        address: String,
+    },
+    Recover {
+        state: PasskeyRegistration,
+        link: [u8; 32],
+        person: Uuid,
+    },
+    Add {
+        state: PasskeyRegistration,
+        person: Uuid,
+        name: String,
+    },
+}
+
+/// What the script sends, once it is known to come from a page made for this browser.
+pub struct Sent<T>(pub T);
+
+#[derive(Deserialize)]
+struct Envelope<T> {
+    form: String,
+    data: T,
+}
+
+/// The browser's answer to the first step.
+#[derive(Deserialize)]
+pub struct Answer<C> {
+    pub step: StepId,
+    pub credential: C,
+}
+
+impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Sent<T> {
+    type Rejection = Problem;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, Problem> {
+        let here = request.extensions().get::<Here>().cloned();
+        let here = here.ok_or(Problem::NotFound)?;
+        let sent = Json::<Envelope<T>>::from_request(request, state).await;
+        let Json(sent) = sent.map_err(|rejected: JsonRejection| {
+            if rejected.status() == StatusCode::PAYLOAD_TOO_LARGE {
+                Problem::TooLong
+            } else {
+                Problem::Unreadable
+            }
+        })?;
+        if here.visitor.browser.made_form_token(&sent.form) {
+            Ok(Self(sent.data))
+        } else {
+            Err(Problem::PageOver)
+        }
+    }
+}
+
+impl<S: Storage> App<S> {
+    /// Keeps a step and gives the browser what it is asked.
+    pub async fn ask(&self, here: &Here, step: &Step, options: Value) -> Result<Response, Problem> {
+        let data = serde_json::to_string(step).map_err(Problem::failed)?;
+        let now = OffsetDateTime::now_utc();
+        let kept = self.storage.keep_step(here.browser(), &data, now);
+        let id = kept.await.map_err(Problem::failed)?;
+        Ok(Json(json!({ "step": id, "options": options })).into_response())
+    }
+
+    /// Takes a step out. Whatever comes of the answer, it cannot be tried again.
+    pub async fn step(&self, here: &Here, id: StepId) -> Result<Step, Problem> {
+        let now = OffsetDateTime::now_utc();
+        let taken = self.storage.take_step(id, here.browser(), now);
+        let data = taken.await.map_err(Problem::failed)?;
+        let data = data.ok_or(Problem::StepOver)?;
+        serde_json::from_str(&data).map_err(Problem::failed)
+    }
+}
+
+/// Tells the script where to go, with the session's cookie.
+pub fn go(to: &str, cookie: Option<HeaderValue>) -> Response {
+    let mut response = Json(json!({ "go": to })).into_response();
+    if let Some(cookie) = cookie {
+        response.headers_mut().append(SET_COOKIE, cookie);
+    }
+    response
+}

@@ -2,3 +2,83 @@
 //! errors people see on the way. They are plain HTML made on the server (ADR 0008). It exports its
 //! routes for `hallkeep` to mount. It depends on `core`, and on `keys` for tokens; never on
 //! `store`, `oidc` or `api`. What it reads and writes goes through traits in `core`.
+//!
+//! Every link and redirect is made from the stored issuer. `Host` and what a proxy says about it are
+//! never read, so a visitor cannot choose where a link leads (refusal R14).
+//!
+//! To send someone here to sign in, keep a [`PendingRequest`](hallkeep_core::PendingRequest) and send
+//! them to `/sign-in?request=<id>`. They come back to its `continue_at` with the same id, and what
+//! the request holds is never in an address.
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::extract::DefaultBodyLimit;
+use axum::middleware::{from_fn, from_fn_with_state};
+use axum::routing::{get, post};
+use hallkeep_core::{AccessStorage, Sessions, SignIns};
+use tokio::sync::Notify;
+
+mod address;
+mod assets;
+mod home;
+mod pages;
+mod passkeys;
+mod problem;
+mod recover;
+mod setup;
+mod sign_in;
+mod site;
+mod steps;
+
+pub use address::{BadAddress, PublicAddress};
+pub use problem::Problem;
+
+/// More than any of these pages sends: the largest is a new passkey.
+const LONGEST_BODY: usize = 64 * 1024;
+
+/// What the pages need of the database.
+pub trait Storage: SignIns + Sessions + AccessStorage + Clone + 'static {}
+
+impl<S: SignIns + Sessions + AccessStorage + Clone + 'static> Storage for S {}
+
+/// What every handler has.
+#[derive(Clone)]
+struct App<S> {
+    storage: S,
+    address: Arc<PublicAddress>,
+    set_up: Arc<Notify>,
+}
+
+/// The pages. `address` counts until setup has stored it, and `set_up` is told when that is done.
+pub fn routes<S: Storage>(storage: S, address: PublicAddress, set_up: Arc<Notify>) -> Router {
+    let app = App {
+        storage,
+        address: Arc::new(address),
+        set_up,
+    };
+    Router::new()
+        .route("/", get(home::front::<S>))
+        .route("/apps", get(home::apps::<S>))
+        .route("/no-access", get(home::no_access::<S>))
+        .route("/sign-in", get(sign_in::page::<S>))
+        .route("/sign-in/start", post(sign_in::start::<S>))
+        .route("/sign-in/finish", post(sign_in::finish::<S>))
+        .route("/sign-out", post(sign_in::out::<S>))
+        .route("/passkeys/new", get(home::passkey_page::<S>))
+        .route("/passkeys/new/start", post(home::passkey_start::<S>))
+        .route("/passkeys/new/finish", post(home::passkey_finish::<S>))
+        .route("/recover/{link}", get(recover::page::<S>))
+        .route("/recover/{link}/start", post(recover::start::<S>))
+        .route("/recover/{link}/finish", post(recover::finish::<S>))
+        .route("/setup/{link}", get(setup::page::<S>))
+        .route("/setup/{link}/start", post(setup::start::<S>))
+        .route("/setup/{link}/finish", post(setup::finish::<S>))
+        .method_not_allowed_fallback(async || Problem::Method)
+        .route_layer(from_fn_with_state(app.clone(), site::enter::<S>))
+        .route("/assets/{version}/{folder}/{file}", get(assets::send))
+        .fallback(async || Problem::NotFound)
+        .layer(DefaultBodyLimit::max(LONGEST_BODY))
+        .layer(from_fn(problem::dress))
+        .with_state(app)
+}

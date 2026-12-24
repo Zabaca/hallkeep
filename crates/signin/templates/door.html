@@ -1,0 +1,27 @@
+{#- The question on one side, the answer on the other. -#}
+<!doctype html>
+<html lang="en">
+<head>
+{% let assets = &frame.assets %}
+{% include "head.html" %}
+<title>{% block title %}{% endblock %}</title>
+{% block script %}<script src="/assets/{{ frame.assets }}/scripts/passkey.js" defer></script>{% endblock %}
+</head>
+<body>
+<main class="door">
+<div class="ask">
+<p class="place">{{ frame.place }}</p>
+<div>
+<h1>{% block question %}{% endblock %}</h1>
+{% block more %}{% endblock %}
+</div>
+<p class="soft small">{% block note %}{% endblock %}</p>
+</div>
+<div class="answer accent">
+<div>
+{% block answer %}{% endblock %}
+</div>
+</div>
+</main>
+</body>
+</html>

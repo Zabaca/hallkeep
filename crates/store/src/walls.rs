@@ -35,15 +35,19 @@ membership_roles  | siud | s    |      |      | operator s
 memberships       | su   | s    | s    | i    | operator s
 oidc_connections  | siud |      |      |      | find_app s
 organizations     | su   | s    |      |      | setup si, operator si, upkeep s
+passkey_steps     |      |      |      |      | sign_in sid
 passkeys          |      | siud | siud |      | find_person s
 passwords         |      | siud | siud |      |
+pending_requests  |      |      |      |      | sign_in si
 people            |      | siu  | siu  |      | operator su
 person_emails     |      | siud | siud |      | operator s, find_person s
+recovery_links    |      | su   | su   |      | operator i, find_person s
 refresh_tokens    | su   | siu  | su   |      | find_token s, upkeep s
 roles             | siud | s    |      |      | operator s
 second_steps      |      | siud | siud |      |
 session_proofs    |      | si   | si   |      |
 sessions          |      | siu  | siu  |      | find_session s
+setup_links       |      |      |      |      | setup siu
 signing_keys      |      |      |      |      | signing siud
 subjects          | s    | si   | s    |      |
 ";
@@ -1270,7 +1274,14 @@ async fn a_purpose_finds_only_what_it_is_for() {
     let fixture = Fixture::create().await;
     let store = &fixture.store;
     let mut superuser = fixture.database.superuser().await;
-    let expired = ["sessions", "refresh_tokens"];
+    let expired = [
+        "sessions",
+        "refresh_tokens",
+        "setup_links",
+        "recovery_links",
+        "passkey_steps",
+        "pending_requests",
+    ];
     for table in expired {
         let sql = format!("DELETE FROM {table}");
         assert_eq!(attempt(store, system(System::Upkeep), sql).await, Ok(0));
