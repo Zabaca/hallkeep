@@ -12,9 +12,9 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 00 | State files, agents, research, decisions 0006 to 0008 | | merged |
 | 01 | Workspace, `scripts/check`, CI with Postgres, pinned actions | 00 | merged |
 | | **1. One thread, end to end** (one builder at a time) | | |
-| 02 | Schema, organization walls, two-organization fixture | 01 | doing |
+| 02 | Schema, organization walls, two-organization fixture | 01 | review |
 | 03a | The keys crate | 01 | merged |
-| 03 | Sessions and `decide_access` | 02, 03a | todo |
+| 03 | Sessions and `decide_access` | 02, 03a | doing |
 | 04 | First admin with a passkey, sign-in pages | 03 | todo |
 | 05 | API and command line: add an app, give access | 04 | todo |
 | 06 | OpenID Connect: code flow, discovery, userinfo | 05 | todo |

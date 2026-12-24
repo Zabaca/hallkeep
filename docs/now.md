@@ -6,9 +6,11 @@ Rewritten by the lead at each step. Git wins where they disagree.
 
 | Ticket | Branch | Worktree | Agent | State |
 |---|---|---|---|---|
-| 02 | `02-schema` | `../hallkeep-wt/02` | builder | sent |
+| 02 | `02-schema`, PR 3 | `../hallkeep-wt/02` | builder done; two reviewers (organization walls) | in review |
+| 03 | `03-decision` | `../hallkeep-wt/03` | builder, on top of `02-schema` | sent |
+| CI | `ci-shards`, PR 5 | `../hallkeep-wt/ci` | lead | waits for CI |
 
-**Next:** two reviewers for 02 (organization walls), merge, then 03.
+**Next:** fixes from 02's reviews go to its builder, merge 02, bring `main` into 03, two reviewers for 03, then 04.
 
 **Waits on the owner:** nothing.
 
