@@ -1,0 +1,22 @@
+# 36. Moving in from authentik
+
+**Outcome:** a company's people, groups and apps come across, and nobody gets into something they could not open before.
+
+**Read:** `docs/research/console-and-pages.md` section 6; ADR 0002; ticket 12 on hashes from elsewhere.
+
+**Owns:** `crates/hallkeep`'s `import` command, its modules in `store`, `docs/moving`.
+
+## Build
+
+- `hallkeep import authentik` reads its API with a token (never its export files), and its database only when password hashes are wanted. It makes a **plan** (16) that is looked at and applied like any other.
+- **Comes across:** people with their addresses, groups and who is in them, apps with redirect addresses, ids and secrets, access.
+- **Does not, and is listed one by one with what to do:** flows, policies written as code, sources, outposts. An app whose access depended on such a policy arrives with access for nobody.
+- **An app with no bindings there is open to everyone:** it arrives as a grant to a group made for it, and is marked for a look.
+- **The id an app knows a person by is kept,** so that nobody gets a second account in the app.
+- An address there is not a verified address here unless the operator says that it was. Two people with one address stop the plan.
+- Passwords are carried as they are and replaced at the next sign-in. Passkeys only when the hostname stays the same, which it says beforehand.
+- Running it again brings what is new and changes nothing made here.
+
+## Done when
+
+A real authentik in a container with 200 people, nested groups, 12 apps and the awkward cases above is imported; a test asks both servers who can open what for every pair and lists each difference as one that was announced. An app that worked there signs the same person in to the same account.
