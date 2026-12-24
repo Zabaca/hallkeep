@@ -812,6 +812,10 @@ mod tests {
         let server = fixture.database.url().parse().unwrap();
         let proxy = Proxy::start(&server).await;
         let store = proxy.store(&fixture, Duration::from_secs(1)).await;
+        // As many as there are connections, and over: they do not make it busy.
+        for name in ["one", "two"] {
+            assert_eq!(create(&store, &fixture, name).await.0, Ok(()));
+        }
         proxy.up.store(false, SeqCst);
         let started = Instant::now();
         let (result, runs) = create(&store, &fixture, "never").await;
