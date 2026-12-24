@@ -56,6 +56,8 @@ Packed, the image is 19 MB. All memory is the program's alone, without Postgres.
 
 **What they found in our code:** nothing that is wrong. All 36 modules came out as they do now at the first run. To know that the runner would notice, the nonce was left out of the ID token and `prompt=login` was passed over: the suite failed both.
 
+With tickets 05 and 06 merged again as they went to review, both plans and Grafana's test came out the same.
+
 **Decided here**
 
 - *CI* runs the image and Grafana on amd64 and arm64 with every change, and the suite when something changes that an app can notice. All three passed there, the suite in six minutes with its build.
@@ -73,7 +75,6 @@ Packed, the image is 19 MB. All memory is the program's alone, without Postgres.
 
 **Left**
 
-- The suite's job ran in CI on the branch before this pull request could be merged: GitHub runs nothing on one that conflicts with `main`.
 - No health check in `compose.yaml`: the image has nothing to ask with.
 - The pictures are held against a heading by the runner. Nobody but the builder has looked at them.
 - Not checked: Windows, Podman, Docker's older Compose (before 2.24).

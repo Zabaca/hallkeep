@@ -29,6 +29,7 @@ services:
       # Grafana takes nobody without an email address, and Hallkeep names one only when the person has
       # shown it to be theirs. Grafana reads the ID token first, which has an `iss` and never the
       # address, and userinfo after that, so the stand-in is only for the second.
+      # A gap that ticket 13 closes: nobody can show yet that an address is theirs.
       GF_AUTH_GENERIC_OAUTH_EMAIL_ATTRIBUTE_PATH: email || !iss && join('@', [sub, 'hallkeep.invalid'])
       # Who may open Grafana at all is decided in Hallkeep. This is what they may do there. It
       # goes by the ID token, which names the groups because of --groups-in-id-token.
