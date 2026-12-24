@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Makes TypeScript types of docs/api/openapi.json, and compiles its examples and some uses against
+# them (tests/api-types). Needs bun.
+set -euo pipefail
+cd "$(dirname "$0")/../tests/api-types"
+
+bun install --frozen-lockfile --silent
+bun make.ts
+exec bunx tsc --project .
