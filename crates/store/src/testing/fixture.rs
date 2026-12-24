@@ -482,7 +482,7 @@ async fn member(
     .await;
     insert(
         db,
-        sqlx::query("INSERT INTO audit_log (id, organization_id, kind, actor, actor_id, actor_name, person_id) VALUES ($1, $2, 'signed_in', 'person', $3, $4, $5)")
+        sqlx::query("INSERT INTO audit_log (id, organization_id, kind, actor, actor_id, actor_name, person_id) VALUES ($1, $2, 'session_ended', 'person', $3, $4, $5)")
             .bind(Uuid::now_v7())
             .bind(organization)
             .bind(membership.as_uuid())

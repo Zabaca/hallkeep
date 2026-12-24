@@ -207,7 +207,7 @@ fn challenge(sent: &Parameters, required: bool) -> Result<Option<String>, Wrong>
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{AppId, Named, OrganizationId};
+    use hallkeep_core::{AppId, Mention, OrganizationId};
 
     use super::*;
 
@@ -215,9 +215,10 @@ mod tests {
 
     fn app(secret: bool, pkce_required: bool) -> ConnectedApp {
         ConnectedApp {
-            app: Named {
+            app: Mention {
                 id: AppId::new(),
-                name: "Wiki".to_owned(),
+                name: "wiki".to_owned(),
+                title: "Wiki".to_owned(),
             },
             owner: OrganizationId::new(),
             client_id: "wiki".to_owned(),

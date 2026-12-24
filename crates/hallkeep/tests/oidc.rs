@@ -464,7 +464,7 @@ async fn nobody_is_sent_to_an_address_that_is_not_the_apps() {
             assert_eq!(said["sent"], address);
             assert_eq!(said["allowed"], json!([app.redirect]));
             assert_eq!(
-                (&said["told"], &said["app"]["name"]),
+                (&said["told"], &said["app"]["title"]),
                 (&json!(true), &json!("Wiki"))
             );
         }
@@ -615,6 +615,18 @@ async fn a_code_counts_once_in_time_and_for_its_own_app() {
     let page = wiki.exchange(&server, &short[..short.len() - 1], &[]).await;
     assert_eq!(refused(&page), grant);
     wiki.tokens(&server, &short).await;
+
+    // Of a sign-in to another app than its own, which the database does not let happen: that is
+    // switched off here, as if it had failed.
+    let astray = code().await;
+    let change = format!(
+        "SET LOCAL session_replication_role = replica;
+        UPDATE auth_codes SET app_id = '{}' WHERE used_at IS NULL AND expires_at > now()",
+        crm.id
+    );
+    server.database.run(change).await;
+    let page = crm.exchange(&server, &astray, &fields).await;
+    assert_eq!(refused(&page), (500, "server_error".to_owned()));
 }
 
 /// Refusals R4 and R5. What does not fit ends the code, so that nobody tries until it does.
@@ -646,6 +658,8 @@ async fn a_code_is_exchanged_only_with_what_it_was_made_with() {
         let said = entry(&server, page.json()["reference"].as_str().unwrap()).await;
         assert_eq!(said["why"], why);
         assert!(!page.body.contains(VERIFIER) && !said.to_string().contains(VERIFIER));
+        let open = "SELECT count(*) FROM app_sessions WHERE ended_at IS NULL";
+        assert_eq!(server.database.value(open).await, "0", "{sent:?}");
         let page = app.exchange(&server, &code, &[]).await;
         assert_eq!(refused(&page), grant);
     }
@@ -687,6 +701,8 @@ async fn an_app_proves_that_it_is_that_app() {
         wrong(Some(basic(id, "")), vec![]),
         wrong(Some(basic(&tool.client_id, &secret)), vec![]),
         wrong(Some("Basic nonsense".to_owned()), vec![]),
+        // The database takes no such text, and is not to be asked.
+        wrong(Some(basic("\0", &secret)), vec![]),
     ] {
         let mut caller = server.browser();
         if let Some(header) = &header {
@@ -918,6 +934,36 @@ async fn an_app_can_ask_for_a_fresh_sign_in_or_for_none() {
     let old = [("prompt", "none"), ("max_age", "60")];
     let page = browser.get(&app.asking(&old)).await;
     assert_eq!(app.error(&page), "login_required");
+    // A newer password beside the passkey does not make the passkey any newer.
+    server
+        .database
+        .run(
+            "INSERT INTO session_proofs (id, session_id, person_id, method, proven_at)
+            SELECT gen_random_uuid(), session_id, person_id, 'password', now()
+            FROM session_proofs",
+        )
+        .await;
+    let page = browser.get(&app.asking(&old)).await;
+    assert_eq!(app.error(&page), "login_required");
+}
+
+/// Up to the most that is taken, which an app reaches with a long `nonce`.
+#[tokio::test]
+async fn a_request_is_read_up_to_its_longest() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let sent = |length: usize| {
+        let short = app.asking(&[("nonce", "a")]);
+        let (_, query) = short.split_once('?').unwrap();
+        let nonce = "a".repeat(length - query.len() + 1);
+        app.asking(&[("nonce", &nonce)])
+    };
+    let longest = 16 * 1024;
+    app.code(&browser.get(&sent(longest)).await);
+    let page = browser.get(&sent(longest + 1)).await;
+    assert_eq!(page.status, 400);
+    assert!(page.body.contains("could not read what was sent"));
 }
 
 /// Another member, in a browser where they are signed in.
@@ -969,6 +1015,8 @@ async fn someone_else_than_the_app_means_is_not_signed_in() {
     ] {
         let page = browser.get(&quiet(wrong)).await;
         assert_eq!(app.error(&page), "login_required");
+        // Where the person can see who they are, a hint that says nothing is passed over.
+        app.code(&browser.get(&app.asking(&[("id_token_hint", wrong)])).await);
     }
     let named = async |token: &Value| {
         let id = claims(&server, &app, token, "JWT").await;
@@ -1295,10 +1343,27 @@ async fn only_an_access_token_of_ours_is_told_anything() {
         .send_form("/oauth/userinfo", &twice)
         .await;
     assert_eq!(refused(&page), (400, "invalid_request".to_owned()));
-    // The token of an app that is gone.
-    server.database.run("DELETE FROM oidc_connections").await;
+    // The token of an app that is gone, also when another has its client id now.
+    let crm = connect(&server, "Crm", true).await;
+    for change in [
+        format!("DELETE FROM oidc_connections WHERE app_id = '{}'", app.id),
+        format!(
+            "UPDATE oidc_connections SET client_id = '{}'",
+            app.client_id
+        ),
+    ] {
+        server.database.run(change).await;
+        let page = userinfo(&server, &tokens["access_token"]).await;
+        assert_eq!(refused(&page), wrong);
+    }
+    let taken = App {
+        client_id: app.client_id,
+        ..crm
+    };
+    let code = taken.code(&browser.get(&taken.asking(&[])).await);
+    let tokens = taken.tokens(&server, &code).await;
     let page = userinfo(&server, &tokens["access_token"]).await;
-    assert_eq!(refused(&page), wrong);
+    assert_eq!(page.status, 200, "{}", page.body);
 }
 
 #[tokio::test]

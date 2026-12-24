@@ -7,7 +7,8 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
-    AccessStorage, AppId, AppSessionId, Event, Granted, Named, OrganizationId, PersonId, RequestId,
+    AccessStorage, AppId, AppSessionId, Event, Granted, Mention, OrganizationId, PersonId,
+    RequestId,
 };
 
 /// The addresses under an issuer. Only the first is the standard's. The others are in what it answers,
@@ -47,7 +48,7 @@ impl OidcAddresses {
 /// An app, as what comes from it is held against.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConnectedApp {
-    pub app: Named<AppId>,
+    pub app: Mention<AppId>,
     /// The organization it belongs to, which has its own id for each person.
     pub owner: OrganizationId,
     pub client_id: String,

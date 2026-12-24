@@ -29,6 +29,7 @@ mod caller;
 mod description;
 mod fields;
 mod groups;
+mod json;
 mod keys;
 mod limits;
 mod log;

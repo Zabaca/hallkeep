@@ -3,9 +3,9 @@
 
 use hallkeep_core::{
     Actor, AppId, Event, FullySignedIn, Home, HomePlace, Installation, IssuerId, LINK_LASTS,
-    MembershipId, Named, NewInstallation, NewPasskey, OrganizationId, PendingRequest, PersonId,
-    REQUEST_LASTS, Refused, RequestId, Role, RoleId, STEP_LASTS, Session, SignInRefusal, SignIns,
-    StepId,
+    MembershipId, Mention, Named, NewInstallation, NewPasskey, OrganizationId, PendingRequest,
+    PersonId, REQUEST_LASTS, Refused, RequestId, Role, RoleId, STEP_LASTS, Session, SignInRefusal,
+    SignIns, StepId,
 };
 use sqlx::Row;
 use time::OffsetDateTime;
@@ -14,6 +14,7 @@ use uuid::Uuid;
 use crate::Store;
 use crate::access::role;
 use crate::error::Result;
+use crate::manage::mention;
 use crate::scope::{AsPerson, InOrganization, Joining, System, Tx};
 use crate::sessions::still_open;
 
@@ -71,9 +72,10 @@ impl SignIns for Store {
             if tx.installation().await?.is_some() || !tx.use_setup_link(&link, now).await? {
                 return Ok((tx, false));
             }
-            let organization = Named {
+            let organization = Mention {
                 id: OrganizationId::new(),
-                name: new.organization.clone(),
+                name: short_name(&new.organization),
+                title: new.organization.clone(),
             };
             tx.create_installation(new, &organization).await?;
 
@@ -189,10 +191,9 @@ impl SignIns for Store {
     ) -> Result<bool> {
         self.as_person(by.person(), |mut tx| async move {
             // Whoever ends the session or disables the person waits, and those who did are seen here.
+            let open = still_open(by.person(), by.session());
             let still = tx.hold_enabled().await?
-                && still_open(by.person(), by.session())
-                    .fetch_one(tx.connection())
-                    .await?;
+                && open.fetch_optional(tx.connection()).await? == Some(true);
             if still {
                 tx.add_passkey(domain, passkey, now).await?;
             }
@@ -281,12 +282,13 @@ impl SignIns for Store {
         self.system(System::SignIn, |mut tx| async move {
             sqlx::query(
                 "INSERT INTO pending_requests
-                    (id, browser_hash, app_id, app_title, continue_at, data, expires_at)
-                VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)",
+                    (id, browser_hash, app_id, app_title, app_name, continue_at, data, expires_at)
+                VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)",
             )
             .bind(id.as_uuid())
             .bind(browser.as_slice())
             .bind(request.app.as_ref().map(|app| app.id.as_uuid()))
+            .bind(request.app.as_ref().map(|app| app.title.as_str()))
             .bind(request.app.as_ref().map(|app| app.name.as_str()))
             .bind(&request.continue_at)
             .bind(&request.data)
@@ -306,8 +308,8 @@ impl SignIns for Store {
     ) -> Result<Option<PendingRequest>> {
         self.system(System::SignIn, |mut tx| async move {
             let row = sqlx::query(
-                "SELECT app_id, app_title::text, continue_at, data::text FROM pending_requests
-                WHERE id = $1 AND browser_hash = $2 AND expires_at > $3",
+                "SELECT app_id, app_name::text, app_title::text, continue_at, data::text
+                FROM pending_requests WHERE id = $1 AND browser_hash = $2 AND expires_at > $3",
             )
             .bind(id.as_uuid())
             .bind(browser.as_slice())
@@ -318,12 +320,10 @@ impl SignIns for Store {
                 return Ok((tx, None));
             };
             let app: Option<Uuid> = row.try_get("app_id")?;
-            let title: Option<String> = row.try_get("app_title")?;
+            let names = ["app_id", "app_name", "app_title"];
+            let app = app.map(|_| mention(&row, names, AppId::from_uuid));
             let request = PendingRequest {
-                app: app.zip(title).map(|(id, name)| Named {
-                    id: AppId::from_uuid(id),
-                    name,
-                }),
+                app: app.transpose()?,
                 continue_at: row.try_get("continue_at")?,
                 data: row.try_get("data")?,
             };
@@ -365,7 +365,7 @@ impl SignIns for Store {
     async fn app_refused(
         &self,
         person: PersonId,
-        app: &Named<AppId>,
+        app: &Mention<AppId>,
         refused: &Refused,
         reference: &str,
     ) -> Result<()> {
@@ -527,7 +527,7 @@ impl Tx<System> {
     async fn create_installation(
         &mut self,
         new: &NewInstallation,
-        organization: &Named<OrganizationId>,
+        organization: &Mention<OrganizationId>,
     ) -> Result<()> {
         sqlx::query("INSERT INTO issuers (id, origin, passkey_domain) VALUES ($1, $2, $3)")
             .bind(IssuerId::new().as_uuid())
@@ -537,8 +537,8 @@ impl Tx<System> {
             .await?;
         sqlx::query("INSERT INTO organizations (id, name, title) VALUES ($1, $2, $3)")
             .bind(organization.id.as_uuid())
-            .bind(short_name(&organization.name))
             .bind(&organization.name)
+            .bind(&organization.title)
             .execute(self.connection())
             .await?;
         Ok(())
@@ -1196,9 +1196,10 @@ mod tests {
     async fn a_request_is_kept_for_its_own_browser() {
         let fixture = Fixture::create().await;
         let store = &fixture.store;
-        let app = Named {
+        let app = Mention {
             id: fixture.a.app,
-            name: "Wiki".to_owned(),
+            name: "wiki".to_owned(),
+            title: "Wiki".to_owned(),
         };
         let request = |app| PendingRequest {
             app,
@@ -1361,9 +1362,10 @@ mod tests {
         let fixture = Fixture::create().await;
         let (store, a) = (&fixture.store, &fixture.a);
         let me = a.member.person;
-        let app = Named {
+        let app = Mention {
             id: a.app,
-            name: "Wiki".to_owned(),
+            name: "wiki".to_owned(),
+            title: "Wiki".to_owned(),
         };
         let place = Place {
             organization: a.organization,

@@ -13,7 +13,7 @@ use crate::description::Shape;
 use crate::fields::{text, wrong};
 use crate::problem::Problem;
 use crate::route::{Answer, Call, Route, page};
-use crate::shown::{List, Note, RoleShown, Who};
+use crate::shown::{ActorShown, List, Note, RoleShown, Who};
 use crate::{Storage, rules};
 
 const USUAL_DAYS: i64 = 90;
@@ -40,7 +40,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<KeyMade>(),
             add,
         )
-        .more("The key itself is only in this answer. Nobody can make one with a role above their own.")
+        .more("The key itself is only in this answer. Nobody can make one with a role above their own, and a key cannot make one that works longer than itself.")
         .takes::<KeyToAdd>()
         .creates(),
         Route::inside(
@@ -73,12 +73,14 @@ pub struct KeyShown {
     #[schema(value_type = String, format = DateTime, example = "2027-04-10T09:30:00Z")]
     expires_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339::option")]
-    #[schema(value_type = Option<String>, format = DateTime, example = json!(null))]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
     ended_at: Option<OffsetDateTime>,
     /// To within a few minutes. Null when it was never used.
     #[serde(with = "time::serde::rfc3339::option")]
-    #[schema(value_type = Option<String>, format = DateTime, example = json!(null))]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
     last_used_at: Option<OffsetDateTime>,
+    /// Who made it, as they are called now.
+    made_by: ActorShown,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -109,6 +111,7 @@ impl KeyShown {
             expires_at: key.expires_at,
             ended_at: key.ended_at,
             last_used_at: key.last_used_at,
+            made_by: key.made_by.into(),
         }
     }
 }
@@ -118,8 +121,9 @@ impl KeyShown {
 pub struct KeyMade {
     #[serde(flatten)]
     key: KeyShown,
-    /// The key itself, for `Authorization: Bearer`. Only in the answer that made it.
-    #[schema(example = "hk_key_...")]
+    /// The key itself, for `Authorization: Bearer`. Only in the answer that made it. When the same
+    /// request made it before, this is null.
+    #[schema(required = true, example = "hk_key_...")]
     secret: Option<String>,
     notes: Vec<Note>,
 }
@@ -136,8 +140,9 @@ pub struct KeyToAdd {
     /// one. An agent that is there keeps the one it has.
     #[schema(nullable = false)]
     role: Option<AgentRole>,
-    /// How long it works.
-    #[schema(minimum = 1, maximum = 365, default = 90, nullable = false)]
+    /// How long it works. Without this it is 90 days, or as long as the key that makes it when that
+    /// is shorter.
+    #[schema(minimum = 1, maximum = 365, nullable = false)]
     expires_in_days: Option<u16>,
 }
 
@@ -155,16 +160,9 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let page = page(&mut call.query, KeyId::from_uuid);
     call.query.done(Some(()))?;
     let keys = call.storage.keys(&call.by, page).await.map_err(failed)?;
-    let last = keys.items.last().map(|key| key.id.as_uuid());
-    let shown = List {
-        next: last.filter(|_| keys.more),
-        items: keys
-            .items
-            .into_iter()
-            .map(|key| KeyShown::of(key, call.now))
-            .collect(),
-    };
-    Ok(Answer::of(&shown))
+    let shown = |key| KeyShown::of(key, call.now);
+    let keys = List::of(keys, |one| one.id.as_uuid(), shown);
+    Ok(Answer::of(&keys))
 }
 
 async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
@@ -199,6 +197,7 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         agent,
         role,
         expires_at: call.now + Duration::days(days.unwrap_or(USUAL_DAYS)),
+        may_end_sooner: days.is_none(),
         hash: *secret.hash().as_bytes(),
     });
     let new = body.done(new)?;

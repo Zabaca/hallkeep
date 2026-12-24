@@ -7,7 +7,7 @@ use utoipa::openapi::{RefOr, Schema};
 use utoipa::{PartialSchema, ToSchema};
 
 use crate::problem::{Code, ProblemShown, name_of};
-use crate::route::Route;
+use crate::route::{Route, Takes};
 use crate::shown::List;
 use crate::{Storage, table};
 
@@ -110,9 +110,15 @@ fn parameters<S: Storage>(route: &Route<S>) -> Vec<Value> {
         }
     }
     for one in &route.parameters {
+        // A number and a switch are written without quotes.
+        let example = match one.takes {
+            Takes::Number(..) | Takes::Flag => serde_json::from_str(one.example).ok(),
+            _ => None,
+        };
         all.push(json!({
             "name": one.name, "in": "query", "required": false,
-            "description": one.what, "example": one.example, "schema": { "type": "string" },
+            "description": one.what, "example": example.unwrap_or(json!(one.example)),
+            "schema": what_it_takes(one.takes),
         }));
     }
     let mut header = |name: &str, what: &str, example: &str| {
@@ -131,11 +137,22 @@ fn parameters<S: Storage>(route: &Route<S>) -> Vec<Value> {
     if route.versioned {
         header(
             "If-Match",
-            "The `version` that you read, in quotes. When the app has been changed since, nothing happens and the answer is `version_old`.",
+            "The `version` that you read, in quotes, as `ETag` has it. When the app has been changed since, nothing happens and the answer is `version_old`.",
             "\"3\"",
         );
     }
     all
+}
+
+fn what_it_takes(takes: Takes) -> Value {
+    match takes {
+        Takes::Text => json!({ "type": "string" }),
+        Takes::Id => json!({ "type": "string", "format": "uuid" }),
+        Takes::Time => json!({ "type": "string", "format": "date-time" }),
+        Takes::Flag => json!({ "type": "boolean" }),
+        Takes::Number(from, to) => json!({ "type": "integer", "minimum": from, "maximum": to }),
+        Takes::OneOf(all) => json!({ "type": "string", "enum": all }),
+    }
 }
 
 fn operation<S: Storage>(route: &Route<S>) -> Value {
@@ -153,13 +170,29 @@ fn operation<S: Storage>(route: &Route<S>) -> Value {
         json!({ "application/json": { "schema": shape.reference(), "example": example } })
     };
     let mut answers = Map::new();
-    let good = |what: &str| json!({ "description": what, "content": body(&route.answers) });
+    let good = |what: &str, mut headers: Map<String, Value>| {
+        if route.tells_version {
+            let etag = json!({
+                "description": "The `version` in the answer, in quotes, for `If-Match`.",
+                "required": true, "schema": { "type": "string" }, "example": "\"3\"",
+            });
+            headers.insert("ETag".to_owned(), etag);
+        }
+        json!({ "description": what, "headers": headers, "content": body(&route.answers) })
+    };
     if route.creates {
-        answers.insert("201".to_owned(), good("It was created."));
-        let before = "The same request created it before. Nothing was done this time.";
-        answers.insert("200".to_owned(), good(before));
+        answers.insert("201".to_owned(), good("It was created.", Map::new()));
+        let replay = json!({
+            "description": "Says that this was done before.",
+            "required": true, "schema": { "type": "string", "enum": ["true"] }, "example": "true",
+        });
+        let before = good(
+            "The same request created it before. Nothing was done this time.",
+            Map::from_iter([("Idempotent-Replay".to_owned(), replay)]),
+        );
+        answers.insert("200".to_owned(), before);
     } else {
-        answers.insert("200".to_owned(), good("It went well."));
+        answers.insert("200".to_owned(), good("It went well.", Map::new()));
     }
     answers.insert(
         "default".to_owned(),
@@ -191,7 +224,7 @@ const ABOUT: &str = "Everything that can be done in Hallkeep can be done here.
 
 **Lists** give up to 200 at a time. While `next` is not null there are more: send it as `after`.
 
-**Sending twice.** What creates something takes an `Idempotency-Key`.
+**Sending twice.** What creates something takes an `Idempotency-Key`, and a change to an app takes `If-Match`. Where one of these headers means nothing it is refused.
 
 **How fast.** A key may send 100 requests at once and 10 a second after that. Beyond that the answer is `too_many_requests`, with `Retry-After`.";
 
@@ -233,6 +266,10 @@ pub fn description<S: Storage>() -> Value {
             "responses": {
                 "Problem": {
                     "description": codes,
+                    "headers": { "Retry-After": {
+                        "description": "After how many seconds to try again, where waiting helps.",
+                        "schema": { "type": "integer", "minimum": 1 }, "example": 1,
+                    } },
                     "content": { "application/problem+json": {
                         "schema": problem.reference(),
                         "example": example(&problem.reference(), &problem.all),

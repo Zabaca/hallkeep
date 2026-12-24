@@ -42,12 +42,15 @@ Built 2026-12-24. 24 routes under `/api/v1`, their description at `/api/openapi.
 
 | | |
 |---|---|
-| Tests | 12 in `api`, 10 in `cli`, 123 in `store`, 87 in `hallkeep`, of which 22 are for the API and 8 for the command. `scripts/check` is clean on Postgres 18, the pages in a browser too |
+| Tests | 15 in `api`, 11 in `cli`, 127 in `store`, 94 in `hallkeep`, of which 27 are for the API and 10 for the command. `scripts/check` is clean on Postgres 18, the pages in a browser too |
+| A key ended while its changes wait | A change is held up by a row someone else has locked, and the end is sent 300 ms later: nothing is saved after the end was answered, for a key, an agent, a role, a membership, a disabled person and a session. With the locks taken out the tests fail. 24 changes and ends at once, in two organizations: no deadlock counted by Postgres |
+| How many changes | One organization's changes are made one at a time: 152 a second from one caller, 216 from 16 at once, unoptimized, on a laptop with Postgres in a container |
+| A client made from the description | `scripts/test-api-types`, part of `scripts/check`: openapi-typescript 7.13 makes the types, and the 41 examples and some uses compile against them. The description as it was before fails it |
 | The two walking tests | Each fails when a permission is taken away: with one route declared to need less, the table no longer fits `NEEDS`; with the check left out, a member gets an answer. With only the declaration changed, the store still refused the change |
 | Mutants | 204 on this ticket's lines in `core` and `store`. Three survived, and showed two things no test looked at: that ending a key is written down once, and that an app without a secret cannot turn PKCE off. Both have a test now. `api` and `cli` are not in `scripts/mutants` |
 | Done when | One test starts the program on an empty database, sets it up through its pages, and from then on uses only the command: a key, an app, a group, access, and the audit log with who did it |
 | By hand, as a stranger | About 60 mistakes with the command: wrong names and ids, missing rights, ended and foreign keys, wrong servers. What misled was reworded |
-| Not checked | A client made from the description by a generator. Windows, where a profile's file mode is not looked at. The limits under real load. How a language model fares with it |
+| Not checked | Other generators than that one. Windows, where a profile's file mode is not looked at. The limits under real load. How a language model fares with it |
 
 **Decided here**
 
@@ -56,6 +59,11 @@ Built 2026-12-24. 24 routes under `/api/v1`, their description at `/api/openapi.
 - *Whoever may not do a thing learns nothing about what they sent:* the permission is judged before the body is read.
 - *An `Idempotency-Key` counts for a day, for one actor.* The same request again answers with what was made, without the secret, which was shown once. Another request with the same key is refused.
 - *No secret in a key's or an app's list,* and none in the audit log.
+- *An organization's changes are made one at a time.* Each takes the organization's row first, then the rows that say its actor still stands (key and agent, or person, membership and session), and holds them until it is saved. So an end waits for the change under way, and what comes after the end finds it. Locking only the actor's rows was not enough: many changes share such a lock, and the end could wait for as long as they kept coming. Reading waits for nobody.
+- *No key outlives the one that made it.* Without `expires_in_days` it works for 90 days or until its maker's ends. The list says who made each key.
+- *At most 20 faults are told,* and the rest counted. Everything at once was the wish, and a short request can have thousands.
+- *`If-Match` and `Idempotency-Key` are refused where they mean nothing,* `header_not_taken`. Only apps have a version, and a new secret for one takes `If-Match` too.
+- *The audit log keeps `name` and `title`* of an app, a group and an organization, as everywhere else.
 - *An agent keeps its role.* A key for an agent that is there cannot give it another one, and nobody makes or ends a key above their own role.
 - *Limits:* 64 KiB for a body, 100 requests at once and 10 a second after that for each key or session, 200 items on a page. The API gives up on a request after 15 seconds, before the server does after 20, so that the caller is told in its own form.
 - *The command sends a key only to the server it was saved with,* never follows a redirect with it, and asks for `https` unless the server is this machine or `--allow-http` is given.
@@ -65,12 +73,15 @@ Built 2026-12-24. 24 routes under `/api/v1`, their description at `/api/openapi.
 **Changed outside this ticket's files**
 
 - `core`: the `Management` trait and its types, `OidcAddresses`, 13 kinds of audit event, `Role::reaches`. `api` may not use `store`, so what it asks for has to be there.
+- In the first round of fixes: `core`'s `Mention` in the place of `Named` for apps, groups and organizations, which also touched `signin` (two words); the locks in `store`'s `roles`, `sessions` and `keys`; `scripts/check`, `scripts/test-api-types` and `tests/api-types`.
 - `crates/hallkeep`: the API mounted in `serve`, the commands, and `key create --owner`, which works in the database at the machine itself.
 - `store`: expired idempotency keys go with 04's upkeep.
 - `CONTEXT.md`: the word **profile**.
 
 **Left**
 
+- For ticket 17: ending an agent with all it made, and what becomes of keys whose maker left.
+- For ticket 10: how long an answer may stay unread, and the burst that a new key has.
 - An unknown key is not counted against any limit, and the limits are per copy of the program (R25).
 - Not in the API yet: changing the organization itself, an app's roles in access, a group's outside id, and seeing at once everyone who can open an app through all their groups.
 - Listing access for a person shows what was given to them directly; the answer and the description say to ask for their groups too.

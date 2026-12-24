@@ -1,10 +1,12 @@
 //! Who is calling, the organization itself, and what the caller may do there.
 
 use axum::http::Method;
-use hallkeep_core::{Acting, OrganizationId, Permission, decide_inside};
+use hallkeep_core::{Acting, OrganizationId, Permission, Role, decide_inside};
 use serde::Serialize;
+use serde_json::json;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
+use utoipa::openapi::schema::{Array, Object, Schema, Type};
 use uuid::Uuid;
 
 use crate::Storage;
@@ -63,17 +65,34 @@ pub struct Mine {
     #[schema(example = "Northwind Dental")]
     title: String,
     /// The caller's own id here: that of the agent, or of the person's place in the organization.
-    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5f")]
+    /// Null when `role` is.
+    #[schema(required = true, example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5f")]
     caller_id: Option<Uuid>,
     /// What the caller is called here.
-    #[schema(example = "deploy-agent")]
+    #[schema(required = true, example = "deploy-agent")]
     caller_name: Option<String>,
     /// Null when the caller cannot do anything here at the moment. `notes` says why.
+    #[schema(required = true)]
     role: Option<RoleShown>,
     /// What the role allows. Each route says which one it needs.
-    #[schema(example = json!(["read", "manage_apps"]))]
+    #[schema(schema_with = permissions)]
     permissions: Vec<String>,
     notes: Vec<Note>,
+}
+
+/// Any of those there are.
+fn permissions() -> Schema {
+    let all = Role::Owner.permissions().iter().copied().map(name_of);
+    let one = Object::builder()
+        .schema_type(Type::String)
+        .enum_values(Some(all));
+    let some = Array::builder()
+        .items(one)
+        .description(Some(
+            "What the role allows. Each route says which one it needs.",
+        ))
+        .examples([json!(["read", "manage_apps"])]);
+    some.into()
 }
 
 pub async fn me<S: Storage>(

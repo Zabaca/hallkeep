@@ -7,7 +7,7 @@ use axum::extract::{RawForm, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::decide_again;
-use hallkeep_keys::{CheckError, TokenType};
+use hallkeep_keys::TokenType;
 use serde::Deserialize;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -118,10 +118,7 @@ impl<S: Storage, P: Pages> App<S, P> {
         let read = keys
             .published
             .check_for_any::<Access>(token, TokenType::Access, &issuer, now);
-        let (client_id, access) = read.map_err(|error| match error {
-            CheckError::Stale(error) => Failed::new(error).into(),
-            _ => wrong_token(),
-        })?;
+        let (client_id, access) = read.map_err(|_| wrong_token())?;
         let app = self.app(Some(&client_id)).await?.ok_or_else(wrong_token)?;
         let found = self.storage.app_session(access.sid).await;
         let found = found.map_err(Failed::stored::<S>)?;

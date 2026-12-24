@@ -1,8 +1,8 @@
 //! Agents and their keys.
 
 use hallkeep_core::{
-    AgentId, Key, KeyId, KeyRow, KeyStorage, Listed, Named, NewKey, OrganizationId, Page, Role,
-    Thing,
+    Actor, AgentId, Key, KeyId, KeyRow, KeyStorage, Listed, Maker, MembershipId, Named,
+    OrganizationId, Page, Role, Thing,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -20,14 +20,38 @@ macro_rules! select_keys {
     ($rest:literal) => {
         concat!(
             "SELECT k.id, k.created_at, k.expires_at, least(k.ended_at, a.ended_at) AS ended_at,
-                k.last_used_at, a.id AS agent_id, a.name::text AS agent_name, r.key::text AS role
+                k.last_used_at, a.id AS agent_id, a.name::text AS agent_name, r.key::text AS role,
+                k.made_by_membership, k.made_by_agent,
+                coalesce(m.name::text, b.name::text) AS made_by_name
             FROM keys k
             JOIN agents a ON a.organization_id = k.organization_id AND a.id = k.agent_id
             JOIN roles r ON r.organization_id = a.organization_id AND r.id = a.role_id
+            LEFT JOIN memberships m
+                ON m.organization_id = k.organization_id AND m.id = k.made_by_membership
+            LEFT JOIN agents b ON b.organization_id = k.organization_id AND b.id = k.made_by_agent
             WHERE k.organization_id = $1 ",
             $rest
         )
     };
+}
+
+fn made_by(row: &PgRow) -> Result<Maker> {
+    let (person, agent) = (
+        row.try_get("made_by_membership")?,
+        row.try_get("made_by_agent")?,
+    );
+    let name = || row.try_get("made_by_name");
+    Ok(match (person, agent) {
+        (Some(id), _) => Maker::Person(Named {
+            id: MembershipId::from_uuid(id),
+            name: name()?,
+        }),
+        (None, Some(id)) => Maker::Agent(Named {
+            id: AgentId::from_uuid(id),
+            name: name()?,
+        }),
+        (None, None) => Maker::Operator,
+    })
 }
 
 fn read(row: &PgRow) -> Result<Key> {
@@ -42,6 +66,7 @@ fn read(row: &PgRow) -> Result<Key> {
         expires_at: row.try_get("expires_at")?,
         ended_at: row.try_get("ended_at")?,
         last_used_at: row.try_get("last_used_at")?,
+        made_by: made_by(row)?,
     })
 }
 
@@ -89,14 +114,16 @@ impl Tx<InOrganization> {
         }))
     }
 
-    /// The role of the agent that a key belongs to, while both last.
+    /// The role of the agent that a key belongs to, while both last. Whoever ends one of them waits
+    /// until the transaction is done.
     pub(crate) async fn role_by_key(&mut self, id: KeyId) -> Result<Option<Role>> {
         let name: Option<String> = sqlx::query_scalar(
             "SELECT r.key::text FROM keys k
             JOIN agents a ON a.organization_id = k.organization_id AND a.id = k.agent_id
             JOIN roles r ON r.organization_id = a.organization_id AND r.id = a.role_id
             WHERE k.organization_id = $1 AND k.id = $2 AND k.ended_at IS NULL
-                AND k.expires_at > now() AND a.ended_at IS NULL",
+                AND k.expires_at > clock_timestamp() AND a.ended_at IS NULL
+            FOR SHARE OF k, a",
         )
         .bind(self.organization())
         .bind(id.as_uuid())
@@ -161,17 +188,27 @@ impl Tx<InOrganization> {
         &mut self,
         id: KeyId,
         agent: AgentId,
-        new: &NewKey,
+        by: Actor,
+        hash: &[u8; 32],
+        expires_at: OffsetDateTime,
     ) -> Result<()> {
+        let (membership, maker) = match by {
+            Actor::Person(id) => (Some(id.as_uuid()), None),
+            Actor::Agent(id) => (None, Some(id.as_uuid())),
+            Actor::Operator | Actor::System => (None, None),
+        };
         sqlx::query(
-            "INSERT INTO keys (organization_id, id, agent_id, hash, expires_at)
-            VALUES ($1, $2, $3, $4, $5)",
+            "INSERT INTO keys (organization_id, id, agent_id, hash, expires_at,
+                made_by_membership, made_by_agent)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)",
         )
         .bind(self.organization())
         .bind(id.as_uuid())
         .bind(agent.as_uuid())
-        .bind(new.hash.as_slice())
-        .bind(new.expires_at)
+        .bind(hash.as_slice())
+        .bind(expires_at)
+        .bind(membership)
+        .bind(maker)
         .execute(self.connection())
         .await?;
         Ok(())

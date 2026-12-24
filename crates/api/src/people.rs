@@ -13,7 +13,7 @@ use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{text, wrong};
 use crate::problem::Problem;
-use crate::route::{Answer, Call, Parameter, Route, a_reference, page};
+use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, page};
 use crate::shown::{List, RoleShown, Short};
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
@@ -32,16 +32,19 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
                 name: "address",
                 what: "Only who has this email address, in capitals or not.",
                 example: "robin@example.com",
+                takes: Takes::Text,
             },
             Parameter {
                 name: "group",
                 what: "Only who is in this group. Its id or its short name.",
                 example: "staff",
+                takes: Takes::Text,
             },
             Parameter {
                 name: "ended",
                 what: "Send true to also see those who have left.",
                 example: "true",
+                takes: Takes::Flag,
             },
         ]),
         Route::inside(
@@ -68,7 +71,7 @@ pub struct Person {
     #[schema(example = "robin@example.com")]
     address: String,
     /// What another system calls them.
-    #[schema(example = "e-1042")]
+    #[schema(required = true, example = "e-1042")]
     external_id: Option<String>,
     /// Inside Hallkeep. What they are in an app is in the access they were given.
     roles: Vec<RoleShown>,
@@ -78,7 +81,7 @@ pub struct Person {
     joined_at: OffsetDateTime,
     /// When they left. Null while they belong here.
     #[serde(with = "time::serde::rfc3339::option")]
-    #[schema(value_type = Option<String>, format = DateTime, example = json!(null))]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
     ended_at: Option<OffsetDateTime>,
 }
 

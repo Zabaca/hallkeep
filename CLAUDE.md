@@ -10,7 +10,7 @@ Single-context: one [`CONTEXT.md`](CONTEXT.md) (the glossary) and [`docs/adr/`](
 
 ## Checking a change
 
-`scripts/check` runs everything a change must pass: format, lints, tests against a throwaway Postgres, and `cargo deny` when it is installed. CI runs the same script, so there is one list. On a pull request CI also runs `scripts/mutants`, which fails when the tests do not notice that a changed line was broken.
+`scripts/check` runs everything a change must pass: format, lints, tests against a throwaway Postgres, with bun the API's types and the pages in a browser, and `cargo deny` when it is installed. CI runs the same script, so there is one list. On a pull request CI also runs `scripts/mutants`, which fails when the tests do not notice that a changed line was broken.
 
 Two judges from outside need Docker and are not part of it. CI runs both: `scripts/test-containers` has people sign in to a real Grafana, with the image as `compose.yaml` starts it, and `conformance/run` has the OpenID Foundation's suite judge the image. What the suite does not simply pass is in `conformance/expected.json` with its reason, and a change to that file is read line by line in review.
 

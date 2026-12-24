@@ -97,7 +97,7 @@ pub async fn no_access<S: Storage>(
     show(&NoAccessPage {
         frame: Frame::of(&here),
         name: home.name,
-        app: wanted.name,
+        app: wanted.title,
         why,
         request: id.to_string(),
         reference,
