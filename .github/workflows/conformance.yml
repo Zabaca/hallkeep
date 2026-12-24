@@ -47,7 +47,7 @@ jobs:
           DOCKER_BUILD_RECORD_UPLOAD: false
         with:
           context: .
-          # The job `containers` in ci.yml writes it.
+          # containers.yml writes it.
           cache-from: type=gha,scope=image-${{ runner.arch }}
       - run: bunx playwright@1.66.1 install-deps chromium
       - run: conformance/run

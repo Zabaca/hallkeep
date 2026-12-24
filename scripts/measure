@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Measures the image as compose.yaml runs it: how long until the setup link, and the memory before and
-# after 1,000 sign-ins to an app, or as many as are given. Needs bun and Docker.
+# after 1,000 sign-ins to an app, or as many as are given. Needs bun and Docker. Each run has a name and
+# a port of its own.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-export COMPOSE_PROJECT_NAME=hallkeep-measure COMPOSE_PROGRESS=quiet
-export HALLKEEP_PORT="${HALLKEEP_PORT:-18082}"
+export COMPOSE_PROJECT_NAME="hallkeep-measure-$$" COMPOSE_PROGRESS=quiet
+HALLKEEP_PORT="$(scripts/free-ports 1)"
+export HALLKEEP_PORT
 trap 'docker compose down --volumes --rmi local' EXIT
 
 docker compose build

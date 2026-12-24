@@ -5,21 +5,27 @@
 #   conformance/run userinfo     only the modules with this in their name
 #   KEEP=1 conformance/run       leaves everything running, to look at the suite's own pages
 #
-# It fails on anything that expected.json does not name with a reason, and on anything there that no
-# longer happens. Needs bun and Docker, and about 3 GB for the suite's images.
+# It fails when anything is not as expected.json says, better or worse (judge.ts). Each run has a name
+# and ports of its own. Needs bun and Docker, and about 3 GB for the suite's images.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-hallkeep-conformance}" COMPOSE_PROGRESS=quiet
+export COMPOSE_PROJECT_NAME="hallkeep-conformance-$$" COMPOSE_PROGRESS=quiet
+read -r CONFORMANCE_PROXY_PORT CONFORMANCE_SUITE_PORT <<<"$(../scripts/free-ports 2)"
+export CONFORMANCE_PROXY_PORT CONFORMANCE_SUITE_PORT
 
 finish() {
-  [ -n "${KEEP:-}" ] || docker compose down --volumes --rmi local
+  if [ -n "${KEEP:-}" ]; then
+    echo "Left running. The suite is at port $CONFORMANCE_SUITE_PORT of this machine. To remove it all:"
+    echo "docker compose --file $PWD/compose.yaml --project-name $COMPOSE_PROJECT_NAME down --volumes --rmi local"
+  else
+    docker compose down --volumes --rmi local
+  fi
 }
 trap finish EXIT
 
 rm -rf results
 bun install --frozen-lockfile --silent
 bunx playwright install chromium-headless-shell
-docker compose down --volumes
 docker compose up --detach --build --quiet-pull
 bun run.ts "$@"
