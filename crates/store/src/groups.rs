@@ -1,6 +1,6 @@
 //! Groups, and who is in them.
 
-use hallkeep_core::{Group, GroupId, Listed, MembershipId, NewGroup, Page, Ref, Thing};
+use hallkeep_core::{Group, GroupId, Listed, MembershipId, NewGroup, Page, Ref, Thing, Words};
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 
@@ -52,14 +52,22 @@ impl Tx<InOrganization> {
         read(&row.ok_or(missing(Thing::Group))?)
     }
 
-    pub(crate) async fn groups(&mut self, page: Page<GroupId>) -> Result<Listed<Group>> {
+    pub(crate) async fn groups(
+        &mut self,
+        search: Option<&Words>,
+        page: Page<GroupId>,
+    ) -> Result<Listed<Group>> {
         let rows = sqlx::query(
             "SELECT id, name::text, title::text, external_id, created_at FROM groups
-            WHERE organization_id = $1 AND ($2::uuid IS NULL OR id > $2) ORDER BY id LIMIT $3",
+            WHERE organization_id = $1 AND ($2::uuid IS NULL OR id > $2)
+                AND NOT EXISTS (SELECT FROM unnest($4::text[]) word
+                    WHERE strpos(lower(name || ' ' || title), lower(word)) = 0)
+            ORDER BY id LIMIT $3",
         )
         .bind(self.organization())
         .bind(page.after.map(GroupId::as_uuid))
         .bind(rows_of(page))
+        .bind(search.map(|words| &words.0))
         .fetch_all(self.connection())
         .await?;
         listed(rows, page.limit, read)
@@ -135,7 +143,7 @@ mod tests {
     async fn list(store: &Store, id: OrganizationId) -> Vec<Group> {
         store
             .in_organization(id, |mut tx| async move {
-                let groups = tx.groups(ALL).await?;
+                let groups = tx.groups(None, ALL).await?;
                 Ok((tx, groups.items))
             })
             .await

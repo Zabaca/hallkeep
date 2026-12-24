@@ -747,6 +747,12 @@ async fn what_is_sent_wrong_is_refused_in_words_and_changes_nothing() {
         "apps?after=wiki",
         "apps?after=%00",
         "people?address=%00",
+        "people?search=%00",
+        "people?search=%20",
+        "groups?search=",
+        "apps?search=a%00",
+        "audit-log?reference=7KQ2",
+        "audit-log?reference=%27%20OR%201=1",
         "people?ended=yes",
         "audit-log?kind=app",
         "audit-log?from=today",
@@ -1736,6 +1742,52 @@ async fn a_group_has_members_and_a_list_goes_on_where_it_stopped() {
     );
 }
 
+/// What is typed is only ever looked for, and only among what the organization has (refusal R17).
+#[tokio::test]
+async fn people_groups_and_apps_are_found_by_what_they_are_called() {
+    let api = Api::start().await;
+    let admin = api.admin(&api.fixture.a).await;
+    let group = json!({ "name": "front-desk", "title": "Réception 100%_ready" });
+    api.post("/api/v1/organizations/org-a/groups", group, &admin)
+        .await
+        .good();
+    let found = async |path: &str| -> Vec<String> {
+        let path = format!("/api/v1/organizations/org-a/{path}");
+        let said = api.get(&path, &admin).await.good();
+        let items = said["items"].as_array().unwrap().iter();
+        items
+            .map(|one| one["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let desk = ["front-desk".to_owned()];
+    for typed in [
+        "FRONT",
+        "desk%20front",
+        "R%C3%89CEP",
+        "100%25",
+        "%25_",
+        "k%20r",
+    ] {
+        assert_eq!(
+            found(&format!("groups?search={typed}")).await,
+            desk,
+            "{typed}"
+        );
+    }
+    for typed in ["front%20staff", "%25desk", "f_ont", "%27", "%5C", "org-b"] {
+        let found = found(&format!("groups?search={typed}")).await;
+        assert_eq!(found, [""; 0], "{typed}");
+    }
+    assert_eq!(found("apps?search=WIK").await, ["wiki"]);
+    assert_eq!(found("apps?search=nothing").await, [""; 0]);
+    let member = found("people?address=member@example.com").await;
+    assert_eq!(found("people?search=MEMBER@example").await, member);
+    let everyone = found("people").await;
+    assert_eq!(found("people?search=example.com").await, everyone);
+    let ended = "people?search=example.com&ended=true";
+    assert_eq!(found(ended).await.len(), everyone.len() + 1);
+}
+
 #[tokio::test]
 async fn the_log_says_who_did_what_and_can_be_searched() {
     let api = Api::start().await;
@@ -1772,6 +1824,22 @@ async fn the_log_says_who_did_what_and_can_be_searched() {
     );
     assert_eq!(log("until=2020-01-01T00:00:00Z").await, []);
     assert!(!log("from=2020-01-01T00:00:00Z").await.is_empty());
+
+    let of = |organization: OrganizationId, reference: &str| {
+        format!(
+            "INSERT INTO audit_log (id, organization_id, kind, actor, reference, details)
+            VALUES (gen_random_uuid(), '{organization}', 'app_refused', 'person', '{reference}', '{{}}');"
+        )
+    };
+    let told = [
+        of(a.organization, "7KQ1-M0XD"),
+        of(api.fixture.b.organization, "8KQ1-M0XD"),
+    ];
+    api.fixture.database.run(told.concat()).await;
+    for typed in ["7KQ1-M0XD", "7kql-moxd", "7kq1m0xd"] {
+        assert_eq!(log(&format!("reference={typed}")).await.len(), 1, "{typed}");
+    }
+    assert_eq!(log("reference=8KQ1-M0XD").await, []);
 }
 
 #[tokio::test]

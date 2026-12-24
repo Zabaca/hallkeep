@@ -21,6 +21,11 @@ pub enum Ref<I> {
     Name(String),
 }
 
+/// What somebody types to find something. It is found when every word is somewhere in what it is
+/// called, in capitals or not.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Words(pub Vec<String>);
+
 /// Part of a list. What comes after `after`, and no more than `limit` of it.
 #[derive(Clone, Copy, Debug)]
 pub struct Page<I> {
@@ -70,6 +75,7 @@ pub struct Member {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MemberFilter {
+    pub search: Option<Words>,
     /// The address the organization wrote, in any mix of capitals.
     pub address: Option<String>,
     /// Only the members of this group.
@@ -365,6 +371,7 @@ pub trait Management: Storage<Error: Into<Failure>> {
     fn groups(
         &self,
         by: &Acting,
+        search: Option<&Words>,
         page: Page<GroupId>,
     ) -> impl Future<Output = Result<Listed<crate::Group>, Self::Error>> + Send;
 
@@ -407,6 +414,7 @@ pub trait Management: Storage<Error: Into<Failure>> {
     fn apps(
         &self,
         by: &Acting,
+        search: Option<&Words>,
         page: Page<AppId>,
     ) -> impl Future<Output = Result<Listed<App>, Self::Error>> + Send;
 

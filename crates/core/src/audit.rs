@@ -71,6 +71,8 @@ pub struct EntryFilter {
     pub actor: Option<Uuid>,
     /// The id of anything that the entry names, such as an app.
     pub about: Option<Uuid>,
+    /// What a person was shown to quote.
+    pub reference: Option<String>,
     pub from: Option<OffsetDateTime>,
     /// Not itself in it.
     pub until: Option<OffsetDateTime>,

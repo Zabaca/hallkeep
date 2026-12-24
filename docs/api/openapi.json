@@ -1936,6 +1936,16 @@
             }
           },
           {
+            "description": "Only what is called something like this. Every word has to be somewhere in the short name or the title, in capitals or not.",
+            "example": "graf",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "How many to give, from 1 to 200. Without it, 50.",
             "example": 50,
             "in": "query",
@@ -2691,6 +2701,16 @@
             }
           },
           {
+            "description": "Only what a person was shown this reference for, when something went wrong for them.",
+            "example": "7KQ2-M4XD",
+            "in": "query",
+            "name": "reference",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Only from this time on.",
             "example": "2027-01-10T00:00:00Z",
             "in": "query",
@@ -2788,6 +2808,16 @@
             "in": "path",
             "name": "organization",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only what is called something like this. Every word has to be somewhere in the short name or the title, in capitals or not.",
+            "example": "graf",
+            "in": "query",
+            "name": "search",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -3549,6 +3579,16 @@
             "in": "path",
             "name": "organization",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only who is called something like this. Every word has to be somewhere in their name or their address, in capitals or not.",
+            "example": "robin",
+            "in": "query",
+            "name": "search",
+            "required": false,
             "schema": {
               "type": "string"
             }

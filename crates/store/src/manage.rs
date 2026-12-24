@@ -7,6 +7,7 @@ use hallkeep_core::{
     Failure, Grant, GrantFilter, Group, GroupId, Holder, Key, KeyId, Listed, Made, Management,
     Member, MemberFilter, MembershipId, Mention, Named, NewApp, NewGroup, NewKey, NotAllowed,
     ONCE_LASTS, Once, OrganizationId, Page, Permission, Ref, Role, Session, Thing, Through, Whoami,
+    Words,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -227,9 +228,14 @@ impl Management for Store {
         .await
     }
 
-    async fn groups(&self, by: &Acting, page: Page<GroupId>) -> Result<Listed<Group>> {
+    async fn groups(
+        &self,
+        by: &Acting,
+        search: Option<&Words>,
+        page: Page<GroupId>,
+    ) -> Result<Listed<Group>> {
         self.read(by, |mut tx| async move {
-            let groups = tx.groups(page).await?;
+            let groups = tx.groups(search, page).await?;
             Ok((tx, groups))
         })
         .await
@@ -325,9 +331,14 @@ impl Management for Store {
         .await
     }
 
-    async fn apps(&self, by: &Acting, page: Page<AppId>) -> Result<Listed<App>> {
+    async fn apps(
+        &self,
+        by: &Acting,
+        search: Option<&Words>,
+        page: Page<AppId>,
+    ) -> Result<Listed<App>> {
         self.read(by, |mut tx| async move {
-            let apps = tx.apps(page).await?;
+            let apps = tx.apps(search, page).await?;
             Ok((tx, apps))
         })
         .await
