@@ -14,6 +14,7 @@
 - **Text that others wrote** (names, addresses, an app's messages) comes back marked as data, with its length cut and its control characters taken out. A test puts instructions in each such field.
 - **Which agent did it,** and on whose word: the audit log names the agent, the person who made its key, and the one who approved.
 - A key can be made narrower than its role: read only, or named apps.
+- **Ending an agent** ends all its keys and shows what those keys made (other keys above all), to be ended with it in one go. When someone leaves or loses their role, the keys they made are shown and kept or ended, never forgotten.
 
 ## Done when
 
