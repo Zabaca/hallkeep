@@ -1,5 +1,14 @@
-//! Where an app finds the parts of OpenID Connect. The crate `oidc` answers there, and the API tells
-//! whoever adds an app, whose settings page often asks for each of them.
+//! OpenID Connect as far as others than the crate `oidc` know of it: where an app finds its parts,
+//! which the API tells whoever adds an app, and what `oidc` reads and keeps.
+
+use std::future::Future;
+
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::{
+    AccessStorage, AppId, AppSessionId, Event, Granted, Named, OrganizationId, PersonId, RequestId,
+};
 
 /// The addresses under an issuer. Only the first is the standard's. The others are in what it answers,
 /// and never change, since apps keep them.
@@ -33,6 +42,156 @@ impl OidcAddresses {
             sign_out: at(Self::SIGN_OUT),
         }
     }
+}
+
+/// An app, as what comes from it is held against.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConnectedApp {
+    pub app: Named<AppId>,
+    /// The organization it belongs to, which has its own id for each person.
+    pub owner: OrganizationId,
+    pub client_id: String,
+    /// The hash of its secret. None for an app that cannot keep one.
+    pub secret: Option<[u8; 32]>,
+    pub pkce_required: bool,
+    pub redirect_addresses: Vec<String>,
+    pub groups_in_id_token: bool,
+}
+
+/// The names of the claims an app is to get in each place.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClaimsAsked {
+    pub id_token: Vec<String>,
+    pub userinfo: Vec<String>,
+}
+
+/// A code to give to an app, and what the app sent when it asked.
+#[derive(Clone, Debug)]
+pub struct NewCode {
+    pub hash: [u8; 32],
+    pub expires_at: OffsetDateTime,
+    /// Exactly as it was sent.
+    pub redirect_address: String,
+    pub code_challenge: Option<String>,
+    pub nonce: Option<String>,
+    pub scopes: Vec<String>,
+    pub claims: ClaimsAsked,
+    /// The pending request that it answers, with the hash of its browser's cookie. It is over then.
+    pub answers: Option<(RequestId, [u8; 32])>,
+}
+
+/// What came of [`Connections::issue_code`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CodeIssued {
+    Issued,
+    /// The person was signed out or disabled since, and the pending request is still there.
+    SessionOver,
+    /// The pending request was answered already.
+    RequestOver,
+}
+
+/// A code as it is stored, once it is used up. What was sent with it is still to be held against it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CodeRow {
+    pub person: PersonId,
+    pub app_session: AppSessionId,
+    /// What the app knows the sign-in by.
+    pub sid: Uuid,
+    pub redirect_address: String,
+    pub code_challenge: Option<String>,
+    pub nonce: Option<String>,
+    pub scopes: Vec<String>,
+    pub claims: ClaimsAsked,
+}
+
+/// What came of [`Connections::take_code`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CodeTaken {
+    Taken(CodeRow),
+    Unknown,
+    /// It is not touched, so that no app can spoil another's.
+    OfAnotherApp,
+    Expired,
+    /// It was used before. What came of that has now ended.
+    Used,
+    /// The sign-in that it was for had ended before.
+    Over,
+}
+
+/// What an app can be told of a person beside their groups and roles.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Profile {
+    /// The id that the owner of the app has for them. None before they first signed in to an app of
+    /// it.
+    pub subject: Option<Uuid>,
+    pub name: String,
+    /// An address that they have shown to be theirs, and never one that an organization wrote.
+    pub address: Option<String>,
+}
+
+/// What the crate `oidc` needs of the database.
+pub trait Connections: AccessStorage {
+    fn connected_app(
+        &self,
+        client_id: &str,
+    ) -> impl Future<Output = Result<Option<ConnectedApp>, Self::Error>> + Send;
+
+    /// Whether an app that is turned on has a redirect address on this origin.
+    fn is_origin_of_an_app(
+        &self,
+        origin: &str,
+    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
+
+    /// Keeps a code for whoever was let in, together with their sign-in to the app and the entry in
+    /// the audit log. The person gets their id with the app's owner if they have none yet.
+    fn issue_code(
+        &self,
+        granted: Granted,
+        code: &NewCode,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<CodeIssued, Self::Error>> + Send;
+
+    /// Uses up a code that this app sent. Of any number of tries at once, one gets it. Any other ends
+    /// what came of it.
+    ///
+    /// It says nothing of whether the person may still open the app: ask
+    /// [`decide_again`](crate::decide_again) after this, and after everything else that is read.
+    fn take_code(
+        &self,
+        app: AppId,
+        hash: [u8; 32],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<CodeTaken, Self::Error>> + Send;
+
+    /// Ends a sign-in to an app, and with it all that rests on it.
+    fn end_app_session(
+        &self,
+        person: PersonId,
+        app_session: AppSessionId,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    /// The sign-in that an app knows by this id, ended or not.
+    fn app_session(
+        &self,
+        sid: Uuid,
+    ) -> impl Future<Output = Result<Option<(PersonId, AppSessionId)>, Self::Error>> + Send;
+
+    /// `owner` is the organization that the app belongs to.
+    fn profile(
+        &self,
+        person: PersonId,
+        owner: OrganizationId,
+    ) -> impl Future<Output = Result<Profile, Self::Error>> + Send;
+
+    /// Writes down an [`Event::AppRequestRefused`], in the log of the app's owner, or where the app
+    /// is not known, in no organization's.
+    fn app_request_refused(
+        &self,
+        owner: Option<OrganizationId>,
+        event: &Event,
+        reference: &str,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
 
 #[cfg(test)]

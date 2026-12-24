@@ -22,6 +22,16 @@ impl Tx<InOrganization> {
         entry.write(self.connection()).await
     }
 
+    /// Something that happened to somebody, when it is not known who. `reference` is what they were
+    /// shown.
+    pub(crate) async fn record_for(&mut self, reference: &str, event: &Event) -> Result<()> {
+        let entry = Entry {
+            organization: Some(self.organization()),
+            ..Entry::for_somebody(reference, event)
+        };
+        entry.write(self.connection()).await
+    }
+
     /// The newest first. Whose page something happened in is not told.
     pub(crate) async fn entries(
         &mut self,
@@ -99,12 +109,9 @@ impl Tx<System> {
 
     /// Something somebody did, when it is not known who. `reference` is what they were shown.
     pub(crate) async fn record_for(&mut self, reference: &str, event: &Event) -> Result<()> {
-        let entry = Entry {
-            actor: "person",
-            reference: Some(reference),
-            ..Entry::by(Actor::System, event)
-        };
-        entry.write(self.connection()).await
+        Entry::for_somebody(reference, event)
+            .write(self.connection())
+            .await
     }
 }
 
@@ -134,6 +141,14 @@ impl<'a> Entry<'a> {
             actor_id,
             reference: None,
             event,
+        }
+    }
+
+    fn for_somebody(reference: &'a str, event: &'a Event) -> Self {
+        Self {
+            actor: "person",
+            reference: Some(reference),
+            ..Self::by(Actor::System, event)
         }
     }
 

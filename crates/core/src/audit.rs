@@ -101,10 +101,22 @@ pub enum Event {
     /// A sign-in to an app was allowed and issued. Whether the app took it, nobody tells us.
     AppOpened {
         app: Named<AppId>,
+        /// What the app asked to be told, of what there is.
+        scopes: Vec<String>,
     },
     AppRefused {
         app: Named<AppId>,
         reason: Reason,
+    },
+    /// An app asked for a sign-in, or for what came of one, in a way that is wrong. It says nothing
+    /// about the person. `app` is None when it is not known.
+    AppRequestRefused {
+        app: Option<Named<AppId>>,
+        why: RequestFault,
+        /// What was wrong, cut and cleaned. Never a secret, a code or a verifier.
+        sent: Option<String>,
+        /// What would have been right, when that is a list.
+        allowed: Vec<String>,
     },
 
     OrganizationMade {
@@ -199,6 +211,41 @@ pub enum Event {
     },
 }
 
+/// What is wrong with what an app sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestFault {
+    /// No app has this client id.
+    AppUnknown,
+    /// It did not prove that it is the app: its secret is missing or wrong, or it has none.
+    AppNotProven,
+    /// To send the person back to, and not one of the app's.
+    RedirectAddress,
+    /// Something is missing, there twice, too long, or cannot be read.
+    Unreadable,
+    /// A part of the standard that Hallkeep does not do.
+    NotSupported,
+    /// Without the scope `openid`.
+    Scope,
+    /// The app has to use PKCE and did not.
+    PkceMissing,
+    /// PKCE that is not S256.
+    PkceMethod,
+    CodeUnknown,
+    CodeOfAnotherApp,
+    CodeExpired,
+    /// For the second time. What came of the first has ended.
+    CodeUsed,
+    /// The sign-in that the code was for had ended.
+    CodeOver,
+    /// Another one than the code was sent to.
+    CodeRedirectAddress,
+    /// PKCE's verifier is missing, or does not belong to what was sent at the start.
+    VerifierWrong,
+    /// PKCE's verifier came although nothing was sent for it at the start.
+    VerifierNotExpected,
+}
+
 impl Event {
     /// The name of every kind there is.
     pub const KINDS: &[&str] = &[
@@ -211,6 +258,7 @@ impl Event {
         "recovery_link_made",
         "app_opened",
         "app_refused",
+        "app_request_refused",
         "role_given",
         "role_taken",
         "membership_ended",
@@ -327,8 +375,11 @@ mod tests {
                 json!({ "kind": "recovery_link_made", "owner": robin }),
             ),
             (
-                Event::AppOpened { app: app.clone() },
-                json!({ "kind": "app_opened", "app": wiki }),
+                Event::AppOpened {
+                    app: app.clone(),
+                    scopes: vec!["openid".to_owned()],
+                },
+                json!({ "kind": "app_opened", "app": wiki, "scopes": ["openid"] }),
             ),
             (
                 refused(Reason::NoAccess),
@@ -337,6 +388,36 @@ mod tests {
             (
                 refused(Missing::SecondStep.into()),
                 json!({ "kind": "app_refused", "app": wiki, "reason": { "proof_missing": "second_step" } }),
+            ),
+            (
+                Event::AppRequestRefused {
+                    app: Some(app.clone()),
+                    why: RequestFault::RedirectAddress,
+                    sent: Some("https://other.example.com".to_owned()),
+                    allowed: vec!["https://wiki.example.com".to_owned()],
+                },
+                json!({
+                    "kind": "app_request_refused",
+                    "app": wiki,
+                    "why": "redirect_address",
+                    "sent": "https://other.example.com",
+                    "allowed": ["https://wiki.example.com"],
+                }),
+            ),
+            (
+                Event::AppRequestRefused {
+                    app: None,
+                    why: RequestFault::AppUnknown,
+                    sent: None,
+                    allowed: Vec::new(),
+                },
+                json!({
+                    "kind": "app_request_refused",
+                    "app": null,
+                    "why": "app_unknown",
+                    "sent": null,
+                    "allowed": [],
+                }),
             ),
             (
                 Event::RoleGiven {

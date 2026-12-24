@@ -260,6 +260,13 @@ impl KeySet {
     }
 }
 
+impl Signer {
+    /// Whether what it signs can still be checked by whoever has the published keys.
+    pub fn is_fresh(&self, now: OffsetDateTime) -> bool {
+        self.read.fresh(now).is_ok()
+    }
+}
+
 impl ReadAt {
     pub(crate) fn fresh(self, now: OffsetDateTime) -> Result<(), StaleKeys> {
         if now - self.0 < READ_AGAIN_WITHIN {

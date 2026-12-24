@@ -1,5 +1,8 @@
 //! The cookies a browser holds a token in, written and read in one place.
 
+use time::Duration;
+use uuid::Uuid;
+
 use crate::{RandomToken, TokenKind};
 
 /// How an installation's cookies are written, which its issuer decides.
@@ -44,6 +47,46 @@ impl Cookies {
         )
     }
 
+    /// A cookie of its own for one thing that a browser is in the middle of, so that tabs opened at
+    /// once by a browser without any cookie do not take each other's. It goes by itself.
+    pub fn set_for(
+        self,
+        kind: TokenKind,
+        what: Uuid,
+        token: &RandomToken,
+        lasts: Duration,
+    ) -> String {
+        let secure = if self.secure { "; Secure" } else { "" };
+        format!(
+            "{}={}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}{secure}",
+            self.name_for(kind, what),
+            token.expose(),
+            lasts.whole_seconds()
+        )
+    }
+
+    pub fn clear_for(self, kind: TokenKind, what: Uuid) -> String {
+        let secure = if self.secure { "; Secure" } else { "" };
+        format!(
+            "{}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{secure}",
+            self.name_for(kind, what)
+        )
+    }
+
+    /// The token of the cookie that [`Cookies::set_for`] wrote, as [`Cookies::read`] does.
+    pub fn read_for<'a>(
+        self,
+        headers: impl IntoIterator<Item = &'a str>,
+        kind: TokenKind,
+        what: Uuid,
+    ) -> Option<RandomToken> {
+        read(headers, &self.name_for(kind, what), kind)
+    }
+
+    fn name_for(self, kind: TokenKind, what: Uuid) -> String {
+        format!("{}_{}", self.name(kind), what.simple())
+    }
+
     /// The token in the values of `Cookie`. None also when there are two, because one of them was
     /// put there by someone else and nothing says which.
     pub fn read<'a>(
@@ -51,18 +94,25 @@ impl Cookies {
         headers: impl IntoIterator<Item = &'a str>,
         kind: TokenKind,
     ) -> Option<RandomToken> {
-        let name = self.name(kind);
-        let mut found = headers
-            .into_iter()
-            .flat_map(|header| header.split(';'))
-            .filter_map(|cookie| cookie.trim_matches([' ', '\t']).split_once('='))
-            .filter(|(named, _)| *named == name);
-        let (_, value) = found.next()?;
-        if found.next().is_some() {
-            return None;
-        }
-        RandomToken::presented(kind, value).ok()
+        read(headers, &self.name(kind), kind)
     }
+}
+
+fn read<'a>(
+    headers: impl IntoIterator<Item = &'a str>,
+    name: &str,
+    kind: TokenKind,
+) -> Option<RandomToken> {
+    let mut found = headers
+        .into_iter()
+        .flat_map(|header| header.split(';'))
+        .filter_map(|cookie| cookie.trim_matches([' ', '\t']).split_once('='))
+        .filter(|(named, _)| *named == name);
+    let (_, value) = found.next()?;
+    if found.next().is_some() {
+        return None;
+    }
+    RandomToken::presented(kind, value).ok()
 }
 
 #[cfg(test)]
@@ -122,5 +172,33 @@ mod tests {
             assert!(!read(headers), "{headers:?}");
         }
         assert!(cookies.read([mine.as_str()], TokenKind::Browser).is_none());
+    }
+
+    #[test]
+    fn what_a_browser_is_in_the_middle_of_has_a_cookie_of_its_own() {
+        const BROWSER: TokenKind = TokenKind::Browser;
+        let token = RandomToken::new(BROWSER).unwrap();
+        let (one, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let cookies = Cookies::of("https://login.example.com");
+        let name = "__Host-hk_browser_00000000000000000000000000000001";
+        let shown = token.expose();
+        assert_eq!(
+            cookies.set_for(BROWSER, one, &token, Duration::HOUR),
+            format!("{name}={shown}; Path=/; HttpOnly; SameSite=Lax; Max-Age=3600; Secure")
+        );
+        assert_eq!(
+            cookies.clear_for(BROWSER, one),
+            format!("{name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure")
+        );
+        let plain = Cookies::of("http://localhost:8080");
+        assert!(!plain.clear_for(BROWSER, one).contains("Secure"));
+        let set = plain.set_for(BROWSER, one, &token, Duration::HOUR);
+        assert!(set.starts_with("hk_browser_") && !set.contains("Secure"));
+
+        let sent = format!("{name}={shown}");
+        let read = |what| cookies.read_for([sent.as_str()], BROWSER, what);
+        assert_eq!(read(one).unwrap().hash(), token.hash());
+        assert!(read(other).is_none());
+        assert!(cookies.read([sent.as_str()], BROWSER).is_none());
     }
 }

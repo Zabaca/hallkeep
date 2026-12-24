@@ -18,6 +18,7 @@ mod grants;
 mod groups;
 mod keys;
 mod manage;
+mod oidc;
 mod people;
 mod roles;
 mod scope;

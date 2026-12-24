@@ -76,6 +76,18 @@ pub enum CheckError {
     Stale(#[from] StaleKeys),
 }
 
+/// A token that is right in everything but perhaps its time.
+struct Read {
+    claims: Map<String, Value>,
+    expired: bool,
+}
+
+impl Read {
+    fn claims<T: DeserializeOwned>(self) -> Result<T, CheckError> {
+        serde_json::from_value(Value::Object(self.claims)).map_err(|_| CheckError::Malformed)
+    }
+}
+
 /// Set by [`Signer::sign`], or never used by us.
 const RESERVED: [&str; 5] = ["iss", "aud", "iat", "exp", "nbf"];
 
@@ -123,9 +135,59 @@ impl KeySet {
         binding: &Binding,
         now: OffsetDateTime,
     ) -> Result<T, CheckError> {
+        let audience = Some(binding.audience);
+        let read = self.read(token, binding.token_type, binding.issuer, audience, now)?;
+        if read.expired {
+            return Err(CheckError::Expired);
+        }
+        read.claims()
+    }
+
+    /// Like [`KeySet::check`], for Hallkeep itself, which takes a token of any app: gives the audience
+    /// beside the claims, for the caller to hold against the app it finds.
+    pub fn check_for_any<T: DeserializeOwned>(
+        &self,
+        token: &str,
+        token_type: TokenType,
+        issuer: &str,
+        now: OffsetDateTime,
+    ) -> Result<(String, T), CheckError> {
+        let read = self.read(token, token_type, issuer, None, now)?;
+        if read.expired {
+            return Err(CheckError::Expired);
+        }
+        let audience = read.claims.get("aud").and_then(Value::as_str);
+        let audience = audience.ok_or(CheckError::Malformed)?.to_owned();
+        Ok((audience, read.claims()?))
+    }
+
+    /// The claims of an ID token that an app shows to say whom it means, which may have expired and
+    /// has to be right in everything else. It proves nothing about who shows it, so it lets nobody
+    /// in.
+    pub fn check_hint<T: DeserializeOwned>(
+        &self,
+        token: &str,
+        issuer: &str,
+        audience: &str,
+        now: OffsetDateTime,
+    ) -> Result<T, CheckError> {
+        self.read(token, TokenType::Id, issuer, Some(audience), now)?
+            .claims()
+    }
+
+    /// Everything that is checked of any token, and whether it has expired. Without an audience, any
+    /// will do.
+    fn read(
+        &self,
+        token: &str,
+        token_type: TokenType,
+        issuer: &str,
+        audience: Option<&str>,
+        now: OffsetDateTime,
+    ) -> Result<Read, CheckError> {
         self.read.fresh(now)?;
-        let token = self.decode(token, binding)?;
-        if token.header.typ.as_deref() != Some(binding.token_type.typ()) {
+        let token = self.decode(token, issuer, audience)?;
+        if token.header.typ.as_deref() != Some(token_type.typ()) {
             return Err(CheckError::WrongType);
         }
         let second = |name| token.claims.get(name).and_then(Value::as_i64);
@@ -133,13 +195,13 @@ impl KeySet {
             return Err(CheckError::Malformed);
         };
         let now = now.unix_timestamp();
-        if now >= expires_at {
-            return Err(CheckError::Expired);
-        }
         if issued_at > now + CLOCKS_APART.whole_seconds() {
             return Err(CheckError::NotYetValid);
         }
-        serde_json::from_value(Value::Object(token.claims)).map_err(|_| CheckError::Malformed)
+        Ok(Read {
+            claims: token.claims,
+            expired: now >= expires_at,
+        })
     }
 
     /// Everything the library checks: signature, algorithm, issuer and audience. It would read the
@@ -147,7 +209,8 @@ impl KeySet {
     fn decode(
         &self,
         token: &str,
-        binding: &Binding,
+        issuer: &str,
+        audience: Option<&str>,
     ) -> Result<TokenData<Map<String, Value>>, CheckError> {
         let unverified = decode_header(token).map_err(|_| CheckError::Malformed)?;
         let key = unverified
@@ -162,8 +225,11 @@ impl KeySet {
             .ok_or(CheckError::UnknownKey)?;
         let mut validation = Validation::new(algorithm);
         validation.set_required_spec_claims(&["iss", "aud", "exp"]);
-        validation.set_issuer(&[binding.issuer]);
-        validation.set_audience(&[binding.audience]);
+        validation.set_issuer(&[issuer]);
+        match audience {
+            Some(audience) => validation.set_audience(&[audience]),
+            None => validation.validate_aud = false,
+        }
         validation.validate_exp = false;
         let key = DecodingKey::from_jwk(key).map_err(|_| CheckError::UnknownKey)?;
         decode(token, &key, &validation).map_err(|error| match error.kind() {
@@ -414,6 +480,90 @@ mod tests {
             at(NOW - CLOCKS_APART - Duration::SECOND),
             Some(CheckError::NotYetValid)
         );
+    }
+
+    /// Hallkeep takes a token of any app, and is told of which.
+    #[test]
+    fn a_token_for_any_audience_is_still_held_to_all_the_rest() {
+        let fixture = fixture(Algorithm::Es256);
+        let check = |token: &str, kind, issuer, now| {
+            fixture
+                .keys
+                .check_for_any::<Claims>(token, kind, issuer, now)
+        };
+        let (token, issuer) = (fixture.token(), BINDING.issuer);
+        let access = TokenType::Access;
+        let (audience, claims) = check(&token, access, issuer, NOW).unwrap();
+        assert_eq!((audience.as_str(), claims.sub.as_str()), ("wiki", "ann"));
+        for (refused, expected) in [
+            (
+                check(&token, TokenType::Id, issuer, NOW),
+                CheckError::WrongType,
+            ),
+            (
+                check(&token, access, "https://a.example.com", NOW),
+                CheckError::WrongIssuer,
+            ),
+            (
+                check(&token, access, issuer, NOW + LIFETIME),
+                CheckError::Expired,
+            ),
+        ] {
+            assert_eq!(refused, Err(expected));
+        }
+        let key = &fixture.signer.key;
+        let several = fixture.forge(key, |_, claims| claims["aud"] = json!(["wiki", "crm"]));
+        let refused = check(&several, access, issuer, NOW);
+        assert_eq!(refused, Err(CheckError::Malformed));
+    }
+
+    #[test]
+    fn a_hint_may_have_expired_and_nothing_else() {
+        let fixture = fixture(Algorithm::Es256);
+        let id = Binding {
+            token_type: TokenType::Id,
+            ..BINDING
+        };
+        let claims = json!({"sub": "ann"});
+        let token = fixture.signer.sign(&id, &claims, NOW, LIFETIME).unwrap();
+        let hint = |token: &str, issuer: &str, audience: &str, now| {
+            let read = fixture
+                .keys
+                .check_hint::<Claims>(token, issuer, audience, now);
+            read.map(|claims| claims.sub)
+        };
+        let (issuer, wiki) = (BINDING.issuer, BINDING.audience);
+        for now in [NOW, NOW + LIFETIME, NOW + Duration::HOUR] {
+            assert_eq!(hint(&token, issuer, wiki, now), Ok("ann".to_owned()));
+        }
+        for (refused, expected) in [
+            (
+                hint(&fixture.token(), issuer, wiki, NOW),
+                CheckError::WrongType,
+            ),
+            (
+                hint(&token, "https://a.example.com", wiki, NOW),
+                CheckError::WrongIssuer,
+            ),
+            (hint(&token, issuer, "crm", NOW), CheckError::WrongAudience),
+            (
+                hint(&token, issuer, wiki, NOW - Duration::HOUR),
+                CheckError::NotYetValid,
+            ),
+        ] {
+            assert_eq!(refused, Err(expected));
+        }
+        let (message, _) = token.rsplit_once('.').unwrap();
+        let (_, other) = fixture.token().rsplit_once('.').map(own).unwrap();
+        let forged = format!("{message}.{other}");
+        assert_eq!(
+            hint(&forged, issuer, wiki, NOW),
+            Err(CheckError::BadSignature)
+        );
+    }
+
+    fn own((a, b): (&str, &str)) -> (String, String) {
+        (a.to_owned(), b.to_owned())
     }
 
     #[test]
