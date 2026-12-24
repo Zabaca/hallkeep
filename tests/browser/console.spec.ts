@@ -296,7 +296,9 @@ test("the line finds anyone among 5,000 people, and what can be done", async ({
   await page.getByLabel("Put someone in").fill("number77");
   await expect(page.getByText("There are others.")).toBeVisible();
   await page.getByLabel("Put someone in").fill("number777");
-  await page.getByRole("button", { name: "Put in" }).first().click();
+  const found = page.getByRole("list", { name: "People who could be put in" });
+  await expect(found.getByRole("listitem")).toHaveText([/Member Number777/]);
+  await page.getByRole("button", { name: "Put in" }).click();
   await expect(page.getByText("2 people in it")).toBeVisible();
   await expect(page.getByText("Already in it")).toBeVisible();
 });
