@@ -1,0 +1,41 @@
+# The OpenID Foundation's own test suite beside Hallkeep, on a network of their own. `./run` starts
+# and removes it.
+#
+# The suite wants https. The proxy gives both of them an address in a domain that is nobody's, with
+# certificates that it makes at each start, and neither can be reached from another machine.
+name: hallkeep-conformance
+
+include:
+  - path: [../compose.yaml, hallkeep.yaml]
+
+services:
+  proxy:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro"]
+    ports: ["127.0.0.1:${CONFORMANCE_PROXY_PORT:-18443}:443"]
+    networks:
+      default:
+        aliases: [login.example.com, suite.example.com]
+    attach: false
+
+  suite:
+    image: registry.gitlab.com/openid/conformance-suite:release-v5.3.6@sha256:d138e9c6001468a676446ae817573203f824788b85cda968b7a998428f887510
+    environment:
+      BASE_URL: https://suite.example.com
+      BASE_MTLS_URL: https://suite.example.com
+      MONGODB_HOST: mongodb
+      # Nobody signs in to the suite, so its own logins are switched off, and need no real values.
+      JAVA_EXTRA_ARGS: -Dfintechlabs.devmode=true -Dfintechlabs.startredir=false
+      OIDC_GOOGLE_CLIENTID: none
+      OIDC_GOOGLE_SECRET: none
+      OIDC_GITLAB_CLIENTID: none
+      OIDC_GITLAB_SECRET: none
+    ports: ["127.0.0.1:${CONFORMANCE_SUITE_PORT:-18081}:8080"]
+    depends_on: [mongodb]
+    attach: false
+
+  mongodb:
+    image: mongo:6.0.13@sha256:b415b12f638e2685d06c58ab7fb5943577c50fadec6d9340ef67d21aeac72070
+    # It keeps the results only while this runs.
+    tmpfs: [/data/db, /data/configdb]
+    attach: false

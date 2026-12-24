@@ -1,0 +1,56 @@
+# Grafana, which people sign in to with Hallkeep. README.md beside this says how to start it.
+# The same Hallkeep that ../../compose.yaml starts, with what is in it.
+name: hallkeep
+
+include:
+  - ../../compose.yaml
+
+services:
+  grafana:
+    image: grafana/grafana:13.4.1-slim@sha256:71d6021847b5a4699e9cc1559a90325e978189fff475cd5008d8e7be248dfe91
+    # `./add-grafana` starts it, once Hallkeep knows it.
+    profiles: [grafana]
+    ports: ["127.0.0.1:${GRAFANA_PORT:-3000}:3000"]
+    environment:
+      GF_SERVER_ROOT_URL: http://localhost:${GRAFANA_PORT:-3000}
+      GF_AUTH_GENERIC_OAUTH_ENABLED: "true"
+      GF_AUTH_GENERIC_OAUTH_NAME: Hallkeep
+      GF_AUTH_GENERIC_OAUTH_SCOPES: openid profile email groups
+      GF_AUTH_GENERIC_OAUTH_USE_PKCE: "true"
+      # Where the browser goes. The rest Grafana asks by itself, from one container to the other.
+      # With an https address that both reach, all of them begin with that.
+      GF_AUTH_GENERIC_OAUTH_AUTH_URL: http://localhost:${HALLKEEP_PORT:-8080}/oauth/authorize
+      GF_AUTH_GENERIC_OAUTH_TOKEN_URL: http://hallkeep:8080/oauth/token
+      GF_AUTH_GENERIC_OAUTH_API_URL: http://hallkeep:8080/oauth/userinfo
+      GF_AUTH_GENERIC_OAUTH_JWK_SET_URL: http://hallkeep:8080/oauth/keys
+      GF_AUTH_GENERIC_OAUTH_VALIDATE_ID_TOKEN: "true"
+      # `sub` is the one thing about a person that never changes.
+      GF_AUTH_GENERIC_OAUTH_LOGIN_ATTRIBUTE_PATH: sub
+      GF_AUTH_GENERIC_OAUTH_NAME_ATTRIBUTE_PATH: name
+      # Grafana takes nobody without an email address, and Hallkeep names one only when the person has
+      # shown it to be theirs. Grafana reads the ID token first, which has an `iss` and never the
+      # address, and userinfo after that, so the stand-in is only for the second.
+      # A gap that ticket 13 closes: nobody can show yet that an address is theirs.
+      GF_AUTH_GENERIC_OAUTH_EMAIL_ATTRIBUTE_PATH: email || !iss && join('@', [sub, 'hallkeep.invalid'])
+      # Who may open Grafana at all is decided in Hallkeep. This is what they may do there. It
+      # goes by the ID token, which names the groups because of --groups-in-id-token.
+      GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH: contains(groups[*], 'grafana-admins') && 'Admin' || 'Viewer'
+      GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_STRICT: "true"
+      # No other way in.
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION: "true"
+      # This image fetches its data sources when it starts, and here nobody needs one.
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+    env_file:
+      # The client id and the secret, which `./add-grafana` writes.
+      - path: .env.grafana
+        required: false
+    volumes: ["grafana:/var/lib/grafana"]
+    depends_on:
+      hallkeep: { condition: service_healthy }
+
+volumes:
+  grafana:

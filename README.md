@@ -6,7 +6,31 @@ An open source login server for companies and for the apps they build, written i
 
 ## Try it
 
-You need Rust, an empty Postgres (16 or later), and a browser on the same machine.
+With Docker and a browser on the same machine:
+
+```sh
+docker compose up
+```
+
+The first time it builds Hallkeep, which takes a few minutes. Then it prints a link. Open it, name your organization, and make a passkey. The link is good for one use and for one hour, and whoever reads the logs of the container can see it.
+
+What the database holds encrypted can only be opened with the key ring, which was made at the first start and is in a volume of its own. Before you keep anything in this Hallkeep that you would miss, copy the key ring to a safe place that is not the database or its backups:
+
+```sh
+docker compose cp hallkeep:/var/lib/hallkeep/key-ring ~/hallkeep-key-ring
+```
+
+If that volume is ever lost, `docker compose up` makes a new key ring, and Hallkeep says `key_ring_wrong` and does not start. Then put the copy in its place, from another terminal. This writes over the key ring that is there:
+
+```sh
+docker compose run --rm -T --no-deps --user 65532 --volume hallkeep_key-ring:/key-ring \
+  --entrypoint sh postgres -c 'cat >/key-ring/key-ring' <~/hallkeep-key-ring
+docker compose restart hallkeep
+```
+
+[examples/grafana](examples/grafana/README.md) goes on from here: it adds a real Grafana to this Hallkeep, which people then sign in to with their passkey.
+
+Without Docker you need Rust and an empty Postgres (16 or later):
 
 ```sh
 cargo build
@@ -17,9 +41,9 @@ export HALLKEEP_PUBLIC_ADDRESS=http://localhost:8080
 target/debug/hallkeep serve
 ```
 
-It prints a link. Open it, name your organization, and make a passkey. Hallkeep prints the link to standard output and keeps it out of its own log. In a container, standard output is usually collected with the logs, so whoever reads those can see it. It is good for one use and for one hour. For anything but trying it out, the public address is an `https` one that stays the same for good, with a proxy in front that speaks `https`. `hallkeep serve --help` lists the settings, and each of them can come from a file too.
+It prints the link to standard output and keeps it out of its own log. For anything but trying it out, the public address is an `https` one that stays the same for good, with a proxy in front that speaks `https`. `hallkeep serve --help` lists the settings, and each of them can come from a file too.
 
-Then add an app, from another terminal on the same machine with the same variables:
+Then add an app, from another terminal on the same machine with the same variables. With Docker, type `docker compose exec -e HALLKEEP_KEY hallkeep hallkeep` where this says `target/debug/hallkeep`, and leave `HALLKEEP_SERVER` as it is:
 
 ```sh
 target/debug/hallkeep key create --owner
@@ -33,7 +57,7 @@ target/debug/hallkeep audit
 
 `app add` prints what the app's own settings page asks for. An app that takes the address of its login server and finds the rest itself needs only that, the client id and the secret.
 
-`read` waits for the key and shows nothing, so that the key is in no history of the shell. `hallkeep profile save` then keeps both for the next time, in a file that only you can read.
+`read` waits for the key and shows nothing, so that the key is in no history of the shell. `hallkeep profile save` then keeps both for the next time, in a file that only you can read. In the container there is no place for that file: keep the key in your password manager, and begin with the `read` line in each new terminal.
 
 These commands take `--json`, and their exit code says what kind of thing went wrong (`hallkeep --help`). Programs can call the API themselves: a running Hallkeep describes it at `/api/openapi.json`, and [docs/api/openapi.json](docs/api/openapi.json) is the same text.
 

@@ -1,0 +1,7 @@
+# What is different here from ../compose.yaml.
+services:
+  hallkeep:
+    environment:
+      HALLKEEP_PUBLIC_ADDRESS: https://login.example.com
+    # It is reached through the proxy alone.
+    ports: !reset []

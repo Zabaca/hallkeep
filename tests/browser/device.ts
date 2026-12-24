@@ -1,0 +1,67 @@
+// A person's device with a passkey in software, and what they do with it. Nothing here is needed of
+// Playwright but its types, so that conformance/ can use it too.
+
+import type { BrowserContext, Page } from "@playwright/test";
+
+/** A device with a fingerprint reader, on which every finger is right until it is told otherwise. */
+export class Device {
+  private constructor(private readonly send: (method: string, more?: object) => Promise<unknown>) {}
+
+  static async in(context: BrowserContext, page: Page): Promise<Device> {
+    const session = await context.newCDPSession(page);
+    await session.send("WebAuthn.enable");
+    const { authenticatorId } = await session.send("WebAuthn.addVirtualAuthenticator", {
+      options: {
+        protocol: "ctap2",
+        transport: "internal",
+        hasResidentKey: true,
+        hasUserVerification: true,
+        isUserVerified: true,
+        automaticPresenceSimulation: true,
+      },
+    });
+    return new Device((method, more = {}) =>
+      session.send(method as "WebAuthn.setUserVerified", {
+        authenticatorId,
+        isUserVerified: true,
+        ...more,
+      }),
+    );
+  }
+
+  /** Whether the next finger is the right one. */
+  async recognises(yes: boolean) {
+    await this.send("WebAuthn.setUserVerified", { isUserVerified: yes });
+  }
+
+  /** Another tab has a device of its own in these tests, so its passkeys have to be taken there. */
+  async giveAll(to: Device) {
+    const { credentials } = (await this.send("WebAuthn.getCredentials")) as {
+      credentials: object[];
+    };
+    for (const credential of credentials) await to.send("WebAuthn.addCredential", { credential });
+  }
+
+  async forgetAll() {
+    await this.send("WebAuthn.clearCredentials");
+  }
+}
+
+/** The link that Hallkeep printed. */
+export function linkIn(text: string): string {
+  const link = text.match(/https?:\S+/)?.[0];
+  if (!link) throw new Error(`no link in ${text}`);
+  return link;
+}
+
+/** Goes through the setup link, on a page that has a device, and then to the page of their apps, where
+ * signing out is. */
+export async function setUpAt(link: string, page: Page) {
+  await page.goto(link);
+  await page.getByLabel("Your organization's name").fill("Northwind Dental");
+  await page.getByLabel("Your name").fill("Robin Vega");
+  await page.getByLabel("Your email address").fill("robin@example.com");
+  await page.getByRole("button", { name: "Make your passkey" }).click();
+  await page.waitForURL("**/console/northwind-dental");
+  await page.goto(new URL("/apps", link).href);
+}

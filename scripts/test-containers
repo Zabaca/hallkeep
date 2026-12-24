@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Builds the image, and goes through compose.yaml and examples/grafana in a real browser, as someone
+# would who follows their READMEs. Needs bun, Docker and jq. Each run has a name, ports and a copy of
+# the files of its own, so it touches no Hallkeep that is in use here. All of it is gone afterwards.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+export CONTAINERS=1 COMPOSE_PROJECT_NAME="hallkeep-test-$$" COMPOSE_PROGRESS=quiet
+read -r HALLKEEP_PORT GRAFANA_PORT <<<"$(scripts/free-ports 2)"
+CHECKOUT="$(mktemp -d)"
+export HALLKEEP_PORT GRAFANA_PORT CHECKOUT
+
+finish() {
+  (cd "$CHECKOUT/examples/grafana" && docker compose --profile grafana down --volumes --rmi local) || true
+  rm -rf "$CHECKOUT"
+}
+trap finish EXIT
+# What the image is built from, and no secret of an example in use.
+tar -cf - --exclude node_modules --exclude dist --exclude '.env*' \
+  compose.yaml Dockerfile .dockerignore Cargo.toml Cargo.lock crates console examples |
+  tar -xf - -C "$CHECKOUT"
+
+cd tests/browser
+bun install --frozen-lockfile --silent
+bunx playwright install chromium-headless-shell
+bunx playwright test --workers 1 grafana.spec.ts "$@"

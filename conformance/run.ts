@@ -1,0 +1,98 @@
+// Runs the suite's plans against Hallkeep and holds what it found against expected.json.
+
+import { mkdir, writeFile } from "node:fs/promises";
+import type { Page } from "@playwright/test";
+import expected from "./expected.json";
+import { addApps, go, ISSUER, openBrowser, type Shown, SUITE, setUp } from "./hallkeep.ts";
+import { type Expected, judge, type Ran } from "./judge.ts";
+import * as suite from "./suite.ts";
+
+const PLANS = [
+  { name: "oidcc-config-certification-test-plan", variant: {} },
+  {
+    name: "oidcc-basic-certification-test-plan",
+    variant: { server_metadata: "discovery", client_registration: "static_client" },
+  },
+];
+const ALIAS = "hallkeep";
+const LONGEST = 3 * 60_000;
+const RESULTS = `${import.meta.dir}/results`;
+
+async function run(page: Page, plan: string, module: suite.Module): Promise<Omit<Ran, "plan">> {
+  const name = module.testModule;
+  const pictures: string[] = [];
+  // Each module begins with a browser that nobody has signed in with.
+  await page.context().clearCookies();
+  const id = await suite.begin(plan, module);
+  const until = Date.now() + LONGEST;
+  let shown: Shown | undefined;
+  let state = await suite.state(id);
+  while (!["FINISHED", "INTERRUPTED"].includes(state.status)) {
+    if (Date.now() > until) break;
+    const [visit] = state.status === "WAITING" ? await suite.visits(id) : [];
+    if (visit) {
+      await suite.visited(id, visit);
+      shown = await go(page, visit);
+    } else {
+      pictures.push(...(await showPictures(id, shown, name)));
+      await Bun.sleep(200);
+    }
+    state = await suite.state(id);
+  }
+  const result = state.status === "FINISHED" ? (state.result ?? "") : state.status;
+  const log = await suite.log(id);
+  await writeFile(`${RESULTS}/${name}.json`, JSON.stringify(log, null, 2));
+  return { module: name, result, log, pictures };
+}
+
+/** Gives the suite the picture that it asked for, of what Hallkeep has shown since, and says its
+ * heading. */
+async function showPictures(id: string, shown: Shown | undefined, module: string) {
+  const headings: string[] = [];
+  for (const { upload, time } of await suite.log(id)) {
+    if (!upload || !shown || shown.at < time) continue;
+    await suite.showPicture(id, upload, shown.picture);
+    await writeFile(`${RESULTS}/${module}.png`, shown.picture);
+    headings.push(shown.heading);
+  }
+  return headings;
+}
+
+const only = process.argv[2] ?? "";
+await mkdir(RESULTS, { recursive: true });
+await suite.ready();
+const browser = await openBrowser();
+const page = await browser.newPage();
+await setUp(page);
+const config = {
+  alias: ALIAS,
+  description: "Hallkeep",
+  server: { discoveryUrl: `${ISSUER}/.well-known/openid-configuration` },
+  ...addApps(`${SUITE}/test/a/${ALIAS}/callback`),
+};
+
+const ran: Ran[] = [];
+for (const { name, variant } of PLANS) {
+  const plan = await suite.makePlan(name, variant, config);
+  for (const module of plan.modules) {
+    if (!module.testModule.includes(only)) continue;
+    const one = await run(page, plan.id, module);
+    console.log(`${one.module}: ${one.result}`);
+    ran.push({ plan: name, ...one });
+  }
+}
+await browser.close();
+
+const rows = judge(expected as Expected, ran, only);
+const lines = ["| Plan | Module | Result | |", "|---|---|---|---|"];
+for (const { plan, module, result, wrong, why } of rows) {
+  const said = [...wrong.map((one) => `**${one}**`), why].filter(Boolean).join("; ");
+  lines.push(`| ${plan} | ${module} | ${result} | ${said} |`);
+}
+const wrong = rows.filter((row) => row.wrong.length > 0).length;
+// A name that no module has would otherwise find nothing wrong.
+const good = wrong === 0 && rows.length > 0;
+const end = `${rows.length} modules, ${wrong} of them not as expected.`;
+await writeFile(`${RESULTS}/table.md`, `${lines.join("\n")}\n\n${end}\n`);
+console.log(`\n${lines.join("\n")}\n\n${end}`);
+process.exit(good ? 0 : 1);

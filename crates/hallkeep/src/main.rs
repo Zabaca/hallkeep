@@ -17,10 +17,11 @@ mod keys;
 mod links;
 mod owner_key;
 mod pages;
+mod ready;
 mod serve;
 mod server;
 
-use config::{AddressSetting, DatabaseSetting, ServeSettings};
+use config::{AddressSetting, DatabaseSetting, ListenSetting, ServeSettings};
 
 #[cfg(not(panic = "unwind"))]
 compile_error!("one bad request would end the program: build with panic = \"unwind\"");
@@ -40,6 +41,9 @@ enum Command {
     KeyRing(KeyRingCommand),
     /// Start Hallkeep. With an empty database it prints a link to set it up with.
     Serve(ServeSettings),
+    /// Say whether the Hallkeep on this machine is ready to sign people in. For whatever watches over
+    /// it where there is nothing else to ask with, as in a container.
+    Ready(ListenSetting),
     /// Bring the database up to date, for when Hallkeep's own login may not.
     Migrate(DatabaseSetting),
     /// Print a new link to set Hallkeep up with, while that has not been done.
@@ -64,7 +68,13 @@ enum Command {
 #[derive(Subcommand)]
 enum KeyRingCommand {
     /// Write a new key ring to a file that does not exist yet.
-    New { file: PathBuf },
+    New {
+        file: PathBuf,
+        /// Leave a file that is there as it is, and say that this went well. For whatever starts
+        /// Hallkeep the same way each time
+        #[arg(long)]
+        if_missing: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -89,8 +99,11 @@ fn main() -> ExitCode {
 
 async fn run(command: Command) -> Result<String, (String, Exit)> {
     let done = match command {
-        Command::KeyRing(KeyRingCommand::New { file }) => key_ring::new(&file),
+        Command::KeyRing(KeyRingCommand::New { file, if_missing }) => {
+            key_ring::new(&file, if_missing)
+        }
         Command::Serve(settings) => serve::serve(&settings).await,
+        Command::Ready(listen) => ready::ready(&listen),
         Command::Migrate(database) => migrate(&database).await,
         Command::SetupLink { database, address } => links::setup_link(&database, &address).await,
         Command::RecoverOwner { database, address } => {
