@@ -1,0 +1,474 @@
+//! Apps with their OpenID Connect connection. Whoever adds one is told everything that the app's own
+//! settings page asks for.
+
+use axum::http::Method;
+use hallkeep_core::{App, AppChange, AppId, Made, NewApp, OidcAddresses, Permission, Ref, Thing};
+use hallkeep_keys::{RandomToken, TokenKind};
+use serde::Serialize;
+use time::OffsetDateTime;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::caller::failed;
+use crate::description::Shape;
+use crate::fields::flag;
+use crate::problem::Problem;
+use crate::route::{Answer, Call, Route, page};
+use crate::shown::{List, Note};
+use crate::{Storage, rules};
+
+pub fn routes<S: Storage>() -> Vec<Route<S>> {
+    vec![
+        Route::inside(
+            Method::GET,
+            "/apps",
+            "list_apps",
+            "Lists the apps that belong to the organization.",
+            Permission::Read,
+            Shape::list_of::<AppShown>(),
+            list,
+        )
+        .lists(&[]),
+        Route::inside(
+            Method::POST,
+            "/apps",
+            "add_app",
+            "Adds an app that signs people in with OpenID Connect.",
+            Permission::ManageApps,
+            Shape::of::<AppInFull>(),
+            add,
+        )
+        .more("The answer has all that the app's own settings page asks for, and its secret, which is never shown again. Nobody can open the app until they are given access.")
+        .takes::<AppToAdd>()
+        .creates()
+        .tells_version(),
+        Route::inside(
+            Method::GET,
+            "/apps/{app}",
+            "get_app",
+            "Shows one app, with what its own settings page asks for, but for the secret.",
+            Permission::Read,
+            Shape::of::<AppInFull>(),
+            show,
+        )
+        .tells_version(),
+        Route::inside(
+            Method::PATCH,
+            "/apps/{app}",
+            "change_app",
+            "Changes what is sent of an app, and leaves the rest as it is.",
+            Permission::ManageApps,
+            Shape::of::<AppInFull>(),
+            change,
+        )
+        .more("A list that is sent takes the place of the whole list that is there. Its id, its client id and whether it is public never change.")
+        .takes::<AppToChange>()
+        .versioned()
+        .tells_version(),
+        Route::inside(
+            Method::DELETE,
+            "/apps/{app}",
+            "remove_app",
+            "Removes an app, and with it all access to it.",
+            Permission::ManageApps,
+            Shape::of::<AppShown>(),
+            remove,
+        )
+        .more("Nobody can sign in to it any more. Adding it again gives it another client id and secret. To stop it for a while, set \"enabled\" to false instead. The answer is the app as it was.")
+        .versioned(),
+        Route::inside(
+            Method::POST,
+            "/apps/{app}/secret",
+            "new_app_secret",
+            "Makes a new secret for an app, in place of the one it has.",
+            Permission::ManageApps,
+            Shape::of::<AppInFull>(),
+            new_secret,
+        )
+        .more("The one before stops working at once, so nobody can sign in to the app until it has the new one.")
+        .versioned()
+        .tells_version(),
+    ]
+}
+
+/// An app.
+#[derive(Serialize, ToSchema)]
+#[schema(as = App)]
+pub struct AppShown {
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    id: Uuid,
+    #[schema(example = "grafana-prod")]
+    name: String,
+    #[schema(example = "Grafana")]
+    title: String,
+    /// Whether anyone can sign in to it at all.
+    #[schema(example = true)]
+    enabled: bool,
+    /// Goes up with each change. Send it as `If-Match` with a change that rests on what you read.
+    #[schema(example = 1)]
+    version: i64,
+    /// How many times access to it was given, each to a person or a group. With 0, nobody can open
+    /// it.
+    #[schema(example = 0)]
+    grants: i64,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
+    created_at: OffsetDateTime,
+    oidc: Oidc,
+}
+
+/// How an app is connected with OpenID Connect.
+#[derive(Serialize, ToSchema)]
+pub struct Oidc {
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    client_id: String,
+    /// Whether the app cannot keep a secret, as in a browser or on a phone, and so has none.
+    #[schema(example = false)]
+    public: bool,
+    #[schema(example = true)]
+    pkce_required: bool,
+    /// Where people may be sent after they signed in. Compared exactly.
+    #[schema(example = json!(["https://grafana.example.com/login/generic_oauth"]))]
+    redirect_addresses: Vec<String>,
+    /// Where people may be sent after they signed out.
+    #[schema(example = json!([]))]
+    logout_addresses: Vec<String>,
+    /// Whether the ID token names the person's groups and roles too, for an app that reads them only
+    /// there.
+    #[schema(example = false)]
+    groups_in_id_token: bool,
+}
+
+impl From<App> for AppShown {
+    fn from(app: App) -> Self {
+        let oidc = app.oidc;
+        Self {
+            id: app.id.as_uuid(),
+            name: app.name,
+            title: app.title,
+            enabled: app.enabled,
+            version: app.version,
+            grants: app.grants,
+            created_at: app.created_at,
+            oidc: Oidc {
+                client_id: oidc.client_id,
+                public: oidc.public,
+                pkce_required: oidc.pkce_required,
+                redirect_addresses: oidc.redirect_addresses,
+                logout_addresses: oidc.logout_addresses,
+                groups_in_id_token: oidc.groups_in_id_token,
+            },
+        }
+    }
+}
+
+/// An app, with what to enter in its own settings.
+#[derive(Serialize, ToSchema)]
+pub struct AppInFull {
+    #[serde(flatten)]
+    app: AppShown,
+    settings: Settings,
+    /// What is still to be done, or to be known.
+    notes: Vec<Note>,
+}
+
+/// What the app's own settings page asks for. Many apps need only `issuer`, `client_id` and
+/// `client_secret`, and find the rest themselves.
+#[derive(Serialize, ToSchema)]
+pub struct Settings {
+    #[schema(example = "https://login.example.com")]
+    issuer: String,
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    client_id: String,
+    /// Only in the answer that made it. After that it is null, and `notes` says how to get another.
+    #[schema(required = true, example = "hk_app_...")]
+    client_secret: Option<String>,
+    /// How the app proves itself: with its secret, by either of the two usual ways, or not at all.
+    #[schema(example = json!(["client_secret_basic", "client_secret_post"]))]
+    client_authentication: Vec<&'static str>,
+    #[schema(example = "code")]
+    response_type: &'static str,
+    #[schema(example = "S256")]
+    pkce_method: &'static str,
+    /// The first is always needed. With `groups` or `roles` the app is told those of the person.
+    #[schema(example = json!(["openid", "profile", "email", "groups", "roles"]))]
+    scopes: Vec<&'static str>,
+    #[schema(example = "https://login.example.com/.well-known/openid-configuration")]
+    discovery_address: String,
+    #[schema(example = "https://login.example.com/oauth/authorize")]
+    authorization_address: String,
+    #[schema(example = "https://login.example.com/oauth/token")]
+    token_address: String,
+    #[schema(example = "https://login.example.com/oauth/userinfo")]
+    userinfo_address: String,
+    #[schema(example = "https://login.example.com/oauth/keys")]
+    keys_address: String,
+    #[schema(example = "https://login.example.com/oauth/sign-out")]
+    sign_out_address: String,
+}
+
+impl AppInFull {
+    fn of<S>(app: App, call: &Call<S>, secret: Option<&RandomToken>) -> Self {
+        let addresses = OidcAddresses::of(&call.issuer);
+        let organization = call.organization();
+        let mut notes = Vec::new();
+        if app.grants == 0 {
+            notes.push(Note::new(
+                "nobody_has_access",
+                "Nobody can open this app yet, not even an owner.",
+                format!(
+                    "Give a person or a group access: \"POST /api/v1/organizations/{organization}/access\" with {{\"app\": \"{0}\", \"group\": \"...\"}}, or \"hallkeep access grant --app {0} --group ...\".",
+                    app.name
+                ),
+            ));
+        }
+        if !app.enabled {
+            notes.push(Note::new(
+                "app_is_off",
+                "The app is turned off, so nobody can open it, whatever access they have.",
+                "Change \"enabled\" to true when it should work again.",
+            ));
+        }
+        if secret.is_some() {
+            notes.push(Note::new(
+                "secret_shown_once",
+                "The client secret is in this answer and is never shown again.",
+                "Put it in the app's settings now, and nowhere that others can read.",
+            ));
+        } else if !app.oidc.public {
+            notes.push(Note::new(
+                "secret_not_shown",
+                "The app has a client secret. It was shown once, when it was made.",
+                format!(
+                    "If it is lost, make another: \"POST /api/v1/organizations/{organization}/apps/{0}/secret\", or \"hallkeep app new-secret {0}\". The one before then stops working.",
+                    app.name
+                ),
+            ));
+        }
+        let settings = Settings {
+            issuer: call.issuer.to_string(),
+            client_id: app.oidc.client_id.clone(),
+            client_secret: secret.map(|secret| secret.expose().to_owned()),
+            client_authentication: if app.oidc.public {
+                vec!["none"]
+            } else {
+                vec!["client_secret_basic", "client_secret_post"]
+            },
+            response_type: "code",
+            pkce_method: "S256",
+            scopes: vec!["openid", "profile", "email", "groups", "roles"],
+            discovery_address: addresses.discovery,
+            authorization_address: addresses.authorization,
+            token_address: addresses.token,
+            userinfo_address: addresses.userinfo,
+            keys_address: addresses.keys,
+            sign_out_address: addresses.sign_out,
+        };
+        Self {
+            app: app.into(),
+            settings,
+            notes,
+        }
+    }
+}
+
+/// An app to add.
+#[derive(ToSchema)]
+#[schema(example = json!({
+    "name": "grafana-prod",
+    "title": "Grafana",
+    "oidc": { "redirect_addresses": ["https://grafana.example.com/login/generic_oauth"] }
+}))]
+#[allow(dead_code, reason = "it describes what `add` reads")]
+pub struct AppToAdd {
+    /// Unique among the apps, for addresses, files and commands: small letters, digits and hyphens.
+    #[schema(max_length = 63, pattern = "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")]
+    name: String,
+    /// What people read. Without it, the name.
+    #[schema(max_length = 200, nullable = false)]
+    title: Option<String>,
+    oidc: OidcToAdd,
+}
+
+/// How to connect it.
+#[derive(ToSchema)]
+#[allow(dead_code, reason = "it describes what `add` reads")]
+pub struct OidcToAdd {
+    /// Where people may be sent after they signed in, which the app's documentation calls its
+    /// redirect URI or callback URL. Compared exactly. `https`, or `http` on the same machine.
+    #[schema(min_items = 1, max_items = 50)]
+    redirect_addresses: Vec<String>,
+    /// Where people may be sent after they signed out.
+    #[schema(max_items = 50, nullable = false)]
+    logout_addresses: Option<Vec<String>>,
+    /// Whether the app cannot keep a secret, as in a browser or on a phone. It then gets none, and
+    /// has to use PKCE. Without this, false.
+    #[schema(nullable = false)]
+    public: Option<bool>,
+    /// Turn it off only for an app that cannot do PKCE. Without this, true.
+    #[schema(nullable = false)]
+    pkce_required: Option<bool>,
+    /// Whether the ID token names the person's groups and roles too, for an app that reads them only
+    /// there. Without this, false.
+    #[schema(nullable = false)]
+    groups_in_id_token: Option<bool>,
+}
+
+/// What to change of an app.
+#[derive(ToSchema)]
+#[schema(example = json!({ "title": "Grafana (production)", "oidc": { "groups_in_id_token": true } }))]
+#[allow(dead_code, reason = "it describes what `change` reads")]
+pub struct AppToChange {
+    /// Files and commands that use the old name no longer find it.
+    #[schema(
+        max_length = 63,
+        pattern = "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+        nullable = false
+    )]
+    name: Option<String>,
+    #[schema(max_length = 200, nullable = false)]
+    title: Option<String>,
+    /// With false, nobody can sign in to it, and nothing else about it is lost.
+    #[schema(nullable = false)]
+    enabled: Option<bool>,
+    #[schema(nullable = false)]
+    oidc: Option<OidcToChange>,
+}
+
+/// What to change of its connection.
+#[derive(ToSchema)]
+#[allow(dead_code, reason = "it describes what `change` reads")]
+pub struct OidcToChange {
+    /// All of them: those that are left out stop working.
+    #[schema(min_items = 1, max_items = 50, nullable = false)]
+    redirect_addresses: Option<Vec<String>>,
+    /// All of them.
+    #[schema(max_items = 50, nullable = false)]
+    logout_addresses: Option<Vec<String>>,
+    #[schema(nullable = false)]
+    pkce_required: Option<bool>,
+    #[schema(nullable = false)]
+    groups_in_id_token: Option<bool>,
+}
+
+fn wanted<S>(call: &Call<S>) -> Result<Ref<AppId>, Problem> {
+    call.reference("app", AppId::from_uuid, Thing::App)
+}
+
+fn answer<S>(app: App, call: &Call<S>) -> Answer {
+    let version = app.version;
+    Answer::of(&AppInFull::of(app, call, None)).at_version(version)
+}
+
+async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let page = page(&mut call.query, AppId::from_uuid);
+    call.query.done(Some(()))?;
+    let apps = call.storage.apps(&call.by, page).await.map_err(failed)?;
+    let apps = List::of(apps, |one| one.id.as_uuid(), AppShown::from);
+    Ok(Answer::of(&apps))
+}
+
+async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let app = call.storage.app(&call.by, &wanted(&call)?).await;
+    Ok(answer(app.map_err(failed)?, &call))
+}
+
+const PKCE_NEEDED: (&str, &str) = (
+    "An app without a secret has nothing but PKCE to show that it is the one that asked.",
+    "Leave this out, or make it true.",
+);
+
+async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let mut body = std::mem::take(&mut call.body);
+    let name = body.need("name", "\"grafana-prod\"", rules::name);
+    let title = body.may("title", rules::title);
+    let secret = RandomToken::new(TokenKind::AppSecret).map_err(Problem::failed)?;
+    let oidc = body.part("oidc", |oidc| {
+        let public = oidc.may("public", flag).unwrap_or(false);
+        let such_as = "[\"https://grafana.example.com/login/generic_oauth\"]";
+        let redirect = oidc.need("redirect_addresses", such_as, |value| {
+            rules::some_addresses(value, public)
+        });
+        let logout = oidc.may("logout_addresses", |value| rules::addresses(value, public));
+        let pkce_required = oidc.may("pkce_required", flag).unwrap_or(true);
+        let groups_in_id_token = oidc.may("groups_in_id_token", flag).unwrap_or(false);
+        if public && !pkce_required {
+            oidc.fault("pkce_required", PKCE_NEEDED.0, PKCE_NEEDED.1);
+        }
+        Some(NewApp {
+            name: String::new(),
+            title: String::new(),
+            secret: (!public).then(|| *secret.hash().as_bytes()),
+            pkce_required,
+            redirect_addresses: redirect?,
+            logout_addresses: logout.unwrap_or_default(),
+            groups_in_id_token,
+        })
+    });
+    let new = name.zip(oidc).map(|(name, oidc)| NewApp {
+        title: title.unwrap_or_else(|| name.clone()),
+        name,
+        ..oidc
+    });
+    let new = body.done(new)?;
+    let once = call.once.as_ref();
+    let made = call.storage.add_app(&call.by, &new, once, call.now).await;
+    let made = made.map_err(failed)?;
+    let before = matches!(made, Made::Before(_));
+    let app = made.into_inner();
+    let version = app.version;
+    // The secret made just now is nobody's when the app was there before.
+    let secret = Some(&secret).filter(|_| !before && !app.oidc.public);
+    let app = AppInFull::of(app, &call, secret);
+    Ok(Answer::made(&app, before).at_version(version))
+}
+
+async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let wanted = wanted(&call)?;
+    let app = call.storage.app(&call.by, &wanted).await.map_err(failed)?;
+    // This never changes, and decides which addresses the app may have.
+    let public = app.oidc.public;
+    let mut body = std::mem::take(&mut call.body);
+    let mut change = AppChange {
+        name: body.may("name", rules::name),
+        title: body.may("title", rules::title),
+        enabled: body.may("enabled", flag),
+        ..AppChange::default()
+    };
+    body.part("oidc", |oidc| {
+        change.redirect_addresses = oidc.may("redirect_addresses", |value| {
+            rules::some_addresses(value, public)
+        });
+        change.logout_addresses =
+            oidc.may("logout_addresses", |value| rules::addresses(value, public));
+        change.pkce_required = oidc.may("pkce_required", flag);
+        change.groups_in_id_token = oidc.may("groups_in_id_token", flag);
+    });
+    body.done(Some(()))?;
+    let id = Ref::Id(app.id);
+    let app = call
+        .storage
+        .change_app(&call.by, &id, call.version, &change, call.now)
+        .await;
+    Ok(answer(app.map_err(failed)?, &call))
+}
+
+async fn remove<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let wanted = wanted(&call)?;
+    let app = call.storage.remove_app(&call.by, &wanted, call.version);
+    Ok(Answer::of(&AppShown::from(app.await.map_err(failed)?)))
+}
+
+async fn new_secret<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let wanted = wanted(&call)?;
+    let secret = RandomToken::new(TokenKind::AppSecret).map_err(Problem::failed)?;
+    let hash = *secret.hash().as_bytes();
+    let app = call
+        .storage
+        .new_app_secret(&call.by, &wanted, call.version, hash)
+        .await;
+    let app = app.map_err(failed)?;
+    let version = app.version;
+    let app = AppInFull::of(app, &call, Some(&secret));
+    Ok(Answer::of(&app).at_version(version))
+}

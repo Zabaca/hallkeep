@@ -2,7 +2,7 @@
 
 An open source login server for companies and for the apps they build, written in Rust.
 
-**Status: not ready to use.** What works so far: you set it up, make a passkey, sign in and sign out. It cannot connect an app yet.
+**Status: not ready to use.** What works so far: you set it up, make a passkey, sign in and sign out. You can add apps and say who may open them, from the command or with the API. People cannot sign in to an app yet.
 
 ## Try it
 
@@ -18,6 +18,22 @@ target/debug/hallkeep serve
 ```
 
 It prints a link. Open it, name your organization, and make a passkey. Hallkeep prints the link to standard output and keeps it out of its own log. In a container, standard output is usually collected with the logs, so whoever reads those can see it. It is good for one use and for one hour. For anything but trying it out, the public address is an `https` one that stays the same for good, with a proxy in front that speaks `https`. `hallkeep serve --help` lists the settings, and each of them can come from a file too.
+
+Then add an app, from another terminal on the same machine with the same variables:
+
+```sh
+target/debug/hallkeep key create --owner
+export HALLKEEP_SERVER=http://localhost:8080
+read -rs HALLKEEP_KEY && export HALLKEEP_KEY    # paste the key here, and press Enter
+target/debug/hallkeep app add wiki --redirect https://wiki.example.com/callback
+target/debug/hallkeep group add staff
+target/debug/hallkeep access grant --app wiki --group staff
+target/debug/hallkeep audit
+```
+
+`read` waits for the key and shows nothing, so that the key is in no history of the shell. `hallkeep profile save` then keeps both for the next time, in a file that only you can read.
+
+These commands take `--json`, and their exit code says what kind of thing went wrong (`hallkeep --help`). Programs can call the API themselves: a running Hallkeep describes it at `/api/openapi.json`, and [docs/api/openapi.json](docs/api/openapi.json) is the same text.
 
 Two uses share one core:
 

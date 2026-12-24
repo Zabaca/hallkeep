@@ -1,4 +1,4 @@
-use hallkeep_core::NotAllowed;
+use hallkeep_core::{Failure, NotAllowed};
 use sqlx::error::DatabaseError;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -31,6 +31,9 @@ pub enum Error {
     /// Whoever makes the change may not.
     #[error(transparent)]
     NotAllowed(#[from] NotAllowed),
+    /// Refused for a reason that the API has words for.
+    #[error("This was refused: {0:?}.")]
+    Management(Failure),
     /// It names something that does not exist, or that belongs to another organization. The two are
     /// not told apart.
     #[error(
@@ -111,6 +114,7 @@ impl Error {
             Self::Taken(Taken::MemberRole) => "already_has_role",
             Self::Taken(Taken::Access) => "already_has_access",
             Self::NotAllowed(why) => why.code(),
+            Self::Management(_) => "refused",
             Self::Reference => "not_in_organization",
             Self::Invalid { .. } => "value_not_allowed",
             Self::Refused { .. } => "database_refused",
@@ -291,6 +295,7 @@ mod tests {
             Error::Busy,
             Error::Interrupted,
             Error::Reference,
+            Error::Management(Failure::Gone),
             Error::Invalid {
                 rule: String::new(),
             },
@@ -299,7 +304,7 @@ mod tests {
             },
         ]
         .map(|error| error.code());
-        assert_eq!(taken.union(&codes.into_iter().collect()).count(), 14);
+        assert_eq!(taken.union(&codes.into_iter().collect()).count(), 15);
     }
 
     #[test]

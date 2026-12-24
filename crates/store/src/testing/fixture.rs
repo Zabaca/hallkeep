@@ -401,6 +401,15 @@ async fn side(
     .await;
     insert(
         db,
+        sqlx::query("INSERT INTO created_once (organization_id, actor_id, key, request_hash, created_id, expires_at) VALUES ($1, $2, 'add-wiki', $3, $4, now() + interval '1 day')")
+            .bind(id)
+            .bind(agent.as_uuid())
+            .bind(hash().to_vec())
+            .bind(app.as_uuid()),
+    )
+    .await;
+    insert(
+        db,
         sqlx::query("INSERT INTO audit_log (id, organization_id, kind, actor, actor_id, actor_name) VALUES ($1, $2, 'app_added', 'person', $3, 'admin')")
             .bind(Uuid::now_v7())
             .bind(id)
@@ -473,7 +482,7 @@ async fn member(
     .await;
     insert(
         db,
-        sqlx::query("INSERT INTO audit_log (id, organization_id, kind, actor, actor_id, actor_name, person_id) VALUES ($1, $2, 'signed_in', 'person', $3, $4, $5)")
+        sqlx::query("INSERT INTO audit_log (id, organization_id, kind, actor, actor_id, actor_name, person_id) VALUES ($1, $2, 'session_ended', 'person', $3, $4, $5)")
             .bind(Uuid::now_v7())
             .bind(organization)
             .bind(membership.as_uuid())

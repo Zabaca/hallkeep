@@ -1,0 +1,309 @@
+//! Why a command did not do what it was asked, for people and for programs.
+
+use std::fmt;
+
+use serde_json::{Value, json};
+
+use crate::shown::clean;
+
+/// What a program sees of a command that failed. The numbers never change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Exit {
+    /// It failed, or it is not known whether it was done.
+    Failed = 1,
+    /// The command itself was wrong, and nothing was sent.
+    Usage = 2,
+    /// The server does not take the key.
+    Key = 3,
+    NotPermitted = 4,
+    NotFound = 5,
+    /// It does not go with what is there already.
+    Conflict = 6,
+    /// A value that was given cannot be taken.
+    Refused = 7,
+    /// Nothing was done, and the same can be tried again later.
+    Later = 8,
+}
+
+pub const EXIT_CODES: &str = "\
+Exit codes:
+  0  It was done.
+  1  It failed, or it is not known whether it was done. The message says which.
+  2  The command was wrong. Nothing was sent.
+  3  The key is not one the server takes: unknown, ended or expired.
+  4  The key's role does not allow it.
+  5  Something that was named is not there.
+  6  It does not go with what is there: a name in use, or a version that is old.
+  7  A value that was given cannot be taken.
+  8  Nothing was done. Try the same again later.
+
+With --json an error is an object on standard error. Decide by its \"code\", which never changes.";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Problem {
+    pub exit: Exit,
+    code: String,
+    /// The problem as the server sent it, or as one of ours in the same form.
+    said: Value,
+}
+
+impl Problem {
+    pub fn new(exit: Exit, code: &str, detail: impl Into<String>, fix: impl Into<String>) -> Self {
+        Self {
+            exit,
+            code: code.to_owned(),
+            said: json!({ "code": code, "detail": detail.into(), "fix": fix.into() }),
+        }
+    }
+
+    pub fn usage(code: &str, detail: impl Into<String>, fix: impl Into<String>) -> Self {
+        Self::new(Exit::Usage, code, detail, fix)
+    }
+
+    /// What the server answered in place of what was asked. None when it is not in the form in which
+    /// Hallkeep says what is wrong.
+    pub(crate) fn from_server(status: u16, mut said: Value) -> Option<Self> {
+        let code = said.get("code")?.as_str()?.to_owned();
+        said.get("detail")?.as_str()?;
+        in_commands(&mut said);
+        let exit = match (code.as_str(), status) {
+            // The server lost sight of it in the middle.
+            ("database_interrupted" | "took_too_long", _) => Exit::Failed,
+            (_, 401) => Exit::Key,
+            (_, 403) => Exit::NotPermitted,
+            (_, 404) => Exit::NotFound,
+            (_, 409 | 412) => Exit::Conflict,
+            (_, 400 | 413 | 415 | 422) => Exit::Refused,
+            (_, 429 | 503) => Exit::Later,
+            _ => Exit::Failed,
+        };
+        Some(Self { exit, code, said })
+    }
+
+    pub fn code(&self) -> &str {
+        &self.code
+    }
+
+    /// For a program.
+    pub fn to_json(&self) -> String {
+        format!("{:#}", self.said)
+    }
+
+    fn text(&self, name: &str) -> String {
+        text(&self.said, name)
+    }
+}
+
+fn text(value: &Value, name: &str) -> String {
+    clean(value.get(name).and_then(Value::as_str).unwrap_or_default())
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let faults = self.said.get("faults").and_then(Value::as_array);
+        let faults = faults.map(Vec::as_slice).unwrap_or_default();
+        let code = clean(&self.code);
+        match faults {
+            [] => write!(
+                f,
+                "{} [{code}]\n  {}",
+                self.text("detail"),
+                self.text("fix")
+            )?,
+            [only] => {
+                let place = given(&text(only, "field"));
+                let (detail, fix) = (text(only, "detail"), fix_of(only));
+                write!(f, "{place}: {detail} [{code}]\n  {fix}")?;
+            }
+            several => {
+                write!(f, "{} [{code}]", self.text("detail"))?;
+                for one in several {
+                    let place = given(&text(one, "field"));
+                    let (detail, fix) = (text(one, "detail"), fix_of(one));
+                    write!(f, "\n  {place}: {detail} {fix}")?;
+                }
+            }
+        }
+        let reference = self.text("reference");
+        if self.exit == Exit::Failed && !reference.is_empty() {
+            write!(f, "\n  Its reference in the server's log is {reference}.")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for Problem {}
+
+/// What to do about a fault. A few are done with a flag that the API does not have.
+fn fix_of(fault: &Value) -> String {
+    match text(fault, "field").as_str() {
+        "oidc.pkce_required" => "Leave out --no-pkce, or --pkce false.".to_owned(),
+        _ => text(fault, "fix"),
+    }
+}
+
+/// How a field of the API is given to the command.
+fn given(field: &str) -> String {
+    let (name, number) = match field.split_once('[') {
+        Some((name, number)) => (name, number.trim_end_matches(']').parse::<usize>().ok()),
+        None => (field, None),
+    };
+    let flag = match name {
+        "name" => "The name",
+        "agent" => "The agent's name",
+        "title" => "--title",
+        "oidc.redirect_addresses" => "--redirect",
+        "oidc.logout_addresses" => "--logout",
+        "oidc.pkce_required" => "PKCE",
+        "oidc.groups_in_id_token" => "--groups-in-id-token",
+        "expires_in_days" => "--days",
+        "Idempotency-Key" => "--idempotency-key",
+        "If-Match" => "--if-version",
+        "app" | "group" | "person" | "role" | "kind" | "actor" | "about" | "from" | "until"
+        | "address" => return format!("--{name}"),
+        other => other,
+    };
+    match number {
+        Some(number) => format!("{flag} number {}", number + 1),
+        None => flag.to_owned(),
+    }
+}
+
+/// Puts commands in the place of the requests that the server's `fix` names, for whoever reads it
+/// typed a command.
+fn in_commands(said: &mut Value) {
+    if let Some(Value::String(fix)) = said.get_mut("fix") {
+        *fix = with_commands(fix);
+    }
+    let faults = said.get_mut("faults").and_then(Value::as_array_mut);
+    for fault in faults.into_iter().flatten() {
+        in_commands(fault);
+    }
+}
+
+/// The parts between quotes that are a request of the API become the command that sends it.
+pub(crate) fn with_commands(text: &str) -> String {
+    if let Some((before, after)) = text.split_once("If-Match: \"")
+        && let Some((version, after)) = after.split_once('"')
+    {
+        return format!("{before}--if-version {version}{after}");
+    }
+    let parts: Vec<_> = text
+        .split('"')
+        .map(|part| command_for(part).unwrap_or_else(|| part.to_owned()))
+        .collect();
+    parts.join("\"")
+}
+
+fn command_for(request: &str) -> Option<String> {
+    if request == "GET /api/v1/me" {
+        return Some("hallkeep whoami".to_owned());
+    }
+    let (method, path) = request.split_once(' ')?;
+    let inside = path.strip_prefix("/api/v1/organizations/")?;
+    let (_, path) = inside.split_once('/')?;
+    let parts: Vec<_> = path.split('/').collect();
+    Some(match (method, parts.as_slice()) {
+        ("GET", ["people"]) => "hallkeep person list".to_owned(),
+        ("GET", ["groups"]) => "hallkeep group list".to_owned(),
+        ("GET", ["groups", group, "members"]) => format!("hallkeep group show {group}"),
+        ("GET", ["apps"]) => "hallkeep app list".to_owned(),
+        ("GET", ["access"]) => "hallkeep access list".to_owned(),
+        ("GET", ["keys"]) => "hallkeep key list".to_owned(),
+        ("POST", ["access"]) => "hallkeep access grant".to_owned(),
+        ("POST", ["apps", app, "secret"]) => format!("hallkeep app new-secret {app}"),
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_is_told_as_the_command_that_sends_it() {
+        for (fix, told) in [
+            (
+                "List what there is with \"GET /api/v1/organizations/northwind/apps\", and use the id from there.",
+                "List what there is with \"hallkeep app list\", and use the id from there.",
+            ),
+            (
+                "\"GET /api/v1/organizations/northwind/groups/staff/members\" lists who is in it.",
+                "\"hallkeep group show staff\" lists who is in it.",
+            ),
+            (
+                "\"GET /api/v1/me\" says what",
+                "\"hallkeep whoami\" says what",
+            ),
+            ("\"GET /api/v1/unheard-of\"", "\"GET /api/v1/unheard-of\""),
+            ("Leave it out.", "Leave it out."),
+            (
+                "Send that with If-Match: \"3\".",
+                "Send that with --if-version 3.",
+            ),
+        ] {
+            assert_eq!(with_commands(fix), told);
+        }
+    }
+
+    #[test]
+    fn a_program_can_tell_by_the_exit_code_what_to_do_next() {
+        let exit = |status, code: &str| {
+            let said = json!({ "code": code, "detail": "It did not work." });
+            Problem::from_server(status, said).unwrap().exit as u8
+        };
+        for (status, code, expected) in [
+            (401, "key_ended", 3),
+            (403, "not_permitted", 4),
+            (404, "app_not_found", 5),
+            (409, "name_taken", 6),
+            (412, "version_old", 6),
+            (400, "body_unreadable", 7),
+            (413, "body_too_long", 7),
+            (422, "request_wrong", 7),
+            (429, "too_many_requests", 8),
+            (503, "database_busy", 8),
+            // Whether these were done is not known, so the same must not just be sent again.
+            (503, "database_interrupted", 1),
+            (503, "took_too_long", 1),
+            (500, "failed", 1),
+        ] {
+            assert_eq!(exit(status, code), expected, "{code}");
+        }
+        for other in [json!({}), json!({ "code": 7 }), json!([]), json!("no")] {
+            assert_eq!(Problem::from_server(404, other), None);
+        }
+    }
+
+    #[test]
+    fn every_fault_is_told_by_the_flag_it_was_given_with() {
+        let fault =
+            |field: &str| json!({ "field": field, "detail": "It is wrong.", "fix": "Correct it." });
+        let several = json!({
+            "code": "request_wrong",
+            "detail": "3 things are wrong with it, and nothing was changed.",
+            "fix": "Correct everything.",
+            "faults": [fault("oidc.redirect_addresses[1]"), fault("name"), fault("new\u{1b}[2Jfield")],
+            "reference": "7F3K-20QX",
+        });
+        let several = Problem::from_server(422, several).unwrap();
+        assert_eq!(
+            several.to_string(),
+            "3 things are wrong with it, and nothing was changed. [request_wrong]
+  --redirect number 2: It is wrong. Correct it.
+  The name: It is wrong. Correct it.
+  new\u{fffd}field: It is wrong. Correct it."
+        );
+        let one =
+            json!({ "code": "name_taken", "detail": "It is wrong.", "faults": [fault("group")] });
+        let one = Problem::from_server(409, one).unwrap();
+        assert_eq!(
+            one.to_string(),
+            "--group: It is wrong. [name_taken]\n  Correct it."
+        );
+        let fault = json!({ "code": "failed", "detail": "A fault.", "fix": "Ask.", "reference": "7F3K-20QX" });
+        let fault = Problem::from_server(500, fault).unwrap();
+        assert!(fault.to_string().ends_with("log is 7F3K-20QX."));
+    }
+}

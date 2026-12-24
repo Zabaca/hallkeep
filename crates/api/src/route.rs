@@ -1,0 +1,620 @@
+//! How a route is declared, and what every one of them goes through.
+//!
+//! A route inside an organization cannot be written down without the permission it needs, and its
+//! handler runs only for a caller who has it. The same declaration makes the description at
+//! `/api/openapi.json`.
+
+use std::collections::BTreeMap;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::RequestExt;
+use axum::body::{Body, to_bytes};
+use axum::extract::{Path, Request};
+use axum::http::request::Parts;
+use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use hallkeep_core::{Acting, Once, Page, Permission, Ref, Thing};
+use serde::Serialize;
+use serde_json::{Map, Value};
+use time::OffsetDateTime;
+use tokio::time::timeout;
+use url::form_urlencoded;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::caller::{self, Caller};
+use crate::description::Shape;
+use crate::fields::{Fields, Read, shortened, unknown_field, wrong};
+use crate::problem::{Code, Fault, MOST_FAULTS, Problem};
+use crate::{App, Storage, json, me, rules};
+
+/// Under the server's own limit, so that whoever waits is told in the form they can read.
+const ANSWERED_WITHIN: Duration = Duration::from_secs(15);
+const LONGEST_BODY: usize = 64 * 1024;
+const LONGEST_ONCE: usize = 200;
+const USUAL_LIMIT: u16 = 50;
+const HIGHEST_LIMIT: u16 = 200;
+
+type Answering = Pin<Box<dyn Future<Output = Result<Answer, Problem>> + Send>>;
+
+/// What a route does.
+enum Does<S> {
+    /// Says who is calling. The one route without a permission.
+    Me,
+    Inside(Permission, Box<dyn Fn(Call<S>) -> Answering + Send + Sync>),
+}
+
+/// A route as it is declared.
+pub struct Route<S> {
+    pub method: Method,
+    /// Under `/api/v1`.
+    pub path: &'static str,
+    /// A name for programs that are made from the description. It never changes.
+    pub id: &'static str,
+    /// What it does, in one sentence.
+    pub summary: &'static str,
+    /// What else there is to know before calling it.
+    pub more: &'static str,
+    pub parameters: Vec<Parameter>,
+    /// The body.
+    pub takes: Option<Shape>,
+    pub answers: Shape,
+    /// Whether it creates something, and so takes an `Idempotency-Key`.
+    pub creates: bool,
+    /// Whether it takes an `If-Match`.
+    pub versioned: bool,
+    /// Whether the answer has the version of what it shows as its `ETag`.
+    pub tells_version: bool,
+    does: Does<S>,
+}
+
+/// A parameter in the address, after the question mark.
+#[derive(Clone, Copy)]
+pub struct Parameter {
+    pub name: &'static str,
+    pub what: &'static str,
+    pub example: &'static str,
+    pub takes: Takes,
+}
+
+/// What a parameter can be, as the description says it. The handler reads it, and says what is wrong.
+#[derive(Clone, Copy)]
+pub enum Takes {
+    Text,
+    Id,
+    Time,
+    Flag,
+    /// From one to the other.
+    Number(u16, u16),
+    OneOf(&'static [&'static str]),
+}
+
+const LIMIT: Parameter = Parameter {
+    name: "limit",
+    what: "How many to give, from 1 to 200. Without it, 50.",
+    example: "50",
+    takes: Takes::Number(1, HIGHEST_LIMIT),
+};
+const AFTER: Parameter = Parameter {
+    name: "after",
+    what: "Where to go on: `next` of the answer before, just as it is. Without it, the list begins at its beginning.",
+    example: "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+    takes: Takes::Text,
+};
+
+impl<S: Storage> Route<S> {
+    /// A route in an organization. `path` begins after `/organizations/{organization}`.
+    pub fn inside<F>(
+        method: Method,
+        path: &'static str,
+        id: &'static str,
+        summary: &'static str,
+        needs: Permission,
+        answers: Shape,
+        run: fn(Call<S>) -> F,
+    ) -> Self
+    where
+        F: Future<Output = Result<Answer, Problem>> + Send + 'static,
+    {
+        let run = Box::new(move |call| -> Answering { Box::pin(run(call)) });
+        Self::new(method, path, id, summary, answers, Does::Inside(needs, run))
+    }
+
+    pub fn me(id: &'static str, summary: &'static str, answers: Shape) -> Self {
+        Self::new(Method::GET, "/me", id, summary, answers, Does::Me)
+    }
+
+    fn new(
+        method: Method,
+        path: &'static str,
+        id: &'static str,
+        summary: &'static str,
+        answers: Shape,
+        does: Does<S>,
+    ) -> Self {
+        Self {
+            method,
+            path,
+            id,
+            summary,
+            more: "",
+            parameters: Vec::new(),
+            takes: None,
+            answers,
+            creates: false,
+            versioned: false,
+            tells_version: false,
+            does,
+        }
+    }
+
+    pub fn more(self, more: &'static str) -> Self {
+        Self { more, ..self }
+    }
+
+    pub fn takes<T: ToSchema>(self) -> Self {
+        Self {
+            takes: Some(Shape::of::<T>()),
+            ..self
+        }
+    }
+
+    pub fn creates(self) -> Self {
+        Self {
+            creates: true,
+            ..self
+        }
+    }
+
+    pub fn versioned(self) -> Self {
+        Self {
+            versioned: true,
+            ..self
+        }
+    }
+
+    pub fn tells_version(self) -> Self {
+        Self {
+            tells_version: true,
+            ..self
+        }
+    }
+
+    /// A list, with these ways to say which part of it.
+    pub fn lists(self, filters: &[Parameter]) -> Self {
+        Self {
+            parameters: [filters, &[LIMIT, AFTER]].concat(),
+            ..self
+        }
+    }
+
+    /// The permission it needs. None only for `/me`.
+    pub fn needs(&self) -> Option<Permission> {
+        match self.does {
+            Does::Me => None,
+            Does::Inside(needs, _) => Some(needs),
+        }
+    }
+
+    /// The whole path.
+    pub fn whole_path(&self) -> String {
+        match self.does {
+            Does::Me => format!("/api/v1{}", self.path),
+            Does::Inside(..) => format!("/api/v1/organizations/{{organization}}{}", self.path),
+        }
+    }
+
+    pub(crate) async fn answer(self: Arc<Self>, app: Arc<App<S>>, request: Request) -> Response {
+        match timeout(ANSWERED_WITHIN, self.run(&app, request)).await {
+            Ok(Ok(answer)) => answer.into_response(),
+            Ok(Err(problem)) => problem.into_response(),
+            Err(_) => Problem {
+                retry_after: Some(5),
+                ..Problem::new(
+                    Code::TookTooLong,
+                    "This took longer than 15 seconds, so Hallkeep gave up on it. It may or may not have been done.",
+                    "Look whether it was done before you send it again. With the same Idempotency-Key, sending it again is safe.",
+                )
+            }
+            .into_response(),
+        }
+    }
+
+    async fn run(&self, app: &App<S>, mut request: Request) -> Result<Answer, Problem> {
+        let names = request.extract_parts::<Path<BTreeMap<String, String>>>();
+        let Path(names) = names.await.map_err(|_| no_route())?;
+        let (parts, body) = request.into_parts();
+        let done = self.run_for(app, &names, parts, body).await;
+        done.map_err(|problem| problem.filled_in(&names))
+    }
+
+    /// The order matters: whoever may not do this learns nothing from what they sent.
+    async fn run_for(
+        &self,
+        app: &App<S>,
+        names: &BTreeMap<String, String>,
+        parts: Parts,
+        body: Body,
+    ) -> Result<Answer, Problem> {
+        let now = OffsetDateTime::now_utc();
+        let issuer = app.issuer().await?;
+        let caller = caller::find(app, &issuer, &self.method, &parts.headers, now).await?;
+        let (needs, run) = match &self.does {
+            Does::Me => {
+                self.query(&parts)?;
+                self.once(&parts, names, &Map::new())?;
+                self.version(&parts)?;
+                return me::me(&app.storage, caller, now).await;
+            }
+            Does::Inside(needs, run) => (*needs, run),
+        };
+        let organization = names.get("organization").map_or("", String::as_str);
+        let by = Caller::inside(caller, &app.storage, organization, now).await?;
+        if !by.may(needs) {
+            return Err(Problem::not_permitted(by.role(), needs));
+        }
+        let query = self.query(&parts)?;
+        let body = read_body(&parts, body).await?;
+        if self.takes.is_none() {
+            Fields::of(body.clone()).done(Some(()))?;
+        }
+        let once = self.once(&parts, names, &body)?;
+        let version = self.version(&parts)?;
+        let call = Call {
+            storage: app.storage.clone(),
+            by,
+            issuer,
+            names: names.clone(),
+            query: Fields::of(query),
+            body: Fields::of(body),
+            once,
+            version,
+            now,
+        };
+        run(call).await
+    }
+
+    /// The parameters, of which each is one that the route declares and is there once.
+    fn query(&self, parts: &Parts) -> Result<Map<String, Value>, Problem> {
+        let (mut found, mut faults, mut count) = (Map::new(), Vec::new(), 0);
+        let known: Vec<_> = self.parameters.iter().map(|one| one.name).collect();
+        let query = parts.uri.query().unwrap_or_default();
+        for (name, value) in form_urlencoded::parse(query.as_bytes()) {
+            let unknown = !known.contains(&name.as_ref());
+            if !unknown
+                && found
+                    .insert(name.clone().into_owned(), value.into_owned().into())
+                    .is_none()
+            {
+                continue;
+            }
+            count += 1;
+            if faults.len() == MOST_FAULTS {
+                continue;
+            }
+            faults.push(if unknown {
+                unknown_field("parameter", &name, &known)
+            } else {
+                Fault::new(
+                    name,
+                    Code::FieldTwice,
+                    "This parameter is there more than once.",
+                    "Send it once.",
+                )
+            });
+        }
+        if faults.is_empty() {
+            Ok(found)
+        } else {
+            Err(Problem::first_faults(faults, count))
+        }
+    }
+
+    fn once(
+        &self,
+        parts: &Parts,
+        names: &BTreeMap<String, String>,
+        body: &Map<String, Value>,
+    ) -> Result<Option<Once>, Problem> {
+        const NAME: &str = "Idempotency-Key";
+        let mut sent = parts.headers.get_all(NAME).into_iter();
+        let Some(first) = sent.next() else {
+            return Ok(None);
+        };
+        if !self.creates {
+            return Err(Fault::new(
+                NAME,
+                Code::HeaderNotTaken,
+                "Only what creates something is recognized by this header when it is sent again, and this is not. Nothing was done.",
+                "Leave the header out. If you do not know whether an earlier try was done, look before you send it again.",
+            )
+            .into());
+        }
+        let key = first.to_str().ok().filter(|key| {
+            (1..=LONGEST_ONCE).contains(&key.len())
+                && key.bytes().all(|byte| byte.is_ascii_graphic())
+        });
+        let (Some(key), None) = (key, sent.next()) else {
+            return Err(Fault::new(
+                NAME,
+                Code::ValueWrong,
+                format!("This has to be there once, with 1 to {LONGEST_ONCE} letters, digits or signs, and no spaces."),
+                "Make a random one for each new thing, such as a UUID.",
+            )
+            .into());
+        };
+        let place: Vec<_> = names
+            .iter()
+            .filter(|(name, _)| *name != "organization")
+            .map(|(_, value)| value.as_str())
+            .collect();
+        let body = Value::Object(body.clone());
+        Ok(Some(Once {
+            key: key.to_owned(),
+            request: format!("{} {} {body}", self.id, place.join("/")),
+        }))
+    }
+
+    fn version(&self, parts: &Parts) -> Result<Option<i64>, Problem> {
+        const NAME: &str = "If-Match";
+        let mut sent = parts.headers.get_all(NAME).into_iter();
+        let Some(first) = sent.next() else {
+            return Ok(None);
+        };
+        if !self.versioned {
+            return Err(Fault::new(
+                NAME,
+                Code::HeaderNotTaken,
+                "Only a change to an app can be tied to a version, and this is none. Nothing was done.",
+                "Leave the header out. If it matters what is there now, read it first.",
+            )
+            .into());
+        }
+        let text = first.to_str().unwrap_or_default().trim();
+        if text == "*" {
+            return Ok(None);
+        }
+        let number = text.trim_start_matches("W/").trim_matches('"').parse();
+        match (number, sent.next()) {
+            (Ok(number), None) => Ok(Some(number)),
+            _ => Err(Fault::new(
+                NAME,
+                Code::ValueWrong,
+                "This is not a version.",
+                "Give the \"version\" of what you read, in quotes, such as If-Match: \"3\".",
+            )
+            .into()),
+        }
+    }
+}
+
+pub fn no_route() -> Problem {
+    Problem::new(
+        Code::RouteNotFound,
+        "There is nothing at this address. It does not mean that what you look for is not there.",
+        "Compare the address with the description at /api/openapi.json. Most begin with /api/v1/organizations/ and the short name of the organization, which GET /api/v1/me gives.",
+    )
+}
+
+/// The object in the body. An empty body is an empty object, of which each field is then missing.
+async fn read_body(parts: &Parts, body: Body) -> Result<Map<String, Value>, Problem> {
+    let bytes = to_bytes(body, LONGEST_BODY).await.map_err(|_| {
+        Problem::new(
+            Code::BodyTooLong,
+            "The body is longer than 64 KiB, or it ended too early. Nothing was changed.",
+            "Send less at once.",
+        )
+    })?;
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(Map::new());
+    }
+    let kind = parts.headers.get(header::CONTENT_TYPE);
+    let kind = kind.and_then(|kind| kind.to_str().ok()).unwrap_or_default();
+    let kind = kind.split(';').next().unwrap_or_default().trim();
+    let json = ["application/json", "application/merge-patch+json"];
+    if !json.iter().any(|json| kind.eq_ignore_ascii_case(json)) {
+        return Err(Problem::new(
+            Code::ContentTypeWrong,
+            "The request does not say that its body is JSON. Nothing was changed.",
+            "Send the body as JSON, with the header \"Content-Type: application/json\".",
+        ));
+    }
+    match json::read(&bytes) {
+        Ok((Value::Object(sent), twice)) if twice.count == 0 => Ok(sent),
+        Ok((Value::Object(_), twice)) => {
+            let fault = |name: &String| {
+                Fault::new(
+                    shortened(name),
+                    Code::FieldTwice,
+                    "This field is there more than once, so it is not clear which one counts.",
+                    "Send it once.",
+                )
+            };
+            let faults = twice.names.iter().map(fault).collect();
+            Err(Problem::first_faults(faults, twice.count))
+        }
+        Ok(_) => Err(Problem::new(
+            Code::BodyUnreadable,
+            "The body is JSON, and not an object. Nothing was changed.",
+            "Send an object, in curly brackets.",
+        )),
+        // Its words name a place, and nothing of what was sent.
+        Err(error) => Err(Problem::new(
+            Code::BodyUnreadable,
+            format!(
+                "The body stops being JSON at line {}, column {}. Nothing was changed.",
+                error.line(),
+                error.column()
+            ),
+            "Correct it there. A quote inside text is written \\\", and there is no comma after the last field.",
+        )),
+    }
+}
+
+/// A request that may be done, as a handler gets it.
+pub struct Call<S> {
+    pub storage: S,
+    pub by: Acting,
+    pub issuer: Arc<str>,
+    names: BTreeMap<String, String>,
+    pub query: Fields,
+    pub body: Fields,
+    pub once: Option<Once>,
+    /// The version that the change was made for.
+    pub version: Option<i64>,
+    pub now: OffsetDateTime,
+}
+
+impl<S> Call<S> {
+    fn name(&self, name: &str) -> &str {
+        self.names.get(name).map_or("", String::as_str)
+    }
+
+    /// The organization as the caller wrote it in the address.
+    pub fn organization(&self) -> &str {
+        self.name("organization")
+    }
+
+    /// What the address names, by its id or its short name.
+    pub fn reference<I>(
+        &self,
+        name: &str,
+        id: fn(Uuid) -> I,
+        thing: Thing,
+    ) -> Result<Ref<I>, Problem> {
+        rules::reference(self.name(name), id).ok_or_else(|| Problem::not_found(thing))
+    }
+
+    /// What the address names, by its id alone.
+    pub fn id<I>(&self, name: &str, id: fn(Uuid) -> I, thing: Thing) -> Result<I, Problem> {
+        let uuid = rules::uuid(self.name(name));
+        uuid.map(id).ok_or_else(|| Problem::not_found(thing))
+    }
+}
+
+/// Which part of a list was asked for.
+pub fn page<I>(query: &mut Fields, id: fn(Uuid) -> I) -> Page<I> {
+    let after = query.may("after", |value| {
+        let after = value.as_str().and_then(rules::uuid);
+        after.map_or_else(
+            || {
+                wrong(
+                    "This is not where a list can go on.",
+                    "Give \"next\" from the answer before, as it is. Leave it out to begin.",
+                )
+            },
+            |uuid| Ok(id(uuid)),
+        )
+    });
+    let limit = query.may("limit", |value| {
+        let limit = value.as_str().and_then(|text| text.parse().ok());
+        limit
+            .filter(|limit| (1..=HIGHEST_LIMIT).contains(limit))
+            .map_or_else(
+                || {
+                    wrong(
+                        format!("This has to be a number from 1 to {HIGHEST_LIMIT}."),
+                        "Give one of those. For more, go on with \"after\".",
+                    )
+                },
+                Ok,
+            )
+    });
+    Page {
+        after,
+        limit: limit.unwrap_or(USUAL_LIMIT),
+    }
+}
+
+/// An id in a parameter or a body. `from` is where to find one.
+pub fn an_id<I>(value: &Value, id: fn(Uuid) -> I, from: &str) -> Read<I> {
+    let uuid = crate::fields::text(value).map(rules::uuid)?;
+    uuid.map_or_else(
+        || {
+            wrong(
+                "This is not an id.",
+                format!("Give the \"id\" from {from}."),
+            )
+        },
+        |uuid| Ok(id(uuid)),
+    )
+}
+
+/// An id or a short name in a parameter or a body.
+pub fn a_reference<I>(value: &Value, id: fn(Uuid) -> I) -> Read<Ref<I>> {
+    let read = crate::fields::text(value).map(|text| rules::reference(text, id))?;
+    read.map_or_else(
+        || {
+            wrong(
+                "This is neither an id nor a short name.",
+                "Give one of the two, as the list of them shows it. A title is not a name.",
+            )
+        },
+        Ok,
+    )
+}
+
+/// What a route answers when all went well.
+pub struct Answer {
+    status: StatusCode,
+    body: Result<String, serde_json::Error>,
+    version: Option<i64>,
+    /// Whether the same request had done it before.
+    before: bool,
+}
+
+impl Answer {
+    pub fn of(shown: &impl Serialize) -> Self {
+        Self {
+            status: StatusCode::OK,
+            body: serde_json::to_string(shown),
+            version: None,
+            before: false,
+        }
+    }
+
+    /// Something was created, now or by the same request before.
+    pub fn made(shown: &impl Serialize, before: bool) -> Self {
+        let status = if before {
+            StatusCode::OK
+        } else {
+            StatusCode::CREATED
+        };
+        Self {
+            status,
+            before,
+            ..Self::of(shown)
+        }
+    }
+
+    pub fn at_version(self, version: i64) -> Self {
+        Self {
+            version: Some(version),
+            ..self
+        }
+    }
+}
+
+impl IntoResponse for Answer {
+    fn into_response(self) -> Response {
+        let body = match self.body {
+            Ok(body) => body,
+            Err(error) => return Problem::failed(error).into_response(),
+        };
+        let mut response = (self.status, body).into_response();
+        let headers = response.headers_mut();
+        let json = HeaderValue::from_static("application/json");
+        headers.insert(header::CONTENT_TYPE, json);
+        if let Some(version) = self.version
+            && let Ok(version) = HeaderValue::from_str(&format!("\"{version}\""))
+        {
+            headers.insert(header::ETAG, version);
+        }
+        if self.before {
+            headers.insert("idempotent-replay", HeaderValue::from_static("true"));
+        }
+        response
+    }
+}

@@ -42,6 +42,7 @@ sqlx = { version = "0.9.1", default-features = false, features = [
     "tls-rustls-aws-lc-rs-native-roots",
     "uuid",
 ] }
+strsim = "0.11.1"
 tempfile = "3.27.0"
 thiserror = "2.0.24"
 time = { version = "0.3.55", features = ["formatting", "macros", "parsing", "serde"] }
@@ -50,8 +51,7 @@ tower-http = { version = "0.7.1", features = ["catch-panic", "limit", "set-heade
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter", "json"] }
 url = { version = "2.5.9", features = ["serde"] }
-utoipa = { version = "6.0.0", features = ["axum_extras", "time", "uuid"] }
-utoipa-axum = "0.3.0"
+utoipa = { version = "6.0.0", features = ["uuid"] }
 uuid = { version = "1.30.0", features = ["serde", "v7"] }
 # The state between a passkey's two steps is kept in Postgres, which is what the "danger" feature
 # allows. It must stay on the server and be used once.

@@ -1,5 +1,5 @@
 //! Who holds which role inside Hallkeep, and the end of a membership. Every change is judged by
-//! `core` from rows read in its own transaction, while no other such change can happen in the
+//! `core` from rows read in its own transaction, while no other change can happen in the
 //! organization. So of two owners who remove each other at once, one is refused.
 
 use std::collections::BTreeSet;
@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::access::role;
 use crate::error::{Error, Result};
 use crate::scope::{InOrganization, Tx};
-use crate::sessions::{hold, still_open};
+use crate::sessions::{enabled, hold, still_open};
 
 /// The member that a change is about.
 struct Whom {
@@ -90,20 +90,13 @@ impl Tx<InOrganization> {
         tx.in_organization(by.organization()).await
     }
 
-    /// Holds back every other change of this kind in the organization, reads who stands where, and
-    /// lets `core` judge.
+    /// Reads who stands where, while nobody else changes it, and lets `core` judge.
     async fn may_change(
         &mut self,
         by: &Acting,
         id: MembershipId,
         change: RoleChange,
     ) -> Result<Whom> {
-        let organization = self.organization();
-        sqlx::query("SELECT FROM organizations WHERE id = $1 FOR NO KEY UPDATE")
-            .bind(organization)
-            .execute(self.connection())
-            .await?;
-
         // Whoever may not change anything learns nothing about who is here.
         let by = self.still_may(by, Permission::ManagePeople).await?;
         let whom = self.member(id).await?.ok_or(Error::Reference)?;
@@ -121,13 +114,29 @@ impl Tx<InOrganization> {
     ///
     /// It refuses who was let in to another organization, and whose session or key has ended since,
     /// whose membership has, or who was disabled.
+    ///
+    /// What it found holds until the change is saved, because the changes in an organization are made
+    /// one at a time. So whoever has been told that a key, a role or a membership ended knows that
+    /// nothing more is saved by it. A person's session and whether they are disabled belong to no
+    /// organization, so those rows are held as well, and so are the key and its agent, for whatever
+    /// may end them by another way than this.
+    ///
+    /// The order of the locks is the organization, the person, their session. Two organizations can
+    /// still be in each other's way, when two people who belong to both end each other's memberships
+    /// at once: Postgres notices after a second, and one of the two begins again.
     pub(crate) async fn still_may(&mut self, by: &Acting, permission: Permission) -> Result<Role> {
-        let role = if by.organization().as_uuid() != self.organization() {
+        let organization = self.organization();
+        let role = if by.organization().as_uuid() != organization {
             None
         } else {
+            sqlx::query("SELECT FROM organizations WHERE id = $1 FOR NO KEY UPDATE")
+                .bind(organization)
+                .execute(self.connection())
+                .await?;
             match (by.actor(), by.through()) {
                 (Actor::Person(id), Through::Session { person, session })
-                    if self.ask_as(person, still_open(person, session)).await? =>
+                    if self.ask_as(person, enabled(person)).await?
+                        && self.ask_as(person, still_open(person, session)).await? =>
                 {
                     let member = self.member(id).await?;
                     member.map(|by| by.held.last().copied().unwrap_or(Role::Member))

@@ -59,7 +59,8 @@ pub fn router(
         .route("/readyz", get(ready))
         .with_state(store.clone());
     let pages = hallkeep_signin::routes(store.with_patience(PAGE_PATIENCE), address, set_up);
-    limited(health.merge(pages), limits.request)
+    let api = hallkeep_api::routes(store.clone());
+    limited(health.merge(pages).merge(api), limits.request)
 }
 
 fn limited(routes: Router, limit: Duration) -> Router {
@@ -318,6 +319,8 @@ mod tests {
         let database = TestDatabase::create().await;
         let (passing, url) = between(&database).await;
         let store = Store::open(&url).await.unwrap();
+        // The API waits as long as the store does.
+        let store = store.with_patience(Duration::from_secs(1));
         let server = serve(router(&store, address(), Arc::default(), LIMITS)).await;
         assert!(server.get("/sign-in").await.contains("not set up yet"));
         passing.abort();
@@ -325,6 +328,10 @@ mod tests {
         let answer = server.get("/sign-in").await;
         assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
         assert!(answer.contains("Hallkeep cannot reach its database"));
+        let answer = server.get("/api/v1/me").await;
+        assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
+        assert!(answer.contains("application/problem+json"));
+        assert!(answer.contains("database_unavailable"), "{answer}");
         assert!(started.elapsed() < Duration::from_secs(5));
     }
 

@@ -10,11 +10,15 @@ use hallkeep_core::Outage;
 use sqlx::PgPool;
 
 mod access;
+mod apps;
 mod audit;
 mod codes;
 mod error;
+mod grants;
 mod groups;
 mod keys;
+mod manage;
+mod people;
 mod roles;
 mod scope;
 mod sessions;

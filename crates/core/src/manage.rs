@@ -1,0 +1,588 @@
+//! What the API reads and changes in an organization, and why it is refused.
+//!
+//! Everything takes an [`Acting`], which is where the organization comes from: there is no way to name
+//! another one. A change is judged again by who acts at that moment, in its own transaction, and is
+//! written in the audit log with it.
+
+use std::collections::BTreeSet;
+use std::future::Future;
+
+use time::OffsetDateTime;
+
+use crate::{
+    AccessId, Acting, AgentId, AppId, Change, Entry, EntryFilter, EntryId, GroupId, KeyId,
+    MembershipId, Named, NewGroup, NotAllowed, OrganizationId, Role, Session, Storage,
+};
+
+/// How something is pointed at: by its id, or by the short name it has in its organization.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ref<I> {
+    Id(I),
+    Name(String),
+}
+
+/// Part of a list. What comes after `after`, and no more than `limit` of it.
+#[derive(Clone, Copy, Debug)]
+pub struct Page<I> {
+    pub after: Option<I>,
+    pub limit: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed<T> {
+    pub items: Vec<T>,
+    /// Whether there are others after these.
+    pub more: bool,
+}
+
+/// Something with a short name and a title, as others mention it. In the audit log it is what it was
+/// called at the time.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Mention<I> {
+    pub id: I,
+    /// For addresses, files and commands.
+    pub name: String,
+    /// For people to read.
+    pub title: String,
+}
+
+/// Whoever acts, as the organization calls them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Whoami {
+    pub organization: Mention<OrganizationId>,
+    /// The name of the agent or of the membership.
+    pub name: String,
+}
+
+/// A person as their organization knows them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Member {
+    pub id: MembershipId,
+    pub name: String,
+    pub address: String,
+    pub external_id: Option<String>,
+    /// Inside Hallkeep.
+    pub roles: BTreeSet<Role>,
+    pub groups: Vec<Mention<GroupId>>,
+    pub created_at: OffsetDateTime,
+    pub ended_at: Option<OffsetDateTime>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MemberFilter {
+    /// The address the organization wrote, in any mix of capitals.
+    pub address: Option<String>,
+    /// Only the members of this group.
+    pub group: Option<GroupId>,
+    /// Also those whose membership has ended.
+    pub ended: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct App {
+    pub id: AppId,
+    pub name: String,
+    pub title: String,
+    pub enabled: bool,
+    /// Counts the changes to the app and its connection.
+    pub version: i64,
+    /// How many times access to it was given, to a person or a group.
+    pub grants: i64,
+    pub created_at: OffsetDateTime,
+    pub oidc: OidcConnection,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OidcConnection {
+    pub client_id: String,
+    /// Whether the app cannot keep a secret, and so has none.
+    pub public: bool,
+    pub pkce_required: bool,
+    pub redirect_addresses: Vec<String>,
+    pub logout_addresses: Vec<String>,
+    pub groups_in_id_token: bool,
+}
+
+/// An app to add, with its connection.
+#[derive(Clone, Debug)]
+pub struct NewApp {
+    pub name: String,
+    pub title: String,
+    /// The hash of its secret. None for an app that cannot keep one.
+    pub secret: Option<[u8; 32]>,
+    pub pkce_required: bool,
+    pub redirect_addresses: Vec<String>,
+    pub logout_addresses: Vec<String>,
+    pub groups_in_id_token: bool,
+}
+
+/// What to change of an app. What is None stays as it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AppChange {
+    pub name: Option<String>,
+    pub title: Option<String>,
+    pub enabled: Option<bool>,
+    pub pkce_required: Option<bool>,
+    pub redirect_addresses: Option<Vec<String>>,
+    pub logout_addresses: Option<Vec<String>>,
+    pub groups_in_id_token: Option<bool>,
+}
+
+impl App {
+    /// The app as it becomes, and each setting that differs from what it is now.
+    pub fn changed(&self, change: &AppChange) -> (Self, Vec<Change>) {
+        let mut becomes = self.clone();
+        let mut changes = Vec::new();
+        let mut set = Setter(&mut changes);
+        set.text("name", &mut becomes.name, &change.name);
+        set.text("title", &mut becomes.title, &change.title);
+        set.switch("enabled", &mut becomes.enabled, change.enabled);
+        let oidc = &mut becomes.oidc;
+        let pkce = &mut oidc.pkce_required;
+        set.switch("oidc.pkce_required", pkce, change.pkce_required);
+        let addresses = &mut oidc.redirect_addresses;
+        set.list(
+            "oidc.redirect_addresses",
+            addresses,
+            &change.redirect_addresses,
+        );
+        let addresses = &mut oidc.logout_addresses;
+        set.list("oidc.logout_addresses", addresses, &change.logout_addresses);
+        let groups = &mut oidc.groups_in_id_token;
+        set.switch("oidc.groups_in_id_token", groups, change.groups_in_id_token);
+        (becomes, changes)
+    }
+}
+
+/// Sets what was given, and notes it where that made a difference.
+struct Setter<'a>(&'a mut Vec<Change>);
+
+impl Setter<'_> {
+    fn set<T: PartialEq + Clone>(
+        &mut self,
+        field: &str,
+        now: &mut T,
+        becomes: Option<&T>,
+        shown: fn(&T) -> String,
+    ) {
+        if let Some(becomes) = becomes.filter(|becomes| *becomes != now) {
+            self.0.push(Change {
+                field: field.to_owned(),
+                from: shown(now),
+                to: shown(becomes),
+            });
+            *now = becomes.clone();
+        }
+    }
+
+    fn text(&mut self, field: &str, now: &mut String, becomes: &Option<String>) {
+        self.set(field, now, becomes.as_ref(), String::clone);
+    }
+
+    fn switch(&mut self, field: &str, now: &mut bool, becomes: Option<bool>) {
+        self.set(field, now, becomes.as_ref(), bool::to_string);
+    }
+
+    fn list(&mut self, field: &str, now: &mut Vec<String>, becomes: &Option<Vec<String>>) {
+        self.set(field, now, becomes.as_ref(), |list| list.join(" "));
+    }
+}
+
+/// Whom access is given to.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Holder<P, G> {
+    Person(P),
+    Group(G),
+}
+
+/// Access to an app, as it was given.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Grant {
+    pub id: AccessId,
+    pub app: Mention<AppId>,
+    pub to: Holder<Named<MembershipId>, Mention<GroupId>>,
+    /// The role in the app that came with it.
+    pub role: Option<String>,
+    pub created_at: OffsetDateTime,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GrantFilter {
+    pub app: Option<AppId>,
+    /// What was given to this person directly. What they have through a group is the group's.
+    pub person: Option<MembershipId>,
+    pub group: Option<GroupId>,
+}
+
+/// An agent's key, without the secret itself, which nobody can read again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Key {
+    pub id: KeyId,
+    pub agent: Named<AgentId>,
+    pub role: Role,
+    pub created_at: OffsetDateTime,
+    pub expires_at: OffsetDateTime,
+    /// When the key ended, or its agent.
+    pub ended_at: Option<OffsetDateTime>,
+    /// To within a few minutes.
+    pub last_used_at: Option<OffsetDateTime>,
+    pub made_by: Maker,
+}
+
+/// Who made something, as the organization calls them now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Maker {
+    Person(Named<MembershipId>),
+    Agent(Named<AgentId>),
+    /// Whoever runs the installation, at the machine itself.
+    Operator,
+}
+
+/// A key to make, for the agent with this name. An agent that is not there yet is made.
+#[derive(Clone, Debug)]
+pub struct NewKey {
+    pub agent: String,
+    /// Needed for a new agent. For one that is there it has to be the role it has.
+    pub role: Option<Role>,
+    /// Not after the end of the key that makes this one, so that the end of a key bounds whoever
+    /// holds it.
+    pub expires_at: OffsetDateTime,
+    /// Whether to let it end with the key that makes it, when that ends sooner. Otherwise
+    /// it is refused.
+    pub may_end_sooner: bool,
+    pub hash: [u8; 32],
+}
+
+/// What the caller sends with something to create, so that sending it twice creates it once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Once {
+    pub key: String,
+    /// All that was asked for. The same key with anything else in here is a mistake.
+    pub request: String,
+}
+
+/// How long the same [`Once`] is recognized.
+pub const ONCE_LASTS: time::Duration = time::Duration::hours(24);
+
+/// What came of creating something.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Made<T> {
+    Now(T),
+    /// The same request made it before, and nothing was done this time.
+    Before(T),
+}
+
+impl<T> Made<T> {
+    pub fn into_inner(self) -> T {
+        match self {
+            Self::Now(made) | Self::Before(made) => made,
+        }
+    }
+}
+
+/// The kinds of thing that can be missing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Thing {
+    Person,
+    Group,
+    App,
+    Access,
+    Key,
+}
+
+/// Why something was not done, or not answered. Unless it says so, nothing was changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// Not there, or another organization's. The two are not told apart.
+    NotFound(Thing),
+    NotAllowed(NotAllowed),
+    /// The short name is in use.
+    NameTaken,
+    AlreadyInGroup,
+    AlreadyHasAccess,
+    NotInGroup,
+    /// Something that it names was removed a moment ago.
+    Gone,
+    /// The change was meant for an earlier version than this one.
+    VersionOld(i64),
+    /// The app cannot keep a secret.
+    AppIsPublic,
+    /// An app without a secret has to use PKCE.
+    PublicNeedsPkce,
+    /// There is no agent with this name, so it needs a role.
+    AgentNeedsRole,
+    /// There is an agent with this name, and it has this role.
+    AgentHasRole(Role),
+    /// The key that makes this one ends then, which is sooner.
+    OutlivesOwnKey(OffsetDateTime),
+    /// The [`Once`] key was sent before, with another request.
+    OnceReused,
+    /// The same request was done before, and what it made has been removed since.
+    OnceGone,
+    /// The database does not take a value, by the rule with this name.
+    Invalid(String),
+    Unavailable,
+    Busy,
+    /// It may have been done.
+    Interrupted,
+    /// A fault in Hallkeep. The log says which.
+    Fault,
+}
+
+/// What the API needs of the database.
+pub trait Management: Storage<Error: Into<Failure>> {
+    /// The organizations that whoever signed in belongs to now, of which this session may show them.
+    /// See [`Session::tells_of`].
+    fn organizations_of(
+        &self,
+        session: &Session,
+    ) -> impl Future<Output = Result<Vec<Mention<OrganizationId>>, Self::Error>> + Send;
+
+    fn whoami(&self, by: &Acting) -> impl Future<Output = Result<Whoami, Self::Error>> + Send;
+
+    /// Notes that a key was used.
+    fn key_used(
+        &self,
+        by: &Acting,
+        hash: [u8; 32],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    fn people(
+        &self,
+        by: &Acting,
+        filter: &MemberFilter,
+        page: Page<MembershipId>,
+    ) -> impl Future<Output = Result<Listed<Member>, Self::Error>> + Send;
+
+    fn person(
+        &self,
+        by: &Acting,
+        id: MembershipId,
+    ) -> impl Future<Output = Result<Member, Self::Error>> + Send;
+
+    fn groups(
+        &self,
+        by: &Acting,
+        page: Page<GroupId>,
+    ) -> impl Future<Output = Result<Listed<crate::Group>, Self::Error>> + Send;
+
+    fn group(
+        &self,
+        by: &Acting,
+        group: &Ref<GroupId>,
+    ) -> impl Future<Output = Result<crate::Group, Self::Error>> + Send;
+
+    fn add_group(
+        &self,
+        by: &Acting,
+        new: &NewGroup,
+        once: Option<&Once>,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Made<crate::Group>, Self::Error>> + Send;
+
+    /// Removes the group with the access given to it. Gives it as it was.
+    fn remove_group(
+        &self,
+        by: &Acting,
+        group: &Ref<GroupId>,
+    ) -> impl Future<Output = Result<crate::Group, Self::Error>> + Send;
+
+    fn add_to_group(
+        &self,
+        by: &Acting,
+        group: &Ref<GroupId>,
+        person: MembershipId,
+    ) -> impl Future<Output = Result<Member, Self::Error>> + Send;
+
+    fn remove_from_group(
+        &self,
+        by: &Acting,
+        group: &Ref<GroupId>,
+        person: MembershipId,
+    ) -> impl Future<Output = Result<Member, Self::Error>> + Send;
+
+    /// The apps that belong to the organization.
+    fn apps(
+        &self,
+        by: &Acting,
+        page: Page<AppId>,
+    ) -> impl Future<Output = Result<Listed<App>, Self::Error>> + Send;
+
+    fn app(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+    ) -> impl Future<Output = Result<App, Self::Error>> + Send;
+
+    /// Adds an app that is open to the organization's own members, none of whom has access yet.
+    fn add_app(
+        &self,
+        by: &Acting,
+        new: &NewApp,
+        once: Option<&Once>,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Made<App>, Self::Error>> + Send;
+
+    /// `version` is the one that the change was made for. Without it, any will do.
+    fn change_app(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        version: Option<i64>,
+        change: &AppChange,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<App, Self::Error>> + Send;
+
+    /// Removes the app with the access to it. Gives it as it was.
+    fn remove_app(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        version: Option<i64>,
+    ) -> impl Future<Output = Result<App, Self::Error>> + Send;
+
+    /// Puts another secret in the place of the app's, which stops working.
+    fn new_app_secret(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        version: Option<i64>,
+        secret: [u8; 32],
+    ) -> impl Future<Output = Result<App, Self::Error>> + Send;
+
+    fn grants(
+        &self,
+        by: &Acting,
+        filter: &GrantFilter,
+        page: Page<AccessId>,
+    ) -> impl Future<Output = Result<Listed<Grant>, Self::Error>> + Send;
+
+    fn grant(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        to: &Holder<MembershipId, Ref<GroupId>>,
+        once: Option<&Once>,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Made<Grant>, Self::Error>> + Send;
+
+    fn remove_grant(
+        &self,
+        by: &Acting,
+        id: AccessId,
+    ) -> impl Future<Output = Result<Grant, Self::Error>> + Send;
+
+    fn keys(
+        &self,
+        by: &Acting,
+        page: Page<KeyId>,
+    ) -> impl Future<Output = Result<Listed<Key>, Self::Error>> + Send;
+
+    fn add_key(
+        &self,
+        by: &Acting,
+        new: &NewKey,
+        once: Option<&Once>,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Made<Key>, Self::Error>> + Send;
+
+    /// Ends a key. One that ended before stays as it was.
+    fn end_key(
+        &self,
+        by: &Acting,
+        id: KeyId,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Key, Self::Error>> + Send;
+
+    /// The audit log, the newest first.
+    fn entries(
+        &self,
+        by: &Acting,
+        filter: &EntryFilter,
+        page: Page<EntryId>,
+    ) -> impl Future<Output = Result<Listed<Entry>, Self::Error>> + Send;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app() -> App {
+        App {
+            id: AppId::new(),
+            name: "wiki".to_owned(),
+            title: "Wiki".to_owned(),
+            enabled: true,
+            version: 3,
+            grants: 0,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            oidc: OidcConnection {
+                client_id: "wiki".to_owned(),
+                public: false,
+                pkce_required: true,
+                redirect_addresses: vec!["https://a.example.com".to_owned()],
+                logout_addresses: vec![],
+                groups_in_id_token: false,
+            },
+        }
+    }
+
+    #[test]
+    fn a_change_touches_what_it_names_and_says_what_differs() {
+        let app = app();
+        assert_eq!(app.changed(&AppChange::default()), (app.clone(), vec![]));
+        let same = AppChange {
+            name: Some("wiki".to_owned()),
+            title: Some("Wiki".to_owned()),
+            enabled: Some(true),
+            pkce_required: Some(true),
+            redirect_addresses: Some(app.oidc.redirect_addresses.clone()),
+            logout_addresses: Some(vec![]),
+            groups_in_id_token: Some(false),
+        };
+        assert_eq!(app.changed(&same), (app.clone(), vec![]));
+
+        let two = ["https://b.example.com", "https://c.example.com"].map(str::to_owned);
+        let (becomes, changes) = app.changed(&AppChange {
+            name: Some("notes".to_owned()),
+            title: Some("Notes".to_owned()),
+            enabled: Some(false),
+            pkce_required: Some(false),
+            redirect_addresses: Some(two.to_vec()),
+            logout_addresses: Some(two.to_vec()),
+            groups_in_id_token: Some(true),
+        });
+        let expected = App {
+            name: "notes".to_owned(),
+            title: "Notes".to_owned(),
+            enabled: false,
+            oidc: OidcConnection {
+                pkce_required: false,
+                redirect_addresses: two.to_vec(),
+                logout_addresses: two.to_vec(),
+                groups_in_id_token: true,
+                ..app.oidc.clone()
+            },
+            ..app
+        };
+        assert_eq!(becomes, expected);
+        let said: Vec<_> = changes
+            .iter()
+            .map(|change| format!("{}: {} -> {}", change.field, change.from, change.to))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                "name: wiki -> notes",
+                "title: Wiki -> Notes",
+                "enabled: true -> false",
+                "oidc.pkce_required: true -> false",
+                "oidc.redirect_addresses: https://a.example.com -> https://b.example.com https://c.example.com",
+                "oidc.logout_addresses:  -> https://b.example.com https://c.example.com",
+                "oidc.groups_in_id_token: false -> true",
+            ]
+        );
+    }
+}

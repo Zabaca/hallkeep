@@ -1,0 +1,120 @@
+//! Access as it was given, to a person or to a group.
+
+use hallkeep_core::{
+    AccessId, AppId, Grant, GrantFilter, GroupId, Holder, Listed, MembershipId, Named, Page, Thing,
+};
+use sqlx::Row;
+use sqlx::postgres::PgRow;
+use uuid::Uuid;
+
+use crate::error::Result;
+use crate::manage::{listed, mention, missing, rows_of};
+use crate::scope::{InOrganization, Tx};
+
+/// $1 is the organization.
+macro_rules! select_grants {
+    ($rest:literal) => {
+        concat!(
+            "SELECT a.id, a.created_at, p.id AS app_id, p.name::text AS app_name,
+                p.title::text AS app_title, r.key::text AS role,
+                m.id AS person_id, m.name::text AS person_name,
+                g.id AS group_id, g.name::text AS group_name, g.title::text AS group_title
+            FROM access a JOIN apps p ON p.id = a.app_id
+            LEFT JOIN roles r ON r.app_id = a.app_id AND r.id = a.role_id
+            LEFT JOIN memberships m
+                ON m.organization_id = a.organization_id AND m.id = a.membership_id
+            LEFT JOIN groups g ON g.organization_id = a.organization_id AND g.id = a.group_id
+            WHERE a.organization_id = $1 ",
+            $rest
+        )
+    };
+}
+
+fn read(row: &PgRow) -> Result<Grant> {
+    let person: Option<Uuid> = row.try_get("person_id")?;
+    let to = match person {
+        Some(id) => Holder::Person(Named {
+            id: MembershipId::from_uuid(id),
+            name: row.try_get("person_name")?,
+        }),
+        None => Holder::Group(mention(
+            row,
+            ["group_id", "group_name", "group_title"],
+            GroupId::from_uuid,
+        )?),
+    };
+    Ok(Grant {
+        id: AccessId::from_uuid(row.try_get("id")?),
+        app: mention(row, ["app_id", "app_name", "app_title"], AppId::from_uuid)?,
+        to,
+        role: row.try_get("role")?,
+        created_at: row.try_get("created_at")?,
+    })
+}
+
+impl Tx<InOrganization> {
+    pub(crate) async fn grants(
+        &mut self,
+        filter: &GrantFilter,
+        page: Page<AccessId>,
+    ) -> Result<Listed<Grant>> {
+        let rows = sqlx::query(select_grants!(
+            "AND ($2::uuid IS NULL OR a.id > $2) AND ($4::uuid IS NULL OR a.app_id = $4)
+            AND ($5::uuid IS NULL OR a.membership_id = $5)
+            AND ($6::uuid IS NULL OR a.group_id = $6)
+            ORDER BY a.id LIMIT $3"
+        ))
+        .bind(self.organization())
+        .bind(page.after.map(AccessId::as_uuid))
+        .bind(rows_of(page))
+        .bind(filter.app.map(AppId::as_uuid))
+        .bind(filter.person.map(MembershipId::as_uuid))
+        .bind(filter.group.map(GroupId::as_uuid))
+        .fetch_all(self.connection())
+        .await?;
+        listed(rows, page.limit, read)
+    }
+
+    pub(crate) async fn grant(&mut self, id: AccessId) -> Result<Grant> {
+        let row = sqlx::query(select_grants!("AND a.id = $2"))
+            .bind(self.organization())
+            .bind(id.as_uuid())
+            .fetch_optional(self.connection())
+            .await?;
+        read(&row.ok_or(missing(Thing::Access))?)
+    }
+
+    pub(crate) async fn create_grant(
+        &mut self,
+        id: AccessId,
+        app: AppId,
+        to: &Holder<MembershipId, GroupId>,
+    ) -> Result<()> {
+        let (person, group) = match to {
+            Holder::Person(person) => (Some(person.as_uuid()), None),
+            Holder::Group(group) => (None, Some(group.as_uuid())),
+        };
+        sqlx::query(
+            "INSERT INTO access (organization_id, id, app_id, membership_id, group_id)
+            VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .bind(app.as_uuid())
+        .bind(person)
+        .bind(group)
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// False when it is not there any more.
+    pub(crate) async fn delete_grant(&mut self, id: AccessId) -> Result<bool> {
+        let removed = sqlx::query("DELETE FROM access WHERE organization_id = $1 AND id = $2")
+            .bind(self.organization())
+            .bind(id.as_uuid())
+            .execute(self.connection())
+            .await?;
+        Ok(removed.rows_affected() == 1)
+    }
+}

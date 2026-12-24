@@ -84,7 +84,7 @@ pub async fn page<S: Storage>(
     let (id, request) = request.unzip();
     show(&SignInPage {
         frame: Frame::of(&here),
-        app: request.and_then(|request| request.app).map(|app| app.name),
+        app: request.and_then(|request| request.app).map(|app| app.title),
         request: id.map(|id| id.to_string()),
         signed_out: asked.signed_out.is_some(),
     })

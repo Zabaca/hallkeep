@@ -54,7 +54,7 @@
 //!
 //! ```compile_fail,E0451
 //! # use hallkeep_core::*;
-//! fn let_in(app: Named<AppId>, person: PersonId, session: SessionId, place: Place) -> Granted {
+//! fn let_in(app: Mention<AppId>, person: PersonId, session: SessionId, place: Place) -> Granted {
 //!     Granted {
 //!         app,
 //!         app_owner: place.organization,
@@ -88,6 +88,8 @@
 mod access;
 mod audit;
 mod id;
+mod manage;
+mod oidc;
 mod record;
 mod roles;
 mod rules;
@@ -99,11 +101,17 @@ pub use access::{
     MembershipRow, Missing, OrganizationRow, Place, Reason, Refused, decide_access, decide_again,
     decide_fully_signed_in, decide_inside,
 };
-pub use audit::{Actor, Event, Named};
+pub use audit::{Actor, Change, Entry, EntryActor, EntryFilter, Event, Named};
 pub use id::{
-    AgentId, AppId, AppSessionId, GroupId, IssuerId, KeyId, MembershipId, OrganizationId, PersonId,
-    RequestId, RoleId, SessionId, StepId,
+    AccessId, AgentId, AppId, AppSessionId, EntryId, GroupId, IssuerId, KeyId, MembershipId,
+    OrganizationId, PersonId, RequestId, RoleId, SessionId, StepId,
 };
+pub use manage::{
+    App, AppChange, Failure, Grant, GrantFilter, Holder, Key, Listed, Made, Maker, Management,
+    Member, MemberFilter, Mention, NewApp, NewKey, ONCE_LASTS, OidcConnection, Once, Page, Ref,
+    Thing, Whoami,
+};
+pub use oidc::OidcAddresses;
 pub use record::{Group, NewGroup};
 pub use roles::{
     Acting, KeyRefused, KeyRow, KeyStorage, NotAllowed, Permission, Role, RoleChange, Standing,

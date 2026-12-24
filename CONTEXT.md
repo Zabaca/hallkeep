@@ -154,6 +154,10 @@ _Avoid_: Admin UI, dashboard
 The one permanent public address of an installation, which apps know it by and check.
 _Avoid_: Base URL, domain
 
+**Profile**:
+The address of an installation and a key for it, saved on someone's own machine for the `hallkeep` command. It is nothing the installation knows of.
+_Avoid_: Context, config
+
 **Setup link**:
 The address, printed at the machine itself, at which the first organization and its owner are made. It works once, and not at all once that has been done.
 _Avoid_: Bootstrap token, first-run wizard

@@ -6,13 +6,16 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
+use hallkeep_cli::{EXIT_CODES, Exit, Problem};
 use tokio::runtime::Runtime;
 
 mod config;
 mod key_ring;
 mod keys;
 mod links;
+mod owner_key;
 mod serve;
 mod server;
 
@@ -23,7 +26,7 @@ compile_error!("one bad request would end the program: build with panic = \"unwi
 
 /// A login server for a company's people and for the apps it builds.
 #[derive(Parser)]
-#[command(name = "hallkeep", version)]
+#[command(name = "hallkeep", version, after_help = EXIT_CODES)]
 struct Arguments {
     #[command(subcommand)]
     command: Command,
@@ -53,6 +56,8 @@ enum Command {
         #[arg(long)]
         address: Option<String>,
     },
+    #[command(flatten)]
+    Remote(hallkeep_cli::Command<DatabaseSetting>),
 }
 
 #[derive(Subcommand)]
@@ -62,7 +67,10 @@ enum KeyRingCommand {
 }
 
 fn main() -> ExitCode {
-    let arguments = Arguments::parse();
+    let arguments = match Arguments::try_parse() {
+        Ok(arguments) => arguments,
+        Err(error) => return not_understood(&error),
+    };
     let done = match Runtime::new() {
         Ok(runtime) => {
             let done = runtime.block_on(run(arguments.command));
@@ -70,24 +78,16 @@ fn main() -> ExitCode {
             runtime.shutdown_background();
             done
         }
-        Err(error) => Err(format!("this machine does not let it start: {error}")),
+        Err(error) => {
+            let said = format!("this machine does not let it start: {error}");
+            Err(failed(said, false))
+        }
     };
-    // Whoever ran this may have stopped reading. What was done stays done, so that is no failure,
-    // and `println!` would panic.
-    match done {
-        Ok(said) => {
-            let _ = writeln!(io::stdout(), "{said}");
-            ExitCode::SUCCESS
-        }
-        Err(problem) => {
-            let _ = writeln!(io::stderr(), "hallkeep: {problem}");
-            ExitCode::FAILURE
-        }
-    }
+    end(done)
 }
 
-async fn run(command: Command) -> Result<String, String> {
-    match command {
+async fn run(command: Command) -> Result<String, (String, Exit)> {
+    let done = match command {
         Command::KeyRing(KeyRingCommand::New { file }) => key_ring::new(&file),
         Command::Serve(settings) => serve::serve(&settings).await,
         Command::Migrate(database) => migrate(&database).await,
@@ -95,7 +95,85 @@ async fn run(command: Command) -> Result<String, String> {
         Command::RecoverOwner { database, address } => {
             links::recover_owner(&database, address.as_deref()).await
         }
+        Command::Remote(command) => return remote(&command).await,
+    };
+    done.map_err(|said| failed(said, false))
+}
+
+async fn remote(
+    command: &hallkeep_cli::Command<DatabaseSetting>,
+) -> Result<String, (String, Exit)> {
+    let json = command.json();
+    let told = |problem: Problem| {
+        let said = if json {
+            problem.to_json()
+        } else {
+            format!("hallkeep: {problem}")
+        };
+        (said, problem.exit)
+    };
+    if let Some(asked) = command.owner_key() {
+        let (new, days) = asked.map_err(told)?;
+        let made = owner_key::create(new, days, json).await;
+        return made.map_err(|said| failed(said, json));
     }
+    let variable = |name: &str| std::env::var(name).ok();
+    let done = hallkeep_cli::run(command, &variable).await;
+    done.map_err(told)
+}
+
+/// A command at the machine itself that did not work. Its code is at the end, in brackets.
+fn failed(said: String, json: bool) -> (String, Exit) {
+    let (detail, code) = said
+        .strip_suffix(']')
+        .and_then(|said| said.rsplit_once(" ["))
+        .unwrap_or((&said, "failed"));
+    let exit = match code {
+        "value_wrong" | "organization_unclear" => Exit::Usage,
+        "agent_has_another_role" => Exit::Conflict,
+        _ => Exit::Failed,
+    };
+    if json {
+        // What to do is part of what these say.
+        (Problem::new(exit, code, detail, detail).to_json(), exit)
+    } else {
+        (format!("hallkeep: {said}"), exit)
+    }
+}
+
+/// Whoever ran this may have stopped reading. What was done stays done, so that is no failure, and
+/// `println!` would panic.
+fn end(done: Result<String, (String, Exit)>) -> ExitCode {
+    match done {
+        Ok(said) => {
+            let _ = writeln!(io::stdout(), "{said}");
+            ExitCode::SUCCESS
+        }
+        Err((said, exit)) => {
+            let _ = writeln!(io::stderr(), "{said}");
+            ExitCode::from(exit as u8)
+        }
+    }
+}
+
+/// Help was asked for, or what was typed is no command. A program that asked for JSON gets that in
+/// JSON too.
+fn not_understood(error: &clap::Error) -> ExitCode {
+    let asked = matches!(
+        error.kind(),
+        ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+    );
+    if asked || !std::env::args_os().any(|argument| argument == "--json") {
+        let _ = error.print();
+        return ExitCode::from(if asked { 0 } else { Exit::Usage as u8 });
+    }
+    let said = error.to_string();
+    let said = said.trim().trim_start_matches("error: ");
+    let (detail, fix) = said.split_once("\n\n").unwrap_or((said, ""));
+    end(Err((
+        Problem::usage("usage_wrong", detail, fix).to_json(),
+        Exit::Usage,
+    )))
 }
 
 async fn migrate(database: &DatabaseSetting) -> Result<String, String> {

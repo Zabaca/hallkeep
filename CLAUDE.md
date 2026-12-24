@@ -10,7 +10,7 @@ Single-context: one [`CONTEXT.md`](CONTEXT.md) (the glossary) and [`docs/adr/`](
 
 ## Checking a change
 
-`scripts/check` runs everything a change must pass: format, lints, tests against a throwaway Postgres, and `cargo deny` when it is installed. CI runs the same script, so there is one list. On a pull request CI also runs `scripts/mutants`, which fails when the tests do not notice that a changed line was broken.
+`scripts/check` runs everything a change must pass: format, lints, tests against a throwaway Postgres, with bun the API's types and the pages in a browser, and `cargo deny` when it is installed. CI runs the same script, so there is one list. On a pull request CI also runs `scripts/mutants`, which fails when the tests do not notice that a changed line was broken.
 
 ## Screens and words people read
 
