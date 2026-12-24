@@ -1,0 +1,277 @@
+use sqlx::error::DatabaseError;
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// Why the store did not do what it was asked.
+///
+/// Postgres puts the row in its messages ("Key (address)=(...) already exists"), and keys are checked
+/// across organizations, so nothing of a message is kept here or logged.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    /// Nothing was done.
+    #[error(
+        "The database cannot be reached, and nothing was changed. Try again in a moment. If this goes on, check that Postgres is running and that Hallkeep can reach it."
+    )]
+    Unavailable,
+    /// The connection was lost while the change was being saved.
+    #[error(
+        "The database went away while this was being saved, so it may or may not have been done. Look before you try again."
+    )]
+    Interrupted,
+    #[error("{0}")]
+    Taken(Taken),
+    /// It names something that does not exist, or that belongs to another organization. The two are
+    /// not told apart.
+    #[error(
+        "This names something that is not in this organization, or that something else still needs. Check the ids."
+    )]
+    Reference,
+    #[error(
+        "A value is not allowed here ({rule}). Names use a to z, 0 and 9 and hyphens, up to 63 characters; titles have up to 200; an address looks like name@example.com."
+    )]
+    Invalid {
+        /// The name of the rule in the database.
+        rule: String,
+    },
+    /// A fault in Hallkeep, or a wall doing its work.
+    #[error(
+        "The database refused this ({state}). That is a fault in Hallkeep, not in what you did. Please report it with what the log says."
+    )]
+    Refused {
+        /// What Postgres calls the fault (its SQLSTATE), or the kind of fault outside it.
+        state: String,
+    },
+}
+
+/// What has to be unique and is not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum Taken {
+    #[error("This name is already used here. Choose another.")]
+    Name,
+    #[error("This external id is already used here. Each one stands for a single thing.")]
+    ExternalId,
+    /// Only for someone who has shown that the address is theirs. Anyone else would learn from it
+    /// that a person with this address exists.
+    #[error("This address already belongs to a person. Sign in with it instead.")]
+    Address,
+    #[error("This person already has a membership here. Change that one.")]
+    Membership,
+    #[error("This passkey is already in use. Sign in with it, or make another.")]
+    Passkey,
+    #[error("This member is already in the group.")]
+    GroupMember,
+    #[error("This member already has the role.")]
+    MemberRole,
+    #[error("This access has already been given.")]
+    Access,
+}
+
+/// The unique keys a person can run into. Any other is a fault in Hallkeep.
+pub(crate) const UNIQUE: &[(&str, Taken)] = &[
+    ("organizations_name_key", Taken::Name),
+    ("groups_name_key", Taken::Name),
+    ("apps_name_key", Taken::Name),
+    ("roles_key_key", Taken::Name),
+    ("keys_name_key", Taken::Name),
+    ("memberships_external_id_key", Taken::ExternalId),
+    ("groups_external_id_key", Taken::ExternalId),
+    ("person_emails_verified_key", Taken::Address),
+    ("memberships_person_key", Taken::Membership),
+    ("passkeys_credential_key", Taken::Passkey),
+    ("group_members_pkey", Taken::GroupMember),
+    ("membership_roles_pkey", Taken::MemberRole),
+    ("access_once_key", Taken::Access),
+];
+
+impl Error {
+    /// A name for programs, which never changes.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Unavailable => "database_unavailable",
+            Self::Interrupted => "database_interrupted",
+            Self::Taken(Taken::Name) => "name_taken",
+            Self::Taken(Taken::ExternalId) => "external_id_taken",
+            Self::Taken(Taken::Address) => "address_taken",
+            Self::Taken(Taken::Membership) => "already_a_member",
+            Self::Taken(Taken::Passkey) => "passkey_taken",
+            Self::Taken(Taken::GroupMember) => "already_in_group",
+            Self::Taken(Taken::MemberRole) => "already_has_role",
+            Self::Taken(Taken::Access) => "already_has_access",
+            Self::Reference => "not_in_organization",
+            Self::Invalid { .. } => "value_not_allowed",
+            Self::Refused { .. } => "database_refused",
+        }
+    }
+
+    /// What a lost connection means once the changes were being saved.
+    pub(crate) fn while_saving(self) -> Self {
+        match self {
+            Self::Unavailable => Self::Interrupted,
+            other => other,
+        }
+    }
+}
+
+impl From<sqlx::Error> for Error {
+    fn from(error: sqlx::Error) -> Self {
+        use sqlx::Error as E;
+        let kind = match &error {
+            E::Database(error) => return from_database(error.as_ref()),
+            E::Io(_) | E::Tls(_) | E::PoolTimedOut | E::PoolClosed | E::WorkerCrashed => {
+                return Self::Unavailable;
+            }
+            E::RowNotFound => "row not found",
+            E::Encode(_) => "encode",
+            E::Decode(_) | E::ColumnDecode { .. } => "decode",
+            _ => "other",
+        };
+        // The error's own text can hold a value from the row, so only its kind is told.
+        tracing::error!(kind, "the store could not make sense of an answer");
+        Self::Refused {
+            state: kind.to_owned(),
+        }
+    }
+}
+
+fn from_database(error: &dyn DatabaseError) -> Error {
+    let state = error.code().unwrap_or_default().into_owned();
+    if is_lost(&state) {
+        return Error::Unavailable;
+    }
+    let constraint = error.constraint().unwrap_or_default();
+    match state.as_str() {
+        "23503" => return Error::Reference,
+        "23514" => {
+            return Error::Invalid {
+                rule: constraint.to_owned(),
+            };
+        }
+        "23505" => {
+            if let Some((_, taken)) = UNIQUE.iter().find(|(name, _)| *name == constraint) {
+                return Error::Taken(*taken);
+            }
+        }
+        _ => {}
+    }
+    let table = error.table().unwrap_or_default();
+    tracing::error!(state, constraint, table, "the database refused a statement");
+    Error::Refused { state }
+}
+
+/// Whether Postgres rolled the transaction back for a reason that passes: connections cut or not yet
+/// taken, a server that is stopping or starting, or two transactions in each other's way.
+fn is_lost(state: &str) -> bool {
+    state.starts_with("08")
+        || matches!(
+            state,
+            "57P01" | "57P02" | "57P03" | "53300" | "40001" | "40P01"
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use sqlx::Executor;
+
+    use super::*;
+    use crate::testing::Fixture;
+
+    #[tokio::test]
+    async fn an_error_does_not_show_the_row_it_ran_into() {
+        let fixture = Fixture::create().await;
+        let mut superuser = fixture.database.superuser().await;
+        let insert = "INSERT INTO person_emails (id, person_id, address, verified_at) SELECT gen_random_uuid(), ";
+        for (sql, code) in [
+            (
+                format!("{insert} id, 'shared@example.com', now() FROM people LIMIT 1"),
+                "address_taken",
+            ),
+            (
+                format!("{insert} gen_random_uuid(), 'new@example.com', now()"),
+                "not_in_organization",
+            ),
+            (
+                format!("{insert} id, 'no address', now() FROM people LIMIT 1"),
+                "value_not_allowed",
+            ),
+            (
+                format!("{insert} 'secret'::uuid, 'new@example.com', now()"),
+                "database_refused",
+            ),
+            ("UPDATE issuers SET id = id".to_owned(), "database_refused"),
+        ] {
+            let error = superuser
+                .execute(sqlx::AssertSqlSafe(sql))
+                .await
+                .unwrap_err();
+            let postgres = format!("{error:?}");
+            let error = Error::from(error);
+            assert_eq!(error.code(), code, "{postgres}");
+            let shown = format!("{error} {error:?}");
+            for private in [
+                "shared@example.com",
+                "new@example.com",
+                "no address",
+                "secret",
+                "Key (",
+            ] {
+                assert!(!shown.contains(private), "{shown}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn every_unique_key_that_is_named_exists() {
+        let fixture = Fixture::create().await;
+        let keys: Vec<String> =
+            sqlx::query_scalar("SELECT indexrelid::regclass::text FROM pg_index WHERE indisunique")
+                .fetch_all(&mut fixture.database.superuser().await)
+                .await
+                .unwrap();
+        for (name, _) in UNIQUE {
+            assert!(keys.iter().any(|key| key == name), "{name}");
+        }
+    }
+
+    #[test]
+    fn each_error_has_a_code_of_its_own() {
+        let taken: HashSet<_> = UNIQUE
+            .iter()
+            .map(|(_, taken)| Error::Taken(*taken))
+            .map(|e| e.code())
+            .collect();
+        assert_eq!(taken.len(), 8);
+        let codes = [
+            Error::Unavailable,
+            Error::Interrupted,
+            Error::Reference,
+            Error::Invalid {
+                rule: String::new(),
+            },
+            Error::Refused {
+                state: String::new(),
+            },
+        ]
+        .map(|error| error.code());
+        assert_eq!(taken.union(&codes.into_iter().collect()).count(), 13);
+    }
+
+    #[test]
+    fn a_fault_that_passes_is_told_from_one_that_does_not() {
+        for state in [
+            "08006", "57P01", "57P02", "57P03", "53300", "40001", "40P01",
+        ] {
+            assert!(is_lost(state), "{state}");
+        }
+        for state in ["", "23505", "42501", "57014"] {
+            assert!(!is_lost(state), "{state}");
+        }
+        assert_eq!(Error::from(sqlx::Error::PoolTimedOut), Error::Unavailable);
+        let odd = Error::from(sqlx::Error::RowNotFound);
+        assert_eq!(odd.code(), "database_refused");
+        assert_eq!(odd.clone().while_saving(), odd);
+    }
+}

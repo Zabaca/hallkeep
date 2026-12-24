@@ -21,5 +21,9 @@ tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
+[dev-dependencies]
+# A proxy that loses the database at a chosen moment.
+tokio = { workspace = true, features = ["io-util"] }
+
 [lints]
 workspace = true
