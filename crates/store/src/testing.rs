@@ -122,4 +122,18 @@ mod tests {
         let code = error.as_database_error().and_then(|e| e.code());
         assert_eq!(code.as_deref(), Some("3D000"), "{error}");
     }
+
+    #[tokio::test]
+    async fn a_test_that_leaves_its_database_behind_fails() {
+        let mut database = TestDatabase::create().await;
+        let leftover = std::mem::replace(&mut database.name, "hallkeep_test_missing".to_owned());
+
+        let test = tokio::spawn(async move { drop(database) });
+        assert!(test.await.unwrap_err().is_panic());
+
+        let server = PgConnectOptions::from_str(&std::env::var(SERVER).unwrap()).unwrap();
+        execute(&server, format!("DROP DATABASE {leftover} WITH (FORCE)"))
+            .await
+            .unwrap();
+    }
 }
