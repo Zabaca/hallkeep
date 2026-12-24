@@ -7,6 +7,7 @@ const containers = process.env.CONTAINERS !== undefined;
 export default defineConfig({
   testDir: ".",
   testIgnore: containers ? undefined : "grafana.spec.ts",
+  timeout: containers ? 8 * 60_000 : 30_000,
   expect: { timeout: containers ? 20_000 : 5_000 },
   fullyParallel: true,
   forbidOnly: ci,

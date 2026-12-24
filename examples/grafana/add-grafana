@@ -33,5 +33,5 @@ hallkeep group add grafana-admins --title "Grafana admins"
 hallkeep access grant --app grafana --group grafana-admins
 hallkeep group add-member grafana-admins --person "$person"
 
-docker compose up --detach --no-deps grafana
+docker compose up --detach grafana
 echo "Grafana starts at $grafana. Sign in there with Hallkeep."

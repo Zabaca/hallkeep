@@ -1,6 +1,6 @@
 #![cfg(test)]
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Output, Stdio};
@@ -252,6 +252,50 @@ async fn serve_starts_with_its_key_ring_and_stops_when_told() {
     let said = serve_refused(&[settings.as_slice(), &ring_given].concat());
     assert!(said.contains("[key_ring_wrong]"), "{said}");
     assert!(!said.contains(other.trim()) && !said.contains(ring.trim()));
+}
+
+/// Runs `hallkeep ready` against a server that answers with `status`, or against none.
+fn ready(status: Option<&str>) -> Output {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    let answering = status.map(|status| {
+        let answer = format!("HTTP/1.1 {status}\r\nconnection: close\r\n\r\n");
+        std::thread::spawn(move || {
+            let (mut asked, _) = server.accept().unwrap();
+            let mut first = String::new();
+            let mut lines = BufReader::new(asked.try_clone().unwrap());
+            lines.read_line(&mut first).unwrap();
+            while lines.read_line(&mut String::new()).unwrap() > 2 {}
+            asked.write_all(answer.as_bytes()).unwrap();
+            first
+        })
+    });
+    // As a container has it, where the server listens on every network.
+    let out = Command::new(env!("CARGO_BIN_EXE_hallkeep"))
+        .arg("ready")
+        .env("HALLKEEP_LISTEN", format!("0.0.0.0:{port}"))
+        .output()
+        .unwrap();
+    if let Some(answering) = answering {
+        assert_eq!(answering.join().unwrap(), "GET /readyz HTTP/1.1\r\n");
+    }
+    out
+}
+
+#[test]
+fn ready_says_whether_the_server_on_this_machine_is() {
+    let good = ready(Some("200 OK"));
+    assert!(good.status.success(), "{good:?}");
+    for (status, code) in [
+        (Some("503 Service Unavailable"), "[not_ready]"),
+        (Some("404 Not Found"), "[not_ready]"),
+        (None, "[not_running]"),
+    ] {
+        let bad = ready(status);
+        assert!(!bad.status.success(), "{status:?}");
+        let said = String::from_utf8(bad.stderr).unwrap();
+        assert!(said.contains(code), "{said}");
+    }
 }
 
 #[test]

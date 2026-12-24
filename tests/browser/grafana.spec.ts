@@ -62,7 +62,6 @@ test("Grafana signs in who Hallkeep lets in, as what Hallkeep says they are", as
   page,
   context,
 }) => {
-  test.setTimeout(5 * 60_000);
   let link = "";
   await expect
     .poll(() => {
@@ -76,7 +75,7 @@ test("Grafana signs in who Hallkeep lets in, as what Hallkeep says they are", as
 
   run("./add-grafana", "robin@example.com");
   const up = () => page.request.get(`${grafana}/api/health`).then((answer) => answer.ok());
-  await expect.poll(() => up().catch(() => false), { timeout: 2 * 60_000 }).toBe(true);
+  await expect.poll(() => up().catch(() => false), { timeout: 4 * 60_000 }).toBe(true);
 
   const made = compose(..."exec -T hallkeep hallkeep key create --owner --json".split(" "));
   const key: string = JSON.parse(made).secret;
@@ -114,14 +113,8 @@ test("a second start keeps everything and prints no link", async () => {
   compose("down");
   const from = new Date().toISOString();
   compose("up", "--detach");
-  await expect
-    .poll(() =>
-      fetch(`${hallkeep}/readyz`).then(
-        (a) => a.ok,
-        () => false,
-      ),
-    )
-    .toBe(true);
+  const ready = () => fetch(`${hallkeep}/readyz`).then((answer) => answer.ok);
+  await expect.poll(() => ready().catch(() => false), { timeout: 60_000 }).toBe(true);
   const said = compose("logs", "--since", from, "hallkeep");
   expect(said).toContain("Hallkeep has started.");
   expect(said).not.toContain("/setup/");
@@ -135,4 +128,14 @@ test("the image has no shell, runs as nobody in particular and writes nowhere", 
   const [{ Config, HostConfig }] = JSON.parse(run("docker", "inspect", container));
   expect(Config.User).toBe("65532:65532");
   expect(HostConfig.ReadonlyRootfs).toBe(true);
+});
+
+test("whoever depends on Hallkeep is told when it is ready and when it is not", async () => {
+  const container = compose("ps", "--quiet", "hallkeep").trim();
+  const health = () => run("docker", "inspect", "--format", "{{.State.Health.Status}}", container);
+  await expect.poll(health).toBe("healthy\n");
+  const ready = () => compose("exec", "-T", "hallkeep", "hallkeep", "ready");
+  expect(ready()).toContain("Hallkeep is ready.");
+  compose("stop", "postgres");
+  expect(ready).toThrow("[not_ready]");
 });

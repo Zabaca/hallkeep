@@ -48,7 +48,8 @@ services:
       - path: .env.grafana
         required: false
     volumes: ["grafana:/var/lib/grafana"]
-    depends_on: [hallkeep]
+    depends_on:
+      hallkeep: { condition: service_healthy }
 
 volumes:
   grafana:
