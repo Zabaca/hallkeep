@@ -17,6 +17,7 @@ hallkeep-keys.workspace = true
 hallkeep-oidc.workspace = true
 hallkeep-signin.workspace = true
 hallkeep-store.workspace = true
+tempfile.workspace = true
 tokio.workspace = true
 tower-http.workspace = true
 tracing.workspace = true

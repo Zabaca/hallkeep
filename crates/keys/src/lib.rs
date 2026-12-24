@@ -2,3 +2,41 @@
 //! sign tokens, and the random tokens and codes people and programs are handed. It depends on
 //! `core` and on no other crate of ours. The cryptography is a library's (ADR 0004); this crate
 //! decides only what is encrypted or signed, and with which key.
+//!
+//! What has to be remembered is returned as values to store, and handed back the same way. The
+//! time is always an argument.
+
+mod random;
+mod ring;
+mod signed;
+mod signing_key;
+
+pub use random::{RandomToken, TokenHash, TokenKind, WrongToken};
+pub use ring::{
+    KeyRing, OpenError, Place, Purpose, RingCheck, RingError, RingWarning, Sealed, Secret,
+};
+pub use signed::{Binding, CheckError, LONGEST_TOKEN, SignError, TokenType};
+pub use signing_key::{
+    ACTIVE_FOR, Algorithm, Change, KeySet, PUBLISHED_AHEAD, PublicKey, READ_AGAIN_WITHIN,
+    RETIRED_FOR, Signer, SigningKey, SigningKeyError, StaleKeys, State, rotate,
+};
+
+/// The cryptography library could not do its work, such as finding no randomness. Nothing the
+/// caller passed in causes this.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "The cryptography library failed. Try again; if it goes on, the machine has no working source of randomness or no memory left."
+)]
+pub struct LibraryFailed;
+
+impl LibraryFailed {
+    pub fn code(&self) -> &'static str {
+        "cryptography_failed"
+    }
+}
+
+impl From<aws_lc_rs::error::Unspecified> for LibraryFailed {
+    fn from(_: aws_lc_rs::error::Unspecified) -> Self {
+        Self
+    }
+}
