@@ -111,6 +111,10 @@ _Avoid_: Policy, authentication policy
 Proving something more in a session that is already open, because an organization's rules ask for it. It makes a new session with the proofs of the old one.
 _Avoid_: Elevation, re-authentication
 
+**Full sign-in**:
+A session in which a person has proven, by means of their own, all that their organizations ask of them. It takes one to change how they sign in.
+_Avoid_: Elevated or sudo session, fully authenticated
+
 **Recovery**:
 How a person who lost their sign-in methods gets a new one, always through their own verified address.
 _Avoid_: Reset (an admin cannot reset another person)

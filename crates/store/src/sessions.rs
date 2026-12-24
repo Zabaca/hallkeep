@@ -359,9 +359,8 @@ impl Tx<AsPerson> {
         Ok(())
     }
 
-    /// False when it was over already, or is not the person's.
-    async fn revoke_session(&mut self, id: SessionId, now: OffsetDateTime) -> Result<bool> {
-        let revoked = sqlx::query(
+    async fn revoke_session(&mut self, id: SessionId, now: OffsetDateTime) -> Result<()> {
+        sqlx::query(
             "UPDATE sessions SET revoked_at = $3
             WHERE person_id = $1 AND id = $2 AND revoked_at IS NULL",
         )
@@ -370,7 +369,7 @@ impl Tx<AsPerson> {
         .bind(now)
         .execute(self.connection())
         .await?;
-        Ok(revoked.rows_affected() == 1)
+        Ok(())
     }
 
     /// What was signed in to with the old session goes on with the new one, which says that it takes
