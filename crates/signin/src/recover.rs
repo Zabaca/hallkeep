@@ -46,9 +46,8 @@ pub async fn page<S: Storage>(
 
 pub async fn start<S: Storage>(
     State(app): State<App<S>>,
-    Extension(here): Extension<Here>,
     Part(link): Part<String>,
-    Sent(()): Sent<()>,
+    Sent(here, ()): Sent<()>,
 ) -> Result<Response, Problem> {
     let (link, person, name) = working(&app, &link).await?;
     let have = app.storage.passkey_ids(person, &here.site.domain);
@@ -64,9 +63,8 @@ pub async fn start<S: Storage>(
 
 pub async fn finish<S: Storage>(
     State(app): State<App<S>>,
-    Extension(here): Extension<Here>,
     Part(link): Part<String>,
-    Sent(answer): Sent<Answer<RegisterPublicKeyCredential>>,
+    Sent(here, answer): Sent<Answer<RegisterPublicKeyCredential>>,
 ) -> Result<Response, Problem> {
     let (used, ..) = working(&app, &link).await?;
     let step = app.step(&here, answer.step).await?;

@@ -371,6 +371,13 @@
           "agent": {
             "$ref": "#/components/schemas/Who"
           },
+          "allowed": {
+            "description": "What would have been right, when that is a list.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "app": {
             "$ref": "#/components/schemas/Short"
           },
@@ -423,9 +430,43 @@
             },
             "type": "array"
           },
+          "scopes": {
+            "description": "What the app asked to be told of the person.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "sent": {
+            "description": "What the app sent that was wrong. It is cut, and never a secret, a code or a token.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sign_in": {
+            "description": "The sign-in that a wrong request was about, as the app knows it: `sid` in its tokens.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "to": {
             "$ref": "#/components/schemas/Holding",
             "description": "Who was given the role or the access."
+          },
+          "why": {
+            "description": "What was wrong with what an app sent, or why nobody was signed in.",
+            "example": "redirect_address",
+            "type": "string"
+          },
+          "without": {
+            "description": "What it asked for and was not told: `email`, when the person has shown no address to be theirs.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -481,6 +522,7 @@
               "recovery_link_made",
               "app_opened",
               "app_refused",
+              "app_request_refused",
               "role_given",
               "role_taken",
               "membership_ended",
@@ -2653,6 +2695,7 @@
                 "recovery_link_made",
                 "app_opened",
                 "app_refused",
+                "app_request_refused",
                 "role_given",
                 "role_taken",
                 "membership_ended",

@@ -35,7 +35,7 @@ Browser tests against the real program: from an empty database to Home; a sessio
 - A change shows what its answer said at once, and the rest of the page is read again behind it. When that fails, a line under the bar says that the page may be out of date, and stays in sight.
 - When the answer to a change is lost, the console says that it may have been done and looks. Adding goes with an `Idempotency-Key` that is kept with the draft, so trying again gives what was made. Its secret is not given twice, so another one is offered. The same when the form was closed before the answer came.
 - While a secret is on screen that nobody has said they saved, everything that would close it asks first: a link in the console, Escape, the way back and the browser's back. `lib/holding.ts` does it for whatever changes the address.
-- The console asks to sign in by `/console/_sign-in?to=`, which takes only a page of the console. The way back is kept as a request of this browser, as for an app.
+- The console asks to sign in by `/console/_sign-in?to=`, which takes only a page of the console. The way back is kept as a request of this browser, as for an app and with the same limits: ten for a browser, 20,000 in all, and a cookie for each while the browser has none.
 - A form keeps what was changed in the browser's tab, by person and organization, until it is saved. Someone else in the same tab gets none of it.
 - When somebody else changed other fields, both changes stay and nobody is asked. When it was the same field, nothing is sent until one is chosen. What is changed while the rest is being saved stays in the form, and is not sent before Save is pressed again. Every `PATCH` route has to have a version: without one the console sends nothing.
 - The API's lists of people, groups and apps take `search` (every word, anywhere in the name or address), and the audit log takes `reference`.
@@ -49,7 +49,8 @@ Browser tests against the real program: from an empty database to Home; a sessio
 
 - What waits for a yes comes with ticket 17. `Home.tsx` says where it goes.
 - A list is read whole up to 200, then by "Show what came before"; the title counts only when all are there.
-- `/console/_sign-in` keeps a waiting request for anyone who opens it, without a limit. Ticket 06 bounds these; this takes the same way once that is on `main`.
+- The steps that keep a waiting request, with its cookie and its limits, stand in `oidc` for an app and in `console` for the way back. Both use the same parts of `store` and `keys`. A third that needs them is the time to put them in one place.
+- When 20,000 requests wait already, whoever signs in from the console begins at its first page and not where they were. How many a network may begin comes with ticket 10.
 - Save pressed in the same instant as coming back to a tab where someone else has signed in meanwhile still saves as the new person: `/me` is on its way then.
 - Two organizations are tested with a made-up second one in the browser, because nothing makes a second one yet.
 - Chromium only. On an iPhone, React Aria's stop on scrolling behind a dialog is refused by the policy, so the page behind may scroll. Not checked on one.

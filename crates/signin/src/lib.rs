@@ -32,6 +32,7 @@ mod site;
 mod steps;
 
 pub use address::{BadAddress, PublicAddress};
+pub use pages::ChoosePage;
 pub use problem::Problem;
 
 /// More than any of these pages sends: the largest is a new passkey.

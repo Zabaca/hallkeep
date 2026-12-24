@@ -7,7 +7,7 @@ mod support;
 
 use hallkeep_core::{AppId, Mention, PendingRequest, SignIns};
 use serde_json::json;
-use support::{BROWSER, Browser, ISSUER, Page, SESSION, Server, link_in, run};
+use support::{BROWSER, Browser, ISSUER, POLICY, Page, SESSION, Server, link_in, run};
 use time::OffsetDateTime;
 
 /// Refusal R8, for every page there is.
@@ -33,16 +33,7 @@ async fn no_page_is_framed_kept_or_sent_on() {
     assert_eq!(seen.last().unwrap().status, 405);
     assert_eq!(seen.last().unwrap().header("allow"), "GET,HEAD");
     for page in seen {
-        let policy = page.header("content-security-policy");
-        for part in [
-            "default-src 'none'",
-            "frame-ancestors 'none'",
-            "form-action 'self'",
-            "base-uri 'none'",
-        ] {
-            assert!(policy.contains(part), "{policy}");
-        }
-        assert!(!policy.contains("unsafe"));
+        assert_eq!(page.header("content-security-policy"), POLICY);
         assert_eq!(page.header("x-frame-options"), "DENY");
         assert_eq!(page.header("x-content-type-options"), "nosniff");
         assert_eq!(page.header("referrer-policy"), "same-origin");
@@ -324,7 +315,9 @@ async fn pending(server: &Server, browser: &mut Browser, app: Option<Mention<App
         data: r#"{"state": "a secret of the app"}"#.to_owned(),
     };
     let now = OffsetDateTime::now_utc();
-    let kept = server.store.keep_request(browser.hash(), &request, now);
+    let kept = server
+        .store
+        .keep_request(browser.hash(), &[], &request, now);
     kept.await.unwrap().to_string()
 }
 

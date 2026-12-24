@@ -5,7 +5,7 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Redirect, Response};
-use hallkeep_core::{PendingRequest, RequestId};
+use hallkeep_core::{PendingRequest, REQUEST_LASTS, REQUESTS_OF_A_BROWSER, RequestId};
 use hallkeep_keys::{Cookies, RandomToken, TokenKind};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -33,33 +33,42 @@ struct Kept {
     to: String,
 }
 
-fn browser(cookies: Cookies, headers: &HeaderMap) -> Option<RandomToken> {
+fn sent(headers: &HeaderMap) -> impl Iterator<Item = &str> {
     let sent = headers.get_all(header::COOKIE).into_iter();
-    cookies.read(
-        sent.filter_map(|value| value.to_str().ok()),
-        TokenKind::Browser,
-    )
+    sent.filter_map(|value| value.to_str().ok())
+}
+
+fn set_cookie(response: &mut Response, cookie: &str) {
+    if let Ok(mut cookie) = HeaderValue::from_str(cookie) {
+        cookie.set_sensitive(true);
+        response.headers_mut().append(header::SET_COOKIE, cookie);
+    }
 }
 
 /// Asks for a sign-in also of someone who is signed in, because the API said that it was not enough.
+///
+/// What is kept for it, and the cookie it is found by, are as for a request of an app
+/// (`hallkeep_oidc`), and have the same limits: a browser without a cookie gets one for this request
+/// alone, since it may be opening several tabs at once.
 pub async fn go<S: Storage>(
     State(storage): State<S>,
     headers: HeaderMap,
     asked: Result<Query<Going>, QueryRejection>,
 ) -> Response {
     let to = asked.ok().and_then(|Query(asked)| asked.to);
-    // The sign-in page has the words for a database that is away and for one that is empty.
+    // The sign-in page has the words for a database that is away and for one that is empty. When too
+    // many wait already, whoever signs in there begins at the first page.
     let plainly = || Redirect::to("/sign-in").into_response();
     let Ok(Some(installation)) = storage.installation().await else {
         return plainly();
     };
     let issuer = installation.issuer;
     let to = to.and_then(|to| of_the_console(&issuer, &to));
-    let cookies = Cookies::of(&issuer);
-    let known = browser(cookies, &headers);
+    let (ours, kind) = (Cookies::of(&issuer), TokenKind::Browser);
+    let known = ours.read(sent(&headers), kind);
     let new = match known {
         Some(_) => None,
-        None => RandomToken::new(TokenKind::Browser).ok(),
+        None => RandomToken::new(kind).ok(),
     };
     let Some(browser) = known.as_ref().or(new.as_ref()) else {
         return plainly();
@@ -75,18 +84,27 @@ pub async fn go<S: Storage>(
         continue_at: BACK.to_owned(),
         data,
     };
-    let hash = *browser.hash().as_bytes();
-    let kept = storage.keep_request(hash, &request, OffsetDateTime::now_utc());
-    let Ok(request) = kept.await else {
-        return plainly();
+    let each = ours.read_each(sent(&headers), kind);
+    let also = each.iter().map(|(_, browser)| *browser.hash().as_bytes());
+    let also: Vec<_> = also.collect();
+    let (browser, now) = (*browser.hash().as_bytes(), OffsetDateTime::now_utc());
+    let request = match storage.keep_request(browser, &also, &request, now).await {
+        Ok(request) => request,
+        Err(error) => {
+            tracing::error!("where someone was in the console could not be kept: {error}");
+            return plainly();
+        }
     };
     let to = format!("{issuer}/sign-in?request={request}");
     let mut response = Redirect::to(&to).into_response();
-    if let Some(new) = &new
-        && let Ok(mut cookie) = HeaderValue::from_str(&cookies.set(TokenKind::Browser, new))
-    {
-        cookie.set_sensitive(true);
-        response.headers_mut().append(header::SET_COOKIE, cookie);
+    if let Some(new) = &new {
+        // With the new one.
+        let too_many = (each.len() + 1).saturating_sub(REQUESTS_OF_A_BROWSER);
+        for (oldest, _) in each.iter().take(too_many) {
+            set_cookie(&mut response, &ours.clear_for(kind, *oldest));
+        }
+        let set = ours.set_for(kind, request.as_uuid(), new, REQUEST_LASTS);
+        set_cookie(&mut response, &set);
     }
     response
 }
@@ -97,18 +115,28 @@ pub async fn back<S: Storage>(
     headers: HeaderMap,
     asked: Result<Query<Returning>, QueryRejection>,
 ) -> Response {
-    let to = was_at(&storage, &headers, asked.ok()).await;
-    Redirect::to(to.as_deref().unwrap_or("/console")).into_response()
+    match was_at(&storage, &headers, asked.ok()).await {
+        Some((to, cookie)) => {
+            let mut response = Redirect::to(&to).into_response();
+            set_cookie(&mut response, &cookie);
+            response
+        }
+        None => Redirect::to("/console").into_response(),
+    }
 }
 
+/// Also gives what takes the request's own cookie away.
 async fn was_at<S: Storage>(
     storage: &S,
     headers: &HeaderMap,
     asked: Option<Query<Returning>>,
-) -> Option<String> {
+) -> Option<(String, String)> {
     let id: RequestId = asked?.0.request?.parse().ok()?;
     let issuer = storage.installation().await.ok()??.issuer;
-    let browser = browser(Cookies::of(&issuer), headers)?;
+    let (ours, kind) = (Cookies::of(&issuer), TokenKind::Browser);
+    let browser = ours
+        .read_for(sent(headers), kind, id.as_uuid())
+        .or_else(|| ours.read(sent(headers), kind))?;
     let now = OffsetDateTime::now_utc();
     let request = storage.request(id, *browser.hash().as_bytes(), now);
     let request = request.await.ok()??;
@@ -116,7 +144,8 @@ async fn was_at<S: Storage>(
         return None;
     }
     let kept: Kept = serde_json::from_str(&request.data).ok()?;
-    Some(format!("{issuer}{}", of_the_console(&issuer, &kept.to)?))
+    let to = format!("{issuer}{}", of_the_console(&issuer, &kept.to)?);
+    Some((to, ours.clear_for(kind, id.as_uuid())))
 }
 
 /// The address again, when it is a page of the console and of nothing else. It is read as a browser

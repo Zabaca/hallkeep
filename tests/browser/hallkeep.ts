@@ -72,6 +72,12 @@ export class Hallkeep {
     return execFileSync(program, command, { env: this.env, encoding: "utf8" });
   }
 
+  /** Makes a key, so that the commands after this one can change what is in the organization. */
+  manage() {
+    this.env.HALLKEEP_KEY = JSON.parse(this.run("key", "create", "--owner", "--json")).secret;
+    this.env.HALLKEEP_SERVER = this.address;
+  }
+
   recoveryLink(): string {
     return linkIn(this.run("recover-owner"));
   }
@@ -145,6 +151,14 @@ export class Device {
   /** Whether the next finger is the right one. */
   async recognises(yes: boolean) {
     await this.send("WebAuthn.setUserVerified", { isUserVerified: yes });
+  }
+
+  /** Another tab has a device of its own in these tests, so its passkeys have to be taken there. */
+  async giveAll(to: Device) {
+    const { credentials } = (await this.send("WebAuthn.getCredentials")) as {
+      credentials: object[];
+    };
+    for (const credential of credentials) await to.send("WebAuthn.addCredential", { credential });
   }
 
   async forgetAll() {

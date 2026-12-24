@@ -1,5 +1,10 @@
 //! The cookies a browser holds a token in, written and read in one place.
 
+use std::collections::BTreeMap;
+
+use time::Duration;
+use uuid::Uuid;
+
 use crate::{RandomToken, TokenKind};
 
 /// How an installation's cookies are written, which its issuer decides.
@@ -44,6 +49,68 @@ impl Cookies {
         )
     }
 
+    /// A cookie of its own for one thing that a browser is in the middle of, so that tabs opened at
+    /// once by a browser without any cookie do not take each other's. It goes by itself.
+    pub fn set_for(
+        self,
+        kind: TokenKind,
+        what: Uuid,
+        token: &RandomToken,
+        lasts: Duration,
+    ) -> String {
+        let secure = if self.secure { "; Secure" } else { "" };
+        format!(
+            "{}={}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}{secure}",
+            self.name_for(kind, what),
+            token.expose(),
+            lasts.whole_seconds()
+        )
+    }
+
+    pub fn clear_for(self, kind: TokenKind, what: Uuid) -> String {
+        let secure = if self.secure { "; Secure" } else { "" };
+        format!(
+            "{}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{secure}",
+            self.name_for(kind, what)
+        )
+    }
+
+    /// The token of the cookie that [`Cookies::set_for`] wrote, as [`Cookies::read`] does.
+    pub fn read_for<'a>(
+        self,
+        headers: impl IntoIterator<Item = &'a str>,
+        kind: TokenKind,
+        what: Uuid,
+    ) -> Option<RandomToken> {
+        read(headers, &self.name_for(kind, what), kind)
+    }
+
+    /// The tokens of all cookies that [`Cookies::set_for`] wrote, with what each is for and in the
+    /// order of that. As in [`Cookies::read`], what is there twice is not there.
+    pub fn read_each<'a>(
+        self,
+        headers: impl IntoIterator<Item = &'a str>,
+        kind: TokenKind,
+    ) -> Vec<(Uuid, RandomToken)> {
+        let start = format!("{}_", self.name(kind));
+        let mut found = BTreeMap::new();
+        for (name, value) in pairs(headers) {
+            let what = name.strip_prefix(&start);
+            if let Some(what) = what.and_then(|what| Uuid::try_parse(what).ok()) {
+                let once = !found.contains_key(&what);
+                found.insert(what, once.then_some(value));
+            }
+        }
+        let read = |(what, value): (Uuid, Option<&str>)| {
+            Some((what, RandomToken::presented(kind, value?).ok()?))
+        };
+        found.into_iter().filter_map(read).collect()
+    }
+
+    fn name_for(self, kind: TokenKind, what: Uuid) -> String {
+        format!("{}_{}", self.name(kind), what.simple())
+    }
+
     /// The token in the values of `Cookie`. None also when there are two, because one of them was
     /// put there by someone else and nothing says which.
     pub fn read<'a>(
@@ -51,18 +118,31 @@ impl Cookies {
         headers: impl IntoIterator<Item = &'a str>,
         kind: TokenKind,
     ) -> Option<RandomToken> {
-        let name = self.name(kind);
-        let mut found = headers
-            .into_iter()
-            .flat_map(|header| header.split(';'))
-            .filter_map(|cookie| cookie.trim_matches([' ', '\t']).split_once('='))
-            .filter(|(named, _)| *named == name);
-        let (_, value) = found.next()?;
-        if found.next().is_some() {
-            return None;
-        }
-        RandomToken::presented(kind, value).ok()
+        read(headers, &self.name(kind), kind)
     }
+}
+
+fn read<'a>(
+    headers: impl IntoIterator<Item = &'a str>,
+    name: &str,
+    kind: TokenKind,
+) -> Option<RandomToken> {
+    let mut found = pairs(headers).filter(|(named, _)| *named == name);
+    let (_, value) = found.next()?;
+    if found.next().is_some() {
+        return None;
+    }
+    RandomToken::presented(kind, value).ok()
+}
+
+/// Every cookie there is, by name and value.
+fn pairs<'a>(
+    headers: impl IntoIterator<Item = &'a str>,
+) -> impl Iterator<Item = (&'a str, &'a str)> {
+    headers
+        .into_iter()
+        .flat_map(|header| header.split(';'))
+        .filter_map(|cookie| cookie.trim_matches([' ', '\t']).split_once('='))
 }
 
 #[cfg(test)]
@@ -122,5 +202,51 @@ mod tests {
             assert!(!read(headers), "{headers:?}");
         }
         assert!(cookies.read([mine.as_str()], TokenKind::Browser).is_none());
+    }
+
+    #[test]
+    fn what_a_browser_is_in_the_middle_of_has_a_cookie_of_its_own() {
+        const BROWSER: TokenKind = TokenKind::Browser;
+        let token = RandomToken::new(BROWSER).unwrap();
+        let (one, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let cookies = Cookies::of("https://login.example.com");
+        let name = "__Host-hk_browser_00000000000000000000000000000001";
+        let shown = token.expose();
+        assert_eq!(
+            cookies.set_for(BROWSER, one, &token, Duration::HOUR),
+            format!("{name}={shown}; Path=/; HttpOnly; SameSite=Lax; Max-Age=3600; Secure")
+        );
+        assert_eq!(
+            cookies.clear_for(BROWSER, one),
+            format!("{name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure")
+        );
+        let plain = Cookies::of("http://localhost:8080");
+        assert!(!plain.clear_for(BROWSER, one).contains("Secure"));
+        let set = plain.set_for(BROWSER, one, &token, Duration::HOUR);
+        assert!(set.starts_with("hk_browser_") && !set.contains("Secure"));
+
+        let sent = format!("{name}={shown}");
+        let read = |what| cookies.read_for([sent.as_str()], BROWSER, what);
+        assert_eq!(read(one).unwrap().hash(), token.hash());
+        assert!(read(other).is_none());
+        assert!(cookies.read([sent.as_str()], BROWSER).is_none());
+
+        let second = RandomToken::new(BROWSER).unwrap();
+        let second = cookies.set_for(BROWSER, other, &second, Duration::HOUR);
+        let (second, _) = second.split_once(';').unwrap();
+        let plain = format!("__Host-hk_browser={shown}");
+        let each = |sent: &[&str]| cookies.read_each(sent.iter().copied(), BROWSER).len();
+        assert_eq!(each(&[&format!("{sent}; {second}"), &plain]), 2);
+        let both = cookies.read_each([second, sent.as_str()], BROWSER);
+        assert_eq!(
+            both.iter().map(|(what, _)| *what).collect::<Vec<_>>(),
+            [one, other]
+        );
+        assert_eq!(both[0].1.hash(), token.hash());
+        assert_eq!(each(&[&sent, second, &sent]), 1);
+        assert_eq!(each(&[&sent, &sent, &sent]), 0);
+        assert_eq!(each(&[&plain, "__Host-hk_browser_x=a"]), 0);
+        assert_eq!(each(&[&sent.replace("hk_browser_0", "hk_session_0")]), 0);
+        assert_eq!(each(&[&format!("{name}=nonsense")]), 0);
     }
 }

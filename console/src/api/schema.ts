@@ -520,6 +520,8 @@ export interface components {
         /** @description What the entry is about, with the names of that time. Which of these are there depends on the kind. */
         AuditDetails: {
             agent?: components["schemas"]["Who"];
+            /** @description What would have been right, when that is a list. */
+            allowed?: string[];
             app?: components["schemas"]["Short"];
             changes?: components["schemas"]["Changed"][];
             /**
@@ -546,8 +548,24 @@ export interface components {
             role?: components["schemas"]["Role"];
             /** @description Those that the member had until then. */
             roles?: components["schemas"]["Role"][];
+            /** @description What the app asked to be told of the person. */
+            scopes?: string[];
+            /** @description What the app sent that was wrong. It is cut, and never a secret, a code or a token. */
+            sent?: string | null;
+            /**
+             * Format: uuid
+             * @description The sign-in that a wrong request was about, as the app knows it: `sid` in its tokens.
+             */
+            sign_in?: string | null;
             /** @description Who was given the role or the access. */
             to?: components["schemas"]["Holding"];
+            /**
+             * @description What was wrong with what an app sent, or why nobody was signed in.
+             * @example redirect_address
+             */
+            why?: string;
+            /** @description What it asked for and was not told: `email`, when the person has shown no address to be theirs. */
+            without?: string[];
         };
         /**
          * @description Something that happened.
@@ -590,7 +608,7 @@ export interface components {
              * @example app_added
              * @enum {string}
              */
-            kind: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed";
+            kind: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed";
             /**
              * @description What a person was shown to quote, when something went wrong for them.
              * @example null
@@ -2036,7 +2054,7 @@ export interface operations {
                  * @description Only this kind of entry.
                  * @example access_given
                  */
-                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed";
+                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed";
                 /**
                  * @description Only what this person or agent did. Their id.
                  * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e

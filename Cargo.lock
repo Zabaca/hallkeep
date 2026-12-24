@@ -1219,6 +1219,7 @@ dependencies = [
  "hallkeep-store",
  "hyper",
  "hyper-util",
+ "jsonwebtoken",
  "reqwest",
  "serde_json",
  "tempfile",
@@ -1273,6 +1274,7 @@ dependencies = [
  "serde",
  "serde_json",
  "time",
+ "tracing",
  "url",
 ]
 
@@ -1316,8 +1318,8 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
- "thiserror 2.0.24",
  "time",
+ "tokio",
  "tracing",
  "url",
  "uuid",

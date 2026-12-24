@@ -1,0 +1,206 @@
+//! What an app is told of a person: by scope, or asked for by name.
+
+use std::collections::BTreeSet;
+
+use hallkeep_core::{ClaimsAsked, Granted, Profile, ProofRow, Proven, SignedInBy};
+use serde_json::{Map, Value};
+
+/// The scopes there are. Any other that an app asks for is passed over.
+pub const SCOPES: [&str; 5] = ["openid", "profile", "email", "groups", "roles"];
+
+/// The claims about a person, with the scope that asks for each.
+const CLAIMS: [(&str, &str); 5] = [
+    ("name", "profile"),
+    ("email", "email"),
+    ("email_verified", "email"),
+    ("groups", "groups"),
+    ("roles", "roles"),
+];
+
+/// Every claim there is, for the discovery document.
+pub const ALL: [&str; 16] = [
+    "iss",
+    "sub",
+    "aud",
+    "exp",
+    "iat",
+    "auth_time",
+    "nonce",
+    "acr",
+    "amr",
+    "at_hash",
+    "sid",
+    "name",
+    "email",
+    "email_verified",
+    "groups",
+    "roles",
+];
+
+/// What an app asked for in one place of the parameter `claims`.
+fn named(claims: &Value, place: &str) -> BTreeSet<&'static str> {
+    let asked = claims.get(place).and_then(Value::as_object);
+    let is_asked = |name: &str| asked.is_some_and(|asked| asked.contains_key(name));
+    let names = CLAIMS.iter().map(|(name, _)| *name);
+    names.filter(|name| is_asked(name)).collect()
+}
+
+/// The claims for each place, from the scopes and the parameter `claims`. What a scope asks for goes
+/// where the standard puts it, to userinfo (OpenID Connect Core, 5.4).
+pub fn asked(scopes: &[String], claims: &Value) -> ClaimsAsked {
+    let by_scope = CLAIMS
+        .iter()
+        .filter(|(_, scope)| scopes.iter().any(|asked| asked == scope))
+        .map(|(name, _)| *name);
+    let mut userinfo = named(claims, "userinfo");
+    userinfo.extend(by_scope);
+    let owned = |names: BTreeSet<&str>| names.into_iter().map(str::to_owned).collect();
+    ClaimsAsked {
+        id_token: owned(named(claims, "id_token")),
+        userinfo: owned(userinfo),
+    }
+}
+
+/// What the ID token holds beside what was asked for there by name, for an app that is set to read
+/// groups and roles only there.
+pub fn with_groups(mut id_token: Vec<String>, scopes: &[String]) -> Vec<String> {
+    for name in ["groups", "roles"] {
+        let has = |list: &[String]| list.iter().any(|one| one == name);
+        if has(scopes) && !has(&id_token) {
+            id_token.push(name.to_owned());
+        }
+    }
+    id_token
+}
+
+/// Those of the claims that there is something to say about. Without an address that the person
+/// showed to be theirs, there is none, and [`Granted::groups`] says when there are no groups.
+pub fn tell(names: &[String], granted: &Granted, profile: &Profile) -> Map<String, Value> {
+    let list = |set: &BTreeSet<String>| Value::from_iter(set.iter().cloned());
+    let value = |name: &str| match name {
+        "name" => Some(profile.name.clone().into()),
+        "email" => profile.address.clone().map(Value::from),
+        "email_verified" => profile.address.as_ref().map(|_| true.into()),
+        "groups" => granted.groups().map(list),
+        "roles" => Some(list(granted.roles())),
+        _ => None,
+    };
+    let told = names.iter();
+    told.filter_map(|name| Some((name.clone(), value(name)?)))
+        .collect()
+}
+
+/// How the person signed in, in the words of RFC 8176, and what that is worth, which is one of
+/// [`ACR_VALUES`]. Of an organization's own login it is not known how it knew them.
+pub fn how(proofs: &[ProofRow]) -> (Vec<&'static str>, Option<&'static str>) {
+    let mut amr = BTreeSet::new();
+    let (mut passkey, mut second_step, mut other) = (false, false, false);
+    for proof in proofs {
+        match proof.proven {
+            // It is a key that the person holds, and it asked for their finger, face or PIN.
+            Proven::SignIn(SignedInBy::Passkey) => {
+                passkey = true;
+                amr.extend(["pop", "mfa"]);
+            }
+            Proven::SignIn(SignedInBy::Password) => {
+                other = true;
+                amr.insert("pwd");
+            }
+            Proven::SignIn(SignedInBy::EmailCode) => {
+                other = true;
+                amr.insert("otp");
+            }
+            Proven::SignIn(SignedInBy::OutsideLogin(_)) => {}
+            Proven::SecondStep(_) => {
+                second_step = true;
+                amr.extend(["otp", "mfa"]);
+            }
+        }
+    }
+    let acr = match (passkey, other, second_step) {
+        (true, _, _) => Some(BY_PASSKEY),
+        (false, _, true) => Some("mfa"),
+        (false, true, false) => Some("sfa"),
+        (false, false, false) => None,
+    };
+    (amr.into_iter().collect(), acr)
+}
+
+/// `phr` resists phishing, and is the name that OpenID gave to it. `mfa` took two steps, and `sfa`
+/// one.
+pub const ACR_VALUES: [&str; 3] = [BY_PASSKEY, "mfa", "sfa"];
+pub const BY_PASSKEY: &str = "phr";
+
+#[cfg(test)]
+mod tests {
+    use hallkeep_core::{OrganizationId, SecondStep};
+    use serde_json::json;
+    use time::OffsetDateTime;
+
+    use super::*;
+
+    fn owned(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_scope_asks_for_userinfo_and_a_name_for_its_place() {
+        let none = asked(&owned(&["openid"]), &Value::Null);
+        assert_eq!(none, ClaimsAsked::default());
+        let all = asked(&owned(&SCOPES), &json!({}));
+        assert_eq!(all.id_token, owned(&[]));
+        assert_eq!(
+            all.userinfo,
+            owned(&["email", "email_verified", "groups", "name", "roles"])
+        );
+        let by_name = json!({
+            "userinfo": { "name": { "essential": true }, "email": null, "address": null },
+            "id_token": { "groups": null, "auth_time": { "essential": true } },
+        });
+        let named = asked(&owned(&["openid"]), &by_name);
+        assert_eq!(named.userinfo, owned(&["email", "name"]));
+        assert_eq!(named.id_token, owned(&["groups"]));
+        for nothing in [json!([]), json!({ "userinfo": "name" }), json!("name")] {
+            assert_eq!(asked(&[], &nothing), ClaimsAsked::default());
+        }
+    }
+
+    #[test]
+    fn groups_go_into_the_id_token_only_when_the_app_asked_for_them() {
+        assert_eq!(
+            with_groups(vec![], &owned(&["openid", "email"])),
+            owned(&[])
+        );
+        assert_eq!(
+            with_groups(owned(&["groups"]), &owned(&["groups", "roles"])),
+            owned(&["groups", "roles"])
+        );
+    }
+
+    #[test]
+    fn how_someone_signed_in_is_said_in_the_words_of_the_standard() {
+        let passkey = Proven::SignIn(SignedInBy::Passkey);
+        let password = Proven::SignIn(SignedInBy::Password);
+        let code = Proven::SignIn(SignedInBy::EmailCode);
+        let outside = Proven::SignIn(SignedInBy::OutsideLogin(OrganizationId::new()));
+        let step = Proven::SecondStep(SecondStep::Totp);
+        for (proven, amr, acr) in [
+            (vec![passkey], vec!["mfa", "pop"], Some("phr")),
+            (
+                vec![passkey, password],
+                vec!["mfa", "pop", "pwd"],
+                Some("phr"),
+            ),
+            (vec![password], vec!["pwd"], Some("sfa")),
+            (vec![code], vec!["otp"], Some("sfa")),
+            (vec![password, step], vec!["mfa", "otp", "pwd"], Some("mfa")),
+            (vec![outside], vec![], None),
+            (vec![outside, step], vec!["mfa", "otp"], Some("mfa")),
+        ] {
+            let proof = |proven| ProofRow::new(proven, OffsetDateTime::UNIX_EPOCH);
+            let proofs: Vec<_> = proven.into_iter().map(proof).collect();
+            assert_eq!(how(&proofs), (amr, acr));
+            assert!(acr.is_none_or(|acr| ACR_VALUES.contains(&acr)));
+        }
+    }
+}
