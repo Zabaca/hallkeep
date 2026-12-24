@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Copy these into Grafana · Hallkeep</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-here="[]">
+<a class="skip" href="#main">Skip to the page</a>
+<header class="head">
+  <a class="mark" href="home.html" aria-label="Hallkeep, Northwind Dental"><svg viewBox="0 0 30 24" aria-hidden="true"><path d="M2 5a4 4 0 0 1 4-4h8v22H6a4 4 0 0 1-4-4z" fill="var(--ink)"/><path d="M16 1h8a4 4 0 0 1 4 4v14a4 4 0 0 1-4 4h-8z" fill="var(--pink)"/></svg><span>Northwind Dental</span></a>
+  <nav class="nav" aria-label="Main"><a href="home.html">Home</a><a href="apps.html" aria-current="page">Apps</a><a href="people.html">People</a><details><summary>More</summary><div><a href="#">Groups</a><a href="#">Agents and keys</a><a href="#">How people sign in</a><a href="#">Audit log</a></div></details></nav>
+  <div class="line"><label for="line"><svg class="q" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6"/><path d="M13 13l5 5"/></svg><span class="vh">Find something, or say what you want done</span><input id="line" type="text" role="combobox" aria-expanded="false" aria-controls="found" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Find or say what you want done"><kbd aria-hidden="true">/</kbd></label><div class="found" id="found" role="listbox" aria-label="What Hallkeep found" hidden></div></div>
+  <span class="me">Mara Lindqvist</span>
+</header>
+<main id="main" class="leaves "><section class="leaf"><div class="inner"><div class="stay"><p class="told"><b>Grafana</b> is added at <b>grafana.northwinddental.example</b> for <b>Clinic managers</b> and <b>Practice IT</b>.</p><div class="quiet">Nobody sees it in their apps until a test has worked.</div></div></div></section>
+<section class="leaf"><div class="inner"><a class="from" href="add-app-details.html"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="M15 8H4M8 3L3 8l5 5"/></svg><span>Grafana is added for 22 people</span></a><h1>Now tell Grafana about us</h1>
+<p class="lede">Put these five values in Grafana's settings file, <span class="mono">grafana.ini</span>, and start it again.</p>
+<div class="row-b"><button class="b" data-copy="[auth.generic_oauth]
+enabled = true
+client_id = grafana-7c1e
+client_secret = hk_example_not_a_secret
+auth_url = https://login.northwinddental.example/authorize
+token_url = https://login.northwinddental.example/token
+api_url = https://login.northwinddental.example/userinfo">Copy all five, ready to paste</button></div>
+<div style="margin-top:22px"><dl class="vals"><div><dt><span class="mono">client_id</span></dt><dd><span><span class="mono">grafana-7c1e</span></span><button class="cp" data-copy="grafana-7c1e" aria-label="Copy client_id">Copy</button></dd></div><div><dt><span class="mono">client_secret</span></dt><dd><span><span class="mono">hk_example_not_a_secret</span><br><span class="soft small">Shown this once. Lost it? Make a new one.</span></span><button class="cp" data-copy="hk_example_not_a_secret" aria-label="Copy client_secret">Copy</button></dd></div><div><dt><span class="mono">auth_url</span></dt><dd><span><span class="mono">https://login.northwinddental.example/authorize</span></span><button class="cp" data-copy="https://login.northwinddental.example/authorize" aria-label="Copy auth_url">Copy</button></dd></div><div><dt><span class="mono">token_url</span></dt><dd><span><span class="mono">https://login.northwinddental.example/token</span></span><button class="cp" data-copy="https://login.northwinddental.example/token" aria-label="Copy token_url">Copy</button></dd></div><div><dt><span class="mono">api_url</span></dt><dd><span><span class="mono">https://login.northwinddental.example/userinfo</span></span><button class="cp" data-copy="https://login.northwinddental.example/userinfo" aria-label="Copy api_url">Copy</button></dd></div></dl></div>
+<div class="slab pink"><h2>Done that? Try it yourself first.</h2><p>You sign in to Grafana once, and see each step.</p><div class="row-b"><a class="b yes" href="add-app-mismatch.html">Test sign-in</a><details class="as"><summary>Copy as…</summary><div><p>Command <button class="cp" data-copy="hallkeep app test grafana">Copy</button></p><pre>hallkeep app test grafana</pre></div></details></div></div></div></section></main>
+<script src="script.js"></script>
+</body>
+</html>

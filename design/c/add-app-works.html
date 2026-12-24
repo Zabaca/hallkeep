@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grafana works · Hallkeep</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-here="[]">
+<a class="skip" href="#main">Skip to the page</a>
+<header class="head">
+  <a class="mark" href="home.html" aria-label="Hallkeep, Northwind Dental"><svg viewBox="0 0 30 24" aria-hidden="true"><path d="M2 5a4 4 0 0 1 4-4h8v22H6a4 4 0 0 1-4-4z" fill="var(--ink)"/><path d="M16 1h8a4 4 0 0 1 4 4v14a4 4 0 0 1-4 4h-8z" fill="var(--pink)"/></svg><span>Northwind Dental</span></a>
+  <nav class="nav" aria-label="Main"><a href="home.html">Home</a><a href="apps.html" aria-current="page">Apps</a><a href="people.html">People</a><details><summary>More</summary><div><a href="#">Groups</a><a href="#">Agents and keys</a><a href="#">How people sign in</a><a href="#">Audit log</a></div></details></nav>
+  <div class="line"><label for="line"><svg class="q" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6"/><path d="M13 13l5 5"/></svg><span class="vh">Find something, or say what you want done</span><input id="line" type="text" role="combobox" aria-expanded="false" aria-controls="found" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Find or say what you want done"><kbd aria-hidden="true">/</kbd></label><div class="found" id="found" role="listbox" aria-label="What Hallkeep found" hidden></div></div>
+  <span class="me">Mara Lindqvist</span>
+</header>
+<main id="main" class="leaves "><section class="leaf"><div class="inner"><div class="stay"><p class="told"><b>Grafana</b> is added at <b>grafana.northwinddental.example</b> for <b>Clinic managers</b> and <b>Practice IT</b>. <br><br>It works, and 22 people have it in their apps.</p></div></div></section>
+<section class="leaf"><div class="inner"><a class="from" href="add-app-mismatch.html"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="M15 8H4M8 3L3 8l5 5"/></svg><span>Grafana, tested again</span></a><h1>It works</h1><p class="lede">You signed in to Grafana as Mara Lindqvist, and it let you in.</p>
+<ol class="ticks" style="margin-top:22px"><li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="M2 8.5l4 4L14 3.5"/></svg><span>Grafana sent you to Hallkeep</span></li><li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="M2 8.5l4 4L14 3.5"/></svg><span>You signed in with a passkey</span></li><li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="M2 8.5l4 4L14 3.5"/></svg><span>The address to send you back to is on its list</span></li><li><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="M2 8.5l4 4L14 3.5"/></svg><span>Grafana was told your name and your email, and let you in</span></li></ol>
+<div class="row-b" style="margin-top:28px"><a class="b main" href="app.html">Go to Grafana's page</a><a class="b" href="add-app.html">Add another app</a></div>
+<div class="sec"><header><h2>Keep it as a file</h2><button class="cp" data-copy="[app.grafana]
+template = &quot;grafana&quot;
+address = &quot;https://grafana.northwinddental.example&quot;
+access.groups = [&quot;clinic-managers&quot;, &quot;practice-it&quot;]
+access.people = [&quot;priya.raman&quot;]">Copy</button></header><p class="soft" style="margin-bottom:10px">Everything you just did, in five lines an agent or a colleague can apply again.</p><pre class="adr" style="white-space:pre-wrap;font-size:15px;line-height:1.55;margin:0">[app.grafana]
+template = "grafana"
+address = "https://grafana.northwinddental.example"
+access.groups = ["clinic-managers", "practice-it"]</pre></div></div></section></main>
+<script src="script.js"></script>
+</body>
+</html>

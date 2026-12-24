@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Add an app · Hallkeep</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-here="[]">
+<a class="skip" href="#main">Skip to the page</a>
+<header class="head">
+  <a class="mark" href="home.html" aria-label="Hallkeep, Northwind Dental"><svg viewBox="0 0 30 24" aria-hidden="true"><path d="M2 5a4 4 0 0 1 4-4h8v22H6a4 4 0 0 1-4-4z" fill="var(--ink)"/><path d="M16 1h8a4 4 0 0 1 4 4v14a4 4 0 0 1-4 4h-8z" fill="var(--pink)"/></svg><span>Northwind Dental</span></a>
+  <nav class="nav" aria-label="Main"><a href="home.html">Home</a><a href="apps.html" aria-current="page">Apps</a><a href="people.html">People</a><details><summary>More</summary><div><a href="#">Groups</a><a href="#">Agents and keys</a><a href="#">How people sign in</a><a href="#">Audit log</a></div></details></nav>
+  <div class="line"><label for="line"><svg class="q" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6"/><path d="M13 13l5 5"/></svg><span class="vh">Find something, or say what you want done</span><input id="line" type="text" role="combobox" aria-expanded="false" aria-controls="found" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Find or say what you want done"><kbd aria-hidden="true">/</kbd></label><div class="found" id="found" role="listbox" aria-label="What Hallkeep found" hidden></div></div>
+  <span class="me">Mara Lindqvist</span>
+</header>
+<main id="main" class="leaves "><section class="leaf"><div class="inner"><div class="stay"><p class="told">Add <span class="gap now">which app</span> at <span class="gap">its address</span> for <span class="gap">which people</span></p><div class="quiet"><a class="t" href="apps.html">Stop, add nothing</a></div></div></div></section>
+<section class="leaf"><div class="inner"><a class="from" href="apps.html"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="M15 8H4M8 3L3 8l5 5"/></svg><span>Apps</span></a><h1>Which app?</h1><p class="lede">Hallkeep already knows these, so there is little left to fill in.</p>
+<div class="f"><label for="tp">Find it by name</label><input class="in" id="tp" oninput="document.querySelectorAll('.tpl a').forEach(a=>a.hidden=!a.textContent.toLowerCase().includes(this.value.toLowerCase()))"></div>
+<div class="tpl" style="margin-top:20px"><a href="#">Any app<span>with OIDC or SAML</span></a><a href="#">Atlassian<span>SAML</span></a><a href="#">Figma<span>SAML</span></a><a href="#">GitLab<span>OIDC</span></a><a href="#">Google Workspace<span>SAML</span></a><a href="add-app-details.html">Grafana<span>OIDC</span></a><a href="#">Immich<span>OIDC</span></a><a href="#">Nextcloud<span>OIDC</span></a><a href="#">Notion<span>SAML</span></a><a href="#">Paperless-ngx<span>OIDC</span></a><a href="#">Slack<span>SAML</span></a><a href="#">Vaultwarden<span>OIDC</span></a></div><p class="soft" style="margin-top:18px">13 more: type a name.</p></div></section></main>
+<script src="script.js"></script>
+</body>
+</html>
