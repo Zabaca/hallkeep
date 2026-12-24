@@ -1,0 +1,20 @@
+# 14. Groups, roles, access and the audit log, complete
+
+**Outcome:** the questions "who can open this app, and why" and "what happened" have one answer each, through the API and the command.
+
+**Read:** ADRs 0002, 0005, 0006; ticket 05's result.
+
+**Owns:** its modules in `api`, `cli` and `store`; refusals R17, R19, R21 as far as they are changed.
+
+## Build
+
+- **What 05 left:** changing the organization itself and its sign-in rules, an app's own roles and giving them, a group's outside id, an app's launch address (the apps page links to it).
+- **Who can open this app:** every person who can, and for each the grants that let them in. **What can this person open:** the same from the other side, groups included. Both also say who would be refused and for which reason, by asking the decision itself and never a second copy of it.
+- **Roles inside Hallkeep:** owner, admin, helper (starts recoveries, reads), auditor (reads), member. What each may do is one table in the docs, made from the code.
+- **Sign-in rules** of an organization: methods, second step, how long a session lasts and may idle. A change that would shut out the one making it, or every owner, is refused with the reason.
+- **Audit log:** filter by person, app, kind, time and reference; export as JSON lines; kept for a set time (a year unless changed), and what is older goes by itself.
+- **Opening an app to another organization** is asked of that organization and takes effect when it says yes.
+
+## Done when
+
+A property test holds "who can open this app" against `decide_access` for random organizations and they never differ. The walking tests cover each new route.

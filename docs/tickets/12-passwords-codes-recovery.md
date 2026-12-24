@@ -1,0 +1,21 @@
+# 12. Passwords with a second step, codes by email, recovery
+
+**Outcome:** someone who cannot use a passkey can still sign in safely, and someone who lost everything can get back without an admin being able to become them.
+
+**Read:** ADRs 0002, 0007, 0008; `docs/research/console-and-pages.md`; `docs/design.md`; NIST SP 800-63B-4 for passwords.
+
+**Owns:** the module for sign-in methods in `crates/signin` and `store`; refusals R10, R24, R25 as far as passwords and codes go.
+
+## Build
+
+- **Passwords:** argon2id, at least 12 characters, no rules on which characters, refused when on a list of common ones that ships with the program. Hashes from elsewhere (authentik's PBKDF2, bcrypt) can be checked and are replaced at the next sign-in, since ticket 36 brings them. Hashing runs apart from the web threads, with a limit on how many at once.
+- **Second step:** an app's six digits (TOTP), each accepted once; ten recovery codes, each good once, shown once; a passkey counts for both steps. The state between the steps belongs to one browser and one person.
+- **Codes by email** to a verified address, as a sign-in method an organization can allow: six digits, ten minutes, five tries, one use, tied to the browser that asked.
+- **Recovery:** always to the person's own verified address, or a recovery code. An admin can start one and never sees the link. It is said on the page and by mail that a recovery happened. Whether old passkeys go on working is asked, not assumed.
+- **A person's own means:** list, name and remove passkeys; set or remove a password; set up the second step. Each takes a `FullySignedIn`, fresh. The last way in cannot be removed.
+- **Where a stricter organization wants more than someone has,** the page offers to set up exactly that, before the app opens. Today they are only sent to sign in again.
+- **Nobody learns who exists:** same answer, same work, same time, for a person nobody knows. Mail is sent after the answer.
+
+## Done when
+
+Browser tests go through each path, wrong turns included. A timing test over 200 tries cannot tell a known address from an unknown one. An organization that asks for two steps gets two, whichever way someone came in.

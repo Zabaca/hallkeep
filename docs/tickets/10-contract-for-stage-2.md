@@ -1,0 +1,20 @@
+# 10. What the tickets of stage 2 share
+
+**Outcome:** tickets 11 to 17 can be built side by side without two of them changing the same line.
+
+**Read:** the specs of 11 to 18, the results of 02 to 07, ADRs 0002, 0006, 0007.
+
+**Owns:** everything, for as long as it takes. Nobody else builds meanwhile.
+
+## Build
+
+- **One migration for the stage,** with every table and column that 11 to 18 name: tries (R25), codes sent by email, recovery links, second steps not yet proven, mail settings, front checks, approvals, plans, which file manages an object, `version` where a change will need it, an app's launch address and its logout addresses. Each with its walls, its policies, and a row in the tests that walk them.
+- **Types and traits in `core`** for each: the ids, the audit events, the permissions, and the trait through which a face asks the store. Signatures only where the ticket itself will write the body.
+- **The dependencies,** added once and passed by `cargo deny`: `argon2`, `totp-rs`, `lettre`, and what files, MCP and the front check need. The crates `front-check`, `config` and `mcp`, empty, wired, and in the test of who may depend on whom.
+- **One module for each ticket** in `store` and `api`, empty and already listed, so that nobody edits a shared list. Where a list has to be shared (`NEEDS`, `every_change`, the API's description), split it into a part for each ticket.
+- **Limits on tries** (R25), because three tickets need the same one: counted in the database, by what is tried (a person, an address, a key's hash) and by where it comes from, and the same whether the person exists or not. A delay that grows, never a lock that lets a stranger shut someone out. A passkey is not held back by failed passwords. A flood of refusals does not flood the audit log: they are counted into one entry.
+- Look at the whole of stage 1 with fresh eyes, and put right what two tickets did in two ways.
+
+## Done when
+
+`scripts/check` passes with the empty modules in place, R25 has its tests (50 tries at once, over two copies of the program), and each of 11 to 18 can name the files that are its own.
