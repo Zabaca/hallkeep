@@ -13,6 +13,7 @@ use hallkeep_keys::{
 };
 use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
+use tokio::time::{Instant, sleep_until};
 use url::form_urlencoded;
 use uuid::Uuid;
 
@@ -20,6 +21,10 @@ use crate::claims::{how, tell};
 use crate::parameters::Parameters;
 use crate::problem::{AppProblem, Failed, Wrong};
 use crate::{App, Keys, Pages, Storage, TOKEN_LASTS};
+
+/// How long after it asked an app that has not shown who it is gets its answer: longer than finding out
+/// takes, and not long for someone who sets an app up.
+const WRONG_CALLER_WAITS: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// The parameters of a token request.
 pub const PARAMETERS: &[&str] = &[
@@ -285,8 +290,22 @@ impl<S: Storage, P: Pages> App<S, P> {
     }
 
     /// The app that calls, once it has shown that it is that app. Whether there is one
-    /// with this client id is not told.
+    /// with this client id is not told, nor how long it took to find out: the entry in the log takes
+    /// longer for an app that there is.
     async fn caller(
+        &self,
+        headers: &HeaderMap,
+        sent: &Parameters,
+    ) -> Result<ConnectedApp, AppProblem> {
+        let answers_at = Instant::now() + WRONG_CALLER_WAITS;
+        let caller = self.find_caller(headers, sent).await;
+        if caller.is_err() {
+            sleep_until(answers_at).await;
+        }
+        caller
+    }
+
+    async fn find_caller(
         &self,
         headers: &HeaderMap,
         sent: &Parameters,
@@ -297,19 +316,17 @@ impl<S: Storage, P: Pages> App<S, P> {
             Ok(credentials) => credentials,
             Err(wrong) => return Err(self.wrong(None, wrong).await),
         };
-        let app = self.app(Some(&credentials.client_id)).await?;
-        // Also when there is no such app, because the time that an answer takes tells of it too.
-        let sent = credentials.secret.as_deref().map(|secret| {
-            let hash = TokenHash::of_presented(TokenKind::AppSecret, secret);
-            hash.ok().map(|hash| *hash.as_bytes())
-        });
-        let Some(app) = app else {
+        let Some(app) = self.app(Some(&credentials.client_id)).await? else {
             let wrong = Wrong::new(RequestFault::AppUnknown, "invalid_client", WRONG);
             return Err(self.wrong(None, wrong.sent(&credentials.client_id)).await);
         };
-        let wrong = match (app.secret, sent) {
+        let hash = |secret: &str| {
+            let hash = TokenHash::of_presented(TokenKind::AppSecret, secret);
+            hash.ok().map(|hash| *hash.as_bytes())
+        };
+        let wrong = match (app.secret, credentials.secret.as_deref()) {
             (None, None) => return Ok(app),
-            (Some(known), Some(Some(sent))) if sent == known => return Ok(app),
+            (Some(known), Some(sent)) if hash(sent) == Some(known) => return Ok(app),
             (None, Some(_)) => {
                 not_proven("This app was added as one without a secret. Send its client_id alone.")
             }

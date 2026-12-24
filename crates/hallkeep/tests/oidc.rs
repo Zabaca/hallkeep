@@ -854,7 +854,10 @@ async fn an_app_proves_that_it_is_that_app() {
             .map(|(name, value)| (*name, value.as_str()))
             .collect();
         let sent = wiki.exchanges(&code, &changes);
+        let began = std::time::Instant::now();
         let page = send(&mut caller, "/oauth/token", &sent).await;
+        // However soon it was found out, which would tell whether there is such an app.
+        assert!(began.elapsed().as_millis() >= 50);
         assert_eq!(refused(&page), (401, "invalid_client".to_owned()));
         assert!(page.header("www-authenticate").starts_with("Basic"));
         said.push(page.json()["error_description"].clone());
