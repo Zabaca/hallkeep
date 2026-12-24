@@ -19,6 +19,8 @@ target/debug/hallkeep serve
 
 It prints a link. Open it, name your organization, and make a passkey. Hallkeep prints the link to standard output and keeps it out of its own log. In a container, standard output is usually collected with the logs, so whoever reads those can see it. It is good for one use and for one hour. For anything but trying it out, the public address is an `https` one that stays the same for good, with a proxy in front that speaks `https`. `hallkeep serve --help` lists the settings, and each of them can come from a file too.
 
+**Connections to Postgres.** One copy of Hallkeep opens up to 20, or what `HALLKEEP_DATABASE_CONNECTIONS` says (8 at least). Half are kept for people who sign in, a quarter are for changes and a quarter for what the API reads, so no admin or program can keep anyone from signing in. Postgres allows 100 in all unless it is set up otherwise, and a small hosted one often far fewer: `SHOW max_connections` tells. Take what it allows, leave out ten for yourself, for commands and for backups, and what other programs use, and divide the rest by the number of copies. Count one copy more, because the old and the new one run side by side during an update. So with 100 and three copies, 20 each is good; with 25 and one copy, give 8. More does not make Hallkeep faster once Postgres has two for each of its processors in use. Behind a pooler such as PgBouncer, count what the pooler may open.
+
 Then add an app, from another terminal on the same machine with the same variables:
 
 ```sh

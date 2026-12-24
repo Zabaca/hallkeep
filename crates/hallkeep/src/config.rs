@@ -8,7 +8,11 @@ use std::path::{Path, PathBuf};
 use clap::{Args, ValueEnum};
 use hallkeep_keys::{KeyRing, RingWarning};
 use hallkeep_signin::PublicAddress;
+use hallkeep_store::{FEWEST_CONNECTIONS, USUAL_CONNECTIONS};
 use zeroize::Zeroizing;
+
+/// Far more than any Postgres is well with.
+const MOST_CONNECTIONS: u32 = 1000;
 
 #[derive(Args)]
 pub struct DatabaseSetting {
@@ -40,6 +44,13 @@ pub struct AddressSetting {
 pub struct ServeSettings {
     #[command(flatten)]
     pub database: DatabaseSetting,
+    /// How many connections to the database this copy opens at most, from 8 to 1000. Half are kept for
+    /// people who sign in. All copies together have to stay below what Postgres allows. [default: 20]
+    #[arg(long, env = "HALLKEEP_DATABASE_CONNECTIONS", value_name = "NUMBER")]
+    database_connections: Option<String>,
+    /// A file with that in it.
+    #[arg(long, env = "HALLKEEP_DATABASE_CONNECTIONS_FILE", value_name = "FILE")]
+    database_connections_file: Option<PathBuf>,
     /// The file that `hallkeep key-ring new` wrote. HALLKEEP_KEY_RING takes its content instead.
     #[arg(long, env = KeyRing::FILE_VARIABLE, hide_env_values = true, value_name = "FILE")]
     key_ring_file: Option<PathBuf>,
@@ -67,6 +78,7 @@ pub enum LogFormat {
 
 pub struct ServeConfig {
     pub database_url: Zeroizing<String>,
+    pub connections: u32,
     pub ring: KeyRing,
     pub ring_warning: Option<RingWarning>,
     pub address: PublicAddress,
@@ -217,6 +229,7 @@ impl ServeSettings {
     pub fn read(&self, ring: Option<&str>) -> Result<ServeConfig, Faults> {
         let mut faults = Faults::default();
         let database_url = self.database.read(&mut faults);
+        let connections = self.connections(&mut faults);
         let file = self.key_ring_file.as_deref();
         let file = file.filter(|file| !file.as_os_str().is_empty());
         let ring = KeyRing::load(file, ring.filter(|ring| !ring.is_empty()));
@@ -225,11 +238,17 @@ impl ServeSettings {
             .ok();
         let address = self.address.read(&mut faults);
         let listen = self.listen(&mut faults);
-        if let (Some(database_url), Some((ring, ring_warning)), Some(address), Some(listen)) =
-            (database_url, ring, address, listen)
+        if let (
+            Some(database_url),
+            Some(connections),
+            Some((ring, ring_warning)),
+            Some(address),
+            Some(listen),
+        ) = (database_url, connections, ring, address, listen)
         {
             Ok(ServeConfig {
                 database_url,
+                connections,
                 ring,
                 ring_warning,
                 address,
@@ -238,6 +257,31 @@ impl ServeSettings {
         } else {
             Err(faults)
         }
+    }
+
+    fn connections(&self, faults: &mut Faults) -> Option<u32> {
+        let setting = Setting {
+            name: "The number of connections to the database",
+            variable: "HALLKEEP_DATABASE_CONNECTIONS",
+            example: "",
+            given: self.database_connections.as_deref(),
+            file: self.database_connections_file.as_deref(),
+        };
+        let text = match setting.read() {
+            Ok(Some(text)) => text,
+            Ok(None) => return Some(USUAL_CONNECTIONS),
+            Err(fault) => {
+                faults.add(fault);
+                return None;
+            }
+        };
+        let connections = text.parse().ok();
+        let connections =
+            connections.filter(|number| (FEWEST_CONNECTIONS..=MOST_CONNECTIONS).contains(number));
+        if connections.is_none() {
+            faults.add(format!("HALLKEEP_DATABASE_CONNECTIONS cannot be used. Give a number from {FEWEST_CONNECTIONS} to {MOST_CONNECTIONS}, or leave it out for {USUAL_CONNECTIONS}. [database_connections_wrong]"));
+        }
+        connections
     }
 
     fn listen(&self, faults: &mut Faults) -> Option<SocketAddr> {

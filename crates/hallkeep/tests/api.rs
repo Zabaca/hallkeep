@@ -801,6 +801,20 @@ async fn no_input_panics_or_is_answered_at_great_length() {
     let get = api.request(&Method::GET, APPS, &admin).json(&unknown);
     let said = short(&api.send(get).await);
     assert!(said["detail"].as_str().unwrap().starts_with("6000 things"));
+    // Of a list too, whose items are looked at one by one.
+    let addresses = json!({ "name": "notes", "oidc": { "redirect_addresses": vec![1; 30] } });
+    let said = short(&api.post(APPS, addresses, &admin).await);
+    assert_eq!(said["faults"].as_array().unwrap().len(), 20);
+    assert!(said["detail"].as_str().unwrap().starts_with("30 things"));
+    // No question takes a body.
+    for route in table::<Store>() {
+        if route.method == Method::GET {
+            let asked = asked(&route, &api.ids(&api.fixture.a).await, "org-a");
+            let get = api.request(&route.method, &asked.path, &admin);
+            let said = short(&api.send(get.json(&json!({ "x": 1 }))).await);
+            assert_eq!(said["faults"][0]["code"], "field_unknown", "{}", route.id);
+        }
+    }
     let parameters = "x=1&".repeat(6000);
     let said = short(&api.get(&format!("{APPS}?{parameters}"), &admin).await);
     assert!(said["detail"].as_str().unwrap().starts_with("6000 things"));

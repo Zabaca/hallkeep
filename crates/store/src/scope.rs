@@ -361,6 +361,24 @@ impl Store {
         self.run(Mode::Changes, purpose, work).await
     }
 
+    /// A change in an organization, which begins when those before it are done, and takes no
+    /// connection until then. Half of the time that is waited for the database goes to that at most,
+    /// so that whoever has their turn can still try again.
+    pub(crate) async fn change_in<T, E, W, F>(&self, id: OrganizationId, work: W) -> Result<T>
+    where
+        W: Fn(Tx<InOrganization>) -> F,
+        F: Future<Output = Result<(Tx<E>, T)>>,
+    {
+        let now = Instant::now();
+        let turn = self.turns.wait(id, now + self.patience / 2).await?;
+        let store = self.over(&self.changing);
+        let deadline = now + self.patience;
+        let done = store.run_until(deadline, Mode::Changes, InOrganization(id), work);
+        let done = done.await;
+        turn.done();
+        done
+    }
+
     pub(crate) async fn run<S, T, E, W, F>(&self, mode: Mode, scope: S, work: W) -> Result<T>
     where
         S: Copy + Into<Settings>,
@@ -368,6 +386,21 @@ impl Store {
         F: Future<Output = Result<(Tx<E>, T)>>,
     {
         let deadline = Instant::now() + self.patience;
+        self.run_until(deadline, mode, scope, work).await
+    }
+
+    async fn run_until<S, T, E, W, F>(
+        &self,
+        deadline: Instant,
+        mode: Mode,
+        scope: S,
+        work: W,
+    ) -> Result<T>
+    where
+        S: Copy + Into<Settings>,
+        W: Fn(Tx<S>) -> F,
+        F: Future<Output = Result<(Tx<E>, T)>>,
+    {
         loop {
             let attempt = async {
                 let tx = self.begin_by(deadline, mode, scope).await?;

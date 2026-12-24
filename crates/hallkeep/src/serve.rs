@@ -86,6 +86,7 @@ struct Started {
 async fn start(config: ServeConfig) -> Result<Started, String> {
     let opened = Opened::open(&config.database_url, config.ring).await;
     let opened = opened.map_err(|error| format!("{error} [{}]", error.code()))?;
+    let opened = opened.with_connections(config.connections);
     let store = opened.store();
     same_address(store, &config.address).await?;
     let listener = TcpListener::bind(config.listen).await.map_err(|error| {

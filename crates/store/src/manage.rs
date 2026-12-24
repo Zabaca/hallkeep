@@ -91,7 +91,8 @@ impl Store {
         W: Fn(Tx<InOrganization>) -> F + 'a,
         F: Future<Output = Result<(Tx<InOrganization>, T)>>,
     {
-        self.in_organization(by.organization(), work).await
+        let store = self.for_reading();
+        store.in_organization(by.organization(), work).await
     }
 
     /// A change by someone who may make it when it is made. `work` is given the role they have then.
@@ -101,7 +102,7 @@ impl Store {
         F: Future<Output = Result<(Tx<InOrganization>, T)>>,
     {
         let work = &work;
-        self.in_organization(by.organization(), |mut tx| async move {
+        self.change_in(by.organization(), |mut tx| async move {
             let role = tx.still_may(by, permission).await?;
             work(tx, role).await
         })
@@ -182,12 +183,13 @@ fn before<T>(found: Result<T>) -> Result<Made<T>> {
 
 impl Management for Store {
     async fn organizations_of(&self, session: &Session) -> Result<Vec<Mention<OrganizationId>>> {
-        self.as_person(session.person, |mut tx| async move {
+        let store = self.for_reading();
+        let found = store.as_person(session.person, |mut tx| async move {
             let mut organizations = tx.organizations().await?;
             organizations.retain(|one| session.tells_of(one.id));
             Ok((tx, organizations))
-        })
-        .await
+        });
+        found.await
     }
 
     async fn whoami(&self, by: &Acting) -> Result<Whoami> {
@@ -666,6 +668,11 @@ mod tests {
         }
     }
 
+    /// Another copy of the program. In one, changes wait for each other before they are here.
+    async fn another(fixture: &Fixture) -> Store {
+        Store::open(&fixture.database.url()).await.unwrap()
+    }
+
     /// The agent `name`, with a key made for it now.
     async fn agent(store: &Store, side: &Side, name: &str, hash: [u8; 32]) -> (Acting, KeyId) {
         let (now, operator) = (
@@ -818,8 +825,8 @@ mod tests {
         let title = format!("SELECT title FROM apps WHERE id = '{}'", a.app);
 
         let mut holder = hold(&fixture, format!("apps WHERE id = '{}'", a.app)).await;
-        let change = titled("Other");
-        let change = store.change_app(&by, &app, None, &change, now);
+        let (change, other) = (titled("Other"), another(&fixture).await);
+        let change = other.change_app(&by, &app, None, &change, now);
         let ending = async {
             database.until_one_waits().await;
             let organization = a.organization;
@@ -898,9 +905,10 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
             holder.execute("ROLLBACK").await.unwrap();
         };
+        let other = another(&fixture).await;
         let (by_agent, by_person, ()) = tokio::join!(
             store.change_app(&agent, &app, None, &change, now),
-            store.change_app(&person, &app, None, &change, now),
+            other.change_app(&person, &app, None, &change, now),
             release
         );
         for done in [by_agent, by_person] {
@@ -917,6 +925,13 @@ mod tests {
         let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
         let now = OffsetDateTime::now_utc();
         let admin = inside(store, a, &a.admin).await;
+        // Three copies, or the changes would never meet.
+        let copies = [
+            store.clone(),
+            another(&fixture).await,
+            another(&fixture).await,
+        ];
+        let mut in_turn = copies.iter().cycle();
         let mut tasks = JoinSet::new();
         for round in 0..3_u8 {
             let of = move |which: u8| [round * 10 + which + 1; 32];
@@ -927,11 +942,11 @@ mod tests {
                 (two.clone(), one_id),
                 (two.clone(), two_id),
             ] {
-                let store = store.clone();
+                let store = in_turn.next().unwrap().clone();
                 tasks.spawn(async move { store.end_key(&by, id, now).await.map(drop) });
             }
             for by in [one, two, admin.clone()] {
-                let (store, app) = (store.clone(), Ref::Id(a.app));
+                let (store, app) = (in_turn.next().unwrap().clone(), Ref::Id(a.app));
                 let change = titled(&format!("Title {round}"));
                 tasks.spawn(async move {
                     let done = store.change_app(&by, &app, None, &change, now).await;
@@ -974,7 +989,11 @@ mod tests {
         assert_eq!(fixture.database.value(left).await, "true");
 
         // Postgres counts them when a connection ends.
-        store.pool.close().await;
+        for copy in &copies {
+            for pool in [&copy.pool, &copy.reading.pool, &copy.changing.pool] {
+                pool.close().await;
+            }
+        }
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         let deadlocks = "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()";
         assert_eq!(fixture.database.value(deadlocks).await, "0");

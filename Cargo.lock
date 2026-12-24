@@ -1334,6 +1334,7 @@ name = "hallkeep-store"
 version = "0.0.0"
 dependencies = [
  "hallkeep-core",
+ "hallkeep-store",
  "serde_json",
  "sqlx",
  "thiserror 2.0.24",

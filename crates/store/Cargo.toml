@@ -22,8 +22,10 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+# For the tests that are a program of their own.
+hallkeep-store = { workspace = true, features = ["testing"] }
 # A proxy that loses the database at a chosen moment.
-tokio = { workspace = true, features = ["io-util"] }
+tokio = { workspace = true, features = ["io-util", "test-util"] }
 
 [lints]
 workspace = true

@@ -244,6 +244,8 @@ impl<S: Storage> Route<S> {
         let (needs, run) = match &self.does {
             Does::Me => {
                 self.query(&parts)?;
+                let body = read_body(&parts, body).await?;
+                Fields::of(body).done(Some(()))?;
                 self.once(&parts, names, &Map::new())?;
                 self.version(&parts)?;
                 return me::me(&app.storage, caller, now).await;

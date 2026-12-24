@@ -8,24 +8,31 @@ use std::time::Duration;
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::postgres::{PgArguments, PgConnectOptions, PgPoolOptions, PgRow};
 use sqlx::query::QueryAs;
-use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Executor, FromRow, PgConnection, Postgres};
+use sqlx::{
+    AssertSqlSafe, ConnectOptions, Connection, Executor, FromRow, PgConnection, PgPool, Postgres,
+};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
-use crate::Store;
 use crate::error::Error;
 use crate::scope::{Settings, System, limits};
+use crate::{Lane, Store};
 
 /// Any number will do, as long as every copy of the program uses the same one in a database.
 const SETUP_LOCK: i64 = 0x6861_6c6c_6b65_6570;
 const PATIENCE: Duration = Duration::from_secs(10);
-const CONNECTIONS: u32 = 10;
+/// How many connections one copy of the program opens at most, when nobody says.
+pub const USUAL_CONNECTIONS: u32 = 20;
+/// With fewer, a single organization could take all that there are for changes.
+pub const FEWEST_CONNECTIONS: u32 = 8;
+/// Of those, the ones for signing in. See [`Store::with_connections`].
+const CONNECTIONS: u32 = USUAL_CONNECTIONS / 2;
 /// How long a copy waits while another sets the database up, and longer than one that went away in
 /// the middle keeps it waiting.
 const SETUP_WAIT: Duration = Duration::from_secs(60);
 const SETUP_IDLE: Duration = Duration::from_secs(30);
 /// How long a connection of the pool may take to answer before it is given up. One that hangs says
 /// nothing, and the library would wait for it as long as the network does.
-const ANSWER_WAIT: Duration = Duration::from_secs(2);
+pub(crate) const ANSWER_WAIT: Duration = Duration::from_secs(2);
 
 fn migrations() -> Migrator {
     let mut migrations = sqlx::migrate!();
@@ -169,6 +176,16 @@ impl Store {
         Self::open_as(options(url)?, PATIENCE, CONNECTIONS, judge).await
     }
 
+    /// The same database over this many connections in all, none of which is open yet. A quarter is
+    /// for changes, a quarter for what the API reads, and the rest for signing in.
+    pub fn with_connections(&self, all: u32) -> Self {
+        let others = (all / 4).max(1);
+        let signing_in = all.saturating_sub(2 * others).max(1);
+        let options = PgConnectOptions::clone(&self.pool.connect_options());
+        Self::over_new(options, self.role, self.patience, [signing_in, others])
+    }
+
+    /// `connections` are those for signing in. There are half as many for changes, and for reading.
     pub(crate) async fn open_with(
         options: PgConnectOptions,
         patience: Duration,
@@ -187,32 +204,52 @@ impl Store {
         let (role, _) = prepare(&mut connection, true, SETUP_WAIT, judge).await?;
         // Nothing waits on how it closes.
         let _ = connection.close().await;
+        let connections = [connections, (connections / 2).max(1)];
+        Ok(Self::over_new(options, role, patience, connections))
+    }
 
-        let pool = PgPoolOptions::new()
-            .max_connections(connections)
-            .acquire_timeout(patience)
-            // Each transaction sets this again. It is set here too so that a statement outside one
-            // would find nothing, not everything.
-            .after_connect(move |connection, _| {
-                Box::pin(async move {
-                    connection.execute(AssertSqlSafe(role.set())).await?;
-                    Ok(())
-                })
-            })
-            // In place of the library's own check, which has no limit.
-            .test_before_acquire(false)
-            .before_acquire(|connection, _| Box::pin(answers(connection)))
-            // Whoever stopped waiting for a query left its answer to come. This waits for it, and
-            // lets go of a connection on which it does not.
-            .after_release(|connection, _| Box::pin(answers(connection)))
-            .connect_lazy_with(options);
-        Ok(Self {
+    fn over_new(
+        options: PgConnectOptions,
+        role: Role,
+        patience: Duration,
+        [signing_in, others]: [u32; 2],
+    ) -> Self {
+        let lane = |connections| Lane {
+            pool: pool(options.clone(), role, patience, connections),
+            open: Arc::default(),
+        };
+        let Lane { pool, open } = lane(signing_in);
+        Self {
             pool,
             role,
             patience,
-            open: Arc::default(),
-        })
+            open,
+            reading: lane(others),
+            changing: lane(others),
+            turns: Arc::default(),
+        }
     }
+}
+
+fn pool(options: PgConnectOptions, role: Role, patience: Duration, connections: u32) -> PgPool {
+    PgPoolOptions::new()
+        .max_connections(connections)
+        .acquire_timeout(patience)
+        // Each transaction sets this again. It is set here too so that a statement outside one
+        // would find nothing, not everything.
+        .after_connect(move |connection, _| {
+            Box::pin(async move {
+                connection.execute(AssertSqlSafe(role.set())).await?;
+                Ok(())
+            })
+        })
+        // In place of the library's own check, which has no limit.
+        .test_before_acquire(false)
+        .before_acquire(|connection, _| Box::pin(answers(connection)))
+        // Whoever stopped waiting for a query left its answer to come. This waits for it, and
+        // lets go of a connection on which it does not.
+        .after_release(|connection, _| Box::pin(answers(connection)))
+        .connect_lazy_with(options)
 }
 
 /// An error is what makes the pool drop the connection without a word to the other side.
