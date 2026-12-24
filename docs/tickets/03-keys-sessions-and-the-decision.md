@@ -33,11 +33,20 @@ The decision takes ids and reads through a trait that only `store` implements (a
 |---|---|
 | 04 | `Sessions` (start, step up, find by cookie, end) is a trait in `core`, so `signin` can use it. A browser that already has a session: end that one, `start_session` does not. Setup gives the first owner their role with `Acting::operator`, and calls `rotate_signing_keys` once the issuer exists. `serve` is there to be filled |
 | 04, 25 | An outside login alone must not be enough to change someone's own sign-in methods (ADR 0007). `Session` lists its proofs with their times; nothing checks this yet |
-| 05 | `decide_key` and `decide_inside` give an `Acting`, which says what it `may` do. A new key's role must not be above the caller's `role()` |
+| 05 | `decide_key` and `decide_inside` give an `Acting`, which says what it `may` do. The answer names the agent, not the key. A new agent's role must not be above the caller's `role()` |
 | 06 | `Tx<AsPerson>::record` writes `AppOpened` and `AppRefused`, and `Refused::places` says in which organizations' logs. `Granted::proofs` holds only what counts for the organization, so `amr` does not tell of another one |
 | 11 | A refresh after the browser's session is over is refused, since the decision needs an open session. That is the safe answer until offline access is decided |
 | 13 | Ending a membership takes its roles, groups and direct access away, so someone who comes back starts with nothing |
 | 15 | A decision took 6 ms (median of 500, release build, 2,000 members in each organization, database in a container on a busy Mac), where one query in a transaction took 1 ms. Half of it is Postgres working out the walls |
+
+**Checked**
+
+| | |
+|---|---|
+| Tests | 25 in `core` with 6 examples, of which 2 must not compile; 85 in `store`; 18 in `hallkeep`. `scripts/check` is clean, on Postgres 18 |
+| The decision against 20,000 random mixes of rows | Nobody disabled, ended or without access got in. In one run the mixes let in 433, and asked 243 to choose |
+| 50 step ups of one session at once | One wins |
+| By hand | `serve` without a key ring, with a missing file and with another ring: refused with what to do, and without a ring no table is made. With the right one it starts, makes the signing keys of an issuer, and stops on SIGTERM and ctrl-c |
 
 **Decided here**
 
@@ -47,6 +56,7 @@ The decision takes ids and reads through a trait that only `store` implements (a
 - *Two ways in:* someone is asked which organization whenever they have access through more than one, also when one of them still wants another proof.
 - *Owner and admin* have the same permissions. Only an owner makes, changes or ends an owner.
 - *A person's sign-ins to Hallkeep are in no organization's audit log,* because they would show it when its people are busy elsewhere. It sees its apps and its console being opened.
+- *A step up makes another session,* and an app session moves to it. The database allows that only to the session that says it replaces the old one, which `0002` adds to the walls of ticket 02.
 - *Ending someone's last membership ends their sessions.* The organization is not told whether it was the last.
 - *`serve` is new here* rather than in ticket 04, because "does not start without the key ring" needs something that starts.
 
@@ -55,6 +65,7 @@ The decision takes ids and reads through a trait that only `store` implements (a
 - A member who is offboarded in the same instant as they sign in to an app can leave an app session that is not marked as ended. It opens nothing: each use asks the decision again.
 - That only `store` implements what the decision reads through is checked by reading the source, so an alias of the trait's name would pass.
 - An owner disabled by an operator still counts as an owner. An organization cannot see that they are disabled.
+- A step up with the outside login of an organization the person is not in fails as `database_refused`, by the walls. The ticket for outside logins should say it better.
 - Disabling a person has no function yet. The decision and the sessions heed it.
 - Expired sessions are not removed yet.
 - The running program does not hold the signing keys yet. Ticket 06 reads them on the same timer.
