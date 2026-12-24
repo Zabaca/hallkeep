@@ -83,6 +83,18 @@ shown_id!(AppId);
 shown_id!(AppSessionId);
 shown_id!(AgentId);
 shown_id!(
+    /// An agent's key, which is not the secret in it.
+    KeyId
+);
+shown_id!(
+    /// Access that was given once, to a person or a group.
+    AccessId
+);
+shown_id!(
+    /// An entry of the audit log.
+    EntryId
+);
+shown_id!(
     /// What is kept between asking for a passkey and its answer. It is worth nothing in another
     /// browser.
     StepId

@@ -1,12 +1,16 @@
-//! Writing the audit log. An entry is written in the transaction of what it tells of, so there is
+//! The audit log. An entry is written in the transaction of what it tells of, so there is
 //! never one without the other: each `record` is on a transaction, and there is no other way.
 
-use hallkeep_core::{Actor, Event, Place};
+use hallkeep_core::{
+    Actor, Entry as Shown, EntryActor, EntryFilter, EntryId, Event, Listed, Page, Place,
+};
 use serde_json::Value;
-use sqlx::PgConnection;
+use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use crate::error::{Error, Result};
+use crate::manage::{listed, rows_of};
 use crate::scope::{AsPerson, InOrganization, System, Tx};
 
 impl Tx<InOrganization> {
@@ -17,6 +21,51 @@ impl Tx<InOrganization> {
         };
         entry.write(self.connection()).await
     }
+
+    /// The newest first. Whose page something happened in is not told.
+    pub(crate) async fn entries(
+        &mut self,
+        filter: &EntryFilter,
+        page: Page<EntryId>,
+    ) -> Result<Listed<Shown>> {
+        let rows = sqlx::query(
+            "SELECT id, at, kind, actor, actor_id, actor_name, reference, details::text
+            FROM audit_log WHERE organization_id = $1 AND ($2::uuid IS NULL OR id < $2)
+                AND ($4::text IS NULL OR kind = $4)
+                AND ($5::uuid IS NULL OR actor_id = $5)
+                AND ($6::uuid IS NULL OR jsonb_path_exists(
+                    details, '$.** ? (@ == $id)', jsonb_build_object('id', $6::text)))
+                AND ($7::timestamptz IS NULL OR at >= $7)
+                AND ($8::timestamptz IS NULL OR at < $8)
+            ORDER BY id DESC LIMIT $3",
+        )
+        .bind(self.organization())
+        .bind(page.after.map(EntryId::as_uuid))
+        .bind(rows_of(page))
+        .bind(&filter.kind)
+        .bind(filter.actor)
+        .bind(filter.about)
+        .bind(filter.from)
+        .bind(filter.until)
+        .fetch_all(self.connection())
+        .await?;
+        listed(rows, page.limit, shown)
+    }
+}
+
+fn shown(row: &PgRow) -> Result<Shown> {
+    Ok(Shown {
+        id: EntryId::from_uuid(row.try_get("id")?),
+        at: row.try_get("at")?,
+        kind: row.try_get("kind")?,
+        actor: EntryActor {
+            kind: row.try_get("actor")?,
+            id: row.try_get("actor_id")?,
+            name: row.try_get("actor_name")?,
+        },
+        reference: row.try_get("reference")?,
+        details: row.try_get("details")?,
+    })
 }
 
 impl Tx<AsPerson> {

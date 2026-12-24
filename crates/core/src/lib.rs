@@ -87,6 +87,8 @@
 mod access;
 mod audit;
 mod id;
+mod manage;
+mod oidc;
 mod record;
 mod roles;
 mod rules;
@@ -97,11 +99,17 @@ pub use access::{
     AccessRows, AccessStorage, AppRow, AppSessionRows, Choice, Decision, Granted, MembershipRow,
     Missing, OrganizationRow, Place, Reason, Refused, decide_access, decide_again, decide_inside,
 };
-pub use audit::{Actor, Event, Named};
+pub use audit::{Actor, Change, Entry, EntryActor, EntryFilter, Event, Named};
 pub use id::{
-    AgentId, AppId, AppSessionId, GroupId, IssuerId, MembershipId, OrganizationId, PersonId,
-    RequestId, RoleId, SessionId, StepId,
+    AccessId, AgentId, AppId, AppSessionId, EntryId, GroupId, IssuerId, KeyId, MembershipId,
+    OrganizationId, PersonId, RequestId, RoleId, SessionId, StepId,
 };
+pub use manage::{
+    App, AppChange, Failure, Grant, GrantFilter, Holder, Key, Listed, Made, Management, Member,
+    MemberFilter, Mention, NewApp, NewKey, ONCE_LASTS, OidcConnection, Once, Page, Ref, Thing,
+    Whoami,
+};
+pub use oidc::OidcAddresses;
 pub use record::{Group, NewGroup};
 pub use roles::{
     Acting, KeyRefused, KeyRow, KeyStorage, NotAllowed, Permission, Role, RoleChange, Standing,

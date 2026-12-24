@@ -285,13 +285,13 @@ impl Tx<AsPerson> {
 /// sending mail. Only a connection lost while saving is not tried again ([`Error::Interrupted`]).
 ///
 /// ```no_run
-/// # use hallkeep_core::{Group, NewGroup, OrganizationId};
+/// # use hallkeep_core::{Actor, Event, OrganizationId};
 /// # use hallkeep_store::{Result, Store};
-/// async fn add(store: &Store, id: OrganizationId, new: &NewGroup) -> Result<Group> {
+/// async fn note(store: &Store, id: OrganizationId, event: &Event) -> Result<()> {
 ///     store
 ///         .in_organization(id, |mut tx| async move {
-///             let group = tx.create_group(new).await?;
-///             Ok((tx, group))
+///             tx.record(Actor::System, event).await?;
+///             Ok((tx, ()))
 ///         })
 ///         .await
 /// }
@@ -416,7 +416,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
     use std::sync::{Arc, Mutex};
 
-    use hallkeep_core::NewGroup;
+    use hallkeep_core::{GroupId, NewGroup, Page};
     use sqlx::Row;
     use sqlx::postgres::PgConnectOptions;
     use time::OffsetDateTime;
@@ -565,8 +565,8 @@ mod tests {
             let result = fixture
                 .store
                 .in_organization(id, |mut tx| async move {
-                    tx.create_group(new).await?;
-                    let again = tx.create_group(new).await;
+                    tx.create_group(GroupId::new(), new).await?;
+                    let again = tx.create_group(GroupId::new(), new).await;
                     assert_eq!(again, Err(Error::Taken(Taken::Name)));
                     if !pass_over {
                         again?;
@@ -585,12 +585,16 @@ mod tests {
             let groups = fixture
                 .store
                 .in_organization(id, |mut tx| async move {
-                    let groups = tx.groups().await?;
+                    let all = Page {
+                        after: None,
+                        limit: 100,
+                    };
+                    let groups = tx.groups(all).await?;
                     Ok((tx, groups))
                 })
                 .await
                 .unwrap();
-            assert_eq!(groups.len(), 1);
+            assert_eq!(groups.items.len(), 1);
         }
     }
 
@@ -739,7 +743,7 @@ mod tests {
         let result = store
             .in_organization(fixture.a.organization, |mut tx| async move {
                 runs.fetch_add(1, SeqCst);
-                tx.create_group(new).await?;
+                tx.create_group(GroupId::new(), new).await?;
                 Ok((tx, ()))
             })
             .await;

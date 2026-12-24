@@ -1,11 +1,49 @@
-use hallkeep_core::{AgentId, KeyRow, KeyStorage, OrganizationId, Role};
+//! Agents and their keys.
+
+use hallkeep_core::{
+    AgentId, Key, KeyId, KeyRow, KeyStorage, Listed, Named, NewKey, OrganizationId, Page, Role,
+    Thing,
+};
 use sqlx::Row;
+use sqlx::postgres::PgRow;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
 use crate::access::role;
 use crate::error::Result;
+use crate::manage::{listed, missing, role_in, rows_of};
 use crate::scope::{InOrganization, System, Tx};
+
+/// $1 is the organization.
+macro_rules! select_keys {
+    ($rest:literal) => {
+        concat!(
+            "SELECT k.id, k.created_at, k.expires_at, least(k.ended_at, a.ended_at) AS ended_at,
+                k.last_used_at, a.id AS agent_id, a.name::text AS agent_name, r.key::text AS role
+            FROM keys k
+            JOIN agents a ON a.organization_id = k.organization_id AND a.id = k.agent_id
+            JOIN roles r ON r.organization_id = a.organization_id AND r.id = a.role_id
+            WHERE k.organization_id = $1 ",
+            $rest
+        )
+    };
+}
+
+fn read(row: &PgRow) -> Result<Key> {
+    Ok(Key {
+        id: KeyId::from_uuid(row.try_get("id")?),
+        agent: Named {
+            id: AgentId::from_uuid(row.try_get("agent_id")?),
+            name: row.try_get("agent_name")?,
+        },
+        role: role_in(row, "role")?,
+        created_at: row.try_get("created_at")?,
+        expires_at: row.try_get("expires_at")?,
+        ended_at: row.try_get("ended_at")?,
+        last_used_at: row.try_get("last_used_at")?,
+    })
+}
 
 impl KeyStorage for Store {
     async fn key_row(&self, hash: [u8; 32]) -> Result<Option<KeyRow>> {
@@ -62,5 +100,105 @@ impl Tx<InOrganization> {
         .fetch_optional(self.connection())
         .await?;
         Ok(name.map(|name| role(&name)).transpose()?)
+    }
+
+    pub(crate) async fn keys(&mut self, page: Page<KeyId>) -> Result<Listed<Key>> {
+        let rows = sqlx::query(select_keys!(
+            "AND ($2::uuid IS NULL OR k.id > $2) ORDER BY k.id LIMIT $3"
+        ))
+        .bind(self.organization())
+        .bind(page.after.map(KeyId::as_uuid))
+        .bind(rows_of(page))
+        .fetch_all(self.connection())
+        .await?;
+        listed(rows, page.limit, read)
+    }
+
+    pub(crate) async fn key(&mut self, id: KeyId) -> Result<Key> {
+        let row = sqlx::query(select_keys!("AND k.id = $2"))
+            .bind(self.organization())
+            .bind(id.as_uuid())
+            .fetch_optional(self.connection())
+            .await?;
+        read(&row.ok_or(missing(Thing::Key))?)
+    }
+
+    /// The agent that has this name now.
+    pub(crate) async fn agent_named(&mut self, name: &str) -> Result<Option<(AgentId, Role)>> {
+        let row = sqlx::query(
+            "SELECT a.id, r.key::text AS role FROM agents a
+            JOIN roles r ON r.organization_id = a.organization_id AND r.id = a.role_id
+            WHERE a.organization_id = $1 AND a.name = $2 AND a.ended_at IS NULL",
+        )
+        .bind(self.organization())
+        .bind(name)
+        .fetch_optional(self.connection())
+        .await?;
+        let Some(row) = row else { return Ok(None) };
+        let id = AgentId::from_uuid(row.try_get("id")?);
+        Ok(Some((id, role_in(&row, "role")?)))
+    }
+
+    pub(crate) async fn create_agent(&mut self, agent: &Named<AgentId>, role: Role) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO agents (organization_id, id, name, role_id)
+            SELECT organization_id, $2, $3, id FROM roles
+            WHERE organization_id = $1 AND app_id IS NULL AND key = $4",
+        )
+        .bind(self.organization())
+        .bind(agent.id.as_uuid())
+        .bind(&agent.name)
+        .bind(role.as_str())
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn create_key(
+        &mut self,
+        id: KeyId,
+        agent: AgentId,
+        new: &NewKey,
+    ) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO keys (organization_id, id, agent_id, hash, expires_at)
+            VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .bind(agent.as_uuid())
+        .bind(new.hash.as_slice())
+        .bind(new.expires_at)
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// False when it had ended before.
+    pub(crate) async fn mark_key_ended(&mut self, id: KeyId, now: OffsetDateTime) -> Result<bool> {
+        let ended = sqlx::query(
+            "UPDATE keys SET ended_at = $3
+            WHERE organization_id = $1 AND id = $2 AND ended_at IS NULL",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .bind(now)
+        .execute(self.connection())
+        .await?;
+        Ok(ended.rows_affected() == 1)
+    }
+
+    pub(crate) async fn key_used(&mut self, hash: &[u8; 32], now: OffsetDateTime) -> Result<()> {
+        sqlx::query(
+            "UPDATE keys SET last_used_at = $3
+            WHERE organization_id = $1 AND hash = $2
+                AND (last_used_at IS NULL OR last_used_at < $3)",
+        )
+        .bind(self.organization())
+        .bind(hash.as_slice())
+        .bind(now)
+        .execute(self.connection())
+        .await?;
+        Ok(())
     }
 }

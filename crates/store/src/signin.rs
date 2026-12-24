@@ -440,7 +440,7 @@ impl Store {
         .await
     }
 
-    /// Removes links, passkey steps and requests whose time is over, and says how many.
+    /// Removes links, passkey steps, requests and what was created once, when their time is over, and says how many.
     pub async fn remove_expired(&self) -> Result<u64> {
         self.system(System::Upkeep, |mut tx| async move {
             let mut removed = 0;
@@ -449,6 +449,7 @@ impl Store {
                 "DELETE FROM recovery_links WHERE expires_at < now()",
                 "DELETE FROM passkey_steps WHERE expires_at < now()",
                 "DELETE FROM pending_requests WHERE expires_at < now()",
+                "DELETE FROM created_once WHERE expires_at < now()",
             ] {
                 removed += sqlx::query(sql)
                     .execute(tx.connection())

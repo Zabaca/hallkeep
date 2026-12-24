@@ -68,6 +68,11 @@ impl Role {
         self.permissions().contains(&permission)
     }
 
+    /// Whether someone with this role may hand out the other one, or take it away.
+    pub fn reaches(self, other: Self) -> bool {
+        other <= self
+    }
+
     /// The key the role is stored under.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -297,6 +302,13 @@ mod tests {
             assert!(!Role::Member.may(*permission));
             assert!(Role::Admin.may(*permission));
         }
+    }
+
+    #[test]
+    fn a_role_reaches_those_up_to_itself() {
+        assert!(Role::Admin.reaches(Role::Auditor));
+        assert!(Role::Admin.reaches(Role::Admin));
+        assert!(!Role::Admin.reaches(Role::Owner));
     }
 
     #[test]

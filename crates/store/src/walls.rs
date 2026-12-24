@@ -24,6 +24,7 @@ app_sessions      | su   | siu  | su   |      | find_token s
 apps              | siud | s    |      |      | find_app s
 audit_log         | si   | i    | i    |      | operator si, upkeep si
 auth_codes        | su   | siu  | su   |      | find_token s
+created_once      | siud |      |      |      |
 group_members     | siud | s    |      |      |
 groups            | siud | s    |      |      |
 invitations       | siud |      |      |      | find_invitation s
@@ -1281,6 +1282,7 @@ async fn a_purpose_finds_only_what_it_is_for() {
         "recovery_links",
         "passkey_steps",
         "pending_requests",
+        "created_once",
     ];
     for table in expired {
         let sql = format!("DELETE FROM {table}");

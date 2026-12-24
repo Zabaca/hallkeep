@@ -620,11 +620,15 @@ mod tests {
         let id = OrganizationId::new();
         let found = store
             .in_organization(id, |mut tx| async move {
-                let groups = tx.groups().await?;
+                let all = hallkeep_core::Page {
+                    after: None,
+                    limit: 100,
+                };
+                let groups = tx.groups(all).await?;
                 Ok((tx, groups))
             })
             .await;
-        assert_eq!(found, Ok(Vec::new()));
+        assert_eq!(found.unwrap().items, []);
     }
 
     #[tokio::test]

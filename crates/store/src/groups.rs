@@ -1,70 +1,107 @@
-use hallkeep_core::{Group, GroupId, NewGroup};
-use sqlx::FromRow;
+//! Groups, and who is in them.
+
+use hallkeep_core::{Group, GroupId, Listed, MembershipId, NewGroup, Page, Ref, Thing};
+use sqlx::Row;
 use sqlx::postgres::PgRow;
-use sqlx::{Error as SqlError, Row};
 
 use crate::error::Result;
+use crate::manage::{id_and_name, listed, missing, rows_of};
 use crate::scope::{InOrganization, Tx};
 
-struct Read(Group);
-
-impl FromRow<'_, PgRow> for Read {
-    fn from_row(row: &PgRow) -> Result<Self, SqlError> {
-        Ok(Self(Group {
-            id: GroupId::from_uuid(row.try_get("id")?),
-            name: row.try_get("name")?,
-            title: row.try_get("title")?,
-            external_id: row.try_get("external_id")?,
-            created_at: row.try_get("created_at")?,
-        }))
-    }
+fn read(row: &PgRow) -> Result<Group> {
+    Ok(Group {
+        id: GroupId::from_uuid(row.try_get("id")?),
+        name: row.try_get("name")?,
+        title: row.try_get("title")?,
+        external_id: row.try_get("external_id")?,
+        created_at: row.try_get("created_at")?,
+    })
 }
 
 /// Every query names the organization, which it has from the transaction. That is the first of the
 /// two refusals, and the walls are the second.
 impl Tx<InOrganization> {
-    pub async fn create_group(&mut self, new: &NewGroup) -> Result<Group> {
-        let Read(group) = sqlx::query_as(
+    pub(crate) async fn create_group(&mut self, id: GroupId, new: &NewGroup) -> Result<Group> {
+        let row = sqlx::query(
             "INSERT INTO groups (organization_id, id, name, title, external_id)
             VALUES ($1, $2, $3, $4, $5)
-            RETURNING id, name, title, external_id, created_at",
+            RETURNING id, name::text, title::text, external_id, created_at",
         )
         .bind(self.organization())
-        .bind(GroupId::new().as_uuid())
+        .bind(id.as_uuid())
         .bind(&new.name)
         .bind(&new.title)
         .bind(&new.external_id)
         .fetch_one(self.connection())
         .await?;
-        Ok(group)
+        read(&row)
     }
 
-    /// None when there is no such group here, also when another organization has it.
-    pub async fn group(&mut self, id: GroupId) -> Result<Option<Group>> {
-        let group: Option<Read> = sqlx::query_as(
-            "SELECT id, name, title, external_id, created_at
-            FROM groups WHERE organization_id = $1 AND id = $2",
+    /// Not found when there is no such group here, also when another organization has it.
+    pub(crate) async fn group(&mut self, group: &Ref<GroupId>) -> Result<Group> {
+        let (id, name) = id_and_name(group, GroupId::as_uuid);
+        let row = sqlx::query(
+            "SELECT id, name::text, title::text, external_id, created_at
+            FROM groups WHERE organization_id = $1 AND (id = $2 OR name = $3)",
         )
         .bind(self.organization())
-        .bind(id.as_uuid())
+        .bind(id)
+        .bind(name)
         .fetch_optional(self.connection())
         .await?;
-        Ok(group.map(|Read(group)| group))
+        read(&row.ok_or(missing(Thing::Group))?)
     }
 
-    pub async fn groups(&mut self) -> Result<Vec<Group>> {
-        let groups: Vec<Read> = sqlx::query_as(
-            "SELECT id, name, title, external_id, created_at
-            FROM groups WHERE organization_id = $1 ORDER BY name",
+    pub(crate) async fn groups(&mut self, page: Page<GroupId>) -> Result<Listed<Group>> {
+        let rows = sqlx::query(
+            "SELECT id, name::text, title::text, external_id, created_at FROM groups
+            WHERE organization_id = $1 AND ($2::uuid IS NULL OR id > $2) ORDER BY id LIMIT $3",
         )
         .bind(self.organization())
+        .bind(page.after.map(GroupId::as_uuid))
+        .bind(rows_of(page))
         .fetch_all(self.connection())
         .await?;
-        Ok(groups.into_iter().map(|Read(group)| group).collect())
+        listed(rows, page.limit, read)
+    }
+
+    pub(crate) async fn add_group_member(
+        &mut self,
+        group: GroupId,
+        member: MembershipId,
+    ) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO group_members (organization_id, group_id, membership_id)
+            VALUES ($1, $2, $3)",
+        )
+        .bind(self.organization())
+        .bind(group.as_uuid())
+        .bind(member.as_uuid())
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// False when they were not in it.
+    pub(crate) async fn remove_group_member(
+        &mut self,
+        group: GroupId,
+        member: MembershipId,
+    ) -> Result<bool> {
+        let removed = sqlx::query(
+            "DELETE FROM group_members
+            WHERE organization_id = $1 AND group_id = $2 AND membership_id = $3",
+        )
+        .bind(self.organization())
+        .bind(group.as_uuid())
+        .bind(member.as_uuid())
+        .execute(self.connection())
+        .await?;
+        Ok(removed.rows_affected() == 1)
     }
 
     /// Removes the group with the access given to it. False when there is no such group here.
-    pub async fn remove_group(&mut self, id: GroupId) -> Result<bool> {
+    pub(crate) async fn remove_group(&mut self, id: GroupId) -> Result<bool> {
         let removed = sqlx::query("DELETE FROM groups WHERE organization_id = $1 AND id = $2")
             .bind(self.organization())
             .bind(id.as_uuid())
@@ -82,6 +119,11 @@ mod tests {
     use crate::testing::{Fixture, TestDatabase};
     use crate::{Store, setup};
 
+    const ALL: Page<GroupId> = Page {
+        after: None,
+        limit: 100,
+    };
+
     fn new(name: &str) -> NewGroup {
         NewGroup {
             name: name.to_owned(),
@@ -93,8 +135,8 @@ mod tests {
     async fn list(store: &Store, id: OrganizationId) -> Vec<Group> {
         store
             .in_organization(id, |mut tx| async move {
-                let groups = tx.groups().await?;
-                Ok((tx, groups))
+                let groups = tx.groups(ALL).await?;
+                Ok((tx, groups.items))
             })
             .await
             .unwrap()
@@ -107,7 +149,7 @@ mod tests {
         let created = fixture
             .store
             .in_organization(a, |mut tx| async move {
-                let group = tx.create_group(new).await?;
+                let group = tx.create_group(GroupId::new(), new).await?;
                 Ok((tx, group))
             })
             .await
@@ -117,22 +159,20 @@ mod tests {
         assert_eq!(created.external_id.as_deref(), Some("crm-7"));
         let names: Vec<_> = list(&fixture.store, a).await;
         assert_eq!(names.len(), 2);
-        assert_eq!(names[0], created);
+        assert_eq!(names[1], created);
 
+        let by_name = &Ref::Name("sales".to_owned());
         let (found, removed, again) = fixture
             .store
             .in_organization(a, |mut tx| async move {
-                let found = tx.group(created.id).await?;
+                let found = tx.group(by_name).await?;
                 let removed = tx.remove_group(created.id).await?;
                 let again = tx.remove_group(created.id).await?;
                 Ok((tx, (found, removed, again)))
             })
             .await
             .unwrap();
-        assert_eq!(
-            (found.map(|g| g.id), removed, again),
-            (Some(names[0].id), true, false)
-        );
+        assert_eq!((found, removed, again), (names[1].clone(), true, false));
         assert_eq!(list(&fixture.store, a).await.len(), 1);
     }
 
@@ -150,13 +190,13 @@ mod tests {
         let theirs = b.group;
         let answer = store
             .in_organization(a.organization, |mut tx| async move {
-                let found = tx.group(theirs).await?;
+                let found = tx.group(&Ref::Id(theirs)).await;
                 let removed = tx.remove_group(theirs).await?;
                 Ok((tx, (found, removed)))
             })
             .await
             .unwrap();
-        assert_eq!(answer, (None, false));
+        assert_eq!(answer, (Err(missing(Thing::Group)), false));
         let groups = list(&store, a.organization).await;
         assert_eq!(groups.iter().map(|g| g.id).collect::<Vec<_>>(), [a.group]);
         assert_eq!(list(&store, b.organization).await.len(), 1);
