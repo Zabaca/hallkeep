@@ -2,6 +2,8 @@
 .name {
   /* A direction mark inside a name does not reorder the sentence around it. */
   unicode-bidi: isolate;
+  /* One without spaces breaks where it must. */
+  overflow-wrap: anywhere;
   font-weight: 650;
   color: var(--name);
 }

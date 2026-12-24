@@ -1,0 +1,27 @@
+/*
+ * Around what someone did. What they did is in the `told` of the area that it is about; here is only
+ * what is about none.
+ */
+export const words = {
+  told: {
+    organization_made: "made {organization}",
+    recovery_link_made: "made a link with which {owner} can add a new passkey",
+  },
+  you: "You",
+  operator: "Whoever runs Hallkeep",
+  system: "Hallkeep",
+  someone: "Someone",
+  and: " and ",
+  /** Why an app did not open, by the API's word for it. */
+  reasons: {
+    person_disabled: "their sign-in is turned off",
+    app_off: "the app is turned off",
+    not_a_member: "they are not a member here",
+    membership_ended: "their membership has ended",
+    no_access: "they were not given access",
+    sign_in_missing: "they had to sign in again",
+    another_way_missing: "they had to sign in another way",
+    sign_in_method_missing: "they had to sign in with a method that is asked for here",
+    second_step_missing: "a second step is asked for here",
+  } as Record<string, string>,
+} as const;

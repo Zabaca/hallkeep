@@ -87,6 +87,10 @@ code,
 [tabindex="-1"]:focus-visible {
   outline-style: none;
 }
+/* What React Aria would put in the page by itself: see index.html. */
+[data-react-aria-pressable] {
+  touch-action: pan-x pan-y pinch-zoom;
+}
 .soft {
   color: var(--ink-soft);
 }

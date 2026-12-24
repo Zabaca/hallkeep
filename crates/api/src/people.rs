@@ -13,7 +13,7 @@ use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{text, wrong};
 use crate::problem::Problem;
-use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, page};
+use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, page, search};
 use crate::shown::{List, RoleShown, Short};
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
@@ -28,6 +28,12 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             list,
         )
         .lists(&[
+            Parameter {
+                name: "search",
+                what: "Only who is called something like this. Every word has to be somewhere in their name or their address, in capitals or not.",
+                example: "robin",
+                takes: Takes::Text,
+            },
             Parameter {
                 name: "address",
                 what: "Only who has this email address, in capitals or not.",
@@ -110,6 +116,7 @@ pub fn listed(people: hallkeep_core::Listed<Member>) -> Answer {
 async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let mut query = std::mem::take(&mut call.query);
     let page = page(&mut query, MembershipId::from_uuid);
+    let search = search(&mut query);
     let address = query.may("address", |value| {
         let address = text(value)?;
         if address.contains('\0') {
@@ -135,6 +142,7 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         }
     };
     let filter = MemberFilter {
+        search,
         address,
         group,
         ended: ended.unwrap_or(false),

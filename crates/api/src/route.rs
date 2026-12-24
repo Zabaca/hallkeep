@@ -15,7 +15,7 @@ use axum::extract::{Path, Request};
 use axum::http::request::Parts;
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use hallkeep_core::{Acting, Once, Page, Permission, Ref, Thing};
+use hallkeep_core::{Acting, Once, Page, Permission, Ref, Thing, Words};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
@@ -34,6 +34,7 @@ use crate::{App, Storage, json, me, rules};
 const ANSWERED_WITHIN: Duration = Duration::from_secs(15);
 const LONGEST_BODY: usize = 64 * 1024;
 const LONGEST_ONCE: usize = 200;
+const LONGEST_SEARCH: usize = 200;
 const USUAL_LIMIT: u16 = 50;
 const HIGHEST_LIMIT: u16 = 200;
 
@@ -540,6 +541,33 @@ pub fn an_id<I>(value: &Value, id: fn(Uuid) -> I, from: &str) -> Read<I> {
         },
         |uuid| Ok(id(uuid)),
     )
+}
+
+/// What a list is searched by.
+pub const SEARCH: Parameter = Parameter {
+    name: "search",
+    what: "Only what is called something like this. Every word has to be somewhere in the short name or the title, in capitals or not.",
+    example: "graf",
+    takes: Takes::Text,
+};
+
+pub fn search(query: &mut Fields) -> Option<Words> {
+    query.may("search", |value| {
+        let words = crate::fields::text(value)?;
+        if words.contains('\0') || words.trim().is_empty() {
+            return wrong(
+                "There is nothing in this to look for.",
+                "Give a part of what it is called, or leave this out to see all of them.",
+            );
+        }
+        if words.chars().count() > LONGEST_SEARCH {
+            return wrong(
+                format!("This is longer than {LONGEST_SEARCH} characters."),
+                "Give a part of what it is called.",
+            );
+        }
+        Ok(Words(words.split_whitespace().map(str::to_owned).collect()))
+    })
 }
 
 /// An id or a short name in a parameter or a body.

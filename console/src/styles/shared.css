@@ -29,6 +29,27 @@
     flex: 1 1 auto;
   }
 }
+/* The parts of a page, and what stands closer together in one. */
+.stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-7);
+}
+.stack-tight {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-4);
+}
+.bad {
+  color: var(--bad);
+}
 @keyframes spin {
   to {
     rotate: 1turn;
@@ -40,6 +61,7 @@
   background: var(--sheet);
   color: var(--ink);
   overflow: auto;
+  overscroll-behavior: contain;
 }
 @media (prefers-reduced-motion: no-preference) {
   .popover[data-entering] {
@@ -71,6 +93,15 @@
   align-items: center;
   padding-block: var(--space-3);
   cursor: pointer;
+}
+@media (max-width: 53.75rem) {
+  .check {
+    grid-template-columns: 1.5rem minmax(0, 1fr);
+    row-gap: 0;
+  }
+  .check .soft {
+    grid-column: 2;
+  }
 }
 .check + .check {
   border-block-start: 1px solid var(--rule);

@@ -8,7 +8,8 @@ import {
   useRef,
   useState,
 } from "react";
-import type { Problem } from "../lib/problem.ts";
+import { isLeaving } from "../lib/leaving.ts";
+import { atField, besides, type Problem } from "../lib/problem.ts";
 import { useAction } from "../lib/use-action.ts";
 import { type Act, Button, type Tone } from "./Button.tsx";
 import { words } from "./Form.words.ts";
@@ -26,7 +27,7 @@ const FormContext = createContext<FormState>({ problem: undefined, register: () 
 const useFieldProblem = (name: string): Problem | undefined => {
   const { problem, register } = useContext(FormContext);
   useEffect(() => register(name), [register, name]);
-  return problem?.field === name ? problem : undefined;
+  return problem === undefined ? undefined : atField(problem, name);
 };
 
 /**
@@ -70,10 +71,11 @@ export const Form = ({
   }, []);
 
   useEffect(() => {
-    const field = action.problem?.field;
-    if (field === undefined) return;
-    const element = form.current?.querySelector<HTMLElement>(`[name="${CSS.escape(field)}"]`);
-    if (element === null || element === undefined) return;
+    const failed = action.problem;
+    if (failed === undefined) return;
+    const inputs = form.current?.querySelectorAll<HTMLInputElement>("[name]") ?? [];
+    const element = [...inputs].find((input) => atField(failed, input.name) !== undefined);
+    if (element === undefined) return;
     for (
       let box = element.closest("details");
       box;
@@ -86,12 +88,15 @@ export const Form = ({
 
   useEffect(() => {
     if (!unsaved) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    const warn = (event: BeforeUnloadEvent) => {
+      if (!isLeaving()) event.preventDefault();
+    };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [unsaved]);
 
-  const atField = problem?.field !== undefined && (fields.get(problem.field) ?? 0) > 0;
+  const shown = [...fields].filter(([, count]) => count > 0).map(([name]) => name);
+  const rest = problem === undefined ? undefined : besides(problem, shown);
 
   return (
     <FormContext value={{ problem, register }}>
@@ -106,7 +111,7 @@ export const Form = ({
         }}
       >
         {children}
-        {problem !== undefined && !atField && <ProblemView problem={problem} />}
+        {rest !== undefined && <ProblemView problem={rest} />}
         <div className="buttons">
           <Button type="submit" tone={tone} busy={action.busy} busyLabel={submit.busyLabel}>
             {submit.label}

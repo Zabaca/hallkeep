@@ -1,13 +1,17 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
+import { hold } from "../lib/holding.ts";
 import { Button } from "./Button.tsx";
 import { CopyButton } from "./CopyButton.tsx";
 import { words } from "./SecretOnce.words.ts";
+import "./Confirm.css";
 import "./SecretOnce.css";
 import "./Waiting.css";
 
 /**
  * A secret, the one time it can be seen. Once the person says they have it, it is taken out
- * of the page; leaving before that asks first. It waits for them, so it is in the accent.
+ * of the page. Before that, whatever would close it asks first: another page of the console, Escape,
+ * the browser's back, and closing the tab. It waits for them, so it is in the accent.
  */
 export const SecretOnce = ({
   label,
@@ -22,6 +26,9 @@ export const SecretOnce = ({
   const [keptValue, setKeptValue] = useState<string>();
   const kept = keptValue === value;
   const after = useRef<HTMLParagraphElement>(null);
+  /** Where they were going when they were asked. */
+  const [going, setGoing] = useState<{ go: () => void }>();
+  const release = useRef(() => {});
   const id = useId();
 
   useEffect(() => {
@@ -31,7 +38,11 @@ export const SecretOnce = ({
     }
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
+    release.current = hold((go) => setGoing({ go }));
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      release.current();
+    };
   }, [kept]);
 
   if (kept) {
@@ -53,6 +64,7 @@ export const SecretOnce = ({
         <Button
           tone="main"
           onClick={() => {
+            release.current();
             setKeptValue(value);
             onKept?.();
           }}
@@ -60,6 +72,33 @@ export const SecretOnce = ({
           {words.keep}
         </Button>
       </div>
+      <ModalOverlay
+        className="overlay"
+        isOpen={going !== undefined}
+        onOpenChange={(open) => !open && setGoing(undefined)}
+      >
+        <Modal className="modal">
+          <Dialog role="alertdialog" className="dialog">
+            <Heading slot="title">{words.leaving.title(label)}</Heading>
+            <p>{words.leaving.detail}</p>
+            <div className="buttons">
+              <Button
+                tone="danger"
+                onClick={() => {
+                  release.current();
+                  setGoing(undefined);
+                  going?.go();
+                }}
+              >
+                {words.leaving.go}
+              </Button>
+              <Button tone="main" autoFocus onClick={() => setGoing(undefined)}>
+                {words.leaving.stay(label)}
+              </Button>
+            </div>
+          </Dialog>
+        </Modal>
+      </ModalOverlay>
     </section>
   );
 };

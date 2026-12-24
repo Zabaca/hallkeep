@@ -23,7 +23,7 @@ pub enum Error {
     Busy,
     /// As many requests wait for someone to sign in as may. Nothing was done.
     #[error(
-        "{} sign-ins to apps were begun and not finished, which is as many as Hallkeep keeps, and no more are begun until some are over. Each is over after an hour. If people did not begin them, look for who sends so many visitors to /oauth/authorize.",
+        "{} sign-ins were begun and not finished, which is as many as Hallkeep keeps, and no more are begun until some are over. Each is over after an hour. If people did not begin them, look for who sends so many visitors to /oauth/authorize or /console/_sign-in.",
         REQUESTS_IN_ALL
     )]
     TooManyWaiting,

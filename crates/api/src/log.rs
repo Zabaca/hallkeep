@@ -53,6 +53,12 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
                 takes: Takes::Id,
             },
             Parameter {
+                name: "reference",
+                what: "Only what a person was shown this reference for, when something went wrong for them.",
+                example: "7KQ2-M4XD",
+                takes: Takes::Text,
+            },
+            Parameter {
                 name: "from",
                 what: "Only from this time on.",
                 example: "2027-01-10T00:00:00Z",
@@ -404,6 +410,21 @@ fn kind(value: &Value) -> Read<String> {
     )
 }
 
+/// As somebody types it who was told it: in small letters, without the hyphen, or with one of the
+/// letters that a reference never has because they look like a digit.
+fn reference(value: &Value) -> Read<String> {
+    let sent = text(value)?.trim().replace('-', "").to_ascii_uppercase();
+    let mut sent = sent.replace('O', "0").replace(['I', 'L'], "1");
+    if sent.len() == 8 && sent.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        sent.insert(4, '-');
+        return Ok(sent);
+    }
+    wrong(
+        "This is not a reference.",
+        "Give the one that the person was shown, such as 7KQ2-M4XD.",
+    )
+}
+
 fn moment(value: &Value) -> Read<OffsetDateTime> {
     // A plus that is not written %2B arrives as a space.
     let sent = text(value)?.replace(' ', "+");
@@ -429,6 +450,7 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         kind: query.may("kind", kind),
         actor: query.may("actor", |value| an_id(value, |id| id, WHO)),
         about: query.may("about", |value| an_id(value, |id| id, WHO)),
+        reference: query.may("reference", reference),
         from: query.may("from", moment),
         until: query.may("until", moment),
     };

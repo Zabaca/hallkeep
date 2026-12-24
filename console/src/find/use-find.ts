@@ -1,0 +1,96 @@
+import { useEffect, useState } from "react";
+import type { Api } from "../api/client.ts";
+import { type Organization, useApi, useOrganization } from "../api/organization.ts";
+import { MOST_FOUND } from "../app/area.ts";
+import { addressIn, areas } from "../app/areas.ts";
+import type { Found, FoundGroup } from "../frame/FindLine.tsx";
+import { type Load, loading, ready } from "../lib/load.ts";
+import { toProblem } from "../lib/problem.ts";
+import { matches } from "./match.ts";
+import { words } from "./use-find.words.ts";
+
+/** How long somebody has stopped typing before the server is asked. */
+const PAUSE = 180;
+
+/** What a person may do here, and where they may go. The id is the address. */
+const jobsFor = (organization: Organization, typed: string): Found[] => {
+  const all = areas.filter((area) => organization.may(area.needs));
+  const jobs = all.flatMap((area) =>
+    (area.jobs ?? [])
+      .filter((job) => organization.may(job.needs))
+      .map((job) => ({ ...job, text: `${job.title} ${job.words ?? ""}` })),
+  );
+  const pages = all
+    .filter((area) => area.screen !== undefined)
+    .map((area) => ({
+      title: words.goTo(area.title),
+      to: area.path,
+      text: words.goTo(area.title),
+    }));
+  const asked = typed.trim() === "";
+  return [...jobs, ...pages]
+    .filter((one) => asked || matches(typed, one.text))
+    .map((one) => ({ id: addressIn(organization.name, one.to), kind: "job", title: one.title }));
+};
+
+const look = async (
+  api: Api,
+  organization: Organization,
+  typed: string,
+  signal: AbortSignal,
+): Promise<FoundGroup[]> => {
+  const search = typed.trim().split(/\s+/).join(" ").slice(0, 200);
+  const all = areas
+    .flatMap((area) => area.finds ?? [])
+    .filter((one) => organization.may(one.needs) && one.when?.(search) !== false)
+    .sort((a, b) => a.order - b.order);
+  const answers = await Promise.allSettled(all.map((one) => one.look(api, search, signal)));
+  const failed = answers.find((one) => one.status === "rejected");
+  if (failed !== undefined && answers.every((one) => one.status === "rejected")) {
+    throw failed.reason;
+  }
+  return all.flatMap(({ title }, at) => {
+    const answer = answers[at];
+    if (answer?.status !== "fulfilled") return [{ title, items: [], missed: true }];
+    const { items, more } = answer.value;
+    // Whose name begins with it stands before whose address or middle has it.
+    const first = items.toSorted((a, b) => +matches(typed, b.title) - +matches(typed, a.title));
+    return [{ title: more ? words.more(title, MOST_FOUND) : title, items: first }];
+  });
+};
+
+/** What the line finds for what was typed: names by the server, and what can be done by its words. */
+export const useFind = (typed: string): Load<FoundGroup[]> => {
+  const organization = useOrganization();
+  const api = useApi();
+  const [found, setFound] = useState<Load<FoundGroup[]>>(loading);
+  const [tries, setTries] = useState(0);
+  const nothing = typed.trim() === "";
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another try asks the same again
+  useEffect(() => {
+    if (nothing) {
+      setFound(loading);
+      return;
+    }
+    const stop = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const got = await look(api, organization, typed, stop.signal);
+        if (!stop.signal.aborted) setFound(ready(got));
+      } catch (thrown) {
+        if (stop.signal.aborted) return;
+        const retry = () => setTries((before) => before + 1);
+        setFound({ state: "failed", problem: toProblem(thrown), retry });
+      }
+    }, PAUSE);
+    return () => {
+      stop.abort();
+      clearTimeout(timer);
+    };
+  }, [api, organization, typed, nothing, tries]);
+
+  const jobs = { title: nothing ? words.can : words.jobs, items: jobsFor(organization, typed) };
+  if (nothing) return ready([jobs]);
+  return found.state === "ready" ? ready([...found.value, jobs]) : found;
+};

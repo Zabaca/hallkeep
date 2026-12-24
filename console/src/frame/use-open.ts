@@ -1,17 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react";
-
-const changed = new Set<() => void>();
-const tell = () => {
-  for (const listener of changed) listener();
-};
-const subscribe = (listener: () => void) => {
-  changed.add(listener);
-  window.addEventListener("popstate", listener);
-  return () => {
-    changed.delete(listener);
-    window.removeEventListener("popstate", listener);
-  };
-};
+import { subscribeAddress, tellAddress } from "../lib/address-bar.ts";
+import { unlessHeld } from "../lib/holding.ts";
 
 /** Set on the history entry that opening added, so that closing knows it can go back. */
 const pushed = "hallkeepOpened";
@@ -25,7 +14,7 @@ let closing = false;
  */
 export const useOpen = (param = "open") => {
   const open = useSyncExternalStore(
-    subscribe,
+    subscribeAddress,
     () => new URLSearchParams(window.location.search).get(param) ?? undefined,
   );
 
@@ -35,14 +24,16 @@ export const useOpen = (param = "open") => {
       const already = url.searchParams.get(param);
       if (already === id) return;
       url.searchParams.set(param, id);
-      if (already === null) window.history.pushState({ [pushed]: true }, "", url);
-      else window.history.replaceState(window.history.state, "", url);
-      tell();
+      unlessHeld(() => {
+        if (already === null) window.history.pushState({ [pushed]: true }, "", url);
+        else window.history.replaceState(window.history.state, "", url);
+        tellAddress();
+      });
     },
     [param],
   );
 
-  const close = useCallback(() => {
+  const closeNow = useCallback(() => {
     const state = window.history.state as Record<string, unknown> | null;
     if (state?.[pushed] === true) {
       if (closing) return;
@@ -54,8 +45,10 @@ export const useOpen = (param = "open") => {
     const url = new URL(window.location.href);
     url.searchParams.delete(param);
     window.history.replaceState(null, "", url);
-    tell();
+    tellAddress();
   }, [param]);
+
+  const close = useCallback(() => unlessHeld(closeNow), [closeNow]);
 
   return { open, show, close };
 };

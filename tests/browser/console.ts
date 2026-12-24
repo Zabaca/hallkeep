@@ -1,0 +1,136 @@
+// The console with something in it, for its tests.
+
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Page } from "@playwright/test";
+import { type Hallkeep, setUp, test } from "./hallkeep.ts";
+
+export const title = (page: Page) => page.getByRole("heading", { level: 1 });
+export const beside = (page: Page) => page.locator("section.leaf-thing");
+
+/** Asks the API as the person who is signed in in this browser. */
+export async function ask<T = { id: string }>(
+  page: Page,
+  hallkeep: Hallkeep,
+  method: "GET" | "POST" | "PATCH" | "DELETE",
+  path: string,
+  data?: object,
+): Promise<T> {
+  const answer = await page.request.fetch(
+    `${hallkeep.address}/api/v1/organizations/northwind-dental${path}`,
+    { method, headers: { origin: hallkeep.address }, ...(data === undefined ? {} : { data }) },
+  );
+  expect(answer.ok(), `${method} ${path}: ${await answer.text()}`).toBe(true);
+  return (answer.status() === 204 ? undefined : await answer.json()) as T;
+}
+
+/** Makes people members, as somebody who was invited would be, and gives the ids of their places. */
+export async function addPeople(
+  hallkeep: Hallkeep,
+  people: { name: string; address: string }[],
+): Promise<Map<string, string>> {
+  const rows = people.map((one) => ({ ...one, person: crypto.randomUUID(), id: crypto.randomUUID() }));
+  const db = hallkeep.database;
+  await db`INSERT INTO people (id, name)
+    SELECT * FROM unnest(${rows.map((one) => one.person)}::uuid[], ${rows.map((one) => one.name)}::text[])`;
+  await db`INSERT INTO memberships (id, organization_id, person_id, name, address)
+    SELECT one.id, o.id, one.person, one.name, one.address FROM organizations o, unnest(
+      ${rows.map((one) => one.id)}::uuid[], ${rows.map((one) => one.person)}::uuid[],
+      ${rows.map((one) => one.name)}::text[], ${rows.map((one) => one.address)}::text[]
+    ) AS one (id, person, name, address)`;
+  return new Map(rows.map((one) => [one.name, one.id]));
+}
+
+const NAMES = ["Ana Duarte", "Jonas Weber", "Mina Okafor", "Priya Natarajan", "Sam Whitlock", "Tomas Lind"];
+
+/** A small practice: six people beside the owner, three groups and four apps. */
+export async function northwind(hallkeep: Hallkeep, page: Page) {
+  await setUp(hallkeep, page);
+  const people = await addPeople(
+    hallkeep,
+    NAMES.map((name) => ({
+      name,
+      address: `${name.toLowerCase().replace(" ", ".")}@example.com`,
+    })),
+  );
+  const groups = new Map<string, string>();
+  for (const [title, name] of [
+    ["Everyone at the practice", "everyone"],
+    ["Front desk", "front-desk"],
+    ["Bookkeeping", "bookkeeping"],
+  ] as const) {
+    const { id } = await ask(page, hallkeep, "POST", "/groups", { name, title });
+    groups.set(name, id);
+  }
+  const put = (group: string, person: string) =>
+    ask(page, hallkeep, "POST", `/groups/${groups.get(group)}/members`, { person: people.get(person) });
+  for (const name of NAMES) await put("everyone", name);
+  for (const name of ["Ana Duarte", "Jonas Weber", "Sam Whitlock"]) await put("front-desk", name);
+  await put("bookkeeping", "Priya Natarajan");
+  const apps = new Map<string, string>();
+  for (const [title, name] of [
+    ["Grafana", "grafana"],
+    ["Nextcloud", "nextcloud"],
+    ["Patient recall", "patient-recall"],
+    ["Wiki", "wiki"],
+  ] as const) {
+    const made = await ask<{ id?: string; app?: { id: string } }>(page, hallkeep, "POST", "/apps", {
+      name,
+      title,
+      oidc: { redirect_addresses: [`https://${name}.example.com/callback`] },
+    });
+    apps.set(name, made.app?.id ?? made.id ?? "");
+  }
+  const give = (app: string, group: string) =>
+    ask(page, hallkeep, "POST", "/access", { app: apps.get(app), group: groups.get(group) });
+  await give("nextcloud", "everyone");
+  await give("wiki", "everyone");
+  await give("patient-recall", "front-desk");
+  await ask(page, hallkeep, "POST", "/access", {
+    app: apps.get("grafana"),
+    person: people.get("Mina Okafor"),
+  });
+  return { people, groups, apps, home: `${hallkeep.address}/console/northwind-dental` };
+}
+
+type Looking = Awaited<ReturnType<typeof northwind>> & {
+  page: Page;
+  hallkeep: Hallkeep;
+  /** Goes to an address under the organization's, does something there, and holds it to the rules. */
+  look: (name: string, path: string, act?: () => Promise<unknown>) => Promise<void>;
+};
+
+/**
+ * Looks at the pages of one area at both widths, light and dark: WCAG AA as axe reads it, and nothing
+ * that scrolls sideways. With SHOTS=1 there are pictures in shots/ to look at.
+ */
+export function pictures(looks: (at: Looking) => Promise<void>) {
+  for (const colorScheme of ["light", "dark"] as const) {
+    for (const width of [360, 1440]) {
+      test(`every page at ${width} px in ${colorScheme}`, async ({ hallkeep, device: _, page }) => {
+        const filled = await northwind(hallkeep, page);
+        await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+        await page.setViewportSize({ width, height: width === 360 ? 780 : 900 });
+        page.on("dialog", (dialog) => dialog.accept());
+        const look: Looking["look"] = async (name, path, act) => {
+          await page.goto(filled.home + path, { waitUntil: "networkidle" });
+          await act?.();
+          await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
+          const { violations } = await new AxeBuilder({ page })
+            .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+            // React Aria hides the rest of the page while the line's list is open: nothing in it can
+            // be reached until Tab closes the list.
+            .disableRules(name.startsWith("line") ? ["aria-hidden-focus"] : [])
+            .analyze();
+          expect(violations, name).toEqual([]);
+          const over = await page.evaluate(
+            () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          );
+          expect(over, name).toBe(0);
+          if (process.env.SHOTS === undefined) return;
+          await page.screenshot({ path: `shots/console-${name}-${width}-${colorScheme}.png` });
+        };
+        await looks({ ...filled, page, hallkeep, look });
+      });
+    }
+  }
+}

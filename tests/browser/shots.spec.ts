@@ -57,8 +57,8 @@ for (const colorScheme of ["light", "dark"] as const) {
       const request = crypto.randomUUID();
       await db`DELETE FROM access WHERE app_id = (SELECT id FROM apps WHERE name = 'grafana')`;
       await db`INSERT INTO pending_requests
-          (id, browser_hash, app_id, app_title, continue_at, expires_at)
-        SELECT ${request}, ${hash}, id, title, '/continue', now() + interval '1 hour'
+          (id, browser_hash, app_id, app_name, app_title, continue_at, expires_at)
+        SELECT ${request}, ${hash}, id, name, title, '/continue', now() + interval '1 hour'
         FROM apps WHERE name = 'grafana'`;
       await page.goto(`${hallkeep.address}/no-access?request=${request}`);
       await shoot("no-access");

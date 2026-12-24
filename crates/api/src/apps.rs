@@ -13,7 +13,7 @@ use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::flag;
 use crate::problem::Problem;
-use crate::route::{Answer, Call, Route, page};
+use crate::route::{Answer, Call, Route, SEARCH, page, search};
 use crate::shown::{List, Note};
 use crate::{Storage, rules};
 
@@ -28,7 +28,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::list_of::<AppShown>(),
             list,
         )
-        .lists(&[]),
+        .lists(&[SEARCH]),
         Route::inside(
             Method::POST,
             "/apps",
@@ -362,8 +362,10 @@ fn answer<S>(app: App, call: &Call<S>) -> Answer {
 
 async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let page = page(&mut call.query, AppId::from_uuid);
+    let search = search(&mut call.query);
     call.query.done(Some(()))?;
-    let apps = call.storage.apps(&call.by, page).await.map_err(failed)?;
+    let apps = call.storage.apps(&call.by, search.as_ref(), page).await;
+    let apps = apps.map_err(failed)?;
     let apps = List::of(apps, |one| one.id.as_uuid(), AppShown::from);
     Ok(Answer::of(&apps))
 }

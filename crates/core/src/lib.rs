@@ -109,7 +109,7 @@ pub use id::{
 pub use manage::{
     App, AppChange, Failure, Grant, GrantFilter, Holder, Key, Listed, Made, Maker, Management,
     Member, MemberFilter, Mention, NewApp, NewKey, ONCE_LASTS, OidcConnection, Once, Page, Ref,
-    Thing, Whoami,
+    Thing, Whoami, Words,
 };
 pub use oidc::{
     ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp, Connections, NewCode,

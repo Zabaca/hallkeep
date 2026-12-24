@@ -7,7 +7,7 @@ mod support;
 
 use hallkeep_core::{AppId, Mention, PendingRequest, SignIns};
 use serde_json::json;
-use support::{BROWSER, Browser, ISSUER, Page, SESSION, Server, link_in, run};
+use support::{BROWSER, Browser, ISSUER, POLICY, Page, SESSION, Server, link_in, run};
 use time::OffsetDateTime;
 
 /// Refusal R8, for every page there is.
@@ -33,16 +33,7 @@ async fn no_page_is_framed_kept_or_sent_on() {
     assert_eq!(seen.last().unwrap().status, 405);
     assert_eq!(seen.last().unwrap().header("allow"), "GET,HEAD");
     for page in seen {
-        let policy = page.header("content-security-policy");
-        for part in [
-            "default-src 'none'",
-            "frame-ancestors 'none'",
-            "form-action 'self'",
-            "base-uri 'none'",
-        ] {
-            assert!(policy.contains(part), "{policy}");
-        }
-        assert!(!policy.contains("unsafe"));
+        assert_eq!(page.header("content-security-policy"), POLICY);
         assert_eq!(page.header("x-frame-options"), "DENY");
         assert_eq!(page.header("x-content-type-options"), "nosniff");
         assert_eq!(page.header("referrer-policy"), "same-origin");
@@ -161,8 +152,8 @@ async fn a_session_cookie_is_new_with_each_sign_in_and_over_with_sign_out() {
     );
     // The other browser is still signed in.
     assert_eq!(fixed.get("/apps").await.status, 200);
-    assert_eq!(fixed.get("/sign-in").await.onward(), "/apps");
-    assert_eq!(fixed.get("/").await.onward(), "/apps");
+    assert_eq!(fixed.get("/sign-in").await.onward(), "/");
+    assert_eq!(fixed.get("/").await.onward(), "/console");
 }
 
 impl Browser {
@@ -368,13 +359,13 @@ async fn a_pending_request_is_carried_through_and_never_told() {
     let page = other.get(&path).await;
     assert!(page.status == 200 && !page.body.contains("Wiki"));
     let done = other.sign_in(&path, &mut passkey).await;
-    assert_eq!(done.onward(), "/apps");
+    assert_eq!(done.onward(), "/");
     // Nor after its hour.
     server
         .database
         .run("UPDATE pending_requests SET expires_at = now() - interval '1 minute'")
         .await;
-    assert_eq!(browser.get(&path).await.onward(), "/apps");
+    assert_eq!(browser.get(&path).await.onward(), "/");
 }
 
 #[tokio::test]

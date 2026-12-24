@@ -510,7 +510,7 @@ async fn nobody_is_sent_to_an_address_that_is_not_the_apps() {
             .await;
         assert_eq!((page.status, page.header("location")), (400, ""));
         assert!(page.body.contains("Hallkeep does not know this app"));
-        assert!(page.header("content-security-policy").contains("'none'"));
+        assert_eq!(page.header("content-security-policy"), support::POLICY);
         let said = logged(&server, &page).await;
         assert_eq!(said["why"], "app_unknown");
         assert_eq!((&said["told"], &said["app"]), (&json!(false), &Value::Null));
@@ -1449,6 +1449,85 @@ async fn two_tabs_opened_at_once_each_find_their_own_app() {
     }
 }
 
+/// Everyone who signs in lands on the first page, which sends them on. Whoever came from an app ends
+/// at that app all the same, also when they left the console to sign in at the same time.
+#[tokio::test]
+async fn a_request_of_an_app_goes_on_beside_one_of_the_console() {
+    let server = Server::start().await;
+    let (mut owner, mut passkey) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let from_the_console = "/console/_sign-in?to=/console/acme";
+    // As new as a browser can be, with both tabs opened at once.
+    let mut new = server.browser();
+    let (mut one, mut two) = (new.clone(), new.clone());
+    let to_wiki = one.get(&app.asking(&[])).await.onward();
+    let to_console = two.get(from_the_console).await.onward();
+    new.cookies.extend(one.cookies);
+    new.cookies.extend(two.cookies);
+    let of_new = (new, to_wiki, to_console);
+    // And someone who is signed in, and is asked again by both.
+    let to_wiki = owner.get(&app.asking(&[("prompt", "login")])).await;
+    let to_console = owner.get(from_the_console).await.onward();
+    let of_owner = (owner, to_wiki.onward(), to_console);
+
+    for (mut browser, to_wiki, to_console) in [of_new, of_owner] {
+        // Neither is gone on with by the other's page.
+        for (theirs, own) in [
+            (&to_wiki, "/console/_back"),
+            (&to_console, "/oauth/continue"),
+        ] {
+            let page = browser.get(&theirs.replace("/sign-in", own)).await;
+            let refused = page.status == 410 || page.header("location") == "/console";
+            assert!(refused, "{own}: {}", page.status);
+        }
+        let done = browser.sign_in(&to_console, &mut passkey).await.onward();
+        assert_eq!(browser.get(&done).await.onward(), "/console/acme");
+        let done = browser.sign_in(&to_wiki, &mut passkey).await.onward();
+        assert!(done.starts_with("/oauth/continue?request="), "{done}");
+        app.code(&browser.get(&done).await);
+        // With no request there is only the first page.
+        let done = browser.clone().sign_out().await.onward();
+        assert_eq!(done, "/sign-in?signed-out");
+        let done = server.browser().sign_in("/sign-in", &mut passkey).await;
+        assert_eq!(done.onward(), "/");
+    }
+}
+
+/// Refusal R8 on the way to an app. The pages of `oidc` are drawn by `signin`, and each is answered by
+/// a path of its own.
+#[tokio::test]
+async fn the_pages_on_the_way_to_an_app_have_the_policy_of_the_others() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    second_organization(&server, &app).await;
+    let choose = browser.get(&app.asking(&[])).await.onward();
+    let elsewhere = app.asking(&[("redirect_uri", "https://evil.example/")]);
+    let mut seen = Vec::new();
+    for (path, status) in [
+        (choose.as_str(), 200),
+        ("/oauth/authorize", 400),
+        (&elsewhere, 400),
+        ("/oauth/continue?request=none", 410),
+    ] {
+        let page = browser.get(path).await;
+        assert_eq!(page.status, status, "{path}");
+        seen.push(page);
+    }
+    let long = "a".repeat(20_000);
+    let unread = browser.submit("/oauth/authorize", long).await;
+    assert_eq!(unread.status, 400);
+    seen.push(unread);
+    for page in seen {
+        assert_eq!(page.header("content-security-policy"), support::POLICY);
+        assert_eq!(page.header("x-frame-options"), "DENY");
+        assert_eq!(page.header("cache-control"), "no-store");
+        for inline in ["<style", "style=", "onclick", "<script>", "javascript:"] {
+            assert!(!page.body.contains(inline), "{inline}");
+        }
+    }
+}
+
 /// Refusal R18 for a kept request: of 50 tries at once one gets a code, and of 50 uses of that one
 /// gets tokens.
 #[tokio::test]
@@ -1712,7 +1791,14 @@ async fn a_page_of_an_app_may_read_what_is_for_apps_and_nothing_else() {
     let sent = app.exchanges("nonsense", &[]);
     let answer = send(&mut page, "/oauth/token", &sent).await;
     assert_eq!((answer.status, allowed(&answer).as_str()), (400, own));
-    for path in ["/oauth/authorize", "/oauth/continue", "/sign-in", "/apps"] {
+    for path in [
+        "/oauth/authorize",
+        "/oauth/continue",
+        "/sign-in",
+        "/apps",
+        "/console",
+        "/console/_sign-in",
+    ] {
         assert_eq!(allowed(&page.get(path).await), "", "{path}");
         assert_eq!(allowed(&page.ask_before(path).await), "", "{path}");
     }

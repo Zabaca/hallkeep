@@ -615,7 +615,7 @@ mod tests {
                         after: None,
                         limit: 100,
                     };
-                    let groups = tx.groups(all).await?;
+                    let groups = tx.groups(None, all).await?;
                     Ok((tx, groups))
                 })
                 .await

@@ -199,13 +199,15 @@ export const test = base.extend<Fixtures>({
   ],
 });
 
+/** Leaves them on the page of their apps, where signing out is. */
 export async function setUp(hallkeep: Hallkeep, page: Page) {
   await page.goto(await hallkeep.setupLink());
   await page.getByLabel("Your organization's name").fill("Northwind Dental");
   await page.getByLabel("Your name").fill("Robin Vega");
   await page.getByLabel("Your email address").fill("robin@example.com");
   await page.getByRole("button", { name: "Make your passkey" }).click();
-  await expect(page).toHaveURL(`${hallkeep.address}/apps`);
+  await expect(page).toHaveURL(`${hallkeep.address}/console/northwind-dental`);
+  await page.goto(`${hallkeep.address}/apps`);
 }
 
 export { expect };

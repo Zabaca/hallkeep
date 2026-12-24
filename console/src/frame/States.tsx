@@ -1,10 +1,9 @@
 import type { ReactNode } from "react";
 import { Button, buttonClass } from "../kit/Button.tsx";
-import { paths } from "./Frame.tsx";
 import { words } from "./States.words.ts";
 import "./States.css";
 
-const DeadEnd = ({ title, children }: { title: string; children: ReactNode }) => (
+export const DeadEnd = ({ title, children }: { title: string; children: ReactNode }) => (
   <div className="leaves alone">
     <div className="leaf dead-end">
       <h1>{title}</h1>
@@ -13,16 +12,16 @@ const DeadEnd = ({ title, children }: { title: string; children: ReactNode }) =>
   </div>
 );
 
-const Home = () => (
-  <a className={buttonClass()} href={paths.home}>
-    {words.home}
+const Way = ({ to, label }: { to: string; label: string }) => (
+  <a className={buttonClass()} href={to}>
+    {label}
   </a>
 );
 
-export const NotFound = () => (
+export const NotFound = ({ home }: { home: string }) => (
   <DeadEnd title={words.notFound.title}>
     <p>{words.notFound.detail}</p>
-    <Home />
+    <Way to={home} label={words.home} />
   </DeadEnd>
 );
 
@@ -30,7 +29,7 @@ export const NotFound = () => (
 export const NotAllowed = ({ organization }: { organization: string }) => (
   <DeadEnd title={words.notAllowed.title}>
     <p>{words.notAllowed.detail(organization)}</p>
-    <Home />
+    <Way to="/apps" label={words.notAllowed.apps} />
   </DeadEnd>
 );
 

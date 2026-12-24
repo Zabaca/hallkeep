@@ -10,6 +10,10 @@
   color: var(--bad);
   font-weight: 700;
 }
+.problem-faults {
+  display: grid;
+  gap: var(--space-2);
+}
 .problem-fix {
   font-weight: 600;
 }

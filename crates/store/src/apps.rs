@@ -1,7 +1,7 @@
 //! Apps with their connections. `Tx::app` and `Tx::apps` see those that belong to the organization, and
 //! not those of others that are open to it.
 
-use hallkeep_core::{App, AppId, Failure, Listed, NewApp, OidcConnection, Page, Ref, Thing};
+use hallkeep_core::{App, AppId, Failure, Listed, NewApp, OidcConnection, Page, Ref, Thing, Words};
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 use time::OffsetDateTime;
@@ -48,13 +48,21 @@ fn read(row: &PgRow) -> Result<App> {
 }
 
 impl Tx<InOrganization> {
-    pub(crate) async fn apps(&mut self, page: Page<AppId>) -> Result<Listed<App>> {
+    pub(crate) async fn apps(
+        &mut self,
+        search: Option<&Words>,
+        page: Page<AppId>,
+    ) -> Result<Listed<App>> {
         let rows = sqlx::query(select_apps!(
-            "AND ($2::uuid IS NULL OR a.id > $2) ORDER BY a.id LIMIT $3"
+            "AND ($2::uuid IS NULL OR a.id > $2)
+            AND NOT EXISTS (SELECT FROM unnest($4::text[]) word
+                WHERE strpos(lower(a.name || ' ' || a.title), lower(word)) = 0)
+            ORDER BY a.id LIMIT $3"
         ))
         .bind(self.organization())
         .bind(page.after.map(AppId::as_uuid))
         .bind(rows_of(page))
+        .bind(search.map(|words| &words.0))
         .fetch_all(self.connection())
         .await?;
         listed(rows, page.limit, read)

@@ -64,8 +64,10 @@ pub fn router(
         .with_state(store.clone());
     let pages = hallkeep_signin::routes(store.with_patience(PAGE_PATIENCE), address, set_up);
     let apps = hallkeep_oidc::routes(store.with_patience(PAGE_PATIENCE), Drawn, keys);
+    let console = hallkeep_console::routes(store.with_patience(PAGE_PATIENCE));
     let api = hallkeep_api::routes(store.clone());
-    limited(health.merge(pages).merge(apps).merge(api), limits.request)
+    let all = health.merge(pages).merge(apps).merge(console).merge(api);
+    limited(all, limits.request)
 }
 
 fn limited(routes: Router, limit: Duration) -> Router {
