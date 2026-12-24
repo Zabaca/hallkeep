@@ -252,7 +252,7 @@ fn way(by: SignedInBy) -> &'static str {
     }
 }
 
-/// The nearest kinds to one that is not there.
+/// One of the kinds there are.
 fn kind(value: &Value) -> Read<String> {
     let sent = text(value)?;
     if Event::KINDS.contains(&sent) {
