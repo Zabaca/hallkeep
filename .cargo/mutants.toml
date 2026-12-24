@@ -17,3 +17,8 @@ exclude_globs = ["crates/oidc/src/fuzz.rs"]
 
 # `core` and the ways in may not use the store, so much of what tests them is in other crates.
 test_workspace = true
+
+# In seconds. The limit is otherwise worked out from the tests of the crates that a shard changes, and
+# those of `oidc` take four seconds where the workspace takes sixty: each mutant ran into the limit,
+# which counts as noticed, before a test had looked at it.
+minimum_test_timeout = 240
