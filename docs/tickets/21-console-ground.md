@@ -19,3 +19,33 @@
 ## Done when
 
 Browser tests against the real program: from an empty database to Home; a session that ends in a form; two people changing one thing. The first load is at most 200 KB gzip without typefaces. No screen has data that does not come from the API.
+
+## Result
+
+`/console` is served by the program. The owner sets Hallkeep up, or signs in, and lands on Home: what happened, from the audit log, with every name in it a way to the thing. Groups are the whole example: a list, a group beside it, putting people in and taking them out, adding one, removing one after being told what is lost. A person, an app and a log entry open beside any page, from any name and from the line at the top. How to build a screen is in [`console/README.md`](../../console/README.md).
+
+**Measured.** First load of Home in the real program: 129 KB gzip of the 200 allowed, and 52 KB of typefaces. A person among 5,000 is found 0.3 s after the first key, typing included; the query takes 5 ms. `bun run check`: 111 browser tests of the parts. `scripts/test-browser`: 20 of the console against the real program, with axe (WCAG 2.2 AA) and sideways scroll on every page at 360 and 1440 px, light and dark.
+
+**For ticket 07's image.** Before `cargo build`: a stage with bun of the version in `console/package.json` that runs `bun install --frozen-lockfile && bun run build` in `console/`, and its `console/dist` copied to `/console/dist` of the source. `HALLKEEP_CONSOLE=required` for the build, so that an image without the console is an error. `.dockerignore` must let `console/` in, without `node_modules` and `dist`.
+
+**Decided here.**
+
+- An address is `/console/<organization>/<area>?open=<kind>.<id>`. An area is a folder with an `area.ts`; nothing else lists it, so 22 to 24 touch no file in common. An area without a screen is in no menu: Apps, People and the audit log appear with their tickets.
+- After signing in, setting up and recovery everyone goes to `/`, which sends whoever looks after something to the console and everyone else to their apps. That page has a link to the console for them.
+- The console asks to sign in by `/console/_sign-in?to=`, which takes only a page of the console. The way back is kept as a request of this browser, as for an app.
+- A form keeps what was changed in the browser's tab, by person and organization, until it is saved. Someone else in the same tab gets none of it.
+- When somebody else changed other fields, both changes stay and nobody is asked. When it was the same field, nothing is sent until one is chosen. Where the API has no version, the thing is read again just before saving, so a change in that moment can be lost.
+- The API's lists of people, groups and apps take `search` (every word, anywhere in the name or address), and the audit log takes `reference`.
+- The types in `console/src/api/schema.ts` are kept in the repository, made by openapi-typescript in `tests/api-types`, and compared there in CI. The fetch around them is ours. No new dependency is shipped.
+- An audit sentence is made from the entry's details, so that its names can be pressed. A kind that the console does not know shows the API's own sentence.
+- React Aria would put a `<style>` in the page, which the policy refuses. `index.html` and `base.css` take its place.
+
+**Touched outside.** `core` and `store`: a `search` and a `reference` in the filters of lists, no migration. `api`: the two parameters. `signin`: where one lands after signing in. `tests/browser`: the same, and the console's tests. `scripts/test-browser` builds the console first. The kit: a form shows several faults at their fields, a tick's note goes under it on a phone, `Beside` takes what stands there while nothing is open.
+
+**Left, and weak.**
+
+- What waits for a yes comes with ticket 17. `Home.tsx` says where it goes.
+- A list is read whole up to 200, then by "Show what came before"; the title counts only when all are there.
+- When reading again fails while something is on screen, it stays as it was without a word, unless the browser is offline.
+- Two organizations are tested with a made-up second one in the browser, because nothing makes a second one yet.
+- Chromium only. On an iPhone, React Aria's stop on scrolling behind a dialog is refused by the policy, so the page behind may scroll. Not checked on one.
