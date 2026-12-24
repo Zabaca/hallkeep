@@ -14,6 +14,10 @@
 - **One module for each ticket** in `store` and `api`, empty and already listed, so that nobody edits a shared list. Where a list has to be shared (`NEEDS`, `every_change`, the API's description), split it into a part for each ticket.
 - **Limits on tries** (R25), because three tickets need the same one: counted in the database, by what is tried (a person, an address, a key's hash) and by where it comes from, and the same whether the person exists or not. A delay that grows, never a lock that lets a stranger shut someone out. A passkey is not held back by failed passwords. A flood of refusals does not flood the audit log: they are counted into one entry.
 - Look at the whole of stage 1 with fresh eyes, and put right what two tickets did in two ways.
+- Left by the review of 03:
+  - Rules of one organization that cannot be read or met (`methods: []`, `idle_minutes: 0`) stop a shared person from changing how they sign in anywhere, so they could not even remove a stolen passkey. Ask the usual rules in that organization's place, and refuse such rules when they are saved.
+  - The source scan for `Acting::operator` stops reading a file at its first test module. Make it read all of each file, or better, let the types say it.
+  - Beginning a session with the outside login of an organization the person has left answers `database_refused`. It needs a refusal of its own.
 
 ## Done when
 

@@ -14,7 +14,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | | **1. One thread, end to end** (one builder at a time) | | |
 | 02 | Schema, organization walls, two-organization fixture | 01 | merged |
 | 03a | The keys crate | 01 | merged |
-| 03 | Sessions and `decide_access` | 02, 03a | review |
+| 03 | Sessions and `decide_access` | 02, 03a | merged |
 | 04 | First admin with a passkey, sign-in pages | 03 | doing |
 | 05 | API and command line: add an app, give access | 03 | doing |
 | 06 | OpenID Connect: code flow, discovery, userinfo | 05 | todo |

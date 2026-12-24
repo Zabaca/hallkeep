@@ -13,7 +13,7 @@
 - **Codes by email** to a verified address, as a sign-in method an organization can allow: six digits, ten minutes, five tries, one use, tied to the browser that asked.
 - **Recovery:** always to the person's own verified address, or a recovery code. An admin can start one and never sees the link. It is said on the page and by mail that a recovery happened. Whether old passkeys go on working is asked, not assumed.
 - **A person's own means:** list, name and remove passkeys; set or remove a password; set up the second step. Each takes a `FullySignedIn`, fresh. The last way in cannot be removed.
-- **Where a stricter organization wants more than someone has,** the page offers to set up exactly that, before the app opens. Today they are only sent to sign in again.
+- **Where a stricter organization wants more than someone has,** the page offers to set up exactly that, before the app opens. Today they are only sent to sign in again. It holds both ways: a password where a passkey is asked for, and the reverse (`decide_fully_signed_in` refuses both today).
 - **Nobody learns who exists:** same answer, same work, same time, for a person nobody knows. Mail is sent after the answer.
 
 ## Done when
