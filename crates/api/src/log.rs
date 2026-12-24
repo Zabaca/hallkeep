@@ -198,9 +198,11 @@ impl From<Entry> for EntryShown {
             ActorKind::Person => "Someone",
         });
         let event = event(&entry.kind, &details);
-        if let Some(Event::AppRefused { reason, .. }) = &event {
+        if let (Some(Event::AppRefused { reason, .. }), Some(details)) =
+            (&event, details.as_object_mut())
+        {
             // It is stored with what was missing, and one word is easier to decide by.
-            details["reason"] = reason.code().into();
+            details.insert("reason".to_owned(), reason.code().into());
         }
         Self {
             sentence: sentence(who, &entry.kind, event.as_ref()),

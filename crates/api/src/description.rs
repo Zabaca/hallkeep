@@ -170,8 +170,7 @@ fn operation<S: Storage>(route: &Route<S>) -> Value {
         json!({ "application/json": { "schema": shape.reference(), "example": example } })
     };
     let mut answers = Map::new();
-    let good = |what: &str| {
-        let mut headers = Map::new();
+    let good = |what: &str, mut headers: Map<String, Value>| {
         if route.tells_version {
             let etag = json!({
                 "description": "The `version` in the answer, in quotes, for `If-Match`.",
@@ -182,15 +181,18 @@ fn operation<S: Storage>(route: &Route<S>) -> Value {
         json!({ "description": what, "headers": headers, "content": body(&route.answers) })
     };
     if route.creates {
-        answers.insert("201".to_owned(), good("It was created."));
-        let mut before = good("The same request created it before. Nothing was done this time.");
-        before["headers"]["Idempotent-Replay"] = json!({
+        answers.insert("201".to_owned(), good("It was created.", Map::new()));
+        let replay = json!({
             "description": "Says that this was done before.",
             "required": true, "schema": { "type": "string", "enum": ["true"] }, "example": "true",
         });
+        let before = good(
+            "The same request created it before. Nothing was done this time.",
+            Map::from_iter([("Idempotent-Replay".to_owned(), replay)]),
+        );
         answers.insert("200".to_owned(), before);
     } else {
-        answers.insert("200".to_owned(), good("It went well."));
+        answers.insert("200".to_owned(), good("It went well.", Map::new()));
     }
     answers.insert(
         "default".to_owned(),
