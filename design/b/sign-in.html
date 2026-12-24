@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in to Northwind Dental</title>
+<link rel="stylesheet" href="hall.css">
+</head>
+<body>
+<div class="entry">
+  <div class="you">
+    <header class="brand" style="padding:0">Northwind Dental</header>
+    <main>
+<h1>Sign in to go on to Grafana</h1>
+      <p>Use the passkey on this device: your fingerprint, your face or its PIN.</p>
+      <form onsubmit="return false">
+        <button class="btn go" type="button" data-enter>Continue with a passkey</button>
+        <details>
+          <summary>Sign in another way</summary>
+          <div class="inner">
+            <div class="field"><label for="email">Your work email</label><input id="email" type="email" autocomplete="username" placeholder="you@northwinddental.example"></div>
+            <button class="btn" type="button">Email me a code</button>
+            <button class="btn" type="button">Use my password</button>
+            <p class="small"><a href="#">I have lost my passkey and my password</a></p>
+          </div>
+        </details>
+      </form>
+    </main>
+    <footer class="small quiet">The door is kept by Hallkeep. <button class="themer" type="button">Light or dark</button></footer>
+  </div>
+  <aside class="behind" aria-label="The app">
+    <span class="door shut" aria-hidden="true"><i></i></span>
+    <p>Grafana<small>grafana.<wbr>northwinddental.example</small></p>
+  </aside>
+</div>
+<script src="hall.js"></script>
+</body>
+</html>

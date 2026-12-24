@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Apps · Hallkeep</title>
+<link rel="stylesheet" href="hall.css">
+</head>
+<body class="console">
+<a class="skip" href="#room">Skip to the page</a>
+<header class="hall"><div>
+  <a class="brand" href="home.html">Hallkeep <small>Northwind Dental</small></a>
+  <nav aria-label="Console">
+    <a href="home.html">Home<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="apps.html" aria-current="page">Apps<span class="door open" aria-hidden="true"><i></i></span></a>
+    <a href="people.html">People<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="not-drawn.html">Groups<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="not-drawn.html" class="late">Audit log<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="not-drawn.html" class="late">Settings<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <details><summary>More</summary><div><a href="not-drawn.html">Audit log</a><a href="not-drawn.html">Settings</a><a href="my-apps.html">My apps</a></div></details>
+  </nav>
+  <div class="foot"><a href="my-apps.html">My apps</a><span>Mara Lindqvist, admin</span><button class="themer" type="button">Light or dark</button></div>
+</div></header>
+<main class="room" id="room">
+<div class="head"><div><h1>Apps</h1><p>8 are open, 1 is jammed, 1 is shut.</p></div><a class="btn go" href="add-app.html">Add an app</a></div>
+<div class="tools"><input type="search" data-find aria-label="Find an app, a group or a person" placeholder="Find an app, a group or a person"><div class="seg" role="group" aria-label="Show"><button type="button" data-only="" aria-pressed="true">All</button><button type="button" data-only="open" aria-pressed="false">Open</button><button type="button" data-only="jam" aria-pressed="false">Jammed</button><button type="button" data-only="shut" aria-pressed="false">Shut</button></div></div>
+<div class="wall">
+  <div class="cap" aria-hidden="true"><span>Who can go in</span><span>The app</span></div>
+  <ul>
+    <li data-kind="open"><div class="out" aria-hidden="true"><span>Front desk</span><span class="heads" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div><div class="at"><span class="door open" aria-hidden="true"><i></i></span></div><div class="in"><a class="name" href="not-drawn.html">Booking desk</a><span class="state">Open<span class="towhom"> to Front desk, 8</span></span><span class="right"><span>Front check</span><span>Last used today, 11:20</span></span></div></li>
+    <li data-kind="open"><div class="out" aria-hidden="true"><span>Priya Raman and Tom Okafor</span><span class="heads" aria-hidden="true"><i></i><i></i></span></div><div class="at"><span class="door open" aria-hidden="true"><i></i></span></div><div class="in"><a class="name" href="not-drawn.html">Figma</a><span class="state">Open<span class="towhom"> to 2 people</span></span><span class="right"><span>SAML</span><span>Last used yesterday</span></span></div></li>
+    <li data-kind="jam"><div class="out" aria-hidden="true"><span>Clinic staff, Front desk and Tom Okafor</span><span class="heads" aria-hidden="true"><i class="held"></i><i class="held"></i><i class="held"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div><div class="at"><span class="door jam" aria-hidden="true"><i></i></span></div><div class="in"><a class="name" href="app.html">Grafana</a><span class="state"><span class="jamtext">Jammed.</span> 3 people stuck today</span><span class="right"><span>OIDC</span><span>Last used today, 11:02</span></span></div></li>
+    <li data-kind="open"><div class="out" aria-hidden="true"><span>Everyone</span><span class="heads" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div><div class="at"><span class="door open" aria-hidden="true"><i></i></span></div><div class="in"><a class="name" href="not-drawn.html">Nextcloud</a><span class="state">Open<span class="towhom"> to everyone, 31</span></span><span class="right"><span>OIDC</span><span>Last used today, 11:31</span></span></div></li>
+    <li data-kind="open"><div class="out" aria-hidden="true"><span>Everyone</span><span class="heads" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div><div class="at"><span class="door open" aria-hidden="true"><i></i></span></div><div class="in"><a class="name" href="not-drawn.html">Notion</a><span class="state">Open<span class="towhom"> to everyone, 31</span></span><span class="right"><span>SAML</span><span>Last used today, 11:26</span></span></div></li>
+    <li data-kind="shut"><div class="out" aria-hidden="true"><span class="quiet">Nobody yet</span></div><div class="at"><span class="door shut" aria-hidden="true"><i></i></span></div><div class="in"><a class="name" href="not-drawn.html">Paperless-ngx</a><span class="state">Shut. Nobody has been chosen yet</span><span class="right"><span>OIDC</span><span>Never used</span></span></div></li>
+    <li data-kind="open"><div class="out" aria-hidden="true"><span>Bookkeeping</span><span class="heads" aria-hidden="true"><i></i><i></i><i></i></span></div><div class="at"><span class="door open" aria-hidden="true"><i></i></span></div><div class="in"><a class="name" href="not-drawn.html">Payroll</a><span class="state">Open<span class="towhom"> to Bookkeeping, 3</span></span><span class="right"><span>SAML</span><span>Last used 1 December</span></span></div></li>
+    <li data-kind="open"><div class="out" aria-hidden="true"><span>Everyone</span><span class="heads" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div><div class="at"><span class="door open" aria-hidden="true"><i></i></span></div><div class="in"><a class="name" href="not-drawn.html">Slack</a><span class="state">Open<span class="towhom"> to everyone, 31</span></span><span class="right"><span>SAML</span><span>Last used today, 11:33</span></span></div></li>
+    <li data-kind="open"><div class="out" aria-hidden="true"><span>Front desk and Bookkeeping</span><span class="heads" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div><div class="at"><span class="door open" aria-hidden="true"><i></i></span></div><div class="in"><a class="name" href="not-drawn.html">Vaultwarden</a><span class="state">Open<span class="towhom"> to Front desk and Bookkeeping, 11</span></span><span class="right"><span>OIDC</span><span>Last used today, 10:48</span></span></div></li>
+    <li data-kind="open"><div class="out" aria-hidden="true"><span>Dentists</span><span class="heads" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></div><div class="at"><span class="door open" aria-hidden="true"><i></i></span></div><div class="in"><a class="name" href="not-drawn.html">X-ray archive</a><span class="state">Open<span class="towhom"> to Dentists, 5</span></span><span class="right"><span>Front check</span><span>Last used today, 11:15</span></span></div></li>
+  </ul>
+</div>
+</main>
+<script src="hall.js"></script>
+</body>
+</html>

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Add an app · Hallkeep</title>
+<link rel="stylesheet" href="hall.css">
+</head>
+<body class="console">
+<a class="skip" href="#room">Skip to the page</a>
+<header class="hall"><div>
+  <a class="brand" href="home.html">Hallkeep <small>Northwind Dental</small></a>
+  <nav aria-label="Console">
+    <a href="home.html">Home<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="apps.html" aria-current="page">Apps<span class="door open" aria-hidden="true"><i></i></span></a>
+    <a href="people.html">People<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="not-drawn.html">Groups<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="not-drawn.html" class="late">Audit log<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="not-drawn.html" class="late">Settings<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <details><summary>More</summary><div><a href="not-drawn.html">Audit log</a><a href="not-drawn.html">Settings</a><a href="my-apps.html">My apps</a></div></details>
+  </nav>
+  <div class="foot"><a href="my-apps.html">My apps</a><span>Mara Lindqvist, admin</span><button class="themer" type="button">Light or dark</button></div>
+</div></header>
+<main class="room" id="room">
+<a class="crumb" href="apps.html">All apps</a>
+<h1>Add an app</h1>
+<p style="margin-top:8px">Three answers, then five values to copy into the app.</p>
+<form class="build" data-chooser action="add-app-values.html">
+  <div>
+    <div class="q" role="group" aria-labelledby="q1"><span class="n" aria-hidden="true">1</span><div>
+      <h2 class="label" id="q1">Which app is it?</h2>
+      <input type="search" aria-label="Find an app" placeholder="Find an app by name">
+      <div class="pick">
+        <label><input type="radio" name="app" value="Grafana" checked><span>Grafana</span></label>
+        <label><input type="radio" name="app" value="Slack"><span>Slack</span></label>
+        <label><input type="radio" name="app" value="Nextcloud"><span>Nextcloud</span></label>
+        <label><input type="radio" name="app" value="Notion"><span>Notion</span></label>
+        <label><input type="radio" name="app" value="Figma"><span>Figma</span></label>
+        <label><input type="radio" name="app" value="GitLab"><span>GitLab</span></label>
+        <label><input type="radio" name="app" value="Vaultwarden"><span>Vaultwarden</span></label>
+        <label><input type="radio" name="app" value="your app"><span>Something else</span></label>
+      </div></div>
+    </div>
+    <div class="q"><span class="n" aria-hidden="true">2</span><div>
+      <label class="label" for="addr">Where do you open it?</label>
+      <input id="addr" type="url" value="https://grafana.northwinddental.example" aria-describedby="addr-h">
+      <p class="small quiet" id="addr-h" style="margin-top:8px">Copy it from your browser's address bar when Grafana is open.</p></div>
+    </div>
+    <div class="q" role="group" aria-labelledby="q3"><span class="n" aria-hidden="true">3</span><div>
+      <h2 class="label" id="q3">Who can go in?</h2>
+      <div class="groups">
+        <label><input type="checkbox" value="Clinic staff" data-n="14" checked> <b>Clinic staff</b> <span class="quiet">14 people</span></label>
+        <label><input type="checkbox" value="Front desk" data-n="8" checked> <b>Front desk</b> <span class="quiet">8 people</span></label>
+        <label><input type="checkbox" value="Bookkeeping" data-n="3"> <b>Bookkeeping</b> <span class="quiet">3 people</span></label>
+        <label><input type="checkbox" value="Dentists" data-n="5"> <b>Dentists</b> <span class="quiet">5 people</span></label>
+        <label><input type="checkbox" value="Tom Okafor" data-n="1" checked> <b>Tom Okafor</b> <span class="quiet">1 person</span></label>
+      </div>
+      <p style="margin-top:12px"><a href="#">Choose another person</a></p>
+      <div class="row" style="margin-top:32px"><button class="btn go" type="submit">Add the app</button><a class="btn" href="apps.html">Cancel</a></div></div>
+    </div>
+  </div>
+  <aside class="preview" aria-label="What you are making">
+    <div class="plan">
+      <div class="out"><p class="total" id="p-who">23 people</p><span class="heads" id="p-heads" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
+      <div class="at"><span class="door open" id="p-door" aria-hidden="true"><i></i></span></div>
+      <div class="in" id="p-app">Grafana</div>
+    </div>
+    <p class="say" id="p-say" aria-live="polite">Clinic staff, Front desk and Tom Okafor will have a way into Grafana. Nobody else will.</p>
+  </aside>
+</form>
+</main>
+<script src="hall.js"></script>
+</body>
+</html>

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connect Grafana · Hallkeep</title>
+<link rel="stylesheet" href="hall.css">
+</head>
+<body class="console">
+<a class="skip" href="#room">Skip to the page</a>
+<header class="hall"><div>
+  <a class="brand" href="home.html">Hallkeep <small>Northwind Dental</small></a>
+  <nav aria-label="Console">
+    <a href="home.html">Home<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="apps.html" aria-current="page">Apps<span class="door open" aria-hidden="true"><i></i></span></a>
+    <a href="people.html">People<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="not-drawn.html">Groups<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="not-drawn.html" class="late">Audit log<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="not-drawn.html" class="late">Settings<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <details><summary>More</summary><div><a href="not-drawn.html">Audit log</a><a href="not-drawn.html">Settings</a><a href="my-apps.html">My apps</a></div></details>
+  </nav>
+  <div class="foot"><a href="my-apps.html">My apps</a><span>Mara Lindqvist, admin</span><button class="themer" type="button">Light or dark</button></div>
+</div></header>
+<main class="room" id="room">
+<a class="crumb" href="add-app.html">Back to the three answers</a>
+<h1>Grafana is added. Now tell Grafana</h1>
+<p style="margin-top:8px">Put these five values in Grafana's <code>grafana.ini</code>, restart it, then try the door.</p>
+<div class="two block">
+  <section aria-labelledby="v">
+    <h2 id="v">Copy into Grafana</h2>
+    <p class="small">The client secret is shown only this once. If you lose it, you can make a new one.</p>
+    <div style="margin-top:16px"><dl class="values">
+    <div><dt>Client ID</dt><dd class="v">grafana</dd><dd class="c"><button class="btn sm" type="button" data-copy="grafana" aria-label="Copy Client ID">Copy</button></dd></div>
+    <div><dt>Client secret</dt><dd class="v">example-secret-shown-once</dd><dd class="c"><button class="btn sm" type="button" data-copy="example-secret-shown-once" aria-label="Copy Client secret">Copy</button></dd></div>
+    <div><dt>Auth URL</dt><dd class="v">https://login.<wbr>northwinddental.example<wbr>/authorize</dd><dd class="c"><button class="btn sm" type="button" data-copy="https://login.northwinddental.example/authorize" aria-label="Copy Auth URL">Copy</button></dd></div>
+    <div><dt>Token URL</dt><dd class="v">https://login.<wbr>northwinddental.example<wbr>/token</dd><dd class="c"><button class="btn sm" type="button" data-copy="https://login.northwinddental.example/token" aria-label="Copy Token URL">Copy</button></dd></div>
+    <div><dt>API URL</dt><dd class="v">https://login.<wbr>northwinddental.example<wbr>/userinfo</dd><dd class="c"><button class="btn sm" type="button" data-copy="https://login.northwinddental.example/userinfo" aria-label="Copy API URL">Copy</button></dd></div>
+  </dl></div>
+    <p style="margin-top:16px"><button class="btn" type="button" data-copy="[auth.generic_oauth]&#10;enabled = true&#10;client_id = grafana&#10;auth_url = https://login.northwinddental.example/authorize&#10;token_url = https://login.northwinddental.example/token&#10;api_url = https://login.northwinddental.example/userinfo">Copy all as grafana.ini</button></p>
+  </section>
+  <section aria-labelledby="t">
+    <h2 id="t">Then try the door</h2>
+    <p>You go through it first. The 23 people you chose see Grafana in My apps once the test works.</p>
+    <p style="margin-top:20px"><a class="btn go" href="add-app-jammed.html">Test sign-in</a></p>
+    <p style="margin-top:16px"><a href="app.html">Do it later</a></p>
+  </section>
+</div>
+</main>
+<script src="hall.js"></script>
+</body>
+</html>

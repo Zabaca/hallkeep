@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grafana · Hallkeep</title>
+<link rel="stylesheet" href="hall.css">
+</head>
+<body class="console">
+<a class="skip" href="#room">Skip to the page</a>
+<header class="hall"><div>
+  <a class="brand" href="home.html">Hallkeep <small>Northwind Dental</small></a>
+  <nav aria-label="Console">
+    <a href="home.html">Home<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="apps.html" aria-current="page">Apps<span class="door open" aria-hidden="true"><i></i></span></a>
+    <a href="people.html">People<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="not-drawn.html">Groups<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="not-drawn.html" class="late">Audit log<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="not-drawn.html" class="late">Settings<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <details><summary>More</summary><div><a href="not-drawn.html">Audit log</a><a href="not-drawn.html">Settings</a><a href="my-apps.html">My apps</a></div></details>
+  </nav>
+  <div class="foot"><a href="my-apps.html">My apps</a><span>Mara Lindqvist, admin</span><button class="themer" type="button">Light or dark</button></div>
+</div></header>
+<main class="room" id="room">
+<a class="crumb" href="apps.html">All apps</a>
+<div class="head"><h1>Grafana</h1><a class="btn" href="#">Open Grafana</a></div>
+<div class="way">
+  <div class="out">
+    <p class="total">23 people can go in</p>
+    <ul>
+      <li data-who><b>Clinic staff</b><span class="heads" aria-hidden="true"><i class="held"></i><i class="held"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><button class="x" type="button" aria-label="Remove Clinic staff">Remove</button></li>
+      <li data-who><b>Front desk</b><span class="heads" aria-hidden="true"><i class="held"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><button class="x" type="button" aria-label="Remove Front desk">Remove</button></li>
+      <li data-who><b>Tom Okafor</b><span class="heads" aria-hidden="true"><i></i></span><button class="x" type="button" aria-label="Remove Tom Okafor">Remove</button></li>
+    </ul>
+    <button class="btn sm" type="button" style="margin-top:12px">Let someone else in</button>
+  </div>
+  <div class="at"><span class="door jam" data-door aria-hidden="true"><i></i></span></div>
+  <div class="in">
+    <div data-when="jammed"><h2>Jammed</h2><p>3 people were stopped at the door today. 20 have not tried since it jammed at 08:10.</p></div>
+    <div data-when="fixed" hidden><h2>Open</h2><p>Both addresses are allowed. The next person who tries goes straight in.</p></div>
+  </div>
+</div>
+<section class="stuck" data-when="jammed" aria-labelledby="why">
+  <h2 id="why">Grafana sends people back to an address you have not allowed</h2>
+  <p>Someone probably moved Grafana under <code>/metrics</code>. It is still your own Grafana, on the same host. If you know about the move, allow the new address.</p>
+  <dl class="compare">
+    <div><dt>Grafana sent</dt><dd><span>https://<wbr>grafana.northwinddental.example</span><span class="extra">/metrics</span><span>/login/generic_oauth</span></dd></div>
+    <div><dt>You allow</dt><dd><span>https://<wbr>grafana.northwinddental.example</span><span class="none"><span class="vh"> (nothing here) </span></span><span>/login/generic_oauth</span></dd></div>
+  </dl>
+  <div class="row"><button class="btn go" type="button" data-show="fixed">Allow this address too</button><a class="btn" href="#">See the 3 sign-ins</a></div>
+</section>
+<section class="fixed" data-when="fixed" hidden aria-labelledby="ok">
+  <h2 id="ok">Allowed. Now keep it that way</h2>
+  <p>This app is managed by <code>grafana.toml</code>. Until the file has the address too, the next time an agent applies it the door jams again. Add this line:</p>
+  <pre tabindex="0">also_allow = ["https://grafana.northwinddental.example/metrics/login/generic_oauth"]</pre>
+  <div class="row"><button class="btn sm" type="button" data-copy='also_allow = ["https://grafana.northwinddental.example/metrics/login/generic_oauth"]'>Copy the line</button><span data-answer><button class="btn sm" type="button" data-say="ops-agent has been asked.">Ask ops-agent to add it</button></span><button class="x" type="button" data-show="jammed">Take the address back</button></div>
+</section>
+<div class="two block">
+  <section aria-labelledby="conn">
+    <h2 id="conn">Connection</h2>
+    <p>Grafana asks for these five values, under these names. They go in its <code>grafana.ini</code>.</p>
+    <div style="margin-top:16px"><dl class="values">
+    <div><dt>Client ID</dt><dd class="v">grafana</dd><dd class="c"><button class="btn sm" type="button" data-copy="grafana" aria-label="Copy Client ID">Copy</button></dd></div>
+    <div><dt>Client secret</dt><dd class="v" style="font-family:var(--text)">Set on 2 December. It cannot be shown again.</dd><dd class="c"><button class="btn sm" type="button">Replace</button></dd></div>
+    <div><dt>Auth URL</dt><dd class="v">https://login.<wbr>northwinddental.example<wbr>/authorize</dd><dd class="c"><button class="btn sm" type="button" data-copy="https://login.northwinddental.example/authorize" aria-label="Copy Auth URL">Copy</button></dd></div>
+    <div><dt>Token URL</dt><dd class="v">https://login.<wbr>northwinddental.example<wbr>/token</dd><dd class="c"><button class="btn sm" type="button" data-copy="https://login.northwinddental.example/token" aria-label="Copy Token URL">Copy</button></dd></div>
+    <div><dt>API URL</dt><dd class="v">https://login.<wbr>northwinddental.example<wbr>/userinfo</dd><dd class="c"><button class="btn sm" type="button" data-copy="https://login.northwinddental.example/userinfo" aria-label="Copy API URL">Copy</button></dd></div>
+  </dl></div>
+    <div class="row" style="margin-top:16px"><button class="btn" type="button" data-copy="[auth.generic_oauth]&#10;enabled = true&#10;client_id = grafana&#10;auth_url = https://login.northwinddental.example/authorize&#10;token_url = https://login.northwinddental.example/token&#10;api_url = https://login.northwinddental.example/userinfo">Copy all as grafana.ini</button><span class="small quiet">Connects with OIDC. Template checked 4 December.</span></div>
+  </section>
+  <div>
+    <section aria-labelledby="test">
+      <h2 id="test">Test sign-in</h2>
+      <p>Go through the door yourself and see each step. Nobody else notices.</p>
+      <p style="margin-top:16px"><a class="btn" href="add-app-jammed.html">Test sign-in</a></p>
+      <p class="small quiet" style="margin-top:12px">Last test: worked, 2 December, by ops-agent.</p>
+    </section>
+    <section aria-labelledby="man">
+      <h2 id="man">Managed by grafana.toml</h2>
+      <p><span class="agentname">ops-agent</span> last applied this file today at 07:40. You can still change things here. Hallkeep then gives you the line for the file.</p>
+      <p style="margin-top:12px"><a href="#">Read the file</a></p>
+    </section>
+  </div>
+</div>
+<section class="block">
+  <details class="adv">
+    <summary><h2>Advanced</h2><span class="quiet">2 things are set here: groups sent, a Grafana role</span></summary>
+    <div class="advgrid">
+      <div><h3>What Grafana is told about a person</h3><p class="small quiet">Name and email are always sent.</p>
+        <label class="check"><input type="checkbox" checked> Their groups</label><label class="check"><input type="checkbox"> Their phone number</label></div>
+      <div><h3>Role inside Grafana</h3><p class="small quiet">Everyone else becomes a Viewer.</p>
+        <p>Bookkeeping: <b>Editor</b></p><p><a href="#">Add a rule</a></p></div>
+      <div><label for="out">Where to send people after signing out</label><p class="small quiet">Not set. They land on My apps.</p><input id="out" type="url" placeholder="https://grafana.northwinddental.example"></div>
+      <div><label for="idle">Ask people to sign in again after</label><p class="small quiet">Not set for this app. The company rule is 10 hours.</p><input id="idle" type="text" placeholder="10 hours"></div>
+      <div><h3>Take Grafana off Hallkeep</h3><p class="small quiet">Nobody could sign in to it from here any more. Grafana keeps its own data.</p><button class="btn sm" type="button">Remove this app</button></div>
+    </div>
+  </details>
+</section>
+</main>
+<script src="hall.js"></script>
+</body>
+</html>

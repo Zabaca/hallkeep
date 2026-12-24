@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A plan from ops-agent · Hallkeep</title>
+<link rel="stylesheet" href="hall.css">
+</head>
+<body class="console">
+<a class="skip" href="#room">Skip to the page</a>
+<header class="hall"><div>
+  <a class="brand" href="home.html">Hallkeep <small>Northwind Dental</small></a>
+  <nav aria-label="Console">
+    <a href="home.html" aria-current="page">Home<span class="door open" aria-hidden="true"><i></i></span></a>
+    <a href="apps.html">Apps<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="people.html">People<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="not-drawn.html">Groups<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="not-drawn.html" class="late">Audit log<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="not-drawn.html" class="late">Settings<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <details><summary>More</summary><div><a href="not-drawn.html">Audit log</a><a href="not-drawn.html">Settings</a><a href="my-apps.html">My apps</a></div></details>
+  </nav>
+  <div class="foot"><a href="my-apps.html">My apps</a><span>Mara Lindqvist, admin</span><button class="themer" type="button">Light or dark</button></div>
+</div></header>
+<main class="room" id="room">
+<a class="crumb" href="home.html">Home</a>
+<div class="head"><div class="asme" style="gap:16px;align-items:flex-start"><span class="who agent" aria-hidden="true">OA</span><div><h1><span class="agentname">ops-agent</span> wants to change 4 things</h1><p>3 people get a new way in, 8 lose one, and everyone signs in more often. Nothing has happened yet.</p></div></div></div>
+<p class="said" style="margin-top:20px;display:inline-block">It says: “Mara asked for the scanner app to go live and for passwords to stay with Bookkeeping.”</p>
+<ol class="changes">
+  <li><div><h2>Open Paperless-ngx to Bookkeeping</h2><p>3 people can start using it.</p></div>
+    <div class="nowafter"><div><span class="front"><span class="door up shut" aria-hidden="true"><i></i></span></span><span class="label">Now</span><span class="val">Nobody</span></div><div><span class="front"><span class="door up open" aria-hidden="true"><i></i></span></span><span class="label">After</span><span class="val">Bookkeeping, 3 people</span><span class="heads" aria-hidden="true"><i></i><i></i><i></i></span></div></div></li>
+  <li><div><h2>Shut Vaultwarden to Front desk</h2><p>8 people lose it, 5 of them used it this week. Bookkeeping keeps it.</p></div>
+    <div class="nowafter"><div><span class="front"><span class="door up open" aria-hidden="true"><i></i></span></span><span class="label">Now</span><span class="val">Front desk and Bookkeeping, 11 people</span><span class="heads" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div><div><span class="front"><span class="door up open" aria-hidden="true"><i></i></span></span><span class="label">After</span><span class="val">Bookkeeping, 3 people</span><span class="heads" aria-hidden="true"><i></i><i></i><i></i><i class="gone"></i><i class="gone"></i><i class="gone"></i><i class="gone"></i><i class="gone"></i><i class="gone"></i><i class="gone"></i><i class="gone"></i></span></div></div></li>
+  <li><div><h2>Allow Grafana's new address</h2><p>This frees the 3 people who were stopped today.</p></div>
+    <div class="nowafter"><div><span class="front"><span class="door up jam" aria-hidden="true"><i></i></span></span><span class="label">Now</span><span class="val">Jammed</span><span class="heads" aria-hidden="true"><i class="held"></i><i class="held"></i><i class="held"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div><div><span class="front"><span class="door up open" aria-hidden="true"><i></i></span></span><span class="label">After</span><span class="val">Open to the same 23 people</span><span class="heads" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div></div></li>
+  <li><div><h2>Have everyone sign in again after 8 hours</h2><p>A person who works a long day signs in twice.</p></div>
+    <div class="nowafter words"><div><span class="front"></span><span class="label">Now</span><span class="val">10 hours</span></div><div><span class="front"></span><span class="label">After</span><span class="val">8 hours</span></div></div></li>
+</ol>
+<details class="adv"><summary><b>The exact changes</b><span class="quiet">For someone who reads configuration files</span></summary>
+<pre tabindex="0">paperless.toml     access.groups   + "bookkeeping"
+vaultwarden.toml   access.groups   - "front-desk"
+grafana.toml       also_allow      + "https://grafana.northwinddental.example/metrics/login/generic_oauth"
+sign-in.toml       session         "10h" to "8h"</pre>
+<p class="small quiet" style="padding:12px 0 24px">If anything in this plan changes before you answer, Hallkeep refuses it and ops-agent has to make a new one.</p></details>
+<div class="bar" data-answer><p>All 4 happen together, or none do.</p><button class="btn" type="button" data-say="Refused. Nothing changed, and ops-agent has been told.">Refuse</button><button class="btn go" type="button" data-say="Applied. All 4 changes are in place.">Apply all 4</button></div>
+</main>
+<script src="hall.js"></script>
+</body>
+</html>

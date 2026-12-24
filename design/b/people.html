@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>People · Hallkeep</title>
+<link rel="stylesheet" href="hall.css">
+</head>
+<body class="console">
+<a class="skip" href="#room">Skip to the page</a>
+<header class="hall"><div>
+  <a class="brand" href="home.html">Hallkeep <small>Northwind Dental</small></a>
+  <nav aria-label="Console">
+    <a href="home.html">Home<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="apps.html">Apps<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="people.html" aria-current="page">People<span class="door open" aria-hidden="true"><i></i></span></a>
+    <a href="not-drawn.html">Groups<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="not-drawn.html" class="late">Audit log<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="not-drawn.html" class="late">Settings<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <details><summary>More</summary><div><a href="not-drawn.html">Audit log</a><a href="not-drawn.html">Settings</a><a href="my-apps.html">My apps</a></div></details>
+  </nav>
+  <div class="foot"><a href="my-apps.html">My apps</a><span>Mara Lindqvist, admin</span><button class="themer" type="button">Light or dark</button></div>
+</div></header>
+<main class="room" id="room">
+<div class="head"><div><h1>People</h1><p>31 people belong to Northwind Dental.</p></div><a class="btn go" href="#">Invite someone</a></div>
+<div class="tools"><input type="search" data-find aria-label="Find a person" placeholder="Find a person"></div>
+<section aria-labelledby="look">
+  <h2 id="look">Worth a look</h2>
+  <p class="quiet">Admins, and anyone with something open. <a href="#">Show all 31 people</a></p>
+  <ul class="folk" style="margin-top:16px">
+    <li data-kind="p"><span class="who" aria-hidden="true">ML</span><span><a class="name" href="#">Mara Lindqvist</a><br><span class="quiet">Admin</span></span><span>The only admin. If Mara is away, nobody can say yes.</span><span class="small quiet">Here now</span></li>
+    <li data-kind="p"><span class="who" aria-hidden="true">PR</span><span><a class="name" href="person.html">Priya Raman</a><br><span class="quiet">Clinic staff</span></span><span>Last day is today. 5 apps are still open to Priya.</span><span class="small quiet">Signed in 09:05</span></li>
+    <li data-kind="p"><span class="who" aria-hidden="true">TO</span><span><a class="name" href="#">Tom Okafor</a><br><span class="quiet">Bookkeeping</span></span><span><span class="agentname">ops-agent</span> asks to make Tom an admin.</span><span class="small quiet">Signed in 08:31</span></li>
+  </ul>
+</section>
+<section aria-labelledby="gr">
+  <h2 id="gr">Everyone, by group</h2>
+  <ul class="sets">
+    <li><a href="not-drawn.html"><b>Clinic staff</b></a><span class="heads" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span>14</span></li>
+    <li><a href="not-drawn.html"><b>Front desk</b></a><span class="heads" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span>8</span></li>
+    <li><a href="not-drawn.html"><b>Dentists</b></a><span class="heads" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span>5</span></li>
+    <li><a href="not-drawn.html"><b>Bookkeeping</b></a><span class="heads" aria-hidden="true"><i></i><i></i><i></i></span><span>3</span></li>
+    <li><a href="not-drawn.html"><b>In no group</b></a><span class="heads" aria-hidden="true"><i></i></span><span>1</span></li>
+  </ul>
+</section>
+</main>
+<script src="hall.js"></script>
+</body>
+</html>

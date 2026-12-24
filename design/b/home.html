@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Home · Hallkeep</title>
+<link rel="stylesheet" href="hall.css">
+</head>
+<body class="console">
+<a class="skip" href="#room">Skip to the page</a>
+<header class="hall"><div>
+  <a class="brand" href="home.html">Hallkeep <small>Northwind Dental</small></a>
+  <nav aria-label="Console">
+    <a href="home.html" aria-current="page">Home<span class="door open" aria-hidden="true"><i></i></span></a>
+    <a href="apps.html">Apps<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="people.html">People<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="not-drawn.html">Groups<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="not-drawn.html" class="late">Audit log<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="not-drawn.html" class="late">Settings<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <details><summary>More</summary><div><a href="not-drawn.html">Audit log</a><a href="not-drawn.html">Settings</a><a href="my-apps.html">My apps</a></div></details>
+  </nav>
+  <div class="foot"><a href="my-apps.html">My apps</a><span>Mara Lindqvist, admin</span><button class="themer" type="button">Light or dark</button></div>
+</div></header>
+<main class="room" id="room">
+<div class="head"><div><h1>One door is jammed, and two requests need your yes</h1><p class="quiet">Wednesday 23 December, 11:34. Everything else is working.</p></div></div>
+<ul class="run" aria-label="Your ten apps">
+  <li><a href="not-drawn.html"><span class="front"><span class="door up open" aria-hidden="true"><i></i></span></span><span class="name">Booking desk<small>Open</small></span></a></li>
+  <li><a href="not-drawn.html"><span class="front"><span class="door up open" aria-hidden="true"><i></i></span></span><span class="name">Figma<small>Open</small></span></a></li>
+  <li><a href="app.html"><span class="front"><span class="door up jam" aria-hidden="true"><i></i></span></span><span class="name">Grafana<small class="jamtext">Jammed</small></span></a></li>
+  <li><a href="not-drawn.html"><span class="front"><span class="door up open" aria-hidden="true"><i></i></span></span><span class="name">Nextcloud<small>Open</small></span></a></li>
+  <li><a href="not-drawn.html"><span class="front"><span class="door up open" aria-hidden="true"><i></i></span></span><span class="name">Notion<small>Open</small></span></a></li>
+  <li><a href="not-drawn.html"><span class="front"><span class="door up shut" aria-hidden="true"><i></i></span></span><span class="name">Paperless-ngx<small>Shut</small></span></a></li>
+  <li><a href="not-drawn.html"><span class="front"><span class="door up open" aria-hidden="true"><i></i></span></span><span class="name">Payroll<small>Open</small></span></a></li>
+  <li><a href="not-drawn.html"><span class="front"><span class="door up open" aria-hidden="true"><i></i></span></span><span class="name">Slack<small>Open</small></span></a></li>
+  <li><a href="not-drawn.html"><span class="front"><span class="door up open" aria-hidden="true"><i></i></span></span><span class="name">Vaultwarden<small>Open</small></span></a></li>
+  <li><a href="not-drawn.html"><span class="front"><span class="door up open" aria-hidden="true"><i></i></span></span><span class="name">X-ray archive<small>Open</small></span></a></li>
+  <li class="fill" aria-hidden="true"><span class="front"></span></li>
+  <li class="fill" aria-hidden="true"><span class="front"></span></li>
+</ul>
+<div class="two block">
+  <div>
+    <section aria-labelledby="yes">
+      <h2 id="yes">Waiting for your yes</h2>
+      <div>
+        <article class="ask">
+          <span class="who agent" aria-hidden="true">OA</span>
+          <h3><span class="agentname">ops-agent</span> asks to make Tom Okafor an admin</h3>
+          <div class="more">
+            <p>Tom could then let anyone into any app, end memberships and change how people sign in. Today Tom is a member, with 7 apps.</p>
+            <p class="said">It says: “Tom covers for Mara in January.”</p>
+            <div class="row" data-answer><button class="btn go" type="button" data-say="Tom Okafor is an admin now.">Yes, make Tom an admin</button><button class="btn" type="button" data-say="You said no. Nothing changed, and ops-agent has been told.">No</button><span class="small quiet">Asked 10:52</span></div>
+          </div>
+        </article>
+        <article class="ask">
+          <span class="who agent" aria-hidden="true">IH</span>
+          <h3><span class="agentname">it-helper</span> asks to add an outside login, Example Lab</h3>
+          <div class="more">
+            <p>People from Example Lab could then sign in here with their own company's login. It opens no app to them until you choose one.</p>
+            <p class="said">It says: “The lab needs to send scans to the X-ray archive.”</p>
+            <div class="row" data-answer><button class="btn go" type="button" data-say="Example Lab can sign in here now. No app is open to it yet.">Yes, add Example Lab</button><button class="btn" type="button" data-say="You said no. Nothing changed, and it-helper has been told.">No</button><span class="small quiet">Asked 09:40</span></div>
+          </div>
+        </article>
+      </div>
+      <p style="margin-top:18px"><span class="agentname">ops-agent</span> also has a plan ready, with 4 changes. <a href="plan.html">Read the plan</a></p>
+    </section>
+  </div>
+  <section class="stuck" aria-labelledby="jammed">
+    <h2 id="jammed">3 people could not get into Grafana today</h2>
+    <p>Grafana now sends people back to an address that is not on its list, so Hallkeep stops them there. Their own sign-ins are fine.</p>
+    <div class="row"><a class="btn go" href="app.html">See the two addresses</a></div>
+    <p class="small" style="margin-top:16px">First at 08:10, last at 11:02. No other sign-in failed today.</p>
+  </section>
+</div>
+<section aria-labelledby="lately">
+  <div class="head"><h2 id="lately">What changed lately</h2><div class="seg" role="group" aria-label="Show changes by"><button type="button" data-only="" aria-pressed="true">All</button><button type="button" data-only="agent" aria-pressed="false">Agents</button><button type="button" data-only="person" aria-pressed="false">People</button></div></div>
+  <ul class="log">
+    <li data-kind="agent"><time>07:40 today</time><span class="who agent" aria-hidden="true">OA</span><span><span class="agentname">ops-agent</span> let Front desk into Grafana</span><a class="small" href="not-drawn.html" aria-label="Details: ops-agent let Front desk into Grafana">Details</a></li>
+    <li data-kind="agent"><time>07:12 today</time><span class="who agent" aria-hidden="true">IH</span><span><span class="agentname">it-helper</span> added Paperless-ngx. Nobody can use it yet</span><a class="small" href="not-drawn.html" aria-label="Details: it-helper added Paperless-ngx. Nobody can use it yet">Details</a></li>
+    <li data-kind="person"><time>Yesterday</time><span class="who" aria-hidden="true">ML</span><span><b>Mara Lindqvist</b> said yes to ops-agent: Payroll was added</span><a class="small" href="not-drawn.html" aria-label="Details: Mara Lindqvist said yes to ops-agent: Payroll was added">Details</a></li>
+    <li data-kind="person"><time>Yesterday</time><span class="who" aria-hidden="true">TO</span><span><b>Tom Okafor</b> added a second passkey</span><a class="small" href="not-drawn.html" aria-label="Details: Tom Okafor added a second passkey">Details</a></li>
+    <li data-kind="agent"><time>Monday</time><span class="who agent" aria-hidden="true">OA</span><span><span class="agentname">ops-agent</span> took Figma away from Clinic staff, 13 people</span><a class="small" href="not-drawn.html" aria-label="Details: ops-agent took Figma away from Clinic staff, 13 people">Details</a></li>
+  </ul>
+</section>
+</main>
+<script src="hall.js"></script>
+</body>
+</html>

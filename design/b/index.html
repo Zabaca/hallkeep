@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hallkeep, direction B: the hall</title>
+<link rel="stylesheet" href="hall.css">
+</head>
+<body>
+<main class="room" style="margin:0 auto;max-width:1080px;padding-left:max(16px,4vw)">
+<h1>The hall</h1>
+<p style="margin-top:12px">Hallkeep drawn as a building seen from above. People stand in the hall, apps are rooms, and the door between them shows how things are.</p>
+<ul class="run" style="grid-template-columns:repeat(3,minmax(0,1fr));max-width:40rem;margin-inline:0">
+  <li><span class="front"><span class="door up open" aria-hidden="true"><i></i></span></span><span class="name">Open<small>There is a way in, and it works</small></span></li>
+  <li><span class="front"><span class="door up jam" aria-hidden="true"><i></i></span></span><span class="name">Jammed<small>There is a way in, and it fails</small></span></li>
+  <li><span class="front"><span class="door up shut" aria-hidden="true"><i></i></span></span><span class="name">Shut<small>Nobody has a way in</small></span></li>
+</ul>
+<div class="parts">
+<section class="part"><h2>Coming in</h2><ul class="lines"><li class="plain"><a href="sign-in.html">Sign in, on the way to Grafana</a></li><li class="plain"><a href="sign-in.html#another">Sign in another way</a></li><li class="plain"><a href="no-access.html">No access to Payroll</a></li><li class="plain"><a href="my-apps.html">My apps, as Tom Okafor</a></li></ul></section>
+<section class="part"><h2>The console</h2><ul class="lines"><li class="plain"><a href="home.html">Home</a></li><li class="plain"><a href="apps.html">Apps</a></li><li class="plain"><a href="app.html">Grafana, jammed</a></li><li class="plain"><a href="app.html#fixed">Grafana, open again</a></li><li class="plain"><a href="app.html#advanced">Grafana, Advanced open</a></li></ul></section>
+<section class="part"><h2>Adding an app</h2><ul class="lines"><li class="plain"><a href="add-app.html">Three answers</a></li><li class="plain"><a href="add-app-values.html">The values to copy</a></li><li class="plain"><a href="add-app-jammed.html">The test finds a wrong address</a></li><li class="plain"><a href="add-app-jammed.html#fixed">The test works</a></li></ul></section>
+<section class="part"><h2>People</h2><ul class="lines"><li class="plain"><a href="people.html">People</a></li><li class="plain"><a href="person.html">Priya Raman</a></li><li class="plain"><a href="offboard.html">Offboarding, before</a></li><li class="plain"><a href="offboarded.html">Offboarding, the report</a></li></ul></section>
+<section class="part"><h2>Agents</h2><ul class="lines"><li class="plain"><a href="plan.html">A plan of 4 changes</a></li></ul></section>
+</div>
+<p style="margin-top:40px"><button class="themer" type="button">Light or dark</button></p>
+</main>
+<script src="hall.js"></script>
+</body>
+</html>

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test sign-in to Grafana · Hallkeep</title>
+<link rel="stylesheet" href="hall.css">
+</head>
+<body class="console">
+<a class="skip" href="#room">Skip to the page</a>
+<header class="hall"><div>
+  <a class="brand" href="home.html">Hallkeep <small>Northwind Dental</small></a>
+  <nav aria-label="Console">
+    <a href="home.html">Home<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="apps.html" aria-current="page">Apps<span class="door open" aria-hidden="true"><i></i></span></a>
+    <a href="people.html">People<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="not-drawn.html">Groups<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="not-drawn.html" class="late">Audit log<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <a href="not-drawn.html" class="late">Settings<span class="door shut" aria-hidden="true"><i></i></span></a>
+    <details><summary>More</summary><div><a href="not-drawn.html">Audit log</a><a href="not-drawn.html">Settings</a><a href="my-apps.html">My apps</a></div></details>
+  </nav>
+  <div class="foot"><a href="my-apps.html">My apps</a><span>Mara Lindqvist, admin</span><button class="themer" type="button">Light or dark</button></div>
+</div></header>
+<main class="room" id="room">
+<a class="crumb" href="add-app-values.html">Back to the values</a>
+<h1 data-when="jammed">Almost. Grafana lives at a slightly different address</h1>
+<h1 data-when="fixed" hidden>It works. The door to Grafana is open</h1>
+<div class="two block" style="margin-top:36px">
+  <div>
+    <section class="stuck" data-when="jammed" aria-labelledby="w">
+      <h2 id="w">The address you typed is missing a piece</h2>
+      <p>Grafana asked to send you back to an address with <code>/metrics</code> in it. The one you typed has no such part.</p>
+      <dl class="compare">
+    <div><dt>Grafana sent</dt><dd><span>https://<wbr>grafana.northwinddental.example</span><span class="extra">/metrics</span><span>/login/generic_oauth</span></dd></div>
+    <div><dt>You allow</dt><dd><span>https://<wbr>grafana.northwinddental.example</span><span class="none"><span class="vh"> (nothing here) </span></span><span>/login/generic_oauth</span></dd></div>
+  </dl>
+      <div class="row"><button class="btn go" type="button" data-show="fixed">Use the address Grafana sent</button><a class="btn" href="add-app.html">Change it myself</a></div>
+    </section>
+    <section class="fixed" data-when="fixed" hidden aria-labelledby="w2">
+      <h2 id="w2">23 people can go in now</h2>
+      <p>The address is corrected and the test ran again by itself. Grafana is in their My apps.</p>
+      <div class="row"><a class="btn go" href="app.html#fixed">Go to Grafana's page</a></div>
+    </section>
+  </div>
+  <section aria-labelledby="s">
+    <h2 id="s">What happened in the test</h2>
+    <ol class="steps">
+      <li><span class="mark" aria-hidden="true">1</span><span>Grafana sent you to Hallkeep. <b>Worked</b></span></li>
+      <li><span class="mark" aria-hidden="true">2</span><span>It gave the right client ID. <b>Worked</b></span></li>
+      <li class="bad" data-when="jammed"><span class="mark" aria-hidden="true">3</span><span>Hallkeep checked where Grafana wants you sent back. <b class="jamtext">Not an address you allow</b></span></li>
+      <li class="wait" data-when="jammed"><span class="mark" aria-hidden="true">4</span><span>Grafana lets you in as Mara Lindqvist. Not reached</span></li>
+      <li data-when="fixed" hidden><span class="mark" aria-hidden="true">3</span><span>Hallkeep checked where Grafana wants you sent back. <b>Worked</b></span></li>
+      <li data-when="fixed" hidden><span class="mark" aria-hidden="true">4</span><span>Grafana let you in as Mara Lindqvist. <b>Worked</b></span></li>
+    </ol>
+    <p class="small" style="margin-top:12px"><a href="#">Everything that was sent and received</a></p>
+  </section>
+</div>
+</main>
+<script src="hall.js"></script>
+</body>
+</html>
