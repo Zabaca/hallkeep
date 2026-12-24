@@ -137,6 +137,8 @@ impl WrongToken {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::string_slice, reason = "a test may panic")]
+
     use super::*;
 
     const KINDS: [TokenKind; 7] = [

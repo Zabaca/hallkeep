@@ -352,6 +352,8 @@ impl fmt::Debug for Secret {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::string_slice, reason = "a test may panic")]
+
     use proptest::prelude::*;
     use serde::Deserialize;
 

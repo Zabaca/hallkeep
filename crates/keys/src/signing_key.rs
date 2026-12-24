@@ -212,7 +212,7 @@ impl KeySet {
 }
 
 impl SigningKey {
-    fn jwk(&self) -> Jwk {
+    pub(crate) fn jwk(&self) -> Jwk {
         Jwk {
             common: CommonParameters {
                 public_key_use: Some(PublicKeyUse::Signature),
@@ -328,6 +328,337 @@ impl SigningKeyError {
             Self::NotActive { .. } => "signing_key_not_active",
             Self::Closed { source, .. } => source.code(),
             Self::Mismatch { .. } => "signing_key_mismatch",
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    #![allow(clippy::string_slice, reason = "a test may panic")]
+
+    use aws_lc_rs::rsa::KeyPairComponents;
+    use base64::Engine;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use jsonwebtoken::{DecodingKey, crypto};
+    use serde::Deserialize;
+    use serde_json::json;
+    use time::macros::datetime;
+
+    use super::*;
+
+    pub const ISSUER: Uuid = Uuid::from_u128(1);
+    pub const NOW: OffsetDateTime = datetime!(2027-01-01 12:00 UTC);
+    const SECOND: Duration = Duration::SECOND;
+
+    pub fn ring() -> KeyRing {
+        KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap()
+    }
+
+    pub fn key(ring: &KeyRing, algorithm: Algorithm, state: State, id: u128) -> SigningKey {
+        SigningKey::generate(ring, ISSUER, algorithm, state, Uuid::from_u128(id), NOW).unwrap()
+    }
+
+    /// ES256 keys, because making one takes no time.
+    fn key_since(ring: &KeyRing, state: State, id: u128, since: OffsetDateTime) -> SigningKey {
+        SigningKey {
+            since,
+            ..key(ring, Algorithm::Es256, state, id)
+        }
+    }
+
+    fn rotated(ring: &KeyRing, keys: &[SigningKey], now: OffsetDateTime) -> Vec<String> {
+        let new_id = Uuid::from_u128(99);
+        let changes = rotate(ring, ISSUER, Algorithm::Es256, keys, new_id, now).unwrap();
+        changes
+            .iter()
+            .map(|change| match change {
+                Change::Add(key) => {
+                    assert_eq!((key.id, key.issuer, key.since), (new_id, ISSUER, now));
+                    assert_eq!(key.algorithm, Algorithm::Es256);
+                    format!("add {}", key.state.as_str())
+                }
+                Change::Activate(id) => format!("activate {}", id.as_u128()),
+                Change::Retire(id) => format!("retire {}", id.as_u128()),
+                Change::Remove(id) => format!("remove {}", id.as_u128()),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_first_key_signs_at_once() {
+        let ring = ring();
+        assert_eq!(rotated(&ring, &[], NOW), ["add active"]);
+
+        // Keys of another issuer or algorithm do not count.
+        let other_issuer = SigningKey {
+            issuer: Uuid::from_u128(2),
+            ..key(&ring, Algorithm::Es256, State::Active, 3)
+        };
+        let other_algorithm = SigningKey {
+            algorithm: Algorithm::Rs256,
+            ..key(&ring, Algorithm::Es256, State::Active, 4)
+        };
+        let others = [other_issuer, other_algorithm];
+        assert_eq!(rotated(&ring, &others, NOW), ["add active"]);
+    }
+
+    #[test]
+    fn the_next_key_is_published_before_it_signs() {
+        let ring = ring();
+        let active = key_since(&ring, State::Active, 1, NOW);
+        let publish = NOW + ACTIVE_FOR - PUBLISHED_AHEAD;
+        let keys = [active.clone()];
+        assert!(rotated(&ring, &keys, publish - SECOND).is_empty());
+        assert_eq!(rotated(&ring, &keys, publish), ["add next"]);
+
+        let keys = [active, key_since(&ring, State::Next, 2, publish)];
+        let take_over = NOW + ACTIVE_FOR;
+        assert!(rotated(&ring, &keys, take_over - SECOND).is_empty());
+        assert_eq!(rotated(&ring, &keys, take_over), ["retire 1", "activate 2"]);
+    }
+
+    #[test]
+    fn a_next_key_made_late_is_still_published_first() {
+        let ring = ring();
+        let made = NOW + ACTIVE_FOR * 2;
+        let keys = [
+            key_since(&ring, State::Active, 1, NOW),
+            key_since(&ring, State::Next, 2, made),
+        ];
+        let ready = made + PUBLISHED_AHEAD;
+        assert!(rotated(&ring, &keys, ready - SECOND).is_empty());
+        assert_eq!(rotated(&ring, &keys, ready), ["retire 1", "activate 2"]);
+    }
+
+    #[test]
+    fn a_next_key_takes_over_when_none_is_active() {
+        let ring = ring();
+        let keys = [key_since(&ring, State::Next, 2, NOW)];
+        assert_eq!(rotated(&ring, &keys, NOW), ["activate 2"]);
+    }
+
+    #[test]
+    fn a_retired_key_is_published_until_what_it_signed_has_ended() {
+        let ring = ring();
+        let keys = [
+            key_since(&ring, State::Active, 1, NOW),
+            key_since(&ring, State::Next, 2, NOW),
+            key_since(&ring, State::Retired, 3, NOW),
+        ];
+        let published = |now| {
+            let KeySet(set) = KeySet::published(&keys, ISSUER, now);
+            let ids = set.keys.into_iter().map(|key| key.common.key_id.unwrap());
+            ids.map(|id| Uuid::parse_str(&id).unwrap().as_u128())
+                .collect::<Vec<_>>()
+        };
+        let end = NOW + RETIRED_FOR;
+        assert!(RETIRED_FOR > LONGEST_TOKEN);
+        assert_eq!(published(end - SECOND), [1, 2, 3]);
+        assert!(rotated(&ring, &keys, end - SECOND).is_empty());
+        assert_eq!(published(end), [1, 2]);
+        assert_eq!(rotated(&ring, &keys, end), ["remove 3"]);
+        assert!(
+            KeySet::published(&keys, Uuid::from_u128(9), NOW)
+                .0
+                .keys
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_private_key_opens_only_in_its_own_row() {
+        let ring = ring();
+        for algorithm in [Algorithm::Rs256, Algorithm::Es256] {
+            let key = key(&ring, algorithm, State::Active, 1);
+            assert!(key.open(&ring).is_ok());
+
+            let other = Uuid::from_u128(7);
+            let moved = [
+                SigningKey {
+                    id: other,
+                    ..key.clone()
+                },
+                SigningKey {
+                    issuer: other,
+                    ..key.clone()
+                },
+            ];
+            for moved in moved {
+                let refused = moved.open(&ring).unwrap_err();
+                assert_eq!(refused.code(), "encrypted_value_damaged");
+            }
+            let refused = key.open(&self::ring()).unwrap_err();
+            assert_eq!(refused.code(), "ring_key_missing");
+        }
+    }
+
+    #[test]
+    fn only_the_active_key_signs() {
+        let ring = ring();
+        for state in [State::Next, State::Retired] {
+            let refused = key(&ring, Algorithm::Es256, state, 1).open(&ring);
+            assert_eq!(refused.unwrap_err().code(), "signing_key_not_active");
+        }
+    }
+
+    #[test]
+    fn halves_that_do_not_belong_together_are_refused() {
+        let ring = ring();
+        let one = key(&ring, Algorithm::Es256, State::Active, 1);
+        let other = key(&ring, Algorithm::Es256, State::Active, 2);
+        let mixed = [
+            SigningKey {
+                public_key: other.public_key,
+                ..one.clone()
+            },
+            SigningKey {
+                algorithm: Algorithm::Rs256,
+                ..one
+            },
+        ];
+        for mixed in mixed {
+            let refused = mixed.open(&ring).unwrap_err();
+            assert_eq!(refused.code(), "signing_key_mismatch");
+        }
+    }
+
+    #[test]
+    fn debug_and_what_is_stored_show_no_private_key() {
+        let ring = ring();
+        for algorithm in [Algorithm::Rs256, Algorithm::Es256] {
+            let stored = key(&ring, algorithm, State::Active, 1);
+            let signer = stored.open(&ring).unwrap();
+            let private = signer.key.as_bytes();
+            for shown in [format!("{signer:?}"), format!("{stored:?}")] {
+                assert!(!shown.contains(&format!("{:?}", &private[40..60])[1..50]));
+                assert!(!shown.contains(&URL_SAFE_NO_PAD.encode(&private[40..60])));
+            }
+            assert!(format!("{signer:?}").contains("redacted"));
+            let sealed = stored.private_key.as_bytes();
+            assert!(!sealed.windows(20).any(|part| part == &private[40..60]));
+        }
+    }
+
+    #[test]
+    fn apps_are_shown_public_members_only() {
+        let ring = ring();
+        let keys = [
+            key(&ring, Algorithm::Rs256, State::Active, 1),
+            key(&ring, Algorithm::Es256, State::Active, 2),
+        ];
+        let shown = serde_json::to_value(KeySet::published(&keys, ISSUER, NOW)).unwrap();
+        let members = |at: usize| {
+            let key = shown["keys"][at].as_object().unwrap();
+            key.keys().map(String::as_str).collect::<Vec<_>>()
+        };
+        assert_eq!(members(0), ["alg", "e", "kid", "kty", "n", "use"]);
+        assert_eq!(members(1), ["alg", "crv", "kid", "kty", "use", "x", "y"]);
+        assert_eq!(shown["keys"][0]["alg"], "RS256");
+        assert_eq!(shown["keys"][0]["use"], "sig");
+        assert_eq!(shown["keys"][0]["kid"], keys[0].id.to_string());
+        let modulus = shown["keys"][0]["n"].as_str().unwrap();
+        assert_eq!(URL_SAFE_NO_PAD.decode(modulus).unwrap().len(), 2048 / 8);
+        assert_eq!(shown["keys"][1]["alg"], "ES256");
+    }
+
+    #[test]
+    fn a_public_key_survives_storage_and_a_wrong_kind_does_not() {
+        let ring = ring();
+        for algorithm in [Algorithm::Rs256, Algorithm::Es256] {
+            let key = key(&ring, algorithm, State::Active, 1).public_key;
+            let stored = serde_json::to_value(&key).unwrap();
+            assert_eq!(serde_json::from_value::<PublicKey>(stored).unwrap(), key);
+        }
+        for wrong in [
+            json!({"kty": "oct", "k": "c2VjcmV0"}),
+            json!({"kty": "EC", "crv": "P-384", "x": "AA", "y": "AA"}),
+            json!({"d": "private"}),
+        ] {
+            let refused = serde_json::from_value::<PublicKey>(wrong).unwrap_err();
+            assert!(refused.to_string().contains("signs with"), "{refused}");
+        }
+    }
+
+    #[test]
+    fn names_are_read_back() {
+        for algorithm in [Algorithm::Rs256, Algorithm::Es256] {
+            assert_eq!(Algorithm::from_name(algorithm.as_str()), Some(algorithm));
+        }
+        for state in [State::Next, State::Active, State::Retired] {
+            assert_eq!(State::from_name(state.as_str()), Some(state));
+        }
+        assert_eq!(Algorithm::from_name("none"), None);
+        assert_eq!(State::from_name(""), None);
+        assert_eq!(Algorithm::default(), Algorithm::Rs256);
+    }
+
+    #[test]
+    fn signing_agrees_with_rfc_7515() {
+        #[derive(Deserialize)]
+        struct Example {
+            algorithm: String,
+            key: serde_json::Map<String, serde_json::Value>,
+            jws: String,
+        }
+        let examples: Vec<Example> =
+            serde_json::from_str(include_str!("../vectors/rfc7515.json")).unwrap();
+        assert_eq!(examples.len(), 2);
+        for example in examples {
+            let algorithm = Algorithm::from_name(&example.algorithm).unwrap();
+            let part = |name: &str| {
+                let part = example.key[name].as_str().unwrap();
+                URL_SAFE_NO_PAD.decode(part).unwrap()
+            };
+            let key = match algorithm {
+                Algorithm::Rs256 => {
+                    let pair = KeyPair::from_components(&KeyPairComponents {
+                        public_key: aws_lc_rs::rsa::PublicKeyComponents {
+                            n: part("n"),
+                            e: part("e"),
+                        },
+                        d: part("d"),
+                        p: part("p"),
+                        q: part("q"),
+                        dP: part("dp"),
+                        dQ: part("dq"),
+                        qInv: part("qi"),
+                    })
+                    .unwrap();
+                    let pkcs8 = pair.as_der().unwrap();
+                    algorithm.encoding_key(rsa_private_key(pkcs8.as_ref()).unwrap())
+                }
+                Algorithm::Es256 => {
+                    let point = [vec![4], part("x"), part("y")].concat();
+                    let pair = EcdsaKeyPair::from_private_key_and_public_key(
+                        &ECDSA_P256_SHA256_FIXED_SIGNING,
+                        &part("d"),
+                        &point,
+                    )
+                    .unwrap();
+                    algorithm.encoding_key(pair.to_pkcs8v1().unwrap().as_ref())
+                }
+            };
+
+            let public = algorithm.public_key(&key).unwrap();
+            let printed: PublicKey = serde_json::from_value(example.key.clone().into()).unwrap();
+            assert_eq!(public, printed);
+
+            let (message, signature) = example.jws.rsplit_once('.').unwrap();
+            let ours = crypto::sign(message.as_bytes(), &key, algorithm.jwt()).unwrap();
+            // An RS256 signature is always the same. An ES256 one never is, so it is only checked.
+            if algorithm == Algorithm::Rs256 {
+                assert_eq!(ours, signature);
+            }
+            let stored = SigningKey {
+                public_key: printed,
+                ..self::key(&ring(), algorithm, State::Active, 1)
+            };
+            let public = DecodingKey::from_jwk(&stored.jwk()).unwrap();
+            for signature in [ours.as_str(), signature] {
+                let agreed =
+                    crypto::verify(signature, message.as_bytes(), &public, algorithm.jwt());
+                assert!(agreed.unwrap());
+            }
         }
     }
 }
