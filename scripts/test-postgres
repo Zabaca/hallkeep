@@ -53,6 +53,13 @@ FROM pg_database
 WHERE CASE WHEN datname ~ '^hallkeep_test_[0-9a-f]{32}$'
   THEN uuid_extract_timestamp(right(datname, 32)::uuid) < now() - interval '2 hours'
 END \gexec
+-- The logins some tests make. A role that such a login made goes first, so the longer name.
+SELECT format('DROP ROLE IF EXISTS %I', rolname)
+FROM pg_roles
+WHERE CASE WHEN rolname ~ '^hallkeep_test_[0-9a-f]{32}(_app)?$'
+  THEN uuid_extract_timestamp(substr(rolname, 15, 32)::uuid) < now() - interval '2 hours'
+END
+ORDER BY rolname DESC \gexec
 SQL
 
 echo "postgres://postgres@$(docker port "$container" 5432/tcp)/postgres"

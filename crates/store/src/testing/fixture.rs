@@ -1,0 +1,497 @@
+use hallkeep_core::{
+    AgentId, AppId, AppSessionId, GroupId, IssuerId, MembershipId, OrganizationId, PersonId,
+    RoleId, SessionId,
+};
+use sqlx::postgres::PgArguments;
+use sqlx::query::Query;
+use sqlx::{Connection, PgConnection, Postgres};
+use uuid::Uuid;
+
+use super::TestDatabase;
+use crate::Store;
+
+/// Two organizations with a row of everything in each, which the tests for the walls count on.
+///
+/// `shared` belongs to both. Everyone else belongs to one. Each app serves only the organization
+/// that owns it, until [`Fixture::open_app`].
+pub struct Fixture {
+    pub store: Store,
+    pub issuer: IssuerId,
+    pub a: Side,
+    pub b: Side,
+    pub shared: PersonId,
+    pub shared_session: SessionId,
+    // Last, because it is dropped last, when the store has let go of it.
+    pub database: TestDatabase,
+}
+
+/// One organization of the fixture.
+pub struct Side {
+    pub organization: OrganizationId,
+    pub roles: Roles,
+    /// Has the role admin, and access to the app given directly.
+    pub admin: Member,
+    /// Has the role member, and access to the app through the group.
+    pub member: Member,
+    /// The place here of the person who belongs to both. Otherwise like `member`.
+    pub shared: Member,
+    /// Was like `member`, and ended, which took the role and the group.
+    pub ended: Member,
+    pub group: GroupId,
+    pub app: AppId,
+    /// The role in the app that everyone with access has.
+    pub app_role: RoleId,
+    /// Has the role admin, and one key.
+    pub agent: AgentId,
+}
+
+/// The roles inside Hallkeep.
+pub struct Roles {
+    pub owner: RoleId,
+    pub admin: RoleId,
+    pub auditor: RoleId,
+    pub member: RoleId,
+}
+
+pub struct Member {
+    pub person: PersonId,
+    pub membership: MembershipId,
+    pub session: SessionId,
+    /// Their sign-in to this organization's app.
+    pub app_session: AppSessionId,
+    /// The hash of an unused code for that app session.
+    pub code: [u8; 32],
+}
+
+impl Fixture {
+    pub async fn create() -> Self {
+        let database = TestDatabase::create().await;
+        let store = Store::open(&database.url())
+            .await
+            .expect("the store opens on an empty database");
+        Self::fill(database, store).await
+    }
+
+    /// The same in a database that is already set up.
+    pub async fn fill(database: TestDatabase, store: Store) -> Self {
+        let mut db = database.superuser().await;
+        let issuer = IssuerId::new();
+        insert(
+            &mut db,
+            sqlx::query("INSERT INTO issuers (id, origin, passkey_domain) VALUES ($1, 'https://login.example.com', 'login.example.com')")
+                .bind(issuer.as_uuid()),
+        )
+        .await;
+        insert(
+            &mut db,
+            sqlx::query("INSERT INTO signing_keys (id, issuer_id, algorithm, state, since, public_key, private_key) VALUES ($1, $2, 'RS256', 'active', now(), '{}', 'sealed')")
+                .bind(Uuid::now_v7())
+                .bind(issuer.as_uuid()),
+        )
+        .await;
+        insert(
+            &mut db,
+            sqlx::query("INSERT INTO key_ring_checks (id, sealed) VALUES ($1, 'sealed')")
+                .bind(Uuid::now_v7()),
+        )
+        .await;
+        insert(
+            &mut db,
+            sqlx::query("INSERT INTO audit_log (id, kind, actor) VALUES ($1, 'started', 'system')")
+                .bind(Uuid::now_v7()),
+        )
+        .await;
+
+        let (shared, shared_session) = person(&mut db, "shared").await;
+        let a = side(&mut db, "a", issuer, shared, shared_session).await;
+        let b = side(&mut db, "b", issuer, shared, shared_session).await;
+        db.close().await.expect("the connection closes");
+        Self {
+            store,
+            issuer,
+            a,
+            b,
+            shared,
+            shared_session,
+            database,
+        }
+    }
+
+    /// Opens an app of `owner` to `served`, whose members have no access yet.
+    pub async fn open_app(&self, app: AppId, owner: OrganizationId, served: OrganizationId) {
+        let mut db = self.database.superuser().await;
+        serve(&mut db, app, owner, served).await;
+    }
+}
+
+async fn insert(db: &mut PgConnection, query: Query<'_, Postgres, PgArguments>) {
+    query.execute(db).await.expect("the fixture's row fits");
+}
+
+/// Something that looks like a hash and is not used twice.
+fn hash() -> [u8; 32] {
+    let mut hash = [0; 32];
+    for (at, byte) in hash
+        .iter_mut()
+        .zip(Uuid::now_v7().as_bytes().iter().cycle())
+    {
+        *at = *byte;
+    }
+    hash
+}
+
+async fn person(db: &mut PgConnection, name: &str) -> (PersonId, SessionId) {
+    let (person, session) = (PersonId::new(), SessionId::new());
+    let id = person.as_uuid();
+    insert(
+        db,
+        sqlx::query("INSERT INTO people (id, name) VALUES ($1, $2)")
+            .bind(id)
+            .bind(name),
+    )
+    .await;
+    insert(
+        db,
+        sqlx::query("INSERT INTO person_emails (id, person_id, address, verified_at) VALUES ($1, $2, $3, now())")
+            .bind(Uuid::now_v7())
+            .bind(id)
+            .bind(format!("{name}@example.com")),
+    )
+    .await;
+    insert(
+        db,
+        sqlx::query("INSERT INTO passkeys (id, person_id, passkey_domain, credential_id, credential, name) VALUES ($1, $2, 'login.example.com', $3, '{}', 'laptop')")
+            .bind(Uuid::now_v7())
+            .bind(id)
+            .bind(hash().to_vec()),
+    )
+    .await;
+    insert(
+        db,
+        sqlx::query("INSERT INTO passwords (person_id, hash) VALUES ($1, 'not a hash')").bind(id),
+    )
+    .await;
+    insert(
+        db,
+        sqlx::query(
+            "INSERT INTO second_steps (id, person_id, kind, sealed) VALUES ($1, $2, 'totp', 'sealed')",
+        )
+        .bind(Uuid::now_v7())
+        .bind(id),
+    )
+    .await;
+    insert(
+        db,
+        sqlx::query("INSERT INTO sessions (id, person_id, cookie_hash, expires_at) VALUES ($1, $2, $3, now() + interval '1 day')")
+            .bind(session.as_uuid())
+            .bind(id)
+            .bind(hash().to_vec()),
+    )
+    .await;
+    insert(
+        db,
+        sqlx::query("INSERT INTO session_proofs (id, session_id, person_id, method, proven_at) VALUES ($1, $2, $3, 'passkey', now())")
+            .bind(Uuid::now_v7())
+            .bind(session.as_uuid())
+            .bind(id),
+    )
+    .await;
+    insert(
+        db,
+        sqlx::query("INSERT INTO jobs (id, person_id, kind, key) VALUES ($1, $2, 'recovery_mail', 'recovery-1')")
+            .bind(Uuid::now_v7())
+            .bind(id),
+    )
+    .await;
+    (person, session)
+}
+
+async fn serve(db: &mut PgConnection, app: AppId, owner: OrganizationId, served: OrganizationId) {
+    insert(
+        db,
+        sqlx::query("INSERT INTO app_organizations (organization_id, app_id, served_organization_id) VALUES ($1, $2, $3)")
+            .bind(owner.as_uuid())
+            .bind(app.as_uuid())
+            .bind(served.as_uuid()),
+    )
+    .await;
+}
+
+async fn role(
+    db: &mut PgConnection,
+    organization: OrganizationId,
+    app: Option<AppId>,
+    key: &str,
+) -> RoleId {
+    let role = RoleId::new();
+    insert(
+        db,
+        sqlx::query("INSERT INTO roles (id, organization_id, app_id, key, title) VALUES ($1, $2, $3, $4, $4)")
+            .bind(role.as_uuid())
+            .bind(organization.as_uuid())
+            .bind(app.map(AppId::as_uuid))
+            .bind(key),
+    )
+    .await;
+    role
+}
+
+async fn side(
+    db: &mut PgConnection,
+    name: &str,
+    issuer: IssuerId,
+    shared: PersonId,
+    shared_session: SessionId,
+) -> Side {
+    let organization = OrganizationId::new();
+    let id = organization.as_uuid();
+    insert(
+        db,
+        sqlx::query("INSERT INTO organizations (id, name, title) VALUES ($1, $2, $3)")
+            .bind(id)
+            .bind(format!("org-{name}"))
+            .bind(format!("Organization {name}")),
+    )
+    .await;
+    let roles = Roles {
+        owner: role(db, organization, None, "owner").await,
+        admin: role(db, organization, None, "admin").await,
+        auditor: role(db, organization, None, "auditor").await,
+        member: role(db, organization, None, "member").await,
+    };
+
+    let group = GroupId::new();
+    insert(
+        db,
+        sqlx::query("INSERT INTO groups (id, organization_id, name, title, external_id) VALUES ($1, $2, 'staff', 'Staff', 'staff-1')")
+            .bind(group.as_uuid())
+            .bind(id),
+    )
+    .await;
+    let app = AppId::new();
+    insert(
+        db,
+        sqlx::query("INSERT INTO apps (id, organization_id, issuer_id, name, title) VALUES ($1, $2, $3, 'wiki', 'Wiki')")
+            .bind(app.as_uuid())
+            .bind(id)
+            .bind(issuer.as_uuid()),
+    )
+    .await;
+    serve(db, app, organization, organization).await;
+    insert(
+        db,
+        sqlx::query("INSERT INTO oidc_connections (organization_id, app_id, client_id, client_secret_hash, redirect_addresses) VALUES ($1, $2, $3, $4, '{https://wiki.example.com/callback}')")
+            .bind(id)
+            .bind(app.as_uuid())
+            .bind(Uuid::now_v7().simple().to_string())
+            .bind(hash().to_vec()),
+    )
+    .await;
+    let app_role = role(db, organization, Some(app), "editor").await;
+
+    let place = Place {
+        organization,
+        app,
+        issuer,
+    };
+    let (person_admin, session) = person(db, &format!("admin-{name}")).await;
+    let admin = member(db, &place, person_admin, session, roles.admin, "admin").await;
+    let (person_member, session) = person(db, &format!("member-{name}")).await;
+    let ordinary = member(db, &place, person_member, session, roles.member, "member").await;
+    let shared = member(db, &place, shared, shared_session, roles.member, "shared").await;
+    let (person_ended, session) = person(db, &format!("ended-{name}")).await;
+    let ended = member(db, &place, person_ended, session, roles.member, "ended").await;
+    for joined in [&ordinary, &shared, &ended] {
+        insert(
+            db,
+            sqlx::query("INSERT INTO group_members (organization_id, group_id, membership_id) VALUES ($1, $2, $3)")
+                .bind(id)
+                .bind(group.as_uuid())
+                .bind(joined.membership.as_uuid()),
+        )
+        .await;
+    }
+    insert(
+        db,
+        sqlx::query("UPDATE memberships SET ended_at = now() WHERE id = $1")
+            .bind(ended.membership.as_uuid()),
+    )
+    .await;
+    for (membership, group) in [
+        (Some(admin.membership.as_uuid()), None),
+        (None, Some(group.as_uuid())),
+    ] {
+        insert(
+            db,
+            sqlx::query("INSERT INTO access (id, organization_id, app_id, role_id, membership_id, group_id) VALUES ($1, $2, $3, $4, $5, $6)")
+                .bind(Uuid::now_v7())
+                .bind(id)
+                .bind(app.as_uuid())
+                .bind(app_role.as_uuid())
+                .bind(membership)
+                .bind(group),
+        )
+        .await;
+    }
+
+    // Proven by a login of this organization's own, which counts nowhere else.
+    insert(
+        db,
+        sqlx::query("INSERT INTO session_proofs (id, session_id, person_id, method, organization_id, proven_at) VALUES ($1, $2, $3, 'outside_login', $4, now())")
+            .bind(Uuid::now_v7())
+            .bind(shared_session.as_uuid())
+            .bind(shared.person.as_uuid())
+            .bind(id),
+    )
+    .await;
+    insert(
+        db,
+        sqlx::query("INSERT INTO invitations (id, organization_id, address, role_id, token_hash, expires_at) VALUES ($1, $2, 'invited@example.com', $3, $4, now() + interval '1 day')")
+            .bind(Uuid::now_v7())
+            .bind(id)
+            .bind(roles.member.as_uuid())
+            .bind(hash().to_vec()),
+    )
+    .await;
+    let agent = AgentId::new();
+    insert(
+        db,
+        sqlx::query("INSERT INTO agents (id, organization_id, name, role_id) VALUES ($1, $2, 'ops-agent', $3)")
+            .bind(agent.as_uuid())
+            .bind(id)
+            .bind(roles.admin.as_uuid()),
+    )
+    .await;
+    insert(
+        db,
+        sqlx::query("INSERT INTO keys (id, organization_id, agent_id, hash, expires_at) VALUES ($1, $2, $3, $4, now() + interval '1 day')")
+            .bind(Uuid::now_v7())
+            .bind(id)
+            .bind(agent.as_uuid())
+            .bind(hash().to_vec()),
+    )
+    .await;
+    insert(
+        db,
+        sqlx::query("INSERT INTO audit_log (id, organization_id, kind, actor, actor_id, actor_name) VALUES ($1, $2, 'app_added', 'person', $3, 'admin')")
+            .bind(Uuid::now_v7())
+            .bind(id)
+            .bind(admin.membership.as_uuid()),
+    )
+    .await;
+    insert(
+        db,
+        sqlx::query("INSERT INTO jobs (id, organization_id, kind, app_id, key) VALUES ($1, $2, 'sign_out', $3, 'sign-out-1')")
+            .bind(Uuid::now_v7())
+            .bind(id)
+            .bind(app.as_uuid()),
+    )
+    .await;
+
+    Side {
+        organization,
+        roles,
+        admin,
+        member: ordinary,
+        shared,
+        ended,
+        group,
+        app,
+        app_role,
+        agent,
+    }
+}
+
+struct Place {
+    organization: OrganizationId,
+    app: AppId,
+    issuer: IssuerId,
+}
+
+async fn member(
+    db: &mut PgConnection,
+    place: &Place,
+    person: PersonId,
+    session: SessionId,
+    role: RoleId,
+    name: &str,
+) -> Member {
+    let organization = place.organization.as_uuid();
+    let membership = MembershipId::new();
+    insert(
+        db,
+        sqlx::query("INSERT INTO memberships (id, organization_id, person_id, name, address) VALUES ($1, $2, $3, $4, $5)")
+            .bind(membership.as_uuid())
+            .bind(organization)
+            .bind(person.as_uuid())
+            .bind(name)
+            .bind(format!("{name}@example.com")),
+    )
+    .await;
+    insert(
+        db,
+        sqlx::query("INSERT INTO membership_roles (organization_id, membership_id, role_id) VALUES ($1, $2, $3)")
+            .bind(organization)
+            .bind(membership.as_uuid())
+            .bind(role.as_uuid()),
+    )
+    .await;
+    insert(
+        db,
+        sqlx::query("INSERT INTO subjects (organization_id, person_id) VALUES ($1, $2)")
+            .bind(organization)
+            .bind(person.as_uuid()),
+    )
+    .await;
+    insert(
+        db,
+        sqlx::query("INSERT INTO audit_log (id, organization_id, kind, actor, actor_id, actor_name, person_id) VALUES ($1, $2, 'signed_in', 'person', $3, $4, $5)")
+            .bind(Uuid::now_v7())
+            .bind(organization)
+            .bind(membership.as_uuid())
+            .bind(name)
+            .bind(person.as_uuid()),
+    )
+    .await;
+    let app_session = AppSessionId::new();
+    insert(
+        db,
+        sqlx::query("INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id, session_id, issuer_id, auth_time, methods) VALUES ($1, $2, $3, $4, $5, $6, $7, now(), '{passkey}')")
+            .bind(app_session.as_uuid())
+            .bind(organization)
+            .bind(place.app.as_uuid())
+            .bind(membership.as_uuid())
+            .bind(person.as_uuid())
+            .bind(session.as_uuid())
+            .bind(place.issuer.as_uuid()),
+    )
+    .await;
+    let code = hash();
+    insert(
+        db,
+        sqlx::query("INSERT INTO auth_codes (hash, organization_id, person_id, app_id, app_session_id, redirect_address, scopes, expires_at) VALUES ($1, $2, $3, $4, $5, 'https://wiki.example.com/callback', '{openid}', now() + interval '1 hour')")
+            .bind(code.to_vec())
+            .bind(organization)
+            .bind(person.as_uuid())
+            .bind(place.app.as_uuid())
+            .bind(app_session.as_uuid()),
+    )
+    .await;
+    insert(
+        db,
+        sqlx::query("INSERT INTO refresh_tokens (hash, organization_id, person_id, app_id, app_session_id, scopes, expires_at) VALUES ($1, $2, $3, $4, $5, '{openid}', now() + interval '1 day')")
+            .bind(hash().to_vec())
+            .bind(organization)
+            .bind(person.as_uuid())
+            .bind(place.app.as_uuid())
+            .bind(app_session.as_uuid()),
+    )
+    .await;
+    Member {
+        person,
+        membership,
+        session,
+        app_session,
+        code,
+    }
+}

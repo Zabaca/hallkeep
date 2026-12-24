@@ -22,8 +22,8 @@ Tests run against a fixture of two organizations with a person in both. Every AP
 | R14 | A link built from `Host` or `X-Forwarded-Host` | |
 | R15 | Front check: original address or identity headers sent by the visitor, a malformed cookie, path tricks | |
 | R16 | A front check's cookie used as a session, or at another app | |
-| R17 | Any id from another organization, on every route, and creating with a chosen id | |
-| R18 | A one-time thing used by more than one of 50 parallel tries | |
+| R17 | Any id from another organization, on every route, and creating with a chosen id | In the store: `walls::no_scope_reaches_the_rows_of_another`, `walls::the_walls_hold_for_a_login_that_owns_the_tables`, `walls::a_table_without_walls_is_noticed`, `walls::a_policy_that_forgets_the_organization_is_noticed`, `groups::a_query_refuses_another_organizations_id_without_the_walls`. The routes: ticket 05 |
+| R18 | A one-time thing used by more than one of 50 parallel tries | Codes: `scope::of_50_uses_of_a_code_at_once_one_wins` |
 | R19 | Granting, changing or removing a role above one's own | |
 | R20 | Input that makes the program panic or hold unbounded memory | |
 | R21 | A person who is disabled, ended or without access, by every way in | |
@@ -33,5 +33,5 @@ Tests run against a fixture of two organizations with a person in both. Every AP
 | R25 | Too many tries at a password or code, spread over connections and program copies | |
 | R26 | An agent's risky change without approval; an agent approving, or turning approval off | |
 | R27 | Applying a plan after what it read has changed; a plan from another organization | |
-| R28 | Starting without the key ring, with the wrong one, or with a database role that skips row security | |
+| R28 | Starting without the key ring, with the wrong one, or with a database role that skips row security | The role: `setup::a_role_that_skips_the_walls_is_refused_before_anything_is_changed`, `setup::a_superuser_works_as_the_role_without_its_powers`, `setup::a_role_that_skips_the_walls_is_told_how_to_stop`. The key ring: ticket 03 |
 | R29 | A value encrypted for one row or purpose, opened as another | `keys`: `a_sealed_value_moved_elsewhere_does_not_open`, `a_sealed_value_with_any_bit_flipped_does_not_open`, `another_ring_does_not_open_a_sealed_value`, `a_private_key_opens_only_in_its_own_row` |

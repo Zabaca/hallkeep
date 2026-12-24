@@ -1,4 +1,5 @@
-//! A Postgres database for each test, dropped when the test ends, also when it fails.
+//! A Postgres database for each test, dropped when the test ends, also when it fails, and two
+//! organizations to fill it with.
 
 #![allow(
     clippy::expect_used,
@@ -10,8 +11,12 @@ use std::str::FromStr;
 use std::thread;
 
 use sqlx::postgres::{PgConnectOptions, PgPool};
-use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Executor};
+use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Executor, PgConnection};
 use uuid::Uuid;
+
+mod fixture;
+
+pub use fixture::{Fixture, Member, Roles, Side};
 
 /// The Postgres server tests use. `scripts/check` sets it.
 const SERVER: &str = "HALLKEEP_TEST_DATABASE_URL";
@@ -25,13 +30,19 @@ pub struct TestDatabase {
 
 impl TestDatabase {
     pub async fn create() -> Self {
-        let url = std::env::var(SERVER).unwrap_or_else(|_| {
-            panic!("{SERVER} is not set. Run `scripts/check`, or set it to what `scripts/test-postgres` prints")
-        });
-        let server = PgConnectOptions::from_str(&url).expect("the test database URL is readable");
+        Self::create_with("").await
+    }
+
+    /// One that belongs to a login, as where someone made a login and a database for Hallkeep.
+    pub async fn create_for(owner: &TestLogin) -> Self {
+        Self::create_with(&format!("OWNER {}", owner.name)).await
+    }
+
+    async fn create_with(options: &str) -> Self {
+        let server = server();
         // `scripts/test-postgres` reads the age of a database left behind out of this id.
         let name = format!("hallkeep_test_{}", Uuid::now_v7().simple());
-        execute(&server, format!("CREATE DATABASE {name}"))
+        execute(&server, format!("CREATE DATABASE {name} {options}"))
             .await
             .expect("a test database can be created");
         let pool = PgPool::connect_with(server.clone().database(&name))
@@ -44,35 +55,101 @@ impl TestDatabase {
         &self.pool
     }
 
+    /// A connection behind the walls: it sees and changes the rows of every organization.
+    pub async fn superuser(&self) -> PgConnection {
+        let options = self.server.clone().database(&self.name);
+        let mut connection = options.connect().await.expect("the database answers");
+        connection
+            .execute("SET search_path = hallkeep, pg_temp")
+            .await
+            .expect("the search path can be set");
+        connection
+    }
+
     /// The address of this database, for a program that connects by itself.
     pub fn url(&self) -> String {
         let options = self.server.clone().database(&self.name);
         options.to_url_lossy().to_string()
     }
+
+    /// The address of this database for another login.
+    pub fn url_as(&self, login: &TestLogin) -> String {
+        let options = self
+            .server
+            .clone()
+            .database(&self.name)
+            .username(&login.name)
+            .password(PASSWORD);
+        options.to_url_lossy().to_string()
+    }
+}
+
+/// Protects nothing: the login exists for one test, on a throwaway server.
+const PASSWORD: &str = "only-for-tests";
+
+/// A login for one test. Create it before the database it is to own, so that it is dropped after.
+pub struct TestLogin {
+    server: PgConnectOptions,
+    pub name: String,
+}
+
+impl TestLogin {
+    /// `attributes` are those of `CREATE ROLE`, such as `BYPASSRLS`.
+    pub async fn create(attributes: &str) -> Self {
+        let server = server();
+        let name = format!("hallkeep_test_{}", Uuid::now_v7().simple());
+        let sql = format!("CREATE ROLE {name} LOGIN PASSWORD '{PASSWORD}' {attributes}");
+        execute(&server, sql)
+            .await
+            .expect("a test login can be created");
+        Self { server, name }
+    }
+}
+
+impl Drop for TestLogin {
+    fn drop(&mut self) {
+        let dropped = execute_in_drop(&self.server, format!("DROP ROLE {}", self.name));
+        if dropped.is_err() && !thread::panicking() {
+            panic!("the test login {} was not dropped: {dropped:?}", self.name);
+        }
+    }
 }
 
 impl Drop for TestDatabase {
     fn drop(&mut self) {
-        let server = self.server.clone();
         // FORCE, because the pool's connections and those of a program under test may still be open.
         let sql = format!("DROP DATABASE {} WITH (FORCE)", self.name);
-        // Drop cannot wait inside the test's own runtime, so the work gets a thread and a runtime.
-        let dropped = thread::spawn(move || {
-            tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .expect("a runtime can be built")
-                .block_on(execute(&server, sql))
-        })
-        .join();
+        let dropped = execute_in_drop(&self.server, sql);
         // A second panic while a failed test unwinds would end the whole test program.
-        if !matches!(dropped, Ok(Ok(()))) && !thread::panicking() {
+        if dropped.is_err() && !thread::panicking() {
             panic!(
                 "the test database {} was not dropped: {dropped:?}",
                 self.name
             );
         }
     }
+}
+
+fn server() -> PgConnectOptions {
+    let url = std::env::var(SERVER).unwrap_or_else(|_| {
+        panic!("{SERVER} is not set. Run `scripts/check`, or set it to what `scripts/test-postgres` prints")
+    });
+    PgConnectOptions::from_str(&url).expect("the test database URL is readable")
+}
+
+/// Drop cannot wait inside the test's own runtime, so the work gets a thread and a runtime.
+fn execute_in_drop(server: &PgConnectOptions, sql: String) -> Result<(), String> {
+    let server = server.clone();
+    thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime can be built")
+            .block_on(execute(&server, sql))
+            .map_err(|error| error.to_string())
+    })
+    .join()
+    .unwrap_or_else(|_| Err("the thread for it panicked".to_owned()))
 }
 
 async fn execute(server: &PgConnectOptions, sql: String) -> Result<(), sqlx::Error> {
@@ -135,5 +212,30 @@ mod tests {
         execute(&server, format!("DROP DATABASE {leftover} WITH (FORCE)"))
             .await
             .unwrap();
+    }
+
+    async fn exists(login: &str) -> bool {
+        let mut connection = server().connect().await.unwrap();
+        sqlx::query_scalar("SELECT EXISTS (SELECT FROM pg_roles WHERE rolname = $1)")
+            .bind(login)
+            .fetch_one(&mut connection)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_login_is_gone_after_its_test_and_one_left_behind_fails_it() {
+        let login = TestLogin::create("").await;
+        let name = login.name.clone();
+        assert!(exists(&name).await);
+        drop(login);
+        assert!(!exists(&name).await);
+
+        let missing = TestLogin {
+            server: server(),
+            name,
+        };
+        let test = tokio::spawn(async move { drop(missing) });
+        assert!(test.await.unwrap_err().is_panic());
     }
 }

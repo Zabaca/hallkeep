@@ -1,0 +1,105 @@
+//! One type for each kind of id, so that a group's id cannot be used where an app's belongs.
+//!
+//! Hallkeep makes every id itself. An id read from a request only ever looks something up: what
+//! creates a record ([`crate::NewGroup`] and its like) has no field for one, and the store makes it.
+//! A customer's own id for something goes in its `external_id`.
+
+use uuid::Uuid;
+
+macro_rules! id {
+    ($(#[$doc:meta])* $name:ident) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub struct $name(Uuid);
+
+        impl $name {
+            /// A new id (UUIDv7, so ids made later sort later).
+            #[allow(clippy::new_without_default, reason = "each call gives another value")]
+            pub fn new() -> Self {
+                Self(Uuid::now_v7())
+            }
+
+            /// An id that already exists, to look something up by.
+            pub fn from_uuid(uuid: Uuid) -> Self {
+                Self(uuid)
+            }
+
+            pub fn as_uuid(self) -> Uuid {
+                self.0
+            }
+        }
+    };
+}
+
+/// Ids an organization's admins may see. They are written as plain UUIDs.
+macro_rules! shown_id {
+    ($(#[$doc:meta])* $name:ident) => {
+        id!($(#[$doc])* #[derive(serde::Serialize, serde::Deserialize)] #[serde(transparent)] $name);
+
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                self.0.fmt(f)
+            }
+        }
+
+        impl std::str::FromStr for $name {
+            type Err = uuid::Error;
+
+            fn from_str(text: &str) -> Result<Self, Self::Err> {
+                text.parse().map(Self)
+            }
+        }
+    };
+}
+
+id!(
+    /// A person, in the whole installation.
+    ///
+    /// Two organizations that were both shown it could find out that they share the person
+    /// (ADR 0002), so it cannot be serialized. An organization is shown the [`MembershipId`], and
+    /// an app is given the person's id in `subjects`.
+    ///
+    /// ```compile_fail
+    /// fn shown<T: serde::Serialize>() {}
+    /// shown::<hallkeep_core::PersonId>();
+    /// ```
+    ///
+    /// ```
+    /// fn shown<T: serde::Serialize>() {}
+    /// shown::<hallkeep_core::MembershipId>();
+    /// ```
+    PersonId
+);
+id!(
+    /// A person's session with Hallkeep. It is not the secret in the cookie.
+    SessionId
+);
+shown_id!(OrganizationId);
+shown_id!(IssuerId);
+shown_id!(MembershipId);
+shown_id!(GroupId);
+shown_id!(RoleId);
+shown_id!(AppId);
+shown_id!(AppSessionId);
+shown_id!(AgentId);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_later_id_sorts_later() {
+        let (first, second) = (GroupId::new(), GroupId::new());
+        assert!(first < second);
+        assert_eq!(first.as_uuid().get_version_num(), 7);
+    }
+
+    #[test]
+    fn an_id_reads_back_what_it_writes() {
+        let id = AppId::new();
+        assert_eq!(id.to_string().parse::<AppId>().unwrap(), id);
+        assert_eq!(id.to_string(), id.as_uuid().to_string());
+        assert_eq!(AppId::from_uuid(id.as_uuid()), id);
+        assert!("not an id".parse::<AppId>().is_err());
+    }
+}

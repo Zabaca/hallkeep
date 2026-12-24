@@ -4,6 +4,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Output};
 
 use hallkeep_keys::KeyRing;
+use hallkeep_store::testing::TestDatabase;
 use tempfile::TempDir;
 
 fn hallkeep(arguments: &[&str]) -> Output {
@@ -131,4 +132,35 @@ fn nobody_reading_the_output_is_no_failure() {
     KeyRing::load(Some(&file), None).unwrap();
     // The refusal that it exists cannot be read either, and still counts as one.
     assert_eq!(run().code(), Some(1));
+}
+
+fn migrate(arguments: &[&str], database_url: &str) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_hallkeep"))
+        .arg("migrate")
+        .args(arguments)
+        .env("HALLKEEP_DATABASE_URL", database_url)
+        .output()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn migrate_sets_up_a_database_once() {
+    let database = TestDatabase::create().await;
+    let first = migrate(&[], &database.url());
+    let said = String::from_utf8_lossy(&first.stdout);
+    assert!(first.status.success(), "{first:?}");
+    assert!(said.trim().ends_with("applied."), "{said}");
+    let again = migrate(&["--database-url", &database.url()], "not used");
+    let said = String::from_utf8_lossy(&again.stdout);
+    assert_eq!(said.trim(), "The database was up to date.");
+}
+
+#[test]
+fn the_password_in_the_databases_address_is_never_shown() {
+    for arguments in [[].as_slice(), &["--help"]] {
+        let url = "postgres://hallkeep:hunter2@localhost:port/hallkeep";
+        let said = format!("{:?}", migrate(arguments, url));
+        assert!(said.contains("postgres://name:password@host"), "{said}");
+        assert!(!said.contains("hunter2"), "{said}");
+    }
 }

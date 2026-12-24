@@ -1,0 +1,814 @@
+//! The only way to the database: a transaction that is open for one scope.
+//!
+//! The scope is held twice. A query takes its organization from the transaction's type and names it
+//! in its `WHERE`, and Postgres itself lets no other row through (the walls, in the first migration).
+//! Both the scope and the role that the walls bind are set for the transaction alone and by the same
+//! message that begins it, so there is no moment without them and nothing to clean up after.
+
+use std::future::Future;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+
+use hallkeep_core::{OrganizationId, PersonId};
+use sqlx::{AssertSqlSafe, Executor, PgConnection, Postgres, Transaction};
+use tokio::time::{Instant, sleep, timeout_at};
+use uuid::Uuid;
+
+use crate::Store;
+use crate::error::{Error, Result};
+
+/// When a connection breaks without a word, Postgres does not notice, and what the transaction had
+/// locked stays locked. So Postgres ends one that does nothing for this long...
+const IDLE: Duration = Duration::from_secs(5);
+/// ...and a statement waits no longer than this for what another has locked. Together they leave time
+/// to try again before the caller has waited for `Store::patience`.
+const LOCK_WAIT: Duration = Duration::from_secs(4);
+
+/// The rows of one organization.
+#[derive(Clone, Copy, Debug)]
+pub struct InOrganization(OrganizationId);
+
+/// One person, their memberships, and what hangs on those that have not ended.
+#[derive(Clone, Copy, Debug)]
+pub struct AsPerson(PersonId);
+
+/// Both of the above, for one person becoming a member of one organization. A membership can be
+/// created in no other scope.
+#[derive(Clone, Copy, Debug)]
+pub struct Joining(OrganizationId, PersonId);
+
+/// Work that has to find the organization or the person first, or that belongs to neither. What each
+/// one may see is little, and is written in the walls under the same name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum System {
+    /// Making the issuer and the first organization.
+    Setup,
+    /// What an operator does from the machine itself.
+    Operator,
+    /// An app by the id it sends.
+    FindApp,
+    /// A person by a verified address or a passkey.
+    FindPerson,
+    /// A session by its cookie.
+    FindSession,
+    /// A code, a refresh token or an app session by what an app sends.
+    FindToken,
+    /// An agent's key by what the agent sends.
+    FindKey,
+    /// An invitation by its link.
+    FindInvitation,
+    /// The issuer's signing keys, and the check values of the key ring.
+    Signing,
+    /// The next job of any organization.
+    Jobs,
+    /// Removing what has expired.
+    Upkeep,
+}
+
+impl System {
+    #[cfg(test)]
+    pub(crate) const ALL: &[Self] = &[
+        Self::Setup,
+        Self::Operator,
+        Self::FindApp,
+        Self::FindPerson,
+        Self::FindSession,
+        Self::FindToken,
+        Self::FindKey,
+        Self::FindInvitation,
+        Self::Signing,
+        Self::Jobs,
+        Self::Upkeep,
+    ];
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Setup => "setup",
+            Self::Operator => "operator",
+            Self::FindApp => "find_app",
+            Self::FindPerson => "find_person",
+            Self::FindSession => "find_session",
+            Self::FindToken => "find_token",
+            Self::FindKey => "find_key",
+            Self::FindInvitation => "find_invitation",
+            Self::Signing => "signing",
+            Self::Jobs => "jobs",
+            Self::Upkeep => "upkeep",
+        }
+    }
+}
+
+/// What the walls read. All of it is set each time, so nothing is left of a scope before.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Settings {
+    pub organization: Option<Uuid>,
+    pub person: Option<Uuid>,
+    pub system: Option<System>,
+}
+
+impl Settings {
+    /// Statements that hold until the transaction ends. A UUID and a name from [`System`] cannot
+    /// hold a quote.
+    fn sql(self) -> String {
+        let uuid = |id: Option<Uuid>| id.map(|id| id.to_string()).unwrap_or_default();
+        format!(
+            "SET LOCAL hallkeep.organization = '{}'; SET LOCAL hallkeep.person = '{}'; SET LOCAL hallkeep.system = '{}'",
+            uuid(self.organization),
+            uuid(self.person),
+            self.system.map(System::name).unwrap_or_default(),
+        )
+    }
+}
+
+impl From<InOrganization> for Settings {
+    fn from(scope: InOrganization) -> Self {
+        Self {
+            organization: Some(scope.0.as_uuid()),
+            ..Self::default()
+        }
+    }
+}
+
+impl From<AsPerson> for Settings {
+    fn from(scope: AsPerson) -> Self {
+        Self {
+            person: Some(scope.0.as_uuid()),
+            ..Self::default()
+        }
+    }
+}
+
+impl From<Joining> for Settings {
+    fn from(scope: Joining) -> Self {
+        Self {
+            organization: Some(scope.0.as_uuid()),
+            person: Some(scope.1.as_uuid()),
+            system: None,
+        }
+    }
+}
+
+impl From<System> for Settings {
+    fn from(system: System) -> Self {
+        Self {
+            system: Some(system),
+            ..Self::default()
+        }
+    }
+}
+
+/// A transaction open for the scope `S`. The queries of the store are its methods, each on the
+/// scopes it makes sense in.
+pub struct Tx<S> {
+    inner: Transaction<'static, Postgres>,
+    scope: S,
+    open: Open,
+}
+
+/// Counts as an open transaction until it is dropped.
+struct Open(Arc<AtomicU32>);
+
+impl Open {
+    fn new(count: &Arc<AtomicU32>) -> Self {
+        count.fetch_add(1, Ordering::Relaxed);
+        Self(count.clone())
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+impl<S> Tx<S> {
+    pub(crate) fn connection(&mut self) -> &mut PgConnection {
+        &mut self.inner
+    }
+
+    /// Goes on in an organization, in the same transaction. Finding which one comes first for a key
+    /// or an invitation, and a change and its audit entry have to be saved together.
+    pub async fn in_organization(self, id: OrganizationId) -> Result<Tx<InOrganization>> {
+        self.enter(InOrganization(id)).await
+    }
+
+    /// Goes on as a person, in the same transaction.
+    pub async fn as_person(self, id: PersonId) -> Result<Tx<AsPerson>> {
+        self.enter(AsPerson(id)).await
+    }
+
+    /// Goes on with a person joining an organization, in the same transaction.
+    pub async fn joining(
+        self,
+        organization: OrganizationId,
+        person: PersonId,
+    ) -> Result<Tx<Joining>> {
+        self.enter(Joining(organization, person)).await
+    }
+
+    async fn enter<N: Copy + Into<Settings>>(mut self, scope: N) -> Result<Tx<N>> {
+        let settings: Settings = scope.into();
+        self.inner.execute(AssertSqlSafe(settings.sql())).await?;
+        Ok(Tx {
+            inner: self.inner,
+            scope,
+            open: self.open,
+        })
+    }
+
+    pub(crate) async fn commit(mut self) -> Result<()> {
+        // Postgres answers COMMIT after a failed statement by rolling back, without an error. So a
+        // failure that the work passed over is noticed here, and is not taken for a saved change.
+        self.inner.execute("SELECT").await?;
+        self.inner
+            .commit()
+            .await
+            .map_err(|error| Error::from(error).while_saving())
+    }
+}
+
+impl Tx<InOrganization> {
+    pub(crate) fn organization(&self) -> Uuid {
+        self.scope.0.as_uuid()
+    }
+}
+
+impl Tx<AsPerson> {
+    pub(crate) fn person(&self) -> Uuid {
+        self.scope.0.as_uuid()
+    }
+}
+
+/// Every one of these runs `work` in a transaction and saves what it did if it returns the
+/// transaction with its answer. If it returns an error, nothing was done.
+///
+/// When the database goes away, `work` is run again from the start, for up to ten seconds. That is
+/// safe for the database, because nothing was saved, so `work` must do nothing outside it, such as
+/// sending mail. Only a connection lost while saving is not tried again ([`Error::Interrupted`]).
+///
+/// ```no_run
+/// # use hallkeep_core::{Group, NewGroup, OrganizationId};
+/// # use hallkeep_store::{Result, Store};
+/// async fn add(store: &Store, id: OrganizationId, new: &NewGroup) -> Result<Group> {
+///     store
+///         .in_organization(id, |mut tx| async move {
+///             let group = tx.create_group(new).await?;
+///             Ok((tx, group))
+///         })
+///         .await
+/// }
+/// ```
+impl Store {
+    pub async fn in_organization<T, E, W, F>(&self, id: OrganizationId, work: W) -> Result<T>
+    where
+        W: Fn(Tx<InOrganization>) -> F,
+        F: Future<Output = Result<(Tx<E>, T)>>,
+    {
+        self.run(InOrganization(id), work).await
+    }
+
+    pub async fn as_person<T, E, W, F>(&self, id: PersonId, work: W) -> Result<T>
+    where
+        W: Fn(Tx<AsPerson>) -> F,
+        F: Future<Output = Result<(Tx<E>, T)>>,
+    {
+        self.run(AsPerson(id), work).await
+    }
+
+    pub async fn joining<T, E, W, F>(
+        &self,
+        organization: OrganizationId,
+        person: PersonId,
+        work: W,
+    ) -> Result<T>
+    where
+        W: Fn(Tx<Joining>) -> F,
+        F: Future<Output = Result<(Tx<E>, T)>>,
+    {
+        self.run(Joining(organization, person), work).await
+    }
+
+    pub async fn system<T, E, W, F>(&self, purpose: System, work: W) -> Result<T>
+    where
+        W: Fn(Tx<System>) -> F,
+        F: Future<Output = Result<(Tx<E>, T)>>,
+    {
+        self.run(purpose, work).await
+    }
+
+    async fn run<S, T, E, W, F>(&self, scope: S, work: W) -> Result<T>
+    where
+        S: Copy + Into<Settings>,
+        W: Fn(Tx<S>) -> F,
+        F: Future<Output = Result<(Tx<E>, T)>>,
+    {
+        let deadline = Instant::now() + self.patience;
+        loop {
+            let attempt = async {
+                let tx = self.begin_by(deadline, scope).await?;
+                let (tx, answer) = work(tx).await?;
+                tx.commit().await?;
+                Ok(answer)
+            };
+            let result = attempt.await;
+            if !matches!(result, Err(Error::Unavailable)) || Instant::now() >= deadline {
+                return result;
+            }
+            sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn begin<S: Copy + Into<Settings>>(&self, scope: S) -> Result<Tx<S>> {
+        self.begin_by(Instant::now() + self.patience, scope).await
+    }
+
+    async fn begin_by<S: Copy + Into<Settings>>(
+        &self,
+        deadline: Instant,
+        scope: S,
+    ) -> Result<Tx<S>> {
+        let settings: Settings = scope.into();
+        let left = deadline.saturating_duration_since(Instant::now());
+        // Nothing would mean no limit.
+        let lock_wait = left.clamp(Duration::from_millis(100), LOCK_WAIT);
+        let statement = format!(
+            "BEGIN; {}; {}; {}",
+            self.role.set_local(),
+            limits(lock_wait, IDLE),
+            settings.sql()
+        );
+        let begun = timeout_at(deadline, self.pool.begin_with(AssertSqlSafe(statement))).await;
+        let inner = match begun {
+            Ok(Ok(inner)) => inner,
+            Err(_) | Ok(Err(sqlx::Error::PoolTimedOut)) => {
+                let open = self.open.load(Ordering::Relaxed);
+                return Err(if open >= self.pool.options().get_max_connections() {
+                    Error::Busy
+                } else {
+                    Error::Unavailable
+                });
+            }
+            Ok(Err(error)) => return Err(error.into()),
+        };
+        Ok(Tx {
+            inner,
+            scope,
+            open: Open::new(&self.open),
+        })
+    }
+}
+
+/// How long a transaction waits for a lock, and how long it may do nothing.
+pub(crate) fn limits(lock_wait: Duration, idle: Duration) -> String {
+    format!(
+        "SET LOCAL lock_timeout = {}; SET LOCAL idle_in_transaction_session_timeout = {}",
+        lock_wait.as_millis(),
+        idle.as_millis()
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
+    use std::sync::{Arc, Mutex};
+
+    use hallkeep_core::NewGroup;
+    use sqlx::Row;
+    use sqlx::postgres::PgConnectOptions;
+    use time::OffsetDateTime;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::task::JoinSet;
+
+    use super::*;
+    use crate::Taken;
+    use crate::testing::Fixture;
+
+    fn new_group(name: &str) -> NewGroup {
+        NewGroup {
+            name: name.to_owned(),
+            title: "Title".to_owned(),
+            external_id: None,
+        }
+    }
+
+    /// A store on the same database with one connection, so that every transaction gets the same.
+    async fn one_connection(url: &str) -> Store {
+        Store::open_with(url.parse().unwrap(), Duration::from_secs(10), 1)
+            .await
+            .unwrap()
+    }
+
+    /// A store with two connections that gives up early, but not on a slow server while it opens.
+    async fn impatient(fixture: &Fixture, patience: Duration) -> Store {
+        let options = fixture.database.url().parse().unwrap();
+        let mut store = Store::open_with(options, Duration::from_secs(10), 2)
+            .await
+            .unwrap();
+        store.patience = patience;
+        store
+    }
+
+    async fn state(connection: &mut PgConnection) -> [String; 5] {
+        let row = sqlx::query(
+            "SELECT current_user::text, coalesce(current_setting('hallkeep.organization', true), ''),
+                coalesce(current_setting('hallkeep.person', true), ''),
+                coalesce(current_setting('hallkeep.system', true), ''), pg_backend_pid()::text",
+        )
+        .fetch_one(connection)
+        .await
+        .unwrap();
+        [0, 1, 2, 3, 4].map(|at| row.get(at))
+    }
+
+    /// The test database's login is a superuser, as in most setups.
+    #[tokio::test]
+    async fn a_connection_comes_back_without_scope_or_raised_role() {
+        let fixture = Fixture::create().await;
+        let store = one_connection(&fixture.database.url()).await;
+        let a = fixture.a.organization;
+        let backend = state(&mut store.pool.acquire().await.unwrap()).await[4].clone();
+        let clean = ["hallkeep_app", "", "", "", &backend].map(str::to_owned);
+
+        for end in ["saved", "failed", "dropped", "cancelled", "session"] {
+            let mut tx = store.begin(InOrganization(a)).await.unwrap();
+            let inside = state(tx.connection()).await;
+            assert_eq!(inside[..2], ["hallkeep_app".to_owned(), a.to_string()]);
+            match end {
+                "saved" => tx.commit().await.unwrap(),
+                "failed" => {
+                    tx.connection().execute("SELECT 1 / 0").await.unwrap_err();
+                    tx.commit().await.unwrap_err();
+                }
+                "dropped" => drop(tx),
+                "cancelled" => {
+                    let slow = tx.connection().execute("SELECT pg_sleep(0.3)");
+                    let cut = tokio::time::timeout(Duration::from_millis(50), slow).await;
+                    assert!(cut.is_err());
+                    drop(tx);
+                }
+                // The worst a statement could do: leave its marks on the connection itself.
+                _ => {
+                    let marks = format!(
+                        "SET ROLE NONE; SET hallkeep.organization = '{a}';
+                        SET hallkeep.system = 'operator'; SET search_path = public"
+                    );
+                    tx.connection().execute(AssertSqlSafe(marks)).await.unwrap();
+                    tx.commit().await.unwrap();
+                    let mut next = store.begin(AsPerson(fixture.shared)).await.unwrap();
+                    let shared = fixture.shared.as_uuid().to_string();
+                    assert_eq!(
+                        state(next.connection()).await,
+                        ["hallkeep_app", "", &shared, "", &backend]
+                    );
+                    let own = next.connection().execute("SELECT FROM people").await;
+                    assert_eq!(own.unwrap().rows_affected(), 1);
+                    continue;
+                }
+            }
+            let left = state(&mut store.pool.acquire().await.unwrap()).await;
+            assert_eq!(left, clean, "{end}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_statement_outside_a_transaction_finds_nothing() {
+        let fixture = Fixture::create().await;
+        let rows = fixture.store.pool.execute("SELECT FROM organizations");
+        assert_eq!(rows.await.unwrap().rows_affected(), 0);
+    }
+
+    /// From finding whom a request is about to acting as them, with one thing saved at the end.
+    #[tokio::test]
+    async fn a_transaction_moves_from_one_scope_to_the_next() {
+        let fixture = Fixture::create().await;
+        let (a, b) = (fixture.a.organization, fixture.b.organization);
+        let shared = fixture.shared;
+        let seen = fixture
+            .store
+            .system(System::FindKey, |mut tx| async move {
+                let mut seen = vec![state(tx.connection()).await];
+                let mut tx = tx.in_organization(a).await?;
+                seen.push(state(tx.connection()).await);
+                let mut tx = tx.as_person(shared).await?;
+                seen.push(state(tx.connection()).await);
+                let mut tx = tx.joining(b, shared).await?;
+                seen.push(state(tx.connection()).await);
+                Ok((tx, seen))
+            })
+            .await
+            .unwrap();
+        let (a, b, shared) = (a.to_string(), b.to_string(), shared.as_uuid().to_string());
+        let scopes: Vec<_> = seen.iter().map(|state| &state[1..4]).collect();
+        assert_eq!(
+            scopes,
+            [
+                ["", "", "find_key"],
+                [&a, "", ""],
+                ["", &shared, ""],
+                [&b, &shared, ""]
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_error_undoes_everything() {
+        let fixture = Fixture::create().await;
+        let id = fixture.a.organization;
+        let new = &new_group("sales");
+        // The second failure is passed over, and saving must not claim that it went well.
+        for pass_over in [false, true] {
+            let result = fixture
+                .store
+                .in_organization(id, |mut tx| async move {
+                    tx.create_group(new).await?;
+                    let again = tx.create_group(new).await;
+                    assert_eq!(again, Err(Error::Taken(Taken::Name)));
+                    if !pass_over {
+                        again?;
+                    }
+                    Ok((tx, ()))
+                })
+                .await;
+            let expected = if pass_over {
+                Error::Refused {
+                    state: "25P02".to_owned(),
+                }
+            } else {
+                Error::Taken(Taken::Name)
+            };
+            assert_eq!(result, Err(expected));
+            let groups = fixture
+                .store
+                .in_organization(id, |mut tx| async move {
+                    let groups = tx.groups().await?;
+                    Ok((tx, groups))
+                })
+                .await
+                .unwrap();
+            assert_eq!(groups.len(), 1);
+        }
+    }
+
+    /// Two copies of the program, as two stores.
+    #[tokio::test]
+    async fn of_50_uses_of_a_code_at_once_one_wins() {
+        let fixture = Fixture::create().await;
+        let other = Store::open(&fixture.database.url()).await.unwrap();
+        let (person, code) = (fixture.a.member.person, fixture.a.member.code);
+        let now = OffsetDateTime::now_utc();
+        let mut tries = JoinSet::new();
+        for at in 0..50 {
+            let store = if at % 2 == 0 { &fixture.store } else { &other }.clone();
+            tries.spawn(async move {
+                store
+                    .as_person(person, |mut tx| async move {
+                        let session = tx.use_auth_code(&code, now).await?;
+                        Ok((tx, session))
+                    })
+                    .await
+                    .unwrap()
+            });
+        }
+        let won: Vec<_> = tries.join_all().await.into_iter().flatten().collect();
+        assert_eq!(won, [fixture.a.member.app_session]);
+    }
+
+    #[tokio::test]
+    async fn a_code_is_refused_late_and_to_another_person() {
+        let fixture = Fixture::create().await;
+        let code = fixture.a.member.code;
+        let use_as = async |person, after| {
+            let now = OffsetDateTime::now_utc() + after;
+            fixture
+                .store
+                .as_person(person, |mut tx| async move {
+                    let session = tx.use_auth_code(&code, now).await?;
+                    Ok((tx, session))
+                })
+                .await
+                .unwrap()
+        };
+        let (me, other) = (fixture.a.member.person, fixture.a.admin.person);
+        assert_eq!(use_as(other, Duration::ZERO).await, None);
+        assert_eq!(use_as(me, Duration::from_secs(2 * 3600)).await, None);
+        let session = Some(fixture.a.member.app_session);
+        assert_eq!(use_as(me, Duration::ZERO).await, session);
+    }
+
+    /// Stands between the program and Postgres, and can be taken away.
+    struct Proxy {
+        up: Arc<AtomicBool>,
+        /// The connection is cut after a message with this in it has gone to Postgres.
+        cut_after: Arc<Mutex<Option<&'static str>>>,
+        /// Whether Postgres is left thinking that a connection that was cut is still there.
+        silently: Arc<AtomicBool>,
+        port: u16,
+    }
+
+    impl Proxy {
+        async fn start(server: &PgConnectOptions) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let proxy = Self {
+                up: Arc::new(AtomicBool::new(true)),
+                cut_after: Arc::default(),
+                silently: Arc::default(),
+                port: listener.local_addr().unwrap().port(),
+            };
+            let target = (server.get_host().to_owned(), server.get_port());
+            let (up, cut_after) = (proxy.up.clone(), proxy.cut_after.clone());
+            let silently = proxy.silently.clone();
+            tokio::spawn(async move {
+                while let Ok((client, _)) = listener.accept().await {
+                    if up.load(SeqCst) {
+                        let server = TcpStream::connect(target.clone()).await.unwrap();
+                        let (up, cut_after) = (up.clone(), cut_after.clone());
+                        tokio::spawn(carry(client, server, up, cut_after, silently.clone()));
+                    }
+                }
+            });
+            proxy
+        }
+
+        async fn store(&self, fixture: &Fixture, patience: Duration) -> Store {
+            let options: PgConnectOptions = fixture.database.url().parse().unwrap();
+            let options = options.host("127.0.0.1").port(self.port);
+            Store::open_with(options, patience, 2).await.unwrap()
+        }
+    }
+
+    async fn carry(
+        mut client: TcpStream,
+        mut server: TcpStream,
+        up: Arc<AtomicBool>,
+        cut_after: Arc<Mutex<Option<&'static str>>>,
+        silently: Arc<AtomicBool>,
+    ) {
+        let (mut from_client, mut from_server) = ([0; 8192], [0; 8192]);
+        while up.load(SeqCst) {
+            tokio::select! {
+                read = client.read(&mut from_client) => {
+                    let Ok(read @ 1..) = read else { return };
+                    server.write_all(&from_client[..read]).await.unwrap();
+                    let message = String::from_utf8_lossy(&from_client[..read]).into_owned();
+                    let cut = cut_after.lock().unwrap().take_if(|text| message.contains(*text));
+                    if cut.is_some() {
+                        // Postgres has it, and its answer never arrives.
+                        let _ = server.read(&mut from_server).await.unwrap();
+                        drop(client);
+                        if silently.load(SeqCst) {
+                            // Longer than any test takes.
+                            sleep(Duration::from_secs(600)).await;
+                        }
+                        return;
+                    }
+                }
+                read = server.read(&mut from_server) => {
+                    let Ok(read @ 1..) = read else { return };
+                    if client.write_all(&from_server[..read]).await.is_err() { return }
+                }
+                () = sleep(Duration::from_millis(20)) => {}
+            }
+        }
+    }
+
+    async fn create(store: &Store, fixture: &Fixture, name: &str) -> (Result<()>, u32) {
+        let (runs, new) = (&AtomicU32::new(0), &new_group(name));
+        let result = store
+            .in_organization(fixture.a.organization, |mut tx| async move {
+                runs.fetch_add(1, SeqCst);
+                tx.create_group(new).await?;
+                Ok((tx, ()))
+            })
+            .await;
+        (result, runs.load(SeqCst))
+    }
+
+    async fn count(fixture: &Fixture, name: &str) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM hallkeep.groups WHERE name = $1")
+            .bind(name)
+            .fetch_one(fixture.database.pool())
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_lost_database_is_waited_for() {
+        let fixture = Fixture::create().await;
+        let server = fixture.database.url().parse().unwrap();
+        let proxy = Proxy::start(&server).await;
+        let store = proxy.store(&fixture, Duration::from_secs(10)).await;
+        assert_eq!(create(&store, &fixture, "before").await, (Ok(()), 1));
+
+        proxy.up.store(false, SeqCst);
+        let up = proxy.up.clone();
+        tokio::spawn(async move {
+            sleep(Duration::from_secs(2)).await;
+            up.store(true, SeqCst);
+        });
+        let started = Instant::now();
+        assert_eq!(create(&store, &fixture, "during").await, (Ok(()), 1));
+        assert!(started.elapsed() >= Duration::from_millis(1900));
+
+        // Lost in the middle: nothing was saved, so all of it is done again, once.
+        *proxy.cut_after.lock().unwrap() = Some("INSERT INTO groups");
+        assert_eq!(create(&store, &fixture, "middle").await, (Ok(()), 2));
+        assert_eq!(count(&fixture, "middle").await, 1);
+
+        // Lost while saving: it was done, and the program cannot know, so it does not do it again.
+        *proxy.cut_after.lock().unwrap() = Some("COMMIT");
+        let (result, runs) = create(&store, &fixture, "saving").await;
+        assert_eq!((result, runs), (Err(Error::Interrupted), 1));
+        assert_eq!(count(&fixture, "saving").await, 1);
+    }
+
+    /// The first try is still open for Postgres, and holds the name that the second one wants.
+    #[tokio::test]
+    async fn a_connection_that_broke_silently_does_not_block_the_next_try() {
+        let fixture = Fixture::create().await;
+        let server = fixture.database.url().parse().unwrap();
+        let proxy = Proxy::start(&server).await;
+        let store = proxy.store(&fixture, Duration::from_secs(10)).await;
+        proxy.silently.store(true, SeqCst);
+        *proxy.cut_after.lock().unwrap() = Some("INSERT INTO groups");
+        let started = Instant::now();
+        let (result, runs) = create(&store, &fixture, "sales").await;
+        assert_eq!(result, Ok(()));
+        assert!(runs >= 2, "{runs}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert_eq!(count(&fixture, "sales").await, 1);
+    }
+
+    /// Something else holds the name for longer than the caller is to wait.
+    #[tokio::test]
+    async fn a_lock_is_not_waited_for_longer_than_anything_else() {
+        let fixture = Fixture::create().await;
+        let store = impatient(&fixture, Duration::from_secs(1)).await;
+        let mut holder = fixture.database.superuser().await;
+        let hold = format!(
+            "BEGIN; INSERT INTO groups (id, organization_id, name, title)
+            VALUES (gen_random_uuid(), '{}', 'sales', 'Sales')",
+            fixture.a.organization
+        );
+        holder.execute(AssertSqlSafe(hold)).await.unwrap();
+        let started = Instant::now();
+        let (result, _) = create(&store, &fixture, "sales").await;
+        assert_eq!(result, Err(Error::Unavailable));
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[tokio::test]
+    async fn a_store_with_every_connection_in_use_says_that_it_is_busy() {
+        let fixture = Fixture::create().await;
+        let store = impatient(&fixture, Duration::from_millis(500)).await;
+        let first = store.begin(System::Upkeep).await.unwrap();
+        let second = store.begin(System::Upkeep).await.unwrap();
+        let (result, runs) = create(&store, &fixture, "sales").await;
+        assert_eq!((result, runs), (Err(Error::Busy), 0));
+        // It is not the one that moved on to another scope that is free again.
+        let second = second
+            .in_organization(fixture.a.organization)
+            .await
+            .unwrap();
+        assert_eq!(create(&store, &fixture, "sales").await.0, Err(Error::Busy));
+        second.commit().await.unwrap();
+        assert_eq!(create(&store, &fixture, "sales").await.0, Ok(()));
+        drop(first);
+    }
+
+    #[tokio::test]
+    async fn a_database_that_stays_away_is_given_up_on() {
+        let fixture = Fixture::create().await;
+        let server = fixture.database.url().parse().unwrap();
+        let proxy = Proxy::start(&server).await;
+        let store = proxy.store(&fixture, Duration::from_secs(1)).await;
+        // As many as there are connections, and over: they do not make it busy.
+        for name in ["one", "two"] {
+            assert_eq!(create(&store, &fixture, name).await.0, Ok(()));
+        }
+        proxy.up.store(false, SeqCst);
+        let started = Instant::now();
+        let (result, runs) = create(&store, &fixture, "never").await;
+        assert_eq!((result, runs), (Err(Error::Unavailable), 0));
+        let waited = started.elapsed();
+        assert!(waited >= Duration::from_millis(500), "{waited:?}");
+        assert!(waited < Duration::from_secs(3), "{waited:?}");
+    }
+
+    /// Postgres itself ends the connections, as when it is restarted.
+    #[tokio::test]
+    async fn connections_that_postgres_ended_are_not_noticed_outside() {
+        let fixture = Fixture::create().await;
+        assert_eq!(create(&fixture.store, &fixture, "before").await.0, Ok(()));
+        sqlx::query(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+            WHERE datname = current_database() AND pid <> pg_backend_pid()",
+        )
+        .execute(&mut fixture.database.superuser().await)
+        .await
+        .unwrap();
+        assert_eq!(create(&fixture.store, &fixture, "after").await, (Ok(()), 1));
+    }
+}
