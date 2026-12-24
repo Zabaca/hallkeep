@@ -19,6 +19,8 @@
   - The source scan for `Acting::operator` stops reading a file at its first test module. Make it read all of each file, or better, let the types say it.
   - Beginning a session with the outside login of an organization the person has left answers `database_refused`. It needs a refusal of its own.
 
+- **What takes something away goes first** (05b): ending a membership, taking a role or access, disabling someone and ending an agent (13, 14, 17, 34) go through `Store::take_away`, never through an ordinary change, and what signs someone in holds a session with `hold`. Make a test that walks the store's changes and fails for one that takes something away the ordinary way.
+
 ## Done when
 
 `scripts/check` passes with the empty modules in place, R25 has its tests (50 tries at once, over two copies of the program), and each of 11 to 18 can name the files that are its own.
