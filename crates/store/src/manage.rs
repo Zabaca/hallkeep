@@ -613,3 +613,175 @@ pub(crate) fn mention<I>(
 pub(crate) fn role_in(row: &PgRow, column: &str) -> Result<Role> {
     Ok(access::role(row.try_get(column)?)?)
 }
+
+#[cfg(test)]
+mod tests {
+    use hallkeep_core::{ProofRow, Proven, SessionId, SignedInBy, decide_inside, decide_key};
+    use time::Duration;
+
+    use super::*;
+    use crate::testing::{Fixture, Side};
+
+    const HASH: [u8; 32] = [0xcd; 32];
+
+    fn app() -> NewApp {
+        NewApp {
+            name: "notes".to_owned(),
+            title: "Notes".to_owned(),
+            secret: Some([1; 32]),
+            pkce_required: true,
+            redirect_addresses: vec!["https://wiki.example.com/callback".to_owned()],
+            logout_addresses: Vec::new(),
+            groups_in_id_token: false,
+        }
+    }
+
+    fn key(agent: &str, hash: [u8; 32]) -> NewKey {
+        NewKey {
+            agent: agent.to_owned(),
+            role: Some(Role::Admin),
+            expires_at: OffsetDateTime::now_utc() + Duration::DAY,
+            hash,
+        }
+    }
+
+    /// Every change there is, and what became of it.
+    async fn every_change(store: &Store, by: &Acting, side: &Side) -> Vec<Result<()>> {
+        let now = OffsetDateTime::now_utc();
+        let first = Page {
+            after: None,
+            limit: 1,
+        };
+        let operator = Acting::operator(side.organization);
+        let any = GrantFilter::default();
+        let grants = store.grants(&operator, &any, first).await.unwrap();
+        let access = grants.items[0].id;
+        let keys = store
+            .keys(
+                &operator,
+                Page {
+                    after: None,
+                    limit: 1,
+                },
+            )
+            .await;
+        let one = keys.unwrap().items[0].id;
+        let (app_ref, group) = (Ref::Id(side.app), Ref::Id(side.group));
+        let (to, person) = (Holder::Group(group.clone()), side.member.membership);
+        let title = AppChange {
+            title: Some("Other".to_owned()),
+            ..AppChange::default()
+        };
+        let new_group = NewGroup {
+            name: "sales".to_owned(),
+            title: "Sales".to_owned(),
+            external_id: None,
+        };
+        vec![
+            store.add_group(by, &new_group, None, now).await.map(drop),
+            store.add_app(by, &app(), None, now).await.map(drop),
+            store
+                .add_key(by, &key("new", [2; 32]), None, now)
+                .await
+                .map(drop),
+            store
+                .change_app(by, &app_ref, None, &title, now)
+                .await
+                .map(drop),
+            store.new_app_secret(by, &app_ref, [3; 32]).await.map(drop),
+            store.remove_grant(by, access).await.map(drop),
+            store.grant(by, &app_ref, &to, None, now).await.map(drop),
+            store.remove_from_group(by, &group, person).await.map(drop),
+            store.add_to_group(by, &group, person).await.map(drop),
+            store.end_key(by, one, now).await.map(drop),
+            store.remove_group(by, &group).await.map(drop),
+            store.remove_app(by, &app_ref, None).await.map(drop),
+        ]
+    }
+
+    /// Whoever was let in a moment before changes nothing once that has ended, by any way there is.
+    #[tokio::test]
+    async fn no_change_is_made_by_someone_who_stands_there_no_more() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let now = OffsetDateTime::now_utc();
+        let operator = Acting::operator(a.organization);
+        let new = store.add_key(&operator, &key("ops", HASH), None, now).await;
+        let id = new.unwrap().into_inner().id;
+        let agent = decide_key(store, HASH, now).await.unwrap().unwrap();
+        let admin = &a.admin;
+        let person = decide_inside(store, admin.person, a.organization, admin.session, now).await;
+        let person = person.unwrap().unwrap();
+        store.end_key(&operator, id, now).await.unwrap();
+        fixture
+            .database
+            .run(format!(
+                "UPDATE sessions SET revoked_at = now() WHERE id = '{}'",
+                admin.session.as_uuid()
+            ))
+            .await;
+
+        let log = "SELECT count(*) FROM audit_log";
+        let before = fixture.database.value(log).await;
+        for by in [&agent, &person] {
+            for refused in every_change(store, by, a).await {
+                assert_eq!(refused, Err(Error::NotAllowed(NotAllowed::Permission)));
+            }
+        }
+        assert_eq!(fixture.database.value(log).await, before);
+        // The same changes are good ones for someone who does stand there.
+        for (at, done) in every_change(store, &operator, a).await.iter().enumerate() {
+            let there = Err(Failure::AlreadyHasAccess.into());
+            assert!(
+                *done == Ok(()) || at == 6 && *done == there,
+                "{at} {done:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_shows_only_the_organizations_it_says_something_of() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        for (by, expected) in [
+            (SignedInBy::Passkey, vec!["org-a", "org-b"]),
+            (SignedInBy::OutsideLogin(a.organization), vec!["org-a"]),
+            (SignedInBy::OutsideLogin(b.organization), vec!["org-b"]),
+            (SignedInBy::OutsideLogin(OrganizationId::new()), vec![]),
+        ] {
+            let session = Session {
+                id: SessionId::new(),
+                person: fixture.shared,
+                proofs: vec![ProofRow::new(Proven::SignIn(by), OffsetDateTime::now_utc())],
+            };
+            let mut shown = store.organizations_of(&session).await.unwrap();
+            shown.sort_by(|one, other| one.name.cmp(&other.name));
+            let names: Vec<_> = shown.iter().map(|one| one.name.as_str()).collect();
+            assert_eq!(names, expected);
+        }
+        let all = store.organizations().await.unwrap();
+        let ids: Vec<_> = all.iter().map(|one| one.id).collect();
+        assert_eq!(ids, [a.organization, b.organization]);
+    }
+
+    #[test]
+    fn what_the_database_refuses_is_told_as_what_it_means() {
+        for (error, failure) in [
+            (
+                Error::NotAllowed(NotAllowed::LastOwner),
+                Failure::NotAllowed(NotAllowed::LastOwner),
+            ),
+            (Error::Unavailable, Failure::Unavailable),
+            (Error::Busy, Failure::Busy),
+            (Error::Interrupted, Failure::Interrupted),
+            (Error::Reference, Failure::Gone),
+            (Error::Taken(Taken::Name), Failure::NameTaken),
+            (Error::Taken(Taken::GroupMember), Failure::AlreadyInGroup),
+            (Error::Taken(Taken::Access), Failure::AlreadyHasAccess),
+            (Error::Taken(Taken::MemberRole), Failure::Fault),
+            (Error::Management(Failure::OnceGone), Failure::OnceGone),
+        ] {
+            assert_eq!(Failure::from(error), failure);
+        }
+    }
+}

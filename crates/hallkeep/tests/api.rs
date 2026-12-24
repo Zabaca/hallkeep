@@ -1534,3 +1534,39 @@ async fn before_setup_the_api_says_so() {
     let said = api.get("/api/v1/me", &As::Nobody).await;
     assert_eq!((said.status, said.problem().as_str()), (503, "not_set_up"));
 }
+
+/// Whoever runs one organization's outside login can come in there as anyone it has, and must not
+/// find out where else that person belongs.
+#[tokio::test]
+async fn an_outside_login_opens_nothing_of_other_organizations() {
+    let api = Api::start().await;
+    let (a, shared) = (&api.fixture.a, api.fixture.shared);
+    api.fixture
+        .database
+        .run(r#"UPDATE organizations SET rules = '{"methods":["outside_login","passkey"]}'"#)
+        .await;
+    let token = RandomToken::new(TokenKind::Session).unwrap();
+    let by = SignedInBy::OutsideLogin(a.organization);
+    let hash = *token.hash().as_bytes();
+    let started = api
+        .fixture
+        .store
+        .start_session(shared, by, hash, OffsetDateTime::now_utc());
+    started.await.unwrap().unwrap();
+    let console = As::Console(token.expose().to_owned(), Some(ISSUER));
+    let me = api.get("/api/v1/me", &console).await.good();
+    let organizations = me["organizations"].as_array().unwrap();
+    assert_eq!(organizations.len(), 1, "{me}");
+    assert_eq!(organizations[0]["name"], "org-a");
+    let said = |name: &str| {
+        let path = format!("/api/v1/organizations/{name}/apps");
+        let (api, console) = (&api, &console);
+        async move {
+            let mut said = api.get(&path, console).await.json();
+            said["reference"] = Value::Null;
+            said
+        }
+    };
+    assert_eq!(said("org-a").await["code"], "not_permitted");
+    assert_eq!(said("org-b").await, said("org-c").await);
+}
