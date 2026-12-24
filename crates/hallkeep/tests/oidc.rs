@@ -615,6 +615,18 @@ async fn a_code_counts_once_in_time_and_for_its_own_app() {
     let page = wiki.exchange(&server, &short[..short.len() - 1], &[]).await;
     assert_eq!(refused(&page), grant);
     wiki.tokens(&server, &short).await;
+
+    // Of a sign-in to another app than its own, which the database does not let happen: that is
+    // switched off here, as if it had failed.
+    let astray = code().await;
+    let change = format!(
+        "SET LOCAL session_replication_role = replica;
+        UPDATE auth_codes SET app_id = '{}' WHERE used_at IS NULL AND expires_at > now()",
+        crm.id
+    );
+    server.database.run(change).await;
+    let page = crm.exchange(&server, &astray, &fields).await;
+    assert_eq!(refused(&page), (500, "server_error".to_owned()));
 }
 
 /// Refusals R4 and R5. What does not fit ends the code, so that nobody tries until it does.
