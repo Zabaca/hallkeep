@@ -19,3 +19,59 @@
 Both plans pass with no unexplained failure or warning, the Grafana test passes in CI, and the numbers are in the Result.
 
 Fix what these find, in whichever crate it is, and add a refusal row or test for each.
+
+## Result
+
+Built 2026-12-24. `docker compose up` starts Hallkeep from nothing and prints its link. A real Grafana signs people in with it, and the OpenID Foundation's suite passes both plans.
+
+**The plans,** release v5.3.6 of the suite, run with `conformance/run` in two minutes
+
+| Plan | Passed | Passed with a warning | A picture to look at | Not run by the suite | Failed |
+|---|---|---|---|---|---|
+| Config | 1 of 1 | 0 | 0 | 0 | 0 |
+| Basic | 22 of 32 | 1 | 4 | 5 | 0 |
+
+Each of the ten that is not a plain pass has its reason in `conformance/expected.json`. The warning: the scope `profile` can stand for 14 claims, and Hallkeep knows only the name. Not run: the scopes address and phone (three modules), request objects, and refresh tokens, which ticket 11 adds.
+
+**Measured** with `scripts/measure`, a release build for arm64 in Docker on an M3 Ultra Mac that other work kept busy
+
+| | First | Second | Third |
+|---|---|---|---|
+| Image, unpacked | 59.2 MB | the same | the same |
+| From `docker compose up` to the link, image built and Postgres fetched | 8.4 s | 4.2 s | 5.3 s |
+| Memory when idle | 13.6 MB | 13.4 MB | 13.6 MB |
+| Memory after 1,000 sign-ins to an app, each with a passkey | 11.6 MB | 10.2 MB | 9.3 MB |
+| Of that, what is not the program's own file: idle, then after | 3.4, 5.1 MB | 3.4, 5.1 MB | 3.4, 5.1 MB |
+
+Packed, the image is 19 MB. All memory is the program's alone, without Postgres. It gets smaller because the kernel takes back pages of the program's file that it can read again. Two short runs in between, with one sign-in, took 4.4 and 5.2 s to the link.
+
+**For the tickets that build on it**
+
+| Ticket | What it needs to know |
+|---|---|
+| 11 | Take `oidcc-refresh-token` out of `expected.json`: the runner fails on a line there that no longer happens. The logout plans go into `PLANS` in `conformance/run.ts` |
+| 13 | Until an address can be verified, apps get no `email`, and Grafana lets nobody in without one. The example has a stand-in, and the conformance run verifies the address in the database. Both can go then |
+| 35 | Grafana reads the ID token first and takes a role from it even when the groups are only at userinfo, so it needs `--groups-in-id-token`. It refuses a sign-in that would make its last admin a viewer |
+| 52 | `scripts/measure` is a start |
+
+**What they found in our code:** nothing that is wrong. All 32 modules came out as they do now at the first run. To know that the runner would notice, the nonce was left out of the ID token and `prompt=login` was passed over: the suite failed both.
+
+**Decided here**
+
+- *The base image* is Debian's C library and certificates and nothing else (distroless), so that what the tests run on is close to what runs.
+- *`hallkeep key-ring new --if-missing`,* because `compose.yaml` starts the same way each time and the image has no shell to look whether there is a key ring.
+- *The suite gets https from a proxy* with certificates of its own making, in a network of its own, as `login.example.com`. So Hallkeep ran behind a proxy for the first time.
+- *A picture that the suite asks for* is taken only after it has sent the browser again, and has to show the heading that `expected.json` says. CI keeps the pictures and logs with each run.
+- *The Grafana example* asks Grafana to check the ID token's signature, and switches off every other way into it.
+
+**Changed outside this ticket's files**
+
+- `crates/hallkeep`: `--if-missing`, with a test.
+- `tests/browser`: the device with a passkey is in `device.ts`, and Grafana's test is here.
+- `README.md`, `CLAUDE.md`: how to start it with Docker, and the two judges.
+
+**Left**
+
+- No health check in `compose.yaml`: the image has nothing to ask with.
+- The pictures are held against a heading by the runner. Nobody but the builder has looked at them.
+- Not checked: Windows, Podman, Docker's older Compose (before 2.24).
