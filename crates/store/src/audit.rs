@@ -175,7 +175,7 @@ fn stored(event: &Event) -> Result<(String, Value)> {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{Named, OrganizationId, Reason};
+    use hallkeep_core::{Mention, OrganizationId, Reason};
 
     use super::*;
     use crate::testing::Fixture;
@@ -185,9 +185,10 @@ mod tests {
         let fixture = Fixture::create().await;
         let (a, b) = (&fixture.a, &fixture.b);
         let event = &Event::AppRefused {
-            app: Named {
+            app: Mention {
                 id: a.app,
-                name: "Wiki".to_owned(),
+                name: "wiki".to_owned(),
+                title: "Wiki".to_owned(),
             },
             reason: Reason::NoAccess,
         };
@@ -216,7 +217,7 @@ mod tests {
         let sql = "SELECT string_agg(concat_ws(' ', organization_id, person_id, actor, actor_id,
             actor_name, reference, details), ',') FROM audit_log WHERE kind = 'app_refused'";
         let expected = format!(
-            r#"{} {} person {} member K7Q2 {{"app": {{"id": "{}", "name": "Wiki"}}, "reason": "no_access"}}"#,
+            r#"{} {} person {} member K7Q2 {{"app": {{"id": "{}", "name": "wiki", "title": "Wiki"}}, "reason": "no_access"}}"#,
             a.organization,
             a.member.person.as_uuid(),
             a.member.membership,

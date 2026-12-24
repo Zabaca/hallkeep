@@ -4,6 +4,18 @@
 -- is refused.
 ALTER TABLE apps ADD COLUMN version bigint NOT NULL DEFAULT 1;
 
+-- An entry of the log names an app by both its names, so a request that waits for a sign-in keeps the
+-- short one too.
+ALTER TABLE pending_requests ADD COLUMN app_name short_name,
+    ADD CHECK ((app_id IS NULL) = (app_name IS NULL));
+
+-- Who made a key: a membership, an agent, or with neither, whoever runs the installation.
+ALTER TABLE keys ADD COLUMN made_by_membership uuid, ADD COLUMN made_by_agent uuid,
+    ADD CHECK (num_nonnulls(made_by_membership, made_by_agent) <= 1),
+    ADD FOREIGN KEY (organization_id, made_by_membership)
+        REFERENCES memberships (organization_id, id),
+    ADD FOREIGN KEY (organization_id, made_by_agent) REFERENCES agents (organization_id, id);
+
 -- The log is read page by page, the newest first. Ids are made in the order of time.
 CREATE INDEX audit_log_pages ON audit_log (organization_id, id DESC);
 

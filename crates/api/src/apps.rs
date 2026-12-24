@@ -40,7 +40,8 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
         )
         .more("The answer has all that the app's own settings page asks for, and its secret, which is never shown again. Nobody can open the app until they are given access.")
         .takes::<AppToAdd>()
-        .creates(),
+        .creates()
+        .tells_version(),
         Route::inside(
             Method::GET,
             "/apps/{app}",
@@ -49,7 +50,8 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Permission::Read,
             Shape::of::<AppInFull>(),
             show,
-        ),
+        )
+        .tells_version(),
         Route::inside(
             Method::PATCH,
             "/apps/{app}",
@@ -61,7 +63,8 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
         )
         .more("A list that is sent takes the place of the whole list that is there. Its id, its client id and whether it is public never change.")
         .takes::<AppToChange>()
-        .versioned(),
+        .versioned()
+        .tells_version(),
         Route::inside(
             Method::DELETE,
             "/apps/{app}",
@@ -82,7 +85,9 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<AppInFull>(),
             new_secret,
         )
-        .more("The one before stops working at once, so nobody can sign in to the app until it has the new one."),
+        .more("The one before stops working at once, so nobody can sign in to the app until it has the new one.")
+        .versioned()
+        .tells_version(),
     ]
 }
 
@@ -176,7 +181,7 @@ pub struct Settings {
     #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
     client_id: String,
     /// Only in the answer that made it. After that it is null, and `notes` says how to get another.
-    #[schema(example = "hk_app_...")]
+    #[schema(required = true, example = "hk_app_...")]
     client_secret: Option<String>,
     /// How the app proves itself: with its secret, by either of the two usual ways, or not at all.
     #[schema(example = json!(["client_secret_basic", "client_secret_post"]))]
@@ -297,15 +302,15 @@ pub struct OidcToAdd {
     #[schema(max_items = 50, nullable = false)]
     logout_addresses: Option<Vec<String>>,
     /// Whether the app cannot keep a secret, as in a browser or on a phone. It then gets none, and
-    /// has to use PKCE.
-    #[schema(default = false, nullable = false)]
+    /// has to use PKCE. Without this, false.
+    #[schema(nullable = false)]
     public: Option<bool>,
-    /// Turn it off only for an app that cannot do PKCE.
-    #[schema(default = true, nullable = false)]
+    /// Turn it off only for an app that cannot do PKCE. Without this, true.
+    #[schema(nullable = false)]
     pkce_required: Option<bool>,
     /// Whether the ID token names the person's groups and roles too, for an app that reads them only
-    /// there.
-    #[schema(default = false, nullable = false)]
+    /// there. Without this, false.
+    #[schema(nullable = false)]
     groups_in_id_token: Option<bool>,
 }
 
@@ -458,7 +463,10 @@ async fn new_secret<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let wanted = wanted(&call)?;
     let secret = RandomToken::new(TokenKind::AppSecret).map_err(Problem::failed)?;
     let hash = *secret.hash().as_bytes();
-    let app = call.storage.new_app_secret(&call.by, &wanted, hash).await;
+    let app = call
+        .storage
+        .new_app_secret(&call.by, &wanted, call.version, hash)
+        .await;
     let app = app.map_err(failed)?;
     let version = app.version;
     let app = AppInFull::of(app, &call, Some(&secret));

@@ -4,7 +4,7 @@
 
 use serde_json::{Map, Value};
 
-use crate::problem::{Code, Fault, Problem};
+use crate::problem::{Code, Fault, MOST_FAULTS, Problem};
 
 /// What a rule makes of a value. The faults say where in it, which is mostly the whole: "".
 pub type Read<T> = Result<T, Vec<Fault>>;
@@ -90,14 +90,27 @@ fn kind_of(value: &Value) -> &'static str {
     }
 }
 
-/// Each of a list, and every fault of each.
-pub fn each<T>(value: &Value, read: impl Fn(&Value) -> Read<T>) -> Read<Vec<T>> {
+/// Each of a list of up to `most`, and every fault of each. `fewer` says what to do when there are
+/// more.
+pub fn each<T>(
+    value: &Value,
+    most: usize,
+    fewer: &str,
+    read: impl Fn(&Value) -> Read<T>,
+) -> Read<Vec<T>> {
     let Value::Array(items) = value else {
         return wrong(
             format!("This is {}, and it has to be a list.", kind_of(value)),
             "Give a list, in square brackets, also when there is only one.",
         );
     };
+    if items.len() > most {
+        let detail = format!(
+            "There are {} of these, and at most {most} are taken.",
+            items.len()
+        );
+        return wrong(detail, fewer);
+    }
     let (mut good, mut faults) = (Vec::new(), Vec::new());
     for (at, item) in items.iter().enumerate() {
         match read(item) {
@@ -218,17 +231,17 @@ impl Fields {
     /// The end of reading. `made` is None only when there was a fault.
     pub fn done<T>(mut self, made: Option<T>) -> Result<T, Problem> {
         self.leave();
-        let (known, unknown) = (&self.known, &self.unknown);
-        let faults = unknown
-            .iter()
-            .map(|name| unknown_field("field", name, known));
+        let count = self.faults.len() + self.unknown.len();
+        let room = MOST_FAULTS.saturating_sub(self.faults.len());
+        let (known, unknown) = (&self.known, self.unknown.iter().take(room));
+        let faults = unknown.map(|name| unknown_field("field", name, known));
         self.faults.extend(faults);
         if self.faults.is_empty() {
             made.ok_or_else(|| {
                 Problem::failed("something was read without a fault and is not whole")
             })
         } else {
-            Err(Problem::faults(self.faults))
+            Err(Problem::first_faults(self.faults, count))
         }
     }
 }
@@ -245,14 +258,17 @@ pub fn unknown_field(what: &str, name: &str, known: &[impl AsRef<str>]) -> Fault
     } else {
         format!("The {what}s here are: {}.", known.join(", "))
     };
-    // It is shown again, so not more of it than a name can be.
-    let shown: String = name.chars().take(100).collect();
     Fault::new(
-        shown,
+        shortened(name),
         Code::FieldUnknown,
         format!("There is no such {what}, so it was not read."),
         format!("{fix}{there_are}"),
     )
+}
+
+/// A name that was sent is shown again, and not more of it than a name can be.
+pub fn shortened(name: &str) -> String {
+    name.chars().take(100).collect()
 }
 
 fn last(name: &str) -> &str {
@@ -299,7 +315,9 @@ mod tests {
         let name = fields.need("name", "\"wiki\"", text);
         let (on, list) = fields.part("oidc", |oidc| {
             let on = oidc.may("pkce_required", flag).unwrap_or(true);
-            let list = oidc.need("redirect_addresses", "[\"a\"]", |value| each(value, text));
+            let list = oidc.need("redirect_addresses", "[\"a\"]", |value| {
+                each(value, 3, "Leave some out.", text)
+            });
             (on, list)
         });
         let made = || Some((name?, on, list?));
@@ -350,6 +368,24 @@ mod tests {
             faults(json!({ "name": "wiki", "oidc": [] }))[0],
             ("oidc".to_owned(), "value_wrong")
         );
+    }
+
+    #[test]
+    fn of_many_faults_the_first_are_told_and_the_rest_counted() {
+        let list = json!([1, 1, 1, 1]);
+        let sent = json!({ "name": "wiki", "oidc": { "redirect_addresses": list } });
+        assert_eq!(faults(sent).len(), 1);
+        for (unknown, told) in [(19, 20), (20, 20), (5000, 20)] {
+            let mut sent: Map<String, Value> = (0..unknown)
+                .map(|at| (format!("x{at}"), at.into()))
+                .collect();
+            sent.insert("name".to_owned(), "wiki".into());
+            let problem = read(Value::Object(sent)).unwrap_err();
+            assert_eq!(problem.faults.len(), told);
+            let count = format!("{} things are wrong", unknown + 1);
+            assert!(problem.detail.starts_with(&count), "{}", problem.detail);
+            assert_eq!(problem.detail.contains("The first 20"), unknown > 19);
+        }
     }
 
     #[test]

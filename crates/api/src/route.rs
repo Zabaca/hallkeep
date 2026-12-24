@@ -26,9 +26,9 @@ use uuid::Uuid;
 
 use crate::caller::{self, Caller};
 use crate::description::Shape;
-use crate::fields::{Fields, Read, unknown_field, wrong};
-use crate::problem::{Code, Fault, Problem};
-use crate::{App, Storage, me, rules};
+use crate::fields::{Fields, Read, shortened, unknown_field, wrong};
+use crate::problem::{Code, Fault, MOST_FAULTS, Problem};
+use crate::{App, Storage, json, me, rules};
 
 /// Under the server's own limit, so that whoever waits is told in the form they can read.
 const ANSWERED_WITHIN: Duration = Duration::from_secs(15);
@@ -58,12 +58,15 @@ pub struct Route<S> {
     /// What else there is to know before calling it.
     pub more: &'static str,
     pub parameters: Vec<Parameter>,
+    /// The body.
     pub takes: Option<Shape>,
     pub answers: Shape,
     /// Whether it creates something, and so takes an `Idempotency-Key`.
     pub creates: bool,
     /// Whether it takes an `If-Match`.
     pub versioned: bool,
+    /// Whether the answer has the version of what it shows as its `ETag`.
+    pub tells_version: bool,
     does: Does<S>,
 }
 
@@ -73,17 +76,32 @@ pub struct Parameter {
     pub name: &'static str,
     pub what: &'static str,
     pub example: &'static str,
+    pub takes: Takes,
+}
+
+/// What a parameter can be, as the description says it. The handler reads it, and says what is wrong.
+#[derive(Clone, Copy)]
+pub enum Takes {
+    Text,
+    Id,
+    Time,
+    Flag,
+    /// From one to the other.
+    Number(u16, u16),
+    OneOf(&'static [&'static str]),
 }
 
 const LIMIT: Parameter = Parameter {
     name: "limit",
     what: "How many to give, from 1 to 200. Without it, 50.",
     example: "50",
+    takes: Takes::Number(1, HIGHEST_LIMIT),
 };
 const AFTER: Parameter = Parameter {
     name: "after",
-    what: "Where to go on: \"next\" of the answer before. Without it, the list begins at its beginning.",
+    what: "Where to go on: `next` of the answer before, just as it is. Without it, the list begins at its beginning.",
     example: "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+    takes: Takes::Text,
 };
 
 impl<S: Storage> Route<S> {
@@ -127,6 +145,7 @@ impl<S: Storage> Route<S> {
             answers,
             creates: false,
             versioned: false,
+            tells_version: false,
             does,
         }
     }
@@ -152,6 +171,13 @@ impl<S: Storage> Route<S> {
     pub fn versioned(self) -> Self {
         Self {
             versioned: true,
+            ..self
+        }
+    }
+
+    pub fn tells_version(self) -> Self {
+        Self {
+            tells_version: true,
             ..self
         }
     }
@@ -218,6 +244,8 @@ impl<S: Storage> Route<S> {
         let (needs, run) = match &self.does {
             Does::Me => {
                 self.query(&parts)?;
+                self.once(&parts, names, &Map::new())?;
+                self.version(&parts)?;
                 return me::me(&app.storage, caller, now).await;
             }
             Does::Inside(needs, run) => (*needs, run),
@@ -250,29 +278,37 @@ impl<S: Storage> Route<S> {
 
     /// The parameters, of which each is one that the route declares and is there once.
     fn query(&self, parts: &Parts) -> Result<Map<String, Value>, Problem> {
-        let (mut found, mut faults) = (Map::new(), Vec::new());
+        let (mut found, mut faults, mut count) = (Map::new(), Vec::new(), 0);
         let known: Vec<_> = self.parameters.iter().map(|one| one.name).collect();
         let query = parts.uri.query().unwrap_or_default();
         for (name, value) in form_urlencoded::parse(query.as_bytes()) {
-            if !known.contains(&name.as_ref()) {
-                faults.push(unknown_field("parameter", &name, &known));
-            } else if found
-                .insert(name.clone().into_owned(), value.into_owned().into())
-                .is_some()
+            let unknown = !known.contains(&name.as_ref());
+            if !unknown
+                && found
+                    .insert(name.clone().into_owned(), value.into_owned().into())
+                    .is_none()
             {
-                faults.push(Fault::new(
+                continue;
+            }
+            count += 1;
+            if faults.len() == MOST_FAULTS {
+                continue;
+            }
+            faults.push(if unknown {
+                unknown_field("parameter", &name, &known)
+            } else {
+                Fault::new(
                     name,
                     Code::FieldTwice,
                     "This parameter is there more than once.",
                     "Send it once.",
-                ));
-            }
+                )
+            });
         }
         if faults.is_empty() {
             Ok(found)
         } else {
-            faults.truncate(20);
-            Err(Problem::faults(faults))
+            Err(Problem::first_faults(faults, count))
         }
     }
 
@@ -284,9 +320,18 @@ impl<S: Storage> Route<S> {
     ) -> Result<Option<Once>, Problem> {
         const NAME: &str = "Idempotency-Key";
         let mut sent = parts.headers.get_all(NAME).into_iter();
-        let Some(first) = sent.next().filter(|_| self.creates) else {
+        let Some(first) = sent.next() else {
             return Ok(None);
         };
+        if !self.creates {
+            return Err(Fault::new(
+                NAME,
+                Code::HeaderNotTaken,
+                "Only what creates something is recognized by this header when it is sent again, and this is not. Nothing was done.",
+                "Leave the header out. If you do not know whether an earlier try was done, look before you send it again.",
+            )
+            .into());
+        }
         let key = first.to_str().ok().filter(|key| {
             (1..=LONGEST_ONCE).contains(&key.len())
                 && key.bytes().all(|byte| byte.is_ascii_graphic())
@@ -315,9 +360,18 @@ impl<S: Storage> Route<S> {
     fn version(&self, parts: &Parts) -> Result<Option<i64>, Problem> {
         const NAME: &str = "If-Match";
         let mut sent = parts.headers.get_all(NAME).into_iter();
-        let Some(first) = sent.next().filter(|_| self.versioned) else {
+        let Some(first) = sent.next() else {
             return Ok(None);
         };
+        if !self.versioned {
+            return Err(Fault::new(
+                NAME,
+                Code::HeaderNotTaken,
+                "Only a change to an app can be tied to a version, and this is none. Nothing was done.",
+                "Leave the header out. If it matters what is there now, read it first.",
+            )
+            .into());
+        }
         let text = first.to_str().unwrap_or_default().trim();
         if text == "*" {
             return Ok(None);
@@ -367,8 +421,20 @@ async fn read_body(parts: &Parts, body: Body) -> Result<Map<String, Value>, Prob
             "Send the body as JSON, with the header \"Content-Type: application/json\".",
         ));
     }
-    match serde_json::from_slice(&bytes) {
-        Ok(Value::Object(sent)) => Ok(sent),
+    match json::read(&bytes) {
+        Ok((Value::Object(sent), twice)) if twice.count == 0 => Ok(sent),
+        Ok((Value::Object(_), twice)) => {
+            let fault = |name: &String| {
+                Fault::new(
+                    shortened(name),
+                    Code::FieldTwice,
+                    "This field is there more than once, so it is not clear which one counts.",
+                    "Send it once.",
+                )
+            };
+            let faults = twice.names.iter().map(fault).collect();
+            Err(Problem::first_faults(faults, twice.count))
+        }
         Ok(_) => Err(Problem::new(
             Code::BodyUnreadable,
             "The body is JSON, and not an object. Nothing was changed.",

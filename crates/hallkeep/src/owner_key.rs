@@ -13,15 +13,13 @@ use crate::links::open;
 
 /// What the agent is called when nobody says.
 const USUAL_NAME: &str = "owner";
-const LONGEST_DAYS: u16 = 365;
 
-pub async fn create(new: &KeyToCreate<DatabaseSetting>, json: bool) -> Result<String, String> {
+pub async fn create(
+    new: &KeyToCreate<DatabaseSetting>,
+    days: u16,
+    json: bool,
+) -> Result<String, String> {
     let url = new.machine.alone().map_err(|faults| faults.to_string())?;
-    if !(1..=LONGEST_DAYS).contains(&new.days) {
-        return Err(format!(
-            "--days has to be from 1 to {LONGEST_DAYS}. [value_wrong]"
-        ));
-    }
     let agent = new.agent.as_deref().unwrap_or(USUAL_NAME);
     let store = open(&url).await?;
     let coded = |error: hallkeep_store::Error| format!("{error} [{}]", error.code());
@@ -34,7 +32,8 @@ pub async fn create(new: &KeyToCreate<DatabaseSetting>, json: bool) -> Result<St
     let key = NewKey {
         agent: agent.to_owned(),
         role: Some(Role::Owner),
-        expires_at: now + Duration::days(new.days.into()),
+        expires_at: now + Duration::days(days.into()),
+        may_end_sooner: false,
         hash: *secret.hash().as_bytes(),
     };
     let by = Acting::operator(organization.id);

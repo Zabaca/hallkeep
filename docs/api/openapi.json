@@ -27,7 +27,17 @@
             }
           }
         },
-        "description": "Something was not done.\n\n| code | status | |\n|---|---|---|\n| `not_signed_in` | 401 | Nobody is signed in |\n| `key_malformed` | 401 | That is not a whole key |\n| `key_unknown` | 401 | There is no such key |\n| `key_ended` | 401 | The key was ended |\n| `key_expired` | 401 | The key has expired |\n| `sign_in_missing` | 401 | The session is over |\n| `sign_in_method_missing` | 403 | The organization asks for another way to sign in |\n| `second_step_missing` | 403 | The organization asks for a second step |\n| `person_disabled` | 403 | This person's sign-in is turned off |\n| `request_from_elsewhere` | 403 | This did not come from Hallkeep's own page |\n| `not_permitted` | 403 | The caller's role does not allow this |\n| `role_above_own` | 403 | This is about a role above the caller's |\n| `last_owner` | 409 | An organization always has an owner |\n| `too_many_requests` | 429 | Too many requests |\n| `route_not_found` | 404 | The API has no such address |\n| `method_not_allowed` | 405 | This address does not take that method |\n| `organization_not_found` | 404 | There is no such organization here |\n| `person_not_found` | 404 | There is no such person here |\n| `group_not_found` | 404 | There is no such group here |\n| `app_not_found` | 404 | There is no such app here |\n| `access_not_found` | 404 | There is no such access here |\n| `key_not_found` | 404 | There is no such key here |\n| `content_type_wrong` | 415 | The body has to be JSON |\n| `body_too_long` | 413 | The body is too long |\n| `body_unreadable` | 400 | The body is not JSON |\n| `request_wrong` | 422 | The request cannot be taken as it is |\n| `field_unknown` | 422 | There is no such field |\n| `field_missing` | 422 | A field is missing |\n| `field_twice` | 422 | A field was sent twice |\n| `value_wrong` | 422 | A value cannot be taken |\n| `name_taken` | 409 | The name is in use |\n| `already_in_group` | 409 | The person is in the group already |\n| `not_in_group` | 404 | The person is not in the group |\n| `already_has_access` | 409 | The access was given before |\n| `app_is_public` | 409 | The app has no secret |\n| `agent_needs_role` | 422 | A new agent needs a role |\n| `agent_has_another_role` | 409 | The agent has another role |\n| `version_old` | 412 | It was changed since you read it |\n| `removed_meanwhile` | 409 | Something this names was removed a moment ago |\n| `idempotency_key_reused` | 409 | The Idempotency-Key was used for something else |\n| `made_and_removed` | 409 | This was done before, and what it made was removed since |\n| `not_set_up` | 503 | Hallkeep is not set up yet |\n| `took_too_long` | 503 | Hallkeep could not answer in time |\n| `database_unavailable` | 503 | The database cannot be reached |\n| `database_busy` | 503 | Hallkeep is doing as much as it can |\n| `database_interrupted` | 503 | The database went away in the middle |\n| `failed` | 500 | Something went wrong in Hallkeep |"
+        "description": "Something was not done.\n\n| code | status | |\n|---|---|---|\n| `not_signed_in` | 401 | Nobody is signed in |\n| `key_malformed` | 401 | That is not a whole key |\n| `key_unknown` | 401 | There is no such key |\n| `key_ended` | 401 | The key was ended |\n| `key_expired` | 401 | The key has expired |\n| `sign_in_missing` | 401 | The session is over |\n| `sign_in_method_missing` | 403 | The organization asks for another way to sign in |\n| `second_step_missing` | 403 | The organization asks for a second step |\n| `person_disabled` | 403 | This person's sign-in is turned off |\n| `request_from_elsewhere` | 403 | This did not come from Hallkeep's own page |\n| `not_permitted` | 403 | The caller's role does not allow this |\n| `role_above_own` | 403 | This is about a role above the caller's |\n| `last_owner` | 409 | An organization always has an owner |\n| `too_many_requests` | 429 | Too many requests |\n| `route_not_found` | 404 | The API has no such address |\n| `method_not_allowed` | 405 | This address does not take that method |\n| `organization_not_found` | 404 | There is no such organization here |\n| `person_not_found` | 404 | There is no such person here |\n| `group_not_found` | 404 | There is no such group here |\n| `app_not_found` | 404 | There is no such app here |\n| `access_not_found` | 404 | There is no such access here |\n| `key_not_found` | 404 | There is no such key here |\n| `content_type_wrong` | 415 | The body has to be JSON |\n| `body_too_long` | 413 | The body is too long |\n| `body_unreadable` | 400 | The body is not JSON |\n| `request_wrong` | 422 | The request cannot be taken as it is |\n| `field_unknown` | 422 | There is no such field |\n| `field_missing` | 422 | A field is missing |\n| `field_twice` | 422 | A field was sent twice |\n| `value_wrong` | 422 | A value cannot be taken |\n| `header_not_taken` | 422 | The header means nothing here |\n| `name_taken` | 409 | The name is in use |\n| `already_in_group` | 409 | The person is in the group already |\n| `not_in_group` | 404 | The person is not in the group |\n| `already_has_access` | 409 | The access was given before |\n| `app_is_public` | 409 | The app has no secret |\n| `agent_needs_role` | 422 | A new agent needs a role |\n| `agent_has_another_role` | 409 | The agent has another role |\n| `outlives_own_key` | 403 | The key would outlive the caller's own |\n| `version_old` | 412 | It was changed since you read it |\n| `removed_meanwhile` | 409 | Something this names was removed a moment ago |\n| `idempotency_key_reused` | 409 | The Idempotency-Key was used for something else |\n| `made_and_removed` | 409 | This was done before, and what it made was removed since |\n| `not_set_up` | 503 | Hallkeep is not set up yet |\n| `took_too_long` | 503 | Hallkeep could not answer in time |\n| `database_unavailable` | 503 | The database cannot be reached |\n| `database_busy` | 503 | Hallkeep is doing as much as it can |\n| `database_interrupted` | 503 | The database went away in the middle |\n| `failed` | 500 | Something went wrong in Hallkeep |",
+        "headers": {
+          "Retry-After": {
+            "description": "After how many seconds to try again, where waiting helps.",
+            "example": 1,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        }
       }
     },
     "schemas": {
@@ -81,6 +91,9 @@
         "required": [
           "id",
           "app",
+          "person",
+          "group",
+          "role",
           "created_at"
         ],
         "type": "object"
@@ -95,9 +108,8 @@
             "type": "array"
           },
           "next": {
-            "description": "Send this as `after` to go on. Null when there is nothing after these.",
+            "description": "Send this as `after`, just as it is, to go on. Null when there is nothing after these.",
             "example": null,
-            "format": "uuid",
             "type": [
               "string",
               "null"
@@ -105,7 +117,8 @@
           }
         },
         "required": [
-          "items"
+          "items",
+          "next"
         ],
         "type": "object"
       },
@@ -136,9 +149,10 @@
         "type": "object"
       },
       "Actor": {
-        "description": "Who did it.",
+        "description": "Who did something.",
         "properties": {
           "id": {
+            "description": "Of the agent, or of the person's place in this organization. Null for the others.",
             "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
             "format": "uuid",
             "type": [
@@ -147,12 +161,10 @@
             ]
           },
           "kind": {
-            "description": "`person`, `agent`, `operator` for whoever runs Hallkeep, at the machine itself, or `system`\nfor Hallkeep on its own.",
-            "example": "agent",
-            "type": "string"
+            "$ref": "#/components/schemas/ActorKind"
           },
           "name": {
-            "description": "What they were called then.",
+            "description": "Null for `operator` and `system`.",
             "example": "deploy-agent",
             "type": [
               "string",
@@ -161,9 +173,21 @@
           }
         },
         "required": [
-          "kind"
+          "kind",
+          "id",
+          "name"
         ],
         "type": "object"
+      },
+      "ActorKind": {
+        "enum": [
+          "person",
+          "agent",
+          "operator",
+          "system"
+        ],
+        "example": "agent",
+        "type": "string"
       },
       "AgentRole": {
         "description": "What an agent can be.",
@@ -265,9 +289,8 @@
             "type": "array"
           },
           "next": {
-            "description": "Send this as `after` to go on. Null when there is nothing after these.",
+            "description": "Send this as `after`, just as it is, to go on. Null when there is nothing after these.",
             "example": null,
-            "format": "uuid",
             "type": [
               "string",
               "null"
@@ -275,7 +298,8 @@
           }
         },
         "required": [
-          "items"
+          "items",
+          "next"
         ],
         "type": "object"
       },
@@ -341,6 +365,71 @@
         },
         "type": "object"
       },
+      "AuditDetails": {
+        "description": "What the entry is about, with the names of that time. Which of these are there depends on the kind.",
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/Who"
+          },
+          "app": {
+            "$ref": "#/components/schemas/Short"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/Changed"
+            },
+            "type": "array"
+          },
+          "expires_at": {
+            "description": "Until when the key was made to work.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "from": {
+            "$ref": "#/components/schemas/Holding",
+            "description": "Who lost the role or the access."
+          },
+          "group": {
+            "$ref": "#/components/schemas/Short"
+          },
+          "key": {
+            "description": "The id of the key.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "member": {
+            "$ref": "#/components/schemas/Who",
+            "description": "Who was put in the group or taken out of it, or whose membership ended."
+          },
+          "organization": {
+            "$ref": "#/components/schemas/Short"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/Who",
+            "description": "Who the link was made for."
+          },
+          "reason": {
+            "description": "Why the app was refused.",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role",
+            "description": "The role inside Hallkeep that was given or taken, or that the new agent has."
+          },
+          "roles": {
+            "description": "Those that the member had until then.",
+            "items": {
+              "$ref": "#/components/schemas/Role"
+            },
+            "type": "array"
+          },
+          "to": {
+            "$ref": "#/components/schemas/Holding",
+            "description": "Who was given the role or the access."
+          }
+        },
+        "type": "object"
+      },
       "AuditEntry": {
         "description": "Something that happened.",
         "example": {
@@ -353,7 +442,8 @@
           "details": {
             "app": {
               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d60",
-              "name": "Grafana"
+              "name": "grafana-prod",
+              "title": "Grafana"
             }
           },
           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -363,7 +453,8 @@
         },
         "properties": {
           "actor": {
-            "$ref": "#/components/schemas/Actor"
+            "$ref": "#/components/schemas/Actor",
+            "description": "Who did it, with the name they had then."
           },
           "at": {
             "example": "2027-01-10T09:30:00Z",
@@ -371,8 +462,7 @@
             "type": "string"
           },
           "details": {
-            "description": "What was named, with the names of that time.",
-            "type": "object"
+            "$ref": "#/components/schemas/AuditDetails"
           },
           "id": {
             "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -380,8 +470,42 @@
             "type": "string"
           },
           "kind": {
-            "description": "The kind never changes its name, so programs can decide by it.",
-            "example": "app_added",
+            "description": "A kind never changes its name, so programs can decide by it. Later versions add others.",
+            "enum": [
+              "session_started",
+              "session_stepped_up",
+              "session_ended",
+              "sign_in_refused",
+              "passkey_added",
+              "organization_made",
+              "recovery_link_made",
+              "app_opened",
+              "app_refused",
+              "role_given",
+              "role_taken",
+              "membership_ended",
+              "group_added",
+              "group_removed",
+              "group_member_added",
+              "group_member_removed",
+              "app_added",
+              "app_changed",
+              "app_removed",
+              "app_secret_made",
+              "access_given",
+              "access_taken",
+              "agent_added",
+              "key_made",
+              "key_ended",
+              "ring_key_added",
+              "signing_key_added",
+              "signing_key_activated",
+              "signing_key_retired",
+              "signing_key_removed"
+            ],
+            "examples": [
+              "app_added"
+            ],
             "type": "string"
           },
           "reference": {
@@ -404,7 +528,8 @@
           "kind",
           "actor",
           "sentence",
-          "details"
+          "details",
+          "reference"
         ],
         "type": "object"
       },
@@ -418,9 +543,8 @@
             "type": "array"
           },
           "next": {
-            "description": "Send this as `after` to go on. Null when there is nothing after these.",
+            "description": "Send this as `after`, just as it is, to go on. Null when there is nothing after these.",
             "example": null,
-            "format": "uuid",
             "type": [
               "string",
               "null"
@@ -428,7 +552,8 @@
           }
         },
         "required": [
-          "items"
+          "items",
+          "next"
         ],
         "type": "object"
       },
@@ -438,6 +563,27 @@
           "person"
         ],
         "type": "string"
+      },
+      "Changed": {
+        "description": "A setting as it was and as it became, as text.",
+        "properties": {
+          "field": {
+            "example": "oidc.redirect_addresses",
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "from",
+          "to"
+        ],
+        "type": "object"
       },
       "Code": {
         "description": "Every code there is. A code never changes, so programs decide by it and not by the words.",
@@ -472,6 +618,7 @@
           "field_missing",
           "field_twice",
           "value_wrong",
+          "header_not_taken",
           "name_taken",
           "already_in_group",
           "not_in_group",
@@ -479,6 +626,7 @@
           "app_is_public",
           "agent_needs_role",
           "agent_has_another_role",
+          "outlives_own_key",
           "version_old",
           "removed_meanwhile",
           "idempotency_key_reused",
@@ -554,6 +702,7 @@
           "id",
           "name",
           "title",
+          "external_id",
           "created_at"
         ],
         "type": "object"
@@ -568,9 +717,8 @@
             "type": "array"
           },
           "next": {
-            "description": "Send this as `after` to go on. Null when there is nothing after these.",
+            "description": "Send this as `after`, just as it is, to go on. Null when there is nothing after these.",
             "example": null,
-            "format": "uuid",
             "type": [
               "string",
               "null"
@@ -578,7 +726,8 @@
           }
         },
         "required": [
-          "items"
+          "items",
+          "next"
         ],
         "type": "object"
       },
@@ -605,6 +754,36 @@
           "name"
         ],
         "type": "object"
+      },
+      "Holding": {
+        "description": "With a role it is the person, and with access it is one of the two others.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/Who"
+          },
+          {
+            "properties": {
+              "person": {
+                "$ref": "#/components/schemas/Who"
+              }
+            },
+            "required": [
+              "person"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "group": {
+                "$ref": "#/components/schemas/Short"
+              }
+            },
+            "required": [
+              "group"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "Key": {
         "description": "A key, without the secret itself.",
@@ -645,6 +824,10 @@
               "null"
             ]
           },
+          "made_by": {
+            "$ref": "#/components/schemas/Actor",
+            "description": "Who made it, as they are called now."
+          },
           "role": {
             "$ref": "#/components/schemas/Role"
           },
@@ -658,7 +841,10 @@
           "role",
           "state",
           "created_at",
-          "expires_at"
+          "expires_at",
+          "ended_at",
+          "last_used_at",
+          "made_by"
         ],
         "type": "object"
       },
@@ -672,9 +858,8 @@
             "type": "array"
           },
           "next": {
-            "description": "Send this as `after` to go on. Null when there is nothing after these.",
+            "description": "Send this as `after`, just as it is, to go on. Null when there is nothing after these.",
             "example": null,
-            "format": "uuid",
             "type": [
               "string",
               "null"
@@ -682,7 +867,8 @@
           }
         },
         "required": [
-          "items"
+          "items",
+          "next"
         ],
         "type": "object"
       },
@@ -700,7 +886,7 @@
                 "type": "array"
               },
               "secret": {
-                "description": "The key itself, for `Authorization: Bearer`. Only in the answer that made it.",
+                "description": "The key itself, for `Authorization: Bearer`. Only in the answer that made it. When the same\nrequest made it before, this is null.",
                 "example": "hk_key_...",
                 "type": [
                   "string",
@@ -709,6 +895,7 @@
               }
             },
             "required": [
+              "secret",
               "notes"
             ],
             "type": "object"
@@ -740,8 +927,7 @@
             "type": "string"
           },
           "expires_in_days": {
-            "default": 90,
-            "description": "How long it works.",
+            "description": "How long it works. Without this it is 90 days, or as long as the key that makes it when that\nis shorter.",
             "format": "int32",
             "maximum": 365,
             "minimum": 1,
@@ -798,7 +984,7 @@
         "description": "An organization, and the caller in it.",
         "properties": {
           "caller_id": {
-            "description": "The caller's own id here: that of the agent, or of the person's place in the organization.",
+            "description": "The caller's own id here: that of the agent, or of the person's place in the organization.\nNull when `role` is.",
             "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5f",
             "format": "uuid",
             "type": [
@@ -831,11 +1017,23 @@
           },
           "permissions": {
             "description": "What the role allows. Each route says which one it needs.",
-            "example": [
-              "read",
-              "manage_apps"
+            "examples": [
+              [
+                "read",
+                "manage_apps"
+              ]
             ],
             "items": {
+              "enum": [
+                "read",
+                "read_audit_log",
+                "change_organization",
+                "manage_people",
+                "manage_groups",
+                "manage_apps",
+                "manage_access",
+                "manage_agents"
+              ],
               "type": "string"
             },
             "type": "array"
@@ -860,6 +1058,9 @@
           "id",
           "name",
           "title",
+          "caller_id",
+          "caller_name",
+          "role",
           "permissions",
           "notes"
         ],
@@ -945,8 +1146,7 @@
         "description": "How to connect it.",
         "properties": {
           "groups_in_id_token": {
-            "default": false,
-            "description": "Whether the ID token names the person's groups and roles too, for an app that reads them only\nthere.",
+            "description": "Whether the ID token names the person's groups and roles too, for an app that reads them only\nthere. Without this, false.",
             "type": "boolean"
           },
           "logout_addresses": {
@@ -958,13 +1158,11 @@
             "type": "array"
           },
           "pkce_required": {
-            "default": true,
-            "description": "Turn it off only for an app that cannot do PKCE.",
+            "description": "Turn it off only for an app that cannot do PKCE. Without this, true.",
             "type": "boolean"
           },
           "public": {
-            "default": false,
-            "description": "Whether the app cannot keep a secret, as in a browser or on a phone. It then gets none, and\nhas to use PKCE.",
+            "description": "Whether the app cannot keep a secret, as in a browser or on a phone. It then gets none, and\nhas to use PKCE. Without this, false.",
             "type": "boolean"
           },
           "redirect_addresses": {
@@ -1069,9 +1267,11 @@
           "id",
           "name",
           "address",
+          "external_id",
           "roles",
           "groups",
-          "joined_at"
+          "joined_at",
+          "ended_at"
         ],
         "type": "object"
       },
@@ -1085,9 +1285,8 @@
             "type": "array"
           },
           "next": {
-            "description": "Send this as `after` to go on. Null when there is nothing after these.",
+            "description": "Send this as `after`, just as it is, to go on. Null when there is nothing after these.",
             "example": null,
-            "format": "uuid",
             "type": [
               "string",
               "null"
@@ -1095,7 +1294,8 @@
           }
         },
         "required": [
-          "items"
+          "items",
+          "next"
         ],
         "type": "object"
       },
@@ -1128,7 +1328,7 @@
             "type": "string"
           },
           "faults": {
-            "description": "Everything that is wrong with what was sent, all at once.",
+            "description": "Everything that is wrong with what was sent, all at once, up to 20 things.",
             "items": {
               "$ref": "#/components/schemas/Fault"
             },
@@ -1136,10 +1336,7 @@
           },
           "field": {
             "description": "The one field that is wrong. When there are several, look in `faults`.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "fix": {
             "description": "What to do about it.",
@@ -1147,10 +1344,7 @@
           },
           "reference": {
             "description": "Finds the line in Hallkeep's log.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": "string"
           },
           "status": {
             "description": "The status of the answer.",
@@ -1268,6 +1462,7 @@
         "required": [
           "issuer",
           "client_id",
+          "client_secret",
           "client_authentication",
           "response_type",
           "pkce_method",
@@ -1340,7 +1535,7 @@
     }
   },
   "info": {
-    "description": "Everything that can be done in Hallkeep can be done here.\n\n**Who calls.** Send a key as `Authorization: Bearer hk_key_...`. It belongs to one organization, and `GET /api/v1/me` says which, and what it may do.\n\n**When something is wrong**, the answer is `application/problem+json`. Decide by its `code`. `fix` says what to do, and `faults` names every field that is wrong, all at once. A field or a parameter that does not exist is refused, never passed over.\n\n**Not there.** What belongs to another organization is answered exactly as what does not exist.\n\n**Names.** Groups and apps have a short name, which can be used wherever their id can. People, access and keys go by their id.\n\n**Lists** give up to 200 at a time. While `next` is not null there are more: send it as `after`.\n\n**Sending twice.** What creates something takes an `Idempotency-Key`.\n\n**How fast.** A key may send 100 requests at once and 10 a second after that. Beyond that the answer is `too_many_requests`, with `Retry-After`.",
+    "description": "Everything that can be done in Hallkeep can be done here.\n\n**Who calls.** Send a key as `Authorization: Bearer hk_key_...`. It belongs to one organization, and `GET /api/v1/me` says which, and what it may do.\n\n**When something is wrong**, the answer is `application/problem+json`. Decide by its `code`. `fix` says what to do, and `faults` names every field that is wrong, all at once. A field or a parameter that does not exist is refused, never passed over.\n\n**Not there.** What belongs to another organization is answered exactly as what does not exist.\n\n**Names.** Groups and apps have a short name, which can be used wherever their id can. People, access and keys go by their id.\n\n**Lists** give up to 200 at a time. While `next` is not null there are more: send it as `after`.\n\n**Sending twice.** What creates something takes an `Idempotency-Key`, and a change to an app takes `If-Match`. Where one of these headers means nothing it is refused.\n\n**How fast.** A key may send 100 requests at once and 10 a second after that. Beyond that the answer is `too_many_requests`, with `Retry-After`.",
     "license": {
       "identifier": "Apache-2.0",
       "name": "Apache-2.0"
@@ -1375,8 +1570,7 @@
                         }
                       ],
                       "permissions": [
-                        "read",
-                        "manage_apps"
+                        "read"
                       ],
                       "role": "admin",
                       "title": "Northwind Dental"
@@ -1388,7 +1582,8 @@
                 }
               }
             },
-            "description": "It went well."
+            "description": "It went well.",
+            "headers": {}
           },
           "default": {
             "$ref": "#/components/responses/Problem"
@@ -1426,7 +1621,8 @@
                 }
               }
             },
-            "description": "It went well."
+            "description": "It went well.",
+            "headers": {}
           },
           "default": {
             "$ref": "#/components/responses/Problem"
@@ -1466,6 +1662,7 @@
             "name": "person",
             "required": false,
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           },
@@ -1481,16 +1678,18 @@
           },
           {
             "description": "How many to give, from 1 to 200. Without it, 50.",
-            "example": "50",
+            "example": 50,
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
-              "type": "string"
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
-            "description": "Where to go on: \"next\" of the answer before. Without it, the list begins at its beginning.",
+            "description": "Where to go on: `next` of the answer before, just as it is. Without it, the list begins at its beginning.",
             "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
             "in": "query",
             "name": "after",
@@ -1533,7 +1732,8 @@
                 }
               }
             },
-            "description": "It went well."
+            "description": "It went well.",
+            "headers": {}
           },
           "default": {
             "$ref": "#/components/responses/Problem"
@@ -1607,7 +1807,20 @@
                 }
               }
             },
-            "description": "The same request created it before. Nothing was done this time."
+            "description": "The same request created it before. Nothing was done this time.",
+            "headers": {
+              "Idempotent-Replay": {
+                "description": "Says that this was done before.",
+                "example": "true",
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "true"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "201": {
             "content": {
@@ -1636,7 +1849,8 @@
                 }
               }
             },
-            "description": "It was created."
+            "description": "It was created.",
+            "headers": {}
           },
           "default": {
             "$ref": "#/components/responses/Problem"
@@ -1697,7 +1911,8 @@
                 }
               }
             },
-            "description": "It went well."
+            "description": "It went well.",
+            "headers": {}
           },
           "default": {
             "$ref": "#/components/responses/Problem"
@@ -1722,16 +1937,18 @@
           },
           {
             "description": "How many to give, from 1 to 200. Without it, 50.",
-            "example": "50",
+            "example": 50,
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
-              "type": "string"
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
-            "description": "Where to go on: \"next\" of the answer before. Without it, the list begins at its beginning.",
+            "description": "Where to go on: `next` of the answer before, just as it is. Without it, the list begins at its beginning.",
             "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
             "in": "query",
             "name": "after",
@@ -1774,7 +1991,8 @@
                 }
               }
             },
-            "description": "It went well."
+            "description": "It went well.",
+            "headers": {}
           },
           "default": {
             "$ref": "#/components/responses/Problem"
@@ -1884,7 +2102,28 @@
                 }
               }
             },
-            "description": "The same request created it before. Nothing was done this time."
+            "description": "The same request created it before. Nothing was done this time.",
+            "headers": {
+              "ETag": {
+                "description": "The `version` in the answer, in quotes, for `If-Match`.",
+                "example": "\"3\"",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Idempotent-Replay": {
+                "description": "Says that this was done before.",
+                "example": "true",
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "true"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "201": {
             "content": {
@@ -1944,7 +2183,17 @@
                 }
               }
             },
-            "description": "It was created."
+            "description": "It was created.",
+            "headers": {
+              "ETag": {
+                "description": "The `version` in the answer, in quotes, for `If-Match`.",
+                "example": "\"3\"",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Problem"
@@ -1977,7 +2226,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes. When the app has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When the app has been changed since, nothing happens and the answer is `version_old`.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -2015,7 +2264,8 @@
                 }
               }
             },
-            "description": "It went well."
+            "description": "It went well.",
+            "headers": {}
           },
           "default": {
             "$ref": "#/components/responses/Problem"
@@ -2105,7 +2355,17 @@
                 }
               }
             },
-            "description": "It went well."
+            "description": "It went well.",
+            "headers": {
+              "ETag": {
+                "description": "The `version` in the answer, in quotes, for `If-Match`.",
+                "example": "\"3\"",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Problem"
@@ -2136,7 +2396,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes. When the app has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When the app has been changed since, nothing happens and the answer is `version_old`.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -2221,7 +2481,17 @@
                 }
               }
             },
-            "description": "It went well."
+            "description": "It went well.",
+            "headers": {
+              "ETag": {
+                "description": "The `version` in the answer, in quotes, for `If-Match`.",
+                "example": "\"3\"",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Problem"
@@ -2249,6 +2519,16 @@
             "in": "path",
             "name": "app",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When the app has been changed since, nothing happens and the answer is `version_old`.",
+            "example": "\"3\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -2313,7 +2593,17 @@
                 }
               }
             },
-            "description": "It went well."
+            "description": "It went well.",
+            "headers": {
+              "ETag": {
+                "description": "The `version` in the answer, in quotes, for `If-Match`.",
+                "example": "\"3\"",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Problem"
@@ -2343,6 +2633,38 @@
             "name": "kind",
             "required": false,
             "schema": {
+              "enum": [
+                "session_started",
+                "session_stepped_up",
+                "session_ended",
+                "sign_in_refused",
+                "passkey_added",
+                "organization_made",
+                "recovery_link_made",
+                "app_opened",
+                "app_refused",
+                "role_given",
+                "role_taken",
+                "membership_ended",
+                "group_added",
+                "group_removed",
+                "group_member_added",
+                "group_member_removed",
+                "app_added",
+                "app_changed",
+                "app_removed",
+                "app_secret_made",
+                "access_given",
+                "access_taken",
+                "agent_added",
+                "key_made",
+                "key_ended",
+                "ring_key_added",
+                "signing_key_added",
+                "signing_key_activated",
+                "signing_key_retired",
+                "signing_key_removed"
+              ],
               "type": "string"
             }
           },
@@ -2353,6 +2675,7 @@
             "name": "actor",
             "required": false,
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           },
@@ -2363,6 +2686,7 @@
             "name": "about",
             "required": false,
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           },
@@ -2373,6 +2697,7 @@
             "name": "from",
             "required": false,
             "schema": {
+              "format": "date-time",
               "type": "string"
             }
           },
@@ -2383,21 +2708,24 @@
             "name": "until",
             "required": false,
             "schema": {
+              "format": "date-time",
               "type": "string"
             }
           },
           {
             "description": "How many to give, from 1 to 200. Without it, 50.",
-            "example": "50",
+            "example": 50,
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
-              "type": "string"
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
-            "description": "Where to go on: \"next\" of the answer before. Without it, the list begins at its beginning.",
+            "description": "Where to go on: `next` of the answer before, just as it is. Without it, the list begins at its beginning.",
             "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
             "in": "query",
             "name": "after",
@@ -2423,7 +2751,8 @@
                       "details": {
                         "app": {
                           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d60",
-                          "name": "Grafana"
+                          "name": "grafana-prod",
+                          "title": "Grafana"
                         }
                       },
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
@@ -2439,7 +2768,8 @@
                 }
               }
             },
-            "description": "It went well."
+            "description": "It went well.",
+            "headers": {}
           },
           "default": {
             "$ref": "#/components/responses/Problem"
@@ -2464,16 +2794,18 @@
           },
           {
             "description": "How many to give, from 1 to 200. Without it, 50.",
-            "example": "50",
+            "example": 50,
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
-              "type": "string"
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
-            "description": "Where to go on: \"next\" of the answer before. Without it, the list begins at its beginning.",
+            "description": "Where to go on: `next` of the answer before, just as it is. Without it, the list begins at its beginning.",
             "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
             "in": "query",
             "name": "after",
@@ -2504,7 +2836,8 @@
                 }
               }
             },
-            "description": "It went well."
+            "description": "It went well.",
+            "headers": {}
           },
           "default": {
             "$ref": "#/components/responses/Problem"
@@ -2566,7 +2899,20 @@
                 }
               }
             },
-            "description": "The same request created it before. Nothing was done this time."
+            "description": "The same request created it before. Nothing was done this time.",
+            "headers": {
+              "Idempotent-Replay": {
+                "description": "Says that this was done before.",
+                "example": "true",
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "true"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "201": {
             "content": {
@@ -2583,7 +2929,8 @@
                 }
               }
             },
-            "description": "It was created."
+            "description": "It was created.",
+            "headers": {}
           },
           "default": {
             "$ref": "#/components/responses/Problem"
@@ -2632,7 +2979,8 @@
                 }
               }
             },
-            "description": "It went well."
+            "description": "It went well.",
+            "headers": {}
           },
           "default": {
             "$ref": "#/components/responses/Problem"
@@ -2679,7 +3027,8 @@
                 }
               }
             },
-            "description": "It went well."
+            "description": "It went well.",
+            "headers": {}
           },
           "default": {
             "$ref": "#/components/responses/Problem"
@@ -2713,16 +3062,18 @@
           },
           {
             "description": "How many to give, from 1 to 200. Without it, 50.",
-            "example": "50",
+            "example": 50,
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
-              "type": "string"
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
-            "description": "Where to go on: \"next\" of the answer before. Without it, the list begins at its beginning.",
+            "description": "Where to go on: `next` of the answer before, just as it is. Without it, the list begins at its beginning.",
             "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
             "in": "query",
             "name": "after",
@@ -2764,7 +3115,8 @@
                 }
               }
             },
-            "description": "It went well."
+            "description": "It went well.",
+            "headers": {}
           },
           "default": {
             "$ref": "#/components/responses/Problem"
@@ -2835,7 +3187,8 @@
                 }
               }
             },
-            "description": "It went well."
+            "description": "It went well.",
+            "headers": {}
           },
           "default": {
             "$ref": "#/components/responses/Problem"
@@ -2904,7 +3257,8 @@
                 }
               }
             },
-            "description": "It went well."
+            "description": "It went well.",
+            "headers": {}
           },
           "default": {
             "$ref": "#/components/responses/Problem"
@@ -2929,16 +3283,18 @@
           },
           {
             "description": "How many to give, from 1 to 200. Without it, 50.",
-            "example": "50",
+            "example": 50,
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
-              "type": "string"
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
-            "description": "Where to go on: \"next\" of the answer before. Without it, the list begins at its beginning.",
+            "description": "Where to go on: `next` of the answer before, just as it is. Without it, the list begins at its beginning.",
             "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
             "in": "query",
             "name": "after",
@@ -2964,6 +3320,11 @@
                       "expires_at": "2027-04-10T09:30:00Z",
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                       "last_used_at": null,
+                      "made_by": {
+                        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                        "kind": "agent",
+                        "name": "deploy-agent"
+                      },
                       "role": "admin",
                       "state": "works"
                     }
@@ -2975,7 +3336,8 @@
                 }
               }
             },
-            "description": "It went well."
+            "description": "It went well.",
+            "headers": {}
           },
           "default": {
             "$ref": "#/components/responses/Problem"
@@ -2984,7 +3346,7 @@
         "summary": "Lists the keys, also those that have ended, with the agents they are for."
       },
       "post": {
-        "description": "The key itself is only in this answer. Nobody can make one with a role above their own. Needs the permission `manage_agents`.",
+        "description": "The key itself is only in this answer. Nobody can make one with a role above their own, and a key cannot make one that works longer than itself. Needs the permission `manage_agents`.",
         "operationId": "add_key",
         "parameters": [
           {
@@ -3036,6 +3398,11 @@
                   "expires_at": "2027-04-10T09:30:00Z",
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "last_used_at": null,
+                  "made_by": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "kind": "agent",
+                    "name": "deploy-agent"
+                  },
                   "notes": [
                     {
                       "code": "nobody_has_access",
@@ -3052,7 +3419,20 @@
                 }
               }
             },
-            "description": "The same request created it before. Nothing was done this time."
+            "description": "The same request created it before. Nothing was done this time.",
+            "headers": {
+              "Idempotent-Replay": {
+                "description": "Says that this was done before.",
+                "example": "true",
+                "required": true,
+                "schema": {
+                  "enum": [
+                    "true"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "201": {
             "content": {
@@ -3067,6 +3447,11 @@
                   "expires_at": "2027-04-10T09:30:00Z",
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "last_used_at": null,
+                  "made_by": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "kind": "agent",
+                    "name": "deploy-agent"
+                  },
                   "notes": [
                     {
                       "code": "nobody_has_access",
@@ -3083,7 +3468,8 @@
                 }
               }
             },
-            "description": "It was created."
+            "description": "It was created.",
+            "headers": {}
           },
           "default": {
             "$ref": "#/components/responses/Problem"
@@ -3130,6 +3516,11 @@
                   "expires_at": "2027-04-10T09:30:00Z",
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "last_used_at": null,
+                  "made_by": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "kind": "agent",
+                    "name": "deploy-agent"
+                  },
                   "role": "admin",
                   "state": "works"
                 },
@@ -3138,7 +3529,8 @@
                 }
               }
             },
-            "description": "It went well."
+            "description": "It went well.",
+            "headers": {}
           },
           "default": {
             "$ref": "#/components/responses/Problem"
@@ -3183,26 +3575,28 @@
           },
           {
             "description": "Send true to also see those who have left.",
-            "example": "true",
+            "example": true,
             "in": "query",
             "name": "ended",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "boolean"
             }
           },
           {
             "description": "How many to give, from 1 to 200. Without it, 50.",
-            "example": "50",
+            "example": 50,
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
-              "type": "string"
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
             }
           },
           {
-            "description": "Where to go on: \"next\" of the answer before. Without it, the list begins at its beginning.",
+            "description": "Where to go on: `next` of the answer before, just as it is. Without it, the list begins at its beginning.",
             "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
             "in": "query",
             "name": "after",
@@ -3244,7 +3638,8 @@
                 }
               }
             },
-            "description": "It went well."
+            "description": "It went well.",
+            "headers": {}
           },
           "default": {
             "$ref": "#/components/responses/Problem"
@@ -3304,7 +3699,8 @@
                 }
               }
             },
-            "description": "It went well."
+            "description": "It went well.",
+            "headers": {}
           },
           "default": {
             "$ref": "#/components/responses/Problem"

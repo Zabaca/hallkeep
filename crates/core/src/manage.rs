@@ -35,11 +35,14 @@ pub struct Listed<T> {
     pub more: bool,
 }
 
-/// Something with a short name, as others mention it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Something with a short name and a title, as others mention it. In the audit log it is what it was
+/// called at the time.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Mention<I> {
     pub id: I,
+    /// For addresses, files and commands.
     pub name: String,
+    /// For people to read.
     pub title: String,
 }
 
@@ -224,6 +227,16 @@ pub struct Key {
     pub ended_at: Option<OffsetDateTime>,
     /// To within a few minutes.
     pub last_used_at: Option<OffsetDateTime>,
+    pub made_by: Maker,
+}
+
+/// Who made something, as the organization calls them now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Maker {
+    Person(Named<MembershipId>),
+    Agent(Named<AgentId>),
+    /// Whoever runs the installation, at the machine itself.
+    Operator,
 }
 
 /// A key to make, for the agent with this name. An agent that is not there yet is made.
@@ -232,7 +245,12 @@ pub struct NewKey {
     pub agent: String,
     /// Needed for a new agent. For one that is there it has to be the role it has.
     pub role: Option<Role>,
+    /// Not after the end of the key that makes this one, so that the end of a key bounds whoever
+    /// holds it.
     pub expires_at: OffsetDateTime,
+    /// Whether to let it end with the key that makes it, when that ends sooner. Otherwise
+    /// it is refused.
+    pub may_end_sooner: bool,
     pub hash: [u8; 32],
 }
 
@@ -296,6 +314,8 @@ pub enum Failure {
     AgentNeedsRole,
     /// There is an agent with this name, and it has this role.
     AgentHasRole(Role),
+    /// The key that makes this one ends then, which is sooner.
+    OutlivesOwnKey(OffsetDateTime),
     /// The [`Once`] key was sent before, with another request.
     OnceReused,
     /// The same request was done before, and what it made has been removed since.
@@ -428,6 +448,7 @@ pub trait Management: Storage<Error: Into<Failure>> {
         &self,
         by: &Acting,
         app: &Ref<AppId>,
+        version: Option<i64>,
         secret: [u8; 32],
     ) -> impl Future<Output = Result<App, Self::Error>> + Send;
 

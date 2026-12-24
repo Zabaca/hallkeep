@@ -3,6 +3,11 @@
 use clap::{Args, Subcommand};
 
 use crate::place::Place;
+use crate::problem::Problem;
+
+/// How long a key works, as the API has it too.
+const USUAL_DAYS: u16 = 90;
+const LONGEST_DAYS: u16 = 365;
 
 /// `M` is what `key create --owner` needs at the machine itself. That is for the program to do, since
 /// nothing here reaches the database.
@@ -83,15 +88,50 @@ impl<M: Args> Command<M> {
         self.place().json
     }
 
-    /// The first key, when that is what was asked for. It is made at the machine itself.
-    pub fn owner_key(&self) -> Option<&KeyToCreate<M>> {
+    /// The first key, when that is what was asked for, and how many days it is to work. It is made at
+    /// the machine itself.
+    pub fn owner_key(&self) -> Option<Result<(&KeyToCreate<M>, u16), Problem>> {
         match self {
             Self::Key {
+                place,
                 command: KeyCommand::Create(create),
-                ..
-            } if create.owner => Some(create),
+            } if create.owner => Some(create.at_the_machine(place).map(|days| (create, days))),
             _ => None,
         }
+    }
+}
+
+impl<M: Args> KeyToCreate<M> {
+    fn at_the_machine(&self, place: &Place) -> Result<u16, Problem> {
+        let given = [
+            ("--server", place.server.is_some()),
+            ("--key", place.key.is_some()),
+            ("--profile", place.profile.is_some()),
+        ];
+        if let Some((flag, _)) = given.iter().find(|(_, given)| *given) {
+            return Err(Problem::usage(
+                "owner_and_server_given",
+                format!(
+                    "With --owner the key is made in the database of the machine this runs on, and {flag} is about a server elsewhere. No key was made."
+                ),
+                format!(
+                    "Leave out {flag}, and run this on the machine that Hallkeep runs on. Or leave out --owner, and make a key over the server with --role."
+                ),
+            ));
+        }
+        let days = self.days.unwrap_or(USUAL_DAYS);
+        if !(1..=LONGEST_DAYS).contains(&days) {
+            return Err(Problem::usage(
+                "value_wrong",
+                format!(
+                    "A key works from 1 to {LONGEST_DAYS} days, and --days says {days}. No key was made."
+                ),
+                format!(
+                    "Give --days a number from 1 to {LONGEST_DAYS}, or leave it out for {USUAL_DAYS}."
+                ),
+            ));
+        }
+        Ok(days)
     }
 }
 
@@ -146,6 +186,8 @@ pub enum AppCommand {
     NewSecret {
         /// Its short name or its id
         app: String,
+        #[command(flatten)]
+        version: Version,
     },
     /// Remove an app, and all access to it. Adding it again gives it another client id and secret.
     Remove {
@@ -334,9 +376,10 @@ pub struct KeyToCreate<M: Args> {
     /// owner everything. Needed for a new agent. One that is there keeps the role it has
     #[arg(long, conflicts_with = "owner")]
     pub role: Option<String>,
-    /// How many days it works, up to 365
-    #[arg(long, default_value_t = 90)]
-    pub days: u16,
+    /// How many days it works, up to 365 and no longer than the key that makes it. Without this, 90,
+    /// or until that key ends
+    #[arg(long)]
+    pub days: Option<u16>,
     #[command(flatten)]
     pub once: Once,
     /// Make a key that may do everything, at the machine Hallkeep runs on and without another key.

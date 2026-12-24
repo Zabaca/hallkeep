@@ -103,7 +103,7 @@ pub struct GroupShown {
     #[schema(example = "Staff")]
     title: String,
     /// What another system calls it.
-    #[schema(example = json!(null))]
+    #[schema(required = true, example = json!(null))]
     external_id: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]

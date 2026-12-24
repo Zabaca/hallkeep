@@ -9,7 +9,7 @@ use time::OffsetDateTime;
 
 use crate::session::Counted;
 use crate::{
-    Acting, AppId, AppSessionId, AppSessionRow, MembershipId, Method, Named, OrganizationId,
+    Acting, AppId, AppSessionId, AppSessionRow, MembershipId, Mention, Method, OrganizationId,
     PersonId, ProofRow, Role, Rules, SessionId, SessionRow, Storage, Through,
 };
 
@@ -77,7 +77,7 @@ pub struct OrganizationRow {
 
 #[derive(Clone, Debug)]
 pub struct AppRow {
-    pub name: Named<AppId>,
+    pub name: Mention<AppId>,
     pub owner: OrganizationId,
     pub disabled_at: Option<OffsetDateTime>,
     /// Which of the person's organizations it is open to.
@@ -99,7 +99,7 @@ pub enum Decision {
 #[derive(Debug)]
 #[must_use]
 pub struct Granted {
-    app: Named<AppId>,
+    app: Mention<AppId>,
     app_owner: OrganizationId,
     person: PersonId,
     session: Option<SessionId>,
@@ -200,7 +200,7 @@ impl Reason {
 }
 
 impl Granted {
-    pub fn app(&self) -> &Named<AppId> {
+    pub fn app(&self) -> &Mention<AppId> {
         &self.app
     }
 
@@ -647,7 +647,8 @@ mod tests {
             disabled_at in weighted(0.1, time()),
             serves in btree_set(an_organization(), 0..5),
         ) -> AppRow {
-            let name = Named { id: AppId::new(), name: "Wiki".to_owned() };
+            let (id, name, title) = (AppId::new(), "wiki".to_owned(), "Wiki".to_owned());
+            let name = Mention { id, name, title };
             AppRow { name, owner: organization(1), disabled_at, serves }
         }
     }
@@ -979,9 +980,10 @@ mod tests {
             }),
             memberships: vec![member(1), member(2), member(3)],
             app: Some(AppRow {
-                name: Named {
+                name: Mention {
                     id: AppId::new(),
-                    name: "Wiki".to_owned(),
+                    name: "wiki".to_owned(),
+                    title: "Wiki".to_owned(),
                 },
                 owner: organization(9),
                 disabled_at: None,

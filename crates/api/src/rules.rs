@@ -82,12 +82,24 @@ fn turns(letter: char) -> bool {
     matches!(letter, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
+/// What takes room at most and shows nothing: spaces, and what Unicode says a reader may pass over
+/// (`Default_Ignorable_Code_Point`), with the empty braille pattern.
+fn unseen(letter: char) -> bool {
+    letter.is_whitespace()
+        || matches!(letter,
+            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fff8}' | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
+}
+
 /// What people read.
 pub fn title(value: &Value) -> Read<String> {
     let sent = text(value)?;
-    if sent.trim().is_empty() {
+    if sent.chars().all(unseen) {
         return wrong(
-            "This is empty.",
+            "There is nothing in this that can be seen.",
             "Give what people should read, such as \"Grafana\".",
         );
     }
@@ -111,16 +123,11 @@ pub fn title(value: &Value) -> Read<String> {
 
 /// Addresses at the app that Hallkeep may send people to. They are kept exactly as they are sent.
 pub fn addresses(value: &Value, public: bool) -> Read<Vec<String>> {
-    let list = each(value, |value| {
+    const FEWER: &str = "Leave out those that are not used. Different installations of an app are best added as apps of their own.";
+    let list = each(value, ADDRESSES, FEWER, |value| {
         let sent = text(value)?;
         address(sent, public).map(|()| sent.to_owned())
     })?;
-    if list.len() > ADDRESSES {
-        return wrong(
-            format!("There are more than {ADDRESSES} addresses."),
-            "Leave out those that are not used. Different installations of an app are best added as apps of their own.",
-        );
-    }
     let twice = list
         .iter()
         .enumerate()
@@ -274,6 +281,19 @@ mod tests {
         );
         for bad in ["", "  ", "a\nb", "a\0", "\u{202e}ikiw", &"ä".repeat(201)] {
             assert!(title(&json!(bad)).is_err(), "{bad:?}");
+        }
+        for unseen in [
+            "\u{200b}",
+            "\u{a0}\u{2060}",
+            "\u{3164}",
+            "\u{2800}",
+            "\u{ad}\u{feff}",
+        ] {
+            assert!(title(&json!(unseen)).is_err(), "{unseen:?}");
+        }
+        // Such a character has its place in a word or a flag.
+        for seen in ["نامه\u{200c}ها", "\u{2764}\u{fe0f}", "+"] {
+            assert!(title(&json!(seen)).is_ok(), "{seen:?}");
         }
         assert!(title(&json!("ä".repeat(200))).is_ok());
     }

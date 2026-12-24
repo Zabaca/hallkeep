@@ -2,14 +2,15 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    AppId, Entry, EntryFilter, EntryId, Event, GroupId, Holder, MembershipId, Named, Permission,
-    Proven, SecondStep, SignInRefusal, SignedInBy,
+    AppId, Entry, EntryFilter, EntryId, Event, GroupId, Holder, MembershipId, Mention, Named,
+    Permission, Proven, SecondStep, SignInRefusal, SignedInBy,
 };
 use serde::Serialize;
-use serde_json::{Map, Value, json};
-use time::OffsetDateTime;
+use serde_json::{Value, json};
 use time::format_description::well_known::Rfc3339;
+use time::{OffsetDateTime, UtcOffset};
 use utoipa::ToSchema;
+use utoipa::openapi::schema::{Object, Schema, Type};
 use uuid::Uuid;
 
 use crate::Storage;
@@ -17,8 +18,8 @@ use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{Read, text, wrong};
 use crate::problem::Problem;
-use crate::route::{Answer, Call, Parameter, Route, an_id, page};
-use crate::shown::List;
+use crate::route::{Answer, Call, Parameter, Route, Takes, an_id, page};
+use crate::shown::{ActorKind, ActorShown, List, RoleShown, Short, Who};
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
     vec![
@@ -37,26 +38,31 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
                 name: "kind",
                 what: "Only this kind of entry.",
                 example: "access_given",
+                takes: Takes::OneOf(Event::KINDS),
             },
             Parameter {
                 name: "actor",
                 what: "Only what this person or agent did. Their id.",
                 example: "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                takes: Takes::Id,
             },
             Parameter {
                 name: "about",
                 what: "Only what names this app, group, person, agent or key. Its id.",
                 example: "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                takes: Takes::Id,
             },
             Parameter {
                 name: "from",
                 what: "Only from this time on.",
                 example: "2027-01-10T00:00:00Z",
+                takes: Takes::Time,
             },
             Parameter {
                 name: "until",
                 what: "Only before this time.",
                 example: "2027-01-11T00:00:00Z",
+                takes: Takes::Time,
             },
         ]),
     ]
@@ -74,7 +80,11 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
         "name": "deploy-agent"
     },
     "sentence": "deploy-agent added the app Grafana.",
-    "details": { "app": { "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d60", "name": "Grafana" } },
+    "details": { "app": {
+        "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d60",
+        "name": "grafana-prod",
+        "title": "Grafana"
+    } },
     "reference": null
 }))]
 pub struct EntryShown {
@@ -83,53 +93,122 @@ pub struct EntryShown {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
     at: OffsetDateTime,
-    /// The kind never changes its name, so programs can decide by it.
-    #[schema(example = "app_added")]
+    #[schema(schema_with = kinds)]
     kind: String,
+    /// Who did it, with the name they had then.
     actor: ActorShown,
     /// What happened, for people to read. The words can change.
     #[schema(example = "deploy-agent added the app Grafana.")]
     sentence: String,
-    /// What was named, with the names of that time.
-    #[schema(value_type = Object)]
+    #[schema(value_type = Details)]
     details: Value,
     /// What a person was shown to quote, when something went wrong for them.
-    #[schema(example = json!(null))]
+    #[schema(required = true, example = json!(null))]
     reference: Option<String>,
 }
 
-/// Who did it.
-#[derive(Serialize, ToSchema)]
-#[schema(as = Actor)]
-pub struct ActorShown {
-    /// `person`, `agent`, `operator` for whoever runs Hallkeep, at the machine itself, or `system`
-    /// for Hallkeep on its own.
-    #[schema(example = "agent")]
-    kind: String,
-    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
-    id: Option<Uuid>,
-    /// What they were called then.
-    #[schema(example = "deploy-agent")]
-    name: Option<String>,
+fn kinds() -> Schema {
+    let kinds = Object::builder()
+        .schema_type(Type::String)
+        .enum_values(Some(Event::KINDS.iter().copied()))
+        .description(Some(
+            "A kind never changes its name, so programs can decide by it. Later versions add others.",
+        ))
+        .examples([json!("app_added")]);
+    kinds.into()
+}
+
+/// What the entry is about, with the names of that time. Which of these are there depends on the kind.
+#[derive(ToSchema)]
+#[schema(as = AuditDetails)]
+#[allow(dead_code, reason = "it describes what the log holds")]
+pub struct Details {
+    #[schema(nullable = false)]
+    app: Option<Short>,
+    #[schema(nullable = false)]
+    group: Option<Short>,
+    #[schema(nullable = false)]
+    organization: Option<Short>,
+    /// Who was put in the group or taken out of it, or whose membership ended.
+    #[schema(nullable = false)]
+    member: Option<Who>,
+    /// Who the link was made for.
+    #[schema(nullable = false)]
+    owner: Option<Who>,
+    #[schema(nullable = false)]
+    agent: Option<Who>,
+    /// The id of the key.
+    #[schema(nullable = false)]
+    key: Option<Uuid>,
+    /// Until when the key was made to work.
+    #[schema(value_type = Option<String>, format = DateTime, nullable = false)]
+    expires_at: Option<OffsetDateTime>,
+    /// Who was given the role or the access.
+    #[schema(nullable = false)]
+    to: Option<Holding>,
+    /// Who lost the role or the access.
+    #[schema(nullable = false)]
+    from: Option<Holding>,
+    /// The role inside Hallkeep that was given or taken, or that the new agent has.
+    #[schema(nullable = false)]
+    role: Option<RoleShown>,
+    /// Those that the member had until then.
+    #[schema(nullable = false)]
+    roles: Option<Vec<RoleShown>>,
+    #[schema(nullable = false)]
+    changes: Option<Vec<Changed>>,
+    /// Why the app was refused.
+    #[schema(nullable = false)]
+    reason: Option<String>,
+}
+
+/// With a role it is the person, and with access it is one of the two others.
+#[derive(ToSchema)]
+#[serde(untagged)]
+#[allow(dead_code, reason = "it describes what the log holds")]
+pub enum Holding {
+    Themselves(Who),
+    Person { person: Who },
+    Group { group: Short },
+}
+
+/// A setting as it was and as it became, as text.
+#[derive(ToSchema)]
+#[allow(dead_code, reason = "it describes what the log holds")]
+pub struct Changed {
+    #[schema(example = "oidc.redirect_addresses")]
+    field: String,
+    from: String,
+    to: String,
 }
 
 impl From<Entry> for EntryShown {
     fn from(entry: Entry) -> Self {
-        let details = serde_json::from_str(&entry.details).unwrap_or_else(|_| json!({}));
-        let who = match (entry.actor.name.as_deref(), entry.actor.kind.as_str()) {
-            (Some(name), _) => name,
-            (None, "operator") => "Whoever runs Hallkeep",
-            (None, "system") => "Hallkeep",
-            (None, "agent") => "An agent",
-            (None, _) => "Someone",
+        let mut details = serde_json::from_str(&entry.details).unwrap_or_else(|_| json!({}));
+        let kind = match entry.actor.kind.as_str() {
+            "agent" => ActorKind::Agent,
+            "operator" => ActorKind::Operator,
+            "system" => ActorKind::System,
+            _ => ActorKind::Person,
         };
+        let who = entry.actor.name.as_deref().unwrap_or(match kind {
+            ActorKind::Operator => "Whoever runs Hallkeep",
+            ActorKind::System => "Hallkeep",
+            ActorKind::Agent => "An agent",
+            ActorKind::Person => "Someone",
+        });
+        let event = event(&entry.kind, &details);
+        if let Some(Event::AppRefused { reason, .. }) = &event {
+            // It is stored with what was missing, and one word is easier to decide by.
+            details["reason"] = reason.code().into();
+        }
         Self {
-            sentence: sentence(who, &entry.kind, &details),
+            sentence: sentence(who, &entry.kind, event.as_ref()),
             id: entry.id.as_uuid(),
             at: entry.at,
             kind: entry.kind,
             actor: ActorShown {
-                kind: entry.actor.kind,
+                kind,
                 id: entry.actor.id,
                 name: entry.actor.name,
             },
@@ -139,26 +218,30 @@ impl From<Entry> for EntryShown {
     }
 }
 
-fn sentence(who: &str, kind: &str, details: &Value) -> String {
-    let mut event = details.as_object().cloned().unwrap_or_else(Map::new);
+/// None when it was written by a later version, before a way back to this one.
+fn event(kind: &str, details: &Value) -> Option<Event> {
+    let mut event = details.as_object().cloned().unwrap_or_default();
     event.insert("kind".to_owned(), kind.into());
-    match serde_json::from_value(Value::Object(event)) {
-        Ok(event) => format!("{who} {}.", did(&event)),
-        // Written by a later version, before a way back to this one.
-        Err(_) => format!("{who}: {}.", kind.replace('_', " ")),
+    serde_json::from_value(Value::Object(event)).ok()
+}
+
+fn sentence(who: &str, kind: &str, event: Option<&Event>) -> String {
+    match event {
+        Some(event) => format!("{who} {}.", did(event)),
+        None => format!("{who}: {}.", kind.replace('_', " ")),
     }
 }
 
-fn holder(holder: &Holder<Named<MembershipId>, Named<GroupId>>) -> String {
+fn holder(holder: &Holder<Named<MembershipId>, Mention<GroupId>>) -> String {
     match holder {
         Holder::Person(person) => person.name.clone(),
-        Holder::Group(group) => format!("the group {}", group.name),
+        Holder::Group(group) => format!("the group {}", group.title),
     }
 }
 
 /// What someone did, after their name.
 fn did(event: &Event) -> String {
-    let app = |app: &Named<AppId>| format!("the app {}", app.name);
+    let app = |app: &Mention<AppId>| format!("the app {}", app.title);
     match event {
         Event::SessionStarted { by } => format!("signed in with {}", way(*by)),
         Event::SessionSteppedUp { with } => format!(
@@ -186,7 +269,7 @@ fn did(event: &Event) -> String {
             reason.code().replace('_', " ")
         ),
         Event::OrganizationMade { organization } => {
-            format!("made the organization {}", organization.name)
+            format!("made the organization {}", organization.title)
         }
         Event::RecoveryLinkMade { owner } => {
             format!("made a link for {} to add a new passkey", owner.name)
@@ -198,15 +281,15 @@ fn did(event: &Event) -> String {
         Event::MembershipEnded { member, .. } => {
             format!("ended the membership of {}", member.name)
         }
-        Event::GroupAdded { group } => format!("added the group {}", group.name),
+        Event::GroupAdded { group } => format!("added the group {}", group.title),
         Event::GroupRemoved { group } => {
-            format!("removed the group {} and the access it had", group.name)
+            format!("removed the group {} and the access it had", group.title)
         }
         Event::GroupMemberAdded { group, member } => {
-            format!("put {} in the group {}", member.name, group.name)
+            format!("put {} in the group {}", member.name, group.title)
         }
         Event::GroupMemberRemoved { group, member } => {
-            format!("took {} out of the group {}", member.name, group.name)
+            format!("took {} out of the group {}", member.name, group.title)
         }
         Event::AppAdded { app: one } => format!("added {}", app(one)),
         Event::AppChanged { app: one, changes } => {
@@ -267,12 +350,18 @@ fn kind(value: &Value) -> Read<String> {
 fn moment(value: &Value) -> Read<OffsetDateTime> {
     // A plus that is not written %2B arrives as a space.
     let sent = text(value)?.replace(' ', "+");
-    OffsetDateTime::parse(&sent, &Rfc3339).or_else(|_| {
-        wrong(
-            "This is not a time with its date and time zone.",
-            "Give one such as 2027-01-10T09:30:00Z.",
-        )
-    })
+    let time = OffsetDateTime::parse(&sent, &Rfc3339).ok();
+    // The last hours of the year 9999 are past the end of the calendar somewhere else.
+    let time = time.and_then(|time| time.checked_to_offset(UtcOffset::UTC));
+    time.map_or_else(
+        || {
+            wrong(
+                "This is not a time with its date and time zone.",
+                "Give one such as 2027-01-10T09:30:00Z.",
+            )
+        },
+        Ok,
+    )
 }
 
 async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
@@ -310,13 +399,15 @@ mod tests {
 
     #[test]
     fn an_entry_is_told_in_a_sentence() {
-        let app = Named {
+        let app = Mention {
             id: AppId::new(),
-            name: "Wiki".to_owned(),
+            name: "wiki".to_owned(),
+            title: "Wiki".to_owned(),
         };
-        let group = Named {
+        let group = Mention {
             id: GroupId::new(),
-            name: "Staff".to_owned(),
+            name: "staff".to_owned(),
+            title: "Staff".to_owned(),
         };
         let change = |field: &str| Change {
             field: field.to_owned(),
@@ -344,10 +435,16 @@ mod tests {
             };
             let kind = details.remove("kind").unwrap();
             let kind = kind.as_str().unwrap();
-            assert_eq!(sentence("ops", kind, &Value::Object(details)), said);
+            let event = super::event(kind, &Value::Object(details));
+            assert_eq!(sentence("ops", kind, event.as_ref()), said);
         }
-        assert_eq!(sentence("ops", "moon_seen", &json!({})), "ops: moon seen.");
-        assert_eq!(sentence("ops", "app_added", &json!([1])), "ops: app added.");
+        for (kind, details, said) in [
+            ("moon_seen", json!({}), "ops: moon seen."),
+            ("app_added", json!([1]), "ops: app added."),
+        ] {
+            let event = super::event(kind, &details);
+            assert_eq!(sentence("ops", kind, event.as_ref()), said);
+        }
     }
 
     #[test]
@@ -356,7 +453,14 @@ mod tests {
         assert!(read("2027-01-10T09:30:00Z"));
         assert!(read("2027-01-10T09:30:00+01:00"));
         assert!(read("2027-01-10T09:30:00 01:00"));
-        for bad in ["", "yesterday", "2027-01-10", "2027-01-10T09:30:00"] {
+        assert!(read("9999-12-31T23:59:59Z") && read("0000-01-01T00:00:00Z"));
+        for bad in [
+            "",
+            "yesterday",
+            "2027-01-10",
+            "2027-01-10T09:30:00",
+            "9999-12-31T23:59:59-23:59",
+        ] {
             assert!(!read(bad), "{bad}");
         }
     }

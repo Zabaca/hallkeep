@@ -8,6 +8,8 @@ use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::{Failure, KeyRefused, Missing, NotAllowed, Permission, Reason, Role, Thing};
 use serde::Serialize;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 use utoipa::ToSchema;
 
 /// Declares [`Code`] with what each one answers.
@@ -74,6 +76,7 @@ codes! {
     FieldMissing "field_missing" UNPROCESSABLE_ENTITY "A field is missing",
     FieldTwice "field_twice" UNPROCESSABLE_ENTITY "A field was sent twice",
     ValueWrong "value_wrong" UNPROCESSABLE_ENTITY "A value cannot be taken",
+    HeaderNotTaken "header_not_taken" UNPROCESSABLE_ENTITY "The header means nothing here",
 
     // What is there already.
     NameTaken "name_taken" CONFLICT "The name is in use",
@@ -83,6 +86,7 @@ codes! {
     AppIsPublic "app_is_public" CONFLICT "The app has no secret",
     AgentNeedsRole "agent_needs_role" UNPROCESSABLE_ENTITY "A new agent needs a role",
     AgentHasAnotherRole "agent_has_another_role" CONFLICT "The agent has another role",
+    OutlivesOwnKey "outlives_own_key" FORBIDDEN "The key would outlive the caller's own",
     VersionOld "version_old" PRECONDITION_FAILED "It was changed since you read it",
     RemovedMeanwhile "removed_meanwhile" CONFLICT "Something this names was removed a moment ago",
     IdempotencyKeyReused "idempotency_key_reused" CONFLICT "The Idempotency-Key was used for something else",
@@ -96,6 +100,9 @@ codes! {
     DatabaseInterrupted "database_interrupted" SERVICE_UNAVAILABLE "The database went away in the middle",
     Failed "failed" INTERNAL_SERVER_ERROR "Something went wrong in Hallkeep",
 }
+
+/// How many things that are wrong with a request are told. The rest are counted.
+pub const MOST_FAULTS: usize = 20;
 
 /// One thing that is wrong with what was sent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, ToSchema)]
@@ -154,12 +161,14 @@ pub struct ProblemShown {
     fix: String,
     /// The one field that is wrong. When there are several, look in `faults`.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     field: Option<String>,
-    /// Everything that is wrong with what was sent, all at once.
+    /// Everything that is wrong with what was sent, all at once, up to 20 things.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     faults: Vec<Fault>,
     /// Finds the line in Hallkeep's log.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     reference: Option<String>,
 }
 
@@ -201,16 +210,29 @@ impl Problem {
 
     /// All that is wrong with what was sent. There is at least one.
     pub fn faults(faults: Vec<Fault>) -> Self {
+        let count = faults.len();
+        Self::first_faults(faults, count)
+    }
+
+    /// The first of `count` things that are wrong. Not all are told, because a short request can have
+    /// thousands, and the answer would be many times as long.
+    pub fn first_faults(mut faults: Vec<Fault>, count: usize) -> Self {
+        faults.truncate(MOST_FAULTS);
         let (detail, fix) = match faults.as_slice() {
-            [only] => (
+            [only] if count == 1 => (
                 "One thing is wrong with it, and nothing was changed.".to_owned(),
                 only.fix.clone(),
             ),
-            _ => (
+            told if told.len() < count => (
                 format!(
-                    "{} things are wrong with it, and nothing was changed.",
-                    faults.len()
+                    "{count} things are wrong with it, and nothing was changed. The first {} are in \"faults\".",
+                    told.len()
                 ),
+                "Correct those, and look whether the rest are wrong in the same way. Then send it again."
+                    .to_owned(),
+            ),
+            _ => (
+                format!("{count} things are wrong with it, and nothing was changed."),
                 "Correct everything in \"faults\", then send it again.".to_owned(),
             ),
         };
@@ -464,6 +486,27 @@ impl From<Failure> for Problem {
                 "Leave the role out to give this agent another key, or choose another name to make a new agent.",
             )
             .as_problem(),
+            Failure::OutlivesOwnKey(end) => {
+                let left = (end - OffsetDateTime::now_utc()).whole_days();
+                let shorter = if left > 0 {
+                    format!(", or give at most {left}")
+                } else {
+                    String::new()
+                };
+                let end = end.replace_nanosecond(0).unwrap_or(end);
+                Fault::new(
+                    "expires_in_days",
+                    Code::OutlivesOwnKey,
+                    format!(
+                        "The caller's own key ends at {}, and a key cannot make one that works longer than itself. No key was made.",
+                        end.format(&Rfc3339).unwrap_or_default()
+                    ),
+                    format!(
+                        "Leave this out, and the new key ends with yours{shorter}. For one that works longer, ask an admin of the organization to make it."
+                    ),
+                )
+                .as_problem()
+            }
             Failure::VersionOld(now) => Self::new(
                 Code::VersionOld,
                 format!("It is at version {now} now. Nothing was changed."),

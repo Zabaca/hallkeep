@@ -104,33 +104,41 @@ async fn remote(
     command: &hallkeep_cli::Command<DatabaseSetting>,
 ) -> Result<String, (String, Exit)> {
     let json = command.json();
-    if let Some(new) = command.owner_key() {
-        let made = owner_key::create(new, json).await;
-        return made.map_err(|said| failed(said, json));
-    }
-    let variable = |name: &str| std::env::var(name).ok();
-    let done = hallkeep_cli::run(command, &variable).await;
-    done.map_err(|problem| {
+    let told = |problem: Problem| {
         let said = if json {
             problem.to_json()
         } else {
             format!("hallkeep: {problem}")
         };
         (said, problem.exit)
-    })
+    };
+    if let Some(asked) = command.owner_key() {
+        let (new, days) = asked.map_err(told)?;
+        let made = owner_key::create(new, days, json).await;
+        return made.map_err(|said| failed(said, json));
+    }
+    let variable = |name: &str| std::env::var(name).ok();
+    let done = hallkeep_cli::run(command, &variable).await;
+    done.map_err(told)
 }
 
 /// A command at the machine itself that did not work. Its code is at the end, in brackets.
 fn failed(said: String, json: bool) -> (String, Exit) {
-    if !json {
-        return (format!("hallkeep: {said}"), Exit::Failed);
-    }
     let (detail, code) = said
         .strip_suffix(']')
         .and_then(|said| said.rsplit_once(" ["))
         .unwrap_or((&said, "failed"));
-    let problem = Problem::new(Exit::Failed, code, detail, "");
-    (problem.to_json(), problem.exit)
+    let exit = match code {
+        "value_wrong" | "organization_unclear" => Exit::Usage,
+        "agent_has_another_role" => Exit::Conflict,
+        _ => Exit::Failed,
+    };
+    if json {
+        // What to do is part of what these say.
+        (Problem::new(exit, code, detail, detail).to_json(), exit)
+    } else {
+        (format!("hallkeep: {said}"), exit)
+    }
 }
 
 /// Whoever ran this may have stopped reading. What was done stays done, so that is no failure, and
