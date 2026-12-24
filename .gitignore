@@ -6,3 +6,8 @@
 *.log
 node_modules/
 tmp/
+
+# The console (node_modules is above)
+console/dist/
+console/test-results/
+console/playwright-report/
