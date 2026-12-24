@@ -616,11 +616,15 @@ pub(crate) fn role_in(row: &PgRow, column: &str) -> Result<Role> {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{ProofRow, Proven, SessionId, SignedInBy, decide_inside, decide_key};
+    use hallkeep_core::{
+        ProofRow, Proven, SecondStep, SessionId, Sessions, SignedInBy, decide_inside, decide_key,
+    };
+    use sqlx::{AssertSqlSafe, Executor, PgConnection};
     use time::Duration;
+    use tokio::task::JoinSet;
 
     use super::*;
-    use crate::testing::{Fixture, Side};
+    use crate::testing::{Fixture, Member as Person, Side};
 
     const HASH: [u8; 32] = [0xcd; 32];
 
@@ -643,6 +647,38 @@ mod tests {
             expires_at: OffsetDateTime::now_utc() + Duration::DAY,
             hash,
         }
+    }
+
+    /// The agent `name`, with a key made for it now.
+    async fn agent(store: &Store, side: &Side, name: &str, hash: [u8; 32]) -> (Acting, KeyId) {
+        let (now, operator) = (
+            OffsetDateTime::now_utc(),
+            Acting::operator(side.organization),
+        );
+        let made = store.add_key(&operator, &key(name, hash), None, now).await;
+        let agent = decide_key(store, hash, now).await.unwrap().unwrap();
+        (agent, made.unwrap().into_inner().id)
+    }
+
+    async fn inside(store: &Store, side: &Side, person: &Person) -> Acting {
+        let (now, session) = (OffsetDateTime::now_utc(), person.session);
+        let by = decide_inside(store, person.person, side.organization, session, now).await;
+        by.unwrap().unwrap()
+    }
+
+    fn titled(title: &str) -> AppChange {
+        AppChange {
+            title: Some(title.to_owned()),
+            ..AppChange::default()
+        }
+    }
+
+    /// Keeps a row from everyone else until the connection is closed or rolls back.
+    async fn hold(fixture: &Fixture, row: String) -> PgConnection {
+        let mut holder = fixture.database.superuser().await;
+        let sql = format!("BEGIN; SELECT FROM {row} FOR UPDATE");
+        holder.execute(AssertSqlSafe(sql)).await.unwrap();
+        holder
     }
 
     /// Every change there is, and what became of it.
@@ -706,12 +742,9 @@ mod tests {
         let (store, a) = (&fixture.store, &fixture.a);
         let now = OffsetDateTime::now_utc();
         let operator = Acting::operator(a.organization);
-        let new = store.add_key(&operator, &key("ops", HASH), None, now).await;
-        let id = new.unwrap().into_inner().id;
-        let agent = decide_key(store, HASH, now).await.unwrap().unwrap();
+        let (agent, id) = agent(store, a, "ops", HASH).await;
         let admin = &a.admin;
-        let person = decide_inside(store, admin.person, a.organization, admin.session, now).await;
-        let person = person.unwrap().unwrap();
+        let person = inside(store, a, admin).await;
         store.end_key(&operator, id, now).await.unwrap();
         fixture
             .database
@@ -737,6 +770,198 @@ mod tests {
                 "{at} {done:?}"
             );
         }
+    }
+
+    /// The ways to lose what lets someone act.
+    #[derive(Clone, Copy, Debug)]
+    enum End {
+        Key,
+        Agent,
+        Role,
+        Membership,
+        Disabled,
+        SignedOut,
+    }
+
+    /// A change is halfway when what lets its maker act ends. Whoever is told that it ended finds the
+    /// change saved by then, or it never is.
+    async fn ends_during_a_change(end: End) {
+        let fixture = Fixture::create().await;
+        let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+        let (now, operator) = (OffsetDateTime::now_utc(), Acting::operator(a.organization));
+        let (by_key, key) = agent(store, a, "ops", HASH).await;
+        let by = match end {
+            End::Key | End::Agent => by_key,
+            _ => inside(store, a, &a.admin).await,
+        };
+        let (admin, app) = (&a.admin, Ref::Id(a.app));
+        let title = format!("SELECT title FROM apps WHERE id = '{}'", a.app);
+
+        let mut holder = hold(&fixture, format!("apps WHERE id = '{}'", a.app)).await;
+        let change = titled("Other");
+        let change = store.change_app(&by, &app, None, &change, now);
+        let ending = async {
+            database.until_one_waits().await;
+            let organization = a.organization;
+            match end {
+                End::Key => store.end_key(&operator, key, now).await.map(drop),
+                End::Agent => {
+                    let sql = "UPDATE agents SET ended_at = now()";
+                    database.run(sql).await;
+                    Ok(())
+                }
+                End::Role => {
+                    let take = store.in_organization(organization, |mut tx| async {
+                        tx.take_role(&operator, admin.membership, Role::Admin)
+                            .await?;
+                        Ok((tx, ()))
+                    });
+                    take.await
+                }
+                End::Membership => {
+                    let leave = store.in_organization(organization, |tx| async {
+                        let tx = tx.end_membership(&operator, admin.membership, now).await?;
+                        Ok((tx, ()))
+                    });
+                    leave.await
+                }
+                End::Disabled => {
+                    let id = admin.person.as_uuid();
+                    let sql = format!("UPDATE people SET disabled_at = now() WHERE id = '{id}'");
+                    database.run(sql).await;
+                    Ok(())
+                }
+                End::SignedOut => store.end_session(admin.person, admin.session, now).await,
+            }
+            .unwrap();
+            database.value(title.clone()).await
+        };
+        let release = async {
+            database.until_one_waits().await;
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            holder.execute("ROLLBACK").await.unwrap();
+        };
+        let (_, when_told, ()) = tokio::join!(change, ending, release);
+        assert_eq!(database.value(title).await, when_told, "{end:?}");
+        let change = titled("Late");
+        let late = store.change_app(&by, &app, None, &change, now).await;
+        let refused = Err(Error::NotAllowed(NotAllowed::Permission));
+        assert_eq!(late.map(drop), refused, "{end:?}");
+    }
+
+    #[tokio::test]
+    async fn nothing_is_saved_by_someone_after_the_answer_that_they_ended() {
+        tokio::join!(
+            ends_during_a_change(End::Key),
+            ends_during_a_change(End::Agent),
+            ends_during_a_change(End::Role),
+            ends_during_a_change(End::Membership),
+            ends_during_a_change(End::Disabled),
+            ends_during_a_change(End::SignedOut),
+        );
+    }
+
+    #[tokio::test]
+    async fn a_key_or_session_that_expires_while_its_change_waits_changes_nothing() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (agent, _) = agent(store, a, "ops", HASH).await;
+        let person = inside(store, a, &a.admin).await;
+        let soon = "SET expires_at = now() + interval '1 second'";
+        let sql = format!(
+            "SET session_replication_role = replica; UPDATE keys {soon}; UPDATE sessions {soon}"
+        );
+        fixture.database.run(sql).await;
+        let mut holder = hold(&fixture, "organizations".to_owned()).await;
+        let (now, app, change) = (
+            OffsetDateTime::now_utc(),
+            Ref::Id(a.app),
+            titled("Other"),
+        );
+        let release = async {
+            tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+            holder.execute("ROLLBACK").await.unwrap();
+        };
+        let (by_agent, by_person, ()) = tokio::join!(
+            store.change_app(&agent, &app, None, &change, now),
+            store.change_app(&person, &app, None, &change, now),
+            release
+        );
+        for done in [by_agent, by_person] {
+            let refused = Err(Error::NotAllowed(NotAllowed::Permission));
+            assert_eq!(done.map(drop), refused);
+        }
+    }
+
+    /// Two keys that end each other, one that ends itself, and people who change something, prove
+    /// something more, sign out and leave, all at once. Nobody stands in another's way for good.
+    #[tokio::test]
+    async fn changes_and_ends_at_once_never_lock_each_other_out() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let now = OffsetDateTime::now_utc();
+        let admin = inside(store, a, &a.admin).await;
+        let mut tasks = JoinSet::new();
+        for round in 0..3_u8 {
+            let of = move |which: u8| [round * 10 + which + 1; 32];
+            let (one, one_id) = agent(store, a, &format!("one-{round}"), of(0)).await;
+            let (two, two_id) = agent(store, a, &format!("two-{round}"), of(1)).await;
+            for (by, id) in [
+                (one.clone(), two_id),
+                (two.clone(), one_id),
+                (two.clone(), two_id),
+            ] {
+                let store = store.clone();
+                tasks.spawn(async move { store.end_key(&by, id, now).await.map(drop) });
+            }
+            for by in [one, two, admin.clone()] {
+                let (store, app) = (store.clone(), Ref::Id(a.app));
+                let change = titled(&format!("Title {round}"));
+                tasks.spawn(async move {
+                    let done = store.change_app(&by, &app, None, &change, now).await;
+                    done.map(drop)
+                });
+            }
+            let (person, session) = (a.admin.person, a.admin.session);
+            let store = store.clone();
+            tasks.spawn(async move {
+                let totp = Proven::SecondStep(SecondStep::Totp);
+                let step_up = store.step_up(person, session, totp, of(2), now);
+                step_up.await.map(drop)
+            });
+        }
+        let (person, session) = (a.admin.person, a.admin.session);
+        let ending = store.clone();
+        tasks.spawn(async move { ending.end_session(person, session, now).await });
+        for (organization, membership) in [
+            (a.organization, a.shared.membership),
+            (b.organization, b.shared.membership),
+        ] {
+            let store = store.clone();
+            tasks.spawn(async move {
+                let operator = Acting::operator(organization);
+                let leave = store.in_organization(organization, |tx| async {
+                    let tx = tx.end_membership(&operator, membership, now).await?;
+                    Ok((tx, ()))
+                });
+                leave.await
+            });
+        }
+        assert_eq!(tasks.len(), 24);
+        for done in tasks.join_all().await {
+            let refused = Err(Error::NotAllowed(NotAllowed::Permission));
+            assert!(done == Ok(()) || done == refused, "{done:?}");
+        }
+        // Of two keys that end each other, one was first.
+        let left = "SELECT count(*) <= 3 FROM keys k JOIN agents a ON a.id = k.agent_id
+            WHERE k.ended_at IS NULL AND a.name ~ '^(one|two)-'";
+        assert_eq!(fixture.database.value(left).await, "true");
+
+        // Postgres counts them when a connection ends.
+        store.pool.close().await;
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let deadlocks = "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()";
+        assert_eq!(fixture.database.value(deadlocks).await, "0");
     }
 
     #[tokio::test]

@@ -89,14 +89,16 @@ impl Tx<InOrganization> {
         }))
     }
 
-    /// The role of the agent that a key belongs to, while both last.
+    /// The role of the agent that a key belongs to, while both last. Whoever ends one of them waits
+    /// until the transaction is done.
     pub(crate) async fn role_by_key(&mut self, id: KeyId) -> Result<Option<Role>> {
         let name: Option<String> = sqlx::query_scalar(
             "SELECT r.key::text FROM keys k
             JOIN agents a ON a.organization_id = k.organization_id AND a.id = k.agent_id
             JOIN roles r ON r.organization_id = a.organization_id AND r.id = a.role_id
             WHERE k.organization_id = $1 AND k.id = $2 AND k.ended_at IS NULL
-                AND k.expires_at > now() AND a.ended_at IS NULL",
+                AND k.expires_at > clock_timestamp() AND a.ended_at IS NULL
+            FOR SHARE OF k, a",
         )
         .bind(self.organization())
         .bind(id.as_uuid())

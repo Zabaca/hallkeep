@@ -189,10 +189,9 @@ impl SignIns for Store {
     ) -> Result<bool> {
         self.as_person(by.person(), |mut tx| async move {
             // Whoever ends the session or disables the person waits, and those who did are seen here.
+            let open = still_open(by.person(), by.session());
             let still = tx.hold_enabled().await?
-                && still_open(by.person(), by.session())
-                    .fetch_one(tx.connection())
-                    .await?;
+                && open.fetch_optional(tx.connection()).await? == Some(true);
             if still {
                 tx.add_passkey(domain, passkey, now).await?;
             }
