@@ -6,9 +6,10 @@ Rewritten by the lead at each step. Git wins where they disagree.
 
 | Ticket | Branch | Worktree | Agent | State |
 |---|---|---|---|---|
-| 03 | `03-decision` | `../hallkeep-wt/03` | builder, takes `main` in now that 02 is merged | sent |
+| 03 | `03-decision`, PR 7 | `../hallkeep-wt/03` | builder adds four leftovers of 02's review; two reviewers | in review |
+| 04 | `04-first-admin` | `../hallkeep-wt/04` | builder, on top of `03-decision` | sent |
 
-**Next:** two reviewers for 03, then 04.
+**Next:** blocking findings of 03 go to its builder, merge 03, bring `main` into 04, two reviewers for 04, then 05.
 
 **Waits on the owner:** nothing.
 
