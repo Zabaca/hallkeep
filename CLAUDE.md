@@ -31,6 +31,6 @@ This program decides who gets in, so a mistake here is rarely visible.
 
 - Change code on a branch in its own worktree. A change to how anyone signs in, or to how organizations are kept apart, is reviewed by an agent that did not write it.
 - Moving or renaming something repoints every use and deletes the old path in the same change.
-- **Written to be public.** The repository is private until its owner opens it, history included. No file or commit message names a real person, client, company that uses it, private host or private record: say "the owner". Other login products may be named.
+- **This repository is public**, history included. No file or commit message names a real person, client, company that uses it, private host or private record: say "the owner". Other login products may be named.
 - No em dashes, in docs, messages, screens or commits.
 - Infrastructure goes through [zbc](https://github.com/Zabaca/zbc); it is added with the first thing that deploys.
