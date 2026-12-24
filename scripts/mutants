@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Breaks each line this branch changed, in turn, and fails when the tests do not notice.
+# What is looked at and what is skipped: .cargo/mutants.toml. CI runs this on every pull request.
+#
+#   scripts/mutants                  changes since origin/main, in files git knows (git add new ones)
+#   scripts/mutants <base> <args>    since another commit; the rest goes to cargo mutants
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+base="${1:-origin/main}"
+shift || true
+
+command -v cargo-mutants >/dev/null || {
+  echo "scripts/mutants: install it first: cargo install --locked cargo-mutants" >&2
+  exit 1
+}
+
+HALLKEEP_TEST_DATABASE_URL="${HALLKEEP_TEST_DATABASE_URL:-$(scripts/test-postgres)}"
+export HALLKEEP_TEST_DATABASE_URL
+
+mkdir -p target
+rm -rf target/mutants.out
+git diff --merge-base "$base" >target/mutants.diff
+
+code=0
+cargo mutants --in-diff target/mutants.diff --output target "$@" || code=$?
+
+# 3 means a mutant ran into the time limit, usually in an endless loop. That is noticed, not
+# survived. But 3 also hides survivors, so those are read from the list.
+if [ "$code" -eq 3 ] && [ ! -s target/mutants.out/missed.txt ]; then code=0; fi
+if [ "$code" -ne 0 ]; then
+  echo "scripts/mutants: failed. A survivor needs a test that notices it, or a line in .cargo/mutants.toml that says why not." >&2
+fi
+exit "$code"

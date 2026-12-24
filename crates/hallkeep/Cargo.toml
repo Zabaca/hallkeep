@@ -7,5 +7,24 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[dependencies]
+axum.workspace = true
+clap.workspace = true
+hallkeep-api.workspace = true
+hallkeep-cli.workspace = true
+hallkeep-core.workspace = true
+hallkeep-keys.workspace = true
+hallkeep-oidc.workspace = true
+hallkeep-signin.workspace = true
+hallkeep-store.workspace = true
+tokio.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+hallkeep-store = { workspace = true, features = ["testing"] }
+serde_json.workspace = true
+
 [lints]
 workspace = true

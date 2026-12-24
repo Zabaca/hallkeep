@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Starts the throwaway Postgres that tests use, unless it is running, and prints its URL.
+# Every worktree on the machine shares it. It keeps its data in memory and nothing in it matters:
+#
+#   docker rm -f hallkeep-test-postgres-18.7
+set -euo pipefail
+
+version=18.7
+container="hallkeep-test-postgres-$version"
+
+fail() {
+  echo "scripts/test-postgres: $*" >&2
+  echo "Start Docker, or set HALLKEEP_TEST_DATABASE_URL to a Postgres 18 server where the role may create databases." >&2
+  exit 1
+}
+
+command -v docker >/dev/null || fail "docker is not installed."
+
+create() {
+  docker create --name "$container" \
+    --publish 127.0.0.1::5432 \
+    --tmpfs /var/lib/postgresql:size=2g \
+    --env POSTGRES_HOST_AUTH_METHOD=trust \
+    "postgres:$version-alpine" \
+    -c fsync=off -c synchronous_commit=off -c full_page_writes=off \
+    -c max_connections=1000
+}
+
+# Another worktree may be creating it at this same moment. Docker then says the name is taken, a
+# while before the container can be used, so this one waits for it, up to two minutes.
+tries=0
+until docker container inspect "$container" >/dev/null 2>&1 || error="$(create 2>&1 >/dev/null)"; do
+  tries=$((tries + 1))
+  if [[ "$error" != *"already in use"* || "$tries" -ge 240 ]]; then fail "$error"; fi
+  sleep 0.5
+done
+error="$(docker start "$container" 2>&1 >/dev/null)" || fail "$error"
+
+# Over TCP, because the image first runs a server that answers only on its socket, to set itself up.
+tries=0
+until docker exec "$container" pg_isready --quiet --host 127.0.0.1; do
+  tries=$((tries + 1))
+  if [ "$tries" -ge 120 ]; then
+    fail "$container did not become ready in a minute. See: docker logs $container"
+  fi
+  sleep 0.5
+done
+
+# A test drops its own database unless it was killed. The name holds a UUIDv7, which holds the time.
+docker exec --interactive "$container" psql --username postgres --quiet --tuples-only >/dev/null <<'SQL'
+SELECT format('DROP DATABASE IF EXISTS %I WITH (FORCE)', datname)
+FROM pg_database
+WHERE CASE WHEN datname ~ '^hallkeep_test_[0-9a-f]{32}$'
+  THEN uuid_extract_timestamp(right(datname, 32)::uuid) < now() - interval '2 hours'
+END \gexec
+SQL
+
+echo "postgres://postgres@$(docker port "$container" 5432/tcp)/postgres"
