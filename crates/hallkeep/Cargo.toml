@@ -1,0 +1,11 @@
+[package]
+name = "hallkeep"
+description = "A login server for a company's people and for the apps it builds"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

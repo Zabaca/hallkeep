@@ -1,0 +1,11 @@
+# Decisions
+
+One file per decision, numbered in the order they were recorded. When one is written and how: [docs/agents/domain.md](../agents/domain.md). Terms are used as [CONTEXT.md](../../CONTEXT.md) defines them.
+
+| ADR | Decision |
+|---|---|
+| [0001](0001-one-core-serves-company-login-and-app-login.md) | One core serves company login and app login, and company login ships first |
+| [0002](0002-everything-belongs-to-an-organization.md) | Everything belongs to an organization, and a person can belong to several |
+| [0003](0003-one-rust-program-over-postgres.md) | The server is one Rust program over Postgres, its only store |
+| [0004](0004-cryptography-comes-from-established-libraries.md) | Signatures, hashing and token formats come from established libraries |
+| [0005](0005-the-console-has-no-private-door.md) | The console has no private door: what it does, the public API does |
