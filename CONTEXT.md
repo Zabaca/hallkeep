@@ -132,8 +132,12 @@ The one permanent public address of an installation, which apps know it by and c
 _Avoid_: Base URL, domain
 
 **Key ring**:
-The secret, kept outside the database, that opens what the database holds encrypted.
+The secret, kept outside the database, that opens what the database holds encrypted. It holds one or more **ring keys**; the newest encrypts, any opens.
 _Avoid_: Master key, cookie key
+
+**Signing key**:
+What the issuer signs with, so that an app can tell a token is Hallkeep's. One is active; the next is published before it signs, and a retired one until what it signed has ended.
+_Avoid_: Key (alone, which is an agent's), certificate
 
 **Configuration file**:
 Text that says how part of an organization should be set up. What it sets is **managed**, and the console says which file manages it.
