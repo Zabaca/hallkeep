@@ -245,11 +245,10 @@ pub async fn dress(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
     if let Some(problem) = response.extensions_mut().remove::<Problem>() {
         let mut dressed = problem.answer(&asked);
-        // A cookie that was set on the way, or which methods there are.
-        for (name, value) in response.headers() {
-            if name == header::SET_COOKIE || name == header::ALLOW {
-                dressed.headers_mut().append(name, value.clone());
-            }
+        // A cookie that was set on the way.
+        for cookie in response.headers().get_all(header::SET_COOKIE) {
+            let headers = dressed.headers_mut();
+            headers.append(header::SET_COOKIE, cookie.clone());
         }
         return dressed;
     }
