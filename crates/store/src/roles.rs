@@ -481,7 +481,7 @@ mod tests {
 
     /// Two organizations part with someone at the same moment, and neither saw the other do it.
     #[tokio::test]
-    async fn whoever_is_parted_with_by_two_at_once_has_no_session_left() {
+    async fn two_organizations_parting_with_someone_at_once_sign_them_out() {
         let fixture = Fixture::create().await;
         let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
         let now = OffsetDateTime::now_utc();
@@ -706,28 +706,5 @@ mod tests {
             panic!("still let in");
         };
         assert_eq!(refused.reason, Reason::Ended);
-    }
-
-    #[tokio::test]
-    async fn two_organizations_parting_with_someone_at_once_sign_them_out() {
-        let fixture = Fixture::create().await;
-        let (a, b) = (&fixture.a, &fixture.b);
-        let by = [
-            Acting::operator(a.organization),
-            Acting::operator(b.organization),
-        ];
-        let end = |by, organization, membership| {
-            change(&fixture.store, organization, by, membership, End)
-        };
-        let (one, two) = tokio::join!(
-            end(&by[0], a.organization, a.shared.membership),
-            end(&by[1], b.organization, b.shared.membership)
-        );
-        assert_eq!((one, two), (Ok(()), Ok(())));
-        let revoked = format!(
-            "SELECT revoked_at IS NOT NULL FROM sessions WHERE id = '{}'",
-            fixture.shared_session.as_uuid()
-        );
-        assert_eq!(fixture.database.value(revoked).await, "true");
     }
 }
