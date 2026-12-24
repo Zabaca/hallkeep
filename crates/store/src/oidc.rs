@@ -867,6 +867,7 @@ mod tests {
             owner: fixture.a.organization,
         };
         let begun = "SELECT count(*) FROM app_sessions";
+        let before = fixture.database.value(begun).await;
         let over = Arc::new(AtomicBool::new(false));
         let mut browsers = JoinSet::new();
         for number in 0..8 {
@@ -874,7 +875,14 @@ mod tests {
             browsers.spawn(open_without_a_pause(store, browser, over.clone()));
         }
         let ending = async {
-            tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+            // Once all of them are at it, however long that takes on a slow machine.
+            let many = format!("SELECT ({begun}) >= {before} + 24");
+            for _ in 0..1000 {
+                if fixture.database.value(&many).await == "true" {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
             end.happens(&fixture, &copies[2]).await;
             let answered = Instant::now();
             let begun = fixture.database.value(begun).await;
@@ -888,7 +896,7 @@ mod tests {
         let codes: Vec<_> = seen.iter().flat_map(|seen| &seen.codes).collect();
         let tokens: Vec<_> = seen.iter().flat_map(|seen| &seen.tokens).collect();
         println!("{end:?}: {} codes and {} tokens", codes.len(), tokens.len());
-        assert!(codes.len() > 8 && tokens.len() > 8, "{end:?}");
+        assert!(codes.len() >= 16 && tokens.len() >= 8, "{end:?}");
         assert!(codes.iter().all(|(_, asked)| *asked < answered), "{end:?}");
         // Nothing is begun after the answer, whatever was under way.
         if end != End::Access {
