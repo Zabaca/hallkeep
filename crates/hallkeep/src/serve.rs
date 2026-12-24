@@ -1,0 +1,140 @@
+//! `hallkeep serve`, from its settings to its end.
+
+use std::io::{self, IsTerminal, Write};
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use hallkeep_core::SignIns;
+use hallkeep_keys::KeyRing;
+use hallkeep_signin::PublicAddress;
+use hallkeep_store::Store;
+use tokio::net::TcpListener;
+use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::Notify;
+use tokio::time::sleep;
+use tracing_subscriber::EnvFilter;
+use zeroize::Zeroizing;
+
+use crate::config::{LogFormat, ServeConfig, ServeSettings};
+use crate::keys::Opened;
+use crate::links::{about_setup_link, new_setup_link};
+use crate::server::{self, LIMITS};
+
+/// How often what has expired is removed.
+const UPKEEP_EVERY: Duration = Duration::from_secs(10 * 60);
+
+/// What is written to the log. The passkey library writes what visitors send at the level of errors.
+const LOGGED: &str = "info,webauthn_rs=off,webauthn_rs_core=off";
+
+pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
+    log(settings.log_format);
+    let mut stop = signal(SignalKind::terminate()).map_err(|error| error.to_string())?;
+    let ring = std::env::var(KeyRing::VARIABLE).ok().map(Zeroizing::new);
+    let ring = ring.as_ref().map(|ring| ring.as_str());
+    let config = settings.read(ring).map_err(|faults| faults.to_string())?;
+    if let Some(warning) = config.ring_warning {
+        tracing::warn!(code = warning.code(), "{warning}");
+    }
+    let told = async {
+        tokio::select! {
+            _ = stop.recv() => {}
+            _ = tokio::signal::ctrl_c() => {}
+        }
+        tracing::info!("Hallkeep is stopping.");
+    };
+    tokio::pin!(told);
+    // The database can take long to answer, and what is not done by then is not begun.
+    let started = tokio::select! {
+        started = start(config) => started?,
+        () = &mut told => return Ok(STOPPED.to_owned()),
+    };
+    let Started {
+        opened,
+        address,
+        listener,
+        listening,
+        setup_link,
+    } = started;
+    let store = opened.store();
+    let set_up = Arc::new(Notify::new());
+    let router = server::router(store, address, set_up.clone(), LIMITS);
+    tracing::info!(%listening, "Hallkeep has started.");
+    // Not in the log, which is often kept, and sent elsewhere.
+    if let Some(link) = setup_link {
+        let _ = writeln!(io::stdout(), "{}", about_setup_link(&link));
+    }
+    tokio::select! {
+        () = server::run(listener, router, LIMITS, told) => {}
+        () = opened.keep_signing_keys(&set_up) => {}
+        () = keep_clean(store) => {}
+    }
+    Ok(STOPPED.to_owned())
+}
+
+const STOPPED: &str = "Hallkeep has stopped.";
+
+struct Started {
+    opened: Opened,
+    address: PublicAddress,
+    listener: TcpListener,
+    listening: SocketAddr,
+    setup_link: Option<String>,
+}
+
+/// Everything that can keep Hallkeep from starting.
+async fn start(config: ServeConfig) -> Result<Started, String> {
+    let opened = Opened::open(&config.database_url, config.ring).await;
+    let opened = opened.map_err(|error| format!("{error} [{}]", error.code()))?;
+    let store = opened.store();
+    same_address(store, &config.address).await?;
+    let listener = TcpListener::bind(config.listen).await.map_err(|error| {
+        format!(
+            "Hallkeep cannot listen on {} ({}). Set HALLKEEP_LISTEN to an address and port of this machine that nothing else uses. [listen_failed]",
+            config.listen,
+            error.kind()
+        )
+    })?;
+    let listening = listener.local_addr().map_err(|error| error.to_string())?;
+    let setup_link = new_setup_link(store, &config.address).await?;
+    Ok(Started {
+        opened,
+        address: config.address,
+        listener,
+        listening,
+        setup_link,
+    })
+}
+
+fn log(format: LogFormat) {
+    let builder = tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::new(LOGGED))
+        .with_ansi(io::stderr().is_terminal())
+        .with_writer(io::stderr);
+    match format {
+        LogFormat::Text => builder.init(),
+        LogFormat::Json => builder.json().init(),
+    }
+}
+
+/// Starting with another address than the one that was set up would break every app and passkey.
+async fn same_address(store: &Store, given: &PublicAddress) -> Result<(), String> {
+    let installation = store.installation().await;
+    let installation = installation.map_err(|error| format!("{error} [{}]", error.code()))?;
+    match installation {
+        Some(made) if made.issuer != given.as_str() => Err(format!(
+            "This Hallkeep was set up at {}, which is permanent: passkeys and apps are tied to it. The settings say {given}. Set HALLKEEP_PUBLIC_ADDRESS to the first, or give a database that has not been set up. [public_address_changed]",
+            made.issuer
+        )),
+        _ => Ok(()),
+    }
+}
+
+async fn keep_clean(store: &Store) {
+    loop {
+        if let Err(error) = store.remove_expired().await {
+            tracing::error!(code = error.code(), "{error}");
+        }
+        sleep(UPKEEP_EVERY).await;
+    }
+}

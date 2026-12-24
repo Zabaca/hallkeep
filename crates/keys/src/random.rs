@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use aws_lc_rs::{digest, rand};
+use aws_lc_rs::{constant_time, digest, hmac, rand};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use zeroize::Zeroizing;
@@ -29,9 +29,20 @@ pub enum TokenKind {
     Invitation,
     /// The link that makes the first admin.
     Setup,
+    /// The link with which an owner adds a passkey, made at the machine itself.
+    Recovery,
+    /// The cookie that tells one browser from another, before it is known who is there.
+    Browser,
 }
 
-/// A new token, shown once to whoever it is for. Only its hash is stored.
+/// What a token on a page is made of, so that it is never the same as anything else made of the
+/// same cookie.
+const FORM: &[u8] = b"hallkeep form";
+
+/// Letters and digits that are not taken for one another when read aloud: Crockford's base 32.
+const REFERENCE_LETTERS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/// A token as whoever it is for has it. Only its hash is stored.
 pub struct RandomToken(Zeroizing<String>);
 
 /// What is stored of a random token, and what it is found by.
@@ -60,6 +71,8 @@ impl TokenKind {
             Self::AppSecret => "hk_app_",
             Self::Invitation => "hk_invite_",
             Self::Setup => "hk_setup_",
+            Self::Recovery => "hk_recover_",
+            Self::Browser => "hk_browser_",
         }
     }
 
@@ -72,6 +85,8 @@ impl TokenKind {
             Self::AppSecret => "app secret",
             Self::Invitation => "invitation",
             Self::Setup => "setup",
+            Self::Recovery => "recovery",
+            Self::Browser => "browser",
         }
     }
 }
@@ -95,6 +110,38 @@ impl RandomToken {
     pub fn hash(&self) -> TokenHash {
         TokenHash::of(&self.0)
     }
+
+    /// One that somebody presents.
+    pub fn presented(kind: TokenKind, presented: &str) -> Result<Self, WrongToken> {
+        TokenHash::of_presented(kind, presented)?;
+        Ok(Self(Zeroizing::new(presented.to_owned())))
+    }
+
+    /// What a page made for the holder of this cookie sends back, to show that it was that page.
+    /// Another site can make the browser send the cookie, and cannot read or work out this.
+    pub fn form_token(&self) -> String {
+        let key = hmac::Key::new(hmac::HMAC_SHA256, self.0.as_bytes());
+        URL_SAFE_NO_PAD.encode(hmac::sign(&key, FORM))
+    }
+
+    pub fn made_form_token(&self, presented: &str) -> bool {
+        let made = self.form_token();
+        constant_time::verify_slices_are_equal(made.as_bytes(), presented.as_bytes()).is_ok()
+    }
+}
+
+/// A number for a person to read out and an admin to find an entry by, such as `7F3K-20QX`. It is no
+/// secret.
+pub fn new_reference() -> Result<String, LibraryFailed> {
+    let mut random = [0; 8];
+    rand::fill(&mut random)?;
+    let letters = random.iter().filter_map(|byte| {
+        let letter = REFERENCE_LETTERS.get(usize::from(byte % 32))?;
+        Some(char::from(*letter))
+    });
+    let mut reference: String = letters.collect();
+    reference.insert(4, '-');
+    Ok(reference)
 }
 
 impl fmt::Debug for RandomToken {
@@ -141,7 +188,7 @@ mod tests {
 
     use super::*;
 
-    const KINDS: [TokenKind; 7] = [
+    const KINDS: [TokenKind; 9] = [
         TokenKind::Key,
         TokenKind::Session,
         TokenKind::Code,
@@ -149,6 +196,8 @@ mod tests {
         TokenKind::AppSecret,
         TokenKind::Invitation,
         TokenKind::Setup,
+        TokenKind::Recovery,
+        TokenKind::Browser,
     ];
 
     #[test]
@@ -226,6 +275,38 @@ mod tests {
             assert!(refused.contains(&format!("complete {} token", kind.name())));
             assert!(!kind.name().is_empty());
         }
+    }
+
+    #[test]
+    fn a_form_token_belongs_to_one_cookie_and_does_not_give_it_away() {
+        let new = || RandomToken::new(TokenKind::Browser).unwrap();
+        let (mine, other) = (new(), new());
+        let form = mine.form_token();
+        assert!(mine.made_form_token(&form));
+        let again = RandomToken::presented(TokenKind::Browser, mine.expose()).unwrap();
+        assert!(again.made_form_token(&form));
+        assert!(!other.made_form_token(&form));
+        for wrong in ["", &form[1..], &format!("{form}A"), mine.expose()] {
+            assert!(!mine.made_form_token(wrong));
+        }
+        assert_eq!(form.len(), RANDOM_LENGTH);
+        // Nor is it what is stored of the cookie.
+        assert_ne!(form, URL_SAFE_NO_PAD.encode(mine.hash().as_bytes()));
+        assert!(RandomToken::presented(TokenKind::Session, mine.expose()).is_err());
+    }
+
+    #[test]
+    fn references_are_short_and_differ() {
+        let made: std::collections::BTreeSet<_> =
+            (0..500).map(|_| new_reference().unwrap()).collect();
+        assert_eq!(made.len(), 500);
+        let mut letters = std::collections::BTreeSet::new();
+        for reference in &made {
+            assert_eq!((reference.len(), reference.find('-')), (9, Some(4)));
+            letters.extend(reference.replace('-', "").into_bytes());
+        }
+        let all: Vec<_> = letters.into_iter().collect();
+        assert_eq!(all, REFERENCE_LETTERS);
     }
 
     #[test]

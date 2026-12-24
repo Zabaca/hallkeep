@@ -9,7 +9,7 @@ use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::postgres::{PgArguments, PgConnectOptions, PgPoolOptions, PgRow};
 use sqlx::query::QueryAs;
 use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Executor, FromRow, PgConnection, Postgres};
-use tokio::time::{Instant, sleep, timeout_at};
+use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use crate::Store;
 use crate::error::Error;
@@ -23,6 +23,9 @@ const CONNECTIONS: u32 = 10;
 /// the middle keeps it waiting.
 const SETUP_WAIT: Duration = Duration::from_secs(60);
 const SETUP_IDLE: Duration = Duration::from_secs(30);
+/// How long a connection of the pool may take to answer before it is given up. One that hangs says
+/// nothing, and the library would wait for it as long as the network does.
+const ANSWER_WAIT: Duration = Duration::from_secs(2);
 
 fn migrations() -> Migrator {
     let mut migrations = sqlx::migrate!();
@@ -45,6 +48,10 @@ pub enum SetupError {
         "Hallkeep cannot connect to the database: {reason}. Check its address and that it runs."
     )]
     Connect { reason: String },
+    #[error(
+        "Postgres does not let Hallkeep in: {reason}. The role or the password in the database's address is wrong, or this role may not log in from here."
+    )]
+    Login { reason: String },
     #[error("This is Postgres {found}, and Hallkeep needs 16 or later. Use a newer Postgres.")]
     TooOld { found: String },
     #[error(
@@ -88,6 +95,7 @@ impl SetupError {
         match self {
             Self::Address => "database_address_unreadable",
             Self::Connect { .. } => "database_connection_failed",
+            Self::Login { .. } => "database_login_refused",
             Self::TooOld { .. } => "database_too_old",
             Self::SkipsWalls { .. } => "database_role_skips_walls",
             Self::NoRights { .. } => "database_role_without_rights",
@@ -191,6 +199,12 @@ impl Store {
                     Ok(())
                 })
             })
+            // In place of the library's own check, which has no limit.
+            .test_before_acquire(false)
+            .before_acquire(|connection, _| Box::pin(answers(connection)))
+            // Whoever stopped waiting for a query left its answer to come. This waits for it, and
+            // lets go of a connection on which it does not.
+            .after_release(|connection, _| Box::pin(answers(connection)))
             .connect_lazy_with(options);
         Ok(Self {
             pool,
@@ -198,6 +212,14 @@ impl Store {
             patience,
             open: Arc::default(),
         })
+    }
+}
+
+/// An error is what makes the pool drop the connection without a word to the other side.
+async fn answers(connection: &mut PgConnection) -> Result<bool, sqlx::Error> {
+    match timeout(ANSWER_WAIT, connection.ping()).await {
+        Ok(answered) => answered.map(|()| true),
+        Err(_) => Err(sqlx::Error::Io(std::io::ErrorKind::TimedOut.into())),
     }
 }
 
@@ -227,8 +249,11 @@ async fn connect(
             // Starting or stopping, or no connection is free.
             Ok(Err(error)) if has_state(&error, &["57P03", "53300"]) => reason = error.to_string(),
             Ok(Err(error)) => {
-                return Err(SetupError::Connect {
-                    reason: error.to_string(),
+                let reason = error.to_string();
+                return Err(if has_state(&error, &["28P01", "28000"]) {
+                    SetupError::Login { reason }
+                } else {
+                    SetupError::Connect { reason }
                 });
             }
         }
@@ -602,6 +627,8 @@ fn setup_error(error: sqlx::Error) -> SetupError {
 #[cfg(test)]
 mod tests {
     use hallkeep_core::OrganizationId;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
 
     use super::*;
     use crate::scope::Settings;
@@ -988,6 +1015,37 @@ mod tests {
         let error = Store::open(&missing).await.err().unwrap();
         assert!(error.to_string().contains("does not exist"), "{error}");
         assert!(started.elapsed() < PATIENCE / 2, "waiting would not help");
+    }
+
+    /// Postgres answers a wrong password so, where the one for the tests asks for none.
+    #[tokio::test]
+    async fn a_login_that_is_refused_is_told_from_a_database_that_is_away() {
+        for (state, code) in [
+            ("28P01", "database_login_refused"),
+            ("28000", "database_login_refused"),
+            ("3D000", "database_connection_failed"),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let refuse = async {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut said = [0; 1024];
+                // It asks for TLS first, and then to be let in.
+                assert_eq!(stream.read(&mut said).await.unwrap(), 8);
+                stream.write_all(b"N").await.unwrap();
+                assert!(stream.read(&mut said).await.unwrap() > 8);
+                let fields = format!("SFATAL\0VFATAL\0C{state}\0Mthis is why\0\0");
+                let length = u32::try_from(fields.len() + 4).unwrap().to_be_bytes();
+                let answer = [b"E", length.as_slice(), fields.as_bytes()].concat();
+                stream.write_all(&answer).await.unwrap();
+            };
+            let url = format!("postgres://robin:hunter2@127.0.0.1:{port}/x");
+            let (error, ()) = tokio::join!(Store::open(&url), refuse);
+            let error = error.err().unwrap();
+            assert_eq!(error.code(), code);
+            assert!(error.to_string().contains("this is why"), "{error}");
+            assert!(!format!("{error} {error:?}").contains("hunter2"));
+        }
     }
 
     #[tokio::test]

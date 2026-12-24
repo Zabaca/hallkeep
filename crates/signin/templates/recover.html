@@ -1,0 +1,11 @@
+{% extends "door.html" %}
+{% block title %}Make a new passkey{% endblock %}
+{% block question %}Make a new passkey, {{ name }}{% endblock %}
+{% block more %}<p class="lede">Your other passkeys go on working.</p>{% endblock %}
+{% block note %}Are you not {{ name }}? Close this page, and tell whoever sent you the link.{% endblock %}
+{% block answer %}
+<form data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/recover/{{ link }}" data-form="{{ frame.form }}" data-empty>
+{% include "trouble.html" %}
+<button class="b yes key">{% include "key.html" %}<span>Make your passkey<small>Then you are signed in</small></span></button>
+</form>
+{% endblock %}

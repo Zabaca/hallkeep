@@ -109,7 +109,7 @@ impl Store {
 
 impl Tx<System> {
     /// Until the transaction ends, no other can lock or change the table. Reading it goes on.
-    async fn lock(&mut self, table: &'static str) -> Result<()> {
+    pub(crate) async fn lock(&mut self, table: &'static str) -> Result<()> {
         let sql = format!("LOCK TABLE {table} IN SHARE ROW EXCLUSIVE MODE");
         sqlx::query(sqlx::AssertSqlSafe(sql))
             .execute(self.connection())

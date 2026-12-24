@@ -5,7 +5,9 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{AgentId, AppId, MembershipId, Proven, Reason, Role, SignedInBy};
+use crate::{
+    AgentId, AppId, MembershipId, OrganizationId, Proven, Reason, Role, SignInRefusal, SignedInBy,
+};
 
 /// Who did something.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +45,11 @@ pub enum Event {
         with: Proven,
     },
     SessionEnded,
+    SignInRefused {
+        why: SignInRefusal,
+    },
+    /// To the person's own sign-in methods.
+    PasskeyAdded,
 
     /// A sign-in to an app was allowed and issued. Whether the app took it, nobody tells us.
     AppOpened {
@@ -53,6 +60,13 @@ pub enum Event {
         reason: Reason,
     },
 
+    OrganizationMade {
+        organization: Named<OrganizationId>,
+    },
+    /// Someone at the machine itself made a link with which this owner can add a passkey.
+    RecoveryLinkMade {
+        owner: Named<MembershipId>,
+    },
     RoleGiven {
         to: Named<MembershipId>,
         role: Role,
@@ -88,7 +102,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::{Missing, OrganizationId, SecondStep};
+    use crate::{Missing, SecondStep};
 
     /// These names are in every audit log there is.
     #[test]
@@ -126,6 +140,40 @@ mod tests {
                 json!({ "kind": "session_stepped_up", "with": { "second_step": "totp" } }),
             ),
             (Event::SessionEnded, json!({ "kind": "session_ended" })),
+            (
+                Event::SignInRefused {
+                    why: SignInRefusal::PasskeyUnknown,
+                },
+                json!({ "kind": "sign_in_refused", "why": "passkey_unknown" }),
+            ),
+            (
+                Event::SignInRefused {
+                    why: SignInRefusal::PasskeyFailed,
+                },
+                json!({ "kind": "sign_in_refused", "why": "passkey_failed" }),
+            ),
+            (
+                Event::SignInRefused {
+                    why: SignInRefusal::PersonDisabled,
+                },
+                json!({ "kind": "sign_in_refused", "why": "person_disabled" }),
+            ),
+            (Event::PasskeyAdded, json!({ "kind": "passkey_added" })),
+            (
+                Event::OrganizationMade {
+                    organization: Named {
+                        id: OrganizationId::from_uuid(id),
+                        name: "Robin".to_owned(),
+                    },
+                },
+                json!({ "kind": "organization_made", "organization": robin }),
+            ),
+            (
+                Event::RecoveryLinkMade {
+                    owner: member.clone(),
+                },
+                json!({ "kind": "recovery_link_made", "owner": robin }),
+            ),
             (
                 Event::AppOpened { app: app.clone() },
                 json!({ "kind": "app_opened", "app": wiki }),

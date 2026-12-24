@@ -1,0 +1,420 @@
+/*
+ * The sign-in pages. Colours, type and space are named in the console's tokens.css, and the look is
+ * that of design C: the question on one side, your answer on the other.
+ */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html {
+  -webkit-text-size-adjust: 100%;
+}
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font: 400 var(--text) / 1.5 var(--font-text);
+  overflow-wrap: break-word;
+}
+h1,
+p,
+ul {
+  margin: 0;
+  padding: 0;
+}
+ul {
+  list-style: none;
+}
+h1 {
+  font-size: var(--text-h1);
+  line-height: 1.08;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+b,
+strong {
+  font-weight: 700;
+}
+a {
+  color: inherit;
+  text-underline-offset: 0.24em;
+}
+button,
+input {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+}
+code {
+  font-family: var(--font-mono);
+  font-size: 0.93em;
+}
+[hidden] {
+  display: none !important;
+}
+:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+  border-radius: var(--radius-s);
+}
+.accent :focus-visible {
+  outline-color: var(--on-accent);
+  outline-offset: 3px;
+}
+.soft {
+  color: var(--ink-soft);
+}
+.small {
+  font-size: var(--text-small);
+  line-height: 1.45;
+}
+.lede {
+  font-size: 1.1875rem;
+  line-height: 1.45;
+  margin-top: var(--space-4);
+  max-width: 34rem;
+}
+.address {
+  overflow-wrap: anywhere;
+}
+.skip {
+  position: absolute;
+  left: var(--space-3);
+  top: -5rem;
+  background: var(--ink);
+  color: var(--ground);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-m);
+  z-index: 1;
+}
+.skip:focus {
+  top: var(--space-3);
+}
+
+/* Buttons */
+.b {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.875rem;
+  padding: var(--space-2) 1.125rem;
+  border: 2px solid var(--edge);
+  border-radius: var(--radius-m);
+  background: transparent;
+  font-weight: 650;
+  line-height: 1.2;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+.b:hover {
+  border-color: var(--ink);
+}
+.accent .b {
+  width: 100%;
+  min-height: 3.375rem;
+  border-color: var(--on-accent);
+}
+.accent .b:hover {
+  background: var(--accent-hover);
+}
+.accent .b.yes {
+  background: var(--on-accent);
+  color: var(--in-accent);
+}
+.accent .b.yes:hover {
+  background: var(--on-accent-soft);
+  border-color: var(--on-accent-soft);
+}
+.b.key {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  justify-content: normal;
+  gap: var(--space-5);
+  padding: 2.25rem 2rem;
+  border-radius: 1.375rem;
+  font-size: 2.0625rem;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  text-align: left;
+}
+.f ~ .b.key,
+.trouble:not([hidden]) ~ .b.key {
+  margin-top: var(--space-5);
+}
+.b.key svg {
+  width: 4.75rem;
+  height: 4.75rem;
+}
+.b.key small {
+  display: block;
+  margin-top: var(--space-2);
+  font-size: var(--text);
+  font-weight: 450;
+  line-height: 1.4;
+  letter-spacing: 0;
+}
+.b[aria-disabled="true"] {
+  cursor: progress;
+}
+.b.key[aria-disabled="true"] svg {
+  opacity: 0.45;
+}
+
+/* The door: the question on one side, your answer on the other */
+.door {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  min-height: 100vh;
+}
+.ask {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--space-7);
+  padding: var(--space-7) var(--pad);
+}
+.place {
+  font-size: var(--text-say);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.door h1 {
+  max-width: 9.5em;
+  font-size: 4.5rem;
+  line-height: 1;
+  letter-spacing: -0.035em;
+}
+.door h1 + .lede {
+  margin-top: var(--space-6);
+}
+.answer {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: var(--space-7) var(--pad);
+  border-radius: var(--radius-leaf) 0 0 var(--radius-leaf);
+}
+.answer > div {
+  width: 100%;
+  max-width: 30rem;
+}
+.accent {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.big {
+  font-size: 1.5625rem;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+.stack {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-5);
+}
+.other {
+  margin-top: var(--space-5);
+}
+.other summary {
+  width: fit-content;
+  padding: var(--space-1) 0;
+  font-size: 1.125rem;
+  font-weight: 650;
+  list-style: none;
+  text-decoration: underline;
+  text-underline-offset: 0.3em;
+  cursor: pointer;
+}
+.other summary::-webkit-details-marker {
+  display: none;
+}
+.other p {
+  margin-top: var(--space-3);
+}
+
+/* Fields */
+.f + .f {
+  margin-top: var(--space-5);
+}
+.f label {
+  display: block;
+  margin-bottom: var(--space-2);
+  font-weight: 650;
+}
+.in {
+  width: 100%;
+  height: 3.125rem;
+  padding: 0 0.875rem;
+  border: 2px solid var(--on-accent);
+  border-radius: var(--radius-m);
+  background: var(--in-accent);
+  color: var(--on-accent);
+  font-size: 1.125rem;
+}
+.in:focus-visible {
+  outline-offset: 0;
+  border-radius: var(--radius-m);
+}
+.hint,
+.wrong {
+  margin-top: var(--space-2);
+  font-size: var(--text-small);
+  line-height: 1.45;
+}
+.hint {
+  color: var(--on-accent-soft);
+}
+.wrong {
+  font-weight: 700;
+}
+.in[aria-invalid="true"] {
+  border-width: 4px;
+  padding: 0 0.75rem;
+}
+.trouble {
+  padding: var(--space-4) 1.125rem;
+  border-radius: var(--radius-m);
+  background: var(--in-accent);
+  color: var(--on-accent);
+}
+.f ~ .trouble {
+  margin-top: var(--space-5);
+}
+.trouble b {
+  display: block;
+}
+
+/* My apps */
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  min-height: var(--head);
+  padding: var(--space-2) var(--pad);
+}
+.mark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+}
+.mark svg {
+  flex: none;
+  width: 1.875rem;
+  height: 1.5rem;
+}
+.mark span {
+  min-width: 0;
+}
+.head .b {
+  white-space: nowrap;
+}
+.leaves {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  min-height: calc(100vh - var(--head));
+}
+.leaf {
+  padding: 2.5rem var(--pad) var(--space-8);
+}
+.sheet {
+  background: var(--sheet);
+  border-top-left-radius: var(--radius-leaf);
+}
+.sheet .lede {
+  margin-top: 0;
+}
+.quiet {
+  margin-top: var(--space-5);
+  font-weight: 600;
+}
+.mine li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 1.125rem;
+  padding: 0.9375rem 0;
+}
+.mine strong {
+  font-size: 1.6875rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+.tile {
+  display: grid;
+  place-items: center;
+  width: 2.875rem;
+  height: 2.875rem;
+  border-radius: 0.75rem;
+  background: var(--ink);
+  color: var(--sheet);
+  font-size: 1.4375rem;
+  font-weight: 700;
+}
+
+/* Narrow: the question above, the answer below, near the thumb */
+@media (max-width: 53.75rem) {
+  .door {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 1fr auto;
+  }
+  .ask {
+    gap: var(--space-5);
+    padding: var(--space-5) var(--pad) var(--space-5);
+  }
+  .door h1 {
+    font-size: 2.75rem;
+  }
+  .door h1 + .lede {
+    margin-top: var(--space-4);
+  }
+  .lede {
+    font-size: 1.09375rem;
+  }
+  .answer {
+    justify-content: start;
+    padding: 1.625rem var(--pad) 1.875rem;
+    border-radius: 1.5rem 1.5rem 0 0;
+  }
+  .answer > div {
+    max-width: none;
+  }
+  .big {
+    font-size: 1.3125rem;
+  }
+  .b.key {
+    gap: 1.125rem;
+    padding: var(--space-5) 1.375rem;
+    border-radius: 1.125rem;
+    font-size: 1.625rem;
+  }
+  .b.key svg {
+    width: 3.375rem;
+    height: 3.375rem;
+  }
+  .b.key small {
+    font-size: 1rem;
+  }
+  .leaves {
+    display: block;
+  }
+  .leaf {
+    padding: 1.375rem var(--pad) 2.5rem;
+  }
+  .sheet {
+    min-height: 60vh;
+    border-radius: 1.25rem 1.25rem 0 0;
+  }
+  .mine strong {
+    font-size: 1.375rem;
+  }
+}

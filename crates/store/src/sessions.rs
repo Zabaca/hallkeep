@@ -181,7 +181,7 @@ impl Tx<AsPerson> {
     /// Whether the person is not disabled, which holds until the transaction ends. Whoever disables
     /// them, or ends a membership of theirs, waits for it, and then ends what was begun here as well.
     /// It comes before every other lock.
-    async fn hold_enabled(&mut self) -> Result<bool> {
+    pub(crate) async fn hold_enabled(&mut self) -> Result<bool> {
         let enabled: Option<bool> =
             sqlx::query_scalar("SELECT disabled_at IS NULL FROM people WHERE id = $1 FOR SHARE")
                 .bind(self.person())

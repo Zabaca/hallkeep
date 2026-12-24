@@ -47,6 +47,16 @@ impl Tx<System> {
     pub async fn record(&mut self, actor: Actor, event: &Event) -> Result<()> {
         Entry::by(actor, event).write(self.connection()).await
     }
+
+    /// Something somebody did, when it is not known who. `reference` is what they were shown.
+    pub(crate) async fn record_for(&mut self, reference: &str, event: &Event) -> Result<()> {
+        let entry = Entry {
+            actor: "person",
+            reference: Some(reference),
+            ..Entry::by(Actor::System, event)
+        };
+        entry.write(self.connection()).await
+    }
 }
 
 struct Entry<'a> {

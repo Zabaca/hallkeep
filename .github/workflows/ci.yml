@@ -1,14 +1,21 @@
 # scripts/check, the dependencies, and whether the tests notice what a pull request changed.
 # Actions are pinned by commit, because a tag can be moved to other code.
-# A change to console/ alone is checked by console.yml instead.
+# A change to console/ alone is checked by console.yml instead, but for the files that the sign-in
+# pages have in them too.
 name: ci
 
 on:
   push:
     branches: [main]
-    paths-ignore: ['**.md', 'console/**']
+    paths: &paths
+      - '**'
+      - '!**.md'
+      - '!console/**'
+      - console/src/styles/tokens.css
+      - console/src/styles/fonts.css
+      - 'console/src/fonts/*.woff2'
   pull_request:
-    paths-ignore: ['**.md', 'console/**']
+    paths: *paths
   # A vulnerability can be published against a dependency nobody has touched.
   schedule:
     - cron: '17 13 * * 1'
@@ -46,6 +53,11 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # For the pages in a browser, which are part of scripts/check.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: tests/browser/package.json
+      - run: bunx playwright@1.66.1 install-deps chromium
       - run: scripts/check
 
   mutants:
@@ -54,6 +66,8 @@ jobs:
     timeout-minutes: 60
     # One machine took 22 minutes over a large change, so eight share it.
     strategy:
+      # One run names every survivor.
+      fail-fast: false
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7]
     services:

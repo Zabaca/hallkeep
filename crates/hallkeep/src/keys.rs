@@ -1,16 +1,17 @@
 //! The key ring and the signing keys, brought together with the tables they are kept in. `keys`
 //! judges and `store` holds other running copies back meanwhile.
 
-use std::path::Path;
 use std::time::Duration;
 
 use hallkeep_core::IssuerId;
 use hallkeep_keys::{
-    Algorithm, Change, KeyRing, KeySet, LibraryFailed, RingCheck, RingError, RingWarning, Sealed,
-    SigningKey, State, rotate,
+    Algorithm, Change, KeyRing, KeySet, LibraryFailed, RingCheck, RingError, Sealed, SigningKey,
+    State, rotate,
 };
 use hallkeep_store::{SetupError, SigningKeyChange, SigningKeyRow, Store};
 use time::OffsetDateTime;
+use tokio::sync::Notify;
+use tokio::time::timeout;
 use uuid::Uuid;
 
 /// How often the signing keys are looked at. `keys` counts on it: see `READ_AGAIN_WITHIN` there.
@@ -63,22 +64,15 @@ impl KeysError {
     }
 }
 
-/// A database that is ready, and the key ring that opens it. There is no other way to begin: without
-/// the key ring, or with one that lacks a ring key the database was used with, nothing starts.
+/// A database that is ready, and the key ring that opens it. There is no other way to begin: with a
+/// key ring that lacks a ring key the database was used with, nothing starts.
 pub struct Opened {
     store: Store,
     ring: KeyRing,
 }
 
 impl Opened {
-    /// `file` and `content` are the two ways to give the key ring. It is read before the database is
-    /// touched.
-    pub async fn open(
-        database_url: &str,
-        file: Option<&Path>,
-        content: Option<&str>,
-    ) -> Result<(Self, Option<RingWarning>), StartError> {
-        let (ring, warning) = KeyRing::load(file, content)?;
+    pub async fn open(database_url: &str, ring: KeyRing) -> Result<Self, StartError> {
         let verify = |checks: &[Vec<u8>]| {
             let checks: Vec<_> = checks.iter().cloned().map(Sealed::from_bytes).collect();
             ring.verify(&checks)
@@ -98,7 +92,11 @@ impl Opened {
             })
             .await?
             .map_err(StartError::Ring)?;
-        Ok((Self { store, ring }, warning))
+        Ok(Self { store, ring })
+    }
+
+    pub fn store(&self) -> &Store {
+        &self.store
     }
 
     /// Makes, activates, retires and removes the signing keys of every issuer as their time comes.
@@ -127,16 +125,16 @@ impl Opened {
         Ok(())
     }
 
-    /// Looks after the signing keys for as long as the program runs. One time that fails is made up
-    /// for by the next.
-    pub async fn keep_signing_keys(&self) {
+    /// Looks after the signing keys for as long as the program runs, and at once when setup has made
+    /// an issuer that has none. One time that fails is made up for by the next.
+    pub async fn keep_signing_keys(&self, set_up: &Notify) {
         loop {
             let looked = self.rotate_signing_keys(OffsetDateTime::now_utc()).await;
             let next = looked.unwrap_or_else(|error| {
                 tracing::error!(code = error.code(), "{error}");
                 AGAIN
             });
-            tokio::time::sleep(next).await;
+            let _ = timeout(next, set_up.notified()).await;
         }
     }
 }
@@ -187,8 +185,7 @@ mod tests {
     }
 
     async fn open(database: &TestDatabase, ring: &str) -> Result<Opened, StartError> {
-        let opened = Opened::open(&database.url(), None, Some(ring)).await;
-        opened.map(|(opened, _)| opened)
+        Opened::open(&database.url(), KeyRing::parse(ring).unwrap()).await
     }
 
     async fn refused(database: &TestDatabase, ring: &str) -> &'static str {
@@ -236,16 +233,6 @@ mod tests {
         // The right one does go on to it. It is there already, which is what stops it here.
         let went_on = refused(&database, &right).await;
         assert!(went_on.starts_with("database_"), "{went_on}");
-    }
-
-    /// Without the ring the database is not even set up.
-    #[tokio::test]
-    async fn nothing_starts_without_a_key_ring() {
-        let database = TestDatabase::create().await;
-        let opened = Opened::open(&database.url(), None, None).await;
-        assert_eq!(opened.err().unwrap().code(), "key_ring_not_given");
-        let schema = "SELECT to_regnamespace('hallkeep') IS NULL";
-        assert_eq!(database.value(schema).await, "true");
     }
 
     #[tokio::test]

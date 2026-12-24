@@ -26,6 +26,9 @@ const IDLE: Duration = Duration::from_secs(5);
 /// ...and a statement waits no longer than this for what another has locked. Together they leave time
 /// to try again before the caller has waited for `Store::patience`.
 const LOCK_WAIT: Duration = Duration::from_secs(4);
+/// No query of ours takes this long. Whoever asked has given up by then, which Postgres does not
+/// notice while it works.
+const LONGEST_STATEMENT: Duration = Duration::from_secs(15);
 
 /// The rows of one organization.
 #[derive(Clone, Copy, Debug)]
@@ -50,7 +53,7 @@ pub enum System {
     Operator,
     /// An app by the id it sends.
     FindApp,
-    /// A person by a verified address or a passkey.
+    /// A person by a verified address, a passkey or a recovery link.
     FindPerson,
     /// A session by its cookie.
     FindSession,
@@ -60,6 +63,8 @@ pub enum System {
     FindKey,
     /// An invitation by its link.
     FindInvitation,
+    /// What a browser is in the middle of, before it is known who is there.
+    SignIn,
     /// The issuer's signing keys, and the check values of the key ring.
     Signing,
     /// The next job of any organization.
@@ -79,6 +84,7 @@ impl System {
         Self::FindToken,
         Self::FindKey,
         Self::FindInvitation,
+        Self::SignIn,
         Self::Signing,
         Self::Jobs,
         Self::Upkeep,
@@ -94,6 +100,7 @@ impl System {
             Self::FindToken => "find_token",
             Self::FindKey => "find_key",
             Self::FindInvitation => "find_invitation",
+            Self::SignIn => "sign_in",
             Self::Signing => "signing",
             Self::Jobs => "jobs",
             Self::Upkeep => "upkeep",
@@ -284,6 +291,12 @@ impl Tx<InOrganization> {
     }
 }
 
+impl Tx<Joining> {
+    pub(crate) fn both(&self) -> (Uuid, Uuid) {
+        (self.scope.0.as_uuid(), self.scope.1.as_uuid())
+    }
+}
+
 impl Tx<AsPerson> {
     pub(crate) fn person(&self) -> Uuid {
         self.scope.0.as_uuid()
@@ -387,10 +400,11 @@ impl Store {
         // Nothing would mean no limit.
         let lock_wait = left.clamp(Duration::from_millis(100), LOCK_WAIT);
         let statement = format!(
-            "{}; {}; {}; {}",
+            "{}; {}; {}; SET LOCAL statement_timeout = {}; {}",
             mode.begin(),
             self.role.set_local(),
             limits(lock_wait, IDLE),
+            LONGEST_STATEMENT.as_millis(),
             settings.sql()
         );
         let begun = timeout_at(deadline, self.pool.begin_with(AssertSqlSafe(statement))).await;
@@ -659,6 +673,8 @@ mod tests {
         cut_after: Arc<Mutex<Option<&'static str>>>,
         /// Whether Postgres is left thinking that a connection that was cut is still there.
         silently: Arc<AtomicBool>,
+        /// Nothing gets through any more, and nobody is told, on any connection there is now.
+        hung: Arc<AtomicBool>,
         port: u16,
     }
 
@@ -669,17 +685,33 @@ mod tests {
                 up: Arc::new(AtomicBool::new(true)),
                 cut_after: Arc::default(),
                 silently: Arc::default(),
+                hung: Arc::default(),
                 port: listener.local_addr().unwrap().port(),
             };
             let target = (server.get_host().to_owned(), server.get_port());
             let (up, cut_after) = (proxy.up.clone(), proxy.cut_after.clone());
             let silently = proxy.silently.clone();
+            let hung = proxy.hung.clone();
             tokio::spawn(async move {
                 while let Ok((client, _)) = listener.accept().await {
                     if up.load(SeqCst) {
                         let server = TcpStream::connect(target.clone()).await.unwrap();
                         let (up, cut_after) = (up.clone(), cut_after.clone());
-                        tokio::spawn(carry(client, server, up, cut_after, silently.clone()));
+                        let carried = carry(client, server, up, cut_after, silently.clone());
+                        let hung = hung.clone();
+                        tokio::spawn(async move {
+                            let hangs = async {
+                                while !hung.load(SeqCst) {
+                                    sleep(Duration::from_millis(5)).await;
+                                }
+                            };
+                            tokio::pin!(carried);
+                            tokio::select! {
+                                () = &mut carried => {}
+                                // Both ends stay open for longer than any test takes.
+                                () = hangs => sleep(Duration::from_secs(600)).await,
+                            }
+                        });
                     }
                 }
             });
@@ -793,6 +825,55 @@ mod tests {
         assert!(runs >= 2, "{runs}");
         assert!(started.elapsed() < Duration::from_secs(10));
         assert_eq!(count(&fixture, "sales").await, 1);
+    }
+
+    /// Whoever gives up on a request does not leave its connection behind, or a few of them would use
+    /// up all there are.
+    #[tokio::test]
+    async fn connections_that_hang_are_let_go_of() {
+        let fixture = Fixture::create().await;
+        let server = fixture.database.url().parse().unwrap();
+        let proxy = Proxy::start(&server).await;
+        let store = proxy.store(&fixture, Duration::from_secs(10)).await;
+        // Both connections are open, one in the middle of a query and one waiting to be used.
+        let idle = store.begin(System::Upkeep).await.unwrap();
+        let mut busy = store.begin(System::Upkeep).await.unwrap();
+        idle.commit().await.unwrap();
+        let slow = async move { busy.connection().execute("SELECT pg_sleep(600)").await };
+        let slow = tokio::spawn(tokio::time::timeout(Duration::from_millis(500), slow));
+        sleep(Duration::from_millis(200)).await;
+        proxy.hung.store(true, SeqCst);
+        assert!(slow.await.unwrap().is_err());
+        proxy.hung.store(false, SeqCst);
+
+        let started = Instant::now();
+        let (one, two) = tokio::join!(
+            create(&store, &fixture, "one"),
+            create(&store, &fixture, "two")
+        );
+        assert_eq!((one.0, two.0), (Ok(()), Ok(())));
+        let waited = started.elapsed();
+        assert!(waited < Duration::from_secs(6), "{waited:?}");
+    }
+
+    #[tokio::test]
+    async fn a_query_that_goes_on_is_ended_and_not_tried_again() {
+        let fixture = Fixture::create().await;
+        let runs = &AtomicU32::new(0);
+        let result = fixture
+            .store
+            .system(System::Upkeep, |mut tx| async move {
+                runs.fetch_add(1, SeqCst);
+                let limit: String = sqlx::query_scalar("SHOW statement_timeout")
+                    .fetch_one(tx.connection())
+                    .await?;
+                assert_eq!(limit, "15s");
+                let slow = "SET LOCAL statement_timeout = 50; SELECT pg_sleep(600)";
+                tx.connection().execute(slow).await?;
+                Ok((tx, ()))
+            })
+            .await;
+        assert_eq!((result, runs.load(SeqCst)), (Err(Error::Busy), 1));
     }
 
     /// Something else holds the name for longer than the caller is to wait.

@@ -1,0 +1,473 @@
+//! The real program over a database of its own, a browser that sends what it is told to, and a
+//! passkey that can be made to lie.
+
+#![allow(dead_code, reason = "each file of tests uses a part of it")]
+
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Read};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use aws_lc_rs::digest::{SHA256, digest};
+use aws_lc_rs::rand::{SystemRandom, fill};
+use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use hallkeep_keys::{KeyRing, TokenHash, TokenKind};
+use hallkeep_store::Store;
+use hallkeep_store::testing::TestDatabase;
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use reqwest::redirect::Policy;
+use serde_json::{Value, json};
+
+/// What the installations of the tests are known as. They listen elsewhere, as behind a proxy.
+pub const ISSUER: &str = "https://login.example.com";
+const DOMAIN: &str = "login.example.com";
+
+pub fn command(database: &TestDatabase, arguments: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_hallkeep"));
+    command
+        .args(arguments)
+        .env("HALLKEEP_DATABASE_URL", database.url())
+        .env("HALLKEEP_PUBLIC_ADDRESS", ISSUER)
+        .env("HALLKEEP_LISTEN", "127.0.0.1:0");
+    command
+}
+
+/// What a command printed, and whether it went well.
+pub fn run(database: &TestDatabase, arguments: &[&str]) -> (bool, String) {
+    let out = command(database, arguments).output().unwrap();
+    let said = [out.stdout, out.stderr].concat();
+    (out.status.success(), String::from_utf8(said).unwrap())
+}
+
+/// The link in what was printed.
+pub fn link_in(said: &str) -> Option<String> {
+    let line = said.lines().map(str::trim);
+    let mut links = line.filter(|line| line.starts_with(ISSUER));
+    links.next().map(|link| link[ISSUER.len()..].to_owned())
+}
+
+/// The link with another last letter than it has.
+pub fn altered(link: &str) -> String {
+    let other = if link.ends_with('A') { 'B' } else { 'A' };
+    format!("{}{other}", &link[..link.len() - 1])
+}
+
+pub struct Server {
+    pub database: TestDatabase,
+    pub store: Store,
+    ring: String,
+    pub base: String,
+    process: Option<Child>,
+    log: Arc<Mutex<String>>,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        if let Some(process) = &mut self.process {
+            let _ = process.kill();
+            let _ = process.wait();
+        }
+    }
+}
+
+impl Server {
+    pub async fn start() -> Self {
+        let database = TestDatabase::create().await;
+        let mut server = Self {
+            store: Store::open(&database.url()).await.unwrap(),
+            database,
+            ring: KeyRing::new_line().unwrap().to_string(),
+            base: String::new(),
+            process: None,
+            log: Arc::default(),
+        };
+        server.start_again();
+        server
+    }
+
+    pub fn start_again(&mut self) {
+        let mut process = command(&self.database, &["serve"])
+            .env(KeyRing::VARIABLE, &self.ring)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut log = BufReader::new(process.stderr.take().unwrap());
+        self.process = Some(process);
+        let mut said = String::new();
+        while !said.contains("Hallkeep has started.") {
+            assert_ne!(log.read_line(&mut said).unwrap(), 0, "{said}");
+        }
+        // Read on, or the program would come to a stop when the pipe is full.
+        let kept = self.log.clone();
+        std::thread::spawn(move || {
+            for line in log.lines().map_while(Result::ok) {
+                kept.lock().unwrap().push_str(&format!("{line}\n"));
+            }
+        });
+        let (_, port) = said.rsplit_once("listening=127.0.0.1:").unwrap();
+        self.base = format!("http://127.0.0.1:{}", port.trim());
+    }
+
+    /// What was logged since this was last asked. A request is logged before it is answered, so all
+    /// that came before is there once a request of its own is.
+    pub async fn logged(&self) -> String {
+        assert_eq!(self.browser().get("/no-such-page").await.status, 404);
+        for _ in 0..500 {
+            if self.log.lock().unwrap().contains("route=\"none\"") {
+                return std::mem::take(&mut self.log.lock().unwrap());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the log did not come");
+    }
+
+    /// Asks the program to stop, and gives all it printed.
+    pub fn stop(&mut self) -> String {
+        let mut process = self.process.take().unwrap();
+        let kill = Command::new("kill").arg(process.id().to_string()).status();
+        assert!(kill.unwrap().success());
+        let mut said = String::new();
+        let mut out = process.stdout.take().unwrap();
+        out.read_to_string(&mut said).unwrap();
+        assert!(process.wait().unwrap().success());
+        said
+    }
+
+    pub fn browser(&self) -> Browser {
+        let http = reqwest::Client::builder().redirect(Policy::none());
+        Browser {
+            http: http.build().unwrap(),
+            base: self.base.clone(),
+            cookies: BTreeMap::new(),
+            headers: HeaderMap::new(),
+        }
+    }
+
+    pub fn setup_link(&self) -> String {
+        let (good, said) = run(&self.database, &["setup-link"]);
+        assert!(good, "{said}");
+        link_in(&said).unwrap()
+    }
+
+    /// Sets it up, with an owner whose passkey is given back beside the browser they did it in.
+    pub async fn set_up(&self) -> (Browser, Passkey) {
+        let mut browser = self.browser();
+        let mut passkey = Passkey::new();
+        let done = browser
+            .make(&self.setup_link(), owner(), &mut passkey)
+            .await;
+        assert_eq!(done.status, 200, "{}", done.body);
+        (browser, passkey)
+    }
+}
+
+pub fn owner() -> Value {
+    json!({ "organization": "Northwind Dental", "name": "Robin Vega", "address": "robin@example.com" })
+}
+
+pub struct Page {
+    pub status: u16,
+    pub headers: HeaderMap,
+    pub body: String,
+}
+
+impl Page {
+    pub fn header(&self, name: &str) -> &str {
+        let value = self.headers.get(name).map(|value| value.to_str().unwrap());
+        value.unwrap_or_default()
+    }
+
+    pub fn json(&self) -> Value {
+        serde_json::from_str(&self.body).unwrap_or_else(|_| panic!("{}", self.body))
+    }
+
+    pub fn code(&self) -> String {
+        self.json()["code"].as_str().unwrap_or_default().to_owned()
+    }
+
+    /// Where it sends the browser, without the issuer that every such address has to begin with.
+    pub fn onward(&self) -> String {
+        let to = if self.status == 200 {
+            self.json()["go"].as_str().unwrap().to_owned()
+        } else {
+            assert_eq!(self.status, 303, "{}", self.body);
+            self.header("location").to_owned()
+        };
+        to.strip_prefix(ISSUER).unwrap().to_owned()
+    }
+
+    pub fn form_token(&self) -> String {
+        let marks = ["data-form=\"", "name=\"form\" value=\""];
+        let after = marks.iter().find_map(|mark| self.body.split_once(mark));
+        let (_, after) = after.unwrap_or_else(|| panic!("no form in {}", self.body));
+        after.split_once('"').unwrap().0.to_owned()
+    }
+}
+
+#[derive(Clone)]
+pub struct Browser {
+    http: reqwest::Client,
+    base: String,
+    pub cookies: BTreeMap<String, String>,
+    /// Sent with everything, in place of what the browser would send.
+    pub headers: HeaderMap,
+}
+
+pub const SESSION: &str = "__Host-hk_session";
+pub const BROWSER: &str = "__Host-hk_browser";
+
+impl Browser {
+    pub fn with(mut self, name: &'static str, value: &str) -> Self {
+        let name = HeaderName::from_static(name);
+        self.headers
+            .insert(name, HeaderValue::from_str(value).unwrap());
+        self
+    }
+
+    pub fn hash(&self) -> [u8; 32] {
+        let token = &self.cookies[BROWSER];
+        let hash = TokenHash::of_presented(TokenKind::Browser, token).unwrap();
+        *hash.as_bytes()
+    }
+
+    async fn send(&mut self, request: reqwest::RequestBuilder) -> Page {
+        let cookies: Vec<_> = self
+            .cookies
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
+        let mut request = request.build().unwrap();
+        if !cookies.is_empty() {
+            let value = HeaderValue::from_str(&cookies.join("; ")).unwrap();
+            request.headers_mut().insert("cookie", value);
+        }
+        for (name, value) in &self.headers {
+            if value.is_empty() {
+                request.headers_mut().remove(name);
+            } else {
+                request.headers_mut().insert(name, value.clone());
+            }
+        }
+        let response = self.http.execute(request).await.unwrap();
+        for cookie in response.headers().get_all("set-cookie") {
+            let cookie = cookie.to_str().unwrap();
+            let (name, value) = cookie.split_once('=').unwrap();
+            let value = value.split(';').next().unwrap();
+            if value.is_empty() {
+                self.cookies.remove(name);
+            } else {
+                self.cookies.insert(name.to_owned(), value.to_owned());
+            }
+        }
+        Page {
+            status: response.status().as_u16(),
+            headers: response.headers().clone(),
+            body: response.text().await.unwrap(),
+        }
+    }
+
+    pub async fn get(&mut self, path: &str) -> Page {
+        self.send(self.http.get(format!("{}{path}", self.base)))
+            .await
+    }
+
+    /// As the script of a page of ours sends it.
+    pub async fn post(&mut self, path: &str, body: &Value) -> Page {
+        let request = self
+            .http
+            .post(format!("{}{path}", self.base))
+            .header("origin", ISSUER)
+            .header("sec-fetch-site", "same-origin")
+            .header("accept", "application/json")
+            .header("content-type", "application/json")
+            .body(body.to_string());
+        self.send(request).await
+    }
+
+    /// As a form on a page of ours sends it.
+    pub async fn submit(&mut self, path: &str, body: String) -> Page {
+        let request = self
+            .http
+            .post(format!("{}{path}", self.base))
+            .header("origin", ISSUER)
+            .header("sec-fetch-site", "same-origin")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(body);
+        self.send(request).await
+    }
+
+    /// The page at `path` and the first step on it: the form's token, and what was asked.
+    pub async fn start(&mut self, path: &str, fields: Value) -> (String, Value) {
+        let page = self.get(path).await;
+        assert_eq!(page.status, 200, "{}", page.body);
+        let form = page.form_token();
+        let sent = json!({ "form": form, "data": fields });
+        let path = path.split('?').next().unwrap();
+        let asked = self.post(&format!("{path}/start"), &sent).await;
+        assert_eq!(asked.status, 200, "{}", asked.body);
+        (form, asked.json())
+    }
+
+    pub async fn finish(
+        &mut self,
+        path: &str,
+        form: &str,
+        asked: &Value,
+        credential: Value,
+    ) -> Page {
+        let data = json!({ "step": asked["step"], "credential": credential });
+        let path = path.split('?').next().unwrap();
+        self.post(
+            &format!("{path}/finish"),
+            &json!({ "form": form, "data": data }),
+        )
+        .await
+    }
+
+    pub async fn make(&mut self, path: &str, fields: Value, passkey: &mut Passkey) -> Page {
+        let (form, asked) = self.start(path, fields).await;
+        let made = passkey.make(&asked["options"]);
+        self.finish(path, &form, &asked, made).await
+    }
+
+    pub async fn sign_in(&mut self, path: &str, passkey: &mut Passkey) -> Page {
+        let (form, asked) = self.start(path, sign_in_fields(path)).await;
+        let used = passkey.sign(&asked["options"]);
+        self.finish(path, &form, &asked, used).await
+    }
+
+    pub async fn sign_out(&mut self) -> Page {
+        let form = self.get("/apps").await.form_token();
+        self.submit("/sign-out", format!("form={form}")).await
+    }
+}
+
+/// The hidden field of the sign-in page.
+pub fn sign_in_fields(path: &str) -> Value {
+    match path.split_once("request=") {
+        Some((_, request)) => json!({ "request": request }),
+        None => json!({}),
+    }
+}
+
+/// A passkey in software. What a real one would never do is set in its fields.
+#[derive(Clone)]
+pub struct Passkey {
+    pub key: Vec<u8>,
+    pub id: Vec<u8>,
+    pub handle: Vec<u8>,
+    pub counter: u32,
+    pub origin: String,
+    pub domain: String,
+    /// 1 is presence and 4 is the finger or PIN.
+    pub flags: u8,
+    pub spoil_signature: bool,
+}
+
+const ATTESTED: u8 = 0x40;
+
+impl Passkey {
+    pub fn new() -> Self {
+        let mut id = vec![0; 32];
+        fill(&mut id).unwrap();
+        let key = EcdsaKeyPair::generate(&ECDSA_P256_SHA256_ASN1_SIGNING).unwrap();
+        Self {
+            key: key.to_pkcs8v1().unwrap().as_ref().to_vec(),
+            id,
+            handle: Vec::new(),
+            counter: 0,
+            origin: ISSUER.to_owned(),
+            domain: DOMAIN.to_owned(),
+            flags: 1 | 4,
+            spoil_signature: false,
+        }
+    }
+
+    fn key(&self) -> EcdsaKeyPair {
+        EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &self.key).unwrap()
+    }
+
+    fn client_data(&self, kind: &str, options: &Value) -> Vec<u8> {
+        let (challenge, origin) = (&options["challenge"], &self.origin);
+        json!({ "type": kind, "challenge": challenge, "origin": origin, "crossOrigin": false })
+            .to_string()
+            .into_bytes()
+    }
+
+    fn authenticator_data(&self, flags: u8) -> Vec<u8> {
+        let mut data = digest(&SHA256, self.domain.as_bytes()).as_ref().to_vec();
+        data.push(flags);
+        data.extend(self.counter.to_be_bytes());
+        data
+    }
+
+    /// What `navigator.credentials.create` gives.
+    pub fn make(&mut self, options: &Value) -> Value {
+        let handle = options["user"]["id"].as_str().unwrap();
+        self.handle = URL_SAFE_NO_PAD.decode(handle).unwrap();
+        let mut data = self.authenticator_data(self.flags | ATTESTED);
+        data.extend([0; 16]);
+        data.extend(u16::try_from(self.id.len()).unwrap().to_be_bytes());
+        data.extend(&self.id);
+        let key = self.key();
+        let point = key.public_key().as_ref();
+        data.extend([0xa5, 1, 2, 3, 0x26, 0x20, 1, 0x21, 0x58, 32]);
+        data.extend(&point[1..33]);
+        data.extend([0x22, 0x58, 32]);
+        data.extend(&point[33..65]);
+
+        let mut attestation = vec![0xa3, 0x63];
+        attestation.extend(b"fmt");
+        attestation.push(0x64);
+        attestation.extend(b"none");
+        attestation.push(0x67);
+        attestation.extend(b"attStmt");
+        attestation.push(0xa0);
+        attestation.push(0x68);
+        attestation.extend(b"authData");
+        attestation.push(0x59);
+        attestation.extend(u16::try_from(data.len()).unwrap().to_be_bytes());
+        attestation.extend(data);
+        json!({
+            "id": text(&self.id),
+            "rawId": text(&self.id),
+            "type": "public-key",
+            "response": {
+                "attestationObject": text(&attestation),
+                "clientDataJSON": text(&self.client_data("webauthn.create", options)),
+            },
+        })
+    }
+
+    /// What `navigator.credentials.get` gives.
+    pub fn sign(&mut self, options: &Value) -> Value {
+        self.counter += 1;
+        let data = self.authenticator_data(self.flags);
+        let client = self.client_data("webauthn.get", options);
+        let signed = [&data, digest(&SHA256, &client).as_ref()].concat();
+        let signature = self.key().sign(&SystemRandom::new(), &signed).unwrap();
+        let mut signature = signature.as_ref().to_vec();
+        if self.spoil_signature {
+            *signature.last_mut().unwrap() ^= 1;
+        }
+        json!({
+            "id": text(&self.id),
+            "rawId": text(&self.id),
+            "type": "public-key",
+            "response": {
+                "authenticatorData": text(&data),
+                "clientDataJSON": text(&client),
+                "signature": text(&signature),
+                "userHandle": text(&self.handle),
+            },
+        })
+    }
+}
+
+pub fn text(bytes: &[u8]) -> String {
+    URL_SAFE_NO_PAD.encode(bytes)
+}

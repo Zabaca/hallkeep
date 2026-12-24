@@ -92,6 +92,7 @@ mod record;
 mod roles;
 mod rules;
 mod session;
+mod signin;
 
 pub use access::{
     AccessRows, AccessStorage, AppRow, AppSessionRows, Choice, Decision, FullySignedIn, Granted,
@@ -101,7 +102,7 @@ pub use access::{
 pub use audit::{Actor, Event, Named};
 pub use id::{
     AgentId, AppId, AppSessionId, GroupId, IssuerId, KeyId, MembershipId, OrganizationId, PersonId,
-    RoleId, SessionId,
+    RequestId, RoleId, SessionId, StepId,
 };
 pub use record::{Group, NewGroup};
 pub use roles::{
@@ -113,8 +114,24 @@ pub use session::{
     AppSessionRow, Method, ProofRow, Proven, RulesRow, SecondStep, Session, SessionRow, Sessions,
     SignedInBy, session_ends_at,
 };
+pub use signin::{
+    Home, HomePlace, Installation, LINK_LASTS, NewInstallation, NewPasskey, PendingRequest,
+    REQUEST_LASTS, STEP_LASTS, SignInRefusal, SignIns,
+};
 
 /// The database, to a crate that does not know it.
 pub trait Storage: Send + Sync {
     type Error: std::error::Error + Send + Sync + 'static;
+
+    /// Whether an error is the database's, and passes. None when it is a fault.
+    fn outage(error: &Self::Error) -> Option<Outage>;
+}
+
+/// Why the database did not do its work this time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outage {
+    /// It cannot be reached, or went away in the middle.
+    Away,
+    /// It has as much to do as it can.
+    Busy,
 }

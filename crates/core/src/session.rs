@@ -59,6 +59,20 @@ pub struct Session {
     pub proofs: Vec<ProofRow>,
 }
 
+impl Session {
+    /// Whether the person may see here that they belong to this organization. Someone who came through
+    /// another one's outside login may not: whoever runs that login could be the one who is there.
+    pub fn tells_of(&self, organization: OrganizationId) -> bool {
+        signed_in_for(&self.proofs, organization)
+    }
+}
+
+/// Whether one of these is a sign-in, however long ago, that says something to this organization.
+fn signed_in_for(proofs: &[ProofRow], organization: OrganizationId) -> bool {
+    let mut proofs = proofs.iter();
+    proofs.any(|proof| proof.is_sign_in() && proof.proven.counts_for(organization))
+}
+
 /// Sessions as the store keeps them. The cookie holds a random token of which the store sees only
 /// the hash, and each of these that makes a session takes the hash of a new one.
 pub trait Sessions: Storage {
@@ -264,8 +278,7 @@ impl SessionRow {
 
     /// Whether they signed in, however long ago, in a way that says something to this organization.
     pub(crate) fn has_sign_in_for(&self, organization: OrganizationId) -> bool {
-        let mut proofs = self.proofs.iter();
-        proofs.any(|proof| proof.is_sign_in() && proof.proven.counts_for(organization))
+        signed_in_for(&self.proofs, organization)
     }
 
     /// Whether what the person proved by means of their own is enough for each of these rules, and

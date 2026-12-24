@@ -83,6 +83,16 @@ shown_id!(AppId);
 shown_id!(AppSessionId);
 shown_id!(AgentId);
 shown_id!(
+    /// What is kept between asking for a passkey and its answer. It is worth nothing in another
+    /// browser.
+    StepId
+);
+shown_id!(
+    /// What someone was on their way to when they were asked to sign in. It is worth nothing in
+    /// another browser.
+    RequestId
+);
+shown_id!(
     /// A key's own id. It is not the secret that an agent sends.
     KeyId
 );

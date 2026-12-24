@@ -38,6 +38,11 @@ export HALLKEEP_TEST_DATABASE_URL
 step cargo test --quiet --locked "${packages[@]}"
 
 if [ $# -eq 0 ]; then
+  if command -v bun >/dev/null; then
+    step scripts/test-browser
+  else
+    printf '\n== bun is not installed, so CI goes through the pages in a browser\n'
+  fi
   if command -v cargo-deny >/dev/null; then
     step cargo deny --locked check
   else

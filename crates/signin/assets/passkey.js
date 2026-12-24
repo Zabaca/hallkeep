@@ -1,0 +1,188 @@
+// The only script of the sign-in pages: browsers offer passkeys to scripts and to nothing else.
+// A form says with data-passkey whether a new one is made or one is used, and with data-steps where
+// the two steps are. What goes wrong is said on the page, beside the field it is about.
+
+const form = document.querySelector("form[data-passkey]");
+const button = form.querySelector("button");
+const trouble = form.querySelector(".trouble");
+const { passkey, issuer, steps, form: token } = form.dataset;
+let busy = false;
+
+const toBytes = (text) =>
+  Uint8Array.from(atob(text.replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0));
+const toText = (bytes) =>
+  btoa(String.fromCharCode(...new Uint8Array(bytes)))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replaceAll("=", "");
+
+/** Something to tell the person. */
+class Told extends Error {
+  constructor(title, detail, more = {}) {
+    super(title);
+    Object.assign(this, { title, detail, ...more });
+  }
+}
+
+const NO_ANSWER = new Told(
+  "Hallkeep did not answer",
+  "Nothing was done. Check your connection and press the button again.",
+);
+
+async function send(step, data) {
+  let response;
+  let answer;
+  try {
+    response = await fetch(`${steps}/${step}`, {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ form: token, data }),
+    });
+    answer = await response.json();
+  } catch {
+    throw NO_ANSWER;
+  }
+  if (!response.ok) throw new Told(answer.title, answer.detail, answer);
+  return answer;
+}
+
+const known = (list) => (list ?? []).map((one) => ({ ...one, id: toBytes(one.id) }));
+
+async function make(options) {
+  const made = await navigator.credentials.create({
+    publicKey: {
+      ...options,
+      challenge: toBytes(options.challenge),
+      user: { ...options.user, id: toBytes(options.user.id) },
+      excludeCredentials: known(options.excludeCredentials),
+    },
+  });
+  return {
+    id: made.id,
+    rawId: toText(made.rawId),
+    type: made.type,
+    response: {
+      attestationObject: toText(made.response.attestationObject),
+      clientDataJSON: toText(made.response.clientDataJSON),
+    },
+  };
+}
+
+async function use(options) {
+  const used = await navigator.credentials.get({
+    publicKey: {
+      ...options,
+      challenge: toBytes(options.challenge),
+      allowCredentials: known(options.allowCredentials),
+    },
+  });
+  const { authenticatorData, clientDataJSON, signature, userHandle } = used.response;
+  return {
+    id: used.id,
+    rawId: toText(used.rawId),
+    type: used.type,
+    response: {
+      authenticatorData: toText(authenticatorData),
+      clientDataJSON: toText(clientDataJSON),
+      signature: toText(signature),
+      userHandle: userHandle && toText(userHandle),
+    },
+  };
+}
+
+/** What a browser says when no passkey came of it, in words. */
+function inWords(error) {
+  if (error instanceof Told) return error;
+  if (error.name === "InvalidStateError") {
+    return new Told(
+      "This device already has a passkey for you",
+      "Sign in with it, or choose another device to keep a new one on.",
+    );
+  }
+  return new Told(
+    "No passkey was used",
+    "The window was closed, took too long, or this device has none for here. Press the button to try again.",
+  );
+}
+
+function clear() {
+  trouble.hidden = true;
+  trouble.replaceChildren();
+  for (const wrong of form.querySelectorAll(".wrong")) wrong.remove();
+  for (const input of form.querySelectorAll("[aria-invalid]")) {
+    input.removeAttribute("aria-invalid");
+    describe(input);
+  }
+}
+
+/** A field is read out with its hint and with what is wrong with it. */
+function describe(input) {
+  const about = [`${input.id}-hint`, `${input.id}-wrong`].filter((id) => document.getElementById(id));
+  if (about.length > 0) input.setAttribute("aria-describedby", about.join(" "));
+  else input.removeAttribute("aria-describedby");
+}
+
+function tell({ title, detail, fields = [], reference }) {
+  const marked = fields.map(({ name, message }) => {
+    const input = form.elements.namedItem(name);
+    const wrong = document.createElement("p");
+    wrong.className = "wrong";
+    wrong.id = `${input.id}-wrong`;
+    wrong.textContent = message;
+    input.after(wrong);
+    input.setAttribute("aria-invalid", "true");
+    describe(input);
+    return input;
+  });
+  if (marked.length > 0) {
+    marked[0].focus();
+    return;
+  }
+  const strong = document.createElement("b");
+  strong.textContent = title;
+  const number = reference
+    ? ` If you ask someone for help, give them this number: ${reference}.`
+    : "";
+  trouble.replaceChildren(strong, detail + number);
+  trouble.hidden = false;
+  trouble.focus();
+}
+
+function check() {
+  if (location.origin !== issuer) {
+    throw new Told("This is not Hallkeep's own address", `Open ${issuer} instead.`);
+  }
+  if (!window.PublicKeyCredential) {
+    throw new Told(
+      "This browser cannot use passkeys",
+      "Open this page in an up to date Chrome, Edge, Firefox or Safari.",
+    );
+  }
+}
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (busy) return;
+  busy = true;
+  button.setAttribute("aria-disabled", "true");
+  clear();
+  try {
+    check();
+    // A page with nothing to fill in sends nothing.
+    const data = "empty" in form.dataset ? null : Object.fromEntries(new FormData(form));
+    const { step, options } = await send("start", data);
+    const credential = await (passkey === "new" ? make(options) : use(options));
+    const { go } = await send("finish", { step, credential });
+    location.assign(go);
+    return;
+  } catch (error) {
+    tell(inWords(error));
+  }
+  busy = false;
+  button.removeAttribute("aria-disabled");
+});
+
+// Coming back to a page that was left while it worked, the button is ready again.
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) location.reload();
+});

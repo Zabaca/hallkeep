@@ -15,7 +15,8 @@ pub enum Error {
         "The database cannot be reached, and nothing was changed. Try again in a moment. If this goes on, check that Postgres is running and that Hallkeep can reach it."
     )]
     Unavailable,
-    /// Every connection was in use for as long as one was waited for. Nothing was done.
+    /// Every connection was in use for as long as one was waited for, or a query took longer than any
+    /// should. Nothing was done.
     #[error(
         "Hallkeep is doing as much at once as it can, and nothing was changed. Try again in a moment. If this goes on, look for what keeps the database busy."
     )]
@@ -154,6 +155,8 @@ fn from_database(error: &dyn DatabaseError) -> Error {
     let constraint = error.constraint().unwrap_or_default();
     match state.as_str() {
         "23503" => return Error::Reference,
+        // It ran into the limit on a statement. Another try would take as long.
+        "57014" => return Error::Busy,
         // Whoever has left is not in the organization either, and what has ended is not there.
         "23001" if constraint.ends_with("_ended") => return Error::Reference,
         // Postgres keeps every character in a text but this one.
@@ -194,9 +197,11 @@ fn is_lost(state: &str) -> bool {
 mod tests {
     use std::collections::HashSet;
 
+    use hallkeep_core::{Outage, Storage};
     use sqlx::Executor;
 
     use super::*;
+    use crate::Store;
     use crate::testing::Fixture;
 
     #[tokio::test]
@@ -319,5 +324,17 @@ mod tests {
         }
         let odd = Error::Reference;
         assert_eq!(odd.clone().while_saving(), odd);
+    }
+
+    #[test]
+    fn what_passes_is_told_from_a_fault() {
+        for (error, outage) in [
+            (Error::Unavailable, Some(Outage::Away)),
+            (Error::Interrupted, Some(Outage::Away)),
+            (Error::Busy, Some(Outage::Busy)),
+            (Error::Reference, None),
+        ] {
+            assert_eq!(Store::outage(&error), outage, "{error}");
+        }
     }
 }

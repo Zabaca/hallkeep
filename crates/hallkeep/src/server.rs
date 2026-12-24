@@ -1,0 +1,381 @@
+//! The server itself: its routes, the limits on what a request or a connection may take, and an end
+//! that lets what is under way finish.
+
+use std::any::Any;
+use std::io;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use axum::Router;
+use axum::extract::{MatchedPath, Request, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::middleware::{Next, from_fn, from_fn_with_state};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use hallkeep_signin::{Problem, PublicAddress};
+use hallkeep_store::Store;
+use hyper::server::conn::http1;
+use hyper_util::rt::{TokioIo, TokioTimer};
+use hyper_util::server::graceful::GracefulShutdown;
+use hyper_util::service::TowerToHyperService;
+use tokio::net::TcpListener;
+use tokio::sync::Notify;
+use tokio::time::{sleep, timeout};
+use tower_http::catch_panic::CatchPanicLayer;
+
+#[derive(Clone, Copy)]
+pub struct Limits {
+    /// How long a request may take, with everything it waits for.
+    pub request: Duration,
+    /// How long a connection may take to say what it asks for, and how long one is kept that asks
+    /// for nothing.
+    pub header: Duration,
+    /// How long the end waits for what is under way.
+    pub end: Duration,
+}
+
+pub const LIMITS: Limits = Limits {
+    request: Duration::from_secs(20),
+    header: Duration::from_secs(15),
+    // Kubernetes stops waiting after 30 seconds.
+    end: Duration::from_secs(25),
+};
+
+/// Whether the database answers is asked often, and a slow answer is one too.
+const READY_LIMIT: Duration = Duration::from_secs(2);
+
+/// How long a page waits for a lost database. Someone is looking at it.
+const PAGE_PATIENCE: Duration = Duration::from_secs(3);
+
+/// Everything Hallkeep answers.
+pub fn router(
+    store: &Store,
+    address: PublicAddress,
+    set_up: Arc<Notify>,
+    limits: Limits,
+) -> Router {
+    let health = Router::new()
+        .route("/healthz", get(async || health(true)))
+        .route("/readyz", get(ready))
+        .with_state(store.clone());
+    let pages = hallkeep_signin::routes(store.with_patience(PAGE_PATIENCE), address, set_up);
+    limited(health.merge(pages), limits.request)
+}
+
+fn limited(routes: Router, limit: Duration) -> Router {
+    routes
+        .layer(from_fn_with_state(limit, limit_time))
+        .layer(CatchPanicLayer::custom(panicked))
+        .layer(from_fn(note))
+}
+
+fn health(good: bool) -> Response {
+    let (status, said) = if good {
+        (StatusCode::OK, "ok\n")
+    } else {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the database does not answer\n",
+        )
+    };
+    (status, [(header::CACHE_CONTROL, "no-store")], said).into_response()
+}
+
+async fn ready(State(store): State<Store>) -> Response {
+    health(matches!(
+        timeout(READY_LIMIT, store.answers()).await,
+        Ok(Ok(()))
+    ))
+}
+
+/// What is dropped here lets go of its connection to the database, whatever state that is in.
+async fn limit_time(State(limit): State<Duration>, request: Request, next: Next) -> Response {
+    let asked = request.headers().clone();
+    match timeout(limit, next.run(request)).await {
+        Ok(response) => response,
+        Err(_) => Problem::TookTooLong.answer(&asked),
+    }
+}
+
+/// The panic itself has been written to the log by then.
+fn panicked(_: Box<dyn Any + Send>) -> Response {
+    Problem::failed("a request made Hallkeep panic").answer(&HeaderMap::new())
+}
+
+/// Writes down what was asked by the name of the route, because an address can hold a token.
+async fn note(request: Request, next: Next) -> Response {
+    let started = Instant::now();
+    let method = request.method().clone();
+    let route = request.extensions().get::<MatchedPath>().cloned();
+    let route = route.as_ref().map_or("none", |route| route.as_str());
+    let response = next.run(request).await;
+    let status = response.status().as_u16();
+    let ms = started.elapsed().as_millis();
+    match route {
+        "/healthz" | "/readyz" => {
+            tracing::debug!(%method, route, status, ms, "answered");
+        }
+        _ => tracing::info!(%method, route, status, ms, "answered"),
+    }
+    response
+}
+
+/// Answers until `stop`, and then finishes what is under way.
+pub async fn run(
+    listener: TcpListener,
+    router: Router,
+    limits: Limits,
+    stop: impl Future<Output = ()>,
+) {
+    let mut server = http1::Builder::new();
+    server
+        .timer(TokioTimer::new())
+        .header_read_timeout(limits.header);
+    let connections = GracefulShutdown::new();
+    tokio::pin!(stop);
+    loop {
+        let stream = tokio::select! {
+            accepted = listener.accept() => match accepted {
+                Ok((stream, _)) => stream,
+                Err(error) => {
+                    wait_out(&error).await;
+                    continue;
+                }
+            },
+            () = &mut stop => break,
+        };
+        let service = TowerToHyperService::new(router.clone());
+        let connection = server.serve_connection(TokioIo::new(stream), service);
+        let connection = connections.watch(connection);
+        tokio::spawn(async move {
+            // A visitor who went away, or took too long. It is nothing to do anything about.
+            if let Err(error) = connection.await {
+                tracing::debug!("a connection ended early: {error}");
+            }
+        });
+    }
+    drop(listener);
+    if timeout(limits.end, connections.shutdown()).await.is_err() {
+        tracing::warn!("some requests were not finished when Hallkeep stopped");
+    }
+}
+
+/// One visitor who gives up is passed over. Anything else, such as no more open files, is there for
+/// the next one too, so it is given a moment.
+async fn wait_out(error: &io::Error) {
+    if !matches!(
+        error.kind(),
+        io::ErrorKind::ConnectionAborted | io::ErrorKind::ConnectionReset
+    ) {
+        tracing::error!("no connection can be taken at the moment: {error}");
+        sleep(Duration::from_secs(1)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hallkeep_store::testing::{Fixture, TestDatabase};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
+    use tokio::net::TcpStream;
+    use tokio::sync::oneshot;
+    use tokio::task::JoinHandle;
+
+    use super::*;
+
+    const SHORT: Limits = Limits {
+        request: Duration::from_millis(400),
+        header: Duration::from_millis(400),
+        end: Duration::from_millis(1500),
+    };
+
+    struct Running {
+        address: String,
+        stop: oneshot::Sender<()>,
+        ended: JoinHandle<()>,
+    }
+
+    async fn serve(router: Router) -> Running {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let (stop, stopped) = oneshot::channel::<()>();
+        let told = async { stopped.await.unwrap() };
+        let ended = tokio::spawn(run(listener, router, SHORT, told));
+        Running {
+            address,
+            stop,
+            ended,
+        }
+    }
+
+    impl Running {
+        async fn send(&self, text: &str) -> TcpStream {
+            let mut stream = TcpStream::connect(&self.address).await.unwrap();
+            stream.write_all(text.as_bytes()).await.unwrap();
+            stream
+        }
+
+        async fn get(&self, path: &str) -> String {
+            let request =
+                format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+            all(self.send(&request).await).await
+        }
+    }
+
+    async fn all(mut stream: TcpStream) -> String {
+        let mut said = String::new();
+        stream.read_to_string(&mut said).await.unwrap();
+        said
+    }
+
+    fn address() -> PublicAddress {
+        "https://login.example.com".parse().unwrap()
+    }
+
+    /// More requests than there are connections to the database, all of them given up on, and
+    /// afterwards the next one is answered.
+    #[tokio::test]
+    async fn a_request_that_waits_for_the_database_ends_and_leaves_nothing_behind() {
+        let fixture = Fixture::create().await;
+        let server = serve(router(&fixture.store, address(), Arc::default(), SHORT)).await;
+        assert!(server.get("/sign-in").await.starts_with("HTTP/1.1 200"));
+        fixture
+            .database
+            .run(
+                "CREATE FUNCTION wait() RETURNS boolean LANGUAGE sql VOLATILE
+                AS 'SELECT pg_sleep(600) IS NULL';
+                CREATE POLICY slow ON issuers AS RESTRICTIVE FOR SELECT USING (wait())",
+            )
+            .await;
+        let started = Instant::now();
+        let mut asked = tokio::task::JoinSet::new();
+        for _ in 0..30 {
+            let request = "GET /sign-in HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n";
+            asked.spawn(all(server.send(request).await));
+        }
+        for answer in asked.join_all().await {
+            assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
+            assert!(answer.contains("could not answer in time"));
+        }
+        assert!(started.elapsed() < Duration::from_secs(3));
+        fixture
+            .database
+            .run(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+                WHERE datname = current_database() AND query LIKE '%issuers%'
+                    AND pid <> pg_backend_pid();
+                DROP POLICY slow ON issuers",
+            )
+            .await;
+        let mut answer = String::new();
+        for _ in 0..20 {
+            answer = server.get("/sign-in").await;
+            if answer.starts_with("HTTP/1.1 200") {
+                return;
+            }
+        }
+        panic!("{answer}");
+    }
+
+    #[tokio::test]
+    async fn health_says_whether_the_database_answers() {
+        let database = TestDatabase::create().await;
+        let store = Store::open(&database.url()).await.unwrap();
+        let server = serve(router(&store, address(), Arc::default(), SHORT)).await;
+        for path in ["/healthz", "/readyz"] {
+            let answer = server.get(path).await;
+            assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+            assert!(answer.contains("cache-control: no-store"));
+        }
+        drop(database);
+        assert!(server.get("/healthz").await.starts_with("HTTP/1.1 200"));
+        assert!(server.get("/readyz").await.starts_with("HTTP/1.1 503"));
+    }
+
+    /// Passes on what is said to the database, until it is stopped.
+    async fn between(database: &TestDatabase) -> (JoinHandle<()>, String) {
+        let url = database.url();
+        let (before, rest) = url.rsplit_once('@').unwrap();
+        let (server, name) = rest.split_once('/').unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let through = format!("{before}@{}/{name}", listener.local_addr().unwrap());
+        let server = server.to_owned();
+        let passing = tokio::spawn(async move {
+            let mut open = tokio::task::JoinSet::new();
+            loop {
+                let (mut here, _) = listener.accept().await.unwrap();
+                let server = server.clone();
+                open.spawn(async move {
+                    let mut there = TcpStream::connect(server).await.unwrap();
+                    let _ = copy_bidirectional(&mut here, &mut there).await;
+                });
+            }
+        });
+        (passing, through)
+    }
+
+    #[tokio::test]
+    async fn a_page_says_that_the_database_is_away_and_soon() {
+        let database = TestDatabase::create().await;
+        let (passing, url) = between(&database).await;
+        let store = Store::open(&url).await.unwrap();
+        let server = serve(router(&store, address(), Arc::default(), LIMITS)).await;
+        assert!(server.get("/sign-in").await.contains("not set up yet"));
+        passing.abort();
+        let started = Instant::now();
+        let answer = server.get("/sign-in").await;
+        assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
+        assert!(answer.contains("Hallkeep cannot reach its database"));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn a_connection_that_says_nothing_is_closed() {
+        let server = serve(Router::new()).await;
+        let started = Instant::now();
+        for said in ["", "GET / HTTP/1.1\r\nHost: a\r\n"] {
+            let answer = all(server.send(said).await).await;
+            assert!(!answer.contains("200"), "{answer}");
+        }
+        // One that has had its answer and asks for nothing more.
+        let kept = "GET / HTTP/1.1\r\nHost: a\r\n\r\n";
+        assert!(all(server.send(kept).await).await.contains("404"));
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[tokio::test]
+    async fn a_panic_ends_its_own_request_only() {
+        async fn breaks() -> Response {
+            panic!("on purpose")
+        }
+        let routes = Router::new().route("/", get(breaks));
+        let server = serve(limited(routes, SHORT.request)).await;
+        for _ in 0..2 {
+            let answer = server.get("/").await;
+            assert!(answer.starts_with("HTTP/1.1 500"), "{answer}");
+            assert!(answer.contains("Something went wrong here"));
+            assert!(!answer.contains("on purpose"));
+        }
+    }
+
+    #[tokio::test]
+    async fn the_end_waits_for_what_is_under_way_and_not_forever() {
+        for (takes, finished) in [(700, true), (60_000, false)] {
+            let slow = async move || {
+                sleep(Duration::from_millis(takes)).await;
+                "done"
+            };
+            let server = serve(Router::new().route("/", get(slow))).await;
+            let request = "GET / HTTP/1.1\r\nHost: a\r\n\r\n";
+            let waiting = tokio::spawn(all(server.send(request).await));
+            sleep(Duration::from_millis(100)).await;
+            server.stop.send(()).unwrap();
+            sleep(Duration::from_millis(100)).await;
+            assert!(TcpStream::connect(&server.address).await.is_err());
+            let ended = timeout(Duration::from_secs(3), server.ended).await;
+            ended.unwrap().unwrap();
+            if finished {
+                assert!(waiting.await.unwrap().ends_with("done"));
+            }
+        }
+    }
+}
