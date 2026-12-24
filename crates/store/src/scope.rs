@@ -11,6 +11,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use hallkeep_core::{OrganizationId, PersonId};
+use sqlx::postgres::PgArguments;
+use sqlx::query::QueryScalar;
 use sqlx::{AssertSqlSafe, Executor, PgConnection, Postgres, Transaction};
 use tokio::time::{Instant, sleep, timeout_at};
 use uuid::Uuid;
@@ -135,7 +137,7 @@ pub(crate) struct Settings {
 impl Settings {
     /// Statements that hold until the transaction ends. A UUID and a name from [`System`] cannot
     /// hold a quote.
-    fn sql(self) -> String {
+    pub(crate) fn sql(self) -> String {
         let uuid = |id: Option<Uuid>| id.map(|id| id.to_string()).unwrap_or_default();
         format!(
             "SET LOCAL hallkeep.organization = '{}'; SET LOCAL hallkeep.person = '{}'; SET LOCAL hallkeep.system = '{}'",
@@ -253,15 +255,39 @@ impl<S> Tx<S> {
     }
 }
 
+#[cfg(test)]
+impl From<OrganizationId> for InOrganization {
+    fn from(id: OrganizationId) -> Self {
+        Self(id)
+    }
+}
+
 impl AsPerson {
     pub(crate) fn new(id: PersonId) -> Self {
         Self(id)
     }
 }
 
+/// A query that answers yes or no.
+pub(crate) type Question<'q> = QueryScalar<'q, Postgres, bool, PgArguments>;
+
 impl Tx<InOrganization> {
     pub(crate) fn organization(&self) -> Uuid {
         self.scope.0.as_uuid()
+    }
+
+    /// Asks something in a person's own scope, and comes back to the organization, which cannot see
+    /// their sessions or whether they are disabled. Without a row the answer is no.
+    pub(crate) async fn ask_as(&mut self, id: PersonId, question: Question<'_>) -> Result<bool> {
+        let there: Settings = AsPerson(id).into();
+        let back: Settings = self.scope.into();
+        self.inner.execute(AssertSqlSafe(there.sql())).await?;
+        let answer = question.fetch_optional(&mut *self.inner).await;
+        let returned = self.inner.execute(AssertSqlSafe(back.sql())).await;
+        // What failed first says why. The way back fails after it in any case.
+        let answer = answer?.unwrap_or(false);
+        returned?;
+        Ok(answer)
     }
 }
 

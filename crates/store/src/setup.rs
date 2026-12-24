@@ -6,13 +6,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sqlx::migrate::{MigrateError, Migrator};
-use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Executor, PgConnection};
+use sqlx::postgres::{PgArguments, PgConnectOptions, PgPoolOptions, PgRow};
+use sqlx::query::QueryAs;
+use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Executor, FromRow, PgConnection, Postgres};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use crate::Store;
 use crate::error::Error;
-use crate::scope::limits;
+use crate::scope::{Settings, System, limits};
 
 /// Any number will do, as long as every copy of the program uses the same one in a database.
 const SETUP_LOCK: i64 = 0x6861_6c6c_6b65_6570;
@@ -141,7 +142,7 @@ impl Role {
 /// right to create a schema there. Several copies of the program can do this at once.
 pub async fn migrate(url: &str) -> Result<usize, SetupError> {
     let mut connection = connect(&options(url)?, PATIENCE).await?;
-    let (_, steps) = prepare(&mut connection, false, SETUP_WAIT).await?;
+    let (_, steps) = prepare(&mut connection, false, SETUP_WAIT, any_ring).await?;
     Ok(steps)
 }
 
@@ -151,13 +152,34 @@ impl Store {
         Self::open_with(options(url)?, PATIENCE, CONNECTIONS).await
     }
 
+    /// The same, but first gives `judge` the check values of every ring key the database was used
+    /// with. If it returns an error, nothing in the database is changed: a copy with the wrong key
+    /// ring must not bring it to a schema that the right ones do not know.
+    ///
+    /// This stores no check. [`Store::check_key_ring`] does, once there is a table for it.
+    pub async fn open_if<E: From<SetupError>>(
+        url: &str,
+        judge: impl FnOnce(&[Vec<u8>]) -> Result<(), E>,
+    ) -> Result<Self, E> {
+        Self::open_as(options(url)?, PATIENCE, CONNECTIONS, judge).await
+    }
+
     pub(crate) async fn open_with(
         options: PgConnectOptions,
         patience: Duration,
         connections: u32,
     ) -> Result<Self, SetupError> {
+        Self::open_as(options, patience, connections, any_ring).await
+    }
+
+    async fn open_as<E: From<SetupError>>(
+        options: PgConnectOptions,
+        patience: Duration,
+        connections: u32,
+        judge: impl FnOnce(&[Vec<u8>]) -> Result<(), E>,
+    ) -> Result<Self, E> {
         let mut connection = connect(&options, patience).await?;
-        let (role, _) = prepare(&mut connection, true, SETUP_WAIT).await?;
+        let (role, _) = prepare(&mut connection, true, SETUP_WAIT, judge).await?;
         // Nothing waits on how it closes.
         let _ = connection.close().await;
 
@@ -273,12 +295,14 @@ impl Login {
 
 /// Everything before the first query, in one transaction, so that it is done whole or not at all.
 /// Nothing in it outlives the transaction on the connection, which PgBouncer may give to another.
-/// `guarded` refuses a role that the walls do not hold, before anything is changed.
-async fn prepare(
+/// `guarded` refuses a role that the walls do not hold, and `judge` a key ring that is not the
+/// database's, before anything is changed.
+async fn prepare<E: From<SetupError>>(
     connection: &mut PgConnection,
     guarded: bool,
     wait: Duration,
-) -> Result<(Role, usize), SetupError> {
+    judge: impl FnOnce(&[Vec<u8>]) -> Result<(), E>,
+) -> Result<(Role, usize), E> {
     let mut tx = connection.begin().await.map_err(setup_error)?;
     let start = format!("{}; {}", Role::Login.set_local(), limits(wait, SETUP_IDLE));
     tx.execute(AssertSqlSafe(start))
@@ -292,7 +316,7 @@ async fn prepare(
     .await
     .map_err(setup_error)?;
     if is_too_old(number) {
-        return Err(SetupError::TooOld { found });
+        return Err(SetupError::TooOld { found }.into());
     }
 
     // Another copy waits here and then finds the work done.
@@ -308,16 +332,22 @@ async fn prepare(
     if guarded {
         check(&mut tx, role, &login).await?;
     }
+    judge(&ring_checks(&mut tx, role, &login).await?)?;
     let steps = bring_up_to_date(&mut tx, role, &login).await?;
     // Restored from a backup, which does not hold what roles may do.
     if !may_use(&mut tx, role).await.map_err(refused)? {
         give_rights(&mut tx, role).await.map_err(refused)?;
     }
     if guarded && !may_use(&mut tx, role).await.map_err(refused)? {
-        return Err(login.no_rights());
+        return Err(login.no_rights().into());
     }
     tx.commit().await.map_err(refused)?;
     Ok((role, steps))
+}
+
+/// For whoever has no key ring to check.
+fn any_ring(_: &[Vec<u8>]) -> Result<(), SetupError> {
+    Ok(())
 }
 
 async fn give_rights(connection: &mut PgConnection, role: Role) -> Result<(), sqlx::Error> {
@@ -501,40 +531,69 @@ async fn bring_up_to_date(
     Ok(wanted.len().saturating_sub(done.len()))
 }
 
-/// The login may be able to read this only as the role: when it inherits nothing.
 async fn migrations_done(
     connection: &mut PgConnection,
     role: Role,
     login: &Login,
 ) -> Result<Vec<(i64, Vec<u8>)>, SetupError> {
+    let query = sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations ORDER BY version");
+    read(connection, role, login, "_sqlx_migrations", query).await
+}
+
+/// The check values of the ring keys the database was used with.
+async fn ring_checks(
+    connection: &mut PgConnection,
+    role: Role,
+    login: &Login,
+) -> Result<Vec<Vec<u8>>, SetupError> {
+    let query = sqlx::query_as("SELECT sealed FROM key_ring_checks ORDER BY id");
+    let checks: Vec<(Vec<u8>,)> = read(connection, role, login, "key_ring_checks", query).await?;
+    Ok(checks.into_iter().map(|(sealed,)| sealed).collect())
+}
+
+/// All that a query finds in a table, and nothing when there is no such table yet. The login may be
+/// able to read it only as the role: when it inherits nothing.
+async fn read<T>(
+    connection: &mut PgConnection,
+    role: Role,
+    login: &Login,
+    table: &str,
+    query: QueryAs<'_, Postgres, T, PgArguments>,
+) -> Result<Vec<T>, SetupError>
+where
+    T: Send + Unpin + for<'r> FromRow<'r, PgRow>,
+{
     let refused = |error| login.refused(error);
     for role in [Role::Login, role] {
         let mut tx = connection.begin().await.map_err(refused)?;
-        tx.execute(AssertSqlSafe(role.set_local()))
-            .await
-            .map_err(refused)?;
+        let scope = Settings::from(System::Signing);
+        tx.execute(AssertSqlSafe(format!(
+            "{}; {}",
+            role.set_local(),
+            scope.sql()
+        )))
+        .await
+        .map_err(refused)?;
         let readable: Option<bool> = sqlx::query_scalar(
             "SELECT has_schema_privilege(n.oid, 'USAGE') AND has_table_privilege(c.oid, 'SELECT')
             FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-            WHERE n.nspname = 'hallkeep' AND c.relname = '_sqlx_migrations'",
+            WHERE n.nspname = 'hallkeep' AND c.relname = $1",
         )
+        .bind(table)
         .fetch_optional(&mut *tx)
         .await
         .map_err(refused)?;
-        let done = match readable {
-            None => Some(Vec::new()),
-            Some(false) => None,
-            Some(true) => Some(
-                sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations ORDER BY version")
-                    .fetch_all(&mut *tx)
-                    .await
-                    .map_err(refused)?,
-            ),
-        };
-        tx.rollback().await.map_err(refused)?;
-        if let Some(done) = done {
-            return Ok(done);
+        if readable == Some(false) {
+            tx.rollback().await.map_err(refused)?;
+            continue;
         }
+        let found = match readable {
+            None => Vec::new(),
+            Some(_) => query.fetch_all(&mut *tx).await.map_err(refused)?,
+        };
+        // Back to the role and the scope there was.
+        tx.rollback().await.map_err(refused)?;
+        return Ok(found);
     }
     Err(login.no_rights())
 }
@@ -853,15 +912,18 @@ mod tests {
         let mut connection = options.connect().await.unwrap();
         let started = Instant::now();
         let wait = Duration::from_millis(300);
-        let error = prepare(&mut connection, true, wait).await.unwrap_err();
+        let error = prepare(&mut connection, true, wait, any_ring)
+            .await
+            .unwrap_err();
         assert_eq!(error.code(), "database_locked");
         assert!(started.elapsed() >= wait);
         assert!(is_empty(&database).await);
 
-        let (prepared, ()) = tokio::join!(prepare(&mut connection, true, PATIENCE), async {
-            sleep(wait).await;
-            other.execute("COMMIT").await.unwrap();
-        });
+        let (prepared, ()) =
+            tokio::join!(prepare(&mut connection, true, PATIENCE, any_ring), async {
+                sleep(wait).await;
+                other.execute("COMMIT").await.unwrap();
+            });
         prepared.unwrap();
         // Nothing is left on the connection for whoever PgBouncer gives it to.
         let left: (String, String, String, i64) = sqlx::query_as(

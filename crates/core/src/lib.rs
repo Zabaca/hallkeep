@@ -5,7 +5,7 @@
 //!
 //! # Letting someone in
 //!
-//! There are four doors, and each gives back a value that nothing else can make:
+//! There are five doors, and each gives back a value that nothing else can make:
 //!
 //! | Who | Asks | Gets |
 //! |---|---|---|
@@ -13,10 +13,11 @@
 //! | what an app was given earlier: a code, a token | [`decide_again`] | [`Granted`] |
 //! | a person, to act in an organization | [`decide_inside`] | [`Acting`] |
 //! | an agent, with its key | [`decide_key`] | [`Acting`] |
+//! | a person, to change how they sign in | [`decide_fully_signed_in`] | [`FullySignedIn`] |
 //!
-//! **Where the rows come from.** The first three take ids and never rows.
-//! They ask [`AccessStorage`] for everything there is to judge, all of it from one moment, each time
-//! they are called. So a caller cannot hand in something it read earlier, and cannot leave a check
+//! **Where the rows come from.** Each takes an id, or the hash of a key, and never rows. It asks
+//! [`AccessStorage`] or [`KeyStorage`] for everything there is to judge, all of it from one moment,
+//! each time it is called. So a caller cannot hand in something it read earlier, and cannot leave a check
 //! out: it has no part in the judging but to be told the answer. The storage judges nothing either.
 //! It hands over what it found, the ended and the disabled included, and a field it does not fill
 //! in does not compile.
@@ -27,8 +28,8 @@
 //! stored, so the next code exchange or refresh has to ask again, which is how someone who was
 //! offboarded in between is turned away.
 //!
-//! The one way round this is another implementation of [`AccessStorage`], which could invent rows. A
-//! test in the `hallkeep` crate allows it in `store` only.
+//! The one way round this is another implementation of those two traits, which could invent rows. A
+//! test in the `hallkeep` crate allows them in `store` only.
 //!
 //! ```
 //! # use hallkeep_core::*;
@@ -94,18 +95,19 @@ mod session;
 mod signin;
 
 pub use access::{
-    AccessRows, AccessStorage, AppRow, AppSessionRows, Choice, Decision, Granted, MembershipRow,
-    Missing, OrganizationRow, Place, Reason, Refused, decide_access, decide_again, decide_inside,
+    AccessRows, AccessStorage, AppRow, AppSessionRows, Choice, Decision, FullySignedIn, Granted,
+    MembershipRow, Missing, OrganizationRow, Place, Reason, Refused, decide_access, decide_again,
+    decide_fully_signed_in, decide_inside,
 };
 pub use audit::{Actor, Event, Named};
 pub use id::{
-    AgentId, AppId, AppSessionId, GroupId, IssuerId, MembershipId, OrganizationId, PersonId,
+    AgentId, AppId, AppSessionId, GroupId, IssuerId, KeyId, MembershipId, OrganizationId, PersonId,
     RequestId, RoleId, SessionId, StepId,
 };
 pub use record::{Group, NewGroup};
 pub use roles::{
     Acting, KeyRefused, KeyRow, KeyStorage, NotAllowed, Permission, Role, RoleChange, Standing,
-    decide_key,
+    Through, decide_key,
 };
 pub use rules::Rules;
 pub use session::{

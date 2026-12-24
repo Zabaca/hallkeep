@@ -1,5 +1,5 @@
 use hallkeep_core::{
-    AppId, AppSessionId, AppSessionRow, Event, OrganizationId, PersonId, ProofRow, Proven,
+    AppId, AppSessionId, AppSessionRow, Event, Granted, OrganizationId, PersonId, ProofRow, Proven,
     RulesRow, SecondStep, Session, SessionId, SessionRow, Sessions, SignedInBy, session_ends_at,
 };
 use sqlx::postgres::PgRow;
@@ -8,8 +8,8 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::Store;
-use crate::error::Result;
-use crate::scope::{AsPerson, System, Tx};
+use crate::error::{Error, Result};
+use crate::scope::{AsPerson, Question, System, Tx};
 
 impl Sessions for Store {
     async fn start_session(
@@ -20,7 +20,7 @@ impl Sessions for Store {
         now: OffsetDateTime,
     ) -> Result<Option<SessionId>> {
         self.as_person(person, |mut tx| async move {
-            if !tx.is_enabled().await? {
+            if !tx.hold_enabled().await? {
                 return Ok((tx, None));
             }
             let new = New {
@@ -45,6 +45,7 @@ impl Sessions for Store {
         now: OffsetDateTime,
     ) -> Result<Option<SessionId>> {
         self.as_person(person, |mut tx| async move {
+            tx.hold_enabled().await?;
             // Of several at once, the others wait here and then find it revoked.
             tx.lock_session(session).await?;
             let (old, belongs_to) = tx.open_session(session, now).await?;
@@ -100,7 +101,9 @@ impl Sessions for Store {
         now: OffsetDateTime,
     ) -> Result<()> {
         self.as_person(person, |mut tx| async move {
-            if tx.revoke_session(session, now).await? {
+            // Proving something more at the same moment does not leave a session open behind it.
+            if let Some(last) = tx.last_session(session).await? {
+                tx.revoke_session(last, now).await?;
                 tx.record(None, None, &Event::SessionEnded).await?;
             }
             Ok((tx, ()))
@@ -116,15 +119,75 @@ struct New {
     replaces: Option<SessionId>,
 }
 
+/// Whether a session is good still, or the one that has taken its place since, and its person not
+/// disabled. Only for [`Tx::ask_as`]: `core` decides who gets in.
+pub(crate) fn still_open(person: PersonId, session: SessionId) -> Question<'static> {
+    sqlx::query_scalar(
+        "WITH RECURSIVE line AS (
+            SELECT id, revoked_at, expires_at FROM sessions WHERE person_id = $1 AND id = $2
+            UNION
+            SELECT s.id, s.revoked_at, s.expires_at FROM sessions s
+            JOIN line ON s.replaces = line.id WHERE s.person_id = $1)
+        SELECT EXISTS (SELECT FROM people WHERE id = $1 AND disabled_at IS NULL)
+            AND EXISTS (SELECT FROM line WHERE revoked_at IS NULL AND expires_at > now())",
+    )
+    .bind(person.as_uuid())
+    .bind(session.as_uuid())
+}
+
 impl Tx<AsPerson> {
-    async fn is_enabled(&mut self) -> Result<bool> {
-        let enabled = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT FROM people WHERE id = $1 AND disabled_at IS NULL)",
+    /// Writes down that the person signed in to an app. Everything about it is from the decision that
+    /// let them in, so that nobody can say it was in another way, at another time or as someone else.
+    ///
+    /// None when their session has ended since: then they sign in from the start. If it was replaced,
+    /// this goes with the one that took its place.
+    pub async fn start_app_session(&mut self, granted: &Granted) -> Result<Option<AppSessionId>> {
+        if granted.person().as_uuid() != self.person() {
+            return Err(Error::Reference);
+        }
+        // What `decide_again` granted rests on a sign-in to the app that is there already.
+        let Some(session) = granted.session() else {
+            return Ok(None);
+        };
+        if !self.hold_enabled().await? {
+            return Ok(None);
+        }
+        let Some(session) = self.last_session(session).await? else {
+            return Ok(None);
+        };
+        let methods = granted.proofs().iter().map(|proof| method(proof.proven).0);
+        let id = AppSessionId::new();
+        let written = sqlx::query(
+            "INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
+                session_id, issuer_id, auth_time, methods)
+            SELECT $1, $2, id, $4, $5, $6, issuer_id, $7, $8 FROM apps WHERE id = $3",
         )
+        .bind(id.as_uuid())
+        .bind(granted.place().organization.as_uuid())
+        .bind(granted.app().id.as_uuid())
+        .bind(granted.place().membership.as_uuid())
         .bind(self.person())
-        .fetch_one(self.connection())
+        .bind(session.as_uuid())
+        .bind(granted.auth_time())
+        .bind(methods.collect::<Vec<_>>())
+        .execute(self.connection())
         .await?;
-        Ok(enabled)
+        if written.rows_affected() == 0 {
+            return Err(Error::Reference);
+        }
+        Ok(Some(id))
+    }
+
+    /// Whether the person is not disabled, which holds until the transaction ends. Whoever disables
+    /// them, or ends a membership of theirs, waits for it, and then ends what was begun here as well.
+    /// It comes before every other lock.
+    pub(crate) async fn hold_enabled(&mut self) -> Result<bool> {
+        let enabled: Option<bool> =
+            sqlx::query_scalar("SELECT disabled_at IS NULL FROM people WHERE id = $1 FOR SHARE")
+                .bind(self.person())
+                .fetch_optional(self.connection())
+                .await?;
+        Ok(enabled.unwrap_or(false))
     }
 
     /// The person's session as it is, whether it is over or not.
@@ -246,13 +309,36 @@ impl Tx<AsPerson> {
         Ok(id)
     }
 
-    async fn lock_session(&mut self, id: SessionId) -> Result<()> {
-        sqlx::query("SELECT FROM sessions WHERE person_id = $1 AND id = $2 FOR UPDATE")
+    /// Whether the session was revoked, once nobody else is changing it. None when it is not there.
+    async fn lock_session(&mut self, id: SessionId) -> Result<Option<bool>> {
+        let revoked = sqlx::query_scalar(
+            "SELECT revoked_at IS NOT NULL FROM sessions
+            WHERE person_id = $1 AND id = $2 FOR UPDATE",
+        )
+        .bind(self.person())
+        .bind(id.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(revoked)
+    }
+
+    /// The session, or the one that took its place, and locks it. None when it has ended.
+    async fn last_session(&mut self, mut id: SessionId) -> Result<Option<SessionId>> {
+        while let Some(revoked) = self.lock_session(id).await? {
+            if !revoked {
+                return Ok(Some(id));
+            }
+            let next: Option<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM sessions WHERE person_id = $1 AND replaces = $2",
+            )
             .bind(self.person())
             .bind(id.as_uuid())
-            .execute(self.connection())
+            .fetch_optional(self.connection())
             .await?;
-        Ok(())
+            let Some(next) = next else { break };
+            id = SessionId::from_uuid(next);
+        }
+        Ok(None)
     }
 
     /// Notes that the person is there, and how long they were not. Counted from what the row says by
@@ -301,14 +387,19 @@ impl Tx<AsPerson> {
         Ok(())
     }
 
-    /// Ends every session of someone who belongs nowhere any more. Two organizations can part with a
-    /// person at the same moment, so the second waits until the first is done, and then sees it.
-    pub(crate) async fn end_sessions_without_membership(
+    /// Takes what an organization's outside login proved out of the person's sessions, now that they
+    /// have left it, so that it does not count when they come back. Then ends every session of someone
+    /// who belongs nowhere any more.
+    ///
+    /// Whoever calls this holds the person's row, as [`hold`] does.
+    pub(crate) async fn part_with(
         &mut self,
+        organization: OrganizationId,
         now: OffsetDateTime,
     ) -> Result<()> {
-        sqlx::query("SELECT FROM people WHERE id = $1 FOR UPDATE")
+        sqlx::query("DELETE FROM session_proofs WHERE person_id = $1 AND organization_id = $2")
             .bind(self.person())
+            .bind(organization.as_uuid())
             .execute(self.connection())
             .await?;
         sqlx::query(
@@ -322,6 +413,13 @@ impl Tx<AsPerson> {
         .await?;
         Ok(())
     }
+}
+
+/// Keeps others from beginning a session of this person or ending another of their memberships until
+/// the transaction ends. Two organizations can part with someone at the same moment, so the second
+/// waits until the first is done, and then sees it.
+pub(crate) fn hold(person: PersonId) -> Question<'static> {
+    sqlx::query_scalar("SELECT true FROM people WHERE id = $1 FOR UPDATE").bind(person.as_uuid())
 }
 
 fn idle(row: &PgRow) -> Result<Duration, SqlError> {
@@ -366,11 +464,11 @@ fn proven(name: &str, organization: Option<OrganizationId>) -> Result<Proven, Sq
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{Decision, Missing, Reason, decide_access};
+    use hallkeep_core::{AccessStorage, Decision, Missing, Reason, decide_access, decide_again};
+    use sqlx::Executor;
     use tokio::task::JoinSet;
 
     use super::*;
-    use crate::Error;
     use crate::scope::Mode;
     use crate::testing::Fixture;
 
@@ -514,6 +612,197 @@ mod tests {
             r#"session_started {"by": "passkey"} person, session_ended {} person"#
         );
         assert_eq!(log(&fixture, other).await, "");
+    }
+
+    #[tokio::test]
+    async fn signing_out_ends_the_session_that_took_this_ones_place() {
+        let fixture = Fixture::create().await;
+        let (store, person, now) = (&fixture.store, fixture.a.member.person, now());
+        let open = format!(
+            "SELECT count(*) FROM sessions WHERE person_id = '{}' AND id <> '{}' AND revoked_at IS NULL",
+            person.as_uuid(),
+            fixture.a.member.session.as_uuid()
+        );
+        let start = async |cookie| {
+            let start = store.start_session(person, SignedInBy::Password, [cookie; 32], now);
+            start.await.unwrap().unwrap()
+        };
+        let first = start(1).await;
+        let step_up = store.step_up(person, first, TOTP, [2; 32], now);
+        let second = step_up.await.unwrap().unwrap();
+        let step_up = store.step_up(person, second, PASSKEY, [3; 32], now);
+        step_up.await.unwrap().unwrap();
+        assert_eq!(fixture.database.value(&open).await, "1");
+        store.end_session(person, first, now).await.unwrap();
+        assert_eq!(fixture.database.value(&open).await, "0");
+        assert_eq!(
+            log(&fixture, person).await.matches("session_ended").count(),
+            1
+        );
+
+        // At the same moment, whichever comes first.
+        for at in 0..20 {
+            let session = start(100 + at).await;
+            let (step_up, end) = tokio::join!(
+                store.step_up(person, session, TOTP, [200 + at; 32], now),
+                store.end_session(person, session, now)
+            );
+            step_up.unwrap();
+            end.unwrap();
+            assert_eq!(fixture.database.value(&open).await, "0");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_is_replaced_once_and_for_good() {
+        let fixture = Fixture::create().await;
+        let (person, one) = (fixture.a.member.person, fixture.a.member.session);
+        let (one, person) = (one.as_uuid(), person.as_uuid());
+        let mut superuser = fixture.database.superuser().await;
+        let mut run = async |sql: String| {
+            let done = superuser.execute(sqlx::AssertSqlSafe(sql)).await;
+            done.err().map(|error| {
+                let error = error.into_database_error().unwrap();
+                let constraint = error.constraint().unwrap_or_default().to_owned();
+                (error.code().unwrap().into_owned(), constraint)
+            })
+        };
+        let replacing = |cookie: &str| {
+            format!(
+                "INSERT INTO sessions (id, person_id, cookie_hash, expires_at, replaces)
+                VALUES (gen_random_uuid(), '{person}', decode(repeat('{cookie}', 32), 'hex'),
+                    now() + interval '1 day', '{one}')"
+            )
+        };
+        assert_eq!(run(replacing("0a")).await, None);
+        let twice = ("23505".to_owned(), "sessions_replaces_key".to_owned());
+        assert_eq!(run(replacing("0b")).await, Some(twice));
+        for other in ["NULL", "gen_random_uuid()"] {
+            let change = format!("UPDATE sessions SET replaces = {other} WHERE replaces = '{one}'");
+            assert_eq!(run(change).await, Some(("23001".to_owned(), String::new())));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_to_an_app_is_written_as_it_was_granted() {
+        let fixture = Fixture::create().await;
+        let (store, a, now) = (&fixture.store, &fixture.a, now());
+        let person = a.member.person;
+        let start = store.start_session(person, SignedInBy::Password, [1; 32], now);
+        let first = start.await.unwrap().unwrap();
+        let later = now + Duration::seconds(30);
+        let step_up = store.step_up(person, first, TOTP, [2; 32], later);
+        let second = step_up.await.unwrap().unwrap();
+        let grant = async |session| {
+            let decision = decide_access(store, person, a.app, None, session, later).await;
+            match decision.unwrap() {
+                Decision::Granted(granted) => granted,
+                other => panic!("{other:?}"),
+            }
+        };
+        let write = async |granted: &Granted, person| {
+            let write = store.as_person(person, |mut tx| async move {
+                let id = tx.start_app_session(granted).await?;
+                Ok((tx, id))
+            });
+            write.await
+        };
+        let granted = grant(second).await;
+        // Meanwhile they proved something more.
+        let step_up = store.step_up(person, second, PASSKEY, [3; 32], later);
+        let third = step_up.await.unwrap().unwrap();
+        let id = write(&granted, person).await.unwrap().unwrap();
+        let row = store.app_session_rows(person, id).await.unwrap();
+        assert_eq!(
+            row.app_session,
+            Some(AppSessionRow {
+                organization: a.organization,
+                session: Some(third),
+                person_disabled_at: None,
+                ended_at: None,
+                auth_time: now,
+                methods: vec![PASSWORD, TOTP],
+            })
+        );
+        let what = format!(
+            "SELECT ROW(app_id, membership_id, issuer_id) = ROW('{}'::uuid, '{}'::uuid, '{}'::uuid)
+            FROM app_sessions WHERE id = '{id}'",
+            a.app, a.member.membership, fixture.issuer
+        );
+        assert_eq!(fixture.database.value(what).await, "true");
+        // It holds as what was granted, and that makes no second one.
+        let again = decide_again(store, person, id, later)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(again.auth_time(), now);
+
+        // For somebody else it is not.
+        let elsewhere = write(&granted, a.admin.person).await;
+        assert_eq!(elsewhere, Err(Error::Reference));
+        let last = grant(third).await;
+        store.end_session(person, third, now).await.unwrap();
+        for granted in [&granted, &last] {
+            assert_eq!(write(granted, person).await, Ok(None));
+        }
+        let rests_on_no_session =
+            format!("UPDATE app_sessions SET session_id = NULL WHERE id = '{id}'");
+        fixture.database.run(rests_on_no_session).await;
+        let again = decide_again(store, person, id, later)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(write(&again, person).await, Ok(None));
+    }
+
+    /// An operator, whose own scope is all that this takes.
+    async fn set_disabled(store: &Store, person: PersonId, to: &'static str) {
+        let change = store.system(System::Operator, |mut tx| async move {
+            let sql = format!("UPDATE people SET disabled_at = {to} WHERE id = $1");
+            sqlx::query(sqlx::AssertSqlSafe(sql))
+                .bind(person.as_uuid())
+                .execute(tx.connection())
+                .await?;
+            Ok((tx, ()))
+        });
+        change.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn enabling_someone_brings_back_nothing_they_had_open() {
+        let fixture = Fixture::create().await;
+        let (store, member, now) = (&fixture.store, &fixture.a.member, now());
+        let person = member.person;
+        let start = store.start_session(person, SignedInBy::Passkey, [1; 32], now);
+        start.await.unwrap().unwrap();
+
+        // One that begins at the same moment is ended as well.
+        let mut tx = store.begin(AsPerson::new(person)).await.unwrap();
+        assert!(tx.hold_enabled().await.unwrap());
+        let new = New {
+            proofs: vec![ProofRow::new(PASSKEY, now)],
+            belongs_to: tx.belongs_to().await.unwrap(),
+            replaces: None,
+        };
+        tx.create_session(&new, &[2; 32], now).await.unwrap();
+        let begins = async {
+            fixture.database.until_one_waits().await;
+            tx.commit().await.unwrap();
+        };
+        tokio::join!(set_disabled(store, person, "now()"), begins);
+
+        set_disabled(store, person, "NULL").await;
+        for cookie in [[1; 32], [2; 32]] {
+            assert_eq!(store.session(cookie, now).await.unwrap(), None);
+        }
+        let app = decide_again(store, person, member.app_session, now).await;
+        assert_eq!(app.unwrap().unwrap_err().reason, Missing::SignIn.into());
+        let start = store.start_session(person, SignedInBy::Passkey, [3; 32], now);
+        assert!(start.await.unwrap().is_some());
+        // Nobody else's were ended.
+        let admin = &fixture.a.admin;
+        let app = decide_again(store, admin.person, admin.app_session, now).await;
+        assert!(app.unwrap().is_ok());
     }
 
     #[tokio::test]

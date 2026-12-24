@@ -8,8 +8,8 @@ use hallkeep_core::{
     MembershipRow, Named, OrganizationId, OrganizationRow, PersonId, Role, Rules, RulesRow,
     SessionId,
 };
+use serde_json::Value;
 use sqlx::postgres::PgRow;
-use sqlx::types::Json;
 use sqlx::{Error as SqlError, FromRow, Row};
 use uuid::Uuid;
 
@@ -71,21 +71,37 @@ pub(crate) fn role(name: &str) -> Result<Role, SqlError> {
     Role::from_name(name).ok_or_else(|| SqlError::Decode("a role that is not known".into()))
 }
 
+/// Rules of one organization that this version cannot read shut that one, and must not keep its
+/// people out of their others.
+fn rules(organization: OrganizationId, stored: Value) -> Rules {
+    serde_json::from_value(stored).unwrap_or_else(|_| {
+        // The error's own text could repeat what is stored.
+        tracing::error!(
+            code = "rules_unreadable",
+            %organization,
+            "The sign-in rules of an organization cannot be read, so nobody gets in there. Run the version of Hallkeep that wrote them, or a later one."
+        );
+        Rules::unreadable()
+    })
+}
+
 struct Read<T>(T);
 
 impl FromRow<'_, PgRow> for Read<MembershipRow> {
     fn from_row(row: &PgRow) -> Result<Self, SqlError> {
         let title: Option<String> = row.try_get("title")?;
-        let rules: Option<Json<Rules>> = row.try_get("rules")?;
+        let stored: Option<Value> = row.try_get("rules")?;
+        let organization = OrganizationId::from_uuid(row.try_get("organization_id")?);
         let inside: Vec<String> = row.try_get("inside")?;
         let groups: Vec<String> = row.try_get("groups")?;
         Ok(Self(MembershipRow {
             id: MembershipId::from_uuid(row.try_get("id")?),
-            organization: OrganizationId::from_uuid(row.try_get("organization_id")?),
+            organization,
             ended_at: row.try_get("ended_at")?,
-            shown: title
-                .zip(rules)
-                .map(|(title, Json(rules))| OrganizationRow { title, rules }),
+            shown: title.zip(stored).map(|(title, stored)| OrganizationRow {
+                title,
+                rules: rules(organization, stored),
+            }),
             inside: inside
                 .iter()
                 .map(|name| role(name))
@@ -133,7 +149,7 @@ impl Tx<AsPerson> {
 
     /// The organizations the person belongs to now, with their rules.
     pub(crate) async fn belongs_to(&mut self) -> Result<Vec<RulesRow>> {
-        let rows: Vec<(Uuid, Json<Rules>)> = sqlx::query_as(
+        let rows: Vec<(Uuid, Value)> = sqlx::query_as(
             "SELECT o.id, o.rules FROM organizations o
             JOIN memberships m ON m.organization_id = o.id
             WHERE m.person_id = $1 AND m.ended_at IS NULL",
@@ -141,9 +157,12 @@ impl Tx<AsPerson> {
         .bind(self.person())
         .fetch_all(self.connection())
         .await?;
-        let read = |(organization, Json(rules))| RulesRow {
-            organization: OrganizationId::from_uuid(organization),
-            rules,
+        let read = |(id, stored)| {
+            let organization = OrganizationId::from_uuid(id);
+            RulesRow {
+                organization,
+                rules: rules(organization, stored),
+            }
         };
         Ok(rows.into_iter().map(read).collect())
     }
@@ -191,8 +210,8 @@ impl Tx<System> {
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{
-        Decision, Granted, Method, Missing, Place, Proven, Reason, Refused, Sessions, SignedInBy,
-        decide_access, decide_again, decide_inside,
+        Decision, Granted, Method, Missing, Place, Proven, Reason, Refused, SecondStep, Sessions,
+        SignedInBy, decide_access, decide_again, decide_fully_signed_in, decide_inside,
     };
     use sqlx::Executor;
     use time::OffsetDateTime;
@@ -349,7 +368,11 @@ mod tests {
         let (id, session) = (a.admin.person.as_uuid(), a.admin.session.as_uuid());
         for (spoil, repair, expected) in [
             (
-                format!("UPDATE people SET disabled_at = now() WHERE id = '{id}'"),
+                // This ends the sessions too, and it is refused without that as well.
+                format!(
+                    "SET session_replication_role = replica;
+                    UPDATE people SET disabled_at = now() WHERE id = '{id}'"
+                ),
                 format!("UPDATE people SET disabled_at = NULL WHERE id = '{id}'"),
                 (Reason::Disabled, vec![]),
             ),
@@ -516,10 +539,14 @@ mod tests {
         database.run("DELETE FROM group_members").await;
         assert_eq!(refused(&a.member).await, (Reason::NoAccess, at_a));
         drop(again(&fixture, &a.admin).await.unwrap());
-        database.run("UPDATE people SET disabled_at = now()").await;
+        // Disabling someone ends this, and it is refused without that as well.
+        let disable = "UPDATE people SET disabled_at = now()";
+        database
+            .run(format!("SET session_replication_role = replica; {disable}"))
+            .await;
         assert_eq!(refused(&a.admin).await, (Reason::Disabled, vec![]));
         database
-            .run("UPDATE app_sessions SET ended_at = now() WHERE ended_at IS NULL")
+            .run(format!("UPDATE people SET disabled_at = NULL; {disable}"))
             .await;
         assert_eq!(refused(&a.admin).await, over);
     }
@@ -590,17 +617,113 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rules_that_cannot_be_read_let_nobody_in() {
+    async fn rules_that_cannot_be_read_let_nobody_in_there_and_shut_nothing_else() {
         let fixture = Fixture::create().await;
-        let a = &fixture.a;
+        let (a, b, store) = (&fixture.a, &fixture.b, &fixture.store);
         fixture
             .database
-            .run(r#"UPDATE organizations SET rules = '{"only_on_mondays":true}'"#)
+            .run(format!(
+                r#"UPDATE organizations SET rules = '{{"only_on_mondays":true}}' WHERE id = '{}'"#,
+                b.organization
+            ))
+            .await;
+        let nobody = Reason::ProofMissing(Missing::Method(BTreeSet::new()));
+        for member in [&b.admin, &b.shared] {
+            let (reason, _) = refused(&fixture, member, b.app).await;
+            assert_eq!(reason, nobody);
+        }
+        assert_eq!(
+            granted(&fixture, &a.shared, a.app).await.place(),
+            place(a, &a.shared)
+        );
+        // Signing in, being there and proving more go on as well.
+        let now = OffsetDateTime::now_utc();
+        let start = store.start_session(fixture.shared, SignedInBy::Password, [1; 32], now);
+        let session = start.await.unwrap().unwrap();
+        assert!(store.session([1; 32], now).await.unwrap().is_some());
+        let totp = Proven::SecondStep(SecondStep::Totp);
+        let step_up = store.step_up(fixture.shared, session, totp, [2; 32], now);
+        assert!(step_up.await.unwrap().is_some());
+    }
+
+    /// The same as in `core`, with what the store hands over for each of the two.
+    #[tokio::test]
+    async fn one_outside_login_tells_nothing_of_another_organization() {
+        let fixture = Fixture::create().await;
+        let (a, b, store) = (&fixture.a, &fixture.b, &fixture.store);
+        fixture
+            .open_app(a.app, a.organization, b.organization)
+            .await;
+        give_access(&fixture, b, &b.shared, a.app, None).await;
+        fixture
+            .database
+            .run(format!(
+                r#"UPDATE organizations SET rules = '{{"methods":["outside_login","passkey"]}}';
+                UPDATE organizations SET rules = '{{"methods":["outside_login"],"longest_hours":999}}' WHERE id = '{}'"#,
+                b.organization
+            ))
             .await;
         let now = OffsetDateTime::now_utc();
-        let (person, session) = (a.admin.person, a.admin.session);
-        let answer = decide_access(&fixture.store, person, a.app, None, session, now).await;
-        assert_eq!(answer.unwrap_err().code(), "database_refused");
+        let by = SignedInBy::OutsideLogin(a.organization);
+        let mut answers = Vec::new();
+        for (member, cookie) in [(&a.member, 1), (&a.shared, 2)] {
+            let start = store.start_session(member.person, by, [cookie; 32], now);
+            let session = start.await.unwrap().unwrap();
+            let decide = async |app, through| {
+                decide_access(store, member.person, app, through, session, now)
+                    .await
+                    .unwrap()
+            };
+            let Decision::Granted(granted) = decide(a.app, None).await else {
+                panic!("not granted");
+            };
+            assert_eq!(granted.place(), place(a, member));
+            answers.push(format!(
+                "{:?} {:?} {:?} {}",
+                decide(b.app, None).await,
+                decide(a.app, Some(b.organization)).await,
+                decide_inside(store, member.person, b.organization, session, now)
+                    .await
+                    .unwrap(),
+                // How long it lasts would tell as well.
+                fixture
+                    .database
+                    .value(format!(
+                        "SELECT expires_at FROM sessions WHERE id = '{}'",
+                        session.as_uuid()
+                    ))
+                    .await
+            ));
+        }
+        assert_eq!(answers[0], answers[1]);
+        assert_eq!(answers[0].matches("AnotherWay").count(), 3, "{answers:?}");
+        assert_eq!(answers[0].matches("places: []").count(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_password_alone_changes_no_way_to_sign_in() {
+        let fixture = Fixture::create().await;
+        let (store, person) = (&fixture.store, fixture.shared);
+        let now = OffsetDateTime::now_utc();
+        let decide = async |session| {
+            let full = decide_fully_signed_in(store, person, session, now).await;
+            full.unwrap()
+        };
+        let start = store.start_session(person, SignedInBy::Password, [1; 32], now);
+        let half = start.await.unwrap().unwrap();
+        let refused = decide(half).await.unwrap_err();
+        assert_eq!(refused.reason, Missing::SecondStep.into());
+        assert_eq!(refused.places, []);
+        let totp = Proven::SecondStep(SecondStep::Totp);
+        let step_up = store.step_up(person, half, totp, [2; 32], now);
+        let full = step_up.await.unwrap().unwrap();
+        let answer = decide(full).await.unwrap();
+        assert_eq!((answer.person(), answer.session()), (person, full));
+        // Nor does the session that was replaced, or another person's.
+        for session in [half, fixture.a.admin.session] {
+            let refused = decide(session).await.unwrap_err();
+            assert_eq!(refused.reason, Missing::SignIn.into());
+        }
     }
 
     #[tokio::test]
@@ -630,6 +753,48 @@ mod tests {
                 let refused = decide(member, side).await.unwrap_err();
                 assert_eq!(refused.reason, reason);
             }
+        }
+    }
+
+    /// Everything changes in the middle of reading, and the answer is as before all of it.
+    #[tokio::test]
+    async fn the_rows_for_a_decision_are_from_one_moment() {
+        let fixture = Fixture::create().await;
+        let (database, store, a) = (&fixture.database, &fixture.store, &fixture.a);
+        let member = &a.member;
+        for of_app in [false, true] {
+            let read = async || {
+                if of_app {
+                    let rows = store
+                        .app_session_rows(member.person, member.app_session)
+                        .await;
+                    format!("{:?}", rows.unwrap())
+                } else {
+                    let rows = store
+                        .access_rows(member.person, member.session, Some(a.app))
+                        .await;
+                    format!("{:?}", rows.unwrap())
+                }
+            };
+            let before = read().await;
+            let mut other = database.superuser().await;
+            // The session is read first, and then this holds up the memberships.
+            other
+                .execute("BEGIN; LOCK TABLE memberships IN ACCESS EXCLUSIVE MODE")
+                .await
+                .unwrap();
+            let change = async {
+                database.until_one_waits().await;
+                let change =
+                    "UPDATE apps SET disabled_at = CASE WHEN disabled_at IS NULL THEN now() END;
+                    UPDATE memberships SET name = name || '!';
+                    UPDATE groups SET name = name || 'x';
+                    COMMIT";
+                other.execute(change).await.unwrap();
+            };
+            let (during, ()) = tokio::join!(read(), change);
+            assert_eq!(during, before);
+            assert_ne!(read().await, before);
         }
     }
 

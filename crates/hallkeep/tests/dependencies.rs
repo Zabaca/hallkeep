@@ -96,27 +96,37 @@ fn a_forbidden_or_unlisted_crate_is_reported() {
 /// and with them a `Granted`, so only the store does.
 const JUDGED: [&str; 2] = ["AccessStorage", "KeyStorage"];
 
-/// The files under `folder` that implement one of [`JUDGED`].
-fn implementing(folder: &Path) -> Vec<String> {
+/// The Rust files under `folder` whose text is as `is` says.
+fn files(folder: &Path, is: &dyn Fn(&str) -> bool) -> Vec<String> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir(folder).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
-            found.extend(implementing(&path));
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            let text = std::fs::read_to_string(&path).unwrap();
-            let words: Vec<_> = text.split_whitespace().collect();
-            // The trait's name can be written with the crate's before it.
-            let implements = |pair: &[&str]| {
-                pair[1] == "for" && JUDGED.iter().any(|name| pair[0].ends_with(name))
-            };
-            if words.windows(2).any(implements) {
-                found.push(path.to_str().unwrap().to_owned());
-            }
+            found.extend(files(&path, is));
+        } else if path.extension().is_some_and(|extension| extension == "rs")
+            && is(&std::fs::read_to_string(&path).unwrap())
+        {
+            found.push(path.to_str().unwrap().to_owned());
         }
     }
     found.sort();
     found
+}
+
+fn implements_judged(text: &str) -> bool {
+    let words: Vec<_> = text.split_whitespace().collect();
+    // The trait's name can be written with the crate's before it.
+    let implements =
+        |pair: &[&str]| pair[1] == "for" && JUDGED.iter().any(|name| pair[0].ends_with(name));
+    words.windows(2).any(implements)
+}
+
+/// Whether anything but the tests at a file's end poses as the operator, under whatever name the
+/// type goes there.
+fn makes_an_operator(text: &str) -> bool {
+    let code = text.split("#[cfg(test)]\nmod ").next().unwrap();
+    let mut lines = code.lines().map(str::trim_start);
+    lines.any(|line| !line.starts_with("//") && line.contains("::operator"))
 }
 
 #[test]
@@ -125,5 +135,24 @@ fn only_the_store_gives_the_decisions_their_rows() {
     let store = crates.join("store/src");
     let expected =
         ["access.rs", "keys.rs"].map(|file| store.join(file).to_str().unwrap().to_owned());
-    assert_eq!(implementing(crates), expected);
+    assert_eq!(files(crates, &implements_judged), expected);
+}
+
+/// The operator may do everything, so what stands for one is made only where a command was typed at
+/// the machine itself, and never where a request comes in.
+#[test]
+fn only_the_program_itself_acts_as_the_operator() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let elsewhere: Vec<_> = files(crates, &makes_an_operator)
+        .into_iter()
+        .filter(|file| !Path::new(file).starts_with(crates.join("hallkeep")))
+        .collect();
+    assert_eq!(elsewhere, Vec::<String>::new());
+
+    let tests = "#[cfg(test)]\nmod tests { fn f() { Acting::operator(id) } }";
+    let commented = format!("/// Not `Acting::operator`.\n{tests}");
+    assert!(!makes_an_operator(&commented));
+    assert!(makes_an_operator(&format!(
+        "let by = Acting::operator(id);\n{tests}"
+    )));
 }

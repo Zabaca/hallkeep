@@ -92,6 +92,10 @@ shown_id!(
     /// another browser.
     RequestId
 );
+shown_id!(
+    /// A key's own id. It is not the secret that an agent sends.
+    KeyId
+);
 
 #[cfg(test)]
 mod tests {

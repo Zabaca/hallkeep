@@ -10,8 +10,8 @@ use crate::Method;
 /// An organization's sign-in rules. They are checked against what a session proved each time an app
 /// or the organization itself is opened, so a change holds from the next moment on.
 ///
-/// A rule that this version does not know makes the rules unreadable, and then nobody gets in:
-/// passing it over would let in whom it was meant to keep out.
+/// A rule that this version does not know makes the rules unreadable, and then nobody gets in there:
+/// passing it over would let in whom it was meant to keep out. See [`Rules::unreadable`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Rules {
@@ -39,6 +39,15 @@ impl Default for Rules {
 }
 
 impl Rules {
+    /// What stands in for rules that cannot be read: no way to sign in is accepted. Only the
+    /// organization whose rules they are is shut, and not the others of the same people.
+    pub fn unreadable() -> Self {
+        Self {
+            methods: BTreeSet::new(),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn idle(&self) -> Duration {
         Duration::minutes(self.idle_minutes.into())
     }

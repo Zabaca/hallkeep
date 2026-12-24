@@ -6,7 +6,7 @@ use std::future::Future;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
-use crate::{Actor, AgentId, OrganizationId, Place, Storage};
+use crate::{Actor, AgentId, KeyId, OrganizationId, PersonId, Place, SessionId, Storage};
 
 /// A role inside Hallkeep. The later in this list, the higher, and a higher one may do all that a
 /// lower one may. Roles in an app are the app's own and have nothing to do with these.
@@ -86,13 +86,13 @@ impl Role {
 /// Someone acting in one organization, who was let in to do so: a person by
 /// [`crate::decide_inside`], an agent by [`decide_key`], or the operator at the machine.
 ///
-/// The role is the one held when it was made. It answers whether to go on with a request. A change
-/// to who holds which role reads it again in the transaction of the change.
+/// The role is the one held when it was made. It answers whether to go on with a request. The store
+/// looks again in the transaction of each change whether they still stand here, and as what.
 ///
 /// ```compile_fail,E0451
 /// # use hallkeep_core::*;
-/// fn pose_as_owner(organization: OrganizationId, actor: Actor) -> Acting {
-///     Acting { organization, actor, role: Role::Owner }
+/// fn pose_as_owner(organization: OrganizationId, actor: Actor, through: Through) -> Acting {
+///     Acting { organization, actor, through, role: Role::Owner }
 /// }
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -100,24 +100,40 @@ impl Role {
 pub struct Acting {
     organization: OrganizationId,
     actor: Actor,
+    through: Through,
     role: Role,
 }
 
+/// What let someone in to act, which has to be good still when they change something.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Through {
+    /// It never goes into a log that an organization reads: it names the person.
+    Session {
+        person: PersonId,
+        session: SessionId,
+    },
+    Key(KeyId),
+    /// The operator's place at the machine itself.
+    Machine,
+}
+
 impl Acting {
-    pub(crate) fn person(place: Place, role: Role) -> Self {
+    pub(crate) fn person(place: Place, through: Through, role: Role) -> Self {
         Self {
             organization: place.organization,
             actor: Actor::Person(place.membership),
+            through,
             role,
         }
     }
 
     /// Whoever runs the installation, from the machine itself. Never for what came over the network:
-    /// it may do everything.
+    /// it may do everything. A test in the `hallkeep` crate allows it there only.
     pub fn operator(organization: OrganizationId) -> Self {
         Self {
             organization,
             actor: Actor::Operator,
+            through: Through::Machine,
             role: Role::Owner,
         }
     }
@@ -128,6 +144,10 @@ impl Acting {
 
     pub fn actor(&self) -> Actor {
         self.actor
+    }
+
+    pub fn through(&self) -> Through {
+        self.through
     }
 
     pub fn role(&self) -> Role {
@@ -142,6 +162,7 @@ impl Acting {
 /// A key as it is stored, with the agent it belongs to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyRow {
+    pub id: KeyId,
     pub expires_at: OffsetDateTime,
     pub ended_at: Option<OffsetDateTime>,
     pub organization: OrganizationId,
@@ -203,6 +224,7 @@ fn judge_key(row: Option<KeyRow>, now: OffsetDateTime) -> Result<Acting, KeyRefu
     Ok(Acting {
         organization: key.organization,
         actor: Actor::Agent(key.agent),
+        through: Through::Key(key.id),
         role: key.role,
     })
 }
@@ -220,11 +242,13 @@ pub enum RoleChange {
 /// with every other such change in the organization held back until then.
 #[derive(Clone, Debug)]
 pub struct Standing {
-    /// The highest role of whoever makes the change, now. None when they no longer have a place here.
+    /// The highest role of whoever makes the change, now. None when they no longer stand here: their
+    /// membership, session or key has ended, or they are disabled.
     pub by: Option<Role>,
     /// The roles held by the member it is about.
     pub held: BTreeSet<Role>,
-    /// Whether another member, whose membership has not ended, is an owner.
+    /// Whether another member is an owner: one whose membership has not ended and who is not
+    /// disabled.
     pub other_owner: bool,
 }
 
@@ -236,7 +260,7 @@ pub enum NotAllowed {
     #[error("This is about a role above yours. Ask someone who has that role.")]
     AboveOwnRole,
     #[error(
-        "This is the last owner, and an organization always has one. Make someone else an owner first."
+        "This is the last owner who can sign in, and an organization always has one. Make someone else an owner first."
     )]
     LastOwner,
 }
@@ -258,11 +282,12 @@ impl Standing {
             .by
             .filter(|role| role.may(Permission::ManagePeople))
             .ok_or(NotAllowed::Permission)?;
-        let highest = match change {
+        // Also a lower role of someone higher is out of reach.
+        let changed = match change {
             RoleChange::Give(role) | RoleChange::Take(role) => Some(role),
-            RoleChange::End => self.held.last().copied(),
+            RoleChange::End => None,
         };
-        if highest > Some(by) {
+        if changed.max(self.held.last().copied()) > Some(by) {
             return Err(NotAllowed::AboveOwnRole);
         }
         let loses_owner = matches!(change, RoleChange::End | RoleChange::Take(Role::Owner))
@@ -328,10 +353,10 @@ mod tests {
                             held: held.clone(),
                             other_owner,
                         };
-                        let touched: Vec<Role> = match change {
-                            RoleChange::Give(role) | RoleChange::Take(role) => vec![role],
-                            RoleChange::End => held.iter().copied().collect(),
-                        };
+                        let mut touched: Vec<Role> = held.iter().copied().collect();
+                        if let RoleChange::Give(role) | RoleChange::Take(role) = change {
+                            touched.push(role);
+                        }
                         let mut left = held.clone();
                         match change {
                             RoleChange::Give(_) => {}
@@ -370,6 +395,7 @@ mod tests {
     fn a_key_opens_until_it_ends() {
         let now = datetime!(2027-01-10 12:00 UTC);
         let key = KeyRow {
+            id: KeyId::new(),
             expires_at: now + Duration::SECOND,
             ended_at: None,
             organization: OrganizationId::new(),
@@ -381,6 +407,7 @@ mod tests {
         assert_eq!(acting.organization(), key.organization);
         assert_eq!(acting.actor(), Actor::Agent(key.agent));
         assert_eq!(acting.role(), Role::Auditor);
+        assert_eq!(acting.through(), Through::Key(key.id));
         assert!(acting.may(Permission::Read) && !acting.may(Permission::ManageApps));
 
         let ended = KeyRow {
@@ -425,11 +452,17 @@ mod tests {
             organization: OrganizationId::new(),
             membership: MembershipId::new(),
         };
-        let person = Acting::person(place, Role::Admin);
+        let through = Through::Session {
+            person: PersonId::new(),
+            session: SessionId::new(),
+        };
+        let person = Acting::person(place, through, Role::Admin);
+        assert_eq!(person.through(), through);
         assert_eq!(person.actor(), Actor::Person(place.membership));
         assert_eq!(person.organization(), place.organization);
         let operator = Acting::operator(place.organization);
         assert_eq!(operator.actor(), Actor::Operator);
+        assert_eq!(operator.through(), Through::Machine);
         assert_eq!(operator.role(), Role::Owner);
         assert_eq!(operator.organization(), place.organization);
     }
