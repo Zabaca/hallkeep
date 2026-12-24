@@ -136,14 +136,22 @@ impl Tx<InOrganization> {
     }
 
     pub(crate) async fn save_app(&mut self, app: &App, now: OffsetDateTime) -> Result<()> {
+        // On its own, because an update that names it, changed or not, waits for whoever signs in.
+        let rename =
+            "UPDATE apps SET name = $3 WHERE organization_id = $1 AND id = $2 AND name <> $3";
+        sqlx::query(rename)
+            .bind(self.organization())
+            .bind(app.id.as_uuid())
+            .bind(&app.name)
+            .execute(self.connection())
+            .await?;
         sqlx::query(
-            "UPDATE apps SET name = $3, title = $4, version = version + 1,
-                disabled_at = CASE WHEN $5 THEN NULL ELSE coalesce(disabled_at, $6) END
+            "UPDATE apps SET title = $3, version = version + 1,
+                disabled_at = CASE WHEN $4 THEN NULL ELSE coalesce(disabled_at, $5) END
             WHERE organization_id = $1 AND id = $2",
         )
         .bind(self.organization())
         .bind(app.id.as_uuid())
-        .bind(&app.name)
         .bind(&app.title)
         .bind(app.enabled)
         .bind(now)

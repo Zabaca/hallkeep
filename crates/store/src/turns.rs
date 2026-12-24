@@ -350,6 +350,8 @@ mod tests {
             assert_eq!(waited, Err(Error::Busy));
         }
         assert!(started.elapsed() >= Duration::from_millis(300));
+        // Whoever went away does not count any more.
+        assert!(turns.lines().of[&a].changes.is_empty());
         first.done();
         turns.wait(a, None, soon()).await.unwrap().done();
         assert!(turns.lines().of.is_empty());
@@ -417,6 +419,18 @@ mod tests {
         // One who goes away is nobody's to wait for.
         let gone = turns.wait(id, Some(owner), Instant::now()).await;
         assert_eq!(gone.err(), Some(Error::Busy));
+        assert!(
+            turns.lines().of[&id]
+                .ends
+                .iter()
+                .all(|(_, ends)| !ends.is_empty())
+        );
+        assert_eq!(turns.lines().of[&id].ends.len(), 3);
+        // Nor one who goes away at the moment that their turn comes.
+        let (go, _) = oneshot::channel();
+        let gone = Waiting { number: 0, go };
+        let join = |line: &mut Line| line.join(Some(agent(Role::Owner)), gone);
+        assert_eq!(turns.lines().of.get_mut(&id).map(join), Some(Ok(())));
         first.done();
         all.join_all().await;
         let order = order.lock().unwrap().join(" ");

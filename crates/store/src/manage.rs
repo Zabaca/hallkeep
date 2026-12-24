@@ -800,6 +800,31 @@ mod tests {
         ]
     }
 
+    /// Whoever signs in to an app holds on to its row, and there is always someone.
+    #[tokio::test]
+    async fn an_app_is_turned_off_without_waiting_for_those_who_sign_in() {
+        let fixture = Fixture::create().await;
+        let a = &fixture.a;
+        let mut signs_in = fixture.database.superuser().await;
+        let hold = format!(
+            "BEGIN; SELECT FROM apps WHERE id = '{}' FOR KEY SHARE",
+            a.app
+        );
+        signs_in.execute(AssertSqlSafe(hold)).await.unwrap();
+        let off = AppChange {
+            enabled: Some(false),
+            ..AppChange::default()
+        };
+        let (by, app) = (Acting::operator(a.organization), Ref::Id(a.app));
+        // Less than a lock is waited for.
+        let store = fixture
+            .store
+            .with_patience(std::time::Duration::from_secs(2));
+        let now = OffsetDateTime::now_utc();
+        let turned_off = store.change_app(&by, &app, None, &off, now).await;
+        assert!(!turned_off.unwrap().enabled);
+    }
+
     /// Someone with a stolen key can fill the line, and does not stay in by it.
     #[tokio::test]
     async fn what_takes_something_away_goes_past_a_full_line() {

@@ -62,7 +62,7 @@ After an end was answered, the audit log had nothing more by that key, in each r
 |---|---|
 | What it costs | Of the 1000 changes sent at once, 206 to 264 are saved and the rest are told to try again. Before, most runs saved nearly all of them, in the time in which nobody could sign in |
 | The real program over HTTP, with 8 connections | 25 sign-ins with a passkey, one after another: the longest took 38 ms on a quiet server, 110 ms with 1000 changes sent at once, 127 ms with those and a stuck one. Every change was answered with 200 or `database_busy` |
-| Lines broken by hand | Eight: the two locks, the skipped session, the wait after a change that was given up, the connections for changes, the half of the time, and the two in the API. Each fails a test |
+| Lines broken by hand | 17 in two rounds: the locks, the queue for each person, who goes first and who comes next, giving way, the connections for changes, the half of the time, and the two in the API. Three were noticed by no test at first, and have one now. One of those showed that turning an app off did wait for sign-ins |
 | Mutants | 64 on this ticket's lines: 33 caught, 30 did not compile, none ran into the time limit. One survived: connections of one kind counted with those of another, which would call a database that is away busy. It is looked at now |
 
 **Decided here**
