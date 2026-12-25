@@ -41,9 +41,9 @@ use crate::turns::{Caller, Turn};
 /// How long it is remembered that something has to wait. It can have been let off since, by another
 /// copy of the program.
 const REMEMBERED: Duration = Duration::seconds(10);
-/// The pauses between the times that something is tried which nobody waits for. Each is twice as long as
-/// the one before, so that is for a minute in all.
-const PAUSES: [Pause; 2] = [Pause::from_millis(250), Pause::from_secs(32)];
+/// The pauses between the times that something is tried which nobody waits for, in milliseconds. That
+/// is for a minute in all.
+const PAUSES: [u64; 8] = [250, 500, 1000, 2000, 4000, 8000, 16_000, 32_000];
 /// What there is no turn for is told to come back after this.
 const NO_ROOM: Duration = Duration::SECOND;
 /// How many of each are remembered. With more, all are forgotten, and the database is asked again.
@@ -673,15 +673,13 @@ async fn at_last<T, F>(work: impl Fn() -> F) -> Result<T>
 where
     F: Future<Output = Result<T>>,
 {
-    let [mut pause, longest] = PAUSES;
-    loop {
-        let done = work().await;
-        if done.is_ok() || pause > longest {
-            return done;
+    for pause in PAUSES {
+        if let Ok(done) = work().await {
+            return Ok(done);
         }
-        sleep(pause).await;
-        pause *= 2;
+        sleep(Pause::from_millis(pause)).await;
     }
+    work().await
 }
 
 impl Waiting {
@@ -791,6 +789,22 @@ mod tests {
     use crate::testing::Fixture;
 
     const NOW: MayTry = MayTry::Now;
+
+    #[tokio::test(start_paused = true)]
+    async fn what_nobody_waits_for_is_tried_for_a_minute() {
+        for (works_at, tried, seconds) in [(1, 1, 0.0), (3, 3, 0.75), (9, 9, 63.75), (10, 9, 63.75)]
+        {
+            let (begun, times) = (Instant::now(), std::cell::Cell::new(0));
+            let done = at_last(async || {
+                times.set(times.get() + 1);
+                let works = times.get() == works_at;
+                works.then_some(()).ok_or(Error::Busy)
+            });
+            assert_eq!(done.await.is_ok(), works_at == tried);
+            assert_eq!(times.get(), tried);
+            assert_eq!(begun.elapsed(), Pause::from_secs_f64(seconds));
+        }
+    }
 
     fn now() -> OffsetDateTime {
         // As exact as Postgres keeps it.
