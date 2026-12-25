@@ -168,8 +168,8 @@ pub struct Details {
     /// Who lost the role or the access.
     #[schema(nullable = false)]
     from: Option<Holding>,
-    /// The role inside Hallkeep that was given or taken, or that the new agent or the invitation has.
-    /// For what is done with an app's own roles, the name of that role.
+    /// The role inside Hallkeep that was given or taken, or that the new agent or the invitation
+    /// has. For what is done with an app's own roles, the name of that role.
     #[schema(nullable = false, example = "admin")]
     role: Option<String>,
     /// Those that the member had until then.

@@ -146,7 +146,13 @@ impl Store {
         W: Fn(Tx<InOrganization>, Role) -> F,
         F: Future<Output = Result<(Tx<InOrganization>, T)>>,
     {
-        self.change_as(by, Some(by.into()), permission, work).await
+        let work = &work;
+        self.change_as(by, Some(by.into()), permission, |tx, role| async move {
+            let (mut tx, done) = work(tx, role).await?;
+            tx.tell_apps_of_ends().await?;
+            Ok((tx, done))
+        })
+        .await
     }
 
     pub(crate) async fn change_as<T, W, F>(

@@ -31,7 +31,7 @@ use axum::routing::get;
 use axum::{Router, routing::post};
 use hallkeep_core::{
     AccessStorage, Attempt, ConnectedApp, Connections, Explains, MayTry, OidcAddresses, Sessions,
-    SignIns, Tokens, Tries,
+    SignIns, Tokens, Tries, Waiting,
 };
 use hallkeep_keys::{Keys, KeysNow, new_reference};
 use time::{Duration, OffsetDateTime};
@@ -65,13 +65,23 @@ const CODE_LASTS: Duration = Duration::seconds(60);
 
 /// What this needs of the database.
 pub trait Storage:
-    Connections + SignIns + Sessions + AccessStorage + Tries + Tokens + Explains + Clone + 'static
+    Connections
+    + SignIns
+    + Waiting
+    + Sessions
+    + AccessStorage
+    + Tries
+    + Tokens
+    + Explains
+    + Clone
+    + 'static
 {
 }
 
 impl<S> Storage for S where
     S: Connections
         + SignIns
+        + Waiting
         + Sessions
         + AccessStorage
         + Tries

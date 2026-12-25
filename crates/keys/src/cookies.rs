@@ -22,9 +22,9 @@ pub fn sent_by_own_page<'a>(
 
 /// The browser that a request is to be kept for while someone signs in.
 ///
-/// One that shows no cookie gets one for this request alone. It may be opening several tabs at once,
-/// and with one cookie for all of them the last would take the others' requests away. Such cookies
-/// are as few as the requests that a browser may have: the oldest go with theirs.
+/// One that shows no cookie gets one for this request alone. It may be opening several tabs at
+/// once, and with one cookie for all of them the last would take the others' requests away. Such
+/// cookies are as few as the requests that a browser may have: the oldest go with theirs.
 pub struct KeptFor {
     cookies: Cookies,
     browser: [u8; 32],

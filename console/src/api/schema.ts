@@ -578,8 +578,8 @@ export interface components {
             /** @description Why the app was refused. */
             reason?: string;
             /**
-             * @description The role inside Hallkeep that was given or taken, or that the new agent or the invitation has.
-             *     For what is done with an app's own roles, the name of that role.
+             * @description The role inside Hallkeep that was given or taken, or that the new agent or the invitation
+             *     has. For what is done with an app's own roles, the name of that role.
              * @example admin
              */
             role?: string;
@@ -981,7 +981,10 @@ export interface components {
             logout_addresses?: string[];
             /** @description Whether it gets a refresh token when it asks for one. Without this, false. */
             offline_access?: boolean;
-            /** @description Whether that token goes on working when the person signs out of Hallkeep. Without this, false. */
+            /**
+             * @description Whether that token goes on working when the person signs out of Hallkeep. Without this,
+             *     false.
+             */
             outlasts_sign_out?: boolean;
             /** @description Turn it off only for an app that cannot do PKCE. Without this, true. */
             pkce_required?: boolean;

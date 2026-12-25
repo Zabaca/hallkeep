@@ -965,8 +965,9 @@ async fn keys_do_not_reach_across_organizations() {
     // Hallkeep makes, which nobody runs into. For `app_organizations_pkey` that takes naming another
     // organization's app and one it is open to, both by their ids.
     //
-    // The one name among them is the host of a front check: a proxy asks for a host, and it can lead
-    // to one app only. Whoever is told that it is taken knew the host, which is public as any is.
+    // The one name among them is the host of a front check: a proxy asks for a host, and it can
+    // lead to one app only. Whoever is told that it is taken knew the host, which is public as any
+    // is.
     let unique = text(
         &mut superuser,
         "SELECT i.indexrelid::regclass::text FROM pg_index i
@@ -1101,7 +1102,8 @@ async fn an_app_opened_to_an_organization_shows_it_the_app_and_nothing_else() {
     assert_eq!(attempt(store, in_b, theirs).await, Ok(0));
 }
 
-/// Neither side opens an app alone: the owner offers it, and only the one it is offered to takes it.
+/// Neither side opens an app alone: the owner offers it, and only the one it is offered to takes
+/// it.
 #[tokio::test]
 async fn an_app_is_opened_to_another_organization_only_by_an_offer_it_takes() {
     let fixture = Fixture::create().await;

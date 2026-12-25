@@ -484,7 +484,7 @@
             "type": "string"
           },
           "role": {
-            "description": "The role inside Hallkeep that was given or taken, or that the new agent or the invitation has.\nFor what is done with an app's own roles, the name of that role.",
+            "description": "The role inside Hallkeep that was given or taken, or that the new agent or the invitation\nhas. For what is done with an app's own roles, the name of that role.",
             "example": "admin",
             "type": "string"
           },
@@ -1373,7 +1373,7 @@
             "type": "boolean"
           },
           "outlasts_sign_out": {
-            "description": "Whether that token goes on working when the person signs out of Hallkeep. Without this, false.",
+            "description": "Whether that token goes on working when the person signs out of Hallkeep. Without this,\nfalse.",
             "type": "boolean"
           },
           "pkce_required": {

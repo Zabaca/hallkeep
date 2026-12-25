@@ -85,8 +85,8 @@
 //! What a crate needs of the database is a trait here that extends [`Storage`], and `store`
 //! implements it. The trait comes with the first crate that calls it.
 //!
-//! What a ticket of stage 2 adds goes into its own module, all of which is re-exported, so that this
-//! file is not changed for it.
+//! What a ticket of stage 2 adds goes into its own module, all of which is re-exported, so that
+//! this file is not changed for it.
 
 mod access;
 mod approvals;
@@ -109,6 +109,7 @@ mod session;
 mod signin;
 mod tokens;
 mod tries;
+mod waiting;
 
 pub use access::{
     AccessRows, AccessStorage, AppRow, AppSessionRows, Choice, Decision, FullySignedIn, Granted,
@@ -137,8 +138,8 @@ pub use session::{
     SignedInBy, session_ends_at,
 };
 pub use signin::{
-    Home, HomePlace, Installation, LINK_LASTS, NewInstallation, NewPasskey, PendingRequest,
-    REQUEST_LASTS, REQUESTS_IN_ALL, REQUESTS_OF_A_BROWSER, STEP_LASTS, SignInRefusal, SignIns,
+    Home, HomeApp, HomePlace, Installation, LINK_LASTS, NewInstallation, NewPasskey, SignInRefusal,
+    SignIns,
 };
 
 pub use approvals::*;
@@ -152,6 +153,7 @@ pub use organization::*;
 pub use plans::*;
 pub use tokens::*;
 pub use tries::*;
+pub use waiting::*;
 
 /// The database, to a crate that does not know it.
 pub trait Storage: Send + Sync {

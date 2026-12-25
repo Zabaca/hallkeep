@@ -51,8 +51,8 @@ pub enum Purpose {
     /// What a job needs that is a secret, such as a letter with a link in it. Its owner is the
     /// organization or the person whose work it is, and for nobody's work the job itself.
     Job,
-    /// A code that was sent by email. Its owner is the code's own row, since it can be for an address
-    /// that nobody has.
+    /// A code that was sent by email. Its owner is the code's own row, since it can be for an
+    /// address that nobody has.
     EmailCode,
     /// The password of a mail server. Its owner is the organization, and so is its row.
     MailPassword,

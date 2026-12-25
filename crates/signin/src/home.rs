@@ -6,7 +6,7 @@ use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
     Decision, FullySignedIn, Home, Missing, PendingRequest, PersonId, Reason, Role, Session, Try,
-    decide_access, decide_fully_signed_in,
+    Visitor, decide_access, decide_fully_signed_in,
 };
 use hallkeep_keys::new_reference;
 use serde::Deserialize;
@@ -151,7 +151,13 @@ pub async fn passkey_page<S: Storage>(
             data: "{}".to_owned(),
         };
         let now = OffsetDateTime::now_utc();
-        let kept = app.storage.keep_request(here.browser(), &[], &back, now);
+        let visitor = Visitor {
+            browser: here.browser(),
+            also: &[],
+            from: here.from,
+            person: here.session(&app).await?.map(|session| session.person),
+        };
+        let kept = app.storage.keep_request(visitor, &back, now);
         let id = kept.await.map_err(Problem::stored::<S>)?;
         let sign_in = here.link(&onward("/sign-in", id, None));
         return Ok(Redirect::to(&sign_in).into_response());

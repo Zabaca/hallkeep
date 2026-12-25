@@ -334,7 +334,8 @@ pub struct OidcToAdd {
     /// Whether it gets a refresh token when it asks for one. Without this, false.
     #[schema(nullable = false)]
     offline_access: Option<bool>,
-    /// Whether that token goes on working when the person signs out of Hallkeep. Without this, false.
+    /// Whether that token goes on working when the person signs out of Hallkeep. Without this,
+    /// false.
     #[schema(nullable = false)]
     outlasts_sign_out: Option<bool>,
     /// Where it is told that someone signed out, which its documentation calls back-channel logout.

@@ -11,7 +11,7 @@ use std::time::Duration;
 use hallkeep_core::{
     Acting, AppChange, AppId, ClaimsAsked, CodeIssued, CodeTaken, Connections, Decision,
     EntryFilter, Granted, Key, KeyId, Management, NewCode, NewKey, NotAllowed, Page,
-    PendingRequest, PersonId, Ref, Role, SessionId, Sessions, SignIns, SignedInBy, Through,
+    PendingRequest, PersonId, Ref, Role, SessionId, Sessions, SignedInBy, Through, Waiting,
     decide_access, decide_again, decide_inside, decide_key,
 };
 use hallkeep_store::testing::{Fixture, Side};
@@ -77,7 +77,18 @@ async fn give_code(
         continue_at: "/oauth/continue".to_owned(),
         data: "{}".to_owned(),
     };
-    let request = store.keep_request(browser, &[], &request, now).await?;
+    let request = store
+        .keep_request(
+            hallkeep_core::Visitor {
+                browser,
+                also: &[],
+                from: None,
+                person: None,
+            },
+            &request,
+            now,
+        )
+        .await?;
     let code = NewCode {
         hash,
         expires_at: now + time::Duration::minutes(1),

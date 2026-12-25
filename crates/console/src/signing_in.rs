@@ -7,7 +7,8 @@ use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    Attempt, CameFrom, MayTry, PendingRequest, REQUEST_LASTS, REQUESTS_OF_A_BROWSER, RequestId, Try,
+    Attempt, CameFrom, MayTry, PendingRequest, REQUEST_LASTS, REQUESTS_OF_A_BROWSER, RequestId,
+    Try, Visitor,
 };
 use hallkeep_keys::{Cookies, TokenKind};
 use serde::{Deserialize, Serialize};
@@ -68,10 +69,11 @@ pub async fn go<S: Storage>(
     let issuer = installation.issuer;
     let to = to.and_then(|to| of_the_console(&issuer, &to));
     let now = OffsetDateTime::now_utc();
+    let from = from.map(|Extension(from)| from);
     let attempt = Attempt {
         what: Try::SignInBegun,
         about: None,
-        from: from.map(|Extension(from)| from),
+        from,
     };
     let Ok(MayTry::Now) = storage.may_try(attempt, now).await else {
         return plainly();
@@ -90,8 +92,18 @@ pub async fn go<S: Storage>(
         continue_at: BACK.to_owned(),
         data,
     };
-    let (browser, also) = (kept_for.browser(), kept_for.also());
-    let request = match storage.keep_request(browser, &also, &request, now).await {
+    let person = match Cookies::of(&issuer).read(sent(&headers), TokenKind::Session) {
+        Some(cookie) => storage.session(*cookie.hash().as_bytes(), now).await,
+        None => Ok(None),
+    };
+    let visitor = Visitor {
+        browser: kept_for.browser(),
+        also: &kept_for.also(),
+        from,
+        // Without knowing it they are one of those who are not signed in.
+        person: person.ok().flatten().map(|session| session.person),
+    };
+    let request = match storage.keep_request(visitor, &request, now).await {
         Ok(request) => request,
         Err(error) => {
             tracing::error!("where someone was in the console could not be kept: {error}");

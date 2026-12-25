@@ -12,8 +12,8 @@ mod plans;
 pub struct Part {
     /// Each route with the permission it needs, in the order in which the API lists them.
     pub needs: &'static str,
-    /// What a name in an address, a parameter or a body stands for, with the SQL that finds its id in
-    /// the fixture. `{organization}` in it becomes the organization's id.
+    /// What a name in an address, a parameter or a body stands for, with the SQL that finds its id
+    /// in the fixture. `{organization}` in it becomes the organization's id.
     pub ids: &'static [(&'static str, &'static str)],
     /// The routes whose example says something the fixture has already: route, field, other text.
     pub instead: &'static [(&'static str, &'static str, &'static str)],

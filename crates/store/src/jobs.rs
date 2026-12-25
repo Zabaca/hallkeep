@@ -10,8 +10,8 @@ use crate::error::{Error, Result};
 use crate::scope::Tx;
 
 impl<S> Tx<S> {
-    /// Queues work with the change that it follows from. The same work, by its key, waits only once:
-    /// what waits already stays as it is.
+    /// Queues work with the change that it follows from. The same work, by its key, waits only
+    /// once: what waits already stays as it is.
     pub async fn queue(&mut self, job: &NewJob) -> Result<()> {
         let (organization, person) = match job.whose {
             Whose::Organization(id) => (Some(id.as_uuid()), None),

@@ -1,7 +1,7 @@
 //! Which proxies may say where a request comes from (ticket 10b).
 //!
-//! NO PROXY IS BELIEVED until then: a request comes from where its connection does, so behind a proxy
-//! everyone comes from the same place.
+//! NO PROXY IS BELIEVED until then: a request comes from where its connection does, so behind a
+//! proxy everyone comes from the same place.
 
 use std::net::IpAddr;
 

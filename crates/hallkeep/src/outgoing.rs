@@ -1,5 +1,5 @@
-//! What Hallkeep asks of apps by itself, without anybody's browser, and which addresses it may ask at
-//! all (ticket 11).
+//! What Hallkeep asks of apps by itself, without anybody's browser, and which addresses it may ask
+//! at all (ticket 11).
 //!
 //! NOTHING IS ASKED until then.
 

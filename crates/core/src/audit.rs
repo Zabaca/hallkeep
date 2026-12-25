@@ -244,8 +244,8 @@ pub enum Event {
     AppSignedOut {
         app: Mention<AppId>,
     },
-    /// A refresh token was used again after it was replaced, so it may be stolen. The sign-in to the
-    /// app ended.
+    /// A refresh token was used again after it was replaced, so it may be stolen. The sign-in to
+    /// the app ended.
     RefreshReplayed {
         app: Mention<AppId>,
     },
@@ -407,8 +407,8 @@ pub enum RequestFault {
 
 impl Event {
     /// Whether it ends or narrows what someone or something could do. A change that writes one of
-    /// these goes before every other in its organization, or whoever is to be kept out could keep it
-    /// waiting (05b). A test in `store` makes every change there is, and holds it to this.
+    /// these goes before every other in its organization, or whoever is to be kept out could keep
+    /// it waiting (05b). A test in `store` makes every change there is, and holds it to this.
     pub fn takes_away(&self) -> bool {
         match self {
             Self::AppChanged { changes, .. } => changes

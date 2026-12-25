@@ -197,7 +197,8 @@ pub enum AppCommand {
         /// Where the page with a person's apps leads. Without it the app is not on that page
         #[arg(long = "launch", value_name = "ADDRESS")]
         launch_address: Option<String>,
-        /// Give the app a refresh token when it asks for one, for what it does while nobody is there
+        /// Give the app a refresh token when it asks for one, for what it does while nobody is
+        /// there
         #[arg(long)]
         offline_access: bool,
         /// Let that token go on working when the person signs out of Hallkeep

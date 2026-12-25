@@ -1,7 +1,7 @@
 //! Tests that make every change there is in an organization.
 //!
-//! Each module that has changes says in its own `every_change` how to make them, so that two tickets
-//! do not meet here. A change that is missing there is found by its name.
+//! Each module that has changes says in its own `every_change` how to make them, so that two
+//! tickets do not meet here. A change that is missing there is found by its name.
 
 use std::path::Path;
 

@@ -1,8 +1,8 @@
 //! Work that is done after the answer, and again when it fails (ticket 11).
 //!
-//! It is queued in the transaction of what it follows from, so there is never one without the other.
-//! The same work, by its `key`, does not wait twice. It can be done twice, when a copy of the program
-//! stops between doing it and saying so.
+//! It is queued in the transaction of what it follows from, so there is never one without the
+//! other. The same work, by its `key`, does not wait twice. It can be done twice, when a copy of
+//! the program stops between doing it and saying so.
 
 use std::future::Future;
 
@@ -11,8 +11,8 @@ use time::OffsetDateTime;
 
 use crate::{AppId, AppSessionId, JobId, OrganizationId, PersonId, Storage};
 
-/// What there is to do. The name and the fields are stored, and a secret is never among them: it goes
-/// in `sealed`.
+/// What there is to do. The name and the fields are stored, and a secret is never among them: it
+/// goes in `sealed`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Work {
@@ -25,8 +25,8 @@ pub enum Work {
     SendMail,
 }
 
-/// Whose work it is, which says who loses it when they go. Mail for an organization goes through the
-/// organization's own mail server, and any other through the installation's.
+/// Whose work it is, which says who loses it when they go. Mail for an organization goes through
+/// the organization's own mail server, and any other through the installation's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Whose {
     Organization(OrganizationId),

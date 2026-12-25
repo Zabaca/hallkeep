@@ -2,19 +2,16 @@
 //! that the machine itself hands out.
 
 use hallkeep_core::{
-    Actor, AppId, Event, FullySignedIn, Home, HomePlace, Installation, IssuerId, LINK_LASTS,
-    MembershipId, Mention, Named, NewInstallation, NewPasskey, OrganizationId, PendingRequest,
-    PersonId, REQUEST_LASTS, REQUESTS_IN_ALL, REQUESTS_OF_A_BROWSER, Refused, RequestId, Role,
-    RoleId, STEP_LASTS, Session, SignInRefusal, SignIns, StepId,
+    Actor, AppId, Event, FullySignedIn, Home, Installation, IssuerId, LINK_LASTS, MembershipId,
+    Mention, Named, NewInstallation, NewPasskey, OrganizationId, PersonId, Refused, Role, RoleId,
+    Session, SignInRefusal, SignIns,
 };
 use sqlx::Row;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
-use crate::access::role;
-use crate::error::{Error, Result};
-use crate::manage::mention;
+use crate::error::Result;
 use crate::scope::{AsPerson, InOrganization, Joining, System, Tx};
 use crate::sessions::still_open;
 
@@ -223,138 +220,6 @@ impl SignIns for Store {
             .execute(tx.connection())
             .await?;
             Ok((tx, used.rows_affected() == 1))
-        })
-        .await
-    }
-
-    async fn keep_step(
-        &self,
-        browser: [u8; 32],
-        data: &str,
-        now: OffsetDateTime,
-    ) -> Result<StepId> {
-        let id = StepId::new();
-        self.system(System::SignIn, |mut tx| async move {
-            sqlx::query(
-                "INSERT INTO passkey_steps (id, browser_hash, data, expires_at)
-                VALUES ($1, $2, $3::jsonb, $4)",
-            )
-            .bind(id.as_uuid())
-            .bind(browser.as_slice())
-            .bind(data)
-            .bind(now + STEP_LASTS)
-            .execute(tx.connection())
-            .await?;
-            Ok((tx, id))
-        })
-        .await
-    }
-
-    async fn take_step(
-        &self,
-        id: StepId,
-        browser: [u8; 32],
-        now: OffsetDateTime,
-    ) -> Result<Option<String>> {
-        self.system(System::SignIn, |mut tx| async move {
-            let data = sqlx::query_scalar(
-                "DELETE FROM passkey_steps
-                WHERE id = $1 AND browser_hash = $2 AND expires_at > $3
-                RETURNING data::text",
-            )
-            .bind(id.as_uuid())
-            .bind(browser.as_slice())
-            .bind(now)
-            .fetch_optional(tx.connection())
-            .await?;
-            Ok((tx, data))
-        })
-        .await
-    }
-
-    async fn keep_request(
-        &self,
-        browser: [u8; 32],
-        also: &[[u8; 32]],
-        request: &PendingRequest,
-        now: OffsetDateTime,
-    ) -> Result<RequestId> {
-        let id = RequestId::new();
-        let browsers = also.iter().chain([&browser]);
-        let browsers: Vec<_> = browsers.map(<[u8; 32]>::as_slice).collect();
-        let others = i64::try_from(REQUESTS_OF_A_BROWSER)
-            .unwrap_or(i64::MAX)
-            .saturating_sub(1);
-        let browsers = &browsers;
-        self.system(System::SignIn, |mut tx| async move {
-            // An id begins with its time, so these are the oldest.
-            sqlx::query(
-                "DELETE FROM pending_requests WHERE id IN (
-                    SELECT id FROM pending_requests WHERE browser_hash = ANY($1)
-                    ORDER BY id DESC OFFSET $2)",
-            )
-            .bind(browsers)
-            .bind(others)
-            .execute(tx.connection())
-            .await?;
-            // Those at once do not see each other, so it can be a few more.
-            let full: bool = sqlx::query_scalar(
-                "SELECT count(*) >= $1 FROM (SELECT FROM pending_requests LIMIT $1) AS waiting",
-            )
-            .bind(i64::from(REQUESTS_IN_ALL))
-            .fetch_one(tx.connection())
-            .await?;
-            if full {
-                return Err(Error::TooManyWaiting);
-            }
-            sqlx::query(
-                "INSERT INTO pending_requests
-                    (id, browser_hash, app_id, app_title, app_name, continue_at, data, expires_at)
-                VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)",
-            )
-            .bind(id.as_uuid())
-            .bind(browser.as_slice())
-            .bind(request.app.as_ref().map(|app| app.id.as_uuid()))
-            .bind(request.app.as_ref().map(|app| app.title.as_str()))
-            .bind(request.app.as_ref().map(|app| app.name.as_str()))
-            .bind(&request.continue_at)
-            .bind(&request.data)
-            .bind(now + REQUEST_LASTS)
-            .execute(tx.connection())
-            .await?;
-            Ok((tx, id))
-        })
-        .await
-    }
-
-    async fn request(
-        &self,
-        id: RequestId,
-        browser: [u8; 32],
-        now: OffsetDateTime,
-    ) -> Result<Option<PendingRequest>> {
-        self.system(System::SignIn, |mut tx| async move {
-            let row = sqlx::query(
-                "SELECT app_id, app_name::text, app_title::text, continue_at, data::text
-                FROM pending_requests WHERE id = $1 AND browser_hash = $2 AND expires_at > $3",
-            )
-            .bind(id.as_uuid())
-            .bind(browser.as_slice())
-            .bind(now)
-            .fetch_optional(tx.connection())
-            .await?;
-            let Some(row) = row else {
-                return Ok((tx, None));
-            };
-            let app: Option<Uuid> = row.try_get("app_id")?;
-            let names = ["app_id", "app_name", "app_title"];
-            let app = app.map(|_| mention(&row, names, AppId::from_uuid));
-            let request = PendingRequest {
-                app: app.transpose()?,
-                continue_at: row.try_get("continue_at")?,
-                data: row.try_get("data")?,
-            };
-            Ok((tx, Some(request)))
         })
         .await
     }
@@ -764,56 +629,6 @@ impl Tx<AsPerson> {
         .await?;
         Ok(used.rows_affected() > 0)
     }
-
-    async fn home(&mut self, session: &Session) -> Result<Home> {
-        let name = sqlx::query_scalar("SELECT name::text FROM people WHERE id = $1")
-            .bind(self.person())
-            .fetch_one(self.connection())
-            .await?;
-        let rows: Vec<(Uuid, String, Vec<String>)> = sqlx::query_as(
-            "SELECT o.id, o.title::text, ARRAY(
-                SELECT r.key::text FROM membership_roles h
-                JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
-                WHERE h.organization_id = m.organization_id AND h.membership_id = m.id
-                    AND r.app_id IS NULL)
-            FROM memberships m JOIN organizations o ON o.id = m.organization_id
-            WHERE m.person_id = $1 AND m.ended_at IS NULL ORDER BY o.title, o.id",
-        )
-        .bind(self.person())
-        .fetch_all(self.connection())
-        .await?;
-        let (mut places, mut shown) = (Vec::new(), Vec::new());
-        for (id, organization, held) in rows {
-            if !session.tells_of(OrganizationId::from_uuid(id)) {
-                continue;
-            }
-            shown.push(id);
-            let held: Vec<Role> = held
-                .iter()
-                .map(|name| role(name))
-                .collect::<Result<_, _>>()?;
-            places.push(HomePlace {
-                organization,
-                role: held.into_iter().max().unwrap_or(Role::Member),
-            });
-        }
-        let apps = sqlx::query_scalar(
-            "SELECT a.title::text FROM apps a
-            WHERE a.disabled_at IS NULL AND EXISTS (
-                SELECT FROM memberships m JOIN access x ON x.organization_id = m.organization_id
-                WHERE m.person_id = $1 AND m.ended_at IS NULL AND x.app_id = a.id
-                    AND m.organization_id = ANY($2)
-                    AND (x.membership_id = m.id OR x.group_id IN (
-                        SELECT i.group_id FROM group_members i
-                        WHERE i.organization_id = m.organization_id AND i.membership_id = m.id)))
-            ORDER BY lower(a.title), a.id",
-        )
-        .bind(self.person())
-        .bind(&shown)
-        .fetch_all(self.connection())
-        .await?;
-        Ok(Home { name, places, apps })
-    }
 }
 
 /// The name an organization has in files and commands: what is left of its title.
@@ -838,7 +653,7 @@ fn short_name(title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{
-        Decision, Place, ProofRow, Proven, Reason, SessionId, Sessions, SignedInBy, decide_access,
+        HomePlace, Place, ProofRow, Proven, Reason, SessionId, SignedInBy, Waiting,
         decide_fully_signed_in,
     };
     use tokio::task::JoinSet;
@@ -1214,126 +1029,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_step_is_taken_once_in_time_and_by_its_own_browser() {
-        let fixture = Fixture::create().await;
-        let store = &fixture.store;
-        let began = now();
-        let id = store
-            .keep_step(BROWSER, r#"{"a": 1}"#, began)
-            .await
-            .unwrap();
-        for (id, browser, at) in [
-            (id, [9; 32], began),
-            (id, BROWSER, began + STEP_LASTS),
-            (StepId::new(), BROWSER, began),
-        ] {
-            assert_eq!(store.take_step(id, browser, at).await, Ok(None));
-        }
-        let mut tries = JoinSet::new();
-        for _ in 0..50 {
-            let store = store.clone();
-            tries.spawn(async move { store.take_step(id, BROWSER, began).await.unwrap() });
-        }
-        let taken: Vec<_> = tries.join_all().await.into_iter().flatten().collect();
-        assert_eq!(taken, [r#"{"a": 1}"#]);
-    }
-
-    #[tokio::test]
-    async fn a_request_is_kept_for_its_own_browser() {
-        let fixture = Fixture::create().await;
-        let store = &fixture.store;
-        let app = Mention {
-            id: fixture.a.app,
-            name: "wiki".to_owned(),
-            title: "Wiki".to_owned(),
-        };
-        let request = |app| PendingRequest {
-            app,
-            continue_at: "/oauth/continue".to_owned(),
-            data: r#"{"nonce": "n"}"#.to_owned(),
-        };
-        let began = now();
-        for request in [request(Some(app)), request(None)] {
-            let id = store
-                .keep_request(BROWSER, &[], &request, began)
-                .await
-                .unwrap();
-            let late = began + REQUEST_LASTS;
-            assert_eq!(store.request(id, [9; 32], began).await, Ok(None));
-            assert_eq!(store.request(id, BROWSER, late).await, Ok(None));
-            let found = store.request(id, BROWSER, began).await;
-            assert_eq!(found, Ok(Some(request)));
-        }
-        for elsewhere in [
-            "https://elsewhere.example.com",
-            "//elsewhere.example.com",
-            "/\\elsewhere.example.com",
-            "/a?b=c",
-            "/a\n",
-            "",
-        ] {
-            let request = PendingRequest {
-                continue_at: elsewhere.to_owned(),
-                ..request(None)
-            };
-            let kept = store.keep_request(BROWSER, &[], &request, began).await;
-            assert!(matches!(kept, Err(Error::Invalid { .. })), "{elsewhere:?}");
-        }
-    }
-
-    /// Anyone can have requests kept, without signing in.
-    #[tokio::test]
-    async fn requests_that_wait_are_bounded_for_a_browser_and_for_all() {
-        const OTHER: [u8; 32] = [2; 32];
-        let fixture = Fixture::create().await;
-        let store = &fixture.store;
-        let database = &fixture.database;
-        database.run("DELETE FROM pending_requests").await;
-        let request = PendingRequest {
-            app: None,
-            continue_at: "/oauth/continue".to_owned(),
-            data: "{}".to_owned(),
-        };
-        let keep = |browser, also| store.keep_request(browser, also, &request, now());
-        let others = keep([3; 32], &[]).await.unwrap();
-        // The cookies of one browser, turn by turn: it is their requests together that count.
-        let mut kept = Vec::new();
-        for turn in 0..=REQUESTS_OF_A_BROWSER {
-            let (browser, also) = if turn % 2 == 0 {
-                (BROWSER, &[OTHER])
-            } else {
-                (OTHER, &[BROWSER])
-            };
-            kept.push((browser, keep(browser, also).await.unwrap()));
-        }
-        for (turn, (browser, id)) in kept.into_iter().enumerate() {
-            let found = store.request(id, browser, now()).await.unwrap();
-            assert_eq!(found.is_some(), turn > 0, "{turn}");
-        }
-        let found = store.request(others, [3; 32], now()).await.unwrap();
-        assert!(found.is_some());
-
-        let count = "SELECT count(*) FROM pending_requests";
-        let waiting = REQUESTS_OF_A_BROWSER + 1;
-        assert_eq!(database.value(count).await, waiting.to_string());
-        let room = usize::try_from(REQUESTS_IN_ALL).unwrap() - waiting;
-        database
-            .run(format!(
-                "INSERT INTO pending_requests (id, browser_hash, continue_at, data, expires_at)
-                SELECT gen_random_uuid(), sha256(n::text::bytea), '/a', '{{}}', now() + interval '1 hour'
-                FROM generate_series(2, {room}) AS n"
-            ))
-            .await;
-        // The last that there is room for, and one more.
-        assert!(keep([4; 32], &[]).await.is_ok());
-        assert_eq!(keep([5; 32], &[]).await, Err(Error::TooManyWaiting));
-        assert_eq!(database.value(count).await, REQUESTS_IN_ALL.to_string());
-        // Someone with a request of their own gives up the oldest of it only for a new one.
-        assert_eq!(keep(BROWSER, &[OTHER]).await.map(|_| ()), Ok(()));
-        assert_eq!(database.value(count).await, REQUESTS_IN_ALL.to_string());
-    }
-
-    #[tokio::test]
     async fn what_has_expired_is_removed_and_nothing_else() {
         let fixture = Fixture::create().await;
         let store = &fixture.store;
@@ -1346,95 +1041,12 @@ mod tests {
                 UPDATE pending_requests SET expires_at = now()",
             )
             .await;
-        store.keep_step(BROWSER, "{}", now()).await.unwrap();
+        store.keep_step(BROWSER, None, "{}", now()).await.unwrap();
         let people = fixture.database.value("SELECT count(*) FROM people").await;
         let removed = store.remove_expired().await.unwrap();
         assert_eq!(removed, 3 + people.parse::<u64>().unwrap());
         let steps = "SELECT count(*) FROM passkey_steps";
         assert_eq!(fixture.database.value(steps).await, "1");
-    }
-
-    /// The list says what the decision would.
-    #[tokio::test]
-    async fn the_apps_on_a_persons_page_are_those_that_open() {
-        let fixture = Fixture::create().await;
-        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
-        let name = |app: AppId, title: &str| {
-            format!("UPDATE apps SET title = '{title}' WHERE id = '{app}'")
-        };
-        for sql in [name(a.app, "zeta"), name(b.app, "Alpha")] {
-            fixture.database.run(sql).await;
-        }
-        let own = |person| session(person, SignedInBy::Passkey);
-        let everyone = [
-            &a.admin, &a.member, &a.ended, &a.shared, &b.member, &b.ended,
-        ];
-        let same = async || {
-            let mut lists = Vec::new();
-            for (at, member) in (0..).zip(everyone) {
-                let person = member.person;
-                let start = store.start_session(person, SignedInBy::Passkey, [at; 32], now());
-                let session = start.await.unwrap().unwrap();
-                let mut opens = Vec::new();
-                for (app, title) in [(b.app, "Alpha"), (a.app, "zeta")] {
-                    let decision = decide_access(store, person, app, None, session, now());
-                    if let Decision::Granted(_) = decision.await.unwrap() {
-                        opens.push(title);
-                    }
-                }
-                let home = store.home(&own(person)).await.unwrap();
-                assert_eq!(home.apps, opens);
-                lists.push(opens.len());
-            }
-            fixture
-                .database
-                .run("UPDATE sessions SET cookie_hash = sha256(id::text::bytea)")
-                .await;
-            lists
-        };
-        assert_eq!(same().await, [1, 1, 0, 2, 1, 0]);
-        let off = format!("UPDATE apps SET disabled_at = now() WHERE id = '{}'", a.app);
-        fixture.database.run(off).await;
-        assert_eq!(same().await, [0, 0, 0, 1, 1, 0]);
-        fixture
-            .database
-            .run("DELETE FROM access WHERE group_id IS NOT NULL")
-            .await;
-        assert_eq!(same().await, [0, 0, 0, 0, 0, 0]);
-
-        let home = store.home(&own(fixture.shared)).await.unwrap();
-        let places = ["Organization a", "Organization b"].map(|organization| HomePlace {
-            organization: organization.to_owned(),
-            role: Role::Member,
-        });
-        assert_eq!(home.places, places);
-        let home = store.home(&own(a.ended.person)).await.unwrap();
-        assert_eq!(home.places, []);
-        // With more than one organization there is no single title to show.
-        let installation = store.installation().await.unwrap().unwrap();
-        assert_eq!(installation.organization, None);
-    }
-
-    /// Whoever runs one organization's login could be the one who looks.
-    #[tokio::test]
-    async fn an_outside_login_shows_nothing_of_other_organizations() {
-        let fixture = Fixture::create().await;
-        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
-        let title = format!("UPDATE apps SET title = 'B''s' WHERE id = '{}'", b.app);
-        fixture.database.run(title).await;
-        for (by, places, apps) in [
-            (SignedInBy::Passkey, 2, 2),
-            (SignedInBy::OutsideLogin(a.organization), 1, 1),
-            (SignedInBy::OutsideLogin(OrganizationId::new()), 0, 0),
-        ] {
-            let home = store.home(&session(fixture.shared, by)).await.unwrap();
-            assert_eq!((home.places.len(), home.apps.len()), (places, apps));
-            if let SignedInBy::OutsideLogin(_) = by {
-                let elsewhere = |place: &HomePlace| place.organization == "Organization b";
-                assert!(!home.places.iter().any(elsewhere));
-                assert!(!home.apps.contains(&"B's".to_owned()));
-            }
-        }
     }
 
     #[tokio::test]

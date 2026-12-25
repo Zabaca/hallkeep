@@ -16,7 +16,7 @@ use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::middleware::{from_fn, from_fn_with_state};
 use axum::routing::{get, post};
-use hallkeep_core::{AccessStorage, Invitations, Means, Sessions, SignIns, Tries};
+use hallkeep_core::{AccessStorage, Invitations, Means, Sessions, SignIns, Tries, Waiting};
 use hallkeep_keys::KeyRing;
 use tokio::sync::Notify;
 
@@ -44,12 +44,12 @@ const LONGEST_BODY: usize = 64 * 1024;
 
 /// What the pages need of the database.
 pub trait Storage:
-    SignIns + Sessions + AccessStorage + Tries + Means + Invitations + Clone + 'static
+    SignIns + Waiting + Sessions + AccessStorage + Tries + Means + Invitations + Clone + 'static
 {
 }
 
 impl<S> Storage for S where
-    S: SignIns + Sessions + AccessStorage + Tries + Means + Invitations + Clone + 'static
+    S: SignIns + Waiting + Sessions + AccessStorage + Tries + Means + Invitations + Clone + 'static
 {
 }
 

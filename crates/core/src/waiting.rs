@@ -1,0 +1,80 @@
+//! What is kept for someone who has not signed in yet, which anybody can have done (ticket 10b keeps
+//! one of them from taking all the room).
+//!
+//! What a browser holds is a random token in a cookie, of which only the hash is stored. A passkey
+//! step and a pending request are found only together with it, so neither goes on in another browser.
+
+use std::future::Future;
+
+use time::{Duration, OffsetDateTime};
+
+use crate::{AppId, CameFrom, Mention, PersonId, RequestId, StepId, Storage};
+
+/// How long a passkey may take, from asking for it to using it.
+pub const STEP_LASTS: Duration = Duration::minutes(5);
+/// How long someone has to finish signing in to what they came for.
+pub const REQUEST_LASTS: Duration = Duration::hours(1);
+/// How many requests wait for one browser, which is more than the tabs it opens at once. The oldest
+/// goes when there is another.
+pub const REQUESTS_OF_A_BROWSER: usize = 10;
+/// How many wait in all. Anyone can begin one, and they are not to fill the disk.
+pub const REQUESTS_IN_ALL: u32 = 20_000;
+/// What someone was on their way to when they were asked to sign in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingRequest {
+    /// None when it is a page of Hallkeep's own.
+    pub app: Option<Mention<AppId>>,
+    /// Where on this server it goes on once they are signed in: a path, to which `?request=` and
+    /// the id are added.
+    pub continue_at: String,
+    /// JSON for whoever goes on with it. Nothing else reads it.
+    pub data: String,
+}
+
+/// Whom a request is kept for, as far as that is known.
+#[derive(Clone, Copy)]
+pub struct Visitor<'a> {
+    pub browser: [u8; 32],
+    /// What else the browser is known by.
+    pub also: &'a [[u8; 32]],
+    pub from: Option<CameFrom>,
+    /// Who is signed in there already, and is asked for more.
+    pub person: Option<PersonId>,
+}
+
+pub trait Waiting: Storage {
+    /// Keeps what is needed to check a passkey's answer, for [`STEP_LASTS`].
+    fn keep_step(
+        &self,
+        browser: [u8; 32],
+        from: Option<CameFrom>,
+        data: &str,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<StepId, Self::Error>> + Send;
+
+    /// Takes it out, so that of any number of answers one is looked at. None when it was taken, is
+    /// too old, or belongs to another browser.
+    fn take_step(
+        &self,
+        id: StepId,
+        browser: [u8; 32],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Option<String>, Self::Error>> + Send;
+
+    /// Keeps a request while the person signs in, for [`REQUEST_LASTS`]. All that
+    /// wait for one browser are at most [`REQUESTS_OF_A_BROWSER`]. Fails, as when the database is busy, while there are [`REQUESTS_IN_ALL`].
+    fn keep_request(
+        &self,
+        visitor: Visitor<'_>,
+        request: &PendingRequest,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<RequestId, Self::Error>> + Send;
+
+    /// None when it is too old or belongs to another browser.
+    fn request(
+        &self,
+        id: RequestId,
+        browser: [u8; 32],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Option<PendingRequest>, Self::Error>> + Send;
+}

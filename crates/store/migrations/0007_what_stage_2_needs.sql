@@ -1,10 +1,11 @@
--- The tables and columns that tickets 10b to 18 need, made at once so that they can be built side by
--- side. Each part names the ticket that uses it. What a ticket finds missing goes into a file of its
--- own with the ticket's number (0011 for ticket 11, and 0010 for 10b), so that no two take the same.
+-- The tables and columns that tickets 10b to 18 need, made at once so that they can be built side
+-- by side. Each part names the ticket that uses it. What a ticket finds missing goes into a file of
+-- its own with the ticket's number (0011 for ticket 11, and 0010 for 10b), so that no two take the
+-- same.
 
 -- Every ticket -----------------------------------------------------------------------------------
--- What a `PATCH` changes counts its changes, so that a change meant for an earlier state is refused.
--- An app's number counts for everything it is connected by, its front check too.
+-- What a `PATCH` changes counts its changes, so that a change meant for an earlier state is
+-- refused. An app's number counts for everything it is connected by, its front check too.
 
 ALTER TABLE organizations ADD COLUMN version bigint NOT NULL DEFAULT 1;
 ALTER TABLE memberships ADD COLUMN version bigint NOT NULL DEFAULT 1;
@@ -15,9 +16,9 @@ ALTER TABLE agents ADD COLUMN version bigint NOT NULL DEFAULT 1;
 -- 10b, limits on tries ----------------------------------------------------------------------------
 
 -- How often something was tried, by what was tried or by where it came from. It is the same whether
--- the person exists or not, so nothing here points at one. An address and a network are only here as
--- hashes. It says until when it is kept with a name of its own: every try moves that later, which
--- `one_way` lets no `expires_at` do.
+-- the person exists or not, so nothing here points at one. An address and a network are only here
+-- as hashes. It says until when it is kept with a name of its own: every try moves that later,
+-- which `one_way` lets no `expires_at` do.
 CREATE TABLE tries (
     kind text NOT NULL CHECK (kind ~ '^[a-z_]{1,40}$'),
     what sha256 NOT NULL,
@@ -33,6 +34,12 @@ CREATE TABLE tries (
 
 CREATE INDEX tries_old ON tries (kept_until);
 
+-- From which network each was begun, as a hash, so that one network has no more than its share.
+ALTER TABLE pending_requests ADD COLUMN network sha256;
+ALTER TABLE passkey_steps ADD COLUMN network sha256;
+CREATE INDEX pending_requests_network ON pending_requests (network);
+CREATE INDEX passkey_steps_network ON passkey_steps (network);
+
 -- 11, OpenID Connect complete, and the runner of jobs ---------------------------------------------
 
 ALTER TABLE oidc_connections
@@ -43,9 +50,10 @@ ALTER TABLE oidc_connections
     -- Where it is told that someone signed out. Null for an app that cannot be told.
     ADD COLUMN tell_sign_out_address text CHECK (length(tell_sign_out_address) <= 2000);
 
--- A secret that the work needs, such as a link to send, sealed with the key ring. `data` is never one.
--- Whoever takes a job moves its `next_at` to when another may take it, so a copy of the program that
--- stops in the middle holds nothing up. A job that was given up is done, with its `last_error`.
+-- A secret that the work needs, such as a link to send, sealed with the key ring. `data` is never
+-- one. Whoever takes a job moves its `next_at` to when another may take it, so a copy of the
+-- program that stops in the middle holds nothing up. A job that was given up is done, with its
+-- `last_error`.
 ALTER TABLE jobs ADD COLUMN sealed bytea;
 
 CREATE OR REPLACE FUNCTION forget_job_data() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -58,9 +66,9 @@ $$;
 
 -- 12, passwords, codes and recovery ---------------------------------------------------------------
 
--- Six digits that were sent to an address. Their hash would show them to whoever reads the table, for
--- there are only a million, so they are sealed with the key ring. An address that nobody has gets a
--- row too, without a person.
+-- Six digits that were sent to an address. Their hash would show them to whoever reads the table,
+-- for there are only a million, so they are sealed with the key ring. An address that nobody has
+-- gets a row too, without a person.
 CREATE TABLE email_codes (
     id uuid PRIMARY KEY,
     -- The hash of the cookie of the browser that asked, and the only one that can use it.
@@ -78,8 +86,8 @@ CREATE TABLE email_codes (
 CREATE INDEX email_codes_person ON email_codes (person_id);
 CREATE INDEX email_codes_expired ON email_codes (expires_at);
 
--- What someone has proven while they are asked for the second step. It belongs to one browser and one
--- person, and is taken out when the session begins.
+-- What someone has proven while they are asked for the second step. It belongs to one browser and
+-- one person, and is taken out when the session begins.
 CREATE TABLE first_steps (
     id uuid PRIMARY KEY,
     browser_hash sha256 NOT NULL,
@@ -104,8 +112,8 @@ CREATE POLICY upkeep_removes ON second_steps FOR DELETE USING (
     scope_purpose() = 'upkeep' AND kind = 'totp' AND confirmed_at IS NULL
     AND created_at < now() - interval '1 day');
 
--- Whoever sends a link by mail makes it at that moment, so nobody else has ever seen it. One without
--- an address was printed at the machine itself, which only the operator can do.
+-- Whoever sends a link by mail makes it at that moment, so nobody else has ever seen it. One
+-- without an address was printed at the machine itself, which only the operator can do.
 ALTER TABLE recovery_links ADD COLUMN sent_to address;
 CREATE POLICY jobs_creates ON recovery_links FOR INSERT
     WITH CHECK (scope_purpose() = 'jobs' AND sent_to IS NOT NULL);
@@ -137,9 +145,9 @@ CREATE TABLE invitation_groups (
         ON DELETE CASCADE
 );
 
--- How an organization sends its own mail, such as invitations. What is sent to a person about how they
--- sign in goes through the server that whoever runs the machine has named, and never through this one:
--- an admin who could choose it would read the links and codes of everybody.
+-- How an organization sends its own mail, such as invitations. What is sent to a person about how
+-- they sign in goes through the server that whoever runs the machine has named, and never through
+-- this one: an admin who could choose it would read the links and codes of everybody.
 CREATE TABLE mail_settings (
     organization_id uuid PRIMARY KEY REFERENCES organizations,
     host text NOT NULL CHECK (length(host) BETWEEN 1 AND 253),
@@ -160,7 +168,6 @@ CREATE POLICY operator_changes ON person_emails FOR UPDATE USING (scope_purpose(
 
 -- 14, groups, roles, access and the audit log -----------------------------------------------------
 
--- Where the page with a person's apps leads.
 -- Rules that nobody can meet are refused whoever saves them (`Rules::fault` in `core` says which).
 -- They would shut the organization, its owners included.
 ALTER TABLE organizations ADD CONSTRAINT rules_can_be_met CHECK (
@@ -169,6 +176,7 @@ ALTER TABLE organizations ADD CONSTRAINT rules_can_be_met CHECK (
     AND (rules -> 'longest_hours') IS DISTINCT FROM '0'::jsonb
 );
 
+-- Where the page with a person's apps leads.
 ALTER TABLE apps ADD COLUMN launch_address text
     CHECK (length(launch_address) <= 2000 AND launch_address ~ '^https?://');
 
@@ -186,8 +194,8 @@ SELECT gen_random_uuid(), id, 'helper', 'Helper' FROM organizations;
 ALTER TABLE roles FORCE ROW LEVEL SECURITY;
 ALTER TABLE organizations FORCE ROW LEVEL SECURITY;
 
--- An app that its owner wants to open to another organization, until that one has answered. The titles
--- are what the other organization reads: it sees nothing else of the owner.
+-- An app that its owner wants to open to another organization, until that one has answered. The
+-- titles are what the other organization reads: it sees nothing else of the owner.
 CREATE TABLE app_offers (
     organization_id uuid NOT NULL REFERENCES organizations,
     app_id uuid NOT NULL,
@@ -210,12 +218,12 @@ CREATE TABLE front_checks (
     -- In small letters, and with its port when that is not the usual one.
     host text NOT NULL CONSTRAINT front_checks_host_key UNIQUE
         CHECK (length(host) <= 259 AND host ~ '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$'),
-    -- The proxy that may ask is known by a key, by where it asks from, or by both. Nobody is believed
-    -- without one of them.
+    -- The proxy that may ask is known by a key, by where it asks from, or by both. Nobody is
+    -- believed without one of them.
     proxy_key_hash sha256,
     proxy_networks text[] NOT NULL DEFAULT '{}',
-    -- Whether a request that arrives with one of our own headers is refused, since the proxy ought to
-    -- have removed it.
+    -- Whether a request that arrives with one of our own headers is refused, since the proxy ought
+    -- to have removed it.
     refuse_sent_headers boolean NOT NULL DEFAULT true,
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (organization_id, app_id),
@@ -303,8 +311,8 @@ CREATE TABLE approvals (
 CREATE INDEX approvals_of_organization ON approvals (organization_id, id);
 CREATE INDEX approvals_expired ON approvals (expires_at);
 
--- A key that may do less than the role of its agent. When it is only for named apps it stays so after
--- the last of them was removed, and is then good for none.
+-- A key that may do less than the role of its agent. When it is only for named apps it stays so
+-- after the last of them was removed, and is then good for none.
 ALTER TABLE keys
     ADD COLUMN read_only boolean NOT NULL DEFAULT false,
     ADD COLUMN only_named_apps boolean NOT NULL DEFAULT false,
@@ -328,9 +336,9 @@ ALTER TABLE audit_log
 
 -- 18, explain a sign-in ---------------------------------------------------------------------------
 
--- What happened on the way to an app, step by step, faults that the app was told included. It belongs
--- to the organization that the person came through, or as long as nobody is known, to the app's owner.
--- It never holds a secret, a code or a token.
+-- What happened on the way to an app, step by step, faults that the app was told included. It
+-- belongs to the organization that the person came through, or as long as nobody is known, to the
+-- app's owner. It never holds a secret, a code or a token.
 CREATE TABLE sign_in_steps (
     id uuid PRIMARY KEY,
     organization_id uuid NOT NULL REFERENCES organizations,
@@ -414,8 +422,8 @@ CREATE POLICY sign_in_removes ON first_steps FOR DELETE USING (scope_purpose() =
 -- The runner sends with them.
 CREATE POLICY jobs_reads ON mail_settings FOR SELECT USING (scope_purpose() = 'jobs');
 
--- The organization that an app is offered to reads the offer, and takes it out when it answers. Yes is
--- a row in `app_organizations`, which it can write for as long as the offer is there.
+-- The organization that an app is offered to reads the offer, and takes it out when it answers. Yes
+-- is a row in `app_organizations`, which it can write for as long as the offer is there.
 CREATE POLICY served ON app_offers FOR SELECT USING (served_organization_id = scope_organization());
 CREATE POLICY served_removes ON app_offers FOR DELETE
     USING (served_organization_id = scope_organization());

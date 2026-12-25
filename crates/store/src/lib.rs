@@ -23,6 +23,7 @@ mod explain;
 mod front_check;
 mod grants;
 mod groups;
+mod home;
 mod invitations;
 mod jobs;
 mod keys;
@@ -44,6 +45,7 @@ pub mod testing;
 mod tokens;
 mod tries;
 mod turns;
+mod waiting;
 #[cfg(test)]
 mod walls;
 

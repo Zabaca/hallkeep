@@ -135,9 +135,9 @@ fn implements_judged(text: &str) -> bool {
     words.windows(2).any(implements)
 }
 
-/// Whether anything outside of tests poses as the operator, under whatever name the type goes there.
-/// A module of tests ends at the bracket below its first letter, as `cargo fmt` writes it, and what
-/// comes after it is read again.
+/// Whether anything outside of tests poses as the operator, under whatever name the type goes
+/// there. A module of tests ends at the bracket below its first letter, as `cargo fmt` writes it,
+/// and what comes after it is read again.
 fn makes_an_operator(text: &str) -> bool {
     let mut lines = text.lines().peekable();
     while let Some(line) = lines.next() {

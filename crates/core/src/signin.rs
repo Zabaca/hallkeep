@@ -1,23 +1,11 @@
 //! What the sign-in pages read and keep. They judge, and the store does what it is told.
-//!
-//! What a browser holds is a random token in a cookie, of which only the hash is stored. A passkey
-//! step and a pending request are found only together with it, so neither goes on in another browser.
 
 use std::future::Future;
 
 use time::{Duration, OffsetDateTime};
 
-use crate::{AppId, FullySignedIn, Mention, PersonId, RequestId, Role, Session, StepId, Storage};
+use crate::{AppId, FullySignedIn, Mention, PersonId, Role, Session, Storage};
 
-/// How long a passkey may take, from asking for it to using it.
-pub const STEP_LASTS: Duration = Duration::minutes(5);
-/// How long someone has to finish signing in to what they came for.
-pub const REQUEST_LASTS: Duration = Duration::hours(1);
-/// How many requests wait for one browser, which is more than the tabs it opens at once. The oldest
-/// goes when there is another.
-pub const REQUESTS_OF_A_BROWSER: usize = 10;
-/// How many wait in all. Anyone can begin one, and they are not to fill the disk.
-pub const REQUESTS_IN_ALL: u32 = 20_000;
 /// How long a link from the machine itself is good for.
 pub const LINK_LASTS: Duration = Duration::hours(1);
 
@@ -54,26 +42,21 @@ pub struct NewInstallation {
     pub passkey: NewPasskey,
 }
 
-/// What someone was on their way to when they were asked to sign in.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PendingRequest {
-    /// None when it is a page of Hallkeep's own.
-    pub app: Option<Mention<AppId>>,
-    /// Where on this server it goes on once they are signed in: a path, to which `?request=` and
-    /// the id are added.
-    pub continue_at: String,
-    /// JSON for whoever goes on with it. Nothing else reads it.
-    pub data: String,
-}
-
 /// What a person sees of themselves.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Home {
     pub name: String,
     pub places: Vec<HomePlace>,
-    /// The titles of the apps they were given access to. Whether one opens is decided when it is
+    /// The apps they were given access to. Whether one opens is decided when it is
     /// opened: its organization can still ask for another proof.
-    pub apps: Vec<String>,
+    pub apps: Vec<HomeApp>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HomeApp {
+    pub title: String,
+    /// Where it is opened. Without one it is not on the page, once that has links (ticket 14).
+    pub launch_address: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -93,8 +76,8 @@ pub enum SignInRefusal {
     /// Its answer was wrong: the signature, the address it was given for, or no finger or PIN.
     PasskeyFailed,
     PersonDisabled,
-    /// They came through the outside login of an organization that they are no member of, or not any
-    /// more.
+    /// They came through the outside login of an organization that they are no member of, or not
+    /// any more.
     NotAMember,
 }
 
@@ -172,42 +155,6 @@ pub trait SignIns: Storage {
         becomes: &str,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
-
-    /// Keeps what is needed to check a passkey's answer, for [`STEP_LASTS`].
-    fn keep_step(
-        &self,
-        browser: [u8; 32],
-        data: &str,
-        now: OffsetDateTime,
-    ) -> impl Future<Output = Result<StepId, Self::Error>> + Send;
-
-    /// Takes it out, so that of any number of answers one is looked at. None when it was taken, is
-    /// too old, or belongs to another browser.
-    fn take_step(
-        &self,
-        id: StepId,
-        browser: [u8; 32],
-        now: OffsetDateTime,
-    ) -> impl Future<Output = Result<Option<String>, Self::Error>> + Send;
-
-    /// Keeps a request while the person signs in, for [`REQUEST_LASTS`]. `also` is what else the
-    /// browser is known by: all its requests together are at most [`REQUESTS_OF_A_BROWSER`].
-    /// Fails, as when the database is busy, while there are [`REQUESTS_IN_ALL`].
-    fn keep_request(
-        &self,
-        browser: [u8; 32],
-        also: &[[u8; 32]],
-        request: &PendingRequest,
-        now: OffsetDateTime,
-    ) -> impl Future<Output = Result<RequestId, Self::Error>> + Send;
-
-    /// None when it is too old or belongs to another browser.
-    fn request(
-        &self,
-        id: RequestId,
-        browser: [u8; 32],
-        now: OffsetDateTime,
-    ) -> impl Future<Output = Result<Option<PendingRequest>, Self::Error>> + Send;
 
     /// What this session may show of its person: see [`Session::tells_of`].
     fn home(&self, session: &Session) -> impl Future<Output = Result<Home, Self::Error>> + Send;

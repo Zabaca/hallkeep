@@ -1,5 +1,5 @@
-//! Approvals and agents, and what a program that speaks MCP starts (ticket 17). Its commands stand beside
-//! the others: `Command` in `commands` flattens this one.
+//! Approvals and agents, and what a program that speaks MCP starts (ticket 17). Its commands stand
+//! beside the others: `Command` in `commands` flattens this one.
 
 use clap::Subcommand;
 

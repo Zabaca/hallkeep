@@ -8,7 +8,7 @@ use axum::response::{IntoResponse, Response};
 use hallkeep_core::{
     Attempt, CameFrom, CodeIssued, ConnectedApp, Decision, Granted, Missing, NewCode,
     OrganizationId, PendingRequest, PersonId, REQUEST_LASTS, REQUESTS_OF_A_BROWSER, Reason,
-    Refused, RequestFault, RequestId, Session, Try, decide_access,
+    Refused, RequestFault, RequestId, Session, Try, Visitor, decide_access,
 };
 use hallkeep_keys::{Cookies, RandomToken, TokenKind, new_reference};
 use serde::{Deserialize, Serialize};
@@ -68,6 +68,8 @@ struct Turn {
     now: OffsetDateTime,
     returned: Option<Return>,
     from: Option<CameFrom>,
+    /// Who is signed in, once that is known.
+    person: Option<PersonId>,
 }
 
 /// Either a request to go on with, or an answer to the app that something is wrong with it.
@@ -261,6 +263,7 @@ impl<S: Storage, P: Pages> App<S, P> {
             now,
             returned: None,
             from: from.map(|Extension(from)| from),
+            person: None,
         }))
     }
 
@@ -286,6 +289,7 @@ impl<S: Storage, P: Pages> App<S, P> {
             returned: Some(returned),
             // Nothing more is kept for it.
             from: None,
+            person: None,
         }))
     }
 
@@ -351,7 +355,7 @@ impl<S: Storage, P: Pages> App<S, P> {
     }
 
     /// Lets the person in to the app, or sends them to what is missing.
-    async fn answer(&self, headers: &HeaderMap, turn: Turn) -> Result<Response, PageProblem> {
+    async fn answer(&self, headers: &HeaderMap, mut turn: Turn) -> Result<Response, PageProblem> {
         let cookie = Cookies::of(&turn.issuer).read(cookies(headers), TokenKind::Session);
         let session = match cookie {
             Some(cookie) => {
@@ -363,6 +367,7 @@ impl<S: Storage, P: Pages> App<S, P> {
         let Some(session) = session else {
             return self.sign_in(headers, &turn).await;
         };
+        turn.person = Some(session.person);
         let wanted = &turn.asked.wanted;
         let asked_at = turn.returned.map(|_| turn.asked.at);
         // Before they are asked to choose anything, which they would be asked again after signing in.
@@ -553,11 +558,13 @@ impl<S: Storage, P: Pages> App<S, P> {
             continue_at: CONTINUE.to_owned(),
             data: serde_json::to_string(&turn.asked).map_err(Failed::new)?,
         };
-        let (browser, also) = (kept_for.browser(), kept_for.also());
-        let kept = self
-            .storage
-            .keep_request(browser, &also, &request, turn.now)
-            .await;
+        let visitor = Visitor {
+            browser: kept_for.browser(),
+            also: &kept_for.also(),
+            from: turn.from,
+            person: turn.person,
+        };
+        let kept = self.storage.keep_request(visitor, &request, turn.now).await;
         let request = kept.map_err(Failed::stored::<S>)?;
         let mut response = redirect(&to(request))?;
         for cookie in kept_for.set(request.as_uuid(), REQUEST_LASTS, REQUESTS_OF_A_BROWSER) {

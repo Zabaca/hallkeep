@@ -1,7 +1,7 @@
 //! Limits on what anybody may try without having shown who they are (refusal R25, ticket 10b).
 //!
-//! Every place that takes such a try asks first, and says afterwards when it was a good one. What is
-//! asked is counted at once, so that many tries at the same moment do not all get past.
+//! Every place that takes such a try asks first, and says afterwards when it was a good one. What
+//! is asked is counted at once, so that many tries at the same moment do not all get past.
 
 use std::future::Future;
 use std::net::IpAddr;
@@ -16,8 +16,8 @@ use crate::Storage;
 pub struct CameFrom(pub IpAddr);
 
 /// What is tried. What only leaves something behind (a passkey asked for, a sign-in begun, the page
-/// about access, a code sent) never "works": it is counted each time. A failure at one holds back nothing else, so nobody loses their passkey to a
-/// stranger who guesses passwords.
+/// about access, a code sent) never "works": it is counted each time. A failure at one holds back
+/// nothing else, so nobody loses their passkey to a stranger who guesses passwords.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Try {
     /// Asking for a passkey, which leaves a row until it is answered.

@@ -249,9 +249,9 @@ impl SessionRow {
     /// Whether the person is still signed in as far as any of the organizations they belong to is
     /// concerned. It lets nobody in anywhere.
     ///
-    /// Each organization's rules are asked only about what counts there. Otherwise a session begun by
-    /// the outside login of one would last as long as another one allows, and tell of it. Rules that
-    /// nobody can meet close their own organization, and not the person's own page.
+    /// Each organization's rules are asked only about what counts there. Otherwise a session begun
+    /// by the outside login of one would last as long as another one allows, and tell of it. Rules
+    /// that nobody can meet close their own organization, and not the person's own page.
     pub fn is_open(&self, belongs_to: &[RulesRow], now: OffsetDateTime) -> bool {
         let signed_in = |rules: &Rules, counts: &dyn Fn(Proven) -> bool| {
             let mut fresh = self.fresh(rules, now).into_iter();

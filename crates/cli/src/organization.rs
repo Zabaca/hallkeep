@@ -1,5 +1,5 @@
-//! The organization's settings and rules, an app's roles, and opening an app to another (ticket 14). Its commands stand beside
-//! the others: `Command` in `commands` flattens this one.
+//! The organization's settings and rules, an app's roles, and opening an app to another (ticket
+//! 14). Its commands stand beside the others: `Command` in `commands` flattens this one.
 
 use clap::Subcommand;
 

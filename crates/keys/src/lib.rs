@@ -38,8 +38,8 @@ pub struct Keys {
     pub published: KeySet,
 }
 
-/// The keys as they are now, which whoever reads them again replaces. None until there are any. Each
-/// way in that signs or checks tokens gets one.
+/// The keys as they are now, which whoever reads them again replaces. None until there are any.
+/// Each way in that signs or checks tokens gets one.
 pub type KeysNow = watch::Receiver<Option<Arc<Keys>>>;
 
 /// The cryptography library could not do its work, such as finding no randomness. Nothing the

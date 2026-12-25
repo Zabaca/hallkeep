@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::Storage;
 
-/// A letter. Every part of it is private: who it is for, and the link or the code in it. So it waits
-/// sealed with the key ring, and shows itself in no log.
+/// A letter. Every part of it is private: who it is for, and the link or the code in it. So it
+/// waits sealed with the key ring, and shows itself in no log.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mail {
     pub to: String,

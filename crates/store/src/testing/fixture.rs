@@ -428,8 +428,9 @@ async fn side(
             .bind(hash().to_vec()),
     )
     .await;
-    // One of everything that the tickets of stage 2 keep. $1 is the organization, $2 the app, $3 the
-    // agent, $4 its key, $5 the group, $6 the invitation, $7 the member's membership and $8 a hash.
+    // One of everything that the tickets of stage 2 keep. $1 is the organization, $2 the app, $3
+    // the agent, $4 its key, $5 the group, $6 the invitation, $7 the member's membership and $8 a
+    // hash.
     for sql in [
         "INSERT INTO invitation_groups (organization_id, invitation_id, group_id) VALUES ($1, $6, $5)",
         "INSERT INTO mail_settings (organization_id, host, port, sender) VALUES ($1, 'mail.example.com', 587, 'login@example.com')",

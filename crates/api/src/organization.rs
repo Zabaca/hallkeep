@@ -1,4 +1,5 @@
-//! The organization's settings and rules, its apps' roles, and opening an app to another (ticket 14).
+//! The organization's settings and rules, its apps' roles, and opening an app to another (ticket
+//! 14).
 
 use hallkeep_core::OrganizationFailure;
 

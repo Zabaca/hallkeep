@@ -11,14 +11,14 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use hallkeep_core::{SignIns, Tries};
+use hallkeep_core::{Sessions, SignIns, Tries, Waiting};
 
 mod signing_in;
 
 /// What it needs of the database.
-pub trait Storage: SignIns + Tries + Clone + 'static {}
+pub trait Storage: SignIns + Waiting + Sessions + Tries + Clone + 'static {}
 
-impl<S: SignIns + Tries + Clone + 'static> Storage for S {}
+impl<S: SignIns + Waiting + Sessions + Tries + Clone + 'static> Storage for S {}
 
 /// A file of the console, as it is and compressed.
 struct File {

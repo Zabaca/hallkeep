@@ -1,5 +1,5 @@
-//! An organization's own settings and rules, its apps' roles, and which other organizations an app is
-//! open to (ticket 14).
+//! An organization's own settings and rules, its apps' roles, and which other organizations an app
+//! is open to (ticket 14).
 
 use crate::Storage;
 
