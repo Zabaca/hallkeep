@@ -284,7 +284,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
         let (stop, stopped) = oneshot::channel::<()>();
-        let told = async { stopped.await.unwrap() };
+        let told = async { stopped.await.unwrap_or_default() };
         let ended = tokio::spawn(run(listener, router, limits, came_from, told));
         Running {
             address,

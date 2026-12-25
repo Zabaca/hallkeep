@@ -59,20 +59,20 @@ pub async fn find<S: Storage>(
         ));
     }
     let hash = *cookie.hash().as_bytes();
-    let known = app.limiter.knows(&hash);
+    let known = app.callers.knows(&hash);
     if known {
         spend(app, hash, now).await?;
     }
     let session = app.storage.session(hash, now).await.map_err(failed)?;
     let Some(session) = session else {
-        app.limiter.forget(&hash);
+        app.callers.forget(&hash);
         return Err(Problem::new(
             Code::SignInMissing,
             "The session that this browser holds is over.",
             "Sign in at Hallkeep's own address, then send this again.",
         ));
     };
-    app.limiter.let_in(hash, now);
+    app.callers.let_in(hash, now);
     if !known {
         spend(app, hash, now).await?;
     }
@@ -104,7 +104,7 @@ async fn agent<S: Storage>(
         malformed(wrong.to_string(), fix)
     })?;
     let hash = *hash.as_bytes();
-    let known = app.limiter.knows(&hash);
+    let known = app.callers.knows(&hash);
     if known {
         spend(app, hash, now).await?;
     }
@@ -127,10 +127,10 @@ async fn agent<S: Storage>(
     }
     let by = decide_key(&app.storage, hash, now).await;
     let by = by.map_err(failed)?.inspect_err(|_| {
-        app.limiter.forget(&hash);
+        app.callers.forget(&hash);
     })?;
     app.storage.it_worked(attempt, now).await.map_err(failed)?;
-    let to_note = app.limiter.let_in(hash, now);
+    let to_note = app.callers.let_in(hash, now);
     if !known {
         spend(app, hash, now).await?;
     }
@@ -147,19 +147,18 @@ async fn spend<S: Storage>(
     hash: [u8; 32],
     now: OffsetDateTime,
 ) -> Result<(), Problem> {
-    let taken = app.limiter.take(&app.storage, hash, now).await;
-    taken.map_err(failed)?.map_err(|_| too_much())
-}
-
-fn too_much() -> Problem {
-    Problem {
-        retry_after: Some(1),
+    let may_ask = app.storage.may_ask(hash, now).await.map_err(failed)?;
+    let MayTry::After(wait) = may_ask else {
+        return Ok(());
+    };
+    Err(Problem {
+        retry_after: Some(wait.whole_seconds().max(1).unsigned_abs()),
         ..Problem::new(
             Code::TooManyRequests,
             "This caller asks for more than 10 things a second, after 100 at once.",
             "Wait a second, then go on more slowly. Nothing was changed by this request.",
         )
-    }
+    })
 }
 
 pub fn failed(error: impl Into<Failure>) -> Problem {

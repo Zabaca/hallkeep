@@ -145,13 +145,13 @@ impl Try {
                 longest: Duration::minutes(15),
                 forgotten: Duration::DAY,
             }),
-            ..network(300, Duration::seconds(20))
+            ..network(500, Duration::seconds(20))
         };
         match self {
             Self::PasskeyAsked | Self::SignInBegun => network(1000, Duration::milliseconds(200)),
-            Self::NoAccessPage => network(300, Duration::seconds(2)),
+            Self::NoAccessPage => network(500, Duration::seconds(2)),
             // Each that does not work is an entry in the audit log.
-            Self::PasskeyAnswered => network(300, Duration::seconds(10)),
+            Self::PasskeyAnswered => network(500, Duration::seconds(10)),
             Self::Link => network(100, Duration::seconds(10)),
             Self::UnknownKey => secret(Duration::SECOND),
             Self::AppSecret | Self::ProxyKey => secret(Duration::seconds(10)),
@@ -240,24 +240,13 @@ pub trait Tries: Storage {
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
 
-/// What a caller of the API was given of [`ASKS`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Given {
-    /// For so many requests, one at least.
-    Requests(u32),
-    /// Nothing before this has passed.
-    After(Duration),
-}
-
 pub trait Asking: Storage {
-    /// Takes from [`ASKS`] of a key or session that was let in, by its hash, for up to `most` requests
-    /// that wait. So many at once ask the database once.
-    fn take_requests(
+    /// Takes one from [`ASKS`] of a key or session that was let in, by its hash.
+    fn may_ask(
         &self,
         caller: [u8; 32],
-        most: u32,
         now: OffsetDateTime,
-    ) -> impl Future<Output = Result<Given, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<MayTry, Self::Error>> + Send;
 }
 
 #[cfg(test)]

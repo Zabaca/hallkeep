@@ -4,15 +4,16 @@
 
 #![cfg(test)]
 
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use hallkeep_core::{
-    Acting, AppChange, AppId, ClaimsAsked, CodeIssued, CodeTaken, Connections, Decision,
-    EntryFilter, Granted, Key, KeyId, Management, NewCode, NewKey, NotAllowed, Page,
-    PendingRequest, PersonId, Ref, Role, SessionId, Sessions, SignedInBy, Through, Waiting,
-    decide_access, decide_again, decide_inside, decide_key,
+    Acting, AppChange, AppId, Attempt, CameFrom, ClaimsAsked, CodeIssued, CodeTaken, Connections,
+    Decision, EntryFilter, Granted, Key, KeyId, KeyStorage, Management, MayTry, NewCode, NewKey,
+    NotAllowed, Page, PendingRequest, PersonId, Ref, Role, SessionId, Sessions, SignedInBy,
+    Through, Tries, Try, Waiting, decide_access, decide_again, decide_inside, decide_key,
 };
 use hallkeep_store::testing::{Fixture, Side, end_membership};
 use hallkeep_store::{Error, Result, Store};
@@ -36,7 +37,11 @@ struct Visitor {
     app: AppId,
     cookie: [u8; 32],
     session: SessionId,
+    from: CameFrom,
 }
+
+/// Where the one machine is that never stops. A's admin works in the same place.
+const STRANGER: CameFrom = CameFrom(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 1)));
 
 fn cookie() -> [u8; 32] {
     let halves = [Uuid::now_v7().into_bytes(), Uuid::now_v7().into_bytes()];
@@ -46,7 +51,7 @@ fn cookie() -> [u8; 32] {
 /// The members of both organizations, and the admin of A, who makes changes at the same time.
 async fn visitors(fixture: &Fixture) -> [Visitor; 3] {
     let (store, now) = (&fixture.store, OffsetDateTime::now_utc());
-    let visitor = async |side: &Side, person| {
+    let visitor = async |side: &Side, person, from| {
         let cookie = cookie();
         let session = store.start_session(person, SignedInBy::Passkey, cookie, now);
         Visitor {
@@ -54,13 +59,15 @@ async fn visitors(fixture: &Fixture) -> [Visitor; 3] {
             app: side.app,
             cookie,
             session: session.await.unwrap().unwrap(),
+            from,
         }
     };
+    let elsewhere = |last| CameFrom([192, 0, 2, last].into());
     let (a, b) = (&fixture.a, &fixture.b);
     [
-        visitor(a, a.admin.person).await,
-        visitor(a, a.member.person).await,
-        visitor(b, b.member.person).await,
+        visitor(a, a.admin.person, STRANGER).await,
+        visitor(a, a.member.person, elsewhere(1)).await,
+        visitor(b, b.member.person, elsewhere(2)).await,
     ]
 }
 
@@ -111,6 +118,18 @@ async fn give_code(
 /// another browser. This browser had a session too, which ends.
 async fn sign_in(store: &Store, who: Visitor) -> Result<()> {
     let (now, new) = (OffsetDateTime::now_utc(), cookie());
+    for what in [Try::SignInBegun, Try::PasskeyAsked, Try::PasskeyAnswered] {
+        let attempt = Attempt {
+            what,
+            about: None,
+            from: Some(who.from),
+            session: Some(who.cookie),
+        };
+        assert_eq!(store.may_try(attempt, now).await?, MayTry::Now);
+        if what == Try::PasskeyAnswered {
+            store.it_worked(attempt, now).await?;
+        }
+    }
     let start = |cookie| store.start_session(who.person, SignedInBy::Passkey, cookie, now);
     let before = start(cookie()).await?.unwrap();
     start(new).await?.unwrap();
@@ -792,4 +811,205 @@ async fn keys_that_read_are_ended() -> bool {
 #[tokio::test(flavor = "multi_thread")]
 async fn as_many_keys_as_there_can_be_that_read_are_ended_at_once() {
     soon_enough(async || keys_that_read_are_ended().await).await;
+}
+
+/// One thing that a stranger can have Hallkeep do, as each way in does it. Says whether it was done.
+async fn stranger_tries(store: &Store, turn: usize, from: CameFrom) -> Result<bool> {
+    let (now, made_up) = (OffsetDateTime::now_utc(), cookie());
+    let what = [
+        Try::SignInBegun,
+        Try::PasskeyAsked,
+        Try::UnknownKey,
+        Try::Password,
+        Try::PasskeyAnswered,
+    ][turn % 5];
+    let about: Option<&[u8]> = match what {
+        Try::UnknownKey => Some(&made_up),
+        Try::Password => Some(b"admin@example.com"),
+        _ => None,
+    };
+    let attempt = Attempt {
+        what,
+        about,
+        from: Some(from),
+        // As if they had been here before.
+        session: turn.is_multiple_of(2).then_some(made_up),
+    };
+    if store.may_try(attempt, now).await? != MayTry::Now {
+        return Ok(false);
+    }
+    match what {
+        Try::SignInBegun => {
+            let request = PendingRequest {
+                app: None,
+                continue_at: "/console".to_owned(),
+                data: "{}".to_owned(),
+            };
+            let visitor = hallkeep_core::Visitor {
+                browser: made_up,
+                also: &[],
+                from: Some(from),
+                person: None,
+            };
+            store.keep_request(visitor, &request, now).await?;
+        }
+        Try::PasskeyAsked => {
+            store.keep_step(made_up, Some(from), "{}", now).await?;
+        }
+        Try::UnknownKey => assert_eq!(store.key_row(made_up).await?, None),
+        _ => {}
+    }
+    Ok(true)
+}
+
+/// What an admin does in the console to end a key: their session, their organization, the list, the end.
+async fn end_one(store: &Store, a: &Side, cookie: [u8; 32], key: KeyId) -> Duration {
+    let (started, now) = (Instant::now(), OffsetDateTime::now_utc());
+    let session = store.session(cookie, now).await.unwrap().unwrap();
+    let by = inside(store, a, session.person, session.id).await;
+    store.keys(&by, first(200)).await.unwrap();
+    store.end_key(&by, key, now).await.unwrap();
+    started.elapsed()
+}
+
+/// Refusal R25: one machine tries all there is, for as long as it likes, over two copies. Meanwhile
+/// others sign in and open apps, one of them at the same address, and an admin ends a stolen key.
+async fn one_machine_tries_everything() -> bool {
+    let fixture = Fixture::create().await;
+    let (a, copies) = (&fixture.a, copies(&fixture, 2).await);
+    let here = visitors(&fixture).await;
+    let key = key_id(&copies[0], &key(&fixture, 0).await).await;
+    let over = Arc::new(AtomicBool::new(false));
+    let (done, refused) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let mut flood = JoinSet::new();
+    for number in 0..600 {
+        let store = copies[number % 2].clone();
+        let (over, done, refused) = (over.clone(), done.clone(), refused.clone());
+        flood.spawn(async move {
+            let mut turn = number;
+            while !over.load(Ordering::Relaxed) {
+                turn += 1;
+                match stranger_tries(&store, turn, STRANGER).await {
+                    Ok(true) => done.fetch_add(1, Ordering::Relaxed),
+                    _ => refused.fetch_add(1, Ordering::Relaxed),
+                };
+                // The way there and back.
+                sleep(Duration::from_millis(5)).await;
+            }
+        });
+    }
+    let took = std::sync::Mutex::new(Duration::ZERO);
+    let busy = async {
+        sleep(Duration::from_millis(1500)).await;
+        *took.lock().unwrap() = end_one(&copies[1], a, here[0].cookie, key).await;
+    };
+    let good = compare("one machine that tries everything", here, &copies, busy).await;
+    over.store(true, Ordering::Relaxed);
+    flood.join_all().await;
+    let took = *took.lock().unwrap();
+    let count = async |table: &str| {
+        let count = format!("SELECT count(*) FROM {table}");
+        fixture.database.value(count).await
+    };
+    println!(
+        "it did {done:?} things and was refused {refused:?} times; an admin's end took {took:?}; {} rows of tries, {} requests and {} steps are kept",
+        count("tries").await,
+        count("pending_requests").await,
+        count("passkey_steps").await,
+    );
+    good && took < Duration::from_secs(1)
+}
+
+async fn key_id(store: &Store, hash: &[u8; 32]) -> KeyId {
+    let row = store.key_row(*hash).await.unwrap();
+    row.unwrap().id
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_machine_that_never_stops_trying_is_in_nobodys_way() {
+    soon_enough(async || one_machine_tries_everything().await).await;
+}
+
+/// Refusal R25: 30,000 made-up keys at once, from one machine or from many.
+async fn made_up_keys(networks: usize) -> bool {
+    let fixture = Fixture::create().await;
+    let (a, copies) = (&fixture.a, copies(&fixture, 2).await);
+    let admin = visitors(&fixture).await[0];
+    let mut stolen = Vec::new();
+    for number in 0..5 {
+        stolen.push(key_id(&copies[0], &key(&fixture, number).await).await);
+    }
+    let started = Instant::now();
+    let mut flood = JoinSet::new();
+    for number in 0..30_000 {
+        let store = copies[number % 2].clone();
+        let network = u32::try_from(number % networks).unwrap();
+        let from = CameFrom(Ipv4Addr::from_bits(0x0a00_0000 + network).into());
+        // 2 is a key.
+        flood.spawn(async move { stranger_tries(&store, 2, from).await });
+    }
+    let mut longest = Duration::ZERO;
+    for (number, key) in stolen.into_iter().enumerate() {
+        longest = longest.max(end_one(&copies[number % 2], a, admin.cookie, key).await);
+        sleep(EACH).await;
+    }
+    let done = flood.join_all().await;
+    let looked_up = done.iter().filter(|one| **one == Ok(true)).count();
+    println!(
+        "30,000 made-up keys from {networks} networks: {looked_up} were looked up, all were answered in {:?}, and of 5 ends the longest took {longest:?}",
+        started.elapsed()
+    );
+    longest < Duration::from_secs(1)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn made_up_keys_do_not_hold_up_an_admins_end() {
+    for networks in [1, 3000] {
+        soon_enough(async || made_up_keys(networks).await).await;
+    }
+}
+
+/// 500 people behind one address, new to their browsers, who all come at the same moment, each on the
+/// way to two apps, and are asked for their passkey twice. Nobody is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_office_behind_one_address_signs_in_at_once() {
+    let _alone = ONE_AT_A_TIME.lock().await;
+    let fixture = Fixture::create().await;
+    let copies = copies(&fixture, 2).await;
+    let started = Instant::now();
+    let mut office = JoinSet::new();
+    for person in 0..500 {
+        let store = copies[person % 2].with_patience(Duration::from_secs(3));
+        office.spawn(async move {
+            let (started, address) = (Instant::now(), format!("person{person}@example.com"));
+            for (what, times) in [
+                (Try::SignInBegun, 2),
+                (Try::PasskeyAsked, 2),
+                (Try::PasskeyAnswered, 1),
+                (Try::Password, 1),
+            ] {
+                for _ in 0..times {
+                    let about = (what == Try::Password).then_some(address.as_bytes());
+                    let attempt = Attempt {
+                        what,
+                        about,
+                        from: Some(STRANGER),
+                        session: None,
+                    };
+                    let now = OffsetDateTime::now_utc();
+                    let may = store.may_try(attempt, now).await;
+                    assert_eq!(may, Ok(MayTry::Now), "{what:?} of {person}");
+                    if [Try::PasskeyAnswered, Try::Password].contains(&what) {
+                        store.it_worked(attempt, now).await.unwrap();
+                    }
+                }
+            }
+            started.elapsed()
+        });
+    }
+    let longest = office.join_all().await.into_iter().max().unwrap();
+    println!(
+        "500 people from one address, 6 tries each over 2 copies: {:?}, and {longest:?} for the slowest",
+        started.elapsed()
+    );
 }

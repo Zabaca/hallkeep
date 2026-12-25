@@ -25,6 +25,8 @@ use crate::setup::ANSWER_WAIT;
 /// How many changes of one organization can wait, and how much of one key or session that goes in turn.
 /// One key may send 100 at once.
 const MOST: usize = 100;
+/// The same for one network, which can be an office whose people all come at once.
+const MOST_OF_A_NETWORK: usize = 500;
 /// Ends go before changes for this long, and then one change goes first. Otherwise a key that ends
 /// things without a pause would keep everyone else from changing anything.
 const ENDS_ALONE: Duration = Duration::from_millis(500);
@@ -114,7 +116,11 @@ impl Line {
                 }
             },
         };
-        if waiting.len() >= MOST {
+        let most = match caller {
+            Some(Caller::Network(_)) => MOST_OF_A_NETWORK,
+            _ => MOST,
+        };
+        if waiting.len() >= most {
             return Err(Error::Busy);
         }
         waiting.push_back(new);

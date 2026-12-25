@@ -1,31 +1,34 @@
 //! Limits on tries (ticket 10b).
 //!
 //! They are counted in the database, so they hold over all copies of the program. Counting must not
-//! become the way to keep Hallkeep busy, so three things keep it small:
+//! become the way to keep Hallkeep busy, so four things keep it small:
 //!
 //! - What the database said has to wait is remembered here until then, for a few seconds at most, and
 //!   is refused without asking again. That something may be tried is never remembered, but for a
 //!   secret that worked a moment ago.
-//! - What is counted waits in a line that has half of the connections it works over, in which each
-//!   network goes in turn and someone who is known goes first.
+//! - What comes at once for the same count is counted together, so an office whose people all come at
+//!   nine, or a machine that never stops, is one statement after the other and not thousands.
+//! - Counting waits in a line that has half of the connections it works over, in which each network
+//!   goes in turn and someone who is known goes first.
 //! - Refusals are counted here, and written to the audit log now and then as one entry.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use aws_lc_rs::digest::{SHA256, digest};
 use hallkeep_core::{
-    ASKS, Actor, Asking, Attempt, CameFrom, Event, Given, Growing, MayTry, OWN_TRIES, PersonId,
-    Rate, Tries, Try,
+    ASKS, Actor, Asking, Attempt, CameFrom, Event, Growing, MayTry, OWN_TRIES, PersonId, Rate,
+    Tries, Try,
 };
 use time::{Duration, OffsetDateTime};
-use tokio::time::Instant;
+use tokio::sync::oneshot;
+use tokio::time::{Instant, timeout};
 use uuid::Uuid;
 
 use crate::error::{Error, Result};
 use crate::keys::UNKNOWN_KEYS;
 use crate::scope::{Limits, System, Tx};
-use crate::turns::Caller;
+use crate::turns::{Caller, Turn};
 use crate::{Lane, Store};
 
 /// How long it is remembered that something has to wait. It can have been let off since, by another
@@ -37,6 +40,9 @@ const GOOD_FOR: Duration = Duration::minutes(5);
 const NO_ROOM: Duration = Duration::SECOND;
 /// How many of each are remembered. With more, all are forgotten, and the database is asked again.
 const MOST: usize = 10_000;
+
+/// What something is counted under: its kind, and the hash of what it is.
+type Count = (&'static str, [u8; 32]);
 
 /// The hash of something with what kind of thing it is, so that no two kinds are ever the same.
 fn hashed(kind: &str, parts: &[&[u8]]) -> [u8; 32] {
@@ -52,7 +58,7 @@ fn hashed(kind: &str, parts: &[&[u8]]) -> [u8; 32] {
     hash
 }
 
-fn secret(what: Try, about: &[u8]) -> (&'static str, [u8; 32]) {
+fn secret(what: Try, about: &[u8]) -> Count {
     (what.as_str(), hashed("secret", &[about]))
 }
 
@@ -80,45 +86,59 @@ fn plain(about: &[u8]) -> Vec<u8> {
     text.map_or_else(|_| about.to_vec(), String::into_bytes)
 }
 
-#[derive(Clone, Copy)]
-enum Limit {
-    Rate(Rate),
-    Growing(Growing),
+/// All that a try counts for.
+struct Counts {
+    /// First, so that whoever sends thousands about different things is stopped by this one.
+    rates: Vec<(Count, Rate)>,
+    growing: Option<(Count, Growing)>,
+    /// Who waits for their turn to be counted, and where.
+    line: Line,
 }
 
-/// One of the things that a try counts for.
+/// Where counting waits for its turn.
 #[derive(Clone, Copy)]
-struct Counted {
-    kind: &'static str,
-    what: [u8; 32],
-    limit: Limit,
+enum Line {
+    /// With all that is tried, over the connections for signing in.
+    Trying(Caller),
+    /// With the look-ups of keys in this line, over the connections for those.
+    Calling(Uuid, Option<Caller>),
 }
 
-/// All that a try counts for, in the order in which their rows are locked. The network is last: it is
-/// what most others wait for.
-fn counted(attempt: &Attempt<'_>, known: Option<PersonId>) -> Vec<Counted> {
-    let limits = attempt.what.limits();
-    let one = |what, limit| Counted {
-        kind: attempt.what.as_str(),
-        what,
-        limit,
-    };
-    let place = known.map_or_else(|| network(attempt.from), person);
-    let about = attempt.about.map(plain);
-    let mut all = Vec::with_capacity(3);
-    if let (Some(about), Some(growing)) = (&about, limits.of_one) {
-        let what = hashed("one", &[&place, about]);
-        all.push(one(what, Limit::Growing(growing)));
+impl Counts {
+    fn of(attempt: &Attempt<'_>, known: Option<PersonId>) -> Self {
+        let limits = attempt.what.limits();
+        let kind = attempt.what.as_str();
+        let place = known.map_or_else(|| network(attempt.from), person);
+        let about = attempt.about.map(plain);
+        let mut rates = Vec::with_capacity(2);
+        if known.is_some() {
+            rates.push(((kind, place), OWN_TRIES));
+        } else {
+            rates.push(((kind, place), limits.of_network));
+            if let (Some(about), Some(rate)) = (&about, limits.of_person) {
+                rates.push(((kind, hashed("everywhere", &[about])), rate));
+            }
+        }
+        let growing = about.zip(limits.of_one);
+        let growing =
+            growing.map(|(about, growing)| ((kind, hashed("one", &[&place, &about])), growing));
+        let caller = known.map_or(Caller::Network(place), Caller::Person);
+        let line = if attempt.what == Try::UnknownKey {
+            Line::Calling(UNKNOWN_KEYS, Some(caller))
+        } else {
+            Line::Trying(caller)
+        };
+        Self {
+            rates,
+            growing,
+            line,
+        }
     }
-    if known.is_some() {
-        all.push(one(place, Limit::Rate(OWN_TRIES)));
-        return all;
+
+    fn all(&self) -> impl Iterator<Item = Count> {
+        let rates = self.rates.iter().map(|(count, _)| *count);
+        rates.chain(self.growing.map(|(count, _)| count))
     }
-    if let (Some(about), Some(rate)) = (&about, limits.of_person) {
-        all.push(one(hashed("everywhere", &[about]), Limit::Rate(rate)));
-    }
-    all.push(one(place, Limit::Rate(limits.of_network)));
-    all
 }
 
 /// What this copy of the program remembers between tries.
@@ -128,12 +148,29 @@ pub(crate) struct Memory(Mutex<Remembered>);
 #[derive(Default)]
 struct Remembered {
     /// What has to wait, until when, and until when this is believed.
-    held: HashMap<(&'static str, [u8; 32]), (OffsetDateTime, OffsetDateTime)>,
+    held: HashMap<Count, (OffsetDateTime, OffsetDateTime)>,
     /// Secrets that worked, and until when they are not counted.
-    good: HashMap<(&'static str, [u8; 32]), OffsetDateTime>,
+    good: HashMap<Count, OffsetDateTime>,
     /// How many tries of a secret were counted of which nobody has said how they went.
-    open: HashMap<(&'static str, [u8; 32]), u32>,
+    open: HashMap<Count, u32>,
     refused: HashMap<&'static str, u32>,
+    /// What waits to be counted together. It is there for as long as someone sees to it.
+    together: HashMap<Count, Together>,
+    /// The cookies that wait to be looked up. None when nobody looks any up.
+    asked: Option<Vec<Asked>>,
+}
+
+type Asked = ([u8; 32], oneshot::Sender<Result<Option<PersonId>>>);
+
+#[derive(Default)]
+struct Together {
+    /// Tries, each with its moment. What holds one back is told until when.
+    takes: Vec<(
+        OffsetDateTime,
+        oneshot::Sender<Result<Option<OffsetDateTime>>>,
+    )>,
+    /// Those that worked, which do not count.
+    returns: Vec<oneshot::Sender<Result<()>>>,
 }
 
 impl Memory {
@@ -141,29 +178,26 @@ impl Memory {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// How long this try has to wait, as far as is known here.
-    fn held(&self, counted: &[Counted], now: OffsetDateTime) -> Option<OffsetDateTime> {
+    /// Until when any of these has to wait, as far as is known here.
+    fn held(
+        &self,
+        counts: impl Iterator<Item = Count>,
+        now: OffsetDateTime,
+    ) -> Option<OffsetDateTime> {
         let held = &self.lock().held;
-        let until = counted.iter().filter_map(|one| {
-            let (until, believed) = held.get(&(one.kind, one.what))?;
+        let until = counts.filter_map(|count| {
+            let (until, believed) = held.get(&count)?;
             (now < *until && now < *believed).then_some(*until)
         });
         until.max()
     }
 
-    fn hold(&self, one: &Counted, until: OffsetDateTime, now: OffsetDateTime) {
+    fn hold(&self, count: Count, until: OffsetDateTime, now: OffsetDateTime) {
         let held = &mut self.lock().held;
         if held.len() >= MOST {
             held.clear();
         }
-        held.insert((one.kind, one.what), (until, now + REMEMBERED));
-    }
-
-    fn let_off(&self, counted: &[Counted]) {
-        let held = &mut self.lock().held;
-        for one in counted {
-            held.remove(&(one.kind, one.what));
-        }
+        held.insert(count, (until, now + REMEMBERED));
     }
 
     /// A secret that works no more is counted again.
@@ -176,87 +210,150 @@ impl Memory {
         let refused = &mut self.lock().refused;
         let count = refused.entry(what.as_str()).or_default();
         *count = count.saturating_add(1);
-        // Whole seconds, and never too few.
-        MayTry::After(Duration::seconds(wait.whole_seconds() + 1))
+        after(wait)
+    }
+
+    /// Adds something to what is counted together. Whether nobody sees to it yet.
+    fn join(&self, count: Count, add: impl FnOnce(&mut Together)) -> bool {
+        let together = &mut self.lock().together;
+        let is_first = !together.contains_key(&count);
+        add(together.entry(count).or_default());
+        is_first
+    }
+
+    /// Whether anything waits to be counted. If not, nobody sees to it any more.
+    fn is_waited_for(&self, count: Count) -> bool {
+        let together = &mut self.lock().together;
+        let there = together.get(&count);
+        let waits = there.is_some_and(|all| !(all.takes.is_empty() && all.returns.is_empty()));
+        if !waits {
+            together.remove(&count);
+        }
+        waits
+    }
+
+    fn waiting(&self, count: Count) -> Together {
+        let there = &mut self.lock().together;
+        there
+            .get_mut(&count)
+            .map(std::mem::take)
+            .unwrap_or_default()
     }
 }
 
+/// In whole seconds, and never too few.
+fn after(wait: Duration) -> MayTry {
+    MayTry::After(Duration::seconds(wait.whole_seconds() + 1))
+}
+
 impl Tx<System> {
-    /// Counts one more for this, or says until when it has to wait, and then counts nothing.
-    async fn count(
+    /// Takes up to `most` of what there is at this rate. Says how many, and when there is another
+    /// one. What is not taken is not counted.
+    async fn take(
         &mut self,
-        one: &Counted,
+        (kind, what): Count,
+        rate: Rate,
+        most: usize,
         now: OffsetDateTime,
-    ) -> Result<Option<OffsetDateTime>> {
-        // `held_until` can be long past: a rate has as much left as that is ago.
-        let done = match one.limit {
-            Limit::Rate(rate) => {
-                sqlx::query(
-                    "INSERT INTO tries AS t (kind, what, held_until, kept_until)
-                    VALUES ($1, $2, $3::timestamptz - $4::interval + $5::interval,
-                        $3::timestamptz + $5::interval)
-                    ON CONFLICT (kind, what) DO UPDATE SET
-                        held_until = greatest(t.held_until, excluded.held_until - $5::interval)
-                            + $5::interval,
-                        kept_until = greatest(t.kept_until, $3::timestamptz) + $5::interval
-                    WHERE t.held_until <= $3",
-                )
-                .bind(one.kind)
-                .bind(one.what.as_slice())
-                .bind(now)
-                .bind(rate.every * rate.at_once.saturating_sub(1))
-                .bind(rate.every)
-            }
-            // Those that come at once do so in no order, so what holds nothing back is no time at all.
-            Limit::Growing(growing) => {
-                sqlx::query(
-                    "INSERT INTO tries AS t (kind, what, counted, held_until, kept_until)
-                    VALUES ($1, $2, 1, '-infinity', $3::timestamptz + $7::interval)
-                    ON CONFLICT (kind, what) DO UPDATE SET (counted, held_until, kept_until) = (
-                        SELECT tried,
-                            CASE WHEN wait > interval '0' THEN $3::timestamptz + wait
-                                ELSE '-infinity' END,
-                            $3::timestamptz + wait + $7::interval
-                        FROM (SELECT CASE WHEN t.kept_until <= $3 THEN 1 ELSE t.counted + 1 END) AS a (tried),
-                            LATERAL (SELECT CASE WHEN tried < $4 THEN interval '0'
-                                ELSE least($5::interval * power(2, least(tried - $4, 30)), $6::interval)
-                                END) AS b (wait))
-                    WHERE t.held_until <= $3",
-                )
-                .bind(one.kind)
-                .bind(one.what.as_slice())
-                .bind(now)
-                .bind(i32::try_from(growing.free).unwrap_or(i32::MAX))
-                .bind(growing.first)
-                .bind(growing.longest)
-                .bind(growing.forgotten)
-            }
-        };
-        if done.execute(self.connection()).await?.rows_affected() == 1 {
-            return Ok(None);
+    ) -> Result<(usize, OffsetDateTime)> {
+        // `held_until` can be long past: there is as much left as that is ago. `counted` is how many
+        // this gives.
+        let taken: Option<(i32, OffsetDateTime)> = sqlx::query_as(
+            "INSERT INTO tries AS t (kind, what, counted, held_until, kept_until)
+            SELECT $1, $2, given, now - so_many + given * every, now + given * every
+            FROM (SELECT $3::timestamptz, $4::interval, $5::interval, least($6, $7))
+                AS a (now, every, so_many, given)
+            ON CONFLICT (kind, what) DO UPDATE SET (counted, held_until, kept_until) = (
+                SELECT given, since + given * $4::interval,
+                    since + given * $4::interval + $5::interval
+                FROM (SELECT greatest(t.held_until, $3::timestamptz - $5::interval)) AS b (since),
+                    LATERAL (SELECT least($6, 1 + floor(extract(epoch FROM $3::timestamptz - since)
+                        / extract(epoch FROM $4::interval)))::integer) AS c (given))
+            WHERE t.held_until <= $3
+            RETURNING counted, held_until",
+        )
+        .bind(kind)
+        .bind(what.as_slice())
+        .bind(now)
+        .bind(rate.every)
+        .bind(rate.every * rate.at_once.saturating_sub(1))
+        .bind(i32::try_from(most).unwrap_or(i32::MAX))
+        .bind(i32::try_from(rate.at_once).unwrap_or(i32::MAX))
+        .fetch_optional(self.connection())
+        .await?;
+        match taken {
+            Some((given, until)) => Ok((usize::try_from(given).unwrap_or(0), until)),
+            None => Ok((0, self.held_until((kind, what)).await?)),
         }
-        let until =
-            sqlx::query_scalar("SELECT held_until FROM tries WHERE kind = $1 AND what = $2");
-        let until = until.bind(one.kind).bind(one.what.as_slice());
-        Ok(Some(until.fetch_one(self.connection()).await?))
     }
 
-    /// One that worked does not count. What it is about begins anew: whoever that is, they are here.
-    async fn uncount(&mut self, one: &Counted) -> Result<()> {
-        let done = match one.limit {
-            Limit::Rate(rate) => sqlx::query(
-                "UPDATE tries SET held_until = held_until - $3::interval,
-                    kept_until = kept_until - $3::interval
-                WHERE kind = $1 AND what = $2",
-            )
-            .bind(one.kind)
-            .bind(one.what.as_slice())
-            .bind(rate.every),
-            Limit::Growing(_) => sqlx::query("DELETE FROM tries WHERE kind = $1 AND what = $2")
-                .bind(one.kind)
-                .bind(one.what.as_slice()),
-        };
-        done.execute(self.connection()).await?;
+    async fn give_back(&mut self, (kind, what): Count, rate: Rate, count: usize) -> Result<()> {
+        sqlx::query(
+            "UPDATE tries SET held_until = held_until - $3::interval,
+                kept_until = kept_until - $3::interval
+            WHERE kind = $1 AND what = $2",
+        )
+        .bind(kind)
+        .bind(what.as_slice())
+        .bind(rate.every * i32::try_from(count).unwrap_or(i32::MAX))
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// Counts one more, or says until when it has to wait, and then counts nothing.
+    async fn count(
+        &mut self,
+        (kind, what): Count,
+        growing: Growing,
+        now: OffsetDateTime,
+    ) -> Result<Option<OffsetDateTime>> {
+        // Those that come at once do so in no order, so what holds nothing back is no time at all.
+        let counted = sqlx::query(
+            "INSERT INTO tries AS t (kind, what, counted, held_until, kept_until)
+            VALUES ($1, $2, 1, '-infinity', $3::timestamptz + $7::interval)
+            ON CONFLICT (kind, what) DO UPDATE SET (counted, held_until, kept_until) = (
+                SELECT tried,
+                    CASE WHEN wait > interval '0' THEN $3::timestamptz + wait
+                        ELSE '-infinity' END,
+                    $3::timestamptz + wait + $7::interval
+                FROM (SELECT CASE WHEN t.kept_until <= $3 THEN 1 ELSE t.counted + 1 END) AS a (tried),
+                    LATERAL (SELECT CASE WHEN tried < $4 THEN interval '0'
+                        ELSE least($5::interval * power(2, least(tried - $4, 30)), $6::interval)
+                        END) AS b (wait))
+            WHERE t.held_until <= $3",
+        )
+        .bind(kind)
+        .bind(what.as_slice())
+        .bind(now)
+        .bind(i32::try_from(growing.free).unwrap_or(i32::MAX))
+        .bind(growing.first)
+        .bind(growing.longest)
+        .bind(growing.forgotten)
+        .execute(self.connection())
+        .await?;
+        if counted.rows_affected() == 1 {
+            return Ok(None);
+        }
+        Ok(Some(self.held_until((kind, what)).await?))
+    }
+
+    async fn held_until(&mut self, (kind, what): Count) -> Result<OffsetDateTime> {
+        let until =
+            sqlx::query_scalar("SELECT held_until FROM tries WHERE kind = $1 AND what = $2")
+                .bind(kind)
+                .bind(what.as_slice())
+                .fetch_one(self.connection());
+        Ok(until.await?)
+    }
+
+    /// Whoever it is about is here, so it begins anew.
+    async fn begin_anew(&mut self, (kind, what): Count) -> Result<()> {
+        sqlx::query("DELETE FROM tries WHERE kind = $1 AND what = $2")
+            .bind(kind)
+            .bind(what.as_slice())
+            .execute(self.connection())
+            .await?;
         Ok(())
     }
 }
@@ -268,82 +365,198 @@ impl Store {
         let Some(cookie) = attempt.session else {
             return Ok(None);
         };
-        let somebody = attempt.what.is_about_a_person();
-        let about = attempt.about.filter(|_| somebody).map(|about| {
-            let id = Uuid::from_slice(about).ok();
-            (id, String::from_utf8(plain(about)).unwrap_or_default())
-        });
-        let about = &about;
-        self.system(System::FindSession, |mut tx| async move {
-            let whose = sqlx::query_scalar("SELECT person_id FROM sessions WHERE cookie_hash = $1")
-                .bind(cookie.as_slice())
-                .fetch_optional(tx.connection());
-            let Some(whose) = whose.await?.map(PersonId::from_uuid) else {
-                return Ok((tx.enter(System::Tries).await?, None));
-            };
-            let Some((id, address)) = about else {
-                return Ok((tx.enter(System::Tries).await?, Some(whose)));
-            };
-            let mut tx = tx.as_person(whose).await?;
-            let theirs = sqlx::query_scalar(
+        let Some(whose) = self.whose(cookie).await? else {
+            return Ok(None);
+        };
+        let about = attempt.about.filter(|_| attempt.what.is_about_a_person());
+        let Some(about) = about else {
+            return Ok(Some(whose));
+        };
+        if about == whose.as_uuid().as_bytes() {
+            return Ok(Some(whose));
+        }
+        let address = &String::from_utf8(plain(about)).unwrap_or_default();
+        let theirs = self.as_person(whose, |mut tx| async move {
+            let theirs: bool = sqlx::query_scalar(
                 "SELECT EXISTS (SELECT FROM person_emails WHERE person_id = $1
                     AND verified_at IS NOT NULL
                     AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\"))",
             )
             .bind(whose.as_uuid())
-            .bind(address);
-            let theirs: bool = theirs.fetch_one(tx.connection()).await?;
-            let theirs = theirs || *id == Some(whose.as_uuid());
-            Ok((tx.enter(System::Tries).await?, theirs.then_some(whose)))
-        })
-        .await
+            .bind(address)
+            .fetch_one(tx.connection())
+            .await?;
+            Ok((tx, theirs))
+        });
+        Ok(theirs.await?.then_some(whose))
     }
 
-    /// Counts a try in its turn, or gives what holds it back. This goes on when whoever asked has gone
+    /// Whose cookie this is or was. All that are asked for at once are looked up together, over one
+    /// connection, so no number of made-up ones is in anybody's way.
+    async fn whose(&self, cookie: [u8; 32]) -> Result<Option<PersonId>> {
+        let (tell, told) = oneshot::channel();
+        let is_first = {
+            let asked = &mut self.memory.lock().asked;
+            let is_first = asked.is_none();
+            asked.get_or_insert_default().push((cookie, tell));
+            is_first
+        };
+        if is_first {
+            let store = self.clone();
+            // It goes on for the others when the one who came first has gone away.
+            tokio::spawn(async move { store.look_up_cookies().await });
+        }
+        let told = timeout(self.patience, told).await;
+        told.map_err(|_| Error::Busy)?.map_err(|_| Error::Busy)?
+    }
+
+    /// Until nobody asks any more.
+    async fn look_up_cookies(&self) {
+        loop {
+            let asked = {
+                let all = &mut self.memory.lock().asked;
+                let some = all.take().unwrap_or_default();
+                if some.is_empty() {
+                    return;
+                }
+                // So that whoever comes now is not the first.
+                *all = Some(Vec::new());
+                some
+            };
+            let cookies: &Vec<&[u8]> = &asked.iter().map(|(cookie, _)| &cookie[..]).collect();
+            let found = self.system(System::FindSession, |mut tx| async move {
+                let found: Vec<(Vec<u8>, Uuid)> = sqlx::query_as(
+                    "SELECT cookie_hash::bytea, person_id FROM sessions WHERE cookie_hash = ANY($1)",
+                )
+                .bind(cookies)
+                .fetch_all(tx.connection())
+                .await?;
+                Ok((tx, found.into_iter().collect::<HashMap<_, _>>()))
+            });
+            let found = found.await;
+            for (cookie, tell) in asked {
+                let person = found.as_ref().map(|found| {
+                    let person = found.get(&cookie[..]).copied();
+                    person.map(PersonId::from_uuid)
+                });
+                let _ = tell.send(person.map_err(Clone::clone));
+            }
+        }
+    }
+
+    /// Waits for a turn to count, and gives the store to do it with.
+    async fn turn_to_count(&self, line: Line) -> Result<(Self, Turn)> {
+        match line {
+            Line::Calling(id, caller) => self.judge(id, caller).await,
+            Line::Trying(caller) => {
+                let until = Instant::now() + self.patience / 2;
+                let turn = self.counting.wait(Uuid::nil(), Some(caller), until).await?;
+                let (pool, open) = (self.pool.clone(), self.open.clone());
+                Ok((self.over(&Lane { pool, open }, Limits::USUAL), turn))
+            }
+        }
+    }
+
+    /// Takes one, with all others that want one of the same at this moment. Says until when it has to
+    /// wait when there is none.
+    async fn take(
+        &self,
+        count: Count,
+        rate: Rate,
+        line: Line,
+        now: OffsetDateTime,
+    ) -> Result<Option<OffsetDateTime>> {
+        let (tell, told) = oneshot::channel();
+        let add = |together: &mut Together| together.takes.push((now, tell));
+        self.see_to(count, rate, line, add);
+        told.await.map_err(|_| Error::Busy)?
+    }
+
+    async fn give_back(&self, count: Count, rate: Rate, line: Line) -> Result<()> {
+        let (tell, told) = oneshot::channel();
+        let add = |together: &mut Together| together.returns.push(tell);
+        self.see_to(count, rate, line, add);
+        told.await.map_err(|_| Error::Busy)?
+    }
+
+    /// It goes on when whoever came first has gone away, since others wait for it too.
+    fn see_to(&self, count: Count, rate: Rate, line: Line, add: impl FnOnce(&mut Together)) {
+        if self.memory.join(count, add) {
+            let store = self.clone();
+            tokio::spawn(async move {
+                while store.memory.is_waited_for(count) {
+                    let turn = store.turn_to_count(line).await;
+                    // Only now, so that all who came while it waited are among them.
+                    let waiting = store.memory.waiting(count);
+                    match turn {
+                        Ok((over, turn)) => {
+                            over.count_together(count, rate, waiting).await;
+                            turn.done();
+                        }
+                        Err(_) => waiting.has_no_turn(),
+                    }
+                }
+            });
+        }
+    }
+
+    async fn count_together(&self, count: Count, rate: Rate, waiting: Together) {
+        let Together { takes, returns } = waiting;
+        let (wanted, returned) = (takes.len(), returns.len());
+        let now = takes.iter().map(|(now, _)| *now).max();
+        let done = self.system(System::Tries, |mut tx| async move {
+            if returned > 0 {
+                tx.give_back(count, rate, returned).await?;
+            }
+            let taken = match now {
+                Some(now) => tx.take(count, rate, wanted, now).await?,
+                None => (0, OffsetDateTime::UNIX_EPOCH),
+            };
+            Ok((tx, taken))
+        });
+        let done = done.await;
+        if let (Ok((given, until)), Some(now)) = (&done, now)
+            && *given < wanted
+        {
+            self.memory.hold(count, *until, now);
+        }
+        for tell in returns {
+            let _ = tell.send(done.clone().map(drop));
+        }
+        for (at, (_, tell)) in takes.into_iter().enumerate() {
+            let taken = done.clone();
+            let _ = tell.send(taken.map(|(given, until)| (at >= given).then_some(until)));
+        }
+    }
+
+    /// Counts one try of something that has a growing wait. It goes on when whoever asked has gone
     /// away: their turn would otherwise be free only when the connection they left behind is.
     async fn count(
         &self,
-        what: Try,
-        counted: &Arc<[Counted]>,
-        caller: Caller,
+        count: Count,
+        growing: Growing,
+        line: Line,
         now: OffsetDateTime,
     ) -> Result<Option<OffsetDateTime>> {
-        let (line, id, lane) = if what == Try::UnknownKey {
-            (&self.callers, UNKNOWN_KEYS, self.judging.clone())
-        } else {
-            let (pool, open) = (self.pool.clone(), self.open.clone());
-            (&self.counting, Uuid::nil(), Lane { pool, open })
-        };
-        let until = Instant::now() + self.patience / 2;
-        let Ok(turn) = line.wait(id, Some(caller), until).await else {
-            return Ok(Some(now + NO_ROOM));
-        };
-        // Those before it can have found that out.
-        if let Some(until) = self.memory.held(counted, now) {
-            return Ok(Some(until));
-        }
-        let (store, counted) = (self.over(&lane, Limits::USUAL), counted.clone());
+        let store = self.clone();
         let counting = tokio::spawn(async move {
-            let held = Mutex::new(None);
-            let (all, holds) = (&counted, &held);
-            let done = store.system(System::Tries, |mut tx| async move {
-                for one in all.iter() {
-                    if let Some(until) = tx.count(one, now).await? {
-                        *holds.lock().unwrap_or_else(PoisonError::into_inner) = Some((*one, until));
-                        // So that nothing is saved of what was counted before.
-                        return Err(Error::Busy);
-                    }
-                }
-                Ok((tx, ()))
-            });
-            let done = done.await;
-            turn.done();
-            let held = held.into_inner().unwrap_or_else(PoisonError::into_inner);
-            if let Some((one, until)) = held {
-                store.memory.hold(&one, until, now);
+            let Ok((over, turn)) = store.turn_to_count(line).await else {
+                return Ok(Some(now + NO_ROOM));
+            };
+            // Those before it can have found that out.
+            if let Some(until) = store.memory.held([count].into_iter(), now) {
                 return Ok(Some(until));
             }
-            done.map(|()| None)
+            let held = over.system(System::Tries, |mut tx| async move {
+                let held = tx.count(count, growing, now).await?;
+                Ok((tx, held))
+            });
+            let held = held.await;
+            turn.done();
+            if let Ok(Some(until)) = held {
+                store.memory.hold(count, until, now);
+            }
+            held
         });
         counting.await.map_err(|_| Error::Busy)?
     }
@@ -377,6 +590,50 @@ impl Store {
     }
 }
 
+impl Together {
+    fn has_no_turn(self) {
+        for (now, tell) in self.takes {
+            let _ = tell.send(Ok(Some(now + NO_ROOM)));
+        }
+        for tell in self.returns {
+            let _ = tell.send(Err(Error::Busy));
+        }
+    }
+}
+
+impl Store {
+    /// Counts a try for all that it counts for, or for none when one of them holds it back.
+    async fn count_all(
+        &self,
+        counts: &Counts,
+        now: OffsetDateTime,
+    ) -> Result<Option<OffsetDateTime>> {
+        if let Some(until) = self.memory.held(counts.all(), now) {
+            return Ok(Some(until));
+        }
+        let mut held = None;
+        let mut taken = Vec::with_capacity(counts.rates.len());
+        for (count, rate) in &counts.rates {
+            held = self.take(*count, *rate, counts.line, now).await?;
+            if held.is_some() {
+                break;
+            }
+            taken.push((*count, *rate));
+        }
+        if held.is_none()
+            && let Some((count, growing)) = counts.growing
+        {
+            held = self.count(count, growing, counts.line, now).await?;
+        }
+        if held.is_some() {
+            for (count, rate) in taken {
+                self.give_back(count, rate, counts.line).await?;
+            }
+        }
+        Ok(held)
+    }
+}
+
 impl Tries for Store {
     async fn may_try(&self, attempt: Attempt<'_>, now: OffsetDateTime) -> Result<MayTry> {
         let what = attempt.what;
@@ -388,15 +645,7 @@ impl Tries for Store {
             return Ok(MayTry::Now);
         }
         let known = self.known_there(&attempt).await?;
-        let counted: Arc<[_]> = counted(&attempt, known).into();
-        let held = match self.memory.held(&counted, now) {
-            Some(until) => Some(until),
-            None => {
-                let caller =
-                    known.map_or_else(|| Caller::Network(network(attempt.from)), Caller::Person);
-                self.count(what, &counted, caller, now).await?
-            }
-        };
+        let held = self.count_all(&Counts::of(&attempt, known), now).await?;
         if let Some(until) = held {
             return Ok(self.memory.refuse(what, until - now));
         }
@@ -414,14 +663,13 @@ impl Tries for Store {
         if let Some(about) = attempt.about.filter(|_| attempt.what.is_about_the_secret()) {
             let secret = secret(attempt.what, about);
             let memory = &mut *self.memory.lock();
-            if let Some(open) = memory.open.get_mut(&secret) {
-                *open -= 1;
-                if *open == 0 {
-                    memory.open.remove(&secret);
-                }
-            } else {
+            let Some(open) = memory.open.get_mut(&secret) else {
                 // It was not counted.
                 return Ok(());
+            };
+            *open -= 1;
+            if *open == 0 {
+                memory.open.remove(&secret);
             }
             if memory.good.len() >= MOST {
                 memory.good.clear();
@@ -429,69 +677,37 @@ impl Tries for Store {
             memory.good.insert(secret, now + GOOD_FOR);
         }
         let known = self.known_there(&attempt).await?;
-        let counted = &counted(&attempt, known);
-        self.system(System::Tries, |mut tx| async move {
-            for one in counted {
-                tx.uncount(one).await?;
-            }
-            Ok((tx, ()))
-        })
-        .await?;
-        self.memory.let_off(counted);
+        let counts = Counts::of(&attempt, known);
+        for (count, rate) in &counts.rates {
+            self.give_back(*count, *rate, counts.line).await?;
+        }
+        if let Some((count, _)) = counts.growing {
+            self.system(System::Tries, |mut tx| async move {
+                tx.begin_anew(count).await?;
+                Ok((tx, ()))
+            })
+            .await?;
+        }
+        let held = &mut self.memory.lock().held;
+        for count in counts.all() {
+            held.remove(&count);
+        }
         Ok(())
     }
 }
 
 impl Asking for Store {
-    async fn take_requests(
-        &self,
-        caller: [u8; 32],
-        most: u32,
-        now: OffsetDateTime,
-    ) -> Result<Given> {
-        let (id, who) = self.known.line_of(&caller);
-        let (store, turn) = self.judge(id, who).await?;
-        let given = store.system(System::Tries, |mut tx| async move {
-            // `counted` is how many of them this gives.
-            let given: Option<i32> = sqlx::query_scalar(
-                "INSERT INTO tries AS t (kind, what, counted, held_until, kept_until)
-                SELECT 'asks', $1, given, now - so_many + given * every, now + given * every
-                FROM (SELECT $2::timestamptz, $3::interval, $4::interval, least($5, $6))
-                    AS a (now, every, so_many, given)
-                ON CONFLICT (kind, what) DO UPDATE SET (counted, held_until, kept_until) = (
-                    SELECT given, since + given * $3::interval,
-                        since + given * $3::interval + $4::interval
-                    FROM (SELECT greatest(t.held_until, $2::timestamptz - $4::interval)) AS b (since),
-                        LATERAL (SELECT least($5, 1 + floor(extract(epoch FROM $2::timestamptz - since)
-                            / extract(epoch FROM $3::interval)))::integer) AS c (given))
-                WHERE t.held_until <= $2
-                RETURNING counted",
-            )
-            .bind(caller.as_slice())
-            .bind(now)
-            .bind(ASKS.every)
-            .bind(ASKS.every * ASKS.at_once.saturating_sub(1))
-            .bind(i32::try_from(most.max(1)).unwrap_or(i32::MAX))
-            .bind(i32::try_from(ASKS.at_once).unwrap_or(i32::MAX))
-            .fetch_optional(tx.connection())
-            .await?;
-            let given = match given {
-                Some(given) => Given::Requests(given.unsigned_abs()),
-                None => {
-                    let until: OffsetDateTime = sqlx::query_scalar(
-                        "SELECT held_until FROM tries WHERE kind = 'asks' AND what = $1",
-                    )
-                    .bind(caller.as_slice())
-                    .fetch_one(tx.connection())
-                    .await?;
-                    Given::After(until - now)
-                }
-            };
-            Ok((tx, given))
-        });
-        let given = given.await;
-        turn.done();
-        given
+    async fn may_ask(&self, caller: [u8; 32], now: OffsetDateTime) -> Result<MayTry> {
+        let count = ("asks", caller);
+        let held = match self.memory.held([count].into_iter(), now) {
+            Some(until) => Some(until),
+            None => {
+                let (id, who) = self.known.line_of(&caller);
+                let line = Line::Calling(id, who);
+                self.take(count, ASKS, line, now).await?
+            }
+        };
+        Ok(held.map_or(MayTry::Now, |until| after(until - now)))
     }
 }
 
@@ -528,7 +744,7 @@ mod tests {
     }
 
     fn after(seconds: i64) -> MayTry {
-        MayTry::After(Duration::seconds(seconds + 1))
+        super::after(Duration::seconds(seconds))
     }
 
     /// Another copy of the program, which remembers nothing of what this one was told.
@@ -725,7 +941,7 @@ mod tests {
     async fn failed_passwords_do_not_hold_back_a_passkey() {
         let fixture = Fixture::create().await;
         let (store, at) = (&fixture.store, now());
-        for number in 0..300 {
+        for number in 0..500 {
             let address = format!("person{number}@example.com");
             let one = about(Try::Password, &address, "192.0.2.1");
             assert_eq!(store.may_try(one, at).await, Ok(NOW));
@@ -776,7 +992,8 @@ mod tests {
         let key = "one key";
         let good = about(Try::UnknownKey, key, "192.0.2.1");
         let count = async || {
-            let count = "SELECT count(*) FROM tries WHERE kind = 'unknown_key' AND counted > 0";
+            let count = "SELECT count(*) FROM tries WHERE kind = 'unknown_key'
+                AND held_until = '-infinity'";
             fixture.database.value(count).await
         };
         assert_eq!(store.may_try(good, at).await, Ok(NOW));
@@ -832,37 +1049,69 @@ mod tests {
         let fixture = Fixture::create().await;
         let copies = [copy(&fixture).await, copy(&fixture).await];
         let (caller, at) = ([1; 32], now());
-        let mut all = JoinSet::new();
-        for turn in 0..40 {
-            let store = copies[turn % 2].clone();
-            all.spawn(async move { store.take_requests(caller, 3, at).await.unwrap() });
-        }
-        let given = all.join_all().await.into_iter().map(|given| match given {
-            Given::Requests(given) => given,
-            Given::After(wait) => {
-                assert_eq!(wait, ASKS.every);
-                0
+        let burst = async |at| {
+            let mut all = JoinSet::new();
+            for turn in 0..150 {
+                let store = copies[turn % 2].clone();
+                all.spawn(async move { store.may_ask(caller, at).await.unwrap() });
             }
-        });
-        assert_eq!(given.sum::<u32>(), ASKS.at_once);
+            let all = all.join_all().await;
+            assert!(all.iter().all(|one| [NOW, after(0)].contains(one)));
+            all.iter().filter(|one| **one == NOW).count()
+        };
+        // The first burst is as large as it says, not one more.
+        assert_eq!(burst(at).await, 100);
         let [one, other] = &copies;
-        assert_eq!(
-            other.take_requests([2; 32], 0, at).await,
-            Ok(Given::Requests(1))
-        );
-        let soon = at + ASKS.every * 7;
-        assert_eq!(
-            one.take_requests(caller, 50, soon).await,
-            Ok(Given::Requests(7))
-        );
-        assert_eq!(
-            other.take_requests(caller, 1, soon).await,
-            Ok(Given::After(ASKS.every))
-        );
-        let long = at + Duration::DAY;
-        assert_eq!(
-            one.take_requests(caller, 500, long).await,
-            Ok(Given::Requests(100))
-        );
+        assert_eq!(other.may_ask([2; 32], at).await, Ok(NOW));
+        assert_eq!(burst(at + ASKS.every * 7).await, 7);
+        assert_eq!(one.may_ask(caller, at + ASKS.every * 7).await, Ok(after(0)));
+        assert_eq!(burst(at + Duration::DAY).await, 100);
+    }
+
+    /// Those that come at once are one statement, and not one each.
+    #[tokio::test]
+    async fn what_comes_at_once_is_counted_together() {
+        let fixture = Fixture::create().await;
+        let (store, at) = (&fixture.store, now());
+        fixture
+            .database
+            .run(
+                "CREATE TABLE public.written (n int);
+                CREATE FUNCTION public.write() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+                    AS $$ BEGIN INSERT INTO public.written VALUES (1); RETURN NULL; END $$;
+                CREATE TRIGGER written AFTER INSERT OR UPDATE ON tries
+                    FOR EACH ROW EXECUTE FUNCTION public.write()",
+            )
+            .await;
+        let mut all = JoinSet::new();
+        for _ in 0..500 {
+            let store = store.clone();
+            all.spawn(async move {
+                let office = Attempt {
+                    what: Try::SignInBegun,
+                    about: None,
+                    from: from("192.0.2.1"),
+                    session: None,
+                };
+                let may = store.may_try(office, at).await.unwrap();
+                store.it_worked(office, at).await.unwrap();
+                may
+            });
+        }
+        assert!(all.join_all().await.iter().all(|one| *one == NOW));
+        let written = fixture
+            .database
+            .value("SELECT count(*) FROM public.written");
+        let written: u32 = written.await.parse().unwrap();
+        assert!(written < 50, "{written}");
+        assert!(store.memory.lock().together.is_empty());
+        // All of them were given back.
+        let office = Attempt {
+            what: Try::SignInBegun,
+            about: None,
+            from: from("192.0.2.1"),
+            session: None,
+        };
+        assert_eq!(use_up(store, office, at).await, 1000);
     }
 }
