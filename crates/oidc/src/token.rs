@@ -158,7 +158,7 @@ pub async fn exchange<S: Storage, P: Pages>(
 ) -> Result<Response, AppProblem> {
     let issuer = app.issuer().await?.ok_or(AppProblem::NotSetUp)?;
     let sent = app.read(sent, PARAMETERS).await?;
-    let caller = app.caller(from, &headers, &sent).await?;
+    let (app, caller) = app.caller(from, &headers, &sent).await?;
     let refuse = |wrong| app.wrong(Some(&caller), wrong);
     match sent.get("grant_type") {
         Some("authorization_code") => {}
@@ -344,7 +344,8 @@ impl<S: Storage, P: Pages> App<S, P> {
         }
     }
 
-    /// The app that calls, once it has shown that it is that app. Whether there is one
+    /// The app that calls, once it has shown that it is that app, and what to ask for it with. Whether
+    /// there is one
     /// with this client id is not told, nor how long it took to find out: the entry in the log takes
     /// longer for an app that there is.
     pub async fn caller(
@@ -352,13 +353,13 @@ impl<S: Storage, P: Pages> App<S, P> {
         from: Option<Extension<CameFrom>>,
         headers: &HeaderMap,
         sent: &Parameters,
-    ) -> Result<ConnectedApp, AppProblem> {
+    ) -> Result<(Self, ConnectedApp), AppProblem> {
         let answers_at = Instant::now() + WRONG_CALLER_WAITS;
         let caller = self.find_caller(from, headers, sent).await;
         if caller.is_err() {
             sleep_until(answers_at).await;
         }
-        caller
+        caller.map(|caller| (self.asked_by(&caller), caller))
     }
 
     async fn find_caller(

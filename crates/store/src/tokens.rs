@@ -440,7 +440,7 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
-    use crate::testing::{Fixture, Member, Side, end_membership};
+    use crate::testing::{Fixture, Member, Side, end_membership, hold_line};
 
     const FIRST: [u8; 32] = [1; 32];
     /// Much longer than anything takes that waits for nothing.
@@ -519,7 +519,9 @@ mod tests {
             ))
             .await;
         let sid = format!("SELECT sid FROM app_sessions WHERE id = '{id}'");
-        let profile = fixture.store.profile(member.person, side.organization);
+        let profile = fixture
+            .store
+            .profile(member.person, member.session, side.organization);
         AppSignIn {
             of: CodeOf {
                 person: member.person,
@@ -828,7 +830,9 @@ mod tests {
         let out = store.sign_out_of_app(person, id, now()).await;
         assert_eq!(out, Err(Error::Busy));
         assert!(matches!(
-            store.profile(person, a.organization).await,
+            store
+                .profile(person, a.member.session, a.organization)
+                .await,
             Err(Error::Busy)
         ));
         let sid = sign_in.of.sid;
@@ -836,11 +840,53 @@ mod tests {
         assert_eq!(known, Err(Error::Busy));
         // Nobody else waits for that.
         assert_eq!(refresh([9; 32]).await, Ok(Refreshed::Unknown));
-        let theirs = store.profile(b.member.person, b.organization).await;
+        let theirs = store
+            .profile(b.member.person, b.member.session, b.organization)
+            .await;
         assert!(theirs.is_ok());
         drop(others);
         assert!(matches!(refresh(FIRST).await, Ok(Refreshed::Given(..))));
         assert_eq!(store.sign_out_of_app(person, id, now()).await, Ok(true));
+    }
+
+    /// Whatever an app asks about someone, and however often, it keeps them out of no other app: not of
+    /// another organization's, nor of one of the same.
+    #[tokio::test]
+    async fn an_app_that_never_stops_is_in_nobody_elses_way() {
+        let fixture = Fixture::create().await;
+        let patience = std::time::Duration::from_millis(500);
+        let store = &fixture.store.with_patience(patience);
+        let (a, b, person) = (&fixture.a, &fixture.b, fixture.shared);
+        let sign_in = signed_in(&fixture, a, &a.shared).await;
+        assert!(give(store, &sign_in).await);
+        // All that an app can ask about someone with its secret, but what ends the sign-in.
+        let answers = async |store: &Store| {
+            let (id, owner) = (sign_in.app_session, a.organization);
+            let known = store.app_session(sign_in.of.sid, owner).await;
+            let decided = decide_again(store, person, id, now()).await.map(drop);
+            let next = |salt: &[u8; 32]| *salt;
+            let refreshed = store.refresh(a.app, owner, FIRST, next, [7; 32], now());
+            [known.map(drop), decided, refreshed.await.map(drop)]
+        };
+        let (all, none) = ([const { Ok(()) }; 3], [const { Err(Error::Busy) }; 3]);
+        let never_stops = store.asked_by(a.app);
+        let line = hold_line(store, a.app.as_uuid()).await;
+        assert_eq!(answers(&never_stops).await, none);
+        // It is in the way of whatever else is asked with its secret.
+        assert_eq!(answers(&never_stops.asked_by(b.app)).await, none);
+        for other in [b.app, AppId::new()] {
+            assert_eq!(answers(&store.asked_by(other)).await, all, "{other}");
+        }
+        // Nor of the person in their own browser.
+        assert_eq!(answers(store).await, all);
+        let session = fixture.shared_session;
+        let profile = store.profile(person, session, b.organization).await;
+        assert!(profile.is_ok());
+        drop(line);
+        // And the person not of an app.
+        let _line = hold_line(store, person.as_uuid()).await;
+        assert_eq!(answers(store).await, none);
+        assert_eq!(answers(&never_stops).await, all);
     }
 
     #[tokio::test]

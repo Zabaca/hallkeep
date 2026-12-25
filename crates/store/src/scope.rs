@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use hallkeep_core::{Acting, NotAllowed, OrganizationId, PersonId, SessionId, Word};
+use hallkeep_core::{Acting, AppId, NotAllowed, OrganizationId, PersonId, SessionId, Word};
 use sqlx::postgres::PgArguments;
 use sqlx::query::QueryScalar;
 use sqlx::{AssertSqlSafe, Executor, PgConnection, Postgres, Row, Transaction};
@@ -535,13 +535,18 @@ impl Store {
     /// Whoever never stops asking leaves half of the connections to those who sign in. Their browsers go
     /// in turn, so that one that was stolen does not keep the person out of the others. They wait as
     /// long as for a connection, so that nobody is turned away here whom a slow server would let in.
+    ///
+    /// What an app asks with its secret about someone waits in the line of that app, whoever it is about:
+    /// see [`Connections::asked_by`](hallkeep_core::Connections::asked_by). Otherwise one app could keep
+    /// a person out of the apps of others.
     pub(crate) async fn for_person(
         &self,
         person: PersonId,
         browser: Caller,
     ) -> Result<(Self, Turn)> {
         let until = Instant::now() + self.patience;
-        let turn = self.people.wait(person.as_uuid(), Some(browser), until);
+        let line = self.asked_by.map_or(person.as_uuid(), AppId::as_uuid);
+        let turn = self.people.wait(line, Some(browser), until);
         let (mut turn, lane) = (turn.await?, self.own_lane());
         turn.begin(&lane);
         Ok((self.over(&lane, self.limits), turn))

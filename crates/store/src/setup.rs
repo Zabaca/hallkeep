@@ -244,6 +244,7 @@ impl Store {
             readers: Arc::new(Turns::with(half(others))),
             counting: Arc::new(Turns::with(half(signing_in))),
             people: Arc::new(Turns::with(half(signing_in))),
+            asked_by: None,
             memory: Arc::default(),
             pages: Arc::default(),
             #[cfg(any(test, feature = "testing"))]

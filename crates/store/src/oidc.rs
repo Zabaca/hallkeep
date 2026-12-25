@@ -119,6 +119,13 @@ pub(crate) struct FoundSignIn {
 }
 
 impl Connections for Store {
+    fn asked_by(&self, app: AppId) -> Self {
+        Self {
+            asked_by: self.asked_by.or(Some(app)),
+            ..self.clone()
+        }
+    }
+
     async fn connected_app(&self, client_id: &str) -> Result<Option<ConnectedApp>> {
         let id = client_id.to_owned();
         self.together(|store| &store.pages.apps, id, Self::connected_apps)
@@ -280,9 +287,14 @@ impl Connections for Store {
         known.map(Some)
     }
 
-    async fn profile(&self, person: PersonId, owner: OrganizationId) -> Result<Profile> {
-        // An app can ask about the same token without end.
-        let (store, turn) = self.for_person(person, Caller::Person(person)).await?;
+    async fn profile(
+        &self,
+        person: PersonId,
+        session: SessionId,
+        owner: OrganizationId,
+    ) -> Result<Profile> {
+        let browser = Caller::SignedIn(session.as_uuid());
+        let (store, turn) = self.for_person(person, browser).await?;
         let profile = store.as_person(person, |mut tx| async move {
             let profile = tx.profile(owner).await?;
             Ok((tx, profile))
@@ -877,7 +889,7 @@ mod tests {
         let me = &a.member;
         let take = |app, hash, at| store.take_code(app, a.organization, hash, at);
         let subject = async || {
-            let profile = store.profile(me.person, a.organization).await;
+            let profile = store.profile(me.person, me.session, a.organization).await;
             profile.unwrap().subject
         };
         let (before, answers) = (subject().await, Some((pending(store).await, BROWSER)));
@@ -1485,7 +1497,10 @@ mod tests {
         let (store, a) = (&fixture.store, &fixture.a);
         let me = a.member.person;
         let told = async || {
-            let profile = store.profile(me, a.organization).await.unwrap();
+            let profile = store
+                .profile(me, a.member.session, a.organization)
+                .await
+                .unwrap();
             assert_eq!(profile.name, "member-a");
             profile.address
         };
@@ -1509,7 +1524,10 @@ mod tests {
             .await;
         assert_eq!(told().await, None);
         // The id is the organization's own.
-        let theirs = store.profile(me, fixture.b.organization).await.unwrap();
+        let theirs = store
+            .profile(me, a.member.session, fixture.b.organization)
+            .await
+            .unwrap();
         assert_eq!(theirs.subject, None);
     }
 

@@ -214,6 +214,17 @@ impl<S: Storage, P: Pages> App<S, P> {
         Ok(Some(self.issuer.get_or_init(|| made.issuer.into()).clone()))
     }
 
+    /// The same, for what is asked by an app or with a token of its. With a secret it is the app that asks,
+    /// or someone to whom it gave the token, and that waits in a line of the app. Anyone can say that they
+    /// are an app without one, so what they ask with a token is that of the person who signed in.
+    fn asked_by(&self, app: &ConnectedApp) -> Self {
+        let mut asks = self.clone();
+        if app.secret.is_some() {
+            asks.storage = self.storage.asked_by(app.app.id);
+        }
+        asks
+    }
+
     /// The keys, when they are fresh enough for what they sign to be checked by others.
     fn keys(&self, now: OffsetDateTime) -> Result<Arc<Keys>, Failed> {
         let keys = self.keys.borrow().clone();

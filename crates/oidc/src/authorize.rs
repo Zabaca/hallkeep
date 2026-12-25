@@ -390,7 +390,7 @@ impl<S: Storage, P: Pages> App<S, P> {
         }
         // Someone who has just signed in for this is not asked over and over.
         let just_now = asked_at.is_some_and(|asked_at| signed_in_at >= Some(asked_at));
-        if !self.is_whom_the_app_means(&turn, session.person).await? {
+        if !self.is_whom_the_app_means(&turn, &session).await? {
             if !just_now {
                 return self.sign_in(headers, &turn).await;
             }
@@ -455,13 +455,14 @@ impl<S: Storage, P: Pages> App<S, P> {
     async fn is_whom_the_app_means(
         &self,
         turn: &Turn,
-        person: PersonId,
+        session: &Session,
     ) -> Result<bool, PageProblem> {
         let meant = &turn.asked.wanted.meant;
         if meant.is_empty() {
             return Ok(true);
         }
-        let profile = self.storage.profile(person, turn.app.owner).await;
+        let (person, owner) = (session.person, turn.app.owner);
+        let profile = self.storage.profile(person, session.id, owner).await;
         let subject = profile.map_err(Failed::stored::<S>)?.subject;
         let subject = subject.map(|subject| subject.to_string());
         Ok(meant.iter().all(|meant| Some(meant) == subject.as_ref()))

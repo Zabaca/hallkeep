@@ -15,8 +15,10 @@ use hallkeep_core::{Acting, KeyLowered, MembershipId, Permission};
 use sqlx::postgres::{PgConnectOptions, PgPool};
 use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Executor, PgConnection};
 use time::OffsetDateTime;
+use tokio::time::Instant;
 use uuid::Uuid;
 
+use crate::turns::Caller;
 use crate::{Result, Store};
 
 mod fixture;
@@ -40,6 +42,17 @@ pub async fn keys_after_ending(
             tx.end_membership(&taking, by, membership, now).await
         })
         .await
+}
+
+/// Takes every turn that there is in the line of a person or an app, until this is dropped.
+pub async fn hold_line(store: &Store, of: Uuid) -> impl Sized + use<> {
+    let mut turns = Vec::new();
+    let caller = Some(Caller::Unknown);
+    while let Ok(turn) = store.people.wait(of, caller, Instant::now()).await {
+        turns.push(turn);
+    }
+    assert!(!turns.is_empty(), "somebody else has them");
+    turns
 }
 
 /// How many transactions this store and its clones began.

@@ -7,7 +7,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use hallkeep_core::{
-    AppSessionId, ConnectedApp, Guarded, Installation, Outage, PersonId, RefreshRow, RequestId,
+    AppId, AppSessionId, ConnectedApp, Guarded, Installation, Outage, PersonId, RefreshRow,
+    RequestId,
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -94,6 +95,9 @@ pub struct Store {
     counting: Arc<Turns>,
     /// So is what one person asks who is signed in, in however many browsers.
     people: Arc<Turns>,
+    /// The app that asks, if it is one that has shown who it is. It has a line of its own among those of
+    /// people.
+    asked_by: Option<AppId>,
     memory: Arc<tries::Memory>,
     pages: Arc<Pages>,
     /// How many transactions were begun.

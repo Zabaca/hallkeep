@@ -16,11 +16,12 @@ use axum::body::{Body, to_bytes};
 use axum::http::Request;
 use hallkeep_api::table;
 use hallkeep_core::{
-    Attempt, CameFrom, ConnectedFrom, Connections, Event, MayTry, RequestFault, Tries, Try,
+    Attempt, CameFrom, CodeTaken, ConnectedFrom, Connections, Event, MayTry, RequestFault, Tokens,
+    Tries, Try,
 };
 use hallkeep_keys::{Cookies, KeyRing, RandomToken, TokenKind};
 use hallkeep_store::Store;
-use hallkeep_store::testing::{Fixture, TestDatabase, begun};
+use hallkeep_store::testing::{Fixture, TestDatabase, begun, hold_line};
 use hyper::service::Service;
 use hyper_util::service::TowerToHyperService;
 use serde_json::{Value, json};
@@ -807,6 +808,79 @@ async fn a_secret_that_works_no_more_is_no_way_to_be_slow() {
             "{told:?}"
         );
         assert!((1..AT_ONCE / 2).contains(&begun), "{what}: {begun}");
+    }
+}
+
+/// With its secret, whatever an app asks about someone waits in a line of the app. So it cannot keep them
+/// out of the app of another organization, whose requests wait in its own. Without a secret anyone can
+/// ask in its name, and what they ask with somebody's token is that person's.
+#[tokio::test]
+async fn an_app_with_a_secret_waits_in_its_own_line() {
+    let all = Everything::start().await;
+    let (they, fixture) = (&all.they, &all.fixture);
+    let (store, now) = (&fixture.store, OffsetDateTime::now_utc());
+    let offline = "UPDATE oidc_connections SET offline_access = true";
+    fixture.database.run(offline).await;
+    let ask = async |asked: Asked| {
+        let answer = all.routes.call(asked).await.unwrap();
+        let status = answer.status().as_u16();
+        let said = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+        let said: Value = serde_json::from_slice(&said).unwrap_or_default();
+        (status, said)
+    };
+    let with_secret = format!(
+        "client_id={}&client_secret={}",
+        they.app, all.right.app_secret
+    );
+    let public = they.as_public();
+    let (person, a, b) = (fixture.shared.as_uuid(), &fixture.a, &fixture.b);
+    for (side, app, own, other) in [
+        (a, &with_secret, a.app.as_uuid(), person),
+        (b, &public, person, b.app.as_uuid()),
+    ] {
+        let code = side.shared.code;
+        let taken = store
+            .take_code(side.app, side.organization, code, now)
+            .await;
+        let Ok(CodeTaken::Taken(code)) = taken else {
+            panic!("the code of the fixture works");
+        };
+        let first = RandomToken::new(TokenKind::Refresh).unwrap();
+        let given = store.give_refresh_token(&code.sign_in, *first.hash().as_bytes(), now);
+        assert_eq!(given.await, Ok(true));
+        let refresh = |token: &str| {
+            let body = format!("grant_type=refresh_token&refresh_token={token}&{app}");
+            they.sends_as_an_app("/oauth/token", body)
+        };
+        let (status, said) = ask(refresh(first.expose())).await;
+        assert_eq!(status, 200, "{said}");
+        let held = |name: &str| said[name].as_str().unwrap().to_owned();
+        let (access, next) = (held("access_token"), held("refresh_token"));
+        let about = |path, token: &str| they.sends_as_an_app(path, format!("token={token}&{app}"));
+        let told = async || {
+            let bearer = format!("Bearer {access}");
+            let bearer = [("authorization", bearer.as_str())];
+            let whose = they.asks("GET", "/oauth/userinfo", &bearer, String::new());
+            // Only an app with a secret may ask about a token.
+            let may = side.app == a.app;
+            let asks = ["/oauth/introspect"; 2].iter().zip([&access, &next]);
+            let asks = asks.filter(|_| may).map(|(path, token)| about(path, token));
+            let mut told = vec![ask(whose).await.0];
+            for asked in asks {
+                let (status, said) = ask(asked).await;
+                assert!(status != 200 || said["active"] == true, "{said}");
+                told.push(status);
+            }
+            told.push(ask(refresh(&next)).await.0);
+            told
+        };
+        let line = hold_line(store, own).await;
+        assert!(told().await.iter().all(|status| *status == 503));
+        assert_eq!(ask(about("/oauth/revoke", &access)).await.0, 503);
+        drop(line);
+        let _line = hold_line(store, other).await;
+        assert!(told().await.iter().all(|status| *status == 200));
+        assert_eq!(ask(about("/oauth/revoke", &access)).await.0, 200);
     }
 }
 

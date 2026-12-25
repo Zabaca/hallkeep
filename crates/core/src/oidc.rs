@@ -173,6 +173,13 @@ pub struct Profile {
 
 /// What the crate `oidc` needs of the database.
 pub trait Connections: AccessStorage {
+    /// The same storage, for what an app asks that has shown who it is. That waits in a line of the app,
+    /// and never in that of a person, which others stand in. When it is one already, it stays the first
+    /// app's.
+    fn asked_by(&self, app: AppId) -> Self
+    where
+        Self: Sized;
+
     fn connected_app(
         &self,
         client_id: &str,
@@ -222,10 +229,11 @@ pub trait Connections: AccessStorage {
         owner: OrganizationId,
     ) -> impl Future<Output = Result<Option<KnownSignIn>, Self::Error>> + Send;
 
-    /// `owner` is the organization that the app belongs to.
+    /// What can be told of someone who opens an app of `owner` in the browser with this session.
     fn profile(
         &self,
         person: PersonId,
+        session: SessionId,
         owner: OrganizationId,
     ) -> impl Future<Output = Result<Profile, Self::Error>> + Send;
 
