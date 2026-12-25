@@ -90,7 +90,8 @@ impl Wrong {
         }
     }
 
-    pub fn event(&self, app: Option<Mention<AppId>>, asked_at: AskedAt) -> Event {
+    /// For the audit log. `is_told` is whether the app hears of it, and not only the person on a page.
+    pub fn event(&self, app: Option<Mention<AppId>>, asked_at: AskedAt, is_told: bool) -> Event {
         Event::AppRequestRefused {
             app,
             why: self.why,
@@ -98,7 +99,7 @@ impl Wrong {
             sent: self.sent.as_deref().map(str::to_owned),
             allowed: self.allowed.clone(),
             asked_at: Some(asked_at),
-            told_app: Some(ToldApp {
+            told_app: is_told.then(|| ToldApp {
                 error: self.error.to_owned(),
                 detail: self.detail.clone(),
             }),
@@ -293,7 +294,8 @@ mod tests {
     #[test]
     fn what_was_sent_is_cleaned_before_it_is_written_down() {
         let wrong = Wrong::unreadable("a").sent("b\n\u{202e}c").allowed(["d"]);
-        let Event::AppRequestRefused { sent, allowed, .. } = wrong.event(None, AskedAt::Token)
+        let Event::AppRequestRefused { sent, allowed, .. } =
+            wrong.event(None, AskedAt::Token, true)
         else {
             panic!("another event");
         };

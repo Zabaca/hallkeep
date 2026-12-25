@@ -1048,6 +1048,8 @@ async fn an_address_that_is_nearly_right_is_put_beside_the_right_one() {
         );
         let compared = &told.json["compared"];
         assert_eq!(compared["registered"], right, "{sent}");
+        // Nobody is sent to an address that is not the app's, so the app heard nothing of it.
+        assert_eq!(told.json["told_app"], Value::Null);
         assert_eq!(compared["differences"][0]["what"], differs, "{compared}");
         told.has(&[&right]);
         assert!(!told.said.contains("hush") && !told.said.contains('\u{1b}'));

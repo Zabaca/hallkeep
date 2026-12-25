@@ -320,7 +320,7 @@ impl<S: Storage, P: Pages> App<S, P> {
         let reference = if is_made_up {
             None
         } else {
-            match self.note(app, &wrong).await {
+            match self.note_told(app, &wrong).await {
                 Ok(reference) => Some(reference),
                 Err(failed) => return failed.into(),
             }

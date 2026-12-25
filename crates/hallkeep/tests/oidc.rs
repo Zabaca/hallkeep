@@ -744,10 +744,20 @@ async fn a_code_counts_once_in_time_and_for_its_own_app() {
         (&json!("code_of_another_app"), &me)
     );
     assert_eq!(said["sign_in"], sid(&tokens).await);
-    // Anybody can make one up, so nothing is written of it.
-    assert_eq!(none.json().get("reference"), None);
+    // The app has shown its secret, so whoever looks after it is told. In the name of one without a
+    // secret anybody can make one up, and nothing is written of it.
+    let said = noted(&server, &none).await;
+    assert_eq!(
+        (&said["why"], &said["sent"]),
+        (&json!("code_unknown"), &Value::Null)
+    );
+    let phone = connect(&server, "Phone", false).await;
+    let made_up = RandomToken::new(TokenKind::Code).unwrap();
+    let made_up = phone.exchange(&server, made_up.expose(), &[]).await;
+    assert_eq!(refused(&made_up), grant);
+    assert_eq!(made_up.json().get("reference"), None);
     let unknown = "SELECT count(*) FROM audit_log WHERE details ->> 'why' LIKE '%unknown'";
-    assert_eq!(server.database.value(unknown).await, "0");
+    assert_eq!(server.database.value(unknown).await, "1");
 
     // Late.
     let late = code().await;

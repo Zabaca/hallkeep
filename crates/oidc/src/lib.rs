@@ -260,10 +260,25 @@ impl<S: Storage, P: Pages> App<S, P> {
         app.map_err(Failed::stored::<S>)
     }
 
-    /// Writes down what was wrong with a request of an app, and gives the number it is found by.
+    /// Writes down what was wrong with a request of an app that the person reads of on a page, and gives
+    /// the number it is found by.
     async fn note(&self, app: Option<&ConnectedApp>, wrong: &Wrong) -> Result<String, Failed> {
+        self.write_down(app, wrong, false).await
+    }
+
+    /// The same for what is said to the app.
+    async fn note_told(&self, app: Option<&ConnectedApp>, wrong: &Wrong) -> Result<String, Failed> {
+        self.write_down(app, wrong, true).await
+    }
+
+    async fn write_down(
+        &self,
+        app: Option<&ConnectedApp>,
+        wrong: &Wrong,
+        is_told: bool,
+    ) -> Result<String, Failed> {
         let reference = new_reference().map_err(Failed::new)?;
-        let event = wrong.event(app.map(|app| app.app.clone()), self.asked_at);
+        let event = wrong.event(app.map(|app| app.app.clone()), self.asked_at, is_told);
         let owner = app.map(|app| app.owner);
         let noted = self
             .storage

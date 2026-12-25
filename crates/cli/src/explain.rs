@@ -23,7 +23,7 @@ Examples:
   hallkeep explain --person robin@example.com --app wiki")]
     Explain {
         /// The reference on the page that they were shown, or in what the app was answered
-        #[arg(required_unless_present = "person", conflicts_with_all = ["person", "app"])]
+        #[arg(conflicts_with_all = ["person", "app"])]
         reference: Option<String>,
         /// Who it is: their email address or their id
         #[arg(long, value_name = "PERSON", requires = "app")]
@@ -75,6 +75,13 @@ pub async fn run(server: &Server, command: &Explain) -> Done {
             return Ok(Said::new(trial(&app, sent.as_deref())?, tried));
         }
     };
+    if reference.is_none() && person.is_none() {
+        return Err(Problem::usage(
+            "sign_in_not_said",
+            "Nothing says which sign-in it is about.",
+            "Give the reference on the page that they were shown: \"hallkeep explain 7F3K-20QX\". Without one, say who and which app: \"hallkeep explain --person robin@example.com --app wiki\".",
+        ));
+    }
     let person = match person {
         // Whoever has left is one of those who cannot get in.
         Some(person) => Some(person_among(server, person, true).await?),

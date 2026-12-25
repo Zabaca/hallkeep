@@ -89,7 +89,12 @@ impl TrialPage {
     fn you(&self) -> String {
         let app = &self.app;
         let Some(reason) = &self.refused else {
-            return "You are signed in, and you get in.".to_owned();
+            let told = if self.fault.is_some() {
+                "You are signed in, and nothing else is in your way."
+            } else {
+                "You are signed in, and you get in."
+            };
+            return told.to_owned();
         };
         match reason {
             Reason::Disabled => "You are disabled in this whole Hallkeep.".to_owned(),

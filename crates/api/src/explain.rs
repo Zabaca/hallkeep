@@ -377,7 +377,7 @@ fn no_such_sign_in() -> Problem {
     Problem::new(
         Code::SignInNotFound,
         "This organization's log has no sign-in with this reference.",
-        "Ask by the person and the app: \"GET /api/v1/organizations/{organization}/explanation?person=PERSON&app=APP\". If the page said that Hallkeep does not know the app, the app was set up with another client_id than the one that \"GET /api/v1/organizations/{organization}/apps/APP\" shows. If it was about signing out, the app sent neither its client_id nor an id_token_hint that says which app it is. If it said anything else, give the reference to whoever runs Hallkeep.",
+        "Ask by the person and the app: \"GET /api/v1/organizations/{organization}/explanation?person=PERSON&app=APP\". If the page said that Hallkeep does not know the app, the app was set up with another client_id than the one that \"GET /api/v1/organizations/{organization}/apps/APP\" shows: \"hallkeep try APP --sent ADDRESS\" compares them. If it was about signing out, the app sent neither its client_id nor an id_token_hint that says which app it is. If it said anything else, give the reference to whoever runs Hallkeep.",
     )
 }
 
@@ -1151,7 +1151,7 @@ impl Teller<'_> {
             let is_elsewhere = |one: &Difference| matches!(one.what, Differs::Host | Differs::Port);
             let detail = if compared.differences.iter().any(is_elsewhere) {
                 format!(
-                    "{first} If {app} is at the other place too, that address can be added with \"PATCH {}/apps/{}\". Look at it twice first: whoever answers there can sign in to {app} as your people.",
+                    "{first} If {app} is at the other place too, look at that address twice: whoever answers there can sign in to {app} as your people. Then add it to those that the app has, with \"PATCH {}/apps/{}\".",
                     self.at(),
                     self.app_name()
                 )

@@ -222,24 +222,32 @@ async fn a_refresh_token_counts_once_in_time_and_for_its_own_app() {
     let why = async |page: &Page| noted(&server, page).await["why"].clone();
     assert_eq!(noted(&server, &page).await["by"], "Robin Vega");
     assert_eq!(why(&page).await, "refresh_of_another_app");
-    // Anybody can make one up, so nothing is written of it.
+    assert_eq!(why(&unknown).await, "refresh_unknown");
+    // In the name of an app without a secret anybody can make one up, so nothing is written of it.
+    let phone = connect_offline(&server, "Phone", false).await;
     let written = server.database.value("SELECT count(*) FROM audit_log");
     let written = written.await;
-    assert_eq!(unknown.json().get("reference"), None);
     let altered = support::altered(other["refresh_token"].as_str().unwrap());
     for wrong in [
         altered.as_str(),
         "nonsense",
         other["access_token"].as_str().unwrap(),
     ] {
-        let page = wiki.refresh(&server, &json!(wrong), &[]).await;
+        let page = phone.refresh(&server, &json!(wrong), &[]).await;
         assert_eq!(refused(&page), (400, grant.clone()));
         assert_eq!(page.json().get("reference"), None);
+        // Of an app that has shown its secret, whoever looks after it is told, without what was sent.
+        let page = wiki.refresh(&server, &json!(wrong), &[]).await;
+        assert_eq!(refused(&page), (400, grant.clone()));
+        let said = noted(&server, &page).await;
+        assert_eq!(
+            (&said["why"], &said["sent"]),
+            (&json!("refresh_unknown"), &Value::Null)
+        );
     }
     let now = server.database.value("SELECT count(*) FROM audit_log");
-    assert_eq!(now.await, written);
-    let unknown = "SELECT count(*) FROM audit_log WHERE details ->> 'why' = 'refresh_unknown'";
-    assert_eq!(server.database.value(unknown).await, "0");
+    let now: u32 = now.await.parse().unwrap();
+    assert_eq!(now, written.parse::<u32>().unwrap() + 3);
     let page = wiki.refresh(&server, &json!(""), &[]).await;
     assert_eq!(refused(&page), (400, "invalid_request".to_owned()));
     // With another app's secret, and with none.

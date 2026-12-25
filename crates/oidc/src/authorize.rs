@@ -331,7 +331,7 @@ impl<S: Storage, P: Pages> App<S, P> {
         back: &Back,
         wrong: &Wrong,
     ) -> Result<Response, PageProblem> {
-        let reference = self.note(Some(app), wrong).await?;
+        let reference = self.note_told(Some(app), wrong).await?;
         let detail = format!("{} Reference {reference}.", wrong.detail);
         refuse(back, wrong.error, &detail)
     }
