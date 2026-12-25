@@ -16,6 +16,8 @@
 - A key can be made narrower than its role: read only, or named apps.
 - **Ending an agent** ends all its keys and shows what those keys made (other keys above all), to be ended with it in one go. What a key does when its maker leaves or loses their role is done (14, ADR 0006): it never does more than they may, and whoever takes the role is told which keys do less. `Tx::keys_lowered` in `store/src/roles.rs` finds them. What is left here is to show in the list of keys what each does now, beside the role of its agent, and to end or renew them from there. A key that a key made goes back to the person of that one (`goes_back_to`), and does no more than the agent whose key made it, but not than the agents before that one.
 
+- **What 14 left for this one.** Ending an agent goes through `take_away` and holds against a change under way by a key that one of its keys made: today that agent is not held, and in 29 of 30 rounds something was saved after the end (by SQL, since nothing ends an agent yet). It already stops every key made with one of its keys, because 14 asks the agent too and not only the person behind it, and that stays. A look-up of a key asks about its maker in several round trips (1 ms became 3): fewer win most of it back. One admin with one agent can take all four places for exports of the organization.
+
 ## Done when
 
 A real agent with only the public docs and a key connects an app and is stopped at making an admin, and the transcript is kept in the result. The official MCP inspector finds no fault.
