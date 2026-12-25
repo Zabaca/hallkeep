@@ -546,8 +546,10 @@ async fn use_up(store: &Store, from: CameFrom) {
             at: None,
             session: None,
         };
-        let mut goes_on = true;
+        let (mut goes_on, mut asked) = (true, 0);
         while goes_on {
+            asked += 200;
+            assert!(asked < 100_000, "{what:?} has no limit");
             let mut all = JoinSet::new();
             for _ in 0..200 {
                 let store = store.clone();
