@@ -75,7 +75,8 @@ fn read(row: &PgRow) -> Result<Key> {
     })
 }
 
-/// A key with all that says whether it works, and the person it goes back to. $1 is the organization.
+/// A key with all that says whether it works, and the person it goes back to while it lasts. $1 is the
+/// organization.
 macro_rules! select_key_rows {
     ($rest:literal) => {
         concat!(
@@ -83,7 +84,7 @@ macro_rules! select_key_rows {
                 a.ended_at AS agent_ended_at, r.key::text AS role,
                 k.made_by_agent IS NOT NULL AS by_agent, s.key::text AS maker_role,
                 m.id IS NOT NULL AS by_person,
-                CASE WHEN m.ended_at IS NULL
+                CASE WHEN k.ended_at IS NULL AND a.ended_at IS NULL AND m.ended_at IS NULL
                     AND (m.last_ended_at IS NULL OR k.created_at > m.last_ended_at)
                     THEN m.person_id END AS person_id,
                 ARRAY(SELECT o.key::text FROM membership_roles h
@@ -248,7 +249,7 @@ impl Tx<InOrganization> {
     }
 
     /// Whether a person is disabled is not for the organization to see, so that is asked for all of them
-    /// in one trip. For a key that ended it does not matter, and a thousand of those ask nothing.
+    /// in one trip. A key that ended names nobody, so a thousand of those ask nothing.
     async fn with_makers(&mut self, rows: &[PgRow]) -> Result<Vec<(KeyRow, Option<PersonId>)>> {
         let organization = OrganizationId::from_uuid(self.organization());
         let mut keys = Vec::with_capacity(rows.len());
@@ -269,8 +270,7 @@ impl Tx<InOrganization> {
                 makers,
             };
             let person: Option<Uuid> = row.try_get("person_id")?;
-            let lasts = key.ended_at.is_none() && key.agent_ended_at.is_none();
-            keys.push((key, person.filter(|_| lasts).map(PersonId::from_uuid)));
+            keys.push((key, person.map(PersonId::from_uuid)));
         }
         let people = keys.iter().filter_map(|(_, person)| *person).collect();
         let enabled = self.enabled(&people).await?;

@@ -554,6 +554,8 @@ async fn use_up(store: &Store, from: CameFrom) {
                 all.spawn(async move { store.may_try(attempt, OffsetDateTime::now_utc()).await });
             }
             let answers = all.join_all().await;
+            // Or each of the many times that this is called would wait for nothing.
+            assert!(answers.iter().any(Result::is_ok), "{:?}", answers.first());
             goes_on = answers.iter().all(|one| *one == Ok(MayTry::Now));
         }
     }

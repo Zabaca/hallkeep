@@ -250,7 +250,8 @@ mod tests {
     const BROWSER: [u8; 32] = [8; 32];
 
     fn now() -> OffsetDateTime {
-        OffsetDateTime::now_utc()
+        // As Postgres keeps it, or nothing would ever be over at the very moment.
+        OffsetDateTime::now_utc().truncate_to_microsecond()
     }
 
     fn visitor(browser: [u8; 32], also: &[[u8; 32]]) -> Visitor<'_> {
