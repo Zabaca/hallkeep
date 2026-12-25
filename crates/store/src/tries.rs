@@ -997,33 +997,48 @@ mod tests {
     async fn a_key_that_worked_is_not_counted_until_it_works_no_more() {
         let fixture = Fixture::create().await;
         let (store, at) = (&fixture.store, now());
-        let key = "one key";
-        let good = about(Try::UnknownKey, key, "192.0.2.1");
+        let keys = ["one key", "another key"];
+        let good = keys.map(|key| about(Try::UnknownKey, key, "192.0.2.1"));
         let count = async || {
             let count = "SELECT count(*) FROM tries WHERE kind = 'unknown_key'
                 AND held_until = '-infinity'";
             fixture.database.value(count).await
         };
-        assert_eq!(store.may_try(good, at).await, Ok(NOW));
-        assert_eq!(count().await, "1");
-        store.it_worked(good, at).await.unwrap();
+        let try_wrong = async |numbers: std::ops::Range<u32>| {
+            for number in numbers {
+                let wrong = format!("wrong {number}");
+                let wrong = about(Try::UnknownKey, &wrong, "192.0.2.1");
+                assert_eq!(store.may_try(wrong, at).await, Ok(NOW));
+            }
+        };
+        try_wrong(0..100).await;
+        for key in good {
+            assert_eq!(store.may_try(key, at).await, Ok(NOW));
+        }
+        assert_eq!(count().await, "102");
+        for key in good {
+            store.it_worked(key, at).await.unwrap();
+        }
         for _ in 0..200 {
-            assert_eq!(store.may_try(good, at).await, Ok(NOW));
-            store.it_worked(good, at).await.unwrap();
+            assert_eq!(store.may_try(good[0], at).await, Ok(NOW));
+            store.it_worked(good[0], at).await.unwrap();
         }
-        assert_eq!(count().await, "0");
-        // For five minutes. A wrong one is held back in the meantime, and not this one.
-        for number in 0..300 {
-            let wrong = format!("wrong {number}");
-            let wrong = about(Try::UnknownKey, &wrong, "192.0.2.1");
-            assert_eq!(store.may_try(wrong, at).await, Ok(NOW));
-        }
+        assert_eq!(count().await, "100");
+        // What was not counted gives nothing back, so there are as many for wrong ones as before.
+        try_wrong(100..300).await;
         let wrong = about(Try::UnknownKey, "wrong", "192.0.2.1");
         assert_ne!(store.may_try(wrong, at).await, Ok(NOW));
-        let still = at + GOOD_FOR - Duration::MICROSECOND;
-        assert_eq!(store.may_try(good, still).await, Ok(NOW));
-        store.memory.forget(Try::UnknownKey, key.as_bytes());
-        assert_ne!(store.may_try(good, at).await, Ok(NOW));
+        // For five minutes. A wrong one is held back in the meantime, and not these.
+        for key in good {
+            assert_eq!(store.may_try(key, at).await, Ok(NOW));
+        }
+        store.memory.forget(Try::UnknownKey, keys[0].as_bytes());
+        assert_ne!(store.may_try(good[0], at).await, Ok(NOW));
+        let over = at + GOOD_FOR;
+        for (at, counted) in [(over - Duration::MICROSECOND, "300"), (over, "301")] {
+            assert_eq!(store.may_try(good[1], at).await, Ok(NOW));
+            assert_eq!(count().await, counted);
+        }
     }
 
     #[tokio::test]
