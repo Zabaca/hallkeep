@@ -87,7 +87,7 @@ Built 2026-12-24. An app that is set to have refresh tokens keeps someone signed
 - `signin`: `site.rs` (a session takes the place of another), `sign_in.rs`, `problem.rs`, `lib.rs`, `problem.html`. `hallkeep`: `config.rs`, `serve.rs`, `tests/pages.rs`, `tests/cli.rs`, `tests/support/mod.rs`.
 - `api/src/apps.rs` and `cli/src/commands.rs`: only the sentences that said "Not yet". `api/src/log.rs`: a sign-out that was refused no longer reads "was not signed in to", and an app that could not be told is there with why and since when. The workspace's `Cargo.toml`: `tokio-rustls`, `rustls-platform-verifier` and `tower-service`, which were there by way of others.
 - `examples/grafana`, `tests/browser`, the README, CONTEXT.md (**admission**), ADR 0007.
-- 15, which was merged first: `front-check/src/lib.rs` tells the organization's name, and `store/src/front_check.rs` begins no session for a sign-in that is over by what it rested on. An app behind a front check now asks for a new sign-in when access was lost and given back, as every other app does; its test and `docs/front-check/README.md` say so.
+- 15, which was merged first: `front-check/src/lib.rs` tells the organization's name, and `store/src/front_check.rs` begins no session for a sign-in that is over by what it rested on. An app behind a front check now asks for a new sign-in when access was lost and given back, as every other app does; its tests and `docs/front-check/README.md` say so. The app behind the proxies in `tests/front-check/app.ts` lost the end of a long answer when the connection did not take it at once, and does not any more.
 
 **Left**
 

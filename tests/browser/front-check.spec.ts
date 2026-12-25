@@ -7,7 +7,7 @@ import { createPublicKey, randomBytes, verify } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { connect as connectPlain } from "node:net";
 import { connect } from "node:tls";
-import { type Browser, chromium, expect, test } from "@playwright/test";
+import { type Browser, type BrowserContext, chromium, expect, test } from "@playwright/test";
 import { Device, linkIn, setUpAt } from "./device.ts";
 
 const folder = `${process.env.CHECKOUT}/tests/front-check`;
@@ -152,6 +152,12 @@ async function visitor(proxy: Proxy) {
   return { browser, context: await browser.newContext({ ignoreHTTPSErrors: true, storageState: state }) };
 }
 
+/** The cookie that a browser has for the app. */
+async function cookieOf(context: BrowserContext) {
+  const all = await context.cookies(`https://${host}`);
+  return all.find((one) => one.name.startsWith(cookieName));
+}
+
 for (const proxy of each) {
   test(`${proxy}: whoever may open the app gets where they were going, and the app knows them`, async () => {
     // Its port is there before it answers.
@@ -182,7 +188,7 @@ for (const proxy of each) {
     expect(part(claims).organization).toEqual({ id, name: short });
 
     const all = await context.cookies(`https://${host}`);
-    const [cookie] = all.filter((one) => one.name.startsWith(cookieName));
+    const cookie = await cookieOf(context);
     expect(all.filter((one) => one.name.startsWith("__Host-hk"))).toHaveLength(1);
     expect(cookie).toMatchObject({ httpOnly: true, secure: true, domain: host, sameSite: "Lax" });
     cookies[proxy] = cookie?.value ?? "";
@@ -471,14 +477,24 @@ test("access that is taken away ends at the next request, behind each", async ()
     Promise.all(each.map(async (proxy) => (await ask(proxy, "/", [json, good(proxy)])).status));
   const all = (status: number) => each.map(() => status);
   expect(await statuses()).toEqual(all(200));
-  command("access remove --app wiki --person robin@example.com");
-  expect(await statuses()).toEqual(all(403));
-  command("access grant --app wiki --person robin@example.com");
-  expect(await statuses()).toEqual(all(200));
-  command("app change wiki --enabled false");
-  expect(await statuses()).toEqual(all(403));
-  command("app change wiki --enabled true");
-  expect(await statuses()).toEqual(all(200));
+  for (const [taken, given] of [
+    ["access remove --app wiki --person robin@example.com", "access grant --app wiki --person robin@example.com"],
+    ["app change wiki --enabled false", "app change wiki --enabled true"],
+  ] as const) {
+    command(taken);
+    expect(await statuses()).toEqual(all(401));
+    // Given back, it is for whoever signs in from then on: what was over stays over.
+    command(given);
+    expect(await statuses()).toEqual(all(401));
+    for (const proxy of each) {
+      const { browser, context } = await visitor(proxy);
+      const came = await (await context.newPage()).goto(`https://${host}/`);
+      expect([proxy, came?.status()]).toEqual([proxy, 200]);
+      cookies[proxy] = (await cookieOf(context))?.value ?? "";
+      await browser.close();
+    }
+    expect(await statuses()).toEqual(all(200));
+  }
 });
 
 test("another organization's front check opens nothing behind this one's proxy", async () => {
