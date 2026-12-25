@@ -1,0 +1,122 @@
+# An app that has no sign-in of its own, behind nginx and Hallkeep's front check. ../README.md says what
+# each part is for and what goes wrong without it.
+#
+# As /etc/nginx/templates/wiki.conf.template in the image of nginx, which puts the value of the variable
+# HALLKEEP_PROXY_KEY in its place. Without that image, write the key where the variable is, and let
+# nobody but nginx read the file.
+
+upstream hallkeep {
+    server hallkeep:8080;
+    keepalive 32;
+}
+
+upstream wiki {
+    server wiki:3000;
+    keepalive 32;
+}
+
+map $http_upgrade $wiki_connection {
+    default upgrade;
+    "" "";
+}
+
+# Whoever asks for a host that is not below gets no answer from any app.
+server {
+    listen 443 ssl default_server;
+    ssl_reject_handshake on;
+    return 421;
+}
+
+server {
+    listen 443 ssl;
+    # The host of the front check. Hallkeep is told this name, and never the one that a visitor sent.
+    server_name wiki.example.com;
+    ssl_certificate /certs/wiki.example.com.crt;
+    ssl_certificate_key /certs/wiki.example.com.key;
+
+    location / {
+        auth_request /_hallkeep/ask;
+        auth_request_set $hallkeep_sign_in $upstream_http_location;
+        auth_request_set $hallkeep_person $upstream_http_hallkeep_person;
+        auth_request_set $hallkeep_name $upstream_http_hallkeep_name;
+        auth_request_set $hallkeep_email $upstream_http_hallkeep_email;
+        auth_request_set $hallkeep_groups $upstream_http_hallkeep_groups;
+        auth_request_set $hallkeep_roles $upstream_http_hallkeep_roles;
+        auth_request_set $hallkeep_token $upstream_http_hallkeep_token;
+        error_page 401 = @sign_in;
+
+        proxy_pass http://wiki;
+        proxy_http_version 1.1;
+        proxy_set_header Host $server_name;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Host $server_name;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $wiki_connection;
+        # Each takes the place of what a visitor sent, also when Hallkeep says nothing: nginx sends no
+        # header that is empty. Leave one of them out, and anyone can say to the app who they are.
+        proxy_set_header Hallkeep-Person $hallkeep_person;
+        proxy_set_header Hallkeep-Name $hallkeep_name;
+        proxy_set_header Hallkeep-Email $hallkeep_email;
+        proxy_set_header Hallkeep-Groups $hallkeep_groups;
+        proxy_set_header Hallkeep-Roles $hallkeep_roles;
+        proxy_set_header Hallkeep-Token $hallkeep_token;
+        proxy_set_header Hallkeep-Proxy-Key "";
+    }
+
+    # The question. Nobody can ask for it from outside.
+    location = /_hallkeep/ask {
+        internal;
+        proxy_pass http://hallkeep/front-check/nginx;
+        proxy_http_version 1.1;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Connection "";
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Host hallkeep;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Original-URL https://$server_name$request_uri;
+        proxy_set_header X-Original-Method $request_method;
+        proxy_set_header Hallkeep-Proxy-Key "${HALLKEEP_PROXY_KEY}";
+        proxy_set_header Hallkeep-Person "";
+        proxy_set_header Hallkeep-Name "";
+        proxy_set_header Hallkeep-Email "";
+        proxy_set_header Hallkeep-Groups "";
+        proxy_set_header Hallkeep-Roles "";
+        proxy_set_header Hallkeep-Token "";
+    }
+
+    # Whoever opens a page is sent to sign in, and a program is told that it is not signed in.
+    location @sign_in {
+        internal;
+        default_type application/json;
+        if ($hallkeep_sign_in) {
+            return 303 $hallkeep_sign_in;
+        }
+        return 401 '{"code":"sign_in_missing","detail":"Nobody is signed in to this app, or not any more.","fix":"Open the app in a browser to sign in, then do this again."}';
+    }
+
+    # Hallkeep's own pages on this host, for signing in. They are not asked about.
+    location /_hallkeep/ {
+        proxy_pass http://hallkeep;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host hallkeep;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Host $server_name;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Hallkeep-Proxy-Key "${HALLKEEP_PROXY_KEY}";
+    }
+
+    # What everyone may have without signing in: one path, exactly, which the app gets as it is written
+    # here, whatever was sent. Leave this out when there is nothing.
+    location = /healthz {
+        proxy_pass http://wiki/healthz;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $server_name;
+        # The app would believe who a visitor says they are here too, so it gets none of their headers.
+        # If it needs one, name it: proxy_set_header Accept $http_accept;
+        proxy_pass_request_headers off;
+    }
+}

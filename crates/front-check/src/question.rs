@@ -170,12 +170,13 @@ pub fn key_shown(headers: &HeaderMap) -> Option<TokenHash> {
     TokenHash::of_presented(TokenKind::ProxyKey, shown).ok()
 }
 
-/// Whether a header is there with a name that only we use. An app can read `_` in a name as `-`, as all
-/// do that get headers as variables, so both are ours.
+/// Whether a header is there with a name that only we use. An app that gets headers as variables reads
+/// `_` in a name as `-`, and some read every mark so, so all of those are ours.
 pub fn has_sent_ours(headers: &HeaderMap) -> bool {
     headers.keys().any(|name| {
-        let name = name.as_str();
-        name != PROXY_KEY && name.replace('_', "-").starts_with("hallkeep-")
+        let after = name.as_str().strip_prefix("hallkeep");
+        let marked = after.and_then(|after| after.bytes().next());
+        name != PROXY_KEY && marked.is_some_and(|mark| !mark.is_ascii_alphanumeric())
     })
 }
 
@@ -322,6 +323,7 @@ mod tests {
             "hallkeep_person",
             "hallkeep_proxy_key",
             "hallkeep-proxy_key",
+            "hallkeep.person",
             "hallkeep-something-new",
         ] {
             assert!(has_sent_ours(&headers(&[(ours, "a")])), "{ours}");
