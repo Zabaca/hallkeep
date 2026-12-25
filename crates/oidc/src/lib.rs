@@ -29,10 +29,12 @@ use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Router, routing::post};
-use hallkeep_core::{AccessStorage, ConnectedApp, Connections, OidcAddresses, Sessions, SignIns};
-use hallkeep_keys::{KeySet, Signer, new_reference};
+use hallkeep_core::{
+    AccessStorage, Attempt, ConnectedApp, Connections, Explains, MayTry, OidcAddresses, Sessions,
+    SignIns, Tokens, Tries,
+};
+use hallkeep_keys::{Keys, KeysNow, new_reference};
 use time::{Duration, OffsetDateTime};
-use tokio::sync::watch;
 
 mod authorize;
 mod claims;
@@ -62,9 +64,23 @@ const TOKEN_LASTS: Duration = Duration::minutes(5);
 const CODE_LASTS: Duration = Duration::seconds(60);
 
 /// What this needs of the database.
-pub trait Storage: Connections + SignIns + Sessions + AccessStorage + Clone + 'static {}
+pub trait Storage:
+    Connections + SignIns + Sessions + AccessStorage + Tries + Tokens + Explains + Clone + 'static
+{
+}
 
-impl<S: Connections + SignIns + Sessions + AccessStorage + Clone + 'static> Storage for S {}
+impl<S> Storage for S where
+    S: Connections
+        + SignIns
+        + Sessions
+        + AccessStorage
+        + Tries
+        + Tokens
+        + Explains
+        + Clone
+        + 'static
+{
+}
 
 /// The pages that a person can see on the way, which are drawn elsewhere so that all of Hallkeep's
 /// look the same. `asked` is the headers of whoever is to read it.
@@ -74,16 +90,6 @@ pub trait Pages: Clone + Send + Sync + 'static {
     /// Asks through which of their organizations someone opens an app.
     fn choose(&self, choosing: Choosing) -> Response;
 }
-
-/// The issuer's keys as they were last read.
-#[derive(Debug)]
-pub struct Keys {
-    pub signer: Signer,
-    pub published: KeySet,
-}
-
-/// The keys as they are now, which whoever reads them again replaces. None until there are any.
-pub type KeysNow = watch::Receiver<Option<Arc<Keys>>>;
 
 #[derive(Clone)]
 struct App<S, P> {
@@ -181,6 +187,20 @@ impl<S: Storage, P: Pages> App<S, P> {
             outage: Some(hallkeep_core::Outage::Away),
             ..Failed::new("there are no signing keys yet, or they were not read for hours")
         })
+    }
+
+    /// How long to wait before this try is looked at, if it has to.
+    async fn has_to_wait(&self, attempt: Attempt<'_>) -> Result<Option<Duration>, Failed> {
+        let asked = self.storage.may_try(attempt, OffsetDateTime::now_utc());
+        Ok(match asked.await.map_err(Failed::stored::<S>)? {
+            MayTry::Now => None,
+            MayTry::After(wait) => Some(wait),
+        })
+    }
+
+    async fn it_worked(&self, attempt: Attempt<'_>) -> Result<(), Failed> {
+        let said = self.storage.it_worked(attempt, OffsetDateTime::now_utc());
+        said.await.map_err(Failed::stored::<S>)
     }
 
     async fn app(&self, client_id: Option<&str>) -> Result<Option<ConnectedApp>, Failed> {

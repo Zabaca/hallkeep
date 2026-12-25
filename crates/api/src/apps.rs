@@ -111,6 +111,9 @@ pub struct AppShown {
     /// it.
     #[schema(example = 0)]
     grants: i64,
+    /// Where the page with a person's apps leads. Without one the app is not on that page.
+    #[schema(required = true, example = "https://grafana.example.com/")]
+    launch_address: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
     created_at: OffsetDateTime,
@@ -137,6 +140,15 @@ pub struct Oidc {
     /// there.
     #[schema(example = false)]
     groups_in_id_token: bool,
+    /// Whether the app gets a refresh token when it asks for one (`offline_access`).
+    #[schema(example = false)]
+    offline_access: bool,
+    /// Whether that token goes on working when the person signs out of Hallkeep.
+    #[schema(example = false)]
+    outlasts_sign_out: bool,
+    /// Where the app is told that someone signed out, without their browser (back-channel logout).
+    #[schema(required = true, example = json!(null))]
+    tell_sign_out_address: Option<String>,
 }
 
 impl From<App> for AppShown {
@@ -149,6 +161,7 @@ impl From<App> for AppShown {
             enabled: app.enabled,
             version: app.version,
             grants: app.grants,
+            launch_address: app.launch_address,
             created_at: app.created_at,
             oidc: Oidc {
                 client_id: oidc.client_id,
@@ -157,6 +170,9 @@ impl From<App> for AppShown {
                 redirect_addresses: oidc.redirect_addresses,
                 logout_addresses: oidc.logout_addresses,
                 groups_in_id_token: oidc.groups_in_id_token,
+                offline_access: oidc.offline_access,
+                outlasts_sign_out: oidc.outlasts_sign_out,
+                tell_sign_out_address: oidc.tell_sign_out_address,
             },
         }
     }
@@ -287,6 +303,9 @@ pub struct AppToAdd {
     /// What people read. Without it, the name.
     #[schema(max_length = 200, nullable = false)]
     title: Option<String>,
+    /// Where the page with a person's apps leads. Without one the app is not on that page.
+    #[schema(max_length = 2000, nullable = false)]
+    launch_address: Option<String>,
     oidc: OidcToAdd,
 }
 
@@ -312,6 +331,15 @@ pub struct OidcToAdd {
     /// there. Without this, false.
     #[schema(nullable = false)]
     groups_in_id_token: Option<bool>,
+    /// Whether it gets a refresh token when it asks for one. Without this, false.
+    #[schema(nullable = false)]
+    offline_access: Option<bool>,
+    /// Whether that token goes on working when the person signs out of Hallkeep. Without this, false.
+    #[schema(nullable = false)]
+    outlasts_sign_out: Option<bool>,
+    /// Where it is told that someone signed out, which its documentation calls back-channel logout.
+    #[schema(max_length = 2000, nullable = false)]
+    tell_sign_out_address: Option<String>,
 }
 
 /// What to change of an app.
@@ -331,6 +359,9 @@ pub struct AppToChange {
     /// With false, nobody can sign in to it, and nothing else about it is lost.
     #[schema(nullable = false)]
     enabled: Option<bool>,
+    /// Null takes the app off the page with a person's apps.
+    #[schema(max_length = 2000)]
+    launch_address: Option<String>,
     #[schema(nullable = false)]
     oidc: Option<OidcToChange>,
 }
@@ -349,6 +380,13 @@ pub struct OidcToChange {
     pkce_required: Option<bool>,
     #[schema(nullable = false)]
     groups_in_id_token: Option<bool>,
+    #[schema(nullable = false)]
+    offline_access: Option<bool>,
+    #[schema(nullable = false)]
+    outlasts_sign_out: Option<bool>,
+    /// With null it is no longer told.
+    #[schema(max_length = 2000)]
+    tell_sign_out_address: Option<String>,
 }
 
 fn wanted<S>(call: &Call<S>) -> Result<Ref<AppId>, Problem> {
@@ -384,6 +422,7 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let mut body = std::mem::take(&mut call.body);
     let name = body.need("name", "\"grafana-prod\"", rules::name);
     let title = body.may("title", rules::title);
+    let launch_address = body.may("launch_address", rules::web_address);
     let secret = RandomToken::new(TokenKind::AppSecret).map_err(Problem::failed)?;
     let oidc = body.part("oidc", |oidc| {
         let public = oidc.may("public", flag).unwrap_or(false);
@@ -394,6 +433,9 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         let logout = oidc.may("logout_addresses", |value| rules::addresses(value, public));
         let pkce_required = oidc.may("pkce_required", flag).unwrap_or(true);
         let groups_in_id_token = oidc.may("groups_in_id_token", flag).unwrap_or(false);
+        let offline_access = oidc.may("offline_access", flag).unwrap_or(false);
+        let outlasts_sign_out = oidc.may("outlasts_sign_out", flag).unwrap_or(false);
+        let tell_sign_out_address = oidc.may("tell_sign_out_address", rules::web_address);
         if public && !pkce_required {
             oidc.fault("pkce_required", PKCE_NEEDED.0, PKCE_NEEDED.1);
         }
@@ -405,11 +447,16 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             redirect_addresses: redirect?,
             logout_addresses: logout.unwrap_or_default(),
             groups_in_id_token,
+            launch_address: None,
+            offline_access,
+            outlasts_sign_out,
+            tell_sign_out_address,
         })
     });
     let new = name.zip(oidc).map(|(name, oidc)| NewApp {
         title: title.unwrap_or_else(|| name.clone()),
         name,
+        launch_address,
         ..oidc
     });
     let new = body.done(new)?;
@@ -435,6 +482,7 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         name: body.may("name", rules::name),
         title: body.may("title", rules::title),
         enabled: body.may("enabled", flag),
+        launch_address: body.may_end("launch_address", rules::web_address),
         ..AppChange::default()
     };
     body.part("oidc", |oidc| {
@@ -445,6 +493,9 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             oidc.may("logout_addresses", |value| rules::addresses(value, public));
         change.pkce_required = oidc.may("pkce_required", flag);
         change.groups_in_id_token = oidc.may("groups_in_id_token", flag);
+        change.offline_access = oidc.may("offline_access", flag);
+        change.outlasts_sign_out = oidc.may("outlasts_sign_out", flag);
+        change.tell_sign_out_address = oidc.may_end("tell_sign_out_address", rules::web_address);
     });
     body.done(Some(()))?;
     let id = Ref::Id(app.id);

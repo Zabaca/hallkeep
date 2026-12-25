@@ -14,7 +14,7 @@ targets = [
 yanked = "deny"
 
 [licenses]
-allow = ["Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib"]
+allow = ["0BSD", "Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib"]
 # Passkeys (ADR 0004). MPL-2.0 covers a crate's own files, so these are used unmodified: a change to
 # one would have to be published. Any other crate under it is refused until someone has looked.
 exceptions = [

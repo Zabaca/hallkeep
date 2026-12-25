@@ -12,17 +12,18 @@ use crate::problem::{Exit, Problem, with_commands};
 use crate::profiles::{Profile, Profiles};
 use crate::server::{Ask, Server};
 use crate::shown::{flag, items, joined, pairs, table, text, time};
+use crate::{approvals, config_files, explain, front_check, organization, people};
 
 const ALL: usize = usize::MAX;
 
 /// What a command says when it went well: the answer for programs, and the words for people.
-struct Said {
+pub struct Said {
     answer: Value,
     words: String,
 }
 
 impl Said {
-    fn new(answer: Value, words: impl FnOnce(&Value) -> String) -> Self {
+    pub fn new(answer: Value, words: impl FnOnce(&Value) -> String) -> Self {
         Self {
             words: words(&answer),
             answer,
@@ -30,7 +31,7 @@ impl Said {
     }
 }
 
-type Done = Result<Said, Problem>;
+pub type Done = Result<Said, Problem>;
 
 /// Does what was typed, and gives what to print. `variable` reads the environment.
 pub async fn run<M: Args>(
@@ -64,6 +65,12 @@ async fn ask<M: Args>(server: &Server, command: &Command<M>) -> Done {
         Command::Person { command, .. } => person(server, command).await,
         Command::Key { command, .. } => key(server, command).await,
         Command::Audit { filter, .. } => audit(server, filter).await,
+        Command::People(command) => people::run(server, command).await,
+        Command::Organization(command) => organization::run(server, command).await,
+        Command::FrontCheck(command) => front_check::run(server, command).await,
+        Command::ConfigFiles(command) => config_files::run(server, command).await,
+        Command::Approvals(command) => approvals::run(server, command).await,
+        Command::Explain(command) => explain::run(server, command).await,
     }
 }
 
@@ -137,6 +144,10 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
             public,
             no_pkce,
             groups_in_id_token,
+            launch_address,
+            offline_access,
+            outlasts_sign_out,
+            tell_sign_out_address,
             once,
         } => {
             let mut body = json!({
@@ -147,10 +158,19 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
                     "public": public,
                     "pkce_required": !no_pkce,
                     "groups_in_id_token": groups_in_id_token,
+                    "offline_access": offline_access,
+                    "outlasts_sign_out": outlasts_sign_out,
                 },
             });
-            if let (Some(title), Some(body)) = (title, body.as_object_mut()) {
-                body.insert("title".to_owned(), json!(title));
+            for (at, name, given) in [
+                ("", "title", title),
+                ("", "launch_address", launch_address),
+                ("/oidc", "tell_sign_out_address", tell_sign_out_address),
+            ] {
+                let place = body.pointer_mut(at).and_then(Value::as_object_mut);
+                if let (Some(given), Some(place)) = (given, place) {
+                    place.insert(name.to_owned(), json!(given));
+                }
             }
             let ask = Ask::post(&["apps"], body).once(once.idempotency_key.as_deref());
             let app = server.ask(ask).await?;
@@ -203,10 +223,16 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
 fn changes(change: &AppToChange) -> Result<Value, Problem> {
     let mut oidc = Map::new();
     let mut body = Map::new();
+    // Nothing at all is how a flag says that an address is to go.
+    let or_none = |given: &Option<String>| {
+        let given = given.as_deref().map(str::trim);
+        given.map(|given| (!given.is_empty()).then_some(given).into())
+    };
     for (name, value) in [
         ("name", change.name.as_ref().map(|name| json!(name))),
         ("title", change.title.as_ref().map(|title| json!(title))),
         ("enabled", change.enabled.map(|enabled| json!(enabled))),
+        ("launch_address", or_none(&change.launch_address)),
     ] {
         body.extend(value.map(|value| (name.to_owned(), value)));
     }
@@ -218,6 +244,15 @@ fn changes(change: &AppToChange) -> Result<Value, Problem> {
         (
             "groups_in_id_token",
             change.groups_in_id_token.map(|groups| json!(groups)),
+        ),
+        ("offline_access", change.offline_access.map(Value::Bool)),
+        (
+            "outlasts_sign_out",
+            change.outlasts_sign_out.map(Value::Bool),
+        ),
+        (
+            "tell_sign_out_address",
+            or_none(&change.tell_sign_out_address),
         ),
     ] {
         oidc.extend(value.map(|value| (name.to_owned(), value)));
@@ -261,6 +296,14 @@ fn apps_shown(apps: &Value) -> String {
 
 fn app_shown(app: &Value) -> String {
     let yes = |at| if flag(app, at) { "yes" } else { "no" }.to_owned();
+    let or_not = |at| {
+        let text = text(app, at);
+        if text.is_empty() {
+            "nowhere".to_owned()
+        } else {
+            text
+        }
+    };
     let about = pairs(&[
         ("Name", text(app, "/name")),
         ("Id", text(app, "/id")),
@@ -277,6 +320,10 @@ fn app_shown(app: &Value) -> String {
         ),
         ("PKCE needed", yes("/oidc/pkce_required")),
         ("Groups in ID token", yes("/oidc/groups_in_id_token")),
+        ("Refresh tokens", yes("/oidc/offline_access")),
+        ("They outlast sign-out", yes("/oidc/outlasts_sign_out")),
+        ("Told of sign-out at", or_not("/oidc/tell_sign_out_address")),
+        ("Opens at", or_not("/launch_address")),
     ]);
     let begins = format!(
         "{}\n{about}\n\nIts own settings page asks for some of these:",

@@ -140,13 +140,16 @@ fn changes_in(text: &str) -> Vec<String> {
     for line in text.lines() {
         if let Some((_, rest)) = line.split_once("async fn ") {
             let end = rest.find(|c: char| !c.is_alphanumeric() && c != '_');
-            function = &rest[..end.unwrap_or(rest.len())];
+            function = rest.split_at(end.unwrap_or(rest.len())).0;
         }
-        let changes = ["self.change(", "self.take_away(", "self.change_as("];
+        let changes = ["change(", "take_away(", "change_as("].iter().any(|call| {
+            // A long one goes on in the next line.
+            let after = line.split_once("self.").map(|(_, after)| after);
+            let after = after.or_else(|| line.trim_start().strip_prefix('.'));
+            after.is_some_and(|after| after.starts_with(call))
+        });
         // These two are what the others are made with.
-        if changes.iter().any(|call| line.contains(call))
-            && !["change", "take_away"].contains(&function)
-        {
+        if changes && !["change", "take_away"].contains(&function) {
             found.push(function.to_owned());
         }
     }

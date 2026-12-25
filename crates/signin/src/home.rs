@@ -5,7 +5,7 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    Decision, FullySignedIn, Home, Missing, PendingRequest, PersonId, Reason, Role, Session,
+    Decision, FullySignedIn, Home, Missing, PendingRequest, PersonId, Reason, Role, Session, Try,
     decide_access, decide_fully_signed_in,
 };
 use hallkeep_keys::new_reference;
@@ -70,6 +70,7 @@ pub async fn no_access<S: Storage>(
     asked: Result<Query<Asked>, QueryRejection>,
 ) -> Result<Response, Problem> {
     let to = |path: &str| Ok(Redirect::to(&here.link(path)).into_response());
+    app.may_try(here.attempt(Try::NoAccessPage, None)).await?;
     let asked = Asked::of(asked);
     let Some((id, request)) = app.request(&here, asked.request.as_deref()).await? else {
         return to("/apps");
@@ -143,6 +144,7 @@ pub async fn passkey_page<S: Storage>(
     Extension(here): Extension<Here>,
 ) -> Result<Response, Problem> {
     if fresh(&app, &here).await?.is_none() {
+        app.may_try(here.attempt(Try::SignInBegun, None)).await?;
         let back = PendingRequest {
             app: None,
             continue_at: "/passkeys/new".to_owned(),

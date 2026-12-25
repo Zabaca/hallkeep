@@ -2,6 +2,12 @@
 
 use clap::{Args, Subcommand};
 
+use crate::approvals::Approvals;
+use crate::config_files::ConfigFiles;
+use crate::explain::Explain;
+use crate::front_check::FrontCheck;
+use crate::organization::Organization;
+use crate::people::People;
 use crate::place::Place;
 use crate::problem::Problem;
 
@@ -67,6 +73,18 @@ pub enum Command<M: Args> {
         #[command(subcommand)]
         command: ProfileCommand,
     },
+    #[command(flatten)]
+    People(People),
+    #[command(flatten)]
+    Organization(Organization),
+    #[command(flatten)]
+    FrontCheck(FrontCheck),
+    #[command(flatten)]
+    ConfigFiles(ConfigFiles),
+    #[command(flatten)]
+    Approvals(Approvals),
+    #[command(flatten)]
+    Explain(Explain),
 }
 
 impl<M: Args> Command<M> {
@@ -80,6 +98,12 @@ impl<M: Args> Command<M> {
             | Self::Key { place, .. }
             | Self::Audit { place, .. }
             | Self::Profile { place, .. } => place,
+            Self::People(command) => command.place(),
+            Self::Organization(command) => command.place(),
+            Self::FrontCheck(command) => command.place(),
+            Self::ConfigFiles(command) => command.place(),
+            Self::Approvals(command) => command.place(),
+            Self::Explain(command) => command.place(),
         }
     }
 
@@ -170,6 +194,19 @@ pub enum AppCommand {
         /// there
         #[arg(long)]
         groups_in_id_token: bool,
+        /// Where the page with a person's apps leads. Without it the app is not on that page
+        #[arg(long = "launch", value_name = "ADDRESS")]
+        launch_address: Option<String>,
+        /// Give the app a refresh token when it asks for one, for what it does while nobody is there
+        #[arg(long)]
+        offline_access: bool,
+        /// Let that token go on working when the person signs out of Hallkeep
+        #[arg(long, requires = "offline_access")]
+        outlasts_sign_out: bool,
+        /// Where to tell the app that someone signed out. Its documentation calls it back-channel
+        /// logout
+        #[arg(long = "tell-sign-out", value_name = "ADDRESS")]
+        tell_sign_out_address: Option<String>,
         #[command(flatten)]
         once: Once,
     },
@@ -222,6 +259,18 @@ pub struct AppToChange {
     /// Whether the ID token names the person's groups and roles too
     #[arg(long, value_name = "true|false")]
     pub groups_in_id_token: Option<bool>,
+    /// Where the page with a person's apps leads. Empty text takes the app off that page
+    #[arg(long = "launch", value_name = "ADDRESS")]
+    pub launch_address: Option<String>,
+    /// Whether the app gets a refresh token when it asks for one
+    #[arg(long, value_name = "true|false")]
+    pub offline_access: Option<bool>,
+    /// Whether that token goes on working when the person signs out of Hallkeep
+    #[arg(long, value_name = "true|false")]
+    pub outlasts_sign_out: Option<bool>,
+    /// Where to tell the app that someone signed out. With empty text it is no longer told
+    #[arg(long = "tell-sign-out", value_name = "ADDRESS")]
+    pub tell_sign_out_address: Option<String>,
     #[command(flatten)]
     pub version: Version,
 }

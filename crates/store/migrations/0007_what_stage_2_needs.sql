@@ -41,7 +41,7 @@ ALTER TABLE oidc_connections
     -- Whether that token goes on working when the person signs out of Hallkeep.
     ADD COLUMN outlasts_sign_out boolean NOT NULL DEFAULT false,
     -- Where it is told that someone signed out. Null for an app that cannot be told.
-    ADD COLUMN sign_out_address text CHECK (length(sign_out_address) <= 2000);
+    ADD COLUMN tell_sign_out_address text CHECK (length(tell_sign_out_address) <= 2000);
 
 -- A secret that the work needs, such as a link to send, sealed with the key ring. `data` is never one.
 -- Whoever takes a job moves its `next_at` to when another may take it, so a copy of the program that

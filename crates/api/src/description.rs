@@ -9,7 +9,7 @@ use utoipa::{PartialSchema, ToSchema};
 use crate::problem::{Code, ProblemShown, name_of};
 use crate::route::{Route, Takes};
 use crate::shown::List;
-use crate::{Storage, table};
+use crate::{Storage, names, table};
 
 /// What a body looks like.
 #[derive(Clone)]
@@ -91,7 +91,9 @@ fn what_is(name: &str) -> &'static str {
         "person" => "The person's id, from the list of people.",
         "access" => "The id of the access, from the list of access.",
         "key" => "The key's id, from the list of keys. It is not the key itself.",
-        _ => "",
+        other => names()
+            .find(|(name, _)| *name == other)
+            .map_or("", |(_, what)| what),
     }
 }
 
@@ -137,7 +139,7 @@ fn parameters<S: Storage>(route: &Route<S>) -> Vec<Value> {
     if route.versioned {
         header(
             "If-Match",
-            "The `version` that you read, in quotes, as `ETag` has it. When the app has been changed since, nothing happens and the answer is `version_old`.",
+            "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
             "\"3\"",
         );
     }
@@ -224,7 +226,7 @@ const ABOUT: &str = "Everything that can be done in Hallkeep can be done here.
 
 **Lists** give up to 200 at a time. While `next` is not null there are more: send it as `after`.
 
-**Sending twice.** What creates something takes an `Idempotency-Key`, and a change to an app takes `If-Match`. Where one of these headers means nothing it is refused.
+**Sending twice.** What creates something takes an `Idempotency-Key`, and a change to what has a `version` takes `If-Match`. Where one of these headers means nothing it is refused.
 
 **How fast.** A key may send 100 requests at once and 10 a second after that. Beyond that the answer is `too_many_requests`, with `Retry-After`.";
 

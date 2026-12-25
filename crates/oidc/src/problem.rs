@@ -6,6 +6,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::{AppId, CodeOf, ConnectedApp, Event, Mention, Outage, PersonId, RequestFault};
 use serde::Serialize;
+use time::Duration;
 use uuid::Uuid;
 
 use crate::parameters::cleaned;
@@ -107,6 +108,10 @@ pub enum PageProblem {
     },
     /// The request was answered, is too old, or was begun in another browser.
     RequestOver,
+    /// Too many sign-ins were begun from one place.
+    TooManyTries {
+        wait: Duration,
+    },
     NotSetUp,
     /// Something of ours did not work, or the database is away.
     Failed {
@@ -127,6 +132,8 @@ pub enum AppProblem {
         /// How to say who one is.
         authenticate: Option<HeaderValue>,
     },
+    /// Too many secrets were wrong.
+    TooManyTries(Duration),
     NotSetUp,
     Failed(Failed),
 }
@@ -192,6 +199,12 @@ impl IntoResponse for AppProblem {
                 reference,
                 ..
             } => (*status, *error, detail.as_str(), reference.as_deref()),
+            Self::TooManyTries(_) => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "temporarily_unavailable",
+                "The secret of the app was wrong too often. Check it, then try again after the time in Retry-After.",
+                None,
+            ),
             Self::NotSetUp => (
                 unavailable,
                 "temporarily_unavailable",
@@ -217,13 +230,18 @@ impl IntoResponse for AppProblem {
             reference,
         };
         let mut response = (status, Json(shown)).into_response();
-        if let Self::Wrong {
-            authenticate: Some(authenticate),
-            ..
-        } = self
-        {
-            let headers = response.headers_mut();
-            headers.insert(header::WWW_AUTHENTICATE, authenticate);
+        let headers = response.headers_mut();
+        match self {
+            Self::Wrong {
+                authenticate: Some(authenticate),
+                ..
+            } => {
+                headers.insert(header::WWW_AUTHENTICATE, authenticate);
+            }
+            Self::TooManyTries(wait) => {
+                headers.insert(header::RETRY_AFTER, wait.whole_seconds().max(1).into());
+            }
+            _ => {}
         }
         response
     }

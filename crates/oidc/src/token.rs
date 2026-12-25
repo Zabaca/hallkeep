@@ -1,15 +1,17 @@
 //! Where an app exchanges its code for tokens.
 
-use axum::Json;
 use axum::extract::rejection::RawFormRejection;
 use axum::extract::{RawForm, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use hallkeep_core::{CodeRow, CodeTaken, ConnectedApp, Granted, RequestFault, decide_again};
+use hallkeep_core::{
+    Attempt, CameFrom, CodeRow, CodeTaken, ConnectedApp, Granted, RequestFault, Try, decide_again,
+};
 use hallkeep_keys::{
-    Binding, TokenHash, TokenKind, TokenType, code_challenge, new_reference, token_half_hash,
+    Binding, Keys, TokenHash, TokenKind, TokenType, code_challenge, new_reference, token_half_hash,
 };
 use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
@@ -20,7 +22,7 @@ use uuid::Uuid;
 use crate::claims::{how, tell};
 use crate::parameters::Parameters;
 use crate::problem::{AppProblem, Failed, Wrong};
-use crate::{App, Keys, Pages, Storage, TOKEN_LASTS};
+use crate::{App, Pages, Storage, TOKEN_LASTS};
 
 /// How long after it asked an app that has not shown who it is gets its answer: longer than finding out
 /// takes, and not long for someone who sets an app up.
@@ -136,6 +138,7 @@ fn fits(code: &CodeRow, redirect_address: &str, verifier: Option<&str>) -> Resul
 
 pub async fn exchange<S: Storage, P: Pages>(
     State(app): State<App<S, P>>,
+    from: Option<Extension<CameFrom>>,
     headers: HeaderMap,
     sent: Result<RawForm, RawFormRejection>,
 ) -> Result<Response, AppProblem> {
@@ -149,7 +152,7 @@ pub async fn exchange<S: Storage, P: Pages>(
     if let Err(wrong) = sent.whole() {
         return Err(app.wrong(None, wrong).await);
     }
-    let caller = app.caller(&headers, &sent).await?;
+    let caller = app.caller(from, &headers, &sent).await?;
     let refuse = |wrong| app.wrong(Some(&caller), wrong);
     match sent.get("grant_type") {
         Some("authorization_code") => {}
@@ -294,11 +297,12 @@ impl<S: Storage, P: Pages> App<S, P> {
     /// longer for an app that there is.
     async fn caller(
         &self,
+        from: Option<Extension<CameFrom>>,
         headers: &HeaderMap,
         sent: &Parameters,
     ) -> Result<ConnectedApp, AppProblem> {
         let answers_at = Instant::now() + WRONG_CALLER_WAITS;
-        let caller = self.find_caller(headers, sent).await;
+        let caller = self.find_caller(from, headers, sent).await;
         if caller.is_err() {
             sleep_until(answers_at).await;
         }
@@ -307,6 +311,7 @@ impl<S: Storage, P: Pages> App<S, P> {
 
     async fn find_caller(
         &self,
+        from: Option<Extension<CameFrom>>,
         headers: &HeaderMap,
         sent: &Parameters,
     ) -> Result<ConnectedApp, AppProblem> {
@@ -316,6 +321,16 @@ impl<S: Storage, P: Pages> App<S, P> {
             Ok(credentials) => credentials,
             Err(wrong) => return Err(self.wrong(None, wrong).await),
         };
+        let attempt = Attempt {
+            what: Try::AppSecret,
+            about: Some(credentials.client_id.as_bytes()),
+            from: from.map(|Extension(from)| from),
+        };
+        if credentials.secret.is_some()
+            && let Some(wait) = self.has_to_wait(attempt).await?
+        {
+            return Err(AppProblem::TooManyTries(wait));
+        }
         let Some(app) = self.app(Some(&credentials.client_id)).await? else {
             let wrong = Wrong::new(RequestFault::AppUnknown, "invalid_client", WRONG);
             return Err(self.wrong(None, wrong.sent(&credentials.client_id)).await);
@@ -326,7 +341,10 @@ impl<S: Storage, P: Pages> App<S, P> {
         };
         let wrong = match (app.secret, credentials.secret.as_deref()) {
             (None, None) => return Ok(app),
-            (Some(known), Some(sent)) if hash(sent) == Some(known) => return Ok(app),
+            (Some(known), Some(sent)) if hash(sent) == Some(known) => {
+                self.it_worked(attempt).await?;
+                return Ok(app);
+            }
             (None, Some(_)) => {
                 not_proven("This app was added as one without a secret. Send its client_id alone.")
             }

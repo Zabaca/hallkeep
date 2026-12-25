@@ -17,7 +17,7 @@ macro_rules! select_apps {
             "SELECT a.id, a.name::text, a.title::text, a.disabled_at IS NULL AS enabled, a.version,
                 a.created_at, c.client_id, c.client_secret_hash IS NULL AS public, c.pkce_required,
                 c.redirect_addresses, c.logout_addresses, c.groups_in_id_token,
-                a.launch_address, c.offline_access, c.outlasts_sign_out, c.sign_out_address,
+                a.launch_address, c.offline_access, c.outlasts_sign_out, c.tell_sign_out_address,
                 (SELECT count(*) FROM access g
                     WHERE g.organization_id = a.organization_id AND g.app_id = a.id) AS grants
             FROM apps a
@@ -47,7 +47,7 @@ fn read(row: &PgRow) -> Result<App> {
             groups_in_id_token: row.try_get("groups_in_id_token")?,
             offline_access: row.try_get("offline_access")?,
             outlasts_sign_out: row.try_get("outlasts_sign_out")?,
-            sign_out_address: row.try_get("sign_out_address")?,
+            tell_sign_out_address: row.try_get("tell_sign_out_address")?,
         },
     })
 }
@@ -135,7 +135,7 @@ impl Tx<InOrganization> {
         sqlx::query(
             "INSERT INTO oidc_connections (organization_id, app_id, client_id, client_secret_hash,
                 pkce_required, redirect_addresses, logout_addresses, groups_in_id_token,
-                offline_access, outlasts_sign_out, sign_out_address)
+                offline_access, outlasts_sign_out, tell_sign_out_address)
             VALUES ($1, $2, $2::text, $3, $4, $5, $6, $7, $8, $9, $10)",
         )
         .bind(self.organization())
@@ -147,7 +147,7 @@ impl Tx<InOrganization> {
         .bind(new.groups_in_id_token)
         .bind(new.offline_access)
         .bind(new.outlasts_sign_out)
-        .bind(&new.sign_out_address)
+        .bind(&new.tell_sign_out_address)
         .execute(self.connection())
         .await?;
         Ok(())
@@ -179,7 +179,7 @@ impl Tx<InOrganization> {
         sqlx::query(
             "UPDATE oidc_connections SET pkce_required = $3, redirect_addresses = $4,
                 logout_addresses = $5, groups_in_id_token = $6, offline_access = $7,
-                outlasts_sign_out = $8, sign_out_address = $9
+                outlasts_sign_out = $8, tell_sign_out_address = $9
             WHERE organization_id = $1 AND app_id = $2",
         )
         .bind(self.organization())
@@ -190,7 +190,7 @@ impl Tx<InOrganization> {
         .bind(app.oidc.groups_in_id_token)
         .bind(app.oidc.offline_access)
         .bind(app.oidc.outlasts_sign_out)
-        .bind(&app.oidc.sign_out_address)
+        .bind(&app.oidc.tell_sign_out_address)
         .execute(self.connection())
         .await?;
         Ok(())

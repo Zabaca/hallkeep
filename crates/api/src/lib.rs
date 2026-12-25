@@ -20,21 +20,31 @@ use axum::http::{HeaderValue, header};
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, any, get, on};
-use hallkeep_core::{AccessStorage, Installation, KeyStorage, Management, Sessions, SignIns};
+use hallkeep_core::{
+    AccessStorage, Approvals, Explains, FrontChecks, Installation, Invitations, KeyStorage,
+    Mailing, Management, Means, Organizations, Plans, Sessions, SignIns, Tries,
+};
 use tower_http::catch_panic::CatchPanicLayer;
 
 mod access;
+mod approvals;
 mod apps;
 mod caller;
 mod description;
+mod explain;
 mod fields;
+mod front_check;
 mod groups;
+mod invitations;
 mod json;
 mod keys;
 mod limits;
 mod log;
+mod mail;
 mod me;
+mod organization;
 mod people;
+mod plans;
 mod problem;
 mod route;
 mod rules;
@@ -46,12 +56,42 @@ pub use route::Route;
 
 /// What the API needs of the database.
 pub trait Storage:
-    Management + KeyStorage + AccessStorage + Sessions + SignIns + Clone + 'static
+    Management
+    + KeyStorage
+    + AccessStorage
+    + Sessions
+    + SignIns
+    + Tries
+    + Means
+    + Invitations
+    + Mailing
+    + Organizations
+    + FrontChecks
+    + Plans
+    + Approvals
+    + Explains
+    + Clone
+    + 'static
 {
 }
 
-impl<S: Management + KeyStorage + AccessStorage + Sessions + SignIns + Clone + 'static> Storage
-    for S
+impl<S> Storage for S where
+    S: Management
+        + KeyStorage
+        + AccessStorage
+        + Sessions
+        + SignIns
+        + Tries
+        + Means
+        + Invitations
+        + Mailing
+        + Organizations
+        + FrontChecks
+        + Plans
+        + Approvals
+        + Explains
+        + Clone
+        + 'static
 {
 }
 
@@ -90,10 +130,32 @@ pub fn table<S: Storage>() -> Vec<Route<S>> {
         access::routes(),
         keys::routes(),
         log::routes(),
+        invitations::routes(),
+        mail::routes(),
+        organization::routes(),
+        front_check::routes(),
+        plans::routes(),
+        approvals::routes(),
+        explain::routes(),
     ]
     .into_iter()
     .flatten()
     .collect()
+}
+
+/// What the names in the paths of these stand for.
+fn names() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    [
+        invitations::NAMES,
+        mail::NAMES,
+        organization::NAMES,
+        front_check::NAMES,
+        plans::NAMES,
+        approvals::NAMES,
+        explain::NAMES,
+    ]
+    .into_iter()
+    .flatten()
 }
 
 /// Everything under `/api`.

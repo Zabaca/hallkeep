@@ -116,7 +116,7 @@ pub struct OidcConnection {
     /// Whether that token goes on working when the person signs out of Hallkeep.
     pub outlasts_sign_out: bool,
     /// Where it is told that someone signed out.
-    pub sign_out_address: Option<String>,
+    pub tell_sign_out_address: Option<String>,
 }
 
 /// An app to add, with its connection.
@@ -133,7 +133,7 @@ pub struct NewApp {
     pub launch_address: Option<String>,
     pub offline_access: bool,
     pub outlasts_sign_out: bool,
-    pub sign_out_address: Option<String>,
+    pub tell_sign_out_address: Option<String>,
 }
 
 /// What to change of an app. What is None stays as it is, and `Some(None)` takes an address away.
@@ -149,7 +149,7 @@ pub struct AppChange {
     pub launch_address: Option<Option<String>>,
     pub offline_access: Option<bool>,
     pub outlasts_sign_out: Option<bool>,
-    pub sign_out_address: Option<Option<String>>,
+    pub tell_sign_out_address: Option<Option<String>>,
 }
 
 impl App {
@@ -180,8 +180,12 @@ impl App {
         set.switch("oidc.offline_access", offline, change.offline_access);
         let outlasts = &mut oidc.outlasts_sign_out;
         set.switch("oidc.outlasts_sign_out", outlasts, change.outlasts_sign_out);
-        let address = &mut oidc.sign_out_address;
-        set.maybe("oidc.sign_out_address", address, &change.sign_out_address);
+        let address = &mut oidc.tell_sign_out_address;
+        set.maybe(
+            "oidc.tell_sign_out_address",
+            address,
+            &change.tell_sign_out_address,
+        );
         (becomes, changes)
     }
 }
@@ -336,17 +340,12 @@ pub enum Thing {
 
     // 13
     Invitation,
-    /// How the organization sends mail.
-    MailSettings,
 
     // 14
     /// A role in an app.
     Role,
     /// An app that was offered to another organization.
     Offer,
-
-    // 15
-    FrontCheck,
 
     // 16
     Plan,
@@ -619,7 +618,7 @@ mod tests {
                 groups_in_id_token: false,
                 offline_access: false,
                 outlasts_sign_out: false,
-                sign_out_address: Some("https://a.example.com/out".to_owned()),
+                tell_sign_out_address: Some("https://a.example.com/out".to_owned()),
             },
         }
     }
@@ -639,7 +638,7 @@ mod tests {
             launch_address: Some(None),
             offline_access: Some(false),
             outlasts_sign_out: Some(false),
-            sign_out_address: Some(app.oidc.sign_out_address.clone()),
+            tell_sign_out_address: Some(app.oidc.tell_sign_out_address.clone()),
         };
         assert_eq!(app.changed(&same), (app.clone(), vec![]));
 
@@ -655,7 +654,7 @@ mod tests {
             launch_address: Some(Some("https://b.example.com/".to_owned())),
             offline_access: Some(true),
             outlasts_sign_out: Some(true),
-            sign_out_address: Some(None),
+            tell_sign_out_address: Some(None),
         });
         let expected = App {
             name: "notes".to_owned(),
@@ -669,7 +668,7 @@ mod tests {
                 groups_in_id_token: true,
                 offline_access: true,
                 outlasts_sign_out: true,
-                sign_out_address: None,
+                tell_sign_out_address: None,
                 ..app.oidc.clone()
             },
             ..app
@@ -692,7 +691,7 @@ mod tests {
                 "oidc.groups_in_id_token: false -> true",
                 "oidc.offline_access: false -> true",
                 "oidc.outlasts_sign_out: false -> true",
-                "oidc.sign_out_address: https://a.example.com/out -> ",
+                "oidc.tell_sign_out_address: https://a.example.com/out -> ",
             ]
         );
     }

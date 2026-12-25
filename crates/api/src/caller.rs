@@ -3,11 +3,13 @@
 
 use std::time::Instant;
 
-use axum::http::{HeaderMap, Method, header};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, HeaderValue, header};
 use hallkeep_core::{
-    Acting, Failure, Mention, OrganizationId, Ref, Session, decide_inside, decide_key,
+    Acting, Attempt, CameFrom, Failure, MayTry, Mention, OrganizationId, Ref, Session, Try,
+    decide_inside, decide_key,
 };
-use hallkeep_keys::{Cookies, TokenHash, TokenKind};
+use hallkeep_keys::{Cookies, TokenHash, TokenKind, sent_by_own_page};
 use time::OffsetDateTime;
 
 use crate::problem::{Code, Problem};
@@ -28,12 +30,13 @@ const HOW: &str = "Send a key with the header \"Authorization: Bearer hk_key_...
 pub async fn find<S: Storage>(
     app: &App<S>,
     issuer: &str,
-    method: &Method,
-    headers: &HeaderMap,
+    parts: &Parts,
     now: OffsetDateTime,
 ) -> Result<Caller, Problem> {
+    let (method, headers) = (&parts.method, &parts.headers);
     if headers.contains_key(header::AUTHORIZATION) {
-        return agent(app, headers, now).await;
+        let from = parts.extensions.get::<CameFrom>().copied();
+        return agent(app, headers, from, now).await;
     }
     let sent = headers.get_all(header::COOKIE).into_iter();
     let sent = sent.filter_map(|value| value.to_str().ok());
@@ -44,7 +47,11 @@ pub async fn find<S: Storage>(
             HOW,
         ));
     };
-    if !method.is_safe() && !sent_by(issuer, headers) {
+    let all = |name: &'static str| {
+        let all = headers.get_all(name).into_iter();
+        all.map(HeaderValue::as_bytes)
+    };
+    if !method.is_safe() && !sent_by_own_page(issuer, all("origin"), all("sec-fetch-site")) {
         return Err(Problem::new(
             Code::RequestFromElsewhere,
             format!(
@@ -70,6 +77,7 @@ pub async fn find<S: Storage>(
 async fn agent<S: Storage>(
     app: &App<S>,
     headers: &HeaderMap,
+    from: Option<CameFrom>,
     now: OffsetDateTime,
 ) -> Result<Caller, Problem> {
     let malformed = |detail: String, fix: &str| Problem::new(Code::KeyMalformed, detail, fix);
@@ -92,9 +100,26 @@ async fn agent<S: Storage>(
     })?;
     let hash = *hash.as_bytes();
     spend(app, &hash)?;
+    let attempt = Attempt {
+        what: Try::UnknownKey,
+        about: Some(&hash),
+        from,
+    };
+    let may_try = app.storage.may_try(attempt, now).await.map_err(failed)?;
+    if let MayTry::After(wait) = may_try {
+        return Err(Problem {
+            retry_after: Some(wait.whole_seconds().max(1).unsigned_abs()),
+            ..Problem::new(
+                Code::TooManyRequests,
+                "Too many keys that nobody knows were sent from the same place.",
+                "Check the key that is sent, then try again after the time in \"Retry-After\".",
+            )
+        });
+    }
     let by = decide_key(&app.storage, hash, now)
         .await
         .map_err(failed)??;
+    app.storage.it_worked(attempt, now).await.map_err(failed)?;
     if app.limiter.let_in(hash, Instant::now())
         && let Err(error) = app.storage.key_used(&by, hash, now).await
     {
@@ -162,14 +187,4 @@ impl Caller {
             }
         }
     }
-}
-
-/// Whether the browser says that one of our own pages sent this. All of today's say so with every
-/// change, so what says nothing is refused too.
-fn sent_by(issuer: &str, headers: &HeaderMap) -> bool {
-    let mut origins = headers.get_all(header::ORIGIN).into_iter();
-    let same_origin =
-        origins.next().is_some_and(|origin| origin == issuer) && origins.next().is_none();
-    let mut sites = headers.get_all("sec-fetch-site").into_iter();
-    same_origin && sites.all(|site| site == "same-origin")
 }

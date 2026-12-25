@@ -15,7 +15,8 @@ use crate::Storage;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CameFrom(pub IpAddr);
 
-/// What is tried. A failure at one holds back nothing else, so nobody loses their passkey to a
+/// What is tried. What only leaves something behind (a passkey asked for, a sign-in begun, the page
+/// about access, a code sent) never "works": it is counted each time. A failure at one holds back nothing else, so nobody loses their passkey to a
 /// stranger who guesses passwords.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Try {

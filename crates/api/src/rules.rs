@@ -160,6 +160,12 @@ pub fn some_addresses(value: &Value, public: bool) -> Read<Vec<String>> {
     Ok(list)
 }
 
+/// One address of a website.
+pub fn web_address(value: &Value) -> Read<String> {
+    let sent = text(value)?;
+    address(sent, false).map(|()| sent.to_owned())
+}
+
 fn address(sent: &str, public: bool) -> Read<()> {
     const WHOLE: &str = "Give the whole address, such as \"https://wiki.example.com/callback\".";
     if sent.is_empty() {

@@ -18,8 +18,11 @@ use tracing_subscriber::EnvFilter;
 use zeroize::Zeroizing;
 
 use crate::config::{LogFormat, ServeConfig, ServeSettings};
+use crate::jobs;
 use crate::keys::Opened;
 use crate::links::{about_setup_link, new_setup_link};
+use crate::mail::Mailer;
+use crate::proxies::Proxies;
 use crate::server::{self, LIMITS};
 
 /// How often what has expired is removed.
@@ -56,6 +59,8 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         listener,
         listening,
         setup_link,
+        proxies,
+        mailer,
     } = started;
     let store = opened.store();
     let set_up = Arc::new(Notify::new());
@@ -66,9 +71,10 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         let _ = writeln!(io::stdout(), "{}", about_setup_link(&link));
     }
     tokio::select! {
-        () = server::run(listener, router, LIMITS, told) => {}
+        () = server::run(listener, router, LIMITS, proxies, told) => {}
         () = opened.keep_signing_keys(&set_up) => {}
         () = keep_clean(store) => {}
+        () = jobs::keep_doing(store, &mailer) => {}
     }
     Ok(STOPPED.to_owned())
 }
@@ -81,6 +87,8 @@ struct Started {
     listener: TcpListener,
     listening: SocketAddr,
     setup_link: Option<String>,
+    proxies: Proxies,
+    mailer: Mailer,
 }
 
 /// Everything that can keep Hallkeep from starting.
@@ -107,6 +115,8 @@ async fn start(config: ServeConfig) -> Result<Started, String> {
         listener,
         listening,
         setup_link,
+        proxies: config.proxies,
+        mailer: config.mailer,
     })
 }
 

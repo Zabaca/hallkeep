@@ -12,7 +12,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use hallkeep_oidc::KeysNow;
+use hallkeep_keys::KeysNow;
 use hallkeep_signin::{Problem, PublicAddress};
 use hallkeep_store::Store;
 use hyper::server::conn::http1;
@@ -25,6 +25,7 @@ use tokio::time::{sleep, timeout};
 use tower_http::catch_panic::CatchPanicLayer;
 
 use crate::pages::Drawn;
+use crate::proxies::Proxies;
 
 #[derive(Clone, Copy)]
 pub struct Limits {
@@ -63,10 +64,19 @@ pub fn router(
         .route("/readyz", get(ready))
         .with_state(store.clone());
     let pages = hallkeep_signin::routes(store.with_patience(PAGE_PATIENCE), address, set_up);
-    let apps = hallkeep_oidc::routes(store.with_patience(PAGE_PATIENCE), Drawn, keys);
+    let apps = hallkeep_oidc::routes(store.with_patience(PAGE_PATIENCE), Drawn, keys.clone());
+    let front_check =
+        hallkeep_front_check::routes(store.with_patience(PAGE_PATIENCE), keys.clone());
+    let mcp = hallkeep_mcp::routes(store.clone(), keys);
     let console = hallkeep_console::routes(store.with_patience(PAGE_PATIENCE));
     let api = hallkeep_api::routes(store.clone());
-    let all = health.merge(pages).merge(apps).merge(console).merge(api);
+    let all = health
+        .merge(pages)
+        .merge(apps)
+        .merge(console)
+        .merge(api)
+        .merge(front_check)
+        .merge(mcp);
     limited(all, limits.request)
 }
 
@@ -133,6 +143,7 @@ pub async fn run(
     listener: TcpListener,
     router: Router,
     limits: Limits,
+    proxies: Proxies,
     stop: impl Future<Output = ()>,
 ) {
     let mut server = http1::Builder::new();
@@ -142,9 +153,9 @@ pub async fn run(
     let connections = GracefulShutdown::new();
     tokio::pin!(stop);
     loop {
-        let stream = tokio::select! {
+        let (stream, from) = tokio::select! {
             accepted = listener.accept() => match accepted {
-                Ok((stream, _)) => stream,
+                Ok(accepted) => accepted,
                 Err(error) => {
                     wait_out(&error).await;
                     continue;
@@ -152,7 +163,13 @@ pub async fn run(
             },
             () = &mut stop => break,
         };
-        let service = TowerToHyperService::new(router.clone());
+        let proxies = proxies.clone();
+        let said = from_fn(move |mut request: Request, next: Next| {
+            let came_from = proxies.came_from(from.ip(), &request);
+            request.extensions_mut().insert(came_from);
+            next.run(request)
+        });
+        let service = TowerToHyperService::new(router.clone().layer(said));
         let connection = server.serve_connection(TokioIo::new(stream), service);
         let connection = connections.watch(connection);
         tokio::spawn(async move {
@@ -182,6 +199,8 @@ async fn wait_out(error: &io::Error) {
 
 #[cfg(test)]
 mod tests {
+    use axum::Extension;
+    use hallkeep_core::CameFrom;
     use hallkeep_store::testing::{Fixture, TestDatabase};
     use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
     use tokio::net::TcpStream;
@@ -207,7 +226,7 @@ mod tests {
         let address = listener.local_addr().unwrap().to_string();
         let (stop, stopped) = oneshot::channel::<()>();
         let told = async { stopped.await.unwrap() };
-        let ended = tokio::spawn(run(listener, router, SHORT, told));
+        let ended = tokio::spawn(run(listener, router, SHORT, Proxies::default(), told));
         Running {
             address,
             stop,
@@ -362,6 +381,18 @@ mod tests {
         assert!(answer.contains("temporarily_unavailable"), "{answer}");
         // Both wait for it as long as a page does.
         assert!(started.elapsed() < 3 * PAGE_PATIENCE);
+    }
+
+    /// Whatever the request itself says of it.
+    #[tokio::test]
+    async fn a_request_comes_from_where_its_connection_does() {
+        async fn says(Extension(CameFrom(from)): Extension<CameFrom>) -> String {
+            from.to_string()
+        }
+        let server = serve(Router::new().route("/", get(says))).await;
+        let request = "GET / HTTP/1.1\r\nHost: a\r\nX-Forwarded-For: 192.0.2.1\r\nForwarded: for=192.0.2.1\r\nConnection: close\r\n\r\n";
+        let answer = all(server.send(request).await).await;
+        assert!(answer.ends_with("127.0.0.1"), "{answer}");
     }
 
     #[tokio::test]

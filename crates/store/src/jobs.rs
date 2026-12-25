@@ -97,7 +97,7 @@ mod tests {
         assert!(matches!(other, Err(Error::Refused { .. })), "{other:?}");
         let sql = "SELECT string_agg(kind || ' ' || data, ',') FROM jobs WHERE key = 'told'";
         let Work::TellSignedOut { app_session } = work else {
-            unreachable!()
+            panic!("other work")
         };
         let expected = format!(r#"tell_signed_out {{"app_session": "{app_session}"}}"#);
         assert_eq!(fixture.database.value(sql).await, expected);

@@ -241,7 +241,7 @@ impl<S: Storage> Route<S> {
     ) -> Result<Answer, Problem> {
         let now = OffsetDateTime::now_utc();
         let issuer = app.issuer().await?;
-        let caller = caller::find(app, &issuer, &self.method, &parts.headers, now).await?;
+        let caller = caller::find(app, &issuer, &parts, now).await?;
         let (needs, run) = match &self.does {
             Does::Me => {
                 self.query(&parts)?;
@@ -370,7 +370,7 @@ impl<S: Storage> Route<S> {
             return Err(Fault::new(
                 NAME,
                 Code::HeaderNotTaken,
-                "Only a change to an app can be tied to a version, and this is none. Nothing was done.",
+                "This cannot be tied to a version. Nothing was done.",
                 "Leave the header out. If it matters what is there now, read it first.",
             )
             .into());

@@ -741,7 +741,7 @@ pub(crate) mod tests {
             launch_address: Some("https://notes.example.com/".to_owned()),
             offline_access: false,
             outlasts_sign_out: false,
-            sign_out_address: None,
+            tell_sign_out_address: None,
         }
     }
 

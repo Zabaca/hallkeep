@@ -9,7 +9,7 @@ use hallkeep_keys::{
     Algorithm, Change, KeyRing, KeySet, LibraryFailed, RingCheck, RingError, Sealed, SigningKey,
     State, rotate,
 };
-use hallkeep_oidc::{Keys, KeysNow};
+use hallkeep_keys::{Keys, KeysNow};
 use hallkeep_store::{SetupError, SigningKeyChange, SigningKeyRow, Store};
 use time::OffsetDateTime;
 use tokio::sync::{Notify, watch};

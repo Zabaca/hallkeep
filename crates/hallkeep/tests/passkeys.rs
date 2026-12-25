@@ -403,7 +403,7 @@ async fn adopt(server: &Server, browser: &mut Browser, handle: &[u8], by: Signed
     let person = PersonId::from_uuid(uuid(handle).parse().unwrap());
     let (hash, now) = (*token.hash().as_bytes(), OffsetDateTime::now_utc());
     let started = server.store.start_session(person, by, hash, now).await;
-    assert!(started.unwrap().is_some());
+    assert!(started.unwrap().is_ok());
     let token = token.expose().to_owned();
     assert!(browser.cookies.insert(SESSION.to_owned(), token).is_some());
 }

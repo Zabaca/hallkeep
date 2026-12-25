@@ -16,12 +16,14 @@ use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::middleware::{from_fn, from_fn_with_state};
 use axum::routing::{get, post};
-use hallkeep_core::{AccessStorage, Sessions, SignIns};
+use hallkeep_core::{AccessStorage, Invitations, Means, Sessions, SignIns, Tries};
 use tokio::sync::Notify;
 
 mod address;
 mod assets;
 mod home;
+mod invitations;
+mod means;
 mod pages;
 mod passkeys;
 mod problem;
@@ -30,6 +32,7 @@ mod setup;
 mod sign_in;
 mod site;
 mod steps;
+mod tries;
 
 pub use address::{BadAddress, PublicAddress};
 pub use pages::ChoosePage;
@@ -39,9 +42,15 @@ pub use problem::Problem;
 const LONGEST_BODY: usize = 64 * 1024;
 
 /// What the pages need of the database.
-pub trait Storage: SignIns + Sessions + AccessStorage + Clone + 'static {}
+pub trait Storage:
+    SignIns + Sessions + AccessStorage + Tries + Means + Invitations + Clone + 'static
+{
+}
 
-impl<S: SignIns + Sessions + AccessStorage + Clone + 'static> Storage for S {}
+impl<S> Storage for S where
+    S: SignIns + Sessions + AccessStorage + Tries + Means + Invitations + Clone + 'static
+{
+}
 
 /// What every handler has.
 #[derive(Clone)]
@@ -75,6 +84,8 @@ pub fn routes<S: Storage>(storage: S, address: PublicAddress, set_up: Arc<Notify
         .route("/setup/{link}", get(setup::page::<S>))
         .route("/setup/{link}/start", post(setup::start::<S>))
         .route("/setup/{link}/finish", post(setup::finish::<S>))
+        .merge(means::routes())
+        .merge(invitations::routes())
         .method_not_allowed_fallback(async || Problem::Method)
         .route_layer(from_fn_with_state(app.clone(), site::enter::<S>))
         .route("/assets/{version}/{folder}/{file}", get(assets::send))

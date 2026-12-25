@@ -3,7 +3,13 @@
 //! commands that run on the server's own machine. It depends on no other
 //! crate of ours, so it can do nothing the API does not allow.
 
+mod approvals;
 mod commands;
+mod config_files;
+mod explain;
+mod front_check;
+mod organization;
+mod people;
 mod place;
 mod problem;
 mod profiles;

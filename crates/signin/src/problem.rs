@@ -9,6 +9,7 @@ use axum::middleware::Next;
 use axum::response::{Html, IntoResponse, Response};
 use hallkeep_core::{Outage, Storage};
 use serde::Serialize;
+use time::Duration;
 
 use crate::assets;
 
@@ -18,6 +19,15 @@ pub struct WrongField {
     /// The field's name on the page.
     pub name: &'static str,
     pub message: &'static str,
+}
+
+/// Words that a module keeps beside its own pages, so that not every one of them is below.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Told {
+    pub status: StatusCode,
+    pub code: &'static str,
+    pub title: &'static str,
+    pub detail: &'static str,
 }
 
 /// Everything that can be wrong, with the words for it. None of them says whether a person exists.
@@ -65,6 +75,15 @@ pub enum Problem {
     },
     /// What someone was on the way to was finished, is too old, or was begun in another browser.
     RequestOver,
+    /// Too much was tried from one place, or about one thing.
+    TooManyTries {
+        wait: Duration,
+    },
+    /// The words are the module's whose page it is.
+    Told {
+        told: &'static Told,
+        reference: Option<String>,
+    },
     TookTooLong,
     /// The database is away or busy, which passes.
     Outage {
@@ -129,6 +148,8 @@ impl Problem {
             | Self::AppRequest { .. } => StatusCode::BAD_REQUEST,
             Self::RequestOver => StatusCode::GONE,
             Self::TooLong => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::TooManyTries { .. } => StatusCode::TOO_MANY_REQUESTS,
+            Self::Told { told, .. } => told.status,
             Self::Fields(_) | Self::PasskeyNotMade => StatusCode::UNPROCESSABLE_ENTITY,
             Self::StepOver => StatusCode::CONFLICT,
             Self::Failed { .. } => StatusCode::INTERNAL_SERVER_ERROR,
@@ -239,6 +260,12 @@ impl Problem {
                 "This sign-in is over",
                 "It was finished already, took longer than an hour, or was begun in another browser. Open the app again to begin a new one.",
             ),
+            Self::TooManyTries { .. } => (
+                "too_many_tries",
+                "That was tried too often",
+                "Nothing was done with this try. Wait a few minutes, then try again.",
+            ),
+            Self::Told { told, .. } => (told.code, told.title, told.detail),
             Self::TookTooLong => (
                 "took_too_long",
                 "Hallkeep could not answer in time",
@@ -279,7 +306,9 @@ impl Problem {
                 | Self::PersonDisabled { reference }
                 | Self::AppUnknown { reference }
                 | Self::AppRequest { reference } => Some(reference),
-                Self::Outage { reference, .. } | Self::Failed { reference } => reference.as_deref(),
+                Self::Outage { reference, .. }
+                | Self::Failed { reference }
+                | Self::Told { reference, .. } => reference.as_deref(),
                 _ => None,
             },
         }
@@ -304,6 +333,10 @@ impl Problem {
                 }
             }
         };
+        if let Self::TooManyTries { wait } = self {
+            let wait = wait.whole_seconds().max(1).into();
+            response.headers_mut().insert(header::RETRY_AFTER, wait);
+        }
         protect(response.headers_mut());
         response
     }

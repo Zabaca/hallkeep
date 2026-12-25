@@ -47,6 +47,8 @@ pub enum Step {
         person: Uuid,
         name: String,
     },
+    // 12
+    // 13
 }
 
 /// What the script sends, once it is known to come from a page made for this browser, and what that

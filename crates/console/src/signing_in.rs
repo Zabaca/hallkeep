@@ -1,12 +1,15 @@
 //! To the sign-in page and back. Where someone was is kept with the server while they sign in, so no
 //! address that others could make up says where they are sent (refusal R2).
 
+use axum::Extension;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Redirect, Response};
-use hallkeep_core::{PendingRequest, REQUEST_LASTS, REQUESTS_OF_A_BROWSER, RequestId};
-use hallkeep_keys::{Cookies, RandomToken, TokenKind};
+use hallkeep_core::{
+    Attempt, CameFrom, MayTry, PendingRequest, REQUEST_LASTS, REQUESTS_OF_A_BROWSER, RequestId, Try,
+};
+use hallkeep_keys::{Cookies, TokenKind};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use url::Url;
@@ -48,10 +51,10 @@ fn set_cookie(response: &mut Response, cookie: &str) {
 /// Asks for a sign-in also of someone who is signed in, because the API said that it was not enough.
 ///
 /// What is kept for it, and the cookie it is found by, are as for a request of an app
-/// (`hallkeep_oidc`), and have the same limits: a browser without a cookie gets one for this request
-/// alone, since it may be opening several tabs at once.
+/// (`hallkeep_oidc`), and have the same limits.
 pub async fn go<S: Storage>(
     State(storage): State<S>,
+    from: Option<Extension<CameFrom>>,
     headers: HeaderMap,
     asked: Result<Query<Going>, QueryRejection>,
 ) -> Response {
@@ -64,13 +67,16 @@ pub async fn go<S: Storage>(
     };
     let issuer = installation.issuer;
     let to = to.and_then(|to| of_the_console(&issuer, &to));
-    let (ours, kind) = (Cookies::of(&issuer), TokenKind::Browser);
-    let known = ours.read(sent(&headers), kind);
-    let new = match known {
-        Some(_) => None,
-        None => RandomToken::new(kind).ok(),
+    let now = OffsetDateTime::now_utc();
+    let attempt = Attempt {
+        what: Try::SignInBegun,
+        about: None,
+        from: from.map(|Extension(from)| from),
     };
-    let Some(browser) = known.as_ref().or(new.as_ref()) else {
+    let Ok(MayTry::Now) = storage.may_try(attempt, now).await else {
+        return plainly();
+    };
+    let Ok(kept_for) = Cookies::of(&issuer).keep_for(sent(&headers)) else {
         return plainly();
     };
     let kept = Kept {
@@ -84,10 +90,7 @@ pub async fn go<S: Storage>(
         continue_at: BACK.to_owned(),
         data,
     };
-    let each = ours.read_each(sent(&headers), kind);
-    let also = each.iter().map(|(_, browser)| *browser.hash().as_bytes());
-    let also: Vec<_> = also.collect();
-    let (browser, now) = (*browser.hash().as_bytes(), OffsetDateTime::now_utc());
+    let (browser, also) = (kept_for.browser(), kept_for.also());
     let request = match storage.keep_request(browser, &also, &request, now).await {
         Ok(request) => request,
         Err(error) => {
@@ -97,14 +100,8 @@ pub async fn go<S: Storage>(
     };
     let to = format!("{issuer}/sign-in?request={request}");
     let mut response = Redirect::to(&to).into_response();
-    if let Some(new) = &new {
-        // With the new one.
-        let too_many = (each.len() + 1).saturating_sub(REQUESTS_OF_A_BROWSER);
-        for (oldest, _) in each.iter().take(too_many) {
-            set_cookie(&mut response, &ours.clear_for(kind, *oldest));
-        }
-        let set = ours.set_for(kind, request.as_uuid(), new, REQUEST_LASTS);
-        set_cookie(&mut response, &set);
+    for cookie in kept_for.set(request.as_uuid(), REQUEST_LASTS, REQUESTS_OF_A_BROWSER) {
+        set_cookie(&mut response, &cookie);
     }
     response
 }
