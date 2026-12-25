@@ -850,18 +850,29 @@ async fn a_right_secret_is_never_held_back() {
         // The proxy was right, and its visitor has not signed in.
         assert_eq!(ask(proxy(&they.proxy_key)).await.0, 401);
     }
-    for (asked, tells) in [
+    type Wrong<'a> = &'a dyn Fn() -> Asked;
+    let wrong: [(Wrong, &str); 3] = [
         (
-            app(&token(TokenKind::AppSecret)),
+            &|| app(&token(TokenKind::AppSecret)),
             "The right ones work at once",
         ),
         (
-            agent(&token(TokenKind::Key)),
+            &|| agent(&token(TokenKind::Key)),
             "Send a key that works, which is let in at once",
         ),
-        (proxy(&token(TokenKind::ProxyKey)), ""),
-    ] {
-        let (status, waits, said) = ask(asked).await;
+        (&|| proxy(&token(TokenKind::ProxyKey)), ""),
+    ];
+    for (asked, tells) in wrong {
+        let mut told = (0, false, String::new());
+        // There is one more each second, which can have come in between.
+        for _ in 0..20 {
+            use_up(&all.fixture.store, they.from).await;
+            told = ask(asked()).await;
+            if told.0 == 429 {
+                break;
+            }
+        }
+        let (status, waits, said) = told;
         assert!(
             status == 429 && waits && said.contains(tells),
             "{status} {said}"
