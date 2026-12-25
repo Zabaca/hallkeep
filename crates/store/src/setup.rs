@@ -1092,6 +1092,30 @@ mod tests {
         assert_eq!(database.value(forced).await, "true");
     }
 
+    /// What to do is said, and does it.
+    #[tokio::test]
+    async fn a_front_check_from_before_without_a_key_is_told_what_to_do() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        migrate_before(11, &url).await;
+        let rows = "SET session_replication_role = replica; SET search_path = hallkeep;
+            INSERT INTO front_checks (organization_id, app_id, host, proxy_key_hash, proxy_networks)
+            VALUES (gen_random_uuid(), gen_random_uuid(), 'a.example.com', NULL, '{192.0.2.7}'),
+                (gen_random_uuid(), gen_random_uuid(), 'b.example.com',
+                    pg_catalog.sha256('key'), '{}')";
+        superuser(&database, rows.to_owned()).await;
+        let error = open(&url).await.err().unwrap();
+        assert_eq!(error.code(), "database_migration_failed");
+        let said = error.to_string();
+        let (_, told) = said.split_once("of the database: ").expect(&said);
+        let (told, _) = told.split_once(". Then start Hallkeep again").expect(&said);
+        superuser(&database, told.to_owned()).await;
+        assert!(open(&url).await.is_ok());
+        let left = "SELECT string_agg(host, ' ') FROM front_checks";
+        assert_eq!(database.value(left).await, "b.example.com");
+    }
+
     #[tokio::test]
     async fn a_schema_this_version_does_not_know_is_refused() {
         let database = TestDatabase::create().await;
