@@ -1185,6 +1185,14 @@ export interface components {
              */
             to: string;
         };
+        /** @description An app, with the configuration file that it comes from. */
+        AppToShow: components["schemas"]["AppInFull"] & {
+            /**
+             * @description The configuration file that sets this. Null when none does.
+             * @example hallkeep.toml
+             */
+            set_by_file: string | null;
+        };
         /** @description Where each kind of proxy asks, at the address by which it reaches Hallkeep. */
         AsksAt: {
             /** @example /front-check/caddy */
@@ -1594,6 +1602,14 @@ export interface components {
             name?: string;
             title?: string;
         };
+        /** @description A group, with the configuration file that it comes from. */
+        GroupToShow: components["schemas"]["Group"] & {
+            /**
+             * @description The configuration file that sets this. Null when none does.
+             * @example hallkeep.toml
+             */
+            set_by_file: string | null;
+        };
         /** @description With a role it is the person, and with access it is one of the two others. */
         Holding: components["schemas"]["Who"] | {
             person: components["schemas"]["Who"];
@@ -1747,6 +1763,21 @@ export interface components {
             role: components["schemas"]["Role"] | null;
             /** @example Northwind Dental */
             title: string;
+        };
+        /** @description An app that a plan added. */
+        NewAppShown: {
+            /**
+             * @description Its short name.
+             * @example wiki
+             */
+            app: string;
+            /** @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e */
+            client_id: string;
+            /**
+             * @description The address of Hallkeep, which the app reads all else from.
+             * @example https://login.example.com
+             */
+            issuer: string;
         };
         /**
          * @description Something to know about the answer, with what to do about it.
@@ -2087,13 +2118,15 @@ export interface components {
              * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
              */
             id: string;
-            /** @description What stays, and would be removed with `allow_remove`. */
+            /** @description What stays as it is, and is only done with `allow_remove`. */
             left: components["schemas"]["PlannedChange"][];
             /**
              * @description The least role that can apply it: `admin` or `owner`.
              * @example admin
              */
             needs_role: string;
+            /** @description Each app that is new, with what it has to be told of Hallkeep. Empty until the plan was applied. */
+            new_apps: components["schemas"]["NewAppShown"][];
             /** @description What else there is to know, with what to do about it. */
             notes: components["schemas"]["Note"][];
             /**
@@ -2116,6 +2149,13 @@ export interface components {
              * @example hallkeep.toml
              */
             file: string;
+            /**
+             * @description Whether what the file set before and does not name any more stays, and is set by no file from then
+             *     on. Without it, false: such a thing stays the file's until it is removed. It does not go together
+             *     with `allow_remove`.
+             * @example false
+             */
+            let_go?: boolean;
             /**
              * @description The secrets that the file refers to, by the setting that does, such as `apps.wiki.secret`. Only
              *     their hashes are kept.
@@ -3293,6 +3333,7 @@ export interface operations {
                      *         ],
                      *         "tell_sign_out_address": null
                      *       },
+                     *       "set_by_file": "hallkeep.toml",
                      *       "settings": {
                      *         "authorization_address": "https://login.example.com/oauth/authorize",
                      *         "client_authentication": [
@@ -3321,7 +3362,7 @@ export interface operations {
                      *       "version": 1
                      *     }
                      */
-                    "application/json": components["schemas"]["AppInFull"];
+                    "application/json": components["schemas"]["AppToShow"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -4896,11 +4937,12 @@ export interface operations {
                      *       "external_id": null,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "name": "staff",
+                     *       "set_by_file": "hallkeep.toml",
                      *       "title": "Staff",
                      *       "version": 1
                      *     }
                      */
-                    "application/json": components["schemas"]["Group"];
+                    "application/json": components["schemas"]["GroupToShow"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -5842,6 +5884,7 @@ export interface operations {
                  * @example {
                  *       "allow_remove": false,
                  *       "file": "hallkeep.toml",
+                 *       "let_go": false,
                  *       "secrets": {},
                  *       "takes_over": "before.toml",
                  *       "text": "[groups.staff]\ntitle = \"All staff\"\n"
@@ -5955,6 +5998,13 @@ export interface operations {
                      *         }
                      *       ],
                      *       "needs_role": "admin",
+                     *       "new_apps": [
+                     *         {
+                     *           "app": "wiki",
+                     *           "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "issuer": "https://login.example.com"
+                     *         }
+                     *       ],
                      *       "notes": [
                      *         {
                      *           "code": "nobody_has_access",
@@ -6089,6 +6139,13 @@ export interface operations {
                      *         }
                      *       ],
                      *       "needs_role": "admin",
+                     *       "new_apps": [
+                     *         {
+                     *           "app": "wiki",
+                     *           "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "issuer": "https://login.example.com"
+                     *         }
+                     *       ],
                      *       "notes": [
                      *         {
                      *           "code": "nobody_has_access",
@@ -6223,6 +6280,13 @@ export interface operations {
                      *         }
                      *       ],
                      *       "needs_role": "admin",
+                     *       "new_apps": [
+                     *         {
+                     *           "app": "wiki",
+                     *           "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "issuer": "https://login.example.com"
+                     *         }
+                     *       ],
                      *       "notes": [
                      *         {
                      *           "code": "nobody_has_access",

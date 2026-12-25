@@ -302,7 +302,7 @@ proptest! {
     fn a_plan_does_what_it_says(files in some_files(), last in prop::collection::vec(any::<u8>(), 150)) {
         let was = made(&files);
         let text = file(&mut Picks(last.iter()));
-        for wanted in [removing(&text), wanted(&text)] {
+        for wanted in [removing(&text), wanted(&text), letting_go(&text)] {
             let Ok(planned) = try_plan(&was, &wanted) else { continue };
             let is = apply(&was, &wanted);
             let mut names = differences(&was, &is);
@@ -322,6 +322,15 @@ proptest! {
             prop_assert!(again.steps.is_empty(), "{:#?}\n{text}", again.steps);
             prop_assert_eq!(again.tells.takes_up, 0);
             prop_assert!(again.tells.lets_go.is_empty());
+            prop_assert_eq!(again.tells.left.len(), planned.tells.left.len());
+        }
+        // Removing can come later: it is the same as removing at once.
+        let (first, then) = (wanted(&text), removing(&text));
+        if try_plan(&was, &first).is_ok() && try_plan(&was, &then).is_ok() {
+            let later = apply(&apply(&was, &first), &then);
+            let at_once = apply(&was, &then);
+            prop_assert_eq!(shown(&later), shown(&at_once), "{}", text);
+            prop_assert_eq!(later.marks.len(), at_once.marks.len());
         }
     }
 

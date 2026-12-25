@@ -2,7 +2,9 @@
 //! settings page asks for.
 
 use axum::http::Method;
-use hallkeep_core::{App, AppChange, AppId, Made, NewApp, OidcAddresses, Permission, Ref, Thing};
+use hallkeep_core::{
+    App, AppChange, AppId, Made, NewApp, OidcAddresses, Permission, Pointed, Ref, Thing,
+};
 use hallkeep_keys::{RandomToken, TokenKind};
 use serde::Serialize;
 use time::OffsetDateTime;
@@ -48,7 +50,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             "get_app",
             "Shows one app, with what its own settings page asks for, but for the secret.",
             Permission::Read,
-            Shape::of::<AppInFull>(),
+            Shape::of::<AppToShow>(),
             show,
         )
         .tells_version(),
@@ -191,6 +193,16 @@ pub struct AppInFull {
     notes: Vec<Note>,
 }
 
+/// An app, with the configuration file that it comes from.
+#[derive(Serialize, ToSchema)]
+pub struct AppToShow {
+    #[serde(flatten)]
+    app: AppInFull,
+    /// The configuration file that sets this. Null when none does.
+    #[schema(required = true, example = "hallkeep.toml")]
+    set_by_file: Option<String>,
+}
+
 /// What the app's own settings page asks for. Many apps need only `issuer`, `client_id` and
 /// `client_secret`, and find the rest themselves.
 #[derive(Serialize, ToSchema)]
@@ -257,7 +269,7 @@ impl AppInFull {
         } else if !app.oidc.public {
             notes.push(Note::new(
                 "secret_not_shown",
-                "The app has a client secret. It was shown once, when it was made.",
+                "The app has a client secret. Hallkeep keeps only its hash, so nobody can be shown it again.",
                 format!(
                     "If it is lost, make another: \"POST /api/v1/organizations/{organization}/apps/{0}/secret\", or \"hallkeep app new-secret {0}\". The one before then stops working.",
                     app.name
@@ -420,7 +432,13 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 
 async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let app = call.storage.app(&call.by, &wanted(&call)?).await;
-    Ok(answer(app.map_err(failed)?, &call))
+    let app = app.map_err(failed)?;
+    let (version, what) = (app.version, Pointed::App(Ref::Id(app.id)));
+    let shown = AppToShow {
+        set_by_file: call.storage.set_by(&call.by, &what).await.map_err(failed)?,
+        app: AppInFull::of(app, &call, None),
+    };
+    Ok(Answer::of(&shown).at_version(version))
 }
 
 const PKCE_NEEDED: (&str, &str) = (

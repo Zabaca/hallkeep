@@ -67,6 +67,17 @@ pub fn is_name(sent: &str) -> bool {
         && !sent.ends_with('-')
 }
 
+/// What to do for whoever wants to say it.
+pub const NO_EVERYONE: &str = "There is no word for everyone: access is given to groups and to people. Make a group with all of them, such as [groups.everyone] with its members, and give access to that.";
+
+/// Whether someone means the whole organization by this, as they can elsewhere.
+pub fn means_everyone(sent: &str) -> bool {
+    let words = ["*", "all", "anybody", "anyone", "everybody", "everyone"];
+    words
+        .iter()
+        .any(|word| sent.trim().eq_ignore_ascii_case(word))
+}
+
 /// The nearest thing to `sent` that can be a short name.
 fn as_name(sent: &str) -> Option<String> {
     let mut made = String::new();

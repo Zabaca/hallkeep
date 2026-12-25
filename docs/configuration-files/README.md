@@ -46,13 +46,18 @@ proxy_key = { variable = "STATUS_PROXY_KEY" }
 
 - **What the file does not say stays as it is.** A group without `members` keeps those it has. A list that is there is the whole list.
 - **People are named and not added.** They are in the organization already, and a file names them by their address. Where two people have one address, use the id from `hallkeep person list`.
+- **There is no word for everyone.** Access is given to groups and people. For everyone, make a group with all of them, such as `[groups.everyone]`, and add whoever joins.
 - **A new name for something** is `renamed_from = "its old name"`. Without it, a new name is a new thing, and the old one stays without its file.
 
 For an editor that knows JSON Schema, put this first in the file: `#:schema https://raw.githubusercontent.com/Zabaca/hallkeep/main/docs/configuration-files/schema.json`. `hallkeep check --schema` prints the one of your version.
 
 ## Removing
 
-Taking something out of the file removes nothing by itself. The plan lists it under "Not done without --allow-remove", and when you apply that plan, it stays and no file sets it any more. To remove it, plan with `--allow-remove`: that removes what this file set before and does not name now, and whatever is in one of its lists there and not here. It never removes something that no file set.
+Taking something out of the file removes nothing by itself. Every plan of the file lists it under "Not done without --allow-remove" for as long as it is there, whether or not you applied one in between. To remove it, plan with `--allow-remove`, now or in a month: that removes what this file set before and does not name now, and whatever is in one of its lists there and not here. It never removes something that no file set.
+
+To keep it without the file, plan with `--let-go` and apply that: it stays as it is, and no file sets it from then on. The rules, the roles inside Hallkeep, the organization and the access to an app of another organization cannot be removed, so leaving them out always lets go of them.
+
+A shorter `audit_kept_days` also needs `--allow-remove`, since the entries that are older go for good.
 
 ## Secrets
 
@@ -80,7 +85,9 @@ Each change has its own entry in the audit log, by whoever applied it and with t
 
 Each group, each app with its access, each front check, each role inside Hallkeep, the rules and the organization itself is set by one file at most. So one file can have the groups and another an app, and the second can give access to the groups of the first. A second file that sets the same thing is refused, and the message names the first. When a file is called something else now, plan it once with `--takes-over OLD-NAME`. Files are known by their names without the folder; `--name` gives another.
 
-Whoever changes something by hand that a file sets is told so, and the file's next plan changes back whatever the file says otherwise. So a plan of an unchanged file, once a day, shows what was changed beside it.
+To move something from one file to another, take it out of the first, plan that with `--let-go` and apply it, and then plan the second. Every file can begin with `[organization]` and its `name`, so that it is never applied to another organization. The name alone sets nothing.
+
+Whoever changes something by hand that a file sets is told so. The file's next plan changes back what the file says otherwise. What was added by hand to a list in the file, such as someone in a group, is listed and stays, until a plan with `--allow-remove` takes it away. So a plan of an unchanged file, once a day, shows what was changed beside it. `hallkeep app show` and `hallkeep group show` say which file sets one.
 
 ## In a pipeline
 
@@ -89,11 +96,12 @@ On a proposed change, `hallkeep check` and then `hallkeep plan` with an auditor'
 ```sh
 set -e
 hallkeep plan hallkeep.toml --json >plan.json
-jq --raw-output '.changes[].says, .effects[].says' plan.json
+jq --raw-output '.changes[].says, .effects[].says, (.left[] | "Not done: " + .says),
+  (.notes[] | "Note: " + .detail)' plan.json
 hallkeep apply "$(jq --raw-output .id plan.json)"
 ```
 
-With `--json`, `empty` says whether anything changes, `takes_away` whether someone loses something or something stops working, `needs_role` who can apply it, and `effects` who can open what from then on. An error has a `code` that never changes, and in `faults` each thing that is wrong with its `line`, its `column` and what to write there. The exit codes are in `hallkeep --help`.
+With `--json`, `empty` says whether anything changes, `takes_away` whether someone loses something or something stops working, `needs_role` who can apply it, and `effects` who can open what from then on. `left` is what the file has otherwise and what stays all the same, and `notes` is what comes with the changes and does not show in them, such as that apps are told the new name of a group. The answer to `apply` has `new_apps`: each app that it added, with the `client_id` and the `issuer` that its own settings ask for next. An error has a `code` that never changes, and in `faults` each thing that is wrong with its `line`, its `column` and what to write there. The exit codes are in `hallkeep --help`.
 
 ## What is not in a file
 

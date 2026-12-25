@@ -432,6 +432,7 @@ impl<'t> Reader<'t> {
             file: name.to_owned(),
             allow_remove: false,
             takes_over: None,
+            let_go: false,
             organization,
             rules,
             roles,
@@ -1261,11 +1262,16 @@ impl<'t> Reader<'t> {
         if values::is_name(text) {
             return Some(Holder::Group(text.to_owned()));
         }
+        let fix = if values::means_everyone(text) {
+            values::NO_EVERYONE
+        } else {
+            "Give one of the two, such as \"staff\" or \"ada@example.com\". A title is not a name."
+        };
         self.wrong(
             spot,
             at,
             "This is neither the short name of a group nor the email address of a person.",
-            "Give one of the two, such as \"staff\" or \"ada@example.com\". A title is not a name.",
+            fix,
         )
     }
 }

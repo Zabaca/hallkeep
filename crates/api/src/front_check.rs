@@ -184,7 +184,7 @@ impl FrontCheckShown {
         } else {
             notes.push(Note::new(
                 "secret_not_shown",
-                "The proxy has a key. It was shown once, when it was made.",
+                "The proxy has a key. Hallkeep keeps only its hash, so nobody can be shown it again.",
                 format!(
                     "If it is lost, make another: \"POST /api/v1/organizations/{organization}/apps/{app}/front-check/proxy-key\". The one before then stops working."
                 ),

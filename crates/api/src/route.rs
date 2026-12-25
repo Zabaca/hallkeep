@@ -650,7 +650,7 @@ pub struct Answer {
     version: Option<i64>,
     /// Whether the same request had done it before.
     before: bool,
-    /// That a file sets what was changed here, so that the next plan changes it back.
+    /// That a file sets what was changed here, so that it has to be changed there too.
     warning: Option<HeaderValue>,
 }
 

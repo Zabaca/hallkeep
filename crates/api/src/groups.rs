@@ -2,7 +2,8 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    Group, GroupChange, GroupId, Made, MemberFilter, MembershipId, NewGroup, Permission, Ref, Thing,
+    Group, GroupChange, GroupId, Made, MemberFilter, MembershipId, NewGroup, Permission, Pointed,
+    Ref, Thing,
 };
 use serde::Serialize;
 use time::OffsetDateTime;
@@ -47,7 +48,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             "get_group",
             "Shows one group.",
             Permission::Read,
-            Shape::of::<GroupShown>(),
+            Shape::of::<GroupToShow>(),
             show,
         )
         .tells_version(),
@@ -126,6 +127,16 @@ pub struct GroupShown {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
     created_at: OffsetDateTime,
+}
+
+/// A group, with the configuration file that it comes from.
+#[derive(Serialize, ToSchema)]
+pub struct GroupToShow {
+    #[serde(flatten)]
+    group: GroupShown,
+    /// The configuration file that sets this. Null when none does.
+    #[schema(required = true, example = "hallkeep.toml")]
+    set_by_file: Option<String>,
 }
 
 impl From<Group> for GroupShown {
@@ -227,8 +238,13 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 
 async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let group = call.storage.group(&call.by, &wanted(&call)?).await;
-    let group = GroupShown::from(group.map_err(failed)?);
-    Ok(Answer::of(&group).at_version(group.version))
+    let group = group.map_err(failed)?;
+    let what = Pointed::Group(Ref::Id(group.id));
+    let shown = GroupToShow {
+        set_by_file: call.storage.set_by(&call.by, &what).await.map_err(failed)?,
+        group: group.into(),
+    };
+    Ok(Answer::of(&shown).at_version(shown.group.version))
 }
 
 async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {

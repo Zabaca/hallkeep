@@ -395,7 +395,7 @@ async fn of_plans_made_from_the_same_one_is_applied() {
         changed.filter(|names| *names == ["groups.staff"]).count(),
         19
     );
-    let [entry] = done[0].plan.tells.changes.as_slice() else {
+    let [entry] = done[0].tells.changes.as_slice() else {
         panic!("{done:?}");
     };
     assert_eq!(title(&fixture).await, entry.title);
@@ -537,7 +537,7 @@ async fn a_plan_is_there_for_its_organization_and_for_an_hour() {
     assert_eq!((&read.tells, read.applied_at), (&made.tells, None));
     // A clock can be finer than what Postgres keeps, and the answers are the same all the same.
     let just = just.replace_nanosecond(123_456_789).unwrap();
-    let applied = store.apply_plan(&by, made.id, just).await.unwrap().plan;
+    let applied = store.apply_plan(&by, made.id, just).await.unwrap();
     let read = store.plan(&by, made.id, just).await.unwrap();
     assert!(read.applied_at.is_some());
     assert_eq!(read.applied_at, applied.applied_at);
@@ -545,6 +545,24 @@ async fn a_plan_is_there_for_its_organization_and_for_an_hour() {
     let read = store.plan(&by, made.id, just).await.unwrap();
     let times = |plan: &Plan| (plan.created_at, plan.expires_at);
     assert_eq!(times(&read), times(&made));
+}
+
+/// A plan can be of many megabytes, so none stays after its hour, whether it was applied or not.
+#[tokio::test]
+async fn plans_go_when_their_hour_is_over() {
+    let fixture = unmanaged().await;
+    let store = &fixture.store;
+    let by = Acting::operator(fixture.a.organization);
+    let before = now() - PLAN_LASTS - time::Duration::SECOND;
+    let old = titled("Old");
+    store.make_plan(&by, &old, before).await.unwrap();
+    let used = store.make_plan(&by, &old, before).await.unwrap();
+    store.apply_plan(&by, used.id, before).await.unwrap();
+    let new = store.make_plan(&by, &titled("New"), now()).await.unwrap();
+    assert_eq!(store.remove_expired().await.unwrap(), 2);
+    let left = "SELECT count(*) FROM plans WHERE file = 'a.toml'";
+    assert_eq!(fixture.database.value(left).await, "1");
+    store.plan(&by, new.id, now()).await.unwrap();
 }
 
 /// Refusal (R27): a plan is worth what whoever applies it may do, and not what whoever made it may.
@@ -698,7 +716,7 @@ async fn a_plan_takes_the_role_of_the_one_who_applies_it_last() {
     let takes = roles(&[(Admin, &[]), (Auditor, &[own])]);
     let made = store.make_plan(&by, &takes, now()).await.unwrap();
     let applied = store.apply_plan(&by, made.id, now()).await.unwrap();
-    let keys: Vec<_> = applied.keys.iter().map(|key| key.role).collect();
+    let keys: Vec<_> = applied.tells.keys.iter().map(|key| key.role).collect();
     assert_eq!(
         keys,
         [Some(Auditor)],
@@ -725,8 +743,27 @@ async fn a_plan_takes_the_role_of_the_one_who_applies_it_last() {
     let operator = Acting::operator(a.organization);
     let made = store.make_plan(&operator, &takes, now()).await.unwrap();
     let applied = store.apply_plan(&operator, made.id, now()).await.unwrap();
-    let keys: Vec<_> = applied.keys.iter().map(|key| key.role).collect();
+    let keys: Vec<_> = applied.tells.keys.iter().map(|key| key.role).collect();
     assert_eq!(keys, [Some(Auditor)]);
+    assert_eq!(applied.tells, made.tells, "it was said before");
+
+    // It is what taking the role alone says, also of keys that end nothing by it.
+    set_roles(&fixture, a, member, &["admin", "auditor"]).await;
+    for (role, hash) in [(Auditor, [7; 32]), (Helper, [6; 32])] {
+        let new = NewKey {
+            agent: format!("has-{}", role.as_str()),
+            role: Some(role),
+            hash,
+            ..new.clone()
+        };
+        store.add_key(&maker, &new, None, now()).await.unwrap();
+    }
+    let takes = roles(&[(Admin, &[])]);
+    let made = store.make_plan(&operator, &takes, now()).await;
+    let said = made.unwrap().tells.keys;
+    let (_, keys) = store.take_role(&operator, member, Admin).await.unwrap();
+    assert_eq!(said, keys);
+    assert_eq!(keys.len(), 2);
 }
 
 fn event(entry: &hallkeep_core::Entry) -> Event {

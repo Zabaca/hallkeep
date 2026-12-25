@@ -5,9 +5,9 @@ use std::mem::discriminant;
 use std::time::Duration;
 
 use hallkeep_core::{
-    AccessId, Acting, Actor, AppId, Applied, Effort, Event, GrantThere, GroupId, Holder, KeyId,
-    KeyLowered, MOST_PLANS, Mark, MembershipId, Mention, Named, NotAllowed, PLAN_LASTS, Permission,
-    Plan, PlanFailure, PlanId, Planned, Plans, Pointed, Ref, RoleId, Setup, Step, Tells, Thing,
+    AccessId, Acting, Actor, AppId, Effort, Event, GrantThere, GroupId, Holder, KeyId, MOST_PLANS,
+    Mark, MembershipId, Mention, Named, NotAllowed, PLAN_LASTS, Permission, Plan, PlanFailure,
+    PlanId, Planned, Plans, Pointed, Ref, RoleId, SettingsChange, Setup, Step, Tells, Thing,
     Through, Wanted, work_out,
 };
 use serde::Serialize;
@@ -74,12 +74,12 @@ impl Plans for Store {
         Ok(Plan { tells, ..plan })
     }
 
-    async fn apply_plan(&self, by: &Acting, id: PlanId, now: OffsetDateTime) -> Result<Applied> {
+    async fn apply_plan(&self, by: &Acting, id: PlanId, now: OffsetDateTime) -> Result<Plan> {
         let now = now.truncate_to_microsecond();
         let plan = self.plan(by, id, now).await?;
         let permission = Permission::ChangeOrganization;
         let takes_away = plan.tells.takes_away;
-        let keys = self.do_plan(by, permission, takes_away, |mut tx, judged| async move {
+        let tells = self.do_plan(by, permission, takes_away, |mut tx, judged| async move {
             let saved = tx.plan_to_apply(id, now).await?;
             let rows = tx.setup_rows().await?;
             let (mut effort, _waits) = Effort::within(WORKS_LONGEST);
@@ -108,7 +108,7 @@ impl Plans for Store {
             }
             tx.word.plan = Some(id);
             tx.expects_many_rows().await?;
-            let marks = planned.marks;
+            let (marks, made) = (planned.marks, planned.made);
             let mut work = Work::new(by, &judged, &was, now);
             let steps = tx.own_role_last(by, planned.steps).await?;
             for run in steps.chunk_by(|one, next| discriminant(one) == discriminant(next)) {
@@ -120,15 +120,15 @@ impl Plans for Store {
                 file: wanted.file,
             };
             tx.record(by.actor(), &event).await?;
-            tx.plan_applied(id, now).await?;
-            Ok((tx, work.keys))
+            let tells = Tells { made, ..tells };
+            tx.plan_applied(id, &tells, now).await?;
+            Ok((tx, tells))
         });
-        let keys = keys.await?;
-        let plan = Plan {
+        Ok(Plan {
+            tells: tells.await?,
             applied_at: Some(now),
             ..plan
-        };
-        Ok(Applied { plan, keys })
+        })
     }
 
     async fn set_by(&self, by: &Acting, what: &Pointed) -> Result<Option<String>> {
@@ -203,7 +203,6 @@ struct Work<'a> {
     apps: HashMap<AppId, Mention<AppId>>,
     groups: HashMap<GroupId, Mention<GroupId>>,
     roles: HashMap<RoleId, String>,
-    keys: Vec<KeyLowered>,
 }
 
 impl<'a> Work<'a> {
@@ -221,7 +220,6 @@ impl<'a> Work<'a> {
                 .map(|(id, one)| (*id, group_named(&one.group)))
                 .collect(),
             roles: roles.map(|role| (role.id, role.name.clone())).collect(),
-            keys: Vec::new(),
         }
     }
 
@@ -372,6 +370,13 @@ impl<'a> Work<'a> {
         };
         let (by, now) = (self.by, self.now);
         match step {
+            Step::ShortenLog(days) => {
+                let change = SettingsChange {
+                    audit_kept_days: Some(days),
+                    ..SettingsChange::default()
+                };
+                tx.change_settings(self.judged, by, None, &change).await?;
+            }
             Step::RemoveApp(id) => {
                 tx.remove_app(taking, by, &Ref::Id(id), None).await?;
             }
@@ -434,11 +439,8 @@ impl<'a> Work<'a> {
                     .await?;
             }
             Step::TakeRole(person, role) => {
-                let keys = tx.take_role(taking, by, person, role).await?;
-                // A key is told of once, as it is in the end.
-                self.keys
-                    .retain(|was| keys.iter().all(|key| key.id != was.id));
-                self.keys.extend(keys);
+                // Which keys do less by all of the plan is in what it tells.
+                tx.take_role(taking, by, person, role).await?;
             }
             Step::ChangeRules(change) => {
                 let (changed, _) = tx.change_rules(taking, by, None, &change, now).await?;
@@ -492,6 +494,7 @@ impl<'a> Work<'a> {
             | Step::AddFrontCheck(..)
             | Step::AddMembers(..)
             | Step::GiveAccess(..)
+            | Step::ShortenLog(_)
             | Step::RemoveApp(_)
             | Step::EndFrontCheck(_)
             | Step::NewSecret(..)
@@ -714,13 +717,17 @@ impl Tx<InOrganization> {
         })
     }
 
-    async fn plan_applied(&mut self, id: PlanId, now: OffsetDateTime) -> Result<()> {
+    /// What is new in what it tells is what was made.
+    async fn plan_applied(&mut self, id: PlanId, tells: &Tells, now: OffsetDateTime) -> Result<()> {
         sqlx::query(
-            "UPDATE plans SET used_at = $3, wanted = NULL WHERE organization_id = $1 AND id = $2",
+            "UPDATE plans SET used_at = $3, wanted = NULL,
+                changes = changes || jsonb_build_object('made', $4::jsonb)
+            WHERE organization_id = $1 AND id = $2",
         )
         .bind(self.organization())
         .bind(id.as_uuid())
         .bind(now)
+        .bind(Json(&tells.made))
         .execute(self.connection())
         .await?;
         Ok(())

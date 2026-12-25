@@ -95,7 +95,7 @@ pub const SECTIONS: &[Section] = &[
             setting(
                 "name",
                 Takes::Name,
-                "The short name of the organization that the file is for. It is checked, and changes nothing.",
+                "The short name of the organization that the file is for. Alone it is checked and sets nothing.",
             ),
             setting(
                 "title",
@@ -105,7 +105,7 @@ pub const SECTIONS: &[Section] = &[
             setting(
                 "audit_kept_days",
                 Takes::Number(*AUDIT_KEPT_DAYS.start(), *AUDIT_KEPT_DAYS.end()),
-                "After how many days an entry of the audit log goes by itself. Only an owner makes it shorter.",
+                "After how many days an entry of the audit log goes by itself. Shorter takes an owner and --allow-remove.",
             ),
         ],
     },

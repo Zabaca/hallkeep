@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::error::Error;
 use std::io::Write;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use reqwest::header::{CONTENT_TYPE, HeaderName, HeaderValue, LOCATION, RETRY_AFTER};
@@ -36,6 +37,8 @@ pub struct Server {
     /// Who the key is for, and in which organization.
     pub me: Value,
     organization: String,
+    /// What it says beside an answer, as that a file sets what was changed.
+    warning: OnceLock<String>,
 }
 
 /// A request inside the organization.
@@ -156,6 +159,7 @@ impl Server {
             key,
             me: Value::Null,
             organization: String::new(),
+            warning: OnceLock::new(),
         };
         let me = server.send(server.at(&["me"]), &Ask::get(&[])).await?;
         let mine = me.pointer("/organizations/0").cloned();
@@ -163,6 +167,10 @@ impl Server {
         server.organization = text(&mine, "/id");
         server.me = mine;
         Ok(server)
+    }
+
+    pub fn warning(&self) -> Option<&str> {
+        self.warning.get().map(String::as_str)
     }
 
     /// What it answers to a request inside the organization.
@@ -304,9 +312,9 @@ impl Server {
                 "If Hallkeep is there, give that address as the server.",
             ));
         }
-        // Beside the answer, which can be JSON for a program.
         if let Some(warning) = header(HeaderName::from_static("hallkeep-warning")) {
-            let _ = writeln!(std::io::stderr(), "hallkeep: {warning}");
+            // A command that changes several things changes them of one thing, so the first says it all.
+            self.warning.get_or_init(|| warning);
         }
         let kind = header(CONTENT_TYPE).unwrap_or_else(|| "nothing it names".to_owned());
         let mut body = Vec::new();

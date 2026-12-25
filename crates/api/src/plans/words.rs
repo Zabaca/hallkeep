@@ -1,7 +1,7 @@
 //! What a plan says to people: each thing that it does in one sentence, and what does not fit with what
 //! to write in its place.
 
-use hallkeep_config::values::is_unseen;
+use hallkeep_config::values::{NO_EVERYONE, is_unseen, means_everyone};
 use hallkeep_core::{
     About, Change, Does, Effect, Elsewhere, Kind, Misfit, People, PlanEntry, PlanFault, Spot,
 };
@@ -9,7 +9,7 @@ use hallkeep_core::{
 use crate::problem::{Code, Fault};
 
 /// How many are named in a sentence. The entry itself has all of them.
-const NAMED: usize = 10;
+pub const NAMED: usize = 10;
 
 /// What others wrote, in quotes that it cannot get out of, and with nothing in it that a terminal takes
 /// for an order or that nobody sees.
@@ -29,7 +29,7 @@ pub fn quoted(text: &str) -> String {
 }
 
 /// By its title, and by its short name, which only has small letters, digits and hyphens.
-fn called(title: &str, name: &str) -> String {
+pub fn called(title: &str, name: &str) -> String {
     format!("{} ({name})", quoted(title))
 }
 
@@ -54,7 +54,7 @@ fn all(who: &[About], count: usize) -> String {
     listed(&names)
 }
 
-fn listed(names: &[String]) -> String {
+pub fn listed(names: &[String]) -> String {
     match names {
         [] => "nobody".to_owned(),
         [only] => only.clone(),
@@ -70,10 +70,13 @@ pub fn count(count: usize, one: &str, more: &str) -> String {
     }
 }
 
-/// Every setting with what it was and what it becomes.
-fn settings(changes: &[Change]) -> String {
+/// Every setting with what it was and what it becomes, or for something new with what it is.
+fn settings(changes: &[Change], new: bool) -> String {
     let settings = changes.iter().map(|change| {
         let (field, from, to) = (&change.field, &change.from, &change.to);
+        if new {
+            return format!("{field} is {}", quoted(to));
+        }
         match (from.is_empty(), to.is_empty()) {
             (true, _) => format!("{field} becomes {}", quoted(to)),
             (_, true) => format!("{field} is no longer {}", quoted(from)),
@@ -88,7 +91,8 @@ fn with_settings(begins: String, entry: &PlanEntry) -> String {
     if entry.changes.is_empty() {
         format!("{begins}.")
     } else {
-        format!("{begins}: {}.", settings(&entry.changes))
+        let new = entry.does == Does::Add;
+        format!("{begins}: {}.", settings(&entry.changes, new))
     }
 }
 
@@ -125,7 +129,9 @@ pub fn of_entry(entry: &PlanEntry) -> String {
             with_settings(begins, entry)
         }
         (Kind::App, Does::Remove) => {
-            format!("Remove the app {it}, with its connection, its roles and all access to it.")
+            format!(
+                "Remove the app {it}, with its connection, its roles and all access to it. Adding it again gives it another client id and secret."
+            )
         }
         (Kind::AppSecret, _) => format!(
             "Give the app {it} the secret that the file refers to. The one it has stops working at once."
@@ -239,35 +245,39 @@ pub fn of_fault(fault: PlanFault) -> Fault {
             "This would leave the organization without an owner.".to_owned(),
             "Name at least one person who is here, such as owner = [\"ada@example.com\"]. Without the line the owners stay as they are.".to_owned(),
         ),
-        Misfit::NobodyHere => (
+        Misfit::NobodyHere(who) => (
             Code::PersonNotFound,
-            "Nobody in the organization has this address or id. A file names people and does not add them.".to_owned(),
+            format!("Nobody in the organization has the address or id {}. A file names people and does not add them.", quoted(&who)),
             "Check it against \"GET /api/v1/organizations/{organization}/people\". Someone new has to join first, or leave them out until they have.".to_owned(),
         ),
-        Misfit::SeveralHere => (
+        Misfit::SeveralHere(who) => (
             Code::SeveralPeople,
-            "Several people here have this address, so it does not say who is meant.".to_owned(),
+            format!("Several people here have the address {}, so it does not say who is meant.", quoted(&who)),
             "Give the person's id in place of the address. \"GET /api/v1/organizations/{organization}/people\" lists them with their ids.".to_owned(),
         ),
-        Misfit::NoGroup(there) => (
+        Misfit::NoGroup(name, there) => (
             Code::GroupNotFound,
-            format!("There is no such group, here or in the file. {}", names(&there)),
-            "Use the short name of a group, or add the group to the file. A person is named by their address.".to_owned(),
+            format!("There is no group {}, here or in the file. {}", quoted(&name), names(&there)),
+            if means_everyone(&name) {
+                NO_EVERYONE
+            } else {
+                "Use the short name of a group, or add the group to the file. A person is named by their address."
+            }.to_owned(),
         ),
         Misfit::GroupGoes => (
             Code::GroupGoes,
             "This plan removes the group, because this file set it before and does not name it any more.".to_owned(),
             "Put the group back into the file, or take it out here too.".to_owned(),
         ),
-        Misfit::NoAppRole(there) => (
+        Misfit::NoAppRole(name, there) => (
             Code::RoleNotFound,
-            format!("The app has no such role. {}", names(&there)),
+            format!("The app has no role {}. {}", quoted(&name), names(&there)),
             "Use one of its roles, or add this one to the roles of the app in the file.".to_owned(),
         ),
         Misfit::SetByFile(file) => (
             Code::SetByAnotherFile,
             format!("The file {} sets this, and only one file can.", quoted(&file)),
-            "Take it out of one of the two. If this file takes the place of that one altogether, say so: \"takes_over\" with that file's name.".to_owned(),
+            "Take it out of one of the two. If it moves from that file to this one, take it out there, plan that file with \"let_go\" and apply that, and then plan this one. If this file takes the place of that one altogether, say so: \"takes_over\" with that file's name.".to_owned(),
         ),
         Misfit::NothingToRename => (
             Code::NothingToRename,

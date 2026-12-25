@@ -73,9 +73,13 @@ pub struct PlanToMake {
     /// The file
     file: PathBuf,
     /// Remove what this file set before and does not name any more, and whatever is in a list there
-    /// and not in the file's. Without this the plan says what that would be
+    /// and not in the file's. Without this the plan says what that would be, each time
     #[arg(long)]
     allow_remove: bool,
+    /// Let go of what this file set before and does not name any more: it stays as it is, and another
+    /// file can set it from then on. Without this it stays this file's until it is removed
+    #[arg(long, conflicts_with = "allow_remove")]
+    let_go: bool,
     /// What the file is called in Hallkeep, when that is not its own name. Give the same each time:
     /// what a file sets is kept under its name
     #[arg(long, value_name = "NAME")]
@@ -320,6 +324,7 @@ impl PlanToMake {
             "file": name,
             "text": text,
             "allow_remove": self.allow_remove,
+            "let_go": self.let_go,
             "secrets": secrets,
         });
         if let (Some(before), Some(body)) = (&self.takes_over, body.as_object_mut()) {
@@ -431,12 +436,23 @@ fn planned(plan: &Value) -> String {
 
 fn applied(plan: &Value) -> String {
     let file = text(plan, "/file");
-    if flag(plan, "/empty") {
-        return format!("Applied. Nothing had to change for {file}.{}", notes(plan));
+    let mut said = if flag(plan, "/empty") {
+        format!("Applied. Nothing had to change for {file}.")
+    } else {
+        format!("Applied. This was changed for {file}:\n")
+    };
+    said.push_str(&all_of(plan));
+    let new = items(plan, "/new_apps");
+    if let [first, ..] = new {
+        said.push_str(&format!(
+            "\n\nWhat the settings of each new app ask for next, with the issuer {}:",
+            text(first, "/issuer")
+        ));
     }
-    format!(
-        "Applied. This was changed for {file}:\n{}{}",
-        all_of(plan),
-        notes(plan)
-    )
+    for app in new {
+        let (app, id) = (text(app, "/app"), text(app, "/client_id"));
+        said.push_str(&format!("\n  {app}  client id {id}"));
+    }
+    said.push_str(&notes(plan));
+    said
 }

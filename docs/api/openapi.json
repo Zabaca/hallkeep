@@ -736,6 +736,30 @@
         ],
         "type": "object"
       },
+      "AppToShow": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AppInFull"
+          },
+          {
+            "properties": {
+              "set_by_file": {
+                "description": "The configuration file that sets this. Null when none does.",
+                "example": "hallkeep.toml",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "set_by_file"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "An app, with the configuration file that it comes from."
+      },
       "AsksAt": {
         "description": "Where each kind of proxy asks, at the address by which it reaches Hallkeep.",
         "properties": {
@@ -1610,6 +1634,30 @@
         },
         "type": "object"
       },
+      "GroupToShow": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Group"
+          },
+          {
+            "properties": {
+              "set_by_file": {
+                "description": "The configuration file that sets this. Null when none does.",
+                "example": "hallkeep.toml",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "set_by_file"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "A group, with the configuration file that it comes from."
+      },
       "Holding": {
         "description": "With a role it is the person, and with access it is one of the two others.",
         "oneOf": [
@@ -1953,6 +2001,31 @@
           "role",
           "permissions",
           "notes"
+        ],
+        "type": "object"
+      },
+      "NewAppShown": {
+        "description": "An app that a plan added.",
+        "properties": {
+          "app": {
+            "description": "Its short name.",
+            "example": "wiki",
+            "type": "string"
+          },
+          "client_id": {
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "type": "string"
+          },
+          "issuer": {
+            "description": "The address of Hallkeep, which the app reads all else from.",
+            "example": "https://login.example.com",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "client_id",
+          "issuer"
         ],
         "type": "object"
       },
@@ -2577,7 +2650,7 @@
             "type": "string"
           },
           "left": {
-            "description": "What stays, and would be removed with `allow_remove`.",
+            "description": "What stays as it is, and is only done with `allow_remove`.",
             "items": {
               "$ref": "#/components/schemas/PlannedChange"
             },
@@ -2587,6 +2660,13 @@
             "description": "The least role that can apply it: `admin` or `owner`.",
             "example": "admin",
             "type": "string"
+          },
+          "new_apps": {
+            "description": "Each app that is new, with what it has to be told of Hallkeep. Empty until the plan was applied.",
+            "items": {
+              "$ref": "#/components/schemas/NewAppShown"
+            },
+            "type": "array"
           },
           "notes": {
             "description": "What else there is to know, with what to do about it.",
@@ -2613,6 +2693,7 @@
           "changes",
           "effects",
           "left",
+          "new_apps",
           "notes"
         ],
         "type": "object"
@@ -2630,6 +2711,11 @@
             "example": "hallkeep.toml",
             "maxLength": 200,
             "type": "string"
+          },
+          "let_go": {
+            "description": "Whether what the file set before and does not name any more stays, and is set by no file from then\non. Without it, false: such a thing stays the file's until it is removed. It does not go together\nwith `allow_remove`.",
+            "example": false,
+            "type": "boolean"
           },
           "secrets": {
             "additionalProperties": {
@@ -4183,6 +4269,7 @@
                     ],
                     "tell_sign_out_address": null
                   },
+                  "set_by_file": "hallkeep.toml",
                   "settings": {
                     "authorization_address": "https://login.example.com/oauth/authorize",
                     "client_authentication": [
@@ -4211,7 +4298,7 @@
                   "version": 1
                 },
                 "schema": {
-                  "$ref": "#/components/schemas/AppInFull"
+                  "$ref": "#/components/schemas/AppToShow"
                 }
               }
             },
@@ -6523,11 +6610,12 @@
                   "external_id": null,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "name": "staff",
+                  "set_by_file": "hallkeep.toml",
                   "title": "Staff",
                   "version": 1
                 },
                 "schema": {
-                  "$ref": "#/components/schemas/Group"
+                  "$ref": "#/components/schemas/GroupToShow"
                 }
               }
             },
@@ -7780,6 +7868,7 @@
               "example": {
                 "allow_remove": false,
                 "file": "hallkeep.toml",
+                "let_go": false,
                 "secrets": {},
                 "takes_over": "before.toml",
                 "text": "[groups.staff]\ntitle = \"All staff\"\n"
@@ -7892,6 +7981,13 @@
                     }
                   ],
                   "needs_role": "admin",
+                  "new_apps": [
+                    {
+                      "app": "wiki",
+                      "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "issuer": "https://login.example.com"
+                    }
+                  ],
                   "notes": [
                     {
                       "code": "nobody_has_access",
@@ -8041,6 +8137,13 @@
                     }
                   ],
                   "needs_role": "admin",
+                  "new_apps": [
+                    {
+                      "app": "wiki",
+                      "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "issuer": "https://login.example.com"
+                    }
+                  ],
                   "notes": [
                     {
                       "code": "nobody_has_access",
@@ -8190,6 +8293,13 @@
                     }
                   ],
                   "needs_role": "admin",
+                  "new_apps": [
+                    {
+                      "app": "wiki",
+                      "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "issuer": "https://login.example.com"
+                    }
+                  ],
                   "notes": [
                     {
                       "code": "nobody_has_access",

@@ -41,6 +41,7 @@ pub fn nothing() -> Setup {
         groups: BTreeMap::new(),
         apps: BTreeMap::new(),
         marks: BTreeMap::new(),
+        keys: Vec::new(),
     }
 }
 
@@ -69,6 +70,14 @@ pub fn try_wanted(text: &str) -> Result<Wanted, Faults> {
 pub fn removing(text: &str) -> Wanted {
     Wanted {
         allow_remove: true,
+        ..wanted(text)
+    }
+}
+
+/// Lets go of what the file does not name any more.
+pub fn letting_go(text: &str) -> Wanted {
+    Wanted {
+        let_go: true,
         ..wanted(text)
     }
 }
@@ -176,6 +185,7 @@ fn own(is: &mut Setup, app: AppId) -> &mut OwnApp {
 fn one_step(is: &mut Setup, step: &Step) {
     match step.clone() {
         Step::ChangeSettings(change) => is.settings = is.settings.changed(&change).0,
+        Step::ShortenLog(days) => is.settings.audit_kept_days = days,
         Step::FreeOutsideIds(groups) => {
             for id in groups {
                 is.groups.get_mut(&id).unwrap().group.external_id = None;

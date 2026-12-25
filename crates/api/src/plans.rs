@@ -6,8 +6,8 @@ use std::time::Duration;
 use axum::http::{HeaderValue, Method};
 use hallkeep_config::{Faults, File, Kept, LONGEST, LONGEST_NAME, SecretKind, SecretRef};
 use hallkeep_core::{
-    AccessId, AppId, Applied, Effort, Failure, GroupId, KeyLowered, Permission, Plan, PlanEntry,
-    PlanFailure, PlanId, Pointed, Ref, Role, Thing, Wanted,
+    AccessId, AppId, Effort, Failure, GroupId, Permission, Plan, PlanEntry, PlanFailure, PlanId,
+    Pointed, Ref, Role, Thing, Wanted,
 };
 use hallkeep_keys::{RandomToken, TokenKind};
 use serde::Serialize;
@@ -25,6 +25,7 @@ use crate::route::{Answer, Call};
 use crate::shown::Note;
 use crate::{Route, Storage, rules};
 
+mod beforehand;
 mod desk;
 mod words;
 
@@ -118,6 +119,11 @@ pub struct PlanToMake {
     /// The name of another file whose place this one takes, such as the name that it had before.
     #[schema(nullable = false, max_length = 200, example = "before.toml")]
     takes_over: Option<String>,
+    /// Whether what the file set before and does not name any more stays, and is set by no file from then
+    /// on. Without it, false: such a thing stays the file's until it is removed. It does not go together
+    /// with `allow_remove`.
+    #[schema(nullable = false, example = false)]
+    let_go: Option<bool>,
     /// The secrets that the file refers to, by the setting that does, such as `apps.wiki.secret`. Only
     /// their hashes are kept.
     #[schema(nullable = false, example = json!({}))]
@@ -158,10 +164,25 @@ pub struct PlanShown {
     /// What that means for who can open which app in this organization. A note names the others that an
     /// app is open to, when they lose it too.
     effects: Vec<EffectShown>,
-    /// What stays, and would be removed with `allow_remove`.
+    /// What stays as it is, and is only done with `allow_remove`.
     left: Vec<PlannedChange>,
+    /// Each app that is new, with what it has to be told of Hallkeep. Empty until the plan was applied.
+    new_apps: Vec<NewAppShown>,
     /// What else there is to know, with what to do about it.
     notes: Vec<Note>,
+}
+
+/// An app that a plan added.
+#[derive(Serialize, ToSchema)]
+pub struct NewAppShown {
+    /// Its short name.
+    #[schema(example = "wiki")]
+    app: String,
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    client_id: String,
+    /// The address of Hallkeep, which the app reads all else from.
+    #[schema(example = "https://login.example.com")]
+    issuer: String,
 }
 
 /// One thing that a plan does.
@@ -312,7 +333,7 @@ impl From<hallkeep_core::Effect> for EffectShown {
 }
 
 impl PlanShown {
-    fn of(plan: Plan, keys: &[KeyLowered]) -> Self {
+    fn of(plan: Plan, issuer: &str) -> Self {
         let tells = plan.tells;
         let needs = if tells.needs_owner {
             Role::Owner
@@ -325,32 +346,33 @@ impl PlanShown {
             notes.push(Note::new(
                 "file_takes_up",
                 format!("The file sets {things} from now on that no file set before."),
-                "Whoever changes one of them elsewhere is told so, and the next plan of the file changes it back.",
+                "Whoever changes one of them elsewhere is told so, and the next plan of the file changes back what the file says otherwise.",
             ));
         }
         if !tells.left.is_empty() {
             let things = words::count(tells.left.len(), "thing is", "things are");
             notes.push(Note::new(
                 "not_removed",
-                format!("{things} there and not in the file. Nothing of that is removed."),
-                "To remove it, make the plan again with \"allow_remove\".",
+                format!("{things} otherwise than the file has it, or not in it any more, and would be taken away. That stays as it is, and each plan of the file says so again."),
+                "To take it away, make the plan again with \"allow_remove\", now or after this was applied. Or put it into the file. To keep what the file does not name any more, without this file, use \"let_go\".",
             ));
         }
         if !tells.lets_go.is_empty() {
             notes.push(Note::new(
                 "file_lets_go",
                 format!(
-                    "The file set these and does not name them any more: {}. They stay as they are, and no file sets them.",
-                    tells.lets_go.join(", ")
+                    "The file set these and does not name them any more: {}. They stay as they are, and no file sets them from then on.",
+                    first_of(&tells.lets_go)
                 ),
-                "To remove them, make this plan again with \"allow_remove\" before you apply it. Afterwards they are only removed by themselves.",
+                "To have the file go on setting them, put them back into it and plan it again.",
             ));
         }
+        notes.extend(beforehand::warnings(&tells.changes));
         for lost in &tells.elsewhere {
             notes.push(Note::new(
                 "other_organizations_lose",
                 words::of_elsewhere(lost),
-                "How many they are is theirs to know. Tell someone in each before you apply this, so that they can say what they need.",
+                "How many they are is theirs to know. Tell someone in each beforehand, so that they can say what they need.",
             ));
         }
         let of_rules = |entry: &PlanEntry| entry.kind == hallkeep_core::Kind::SignInRules;
@@ -358,7 +380,7 @@ impl PlanShown {
             notes.push(Note::new(
                 "rules_count_at_once",
                 "The sign-in rules count for everyone at once, also for those who are signed in. Whoever has not signed in as they ask does so before they open anything, and whoever has no such way cannot.",
-                "When a way to sign in goes or a second step is asked for, tell people before you apply this, so that they add what they need.",
+                "When a way to sign in goes or a second step is asked for, tell people beforehand, so that they add what they need.",
             ));
         }
         for app in &tells.without_access {
@@ -393,15 +415,15 @@ impl PlanShown {
                 "Give the id of the plan to an owner to apply.",
             ));
         }
-        for key in keys {
+        for key in &tells.keys {
             let agent = words::quoted(&key.agent.name);
             let detail = match key.role {
                 Some(role) => format!(
-                    "A key of {agent} does no more than {} from now on, because whoever made it lost a role.",
+                    "A key of {agent} does no more than {} from then on, because whoever made it loses a role.",
                     role.as_str()
                 ),
                 None => format!(
-                    "A key of {agent} does nothing any more, because whoever made it lost their role."
+                    "A key of {agent} does nothing from then on, because whoever made it loses their role."
                 ),
             };
             notes.push(Note::new(
@@ -410,6 +432,22 @@ impl PlanShown {
                 "If the agent needs it, someone with the role makes a new key for it.",
             ));
         }
+        let cut = |effect: &hallkeep_core::Effect| {
+            let parts = [&effect.gain, &effect.lose, &effect.other_roles];
+            parts.iter().any(|people| people.who.len() < people.count)
+        };
+        if tells.effects.iter().any(cut) {
+            notes.push(Note::new(
+                "not_all_named",
+                "This is about more people than there is room to name. Where fewer are named than are counted, those are the first.",
+                "To see everyone for an app, plan a part of the file.",
+            ));
+        }
+        let new_apps = tells.made.into_iter().map(|made| NewAppShown {
+            app: made.name,
+            client_id: made.client_id,
+            issuer: issuer.to_owned(),
+        });
         Self {
             id: plan.id.as_uuid(),
             file: plan.file,
@@ -422,6 +460,7 @@ impl PlanShown {
             changes: tells.changes.into_iter().map(Into::into).collect(),
             effects: tells.effects.into_iter().map(Into::into).collect(),
             left: tells.left.into_iter().map(Into::into).collect(),
+            new_apps: new_apps.collect(),
             notes,
         }
     }
@@ -552,6 +591,17 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     );
     let allow_remove = body.may("allow_remove", flag).unwrap_or(false);
     let takes_over = body.may("takes_over", file_name);
+    let let_go = body.may("let_go", |value| {
+        let let_go = flag(value)?;
+        if let_go && allow_remove {
+            return wrong(
+                "This keeps what \"allow_remove\" removes, so only one of the two can be true.",
+                "Leave one of them out.",
+            );
+        }
+        Ok(let_go)
+    });
+    let let_go = let_go.unwrap_or(false);
     let secrets = body.may("secrets", secrets).unwrap_or_default();
     let made = || Some((name?, sent?));
     let (name, sent) = body.done(made())?;
@@ -565,13 +615,14 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         Ok::<_, Problem>(Wanted {
             allow_remove,
             takes_over,
+            let_go,
             ..wanted
         })
     };
     let (place, wanted) = desk::apart(place, read).await?;
     drop(waits);
     let plan = call.storage.make_plan(&call.by, &wanted?, call.now).await;
-    shown(place, &call, plan.map_err(not_planned)?, Vec::new()).await
+    shown(place, &call, plan.map_err(not_planned)?).await
 }
 
 /// Why there is no plan. Looking for less, as other questions are advised, is no way to ask for one.
@@ -630,15 +681,20 @@ fn with_secrets(file: File, mut secrets: BTreeMap<String, String>) -> Result<Wan
     ))
 }
 
+/// The first of these places in the file, and how many more there are.
+fn first_of(places: &[String]) -> String {
+    let mut first: Vec<_> = places.iter().take(words::NAMED).cloned().collect();
+    let more = places.len().saturating_sub(first.len());
+    if more > 0 {
+        first.push(format!("{more} more"));
+    }
+    words::listed(&first)
+}
+
 /// A plan as it is shown. It can name everyone in the organization, so this too is done apart.
-async fn shown<S>(
-    place: Place,
-    call: &Call<S>,
-    plan: Plan,
-    keys: Vec<KeyLowered>,
-) -> Result<Answer, Problem> {
-    let organization = call.organization().to_owned();
-    let show = move || PlanShown::of(plan, &keys).answer(&organization);
+async fn shown<S>(place: Place, call: &Call<S>, plan: Plan) -> Result<Answer, Problem> {
+    let (organization, issuer) = (call.organization().to_owned(), call.issuer.clone());
+    let show = move || PlanShown::of(plan, &issuer).answer(&organization);
     Ok(desk::apart(place, show).await?.1)
 }
 
@@ -647,7 +703,7 @@ async fn show<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     std::mem::take(&mut call.query).done(Some(()))?;
     let place = call.desks.making.place(&call.by).await?;
     let plan = call.storage.plan(&call.by, id, call.now).await;
-    shown(place, &call, plan.map_err(failed)?, Vec::new()).await
+    shown(place, &call, plan.map_err(failed)?).await
 }
 
 async fn apply<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
@@ -655,8 +711,8 @@ async fn apply<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     // Before the organization is held for it.
     let place = call.desks.applying.place(&call.by).await?;
     let applied = call.storage.apply_plan(&call.by, id, call.now).await;
-    let Applied { plan, keys } = applied.map_err(|error| not_applied(failed(error)))?;
-    shown(place, &call, plan, keys).await
+    let plan = applied.map_err(|error| not_applied(failed(error)))?;
+    shown(place, &call, plan).await
 }
 
 /// What only the database could say, about one thing among many. The words are those of the change
@@ -786,7 +842,7 @@ pub async fn warning<S: Storage>(
             })
             .collect();
         format!(
-            "The configuration file {file} sets this. Change it there as well: the next plan of that file changes back whatever it says otherwise."
+            "The configuration file {file} sets this. Change it there as well: the next plan of that file changes back whatever it says otherwise, and lists what is more than it says."
         )
     });
     Ok(warns.and_then(|text| HeaderValue::from_str(&text).ok()))
@@ -819,16 +875,9 @@ impl From<PlanFailure> for Problem {
                 let what = if names.is_empty() {
                     "Something that the plan tells of has another name now, or this is another version of Hallkeep.".to_owned()
                 } else {
-                    let first: Vec<_> = names.iter().take(10).map(String::as_str).collect();
-                    let more = names.len().saturating_sub(first.len());
-                    let more = if more > 0 {
-                        format!(" and {more} more")
-                    } else {
-                        String::new()
-                    };
                     format!(
-                        "Since the plan was made, these were changed: {}{more}.",
-                        first.join(", ")
+                        "Since the plan was made, these were changed: {}.",
+                        first_of(&names)
                     )
                 };
                 Self::new(

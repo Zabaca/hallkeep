@@ -13,10 +13,11 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
-    AccessId, Acting, App, AppChange, AppId, AppRole, AppRoleChange, AppRow, Change, FrontCheck,
-    FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyLowered, MembershipId, Mention,
-    NewApp, NewAppRole, NewFrontCheck, NewGroup, OrganizationId, Permission, PlanId, Role, RoleId,
-    Rules, RulesChange, RulesFault, Settings, SettingsChange, Storage,
+    AccessId, Acting, AgentId, App, AppChange, AppId, AppRole, AppRoleChange, AppRow, Change,
+    FrontCheck, FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyId, KeyLowered,
+    MembershipId, Mention, Named, NewApp, NewAppRole, NewFrontCheck, NewGroup, OrganizationId,
+    Permission, PlanId, Role, RoleId, Rules, RulesChange, RulesFault, Settings, SettingsChange,
+    Storage,
 };
 
 mod effort;
@@ -68,6 +69,10 @@ pub struct Wanted {
     pub allow_remove: bool,
     /// The file whose place this one takes.
     pub takes_over: Option<String>,
+    /// Whether what this file set before and does not name any more stays, and no file sets it from then
+    /// on.
+    #[serde(default)]
+    pub let_go: bool,
     pub organization: Option<WantedOrganization>,
     pub rules: Option<WantedRules>,
     /// Who is to have which role inside Hallkeep.
@@ -184,6 +189,17 @@ pub struct Setup {
     pub apps: BTreeMap<AppId, AppThere>,
     /// Which file sets what.
     pub marks: BTreeMap<Mark, String>,
+    /// The keys that work and go back to a person.
+    pub keys: Vec<KeyThere>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyThere {
+    pub id: KeyId,
+    pub agent: Named<AgentId>,
+    /// The most it does, whatever role that person has.
+    pub role: Role,
+    pub goes_back_to: MembershipId,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -288,6 +304,8 @@ impl Mark {
 #[derive(Clone, Debug)]
 pub enum Step {
     ChangeSettings(SettingsChange),
+    /// Keeps the audit log for fewer days, so that what is older goes for good.
+    ShortenLog(u16),
     /// Takes the outside ids of these groups away, which another group is about to get.
     FreeOutsideIds(Vec<GroupId>),
     AddGroup(GroupId, NewGroup),
@@ -319,7 +337,9 @@ impl Step {
     /// The permission that the same change takes by itself.
     pub fn needs(&self) -> Permission {
         match self {
-            Self::ChangeSettings(_) | Self::ChangeRules(_) => Permission::ChangeOrganization,
+            Self::ChangeSettings(_) | Self::ShortenLog(_) | Self::ChangeRules(_) => {
+                Permission::ChangeOrganization
+            }
             Self::FreeOutsideIds(_)
             | Self::AddGroup(..)
             | Self::ChangeGroup(..)
@@ -343,14 +363,16 @@ impl Step {
     }
 
     /// Whether the entry that it writes says so of itself: see [`crate::Event::takes_away`]. A test in
-    /// `store` holds the two together.
+    /// `store` holds the two together. A shorter log is the exception: it keeps nobody out, and its entry
+    /// does not say so, but what goes with it does not come back.
     pub fn takes_away(&self) -> bool {
         match self {
             Self::ChangeApp(_, change) => change.enabled == Some(false),
             Self::ChangeFrontCheck(_, change) => {
                 change.host.is_some() || change.proxy_networks.is_some()
             }
-            Self::RemoveApp(_)
+            Self::ShortenLog(_)
+            | Self::RemoveApp(_)
             | Self::EndFrontCheck(_)
             | Self::NewSecret(..)
             | Self::NewProxyKey(..)
@@ -379,7 +401,7 @@ impl Step {
     /// it.
     fn place(&self) -> u8 {
         match self {
-            Self::ChangeSettings(_) => 0,
+            Self::ChangeSettings(_) | Self::ShortenLog(_) => 0,
             Self::FreeOutsideIds(_) => 1,
             Self::AddGroup(..) => 2,
             Self::ChangeGroup(..) => 3,
@@ -510,12 +532,21 @@ pub struct Elsewhere {
     pub first: Vec<String>,
 }
 
+/// An app that a plan added, with what it has to know of Hallkeep.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppMade {
+    pub name: String,
+    pub client_id: String,
+}
+
 /// What came of [`work_out`].
 #[derive(Clone, Debug)]
 pub struct Planned {
     /// In the order in which to do them.
     pub steps: Vec<Step>,
     pub tells: Tells,
+    /// What goes into [`Tells::made`] when the steps are done.
+    pub made: Vec<AppMade>,
     /// What this file sets from then on.
     pub marks: BTreeSet<Mark>,
     /// Everything that was looked at to work it out, by its place in the file, as it was. It can hold
@@ -531,12 +562,19 @@ pub struct Tells {
     /// The same for other organizations, of what it takes from them.
     #[serde(default)]
     pub elsewhere: Vec<Elsewhere>,
-    /// What would go if removing were allowed, and stays.
+    /// What would go if removing were allowed, and stays. The file goes on setting it.
     pub left: Vec<PlanEntry>,
     /// How many things the file sets that no file set until now.
     pub takes_up: usize,
     /// What the file set before and does not name, which no file sets from then on.
     pub lets_go: Vec<String>,
+    /// Keys that do less from then on, because whoever they go back to loses a role.
+    #[serde(default)]
+    pub keys: Vec<KeyLowered>,
+    /// The new apps that sign people in themselves. Only an applied plan has them, since an app gets its
+    /// id when it is made.
+    #[serde(default)]
+    pub made: Vec<AppMade>,
     /// New apps that nobody can open yet, though they are on.
     #[serde(default)]
     pub without_access: Vec<String>,
@@ -567,14 +605,6 @@ pub struct Plan {
     pub applied_at: Option<OffsetDateTime>,
 }
 
-/// What a plan did.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Applied {
-    pub plan: Plan,
-    /// Keys that do less from now on, because whoever made them lost a role.
-    pub keys: Vec<KeyLowered>,
-}
-
 /// What does not fit in a file: the first of it, and how much there is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Misfits {
@@ -601,15 +631,15 @@ pub enum Misfit {
     /// They would leave the organization without an owner.
     NoOwnerLeft,
     /// Nobody here has this address or id.
-    NobodyHere,
+    NobodyHere(String),
     /// Several people here have this address.
-    SeveralHere,
-    /// There is no such group, and these are there.
-    NoGroup(Vec<String>),
+    SeveralHere(String),
+    /// There is no group with this name, and there are those.
+    NoGroup(String, Vec<String>),
     /// This plan removes the group, because the file does not name it any more.
     GroupGoes,
-    /// The app has no such role, and has these.
-    NoAppRole(Vec<String>),
+    /// The app has no role with this name, and has those.
+    NoAppRole(String, Vec<String>),
     /// Another file sets it.
     SetByFile(String),
     /// There is nothing with the name before.
@@ -677,7 +707,7 @@ pub trait Plans: Storage {
         by: &Acting,
         plan: PlanId,
         now: OffsetDateTime,
-    ) -> impl Future<Output = Result<Applied, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Plan, Self::Error>> + Send;
 
     /// Which file sets something here, if one does. An app and a group can be named by their short
     /// names.

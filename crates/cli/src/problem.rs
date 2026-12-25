@@ -253,7 +253,7 @@ fn command_for(request: &str) -> Option<String> {
     if request == "GET /api/v1/me" {
         return Some("hallkeep whoami".to_owned());
     }
-    if matches!(request, "allow_remove" | "takes_over") {
+    if matches!(request, "allow_remove" | "takes_over" | "let_go") {
         return Some(format!("--{}", request.replace('_', "-")));
     }
     if matches!(request, "limit" | "from" | "until") {
@@ -286,6 +286,7 @@ fn command_for(request: &str) -> Option<String> {
         ("GET", ["apps-from-others"]) => "hallkeep app from-others".to_owned(),
         ("GET", ["offers"]) => "hallkeep offer list".to_owned(),
         ("POST", ["plans"]) => "hallkeep plan FILE".to_owned(),
+        ("GET", ["audit-log", "export"]) => "hallkeep audit --export FILE".to_owned(),
         ("GET", ["keys"]) => "hallkeep key list".to_owned(),
         ("POST", ["access"]) => "hallkeep access grant".to_owned(),
         ("POST", ["apps", app, "secret"]) => format!("hallkeep app new-secret {app}"),

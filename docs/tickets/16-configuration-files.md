@@ -30,21 +30,22 @@ An organization is exported, wiped and applied again, and the export is the same
 - *Working out a plan* is one function in `core`, `plans::work_out`, without a database: what is there, and the file, make the steps, the words, who gains and loses which app, and what was looked at.
 - *Applying* works it out again in the transaction. It is refused when the hash of anything it looked at differs, or when it would say something else than was agreed to. Each step then goes through the function of the store that the same change by itself goes through, so permission, the last owner and the rules are judged once and in one place. To that end the bodies of the single changes became methods of `Tx`.
 - *Commands:* `export`, `plan`, `apply`, `check`, and `new-secret app|proxy`, which prints a good secret without a server, so that an agent can put it in place before the plan.
-- *Whoever changes what a file sets* gets the header `Hallkeep-Warning`, which the command prints on standard error.
+- *Whoever changes what a file sets* gets the header `Hallkeep-Warning`, which the command prints on standard error, or with `--json` as `warning` in its answer.
 
-**Measured** in a release build with a Postgres of its own on the same machine, each once: 200 apps with two roles and three or four accesses each, and 51 groups with 5000 people in some 12,000 places, a file of 325 KB.
+**Measured** in a release build with a Postgres of its own on the same machine, each once: 200 apps with roles and accesses, and 5000 people in 200 groups, a file of 258 KB that makes 11,804 entries in the log. The second column is with a database that answers 4 ms later.
 
-| | |
-|---|---|
-| `check` | 0.07 s |
-| `export` | 0.1 s |
-| `plan`, all of it new | 0.4 s |
-| `apply`, all of it new, 13,000 entries in the log | 4.4 to 4.9 s |
-| `plan` when nothing or one title differs | 0.2 s |
-| `apply` of one title | 0.2 s |
-| `apply` that removes everything | 0.9 s |
+| | at once | 4 ms later |
+|---|---|---|
+| `export` | 0.06 s | |
+| `plan`, all of it new | 0.21 s | |
+| `apply`, all of it new, about 200 trips to Postgres | 2.2 s | 2.6 to 2.8 s |
+| `plan` when nothing or one title differs | 0.12 s | |
+| `apply` that changes every app and a role in each | | 6.2 s |
+| `apply` that removes everything | 0.94 s | 6.3 to 6.9 s |
 
-Before it was measured, a first plan of that size was refused after 8 s. Postgres had chosen how to check new rows of the log when it was empty, and read all of it for each. A plan of more than 20 steps now has it choose again.
+The first build made 3131 trips for the same, and was refused after 8 s with 2 ms more for each. Postgres also had chosen how to check new rows of the log when it was empty, and read all of it for each; a plan of more than 20 steps has it choose again.
+
+*Files made to be slow*, of 1 MiB, from a key that may only read: 21,415 hosts 0.43 s (`plan_too_large`), 114,506 unknown names 0.13 s, one line with 349,518 entries 0.09 s. Before, two of them took 13 and 48 s and the third 9.6 GB. With 12 at once of each, 5 are answered and 7 are told `plans_busy`, and `/sign-in` takes 47 ms at most.
 
 **Tested**
 
@@ -52,6 +53,8 @@ Before it was measured, a first plan of that size was refused after 8 s. Postgre
 - 50 at once apply one plan, and 50 plans made from the same state: one is applied. Single changes beside a plan: none is lost.
 - 60 stolen keys apply long plans without a pause, and an admin who works by key ends one of them, waiting for the plan under way and no other.
 - Exported, emptied and applied again, the export is the same, over the API. The whole way with the command alone, with one front check, secrets from a variable and a file, and none of them in what is said, logged or kept.
+- What a plan costs is counted in steps and bytes and not in seconds (`crates/config/tests/plans/size.rs`), and people are let in while as many files as can be are worked on.
+- What other organizations lose with an app or a role, for random organizations that it is open to.
 - By hand as an agent with the help and the guide alone: four apps, three groups, rules. What stopped me is mended: a fault for each usual wrong guess (`redirect_uris`, `group =`, `env =`, one address without a list), and notes for a new app that nobody can open or whose secret nobody knows.
 
 **Decided here**
@@ -59,9 +62,11 @@ Before it was measured, a first plan of that size was refused after 8 s. Postgre
 - *Who may:* planning takes the right to read, applying `change_organization` and what each step needs. A plan is for whoever applies it in the same organization, not only for its maker.
 - *A plan makes room.* Among those that take something away it comes after every single change that does. After half a second it is given up for a waiting one (`database_busy`, nothing done), and after 8 s in any case (`plan_too_long`).
 - *Each caller has 20 plans at most;* another takes the place of the oldest. What the file asked for is removed from the plan once it is applied.
-- *Without `allow_remove`* a list in a file adds and never takes away, and the plan says what stays. What the file does not name any more is no longer set by it.
+- *Without `allow_remove`* a list in a file adds and never takes away, and the plan says what stays. What the file does not name any more stays the file's, so every plan lists it and it can be removed at any later time. `let_go` ends that: the thing stays, and no file sets it. (At first the file lost it with the next apply, and nothing could remove it afterwards.)
 - *The secrets are sent when planning,* and only their hashes kept. One that is the same as before is no change.
-- *An organization's short name* is not changed by a file. It says which one the file is for.
+- *An organization's short name* is not changed by a file. It says which one the file is for, and alone it marks nothing.
+- *What a plan warns of beforehand* is one table, `api/src/plans/beforehand.rs`: whatever the help of the same change by itself warns of. Keys that do less because their maker loses a role are named too, and a shorter audit log counts as taking away.
+- *Work has a limit.* A plan is worked on away from the threads that answer requests, for 4 s at most: 2 at once are made and 4 applied, one for each caller and each organization. A file is at most 1 MiB, and 100 faults are told.
 - *When it cannot be found out which file sets something,* the change is made all the same, without the warning.
 
 **Left**
@@ -70,5 +75,4 @@ Before it was measured, a first plan of that size was refused after 8 s. Postgre
 - **For 17:** a key for named apps only, or one that only reads, has to be judged in `Work::step` as well, where the steps' permissions are. A change that waits for approval should be the plan as a whole.
 - **For 11:** `Work::taking` in `store/src/plans.rs` calls what your branch gives an `Ended`; collect them there and end once, after the last step.
 - What only the database knows, such as a host that another organization has, or whether an owner has the means that new rules ask for, is said when the plan is applied and not before.
-- An apply of 200 new apps is some 2400 trips to Postgres. With 1 ms for each more that is 7 s, close to the 8. The log's entries, 900 of these trips, could be written at the end in one.
-- Plans that nobody applied stay after their hour, 20 for each caller, until that caller makes more. Nothing removes them with the other old rows yet.
+- Changing or removing hundreds of things in one plan is still a trip or more for each. With a database 4 ms away, 200 apps with everything in them come close to the 8 s. The refusal says to apply a part first.

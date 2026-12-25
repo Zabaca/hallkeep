@@ -321,13 +321,13 @@
       "description": "The organization itself.",
       "properties": {
         "audit_kept_days": {
-          "description": "After how many days an entry of the audit log goes by itself. Only an owner makes it shorter.",
+          "description": "After how many days an entry of the audit log goes by itself. Shorter takes an owner and --allow-remove.",
           "maximum": 3660,
           "minimum": 30,
           "type": "integer"
         },
         "name": {
-          "description": "The short name of the organization that the file is for. It is checked, and changes nothing.",
+          "description": "The short name of the organization that the file is for. Alone it is checked and sets nothing.",
           "maxLength": 63,
           "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
           "type": "string"

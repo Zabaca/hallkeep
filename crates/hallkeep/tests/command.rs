@@ -1078,6 +1078,21 @@ proxy_key = { file = \"proxy.key\" }
     assert_eq!(nothing["items"], serde_json::json!([]));
     let done = agent.types(&format!("apply {id}")).good();
     assert!(done.starts_with("Applied."), "{done}");
+    let wiki = agent.types("app show wiki --json").json();
+    let client = wiki["settings"]["client_id"].as_str().unwrap();
+    assert!(
+        done.contains(&format!("wiki  client id {client}")),
+        "{done}"
+    );
+    assert!(!done.contains("status  client id"), "{done}");
+    for show in ["app show wiki", "group show office"] {
+        let shown = agent.types(show).good();
+        let line = shown.lines().find(|line| line.contains("Set by the file"));
+        assert!(
+            line.is_some_and(|line| line.ends_with("hallkeep.toml")),
+            "{shown}"
+        );
+    }
     agent.types(&format!("apply {id}")).bad(6, "plan_applied");
     let again = agent.types(&format!("plan {path}")).good();
     assert!(again.contains("There is nothing to change."), "{again}");
@@ -1093,6 +1108,10 @@ proxy_key = { file = \"proxy.key\" }
             .err
             .contains("The configuration file \"hallkeep.toml\" sets this.")
     );
+    // A program has it in the one object that it reads.
+    let heard = agent.types("group change office --title Bureau --json");
+    let warning = heard.json()["warning"].as_str().unwrap().to_owned();
+    assert!(warning.contains("hallkeep.toml"), "{warning}");
     let said = agent.types(&format!("plan {path}")).good();
     assert!(said.contains("title becomes \"Office\" and was \"Bureau\""));
 
@@ -1100,6 +1119,10 @@ proxy_key = { file = \"proxy.key\" }
     write("[groups.office]\ntitle = \"Bureau\"\n");
     let said = agent.types(&format!("plan {path}")).good();
     assert!(said.contains("Not done without --allow-remove:"), "{said}");
+    assert!(said.contains("again with \"--allow-remove\""), "{said}");
+    let id = said.trim().rsplit(' ').next().unwrap().to_owned();
+    let done = agent.types(&format!("apply {id}")).good();
+    assert!(done.contains("Not done without --allow-remove:"), "{done}");
     let plan = agent.types(&format!("plan {path} --allow-remove --json"));
     let plan = plan.json();
     assert_eq!(plan["takes_away"], true);

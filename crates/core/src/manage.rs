@@ -295,7 +295,7 @@ pub struct Key {
 }
 
 /// A working key that does less from now on, because whoever made it lost a role or left.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct KeyLowered {
     pub id: KeyId,
     pub agent: Named<AgentId>,

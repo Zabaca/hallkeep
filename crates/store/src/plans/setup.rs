@@ -4,9 +4,9 @@
 use std::collections::{BTreeMap, HashMap};
 
 use hallkeep_core::{
-    AccessId, AppId, AppRole, AppThere, FrontCheck, FrontCheckThere, GrantThere, Group, GroupId,
-    GroupThere, Holder, Mark, MembershipId, Mention, OrganizationId, OwnApp, PersonThere, RoleId,
-    Rules, Settings, Setup,
+    AccessId, AgentId, AppId, AppRole, AppThere, FrontCheck, FrontCheckThere, GrantThere, Group,
+    GroupId, GroupThere, Holder, KeyId, KeyThere, Mark, MembershipId, Mention, Named,
+    OrganizationId, OwnApp, PersonThere, RoleId, Rules, Settings, Setup,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -58,6 +58,20 @@ const ROLES: &str =
         UNION SELECT app_id FROM app_organizations WHERE served_organization_id = $1))";
 const ACCESS: &str =
     "SELECT id, app_id, membership_id, group_id, role_id FROM access WHERE organization_id = $1";
+/// Those that work. What decides it for one that is used is `Tx::keys_lowered`'s and the keys' own.
+const KEYS: &str = "SELECT k.id, a.id AS agent_id, a.name::text AS agent_name, r.key::text AS role,
+        s.key::text AS maker_role, m.id AS member
+    FROM keys k
+    JOIN agents a ON a.organization_id = k.organization_id AND a.id = k.agent_id
+    JOIN roles r ON r.organization_id = a.organization_id AND r.id = a.role_id
+    JOIN memberships m ON m.organization_id = k.organization_id
+        AND m.id = coalesce(k.made_by_membership, k.goes_back_to)
+    LEFT JOIN agents b ON b.organization_id = k.organization_id AND b.id = k.made_by_agent
+    LEFT JOIN roles s ON s.organization_id = b.organization_id AND s.id = b.role_id
+    WHERE k.organization_id = $1 AND k.ended_at IS NULL AND k.expires_at > clock_timestamp()
+        AND a.ended_at IS NULL AND b.ended_at IS NULL
+        AND k.created_at > coalesce(m.last_ended_at, '-infinity')
+    ORDER BY k.id";
 const MARKS: &str = "SELECT kind, object_id, file FROM managed WHERE organization_id = $1";
 
 /// The rows of an organization.
@@ -73,6 +87,7 @@ pub(super) struct Rows {
     roles: Vec<PgRow>,
     access: Vec<PgRow>,
     marks: Vec<PgRow>,
+    keys: Vec<PgRow>,
 }
 
 impl Tx<InOrganization> {
@@ -89,6 +104,7 @@ impl Tx<InOrganization> {
             roles: self.rows(ROLES).await?,
             access: self.rows(ACCESS).await?,
             marks: self.rows(MARKS).await?,
+            keys: self.rows(KEYS).await?,
         })
     }
 
@@ -105,6 +121,7 @@ impl Rows {
             groups: self.groups.iter().map(group).collect::<Result<_>>()?,
             apps: self.read_apps()?,
             marks: self.read_marks()?,
+            keys: self.keys.iter().map(key).collect::<Result<_>>()?,
             settings: self.settings,
             rules: self.rules,
         })
@@ -209,6 +226,23 @@ fn person(row: &PgRow) -> Result<(MembershipId, PersonThere)> {
             .collect::<Result<_, _>>()?,
     };
     Ok((MembershipId::from_uuid(row.try_get("id")?), person))
+}
+
+fn key(row: &PgRow) -> Result<KeyThere> {
+    let own = role(row.try_get("role")?)?;
+    let maker: Option<&str> = row.try_get("maker_role")?;
+    Ok(KeyThere {
+        id: KeyId::from_uuid(row.try_get("id")?),
+        agent: Named {
+            id: AgentId::from_uuid(row.try_get("agent_id")?),
+            name: row.try_get("agent_name")?,
+        },
+        role: maker
+            .map(role)
+            .transpose()?
+            .map_or(own, |maker| own.min(maker)),
+        goes_back_to: MembershipId::from_uuid(row.try_get("member")?),
+    })
 }
 
 fn group(row: &PgRow) -> Result<(GroupId, GroupThere)> {

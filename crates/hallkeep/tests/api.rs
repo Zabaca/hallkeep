@@ -1054,6 +1054,24 @@ fn found(schema: &Value, all: &Value) -> Value {
     schema.clone()
 }
 
+/// The fields of all the schemas that this one is made of, and of those that they are made of.
+fn whole(schema: &Value, all: &Value) -> Value {
+    let schema = found(schema, all);
+    let Some(parts) = schema["allOf"].as_array() else {
+        return schema;
+    };
+    let mut whole = json!({ "type": "object", "properties": {}, "required": [] });
+    for part in parts.iter().map(|part| self::whole(part, all)) {
+        let fields = part["properties"].as_object().unwrap().clone();
+        whole["properties"].as_object_mut().unwrap().extend(fields);
+        if let Some(required) = part["required"].as_array() {
+            let known = whole["required"].as_array_mut().unwrap();
+            known.extend(required.clone());
+        }
+    }
+    whole
+}
+
 /// Whether a value is what the schema says. Says where it is not.
 fn fits(value: &Value, schema: &Value, all: &Value, at: &str) -> Result<(), String> {
     if let Some(name) = schema["$ref"].as_str() {
@@ -1071,19 +1089,8 @@ fn fits(value: &Value, schema: &Value, all: &Value, at: &str) -> Result<(), Stri
             Ok(())
         };
     }
-    if let Some(parts) = schema["allOf"].as_array() {
-        let mut whole = json!({ "type": "object", "properties": {}, "required": [] });
-        for part in parts.iter().map(|part| found(part, all)) {
-            let fields = part["properties"].as_object().unwrap().clone();
-            whole["properties"].as_object_mut().unwrap().extend(fields);
-            if let Some(required) = part["required"].as_array() {
-                whole["required"]
-                    .as_array_mut()
-                    .unwrap()
-                    .extend(required.clone());
-            }
-        }
-        return fits(value, &whole, all, at);
+    if schema["allOf"].is_array() {
+        return fits(value, &whole(schema, all), all, at);
     }
     let types = match &schema["type"] {
         Value::Array(types) => types.clone(),
@@ -1430,6 +1437,8 @@ async fn a_change_leaves_the_rest_and_an_old_one_is_refused() {
     .await;
     assert_eq!(after.header("etag"), "\"2\"");
     let mut expected = before.clone();
+    // Only whoever looks is told which file sets it. Whoever changes it is warned with a header.
+    expected.as_object_mut().unwrap().remove("set_by_file");
     expected["version"] = json!(2);
     expected["oidc"]["groups_in_id_token"] = json!(true);
     assert_eq!(after.good(), expected);

@@ -482,6 +482,199 @@ async fn files_that_take_long_keep_nobody_from_signing_in() {
     assert!(codes.contains("file_wrong"), "{codes:?}");
 }
 
+fn codes(plan: &Value) -> Vec<&str> {
+    let notes = plan["notes"].as_array().unwrap().iter();
+    notes.map(|note| note["code"].as_str().unwrap()).collect()
+}
+
+/// What the help of a change warns of, a plan with that change says as well.
+#[tokio::test]
+async fn what_comes_with_a_change_is_said_beforehand() {
+    let api = Api::start().await;
+    let owner = api.owner().await;
+    let was = r#"
+[organization]
+audit_kept_days = 400
+[groups.night]
+title = "Night"
+[apps.lamp]
+title = "Lamp"
+redirect_addresses = ["https://lamp.example.com/a", "https://lamp.example.com/b"]
+access = ["night"]
+[apps.lamp.roles]
+reader = "Reader"
+[apps.lamp.front_check]
+host = "lamp.example.com"
+proxy_networks = ["10.0.0.0/8"]
+"#;
+    let becomes = r#"
+[organization]
+audit_kept_days = 90
+[groups.late]
+renamed_from = "night"
+title = "Night"
+[apps.light]
+renamed_from = "lamp"
+title = "Lamp"
+redirect_addresses = ["https://lamp.example.com/a"]
+pkce_required = false
+access = ["late"]
+[apps.light.roles]
+viewer = { title = "Reader", renamed_from = "reader" }
+[apps.light.front_check]
+host = "light.example.com"
+proxy_networks = ["10.1.0.0/16"]
+refuse_sent_headers = false
+"#;
+    let warned = [
+        ("group_renamed", "night becomes late"),
+        ("app_renamed", "lamp becomes light"),
+        ("app_role_renamed", "reader becomes viewer in \"Lamp\""),
+        (
+            "redirect_address_goes",
+            "\"https://lamp.example.com/b\" from \"Lamp\" (light)",
+        ),
+        ("pkce_not_required", "\"Lamp\" (light)"),
+        ("front_check_host_changed", "\"Lamp\" (light)"),
+        ("proxy_networks_changed", "\"10.1.0.0/16\""),
+        ("sent_headers_taken", "\"Lamp\" (light)"),
+    ];
+    let first = api.have("a.toml", was, json!({}), &owner).await;
+    for (code, _) in warned.iter().chain(&[("log_shortened", "")]) {
+        assert!(!codes(&first).contains(code), "{code}: {first}");
+    }
+    let without = api.plan("a.toml", becomes, json!({}), &owner).await.good();
+    let days = json!([{ "field": "audit_kept_days", "from": "400", "to": "90" }]);
+    let left = without["left"].as_array().unwrap();
+    assert!(left.iter().any(|one| one["settings"] == days), "{without}");
+    assert!(!codes(&without).contains(&"log_shortened"));
+
+    let more = json!({ "allow_remove": true });
+    let plan = api.plan("a.toml", becomes, more, &owner).await.good();
+    assert_eq!(plan["takes_away"], true);
+    assert_eq!(plan["needs_role"], "owner");
+    let notes = plan["notes"].as_array().unwrap();
+    for (code, part) in warned
+        .iter()
+        .chain(&[("log_shortened", "older than 90 days")])
+    {
+        let note = notes.iter().find(|note| note["code"] == *code);
+        let detail = note.map(|note| note["detail"].as_str().unwrap());
+        assert!(
+            detail.is_some_and(|detail| detail.contains(part)),
+            "{code}: {detail:?}"
+        );
+    }
+    assert!(!plan.to_string().contains("{organization}"), "{plan}");
+    let applied = api.apply(&plan, &owner).await.good();
+    assert_eq!(applied["changes"], plan["changes"]);
+    let days = api.get(HERE, &owner).await.good();
+    assert_eq!(days["audit_kept_days"], 90, "{days}");
+}
+
+/// Leaving something out of a file and removing it are two steps, and between them it is not forgotten.
+#[tokio::test]
+async fn what_a_file_leaves_out_can_be_removed_later_or_let_go() {
+    let api = Api::start().await;
+    let owner = api.owner().await;
+    let both = "[groups.day]\ntitle = \"Day\"\n[groups.night]\ntitle = \"Night\"\n";
+    let one = "[groups.day]\ntitle = \"Day\"\n";
+    let file = async |group: &str| {
+        let path = format!("{HERE}/groups/{group}");
+        api.get(&path, &owner).await.good()["set_by_file"].clone()
+    };
+    api.have("a.toml", both, json!({}), &owner).await;
+    assert_eq!(
+        (file("night").await, file("staff").await),
+        (json!("a.toml"), Value::Null)
+    );
+
+    for _ in 0..2 {
+        let plan = api.have("a.toml", one, json!({}), &owner).await;
+        assert_eq!(plan["left"][0]["at"], "groups.night", "{plan}");
+        assert!(codes(&plan).contains(&"not_removed"));
+        assert_eq!(file("night").await, "a.toml");
+    }
+    let removing = json!({ "allow_remove": true });
+    let plan = api
+        .plan("a.toml", one, removing.clone(), &owner)
+        .await
+        .good();
+    assert_eq!(plan["changes"][0]["does"], "remove", "{plan}");
+
+    // Another file can have it once this one lets go of it.
+    let night = "[groups.night]\ntitle = \"Night\"\n";
+    let said = api.plan("b.toml", night, json!({}), &owner).await;
+    let fault = &said.json()["faults"][0];
+    assert_eq!(fault["code"], "set_by_another_file");
+    assert!(fault["fix"].as_str().unwrap().contains("\"let_go\""));
+    let both_ways = json!({ "allow_remove": true, "let_go": true });
+    let said = api.plan("a.toml", one, both_ways, &owner).await;
+    assert_eq!(said.json()["faults"][0]["field"], "let_go");
+    let plan = api
+        .have("a.toml", one, json!({ "let_go": true }), &owner)
+        .await;
+    assert_eq!((&plan["empty"], &plan["left"]), (&json!(true), &json!([])));
+    assert!(codes(&plan).contains(&"file_lets_go"));
+    assert_eq!(file("night").await, Value::Null);
+    api.have("b.toml", night, json!({}), &owner).await;
+    assert_eq!(file("night").await, "b.toml");
+    let plan = api.plan("a.toml", one, removing, &owner).await.good();
+    assert_eq!((&plan["empty"], &plan["left"]), (&json!(true), &json!([])));
+}
+
+/// Whoever connects an app needs its client id next, and reads it where the app was added.
+#[tokio::test]
+async fn a_new_app_is_told_with_its_client_id() {
+    let api = Api::start().await;
+    let owner = api.owner().await;
+    let text = "[apps.lamp]\ntitle = \"Lamp\"\npublic = true\nredirect_addresses = [\"https://lamp.example.com/a\"]\n";
+    let plan = api.plan("a.toml", text, json!({}), &owner).await.good();
+    assert_eq!(plan["new_apps"], json!([]), "it has none yet");
+    let says = plan["changes"][0]["says"].as_str().unwrap();
+    assert!(
+        says.contains("public is \"true\"") && !says.contains("was"),
+        "{says}"
+    );
+    let done = api.apply(&plan, &owner).await.good();
+    let app = api.get(&format!("{HERE}/apps/lamp"), &owner).await.good();
+    let told = json!([{
+        "app": "lamp",
+        "client_id": app["settings"]["client_id"],
+        "issuer": app["settings"]["issuer"],
+    }]);
+    assert_eq!(done["new_apps"], told);
+    assert_eq!(app["set_by_file"], "a.toml");
+    let path = format!("{PLANS}/{}", plan["id"].as_str().unwrap());
+    let shown = api.get(&path, &owner).await.good();
+    assert_eq!(shown["new_apps"], told);
+}
+
+/// Whoever is not found is named, since one list can have many.
+#[tokio::test]
+async fn whoever_is_not_found_is_named() {
+    let api = Api::start().await;
+    let owner = api.owner().await;
+    let fault = async |access: &str| {
+        let text = format!("[apps.wiki]\naccess = [{access}]");
+        let said = api.plan("a.toml", &text, json!({ "takes_over": "main" }), &owner);
+        let said = said.await.json();
+        assert_eq!(said["faults"].as_array().map(Vec::len), Some(1), "{said}");
+        said["faults"][0].to_string().replace('\\', "")
+    };
+    for (access, part) in [
+        ("\"stuff\"", "There is no group \"stuff\""),
+        ("\"gus@example.com\"", "address or id \"gus@example.com\""),
+        ("{ to = \"staff\", role = \"boss\" }", "no role \"boss\""),
+        ("\"everyone\"", "There is no word for everyone"),
+        ("\"*\"", "There is no word for everyone"),
+    ] {
+        let said = fault(access).await;
+        assert!(said.contains(part), "{access}: {said}");
+    }
+    assert!(!fault("\"stuff\"").await.contains("everyone"));
+}
+
 /// Whoever is asked to agree to a plan is told whom it reaches beyond those who are counted.
 #[tokio::test]
 async fn what_a_plan_takes_from_other_organizations_is_noted() {

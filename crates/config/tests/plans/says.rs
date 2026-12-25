@@ -173,7 +173,13 @@ tell_sign_out_address = "https://new.example.com/told"
     let text = "[apps.new]\naccess = [\"stuff\"]";
     let whys = faults(&nothing(), &wanted(text));
     let whys: Vec<_> = whys.into_iter().map(|(_, _, why)| why).collect();
-    assert_eq!(whys, [Misfit::NoAddress, Misfit::NoGroup(Vec::new())]);
+    assert_eq!(
+        whys,
+        [
+            Misfit::NoAddress,
+            Misfit::NoGroup("stuff".into(), Vec::new())
+        ]
+    );
 }
 
 /// What was forgotten is told, and only where it matters.
@@ -419,11 +425,25 @@ access = ["staff"]
         BTreeSet::from_iter(lines(&kept.left)),
         BTreeSet::from_iter(own(&gone))
     );
-    // Its front check stays with the app, without a word of its own.
-    assert_eq!(kept.lets_go, ["groups.ops", "apps.docs"]);
+    // It stays the file's, so each plan says so again, and it can be removed at any later time.
+    assert!(kept.lets_go.is_empty());
     let is = apply(&was, &wanted(less));
+    assert_eq!(is.marks, was.marks);
+    assert_eq!(plan(&is, &wanted(less)).tells, kept);
+    assert_eq!(
+        plan(&is, &removing(less)).tells,
+        plan(&was, &removing(less)).tells
+    );
+
+    // Its front check goes with the app, without a word of its own.
+    let let_go = plan(&was, &letting_go(less)).tells;
+    assert_eq!(let_go.lets_go, ["groups.ops", "apps.docs"]);
+    assert!(let_go.is_empty() && !let_go.takes_away);
+    assert_eq!(lines(&let_go.left).len(), 4, "of lists that it has still");
+    let is = apply(&was, &letting_go(less));
     assert_eq!(is.marks.len(), 2, "{:?}", is.marks);
-    // Nothing is this file's any more, so allowing it later does not remove it either.
+    assert_eq!(is.apps.len(), was.apps.len());
+    // Nothing of that is this file's any more, so allowing it later does not remove it either.
     assert!(!lines(&plan(&is, &removing(less)).tells.changes).contains(&own(&gone)[1]));
 
     let tells = plan(&was, &removing(less)).tells;
@@ -439,6 +459,104 @@ access = ["staff"]
         ["docs lose cy di", "wiki lose bo di ed other cy"]
     );
     assert!(tells.takes_away && tells.left.is_empty() && tells.lets_go.is_empty());
+}
+
+/// What is in the log and older goes for good, so that is agreed to like every other removal.
+#[test]
+fn a_shorter_log_takes_something_away() {
+    let text = format!("{SMALL}[organization]\naudit_kept_days = 90\ntitle = \"New\"");
+    let title = "Change Organization organization, title \"Example\" to \"New\"";
+    let days = "Change Organization organization, audit_kept_days \"365\" to \"90\"";
+    let kept = plan(&small(), &wanted(&text)).tells;
+    assert_eq!(lines(&kept.changes), [title]);
+    assert_eq!(lines(&kept.left), [days]);
+    assert!(!kept.takes_away && !kept.needs_owner);
+    let is = apply(&small(), &wanted(&text));
+    assert_eq!(is.settings.audit_kept_days, 365);
+    assert_eq!(lines(&plan(&is, &wanted(&text)).tells.left), [days]);
+
+    let tells = plan(&small(), &removing(&text)).tells;
+    assert_eq!(lines(&tells.changes), [title, days]);
+    assert!(tells.takes_away && tells.needs_owner && tells.left.is_empty());
+    assert_eq!(applied(&small(), &text).settings.audit_kept_days, 90);
+}
+
+/// Every file can say which organization it is for.
+#[test]
+fn the_name_of_the_organization_alone_sets_nothing() {
+    let guard = "[organization]\nname = \"example\"\n";
+    let was = small();
+    let is = applied(&was, &format!("{SMALL}{guard}"));
+    assert_eq!(is.marks, was.marks);
+    let other = Wanted {
+        file: "b.toml".into(),
+        ..wanted(&format!("{guard}title = \"New\""))
+    };
+    let is = apply(&is, &other);
+    let again = plan(&is, &wanted(&format!("{SMALL}{guard}")));
+    assert!(again.tells.is_empty() && again.tells.takes_up == 0);
+}
+
+/// A key does no more than whoever made it, so taking their role is told with the keys.
+#[test]
+fn keys_that_do_less_are_said_beforehand() {
+    let list =
+        |who: &str| format!("{SMALL}[roles]\nadmin = [{who}]\nauditor = [\"cy@example.com\"]");
+    let mut was = applied(
+        &small(),
+        &list("\"bo@example.com\", \"cy@example.com\", \"di@example.com\""),
+    );
+    let mut key = |name: &str, role, of: &str| {
+        let agent = Named {
+            id: AgentId::new(),
+            name: name.to_owned(),
+        };
+        was.keys.push(KeyThere {
+            id: KeyId::new(),
+            agent,
+            role,
+            goes_back_to: person_id(of),
+        });
+    };
+    key("bo-admin", Role::Admin, "bo");
+    key("bo-member", Role::Member, "bo");
+    key("cy-admin", Role::Admin, "cy");
+    key("cy-auditor", Role::Auditor, "cy");
+    key("di-admin", Role::Admin, "di");
+    let text = list("\"di@example.com\"");
+    let said = |wanted: &Wanted| {
+        let keys = plan(&was, wanted).tells.keys.into_iter();
+        let mut keys: Vec<_> = keys.map(|key| (key.agent.name, key.role)).collect();
+        keys.sort();
+        keys
+    };
+    let less = [
+        ("bo-admin".to_owned(), Some(Role::Member)),
+        ("cy-admin".to_owned(), Some(Role::Auditor)),
+    ];
+    assert_eq!(said(&removing(&text)), less);
+    assert_eq!(said(&wanted(&text)), []);
+    // Whoever loses one role and is given a higher one loses nothing.
+    let text = format!(
+        "{SMALL}[roles]\nadmin = [\"di@example.com\", \"cy@example.com\"]\nauditor = [\"cy@example.com\"]\nowner = [\"ada@example.com\", \"bo@example.com\"]"
+    );
+    assert_eq!(said(&removing(&text)), []);
+}
+
+/// Whoever connects an app needs its client id next, which an app with a front check alone has no use
+/// for.
+#[test]
+fn new_apps_that_sign_in_are_told_with_their_ids() {
+    let text = "[apps.one]\nredirect_addresses = [\"https://one.example.com/b\"]\n[apps.two.front_check]\nhost = \"two.example.com\"";
+    let planned = plan(&small(), &wanted(text));
+    let added = planned.steps.iter().filter_map(|step| match step {
+        Step::AddApp(id, new) if new.name == "one" => Some(id.to_string()),
+        _ => None,
+    });
+    let made = planned.made.iter().map(|made| made.client_id.clone());
+    assert_eq!(made.collect::<Vec<_>>(), added.collect::<Vec<_>>());
+    assert_eq!(planned.made[0].name, "one");
+    assert!(planned.tells.made.is_empty(), "each plan would be another");
 }
 
 /// What there is always one of stays as it is, and no file sets it any more.
@@ -461,7 +579,9 @@ fn a_front_check_that_is_left_out_goes_when_that_is_allowed() {
         lines(&kept.left),
         ["Remove FrontCheck apps.docs.front_check"]
     );
-    assert_eq!(kept.lets_go, ["apps.docs.front_check"]);
+    assert!(kept.lets_go.is_empty());
+    let let_go = plan(&was, &letting_go(less)).tells;
+    assert_eq!(let_go.lets_go, ["apps.docs.front_check"]);
     let tells = plan(&was, &removing(less)).tells;
     assert_eq!(
         lines(&tells.changes),
@@ -492,7 +612,7 @@ fn a_group_that_goes_cannot_be_given_access() {
     assert_eq!(fault(text), (2, "apps.wiki.access".into(), why));
     // One that never was is told as that, also when others go.
     let text = "[apps.wiki]\naccess = [\"stuff\"]";
-    let why = Misfit::NoGroup(Vec::new());
+    let why = Misfit::NoGroup("stuff".into(), Vec::new());
     assert_eq!(fault(text), (2, "apps.wiki.access".into(), why));
 }
 
@@ -510,19 +630,19 @@ fn what_does_not_fit_is_told_where_it_stands() {
             "[groups.staff]\nmembers = [\"gus@example.com\"]",
             2,
             "groups.staff.members",
-            Misfit::NobodyHere,
+            Misfit::NobodyHere("gus@example.com".into()),
         ),
         (
             "[apps.wiki]\naccess = [\"stuff\"]",
             2,
             "apps.wiki.access",
-            Misfit::NoGroup(names(&["ops", "staff"])),
+            Misfit::NoGroup("stuff".into(), names(&["ops", "staff"])),
         ),
         (
             "[apps.wiki]\naccess = [{ to = \"staff\", role = \"boss\" }]",
             2,
             "apps.wiki.access",
-            Misfit::NoAppRole(names(&["admin", "reader"])),
+            Misfit::NoAppRole("boss".into(), names(&["admin", "reader"])),
         ),
         (
             "[apps.new]",
@@ -575,7 +695,7 @@ fn what_does_not_fit_is_told_where_it_stands() {
     ] {
         let mut faults = faults(&small(), &wanted(text));
         for (_, _, why) in &mut faults {
-            if let Misfit::NoGroup(names) | Misfit::NoAppRole(names) = why {
+            if let Misfit::NoGroup(_, names) | Misfit::NoAppRole(_, names) = why {
                 names.sort();
             }
         }
@@ -604,7 +724,7 @@ fn two_files_cannot_set_one_thing() {
         ]
     );
     // Each has its own part, and what one leaves out the other never removes.
-    let new = "[groups.new]\n[organization]\n[rules]\n[roles]\nadmin = []";
+    let new = "[groups.new]\n[organization]\ntitle = \"Example\"\n[rules]\n[roles]\nadmin = []";
     let is = apply(&was, &other(new));
     assert_eq!(
         is.marks.values().filter(|file| *file == "b.toml").count(),
@@ -618,7 +738,11 @@ fn two_files_cannot_set_one_thing() {
             .all(|one| one.at == "groups.new")
     );
     assert!(plan(&is, &removing(SMALL)).steps.is_empty());
-    for part in ["[organization]", "[rules]", "[roles]\nadmin = []"] {
+    for part in [
+        "[organization]\ntitle = \"A\"",
+        "[rules]",
+        "[roles]\nadmin = []",
+    ] {
         let fault = faults(&is, &wanted(part));
         assert_eq!(fault[0].2, Misfit::SetByFile("b.toml".into()), "{part}");
     }
@@ -743,7 +867,11 @@ fn someone_is_named_for_certain() {
     let text = "[groups.new]\nmembers = [\"bo@example.com\"]";
     assert_eq!(
         faults(&was, &wanted(text)),
-        [(2, "groups.new.members".into(), Misfit::SeveralHere)]
+        [(
+            2,
+            "groups.new.members".into(),
+            Misfit::SeveralHere("bo@example.com".into())
+        )]
     );
     let by_id = text.replace("bo@example.com", &person_id("bo").to_string());
     assert_eq!(
@@ -779,7 +907,7 @@ fn an_opened_app_has_access_alone() {
         [format!("Add Access opened_apps.{id}.access: ops")]
     );
     assert_eq!(effects(&planned.tells), ["wiki gain cy di"]);
-    assert_eq!(planned.marks, BTreeSet::from([Mark::OpenedApp(id)]));
+    assert!(planned.marks.contains(&Mark::OpenedApp(id)));
     let written = hallkeep_config::write(&apply(&was, &wanted(&text)));
     assert!(
         written.contains(&format!(
@@ -848,7 +976,7 @@ fn rules_that_nobody_meets_are_named() {
 #[test]
 fn what_a_plan_rests_on_is_noted() {
     let was = small();
-    let text = "[organization]\n[rules]\n[roles]\nadmin = [\"bo@example.com\"]\n[apps.wiki]\naccess = [\"staff\", { to = \"ops\", role = \"admin\" }]";
+    let text = "[organization]\ntitle = \"Example\"\n[rules]\n[roles]\nadmin = [\"bo@example.com\"]\n[apps.wiki]\naccess = [\"staff\", { to = \"ops\", role = \"admin\" }]";
     let wanted = wanted(text);
     let seen = |setup: &Setup| plan(setup, &wanted).seen;
     let before = seen(&was);

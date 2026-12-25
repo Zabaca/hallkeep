@@ -7,16 +7,18 @@ use time::OffsetDateTime;
 use super::effort::Effort;
 use super::opens::openers;
 use super::{
-    About, AppThere, At, Does, Effect, Elsewhere, FrontCheckThere, GrantThere, GroupThere, Kind,
-    MOST_NAMED, Mark, Misfit, Misfits, OwnApp, People, PlanEntry, PlanFailure, PlanFault, Planned,
-    Setup, Spot, Step, Tells, Wanted, WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck,
-    WantedGroup, WantedOpenedApp, WantedOrganization, WantedRole, WantedRules, Who,
+    About, AppMade, AppThere, At, Does, Effect, Elsewhere, FrontCheckThere, GrantThere, GroupThere,
+    KeyThere, Kind, MOST_NAMED, Mark, Misfit, Misfits, OwnApp, People, PlanEntry, PlanFailure,
+    PlanFault, Planned, Setup, Spot, Step, Tells, Wanted, WantedAccess, WantedApp, WantedAppRole,
+    WantedFrontCheck, WantedGroup, WantedOpenedApp, WantedOrganization, WantedRole, WantedRules,
+    Who,
 };
 use crate::{
     AccessId, App, AppChange, AppId, AppRole, AppRoleChange, AppRow, Change, FrontCheck,
-    FrontCheckChange, Group, GroupChange, GroupId, Holder, MembershipId, Mention, NewApp,
-    NewAppRole, NewFrontCheck, NewGroup, OidcConnection, OrganizationFailure, OrganizationId, Role,
-    RoleId, RulesFault, SettingsChange, back_address,
+    FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyLowered, MembershipId, Mention,
+    NewApp, NewAppRole, NewFrontCheck, NewGroup, OidcConnection, OrganizationFailure,
+    OrganizationId, Role, RoleId, RulesFault, Settings, SettingsChange, back_address, highest,
+    within_makers,
 };
 
 /// How many names a fault gives to choose from.
@@ -65,6 +67,7 @@ pub fn work_out(
         is: was.clone(),
         steps: Vec::new(),
         tells: Tells::default(),
+        made: Vec::new(),
         marks: BTreeSet::new(),
         seen: BTreeMap::new(),
         looked: BTreeSet::new(),
@@ -107,6 +110,7 @@ pub fn work_out(
         work.role(role);
     }
     work.owners();
+    work.keys();
     work.effects();
     work.done()
 }
@@ -132,6 +136,7 @@ struct Work<'a> {
     is: Setup,
     steps: Vec<Step>,
     tells: Tells,
+    made: Vec<AppMade>,
     marks: BTreeSet<Mark>,
     seen: BTreeMap<String, String>,
     /// The groups and the apps that were looked at already.
@@ -340,14 +345,18 @@ impl Work<'_> {
             Who::Address(address) => format!("people.{}", address.to_ascii_lowercase()),
         };
         self.looked_at(key, found.as_ref().map(|found| format!("{found:?}")), None);
+        let named = || match &who.is {
+            Who::Id(id) => id.to_string(),
+            Who::Address(address) => address.clone(),
+        };
         match found.as_deref() {
             Some([only]) => Some(*only),
             Some([_, ..]) => {
-                self.fault(who.spot, at, Misfit::SeveralHere);
+                self.fault(who.spot, at, Misfit::SeveralHere(named()));
                 None
             }
             _ => {
-                self.fault(who.spot, at, Misfit::NobodyHere);
+                self.fault(who.spot, at, Misfit::NobodyHere(named()));
                 None
             }
         }
@@ -360,13 +369,16 @@ impl Work<'_> {
 
     fn organization(&mut self, wanted: &WantedOrganization) {
         let at = "organization";
-        self.mark(Mark::Organization, wanted.spot, at);
         let was = &self.was.settings;
-        self.looked_at(
-            at.to_owned(),
-            Some(format!("{was:?}")),
-            Some(Mark::Organization),
-        );
+        // Every file can say which organization it is for, and sets nothing with that.
+        if wanted.title.is_some() || wanted.audit_kept_days.is_some() {
+            self.mark(Mark::Organization, wanted.spot, at);
+            let is = Some(format!("{was:?}"));
+            self.looked_at(at.to_owned(), is, Some(Mark::Organization));
+        } else {
+            let is = Some(was.organization.name.clone());
+            self.looked_at(format!("{at}.name"), is, None);
+        }
         if let Some(name) = &wanted.name
             && name.is != was.organization.name
         {
@@ -378,29 +390,40 @@ impl Work<'_> {
             );
             return;
         }
-        let change = SettingsChange {
-            name: None,
-            title: wanted.title.clone(),
-            audit_kept_days: wanted.audit_kept_days,
-        };
-        let (becomes, changes) = was.changed(&change);
-        if changes.is_empty() {
-            return;
-        }
-        self.tells.needs_owner |= becomes.audit_kept_days < was.audit_kept_days;
-        let called = &becomes.organization;
-        let entry = PlanEntry {
+        let about = |changes, is: &Settings| PlanEntry {
             changes,
             ..entry(
                 Does::Change,
                 Kind::Organization,
                 at.to_owned(),
-                &called.name,
-                &called.title,
+                &is.organization.name,
+                &is.organization.title,
             )
         };
-        self.is.settings = becomes;
-        self.tell(Step::ChangeSettings(change), entry);
+        let days = wanted.audit_kept_days;
+        let shorter = days.filter(|days| *days < was.audit_kept_days);
+        let change = SettingsChange {
+            name: None,
+            title: wanted.title.clone(),
+            audit_kept_days: days.filter(|_| shorter.is_none()),
+        };
+        let (becomes, changes) = was.changed(&change);
+        self.is.settings = becomes.clone();
+        if !changes.is_empty() {
+            self.tell(Step::ChangeSettings(change), about(changes, &becomes));
+        }
+        // What is older goes, so that is a thing of its own.
+        if let Some(days) = shorter {
+            let (is, changes) = becomes.changed(&SettingsChange {
+                audit_kept_days: Some(days),
+                ..SettingsChange::default()
+            });
+            self.goes(Step::ShortenLog(days), about(changes, &is));
+            if self.wanted.allow_remove {
+                self.tells.needs_owner = true;
+                self.is.settings = is;
+            }
+        }
     }
 
     fn rules(&mut self, wanted: &WantedRules) {
@@ -510,6 +533,8 @@ impl Work<'_> {
             .map(|(mark, _)| *mark)
             .collect();
         let opened: BTreeSet<AppId> = self.wanted.opened_apps.iter().map(|one| one.app).collect();
+        // Their front checks go or stay with them.
+        let apps: BTreeSet<Mark> = gone.iter().copied().collect();
         for mark in gone {
             if !self.goes_on(1) {
                 return;
@@ -517,7 +542,7 @@ impl Work<'_> {
             match mark {
                 Mark::Group(id) => self.group_goes(id),
                 Mark::App(id) => self.app_goes(id),
-                Mark::FrontCheck(id) => self.front_check_goes(id),
+                Mark::FrontCheck(id) => self.front_check_goes(id, apps.contains(&Mark::App(id))),
                 // There is always one of these, so there is nothing to remove.
                 Mark::Organization | Mark::Rules => self.let_go(mark, mark_place(mark)),
                 // The file names them further on.
@@ -542,6 +567,21 @@ impl Work<'_> {
         self.tells.lets_go.push(at);
     }
 
+    /// What the file set before and does not name. Whether it is removed: otherwise it stays, and the file
+    /// goes on setting it until it is removed or let go of.
+    fn is_removed(&mut self, mark: Mark, step: Step, entry: PlanEntry) -> bool {
+        let removed = self.wanted.allow_remove;
+        if !removed && self.wanted.let_go {
+            self.let_go(mark, entry.at);
+        } else {
+            self.goes(step, entry);
+            if !removed {
+                self.marks.insert(mark);
+            }
+        }
+        removed
+    }
+
     fn goes(&mut self, step: Step, entry: PlanEntry) {
         if self.wanted.allow_remove {
             self.tell(step, entry);
@@ -557,12 +597,9 @@ impl Work<'_> {
         };
         let (name, title) = (&there.group.name, &there.group.title);
         let at = place_of_group(name);
-        let entry = entry(Does::Remove, Kind::Group, at.clone(), name, title);
-        self.goes(Step::RemoveGroup(id), entry);
-        if self.wanted.allow_remove {
+        let entry = entry(Does::Remove, Kind::Group, at, name, title);
+        if self.is_removed(Mark::Group(id), Step::RemoveGroup(id), entry) {
             self.is.groups.remove(&id);
-        } else {
-            self.let_go(Mark::Group(id), at);
         }
     }
 
@@ -573,22 +610,21 @@ impl Work<'_> {
         };
         let (name, title) = (&there.row.name.name, &there.row.name.title);
         let at = place_of_app(name);
-        let entry = entry(Does::Remove, Kind::App, at.clone(), name, title);
-        self.goes(Step::RemoveApp(id), entry);
-        if self.wanted.allow_remove {
+        let entry = entry(Does::Remove, Kind::App, at, name, title);
+        if self.is_removed(Mark::App(id), Step::RemoveApp(id), entry) {
             self.gone_elsewhere(id, None);
             self.is.apps.remove(&id);
-        } else {
-            self.let_go(Mark::App(id), at);
         }
     }
 
-    fn front_check_goes(&mut self, id: AppId) {
-        // With an app that is not named any more, it goes or stays as well.
-        let goes = self.was.marks.get(&Mark::App(id));
-        let with_app =
-            !self.marks.contains(&Mark::App(id)) && goes.is_some_and(|file| self.is_ours(file));
+    fn front_check_goes(&mut self, id: AppId, with_app: bool) {
         self.look_at_app(id);
+        if with_app {
+            if self.marks.contains(&Mark::App(id)) {
+                self.marks.insert(Mark::FrontCheck(id));
+            }
+            return;
+        }
         let Some(there) = self.was.apps.get(&id) else {
             return;
         };
@@ -596,22 +632,19 @@ impl Work<'_> {
             .own
             .as_ref()
             .is_some_and(|own| own.front_check.is_some());
-        if with_app || !has_one {
+        if !has_one {
             return;
         }
         let (name, title) = (&there.row.name.name, &there.row.name.title);
         let at = format!("{}.front_check", place_of_app(name));
-        let entry = entry(Does::Remove, Kind::FrontCheck, at.clone(), name, title);
-        self.goes(Step::EndFrontCheck(id), entry);
-        if self.wanted.allow_remove {
-            if let Some(own) = self.own(id)
-                && let Some(ended) = own.front_check.take()
-            {
-                let back = back_address(&ended.check.host);
-                own.app.oidc.redirect_addresses.retain(|one| *one != back);
-            }
-        } else {
-            self.let_go(Mark::FrontCheck(id), at);
+        let entry = entry(Does::Remove, Kind::FrontCheck, at, name, title);
+        let ended = self.is_removed(Mark::FrontCheck(id), Step::EndFrontCheck(id), entry);
+        if ended
+            && let Some(own) = self.own(id)
+            && let Some(ended) = own.front_check.take()
+        {
+            let back = back_address(&ended.check.host);
+            own.app.oidc.redirect_addresses.retain(|one| *one != back);
         }
     }
 
@@ -859,6 +892,12 @@ impl Work<'_> {
         // One that has only a front check never shows a secret.
         let own = wanted.redirect_addresses.as_ref();
         let signs_in = own.is_some_and(|own| !own.is.is_empty());
+        if signs_in {
+            self.made.push(AppMade {
+                name: new.name.clone(),
+                client_id: id.to_string(),
+            });
+        }
         if !public && signs_in && wanted.secret.is_none() {
             self.tells.without_secret.push(new.name.clone());
         }
@@ -1338,7 +1377,10 @@ impl Work<'_> {
                         Misfit::GroupGoes
                     } else {
                         let groups = self.is.groups.values();
-                        Misfit::NoGroup(self.told(groups.map(|there| &there.group.name)))
+                        {
+                            let there = self.told(groups.map(|there| &there.group.name));
+                            Misfit::NoGroup(name.clone(), there)
+                        }
                     };
                     self.fault(wanted.spot, at, why);
                     None
@@ -1350,7 +1392,7 @@ impl Work<'_> {
             Some(name) => {
                 let Some(role) = roles.get(name) else {
                     let names = self.told(roles.keys());
-                    self.fault(wanted.spot, at, Misfit::NoAppRole(names));
+                    self.fault(wanted.spot, at, Misfit::NoAppRole(name.clone(), names));
                     return None;
                 };
                 Some(*role)
@@ -1464,6 +1506,40 @@ impl Work<'_> {
         let list = self.wanted.roles.iter().find(|one| one.role == Role::Owner);
         if let Some(list) = list.filter(|_| was && !is) {
             self.fault(list.spot, "roles.owner", Misfit::NoOwnerLeft);
+        }
+    }
+
+    /// Which keys do less in the end, because the one they go back to does.
+    fn keys(&mut self) {
+        self.effort.spend(self.was.keys.len());
+        let mut of: BTreeMap<MembershipId, Vec<&KeyThere>> = BTreeMap::new();
+        for key in &self.was.keys {
+            of.entry(key.goes_back_to).or_default().push(key);
+        }
+        for (person, keys) in of {
+            let role = |setup: &Setup| setup.people.get(&person).map(|there| highest(&there.roles));
+            let (was, is) = (role(self.was), role(&self.is));
+            if was == is {
+                continue;
+            }
+            let About::Person { address, .. } = self.about_person(person) else {
+                continue;
+            };
+            self.looked_at(
+                format!("people.{address}.keys"),
+                Some(format!("{keys:?}")),
+                None,
+            );
+            for key in keys {
+                let role = within_makers(key.role, &[is]);
+                if role < within_makers(key.role, &[was]) {
+                    self.tells.keys.push(KeyLowered {
+                        id: key.id,
+                        agent: key.agent.clone(),
+                        role,
+                    });
+                }
+            }
         }
     }
 
@@ -1608,6 +1684,7 @@ impl Work<'_> {
         Ok(Planned {
             steps: self.steps,
             tells: self.tells,
+            made: self.made,
             marks: self.marks,
             seen: self.seen,
         })

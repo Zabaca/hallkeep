@@ -6,9 +6,9 @@
 #   hallkeep apply PLAN              does just that, or nothing
 
 [organization]
-name = "example"                   # Which organization this is for. It is checked, and changes nothing.
+name = "example"                   # Which organization this is for. Alone it is checked and sets nothing.
 title = "Example"                  # What people read, on the sign-in page too.
-audit_kept_days = 365              # 30 to 3660. Only an owner makes it shorter.
+audit_kept_days = 365              # 30 to 3660. Shorter takes an owner and --allow-remove.
 
 [rules]                            # What everyone needs to sign in to anything here.
 methods = ["passkey", "password"]  # Also "email_code" and "outside_login".
