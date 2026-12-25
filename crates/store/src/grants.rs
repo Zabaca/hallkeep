@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::error::Result;
 use crate::manage::{listed, mention, missing, rows_of};
 use crate::scope::{InOrganization, Tx};
+use crate::tokens::{Ended, Gives};
 
 /// $1 is the organization.
 macro_rules! select_grants {
@@ -108,13 +109,14 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
-    /// False when it is not there any more.
-    pub(crate) async fn delete_grant(&mut self, id: AccessId) -> Result<bool> {
+    /// None when it is not there any more.
+    pub(crate) async fn delete_grant(&mut self, id: AccessId) -> Result<Option<Ended>> {
+        let ended = self.end_what_rests_on(Gives::Grant(id)).await?;
         let removed = sqlx::query("DELETE FROM access WHERE organization_id = $1 AND id = $2")
             .bind(self.organization())
             .bind(id.as_uuid())
             .execute(self.connection())
             .await?;
-        Ok(removed.rows_affected() == 1)
+        Ok((removed.rows_affected() == 1).then_some(ended))
     }
 }

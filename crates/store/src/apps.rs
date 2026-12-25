@@ -9,6 +9,7 @@ use time::OffsetDateTime;
 use crate::error::Result;
 use crate::manage::{id_and_name, listed, missing, rows_of};
 use crate::scope::{InOrganization, Tx};
+use crate::tokens::Ended;
 
 /// $1 is the organization.
 macro_rules! select_apps {
@@ -215,13 +216,13 @@ impl Tx<InOrganization> {
     }
 
     /// Everything that hangs on it goes too, but for the audit log.
-    pub(crate) async fn delete_app(&mut self, id: AppId) -> Result<()> {
-        self.tell_before_removal(id, None).await?;
+    pub(crate) async fn delete_app(&mut self, id: AppId) -> Result<Ended> {
+        let ended = self.tell_before_removal(id, None).await?;
         sqlx::query("DELETE FROM apps WHERE organization_id = $1 AND id = $2")
             .bind(self.organization())
             .bind(id.as_uuid())
             .execute(self.connection())
             .await?;
-        Ok(())
+        Ok(ended)
     }
 }

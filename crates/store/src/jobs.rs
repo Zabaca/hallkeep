@@ -77,18 +77,17 @@ impl Store {
         app: AppId,
         told: Option<&ToldAt>,
     ) -> Result<()> {
-        let mut after = Some(Uuid::nil());
-        while let Some(last) = after {
-            after = self
+        let mut is_more = true;
+        while is_more {
+            is_more = self
                 .in_organization(organization, |mut tx| async move {
-                    let last = sqlx::query_scalar("SELECT end_sign_ins_to_app($1, $2, $3, $4)")
+                    let is_more = sqlx::query_scalar("SELECT end_sign_ins_to_app($1, $2, $3)")
                         .bind(app.as_uuid())
                         .bind(told.map(Json))
-                        .bind(last)
                         .bind(PORTION)
                         .fetch_one(tx.connection())
                         .await?;
-                    Ok((tx, last))
+                    Ok((tx, is_more))
                 })
                 .await?;
         }

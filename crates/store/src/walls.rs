@@ -18,7 +18,7 @@ use crate::testing::{Fixture, Member, Side, TestDatabase, TestLogin};
 const WHO_MAY: &str = "
 table             | a    | in a | was  | join | system
 access            | siud | s    |      |      |
-admissions        |      | s    |      |      |
+admissions        |      | s    | s    |      |
 agents            | siud |      |      |      |
 app_offers        | siud |      |      |      |
 app_organizations | siud | s    |      |      | find_app s
@@ -895,10 +895,8 @@ async fn what_is_being_ended_is_given_nothing_meanwhile() {
             UPDATE agents SET ended_at = NULL;
             INSERT INTO group_members (organization_id, group_id, membership_id)
                 VALUES ('{}', '{}', '{}') ON CONFLICT DO NOTHING;
-            INSERT INTO admissions (id, organization_id, app_id, membership_id, person_id)
-                SELECT admission_id, organization_id, app_id, membership_id, person_id
-                FROM app_sessions WHERE id = '{}' ON CONFLICT DO NOTHING",
-            a.organization, a.group, a.member.membership, a.member.app_session
+            UPDATE admissions SET ended_at = NULL",
+            a.organization, a.group, a.member.membership
         );
         superuser.execute(AssertSqlSafe(undo)).await.unwrap();
     }

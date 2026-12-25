@@ -35,11 +35,24 @@ struct Done {
 struct Noted {
     /// What was written in the audit log.
     events: Vec<Event>,
-    /// Whether the apps were told of what it ended.
-    told: bool,
-    /// Whether they were told before an app was closed to anyone. None when none was.
+    /// Whether the apps were told before one was closed to anyone. None when none was.
     told_first: Option<bool>,
+    /// Who lost their access to an app with it, and whether that ended what their sign-ins rest on.
+    lost: Vec<(String, bool)>,
+    /// Who still has access, and yet lost what their sign-ins rest on.
+    thrown_out: Vec<String>,
 }
+
+/// Everybody who may open an app now, found by a look at all there is.
+const MAY_OPEN: &str = "SELECT m.organization_id, m.id AS membership_id, m.person_id, o.app_id
+    FROM memberships m JOIN people p ON p.id = m.person_id
+    JOIN app_organizations o ON o.served_organization_id = m.organization_id
+    JOIN apps a ON a.id = o.app_id
+    WHERE m.ended_at IS NULL AND p.disabled_at IS NULL AND a.disabled_at IS NULL AND EXISTS (
+        SELECT FROM access g LEFT JOIN group_members i
+            ON i.organization_id = g.organization_id AND i.group_id = g.group_id
+        WHERE g.organization_id = m.organization_id AND g.app_id = o.app_id
+            AND m.id IN (g.membership_id, i.membership_id))";
 
 impl Noted {
     /// Whether the audit log says that it took something away.
@@ -52,13 +65,13 @@ impl<'a> Walk<'a> {
     async fn begin(fixture: &'a Fixture, by: &'a Acting) -> Self {
         // The log itself is never changed, so what was seen of it is kept beside it, when all of the
         // change is done.
-        let beside = "CREATE TABLE IF NOT EXISTS public.walked (entry jsonb, told boolean);
+        let beside = "CREATE TABLE IF NOT EXISTS public.walked (entry jsonb);
             CREATE TABLE IF NOT EXISTS public.removed (told boolean);
+            CREATE TABLE IF NOT EXISTS public.were_in (admission uuid, who text);
             CREATE OR REPLACE FUNCTION public.walk() RETURNS trigger LANGUAGE plpgsql
                 SECURITY DEFINER AS $$ BEGIN
                     INSERT INTO public.walked
-                    VALUES (NEW.details || jsonb_build_object('kind', NEW.kind),
-                        coalesce(current_setting('hallkeep.told', true) = 'true', false));
+                    VALUES (NEW.details || jsonb_build_object('kind', NEW.kind));
                     RETURN NULL;
                 END $$;
             CREATE OR REPLACE FUNCTION public.remove() RETURNS trigger LANGUAGE plpgsql
@@ -100,14 +113,39 @@ impl<'a> Walk<'a> {
         let database = &self.fixture.database;
         let value = async |sql: &str| database.value(sql).await;
         let events = value("SELECT coalesce(json_agg(entry), '[]') FROM public.walked").await;
-        let told = value("SELECT coalesce(bool_or(told), false) FROM public.walked").await;
         let first = "SELECT coalesce(bool_and(told)::text, 'none') FROM public.removed";
         let first = value(first).await;
-        database.run("TRUNCATE public.walked, public.removed").await;
+        // What the change found by itself, beside a look at everybody.
+        let those = |which: &str, what: &str| {
+            format!(
+                "WITH may AS ({MAY_OPEN}), were AS (
+                    SELECT w.who, stands(a) IS TRUE AS stands, m.app_id IS NOT NULL AS may
+                    FROM public.were_in w LEFT JOIN admissions a ON a.id = w.admission
+                    LEFT JOIN may m ON m.membership_id = a.membership_id AND m.app_id = a.app_id)
+                SELECT coalesce(json_agg({what} ORDER BY who), '[]') FROM were WHERE {which}"
+            )
+        };
+        let lost = those("NOT may", "json_build_array(who, NOT stands)");
+        let lost = value(&lost).await;
+        let thrown_out = value(&those("may AND NOT stands", "who")).await;
+        // Before the next one, everybody is signed in to all they may open.
+        let sign_in = format!(
+            "TRUNCATE public.walked, public.removed, public.were_in;
+            UPDATE admissions a SET ended_at = now() WHERE ended_at IS NULL AND NOT stands(a);
+            INSERT INTO admissions (id, organization_id, app_id, membership_id, person_id, ground)
+                SELECT gen_random_uuid(), organization_id, app_id, membership_id, person_id,
+                    ground(app_id, organization_id) FROM ({MAY_OPEN}) AS may
+                ON CONFLICT DO NOTHING;
+            INSERT INTO public.were_in SELECT a.id, m.name || ' at ' || p.name
+                FROM admissions a JOIN memberships m ON m.id = a.membership_id
+                JOIN apps p ON p.id = a.app_id WHERE stands(a)"
+        );
+        database.run(sign_in).await;
         Noted {
             events: serde_json::from_str(&events).unwrap(),
-            told: told == "true",
             told_first: first.parse().ok(),
+            lost: serde_json::from_str(&lost).unwrap(),
+            thrown_out: serde_json::from_str(&thrown_out).unwrap(),
         }
     }
 }
@@ -176,7 +214,6 @@ async fn what_takes_something_away_goes_past_a_full_line() {
     } in &known
     {
         assert_eq!(result, &Ok(()), "{name}");
-        assert_eq!(noted.told, noted.took_away(), "{name}: told");
         assert_ne!(
             noted.told_first,
             Some(false),
@@ -200,6 +237,33 @@ async fn what_takes_something_away_goes_past_a_full_line() {
             change.name
         );
     }
+}
+
+/// A change ends the sign-ins of those it touches and looks at nobody else. So here somebody does: all
+/// who lost access to an app are out of it, and nobody else is.
+#[tokio::test]
+async fn whoever_loses_access_is_signed_out_and_nobody_else_is() {
+    let mut takes_access = Vec::new();
+    for Done { name, noted, .. } in every_change(When::Usual).await {
+        for (who, is_out) in &noted.lost {
+            assert!(is_out, "{name}: {who} lost access and is still signed in");
+        }
+        assert_eq!(noted.thrown_out, [""; 0], "{name}: they still have access");
+        if !noted.lost.is_empty() {
+            takes_access.push(name);
+        }
+    }
+    let known = [
+        "change_app off",
+        "remove_grant",
+        "remove_from_group",
+        "remove_group",
+        "remove_app",
+    ];
+    assert_eq!(
+        takes_access, known,
+        "the ones that take access from somebody"
+    );
 }
 
 /// Whoever was let in a moment before changes nothing once that has ended, by any way there is.

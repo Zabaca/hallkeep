@@ -1,8 +1,8 @@
 //! Refresh tokens, and the ends of sign-ins to apps (ticket 11).
 
 use hallkeep_core::{
-    ASKED_TWICE_WITHIN, AppId, AppSessionId, AppSignIn, CodeOf, Event, Mention, OrganizationId,
-    PersonId, Place, RefreshRow, Refreshed, Tokens,
+    ASKED_TWICE_WITHIN, AccessId, AppId, AppSessionId, AppSignIn, CodeOf, Event, GroupId,
+    MembershipId, Mention, OrganizationId, PersonId, Place, RefreshRow, Refreshed, Tokens,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -135,7 +135,7 @@ impl Tokens for Store {
             };
             let place = Place {
                 organization: OrganizationId::from_uuid(row.try_get("organization_id")?),
-                membership: hallkeep_core::MembershipId::from_uuid(row.try_get("membership_id")?),
+                membership: MembershipId::from_uuid(row.try_get("membership_id")?),
             };
             // It is hidden from them when their membership or its access ended, and the sign-in with it.
             if let Some(id) = row.try_get("id")? {
@@ -304,32 +304,71 @@ impl Tx<AsPerson> {
     }
 }
 
+/// What gives access to apps, and can be taken away.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Gives {
+    Grant(AccessId),
+    Group(GroupId),
+    GroupMember(GroupId, MembershipId),
+    /// One in an app of the organization's, which every organization that has the app can give.
+    #[expect(dead_code, reason = "ticket 14 removes roles, and says it with this")]
+    Role(Uuid),
+}
+
+/// That a change has ended the sign-ins to apps which rested on what it takes away. Whoever takes
+/// something away has to show one ([`Store::take_away`]), and has it only from what does that.
+///
+/// [`Store::take_away`]: crate::Store
+#[derive(Debug)]
+#[must_use = "`take_away` asks for it"]
+pub(crate) struct Ended(());
+
+impl Ended {
+    /// For what lets nobody into an app: a key of the API, an app's secret, a role inside Hallkeep.
+    /// The walk through the changes finds one that says so and is wrong.
+    pub(crate) fn no_access() -> Self {
+        Self(())
+    }
+
+    /// For the end of a membership, with which the database ends all that rested on it.
+    pub(crate) fn with_the_membership() -> Self {
+        Self(())
+    }
+}
+
 impl Tx<InOrganization> {
-    /// The last step of every change that takes something away ([`Store::take_away`]), so that what
-    /// ends access need not know of the sign-ins to apps that rest on it. With the change, all those of
-    /// people who may not open the app any more are over, however many there are. A job writes that down
-    /// after it and tells their apps, as with every other end (migration 0009).
-    ///
-    /// [`Store::take_away`]: crate::Store
-    pub(crate) async fn tell_apps_of_ends(&mut self) -> Result<()> {
+    /// Before something that gives access is taken away: the sign-ins to apps of those who have no other
+    /// way in are over with this change, however many there are. It costs what those people are, and not
+    /// what the organization is, and nobody else who opens an app waits for it. A job writes the ends
+    /// down after it and tells the apps, as with every other end (migration 0009).
+    pub(crate) async fn end_what_rests_on(&mut self, what: Gives) -> Result<Ended> {
         self.confirm_before_ends().await?;
-        sqlx::query("SELECT end_admissions_without_access()")
+        let (kind, id, membership) = match what {
+            Gives::Grant(id) => ("access", id.as_uuid(), None),
+            Gives::Group(id) => ("group", id.as_uuid(), None),
+            Gives::GroupMember(id, member) => ("member", id.as_uuid(), Some(member.as_uuid())),
+            Gives::Role(id) => ("role", id, None),
+        };
+        sqlx::query("SELECT end_admissions_by($1, $2, $3)")
+            .bind(kind)
+            .bind(id)
+            .bind(membership)
             .execute(self.connection())
             .await?;
         self.told().await
     }
 
-    /// The same for what turns an app off, removes it, or closes it to an organization, which comes here
-    /// before it does: every sign-in to the app is over, or with `at` those of that organization. From
-    /// here on none begins.
+    /// Before an app is turned off, removed, or closed to an organization: with that, every sign-in to
+    /// the app is over, or with `at` those of that organization, and this has the ends written down. It
+    /// looks at no one of them, so it is quick for any number.
     pub(crate) async fn tell_before_removal(
         &mut self,
         app: AppId,
         at: Option<OrganizationId>,
-    ) -> Result<()> {
+    ) -> Result<Ended> {
         self.confirm_before_ends().await?;
         // This transaction does not see what is other organizations'.
-        sqlx::query("SELECT end_admissions_to_own($1, $2)")
+        sqlx::query("SELECT queue_ends_to_own($1, $2)")
             .bind(app.as_uuid())
             .bind(at.map(OrganizationId::as_uuid))
             .execute(self.connection())
@@ -342,23 +381,25 @@ impl Tx<InOrganization> {
         not(test),
         allow(clippy::unused_async, reason = "tests ask the database")
     )]
-    async fn told(&mut self) -> Result<()> {
+    async fn told(&mut self) -> Result<Ended> {
         #[cfg(test)]
         sqlx::query("SELECT set_config('hallkeep.told', 'true', true)")
             .execute(self.connection())
             .await?;
-        Ok(())
+        Ok(Ended(()))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    mod large;
+
     use std::collections::BTreeSet;
     use std::time::Instant;
 
     use hallkeep_core::{
-        AccessId, Acting, AppChange, ClaimsAsked, Connections, Decision, GroupId, Management,
-        Proven, Ref, SecondStep, Sessions, SignedInBy, decide_access, decide_again, decide_inside,
+        Acting, AppChange, ClaimsAsked, Connections, Decision, Management, Proven, Ref, SecondStep,
+        Sessions, SignedInBy, decide_access, decide_again, decide_inside,
     };
     use sqlx::{AssertSqlSafe, Executor};
     use time::Duration;
@@ -972,11 +1013,18 @@ mod tests {
             let id = AppSessionId::new();
             let begin = format!("BEGIN; {}", sign_in_to(a.app, id, before.app_session));
             beginning.execute(AssertSqlSafe(begin)).await.unwrap();
-            let release = async {
-                fixture.database.until_one_waits().await;
+            if matches!(end, End::AppTurnedOff | End::AppRemoved) {
+                // This waits for nobody, and what is halfway rests on nothing by the time it is there.
+                let done = timeout(PATIENCE, end.happens(&fixture)).await;
+                assert!(done.is_ok(), "{end:?}");
                 beginning.execute("COMMIT").await.unwrap();
-            };
-            tokio::join!(end.happens(&fixture), release);
+            } else {
+                let release = async {
+                    fixture.database.until_one_waits().await;
+                    beginning.execute("COMMIT").await.unwrap();
+                };
+                tokio::join!(end.happens(&fixture), release);
+            }
             let during = known(&fixture, a, &a.member, id).await;
             for sign_in in [&before, &during] {
                 assert!(!is_open(&fixture, sign_in).await, "{end:?}");
@@ -1015,22 +1063,44 @@ mod tests {
         }
     }
 
-    /// The other way round: whoever begins one while access is being taken waits, and gets none.
+    /// The other way round: whoever begins one while access is being taken waits, and gets none. That
+    /// holds for each thing that gives it, whichever of them is taken.
     #[tokio::test]
     async fn nobody_begins_a_sign_in_while_their_access_is_taken() {
-        for turned_off in [false, true] {
+        let take = |a: &Side, what: &str| match what {
+            "access" => (
+                format!(
+                    "(SELECT id FROM access WHERE group_id = '{}'), NULL",
+                    a.group
+                ),
+                format!("access WHERE group_id = '{}'", a.group),
+            ),
+            "role" => (
+                format!("'{}', NULL", a.app_role),
+                format!("roles WHERE id = '{}'", a.app_role),
+            ),
+            "group" => (
+                format!("'{}', NULL", a.group),
+                format!("groups WHERE id = '{}'", a.group),
+            ),
+            _ => (
+                format!("'{}', '{}'", a.group, a.member.membership),
+                format!(
+                    "group_members WHERE membership_id = '{}'",
+                    a.member.membership
+                ),
+            ),
+        };
+        for what in ["access", "role", "group", "member"] {
             let fixture = Fixture::create().await;
             let (a, me) = (&fixture.a, &fixture.a.member);
-            let taking = if turned_off {
-                format!("UPDATE apps SET disabled_at = now() WHERE id = '{}'", a.app)
-            } else {
-                format!(
-                    "SELECT set_config('hallkeep.organization', '{}', true);
-                    DELETE FROM access WHERE group_id = '{}';
-                    SELECT end_admissions_without_access()",
-                    a.organization, a.group
-                )
-            };
+            let (which, rows) = take(a, what);
+            let taking = format!(
+                "SELECT set_config('hallkeep.organization', '{}', true);
+                SELECT end_admissions_by('{what}', {which});
+                DELETE FROM {rows}",
+                a.organization
+            );
             for ends in ["ROLLBACK", "COMMIT"] {
                 let mut taker = fixture.database.superuser().await;
                 let begin = AssertSqlSafe(format!("BEGIN; {taking}"));
@@ -1051,6 +1121,81 @@ mod tests {
                 assert_eq!(refused.constraint(), Some("access_ended"));
             }
         }
+    }
+
+    /// An app that is being turned off holds up nobody. Whoever begins one meanwhile has it end with
+    /// that, or go on when nothing comes of it.
+    #[tokio::test]
+    async fn a_sign_in_that_begins_while_the_app_is_turned_off_ends_with_it() {
+        for ends in ["ROLLBACK", "COMMIT"] {
+            let fixture = Fixture::create().await;
+            let (a, me) = (&fixture.a, &fixture.a.member);
+            let mut taker = fixture.database.superuser().await;
+            let off = "BEGIN; UPDATE apps SET disabled_at = now()";
+            taker.execute(off).await.unwrap();
+            let id = AppSessionId::new();
+            let begin = fixture.database.run(sign_in_to(a.app, id, me.app_session));
+            timeout(PATIENCE, begin).await.unwrap();
+            taker.execute(ends).await.unwrap();
+            let sign_in = known(&fixture, a, me, id).await;
+            assert_eq!(is_open(&fixture, &sign_in).await, ends == "ROLLBACK");
+            // Nor when it is on again.
+            let on = "UPDATE apps SET disabled_at = NULL";
+            fixture.database.run(on).await;
+            assert_eq!(is_open(&fixture, &sign_in).await, ends == "ROLLBACK");
+        }
+    }
+
+    /// An app's role is given in each organization that has the app, and goes in all of them at once.
+    /// Somebody there who has another way in, which their organization takes at that moment, has none.
+    #[tokio::test]
+    async fn a_role_and_the_other_way_in_are_not_taken_past_each_other() {
+        let fixture = Fixture::create().await;
+        let (a, b) = (&fixture.a, &fixture.b);
+        fixture
+            .open_app(a.app, a.organization, b.organization)
+            .await;
+        let there = AppSessionId::new();
+        let by_role = format!(
+            "INSERT INTO access (id, organization_id, app_id, role_id, group_id)
+                VALUES (gen_random_uuid(), '{}', '{}', '{}', '{}')",
+            b.organization, a.app, a.app_role, b.group
+        );
+        for sql in [
+            may_open(b.organization, a.app, &b.member),
+            by_role,
+            sign_in_to(a.app, there, b.member.app_session),
+        ] {
+            fixture.database.run(sql).await;
+        }
+        let other_way = format!(
+            "SELECT id FROM access WHERE app_id = '{}' AND membership_id = '{}'",
+            a.app, b.member.membership
+        );
+        let other_way = fixture.database.value(other_way).await;
+        let take = |organization: OrganizationId, what: &str, which: &str, table: &str| {
+            format!(
+                "BEGIN; SELECT set_config('hallkeep.organization', '{organization}', true);
+                SELECT end_admissions_by('{what}', '{which}', NULL);
+                DELETE FROM {table} WHERE id = '{which}'"
+            )
+        };
+        let role = a.app_role.to_string();
+        let mut first = fixture.database.superuser().await;
+        let sql = take(b.organization, "access", &other_way, "access");
+        first.execute(AssertSqlSafe(sql)).await.unwrap();
+        let mut second = fixture.database.superuser().await;
+        let sql = take(a.organization, "role", &role, "roles");
+        let release = async {
+            fixture.database.until_one_waits().await;
+            first.execute("COMMIT").await.unwrap();
+        };
+        let (taken, ()) = tokio::join!(second.execute(AssertSqlSafe(sql)), release);
+        taken.unwrap();
+        second.execute("COMMIT").await.unwrap();
+        let open =
+            format!("SELECT NOT sign_in_is_over(s) FROM app_sessions s WHERE id = '{there}'");
+        assert_eq!(fixture.database.value(open).await, "false");
     }
 
     /// Leaving one group takes nothing that another still gives, and what a group gives counts for
@@ -1289,7 +1434,15 @@ mod tests {
         };
         let end = async |by, app, at| {
             let mut tx = store.begin(InOrganization::from(by)).await.unwrap();
-            tx.tell_before_removal(app, at).await.unwrap();
+            let _ = tx.tell_before_removal(app, at).await.unwrap();
+            let close = match at {
+                Some(at) => format!(
+                    "DELETE FROM app_organizations
+                    WHERE app_id = '{app}' AND served_organization_id = '{at}'"
+                ),
+                None => format!("DELETE FROM apps WHERE id = '{app}'"),
+            };
+            tx.connection().execute(AssertSqlSafe(close)).await.unwrap();
             // Nothing of what the function may see is left to whoever called it.
             let left = "SELECT current_setting('hallkeep.system') = '' AND count(*) = 1
                 FROM organizations";
@@ -1359,15 +1512,17 @@ mod tests {
             WHERE schemaname = 'hallkeep' AND policyname LIKE 'ending%'";
         assert_eq!(
             fixture.database.value(policies).await,
-            "admissions ALL, app_sessions SELECT, app_sessions UPDATE, apps SELECT, \
-            auth_codes SELECT, auth_codes UPDATE, jobs INSERT, oidc_connections SELECT, \
-            refresh_tokens SELECT, refresh_tokens UPDATE, sessions SELECT, subjects SELECT"
+            "access SELECT, admissions ALL, app_organizations SELECT, app_sessions SELECT, \
+            app_sessions UPDATE, apps SELECT, auth_codes SELECT, auth_codes UPDATE, \
+            group_members SELECT, jobs INSERT, oidc_connections SELECT, refresh_tokens SELECT, \
+            refresh_tokens UPDATE, sessions SELECT, silent_lines DELETE, silent_lines SELECT, \
+            subjects SELECT"
         );
         for hidden in [
             "people",
             "session_proofs",
             "keys",
-            "access",
+            "groups",
             "memberships",
             "jobs",
         ] {
@@ -1386,13 +1541,20 @@ mod tests {
         );
     }
 
-    /// Someone turns off an app that they are signed in to, and signs out at the same moment. Whoever
-    /// ends sign-ins takes the person first, and then what their sign-ins rest on.
+    /// Someone takes what lets them into an app that they are signed in to, and signs out at the same
+    /// moment. Whoever ends sign-ins takes the person first, and then what their sign-ins rest on.
     #[tokio::test]
     async fn whoever_ends_their_own_sign_in_does_not_wait_for_their_signing_out() {
-        for remove in [false, true] {
+        for leaves in [false, true] {
             let fixture = Fixture::create().await;
             let (a, me) = (&fixture.a, &fixture.a.admin);
+            let only_way = format!(
+                "INSERT INTO group_members (organization_id, group_id, membership_id)
+                    VALUES ('{0}', '{1}', '{2}');
+                DELETE FROM access WHERE membership_id = '{2}'",
+                a.organization, a.group, me.membership
+            );
+            fixture.database.run(only_way).await;
             let mut copies = Vec::new();
             for _ in 0..2 {
                 copies.push(Store::open(&fixture.database.url()).await.unwrap());
@@ -1412,17 +1574,13 @@ mod tests {
                 me.membership.as_uuid()
             );
             holder.execute(AssertSqlSafe(hold)).await.unwrap();
-            let app = Ref::Id(a.app);
+            let group = Ref::Id(a.group);
             let change = async {
-                if remove {
-                    copies[0].remove_app(&by, &app, None).await.map(drop)
+                if leaves {
+                    let left = copies[0].remove_from_group(&by, &group, me.membership);
+                    left.await.map(drop)
                 } else {
-                    let off = AppChange {
-                        enabled: Some(false),
-                        ..AppChange::default()
-                    };
-                    let turned = copies[0].change_app(&by, &app, None, &off, now());
-                    turned.await.map(drop)
+                    copies[0].remove_group(&by, &group).await.map(drop)
                 }
             };
             let ending = async {
@@ -1434,14 +1592,14 @@ mod tests {
                 holder.execute("ROLLBACK").await.unwrap();
             };
             let (changed, ended, ()) = tokio::join!(change, ending, release);
-            assert_eq!((changed, ended), (Ok(()), Ok(())), "{remove}");
+            assert_eq!((changed, ended), (Ok(()), Ok(())), "{leaves}");
             for copy in copies {
                 copy.pool.close().await;
                 copy.changing.pool.close().await;
             }
             let deadlocks =
                 "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()";
-            assert_eq!(fixture.database.value(deadlocks).await, "0", "{remove}");
+            assert_eq!(fixture.database.value(deadlocks).await, "0", "{leaves}");
         }
     }
 }

@@ -15,6 +15,7 @@ use crate::error::{Error, Result};
 use crate::manage::before;
 use crate::scope::{AsPerson, InOrganization, Mode, System, Tx};
 use crate::sessions::open_now;
+use crate::tokens::Ended;
 
 impl From<FrontCheckFailure> for Error {
     fn from(why: FrontCheckFailure) -> Self {
@@ -73,7 +74,7 @@ impl FrontChecks for Store {
             let was = tx.front_check(id).await?;
             let (becomes, changes) = was.changed(change);
             if changes.is_empty() {
-                return Ok((tx, was));
+                return Ok((tx, was, Ended::no_access()));
             }
             tx.save_front_check(&becomes).await?;
             if becomes.host != was.host {
@@ -86,15 +87,18 @@ impl FrontChecks for Store {
             };
             tx.record(by.actor(), &event).await?;
             let is = tx.front_check(id).await?;
-            Ok((tx, is))
+            Ok((tx, is, Ended::no_access()))
         };
         // A proxy that is left out may not ask any more, and nor may any at the old host.
         if change.proxy_networks.is_some() || change.host.is_some() {
             self.take_away(by, Permission::ManageApps, |tx, _| work(tx))
                 .await
         } else {
-            self.change(by, Permission::ManageApps, |tx, _| work(tx))
-                .await
+            self.change(by, Permission::ManageApps, |tx, _| async {
+                let (tx, is, _) = work(tx).await?;
+                Ok((tx, is))
+            })
+            .await
         }
     }
 
@@ -114,7 +118,7 @@ impl FrontChecks for Store {
                 app: is.app.clone(),
             };
             tx.record(by.actor(), &event).await?;
-            Ok((tx, is))
+            Ok((tx, is, Ended::no_access()))
         })
         .await
     }
@@ -134,7 +138,7 @@ impl FrontChecks for Store {
                 app: was.app.clone(),
             };
             tx.record(by.actor(), &event).await?;
-            Ok((tx, was))
+            Ok((tx, was, Ended::no_access()))
         })
         .await
     }

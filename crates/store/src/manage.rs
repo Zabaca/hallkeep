@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use crate::error::{Error, Result, Taken};
 use crate::scope::{InOrganization, System, Tx};
+use crate::tokens::Ended;
 use crate::{Store, access};
 
 impl From<Failure> for Error {
@@ -171,6 +172,9 @@ impl Store {
     /// The same for ending a key, an agent, a membership or a role, for taking access, for turning an
     /// app off and for a new secret. It goes before every change that waits, because those can come from
     /// whoever is to be kept out.
+    ///
+    /// What lets people into apps is taken only by what ends the sign-ins that rest on it, and `work`
+    /// shows that with an [`Ended`].
     pub(crate) async fn take_away<T, W, F>(
         &self,
         by: &Acting,
@@ -179,13 +183,12 @@ impl Store {
     ) -> Result<T>
     where
         W: Fn(Tx<InOrganization>, TakingAway) -> F,
-        F: Future<Output = Result<(Tx<InOrganization>, T)>>,
+        F: Future<Output = Result<(Tx<InOrganization>, T, Ended)>>,
     {
         let work = &work;
         self.change_in(by.organization(), Some(by.into()), |mut tx| async move {
             let role = tx.still_may(by, permission).await?;
-            let (mut tx, done) = work(tx, TakingAway(Judged(role))).await?;
-            tx.tell_apps_of_ends().await?;
+            let (tx, done, _) = work(tx, TakingAway(Judged(role))).await?;
             Ok((tx, done))
         })
         .await
@@ -360,14 +363,13 @@ impl Management for Store {
     async fn remove_group(&self, by: &Acting, group: &Ref<GroupId>) -> Result<Group> {
         self.take_away(by, Permission::ManageGroups, |mut tx, _| async move {
             let group = tx.group(group).await?;
-            if !tx.remove_group(group.id).await? {
-                return Err(missing(Thing::Group));
-            }
+            let ended = tx.remove_group(group.id).await?;
+            let ended = ended.ok_or_else(|| missing(Thing::Group))?;
             let event = Event::GroupRemoved {
                 group: group_named(&group),
             };
             tx.record(by.actor(), &event).await?;
-            Ok((tx, group))
+            Ok((tx, group, ended))
         })
         .await
     }
@@ -402,16 +404,15 @@ impl Management for Store {
         self.take_away(by, Permission::ManageGroups, |mut tx, _| async move {
             let group = tx.group(group).await?;
             let member = tx.person_now(person).await?;
-            if !tx.remove_group_member(group.id, person).await? {
-                return Err(Failure::NotInGroup.into());
-            }
+            let ended = tx.remove_group_member(group.id, person).await?;
+            let ended = ended.ok_or(Failure::NotInGroup)?;
             let event = Event::GroupMemberRemoved {
                 group: group_named(&group),
                 member,
             };
             tx.record(by.actor(), &event).await?;
             let person = tx.person_here(person).await?;
-            Ok((tx, person))
+            Ok((tx, person, ended))
         })
         .await
     }
@@ -473,14 +474,16 @@ impl Management for Store {
             let was = tx.app_to_change(app, version).await?;
             let (becomes, changes) = was.changed(change);
             if changes.is_empty() {
-                return Ok((tx, was));
+                return Ok((tx, was, Ended::no_access()));
             }
             if becomes.oidc.public && !becomes.oidc.pkce_required {
                 return Err(Failure::PublicNeedsPkce.into());
             }
-            if was.enabled && !becomes.enabled {
-                tx.tell_before_removal(was.id, None).await?;
-            }
+            let ended = if was.enabled && !becomes.enabled {
+                tx.tell_before_removal(was.id, None).await?
+            } else {
+                Ended::no_access()
+            };
             tx.save_app(&becomes, now).await?;
             let event = Event::AppChanged {
                 app: app_named(&becomes),
@@ -488,25 +491,29 @@ impl Management for Store {
             };
             tx.record(by.actor(), &event).await?;
             let app = tx.app(&Ref::Id(was.id)).await?;
-            Ok((tx, app))
+            Ok((tx, app, ended))
         };
         let permission = Permission::ManageApps;
         if change.enabled == Some(false) {
             self.take_away(by, permission, |tx, _| work(tx)).await
         } else {
-            self.change(by, permission, |tx, _| work(tx)).await
+            self.change(by, permission, |tx, _| async {
+                let (tx, app, _) = work(tx).await?;
+                Ok((tx, app))
+            })
+            .await
         }
     }
 
     async fn remove_app(&self, by: &Acting, app: &Ref<AppId>, version: Option<i64>) -> Result<App> {
         self.take_away(by, Permission::ManageApps, |mut tx, _| async move {
             let app = tx.app_to_change(app, version).await?;
-            tx.delete_app(app.id).await?;
+            let ended = tx.delete_app(app.id).await?;
             let event = Event::AppRemoved {
                 app: app_named(&app),
             };
             tx.record(by.actor(), &event).await?;
-            Ok((tx, app))
+            Ok((tx, app, ended))
         })
         .await
     }
@@ -529,7 +536,7 @@ impl Management for Store {
             };
             tx.record(by.actor(), &event).await?;
             let app = tx.app(&Ref::Id(app.id)).await?;
-            Ok((tx, app))
+            Ok((tx, app, Ended::no_access()))
         })
         .await
     }
@@ -584,15 +591,14 @@ impl Management for Store {
     async fn remove_grant(&self, by: &Acting, id: AccessId) -> Result<Grant> {
         self.take_away(by, Permission::ManageAccess, |mut tx, _| async move {
             let grant = tx.grant(id).await?;
-            if !tx.delete_grant(id).await? {
-                return Err(missing(Thing::Access));
-            }
+            let ended = tx.delete_grant(id).await?;
+            let ended = ended.ok_or_else(|| missing(Thing::Access))?;
             let event = Event::AccessTaken {
                 app: grant.app.clone(),
                 from: grant.to.clone(),
             };
             tx.record(by.actor(), &event).await?;
-            Ok((tx, grant))
+            Ok((tx, grant, ended))
         })
         .await
     }
@@ -688,7 +694,7 @@ impl Management for Store {
                 tx.record(by.actor(), &event).await?;
             }
             let key = tx.key(id).await?;
-            Ok((tx, key))
+            Ok((tx, key, Ended::no_access()))
         })
         .await
     }
@@ -969,7 +975,7 @@ pub(crate) mod tests {
                     let take = store.take_away(&operator, may, |mut tx, taking| async move {
                         tx.take_role(&taking, by_operator, admin.membership, Role::Admin)
                             .await?;
-                        Ok((tx, ()))
+                        Ok((tx, (), Ended::no_access()))
                     });
                     take.await
                 }
