@@ -6,7 +6,7 @@ Rewritten by the lead at each step. Git wins where they disagree.
 
 | Ticket | Branch | Worktree | Agent | State |
 |---|---|---|---|---|
-| 10b | `10b-limits`, PR 19 | `../hallkeep-wt/10b` | hk-b10b, first fix round. hk-r10b-2 holds: a visitor can be counted as the proxy, and three kinds of request that nothing counts slow others' sign-ins. Decided: a right secret of an app or agent is never held back. hk-r10b-1 says merge after real sign-ins under flood over two copies; the one thing it found (a right app secret refused, 40 of 40) is the same decision. hk-r10b-2 looks again | fixing |
+| 10b | `10b-limits`, PR 19 at 9ccf074 | `../hallkeep-wt/10b` | fix round one done by hk-b10b, green but for the mutants, which run. A right key, app secret or proxy key is never held back; two walks find what a stranger can reach uncounted. hk-r10b-2 looks again, also at `busy::as_many_keys..._take_things_away...`, which failed once with no cause known | second look |
 | 11 | `11-oidc-complete`, PR 18 | `../hallkeep-wt/11` | hk-b11, second and last fix round. The admission held; but each end of access looks at all admissions of the organization, so with 10,000 people it fails and keeps others out of their apps. It must cost what it touches. hk-r11-2 (jobs, sign-out) still looks at dde66fc. Then hk-r11-1 looks a third time at this one point | fixing |
 | 14 | `14-organization-api`, PR 16 at f068d5b | `../hallkeep-wt/14` | fix round one done by hk-b14, all green. hk-r14-1 and hk-r14-2 look again; the first also at `nothing_is_saved_by_someone_after_the_answer_that_they_ended`, which failed once with no cause known | second look |
 
