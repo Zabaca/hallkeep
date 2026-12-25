@@ -316,9 +316,19 @@ impl<S: Storage, P: Pages> App<S, P> {
 
     /// Writes down what was wrong, and says it to the app.
     pub async fn wrong(&self, app: Option<&ConnectedApp>, wrong: Wrong) -> AppProblem {
-        let reference = match self.note(app, &wrong).await {
-            Ok(reference) => reference,
-            Err(failed) => return failed.into(),
+        // Anyone can make up a token for an app that has no secret, as fast as they like, and there is
+        // nothing to say of one that belongs to nobody but that.
+        let is_made_up = matches!(
+            wrong.why,
+            RequestFault::CodeUnknown | RequestFault::RefreshUnknown
+        );
+        let reference = if is_made_up {
+            None
+        } else {
+            match self.note(app, &wrong).await {
+                Ok(reference) => Some(reference),
+                Err(failed) => return failed.into(),
+            }
         };
         let unknown = wrong.error == "invalid_client";
         AppProblem::Wrong {
@@ -329,7 +339,7 @@ impl<S: Storage, P: Pages> App<S, P> {
             },
             error: wrong.error,
             detail: wrong.detail,
-            reference: Some(reference),
+            reference,
             authenticate: unknown.then(|| HeaderValue::from_static("Basic realm=\"Hallkeep\"")),
         }
     }

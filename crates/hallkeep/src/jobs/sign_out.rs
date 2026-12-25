@@ -31,13 +31,13 @@ pub async fn tell(with: &With, end: &SignedOut) -> Result<(), NotDone> {
     let binding = Binding {
         token_type: TokenType::SignedOut,
         issuer: &installation.issuer,
-        audience: &end.client_id,
+        audience: &end.told.client_id,
     };
     let now = OffsetDateTime::now_utc();
     let token = keys.signer.sign(&binding, &claims(end), now, HOLDS);
     let token = token.map_err(NotDone::because)?;
     // A signed token has nothing in it that a form writes in another way.
     let form = format!("logout_token={token}");
-    let sent = with.outgoing.send_form(&end.address, form).await;
+    let sent = with.outgoing.send_form(&end.told.address, form).await;
     sent.map_err(NotDone::because)
 }

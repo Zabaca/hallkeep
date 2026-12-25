@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use hallkeep_core::SignIns;
+use hallkeep_core::{SignIns, Tokens};
 use hallkeep_keys::KeyRing;
 use hallkeep_signin::PublicAddress;
 use hallkeep_store::Store;
@@ -26,6 +26,8 @@ use crate::outgoing::Outgoing;
 use crate::proxies::Proxies;
 use crate::server::{self, LIMITS};
 
+/// How often the salts are removed whose half minute is over.
+const SALTS_EVERY: Duration = Duration::from_secs(10);
 /// How often what has expired is removed.
 const UPKEEP_EVERY: Duration = Duration::from_secs(10 * 60);
 
@@ -91,6 +93,7 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         () = server::run(listener, router, LIMITS, came_from, told) => {}
         () = opened.keep_signing_keys(&set_up) => {}
         () = keep_clean(store) => {}
+        () = forget_salts(store) => {}
         () = jobs::keep_doing(work) => {}
     }
     Ok(STOPPED.to_owned())
@@ -160,6 +163,17 @@ async fn same_address(store: &Store, given: &PublicAddress) -> Result<(), String
             made.issuer
         )),
         _ => Ok(()),
+    }
+}
+
+/// Whoever has a copy of the database and an old refresh token makes the next one with its salt. So a
+/// salt goes within seconds of the half minute it is for, and not with the rest of the upkeep.
+async fn forget_salts(store: &Store) {
+    loop {
+        if let Err(error) = store.forget_salts(OffsetDateTime::now_utc()).await {
+            tracing::error!(code = error.code(), "{error}");
+        }
+        sleep(SALTS_EVERY).await;
     }
 }
 

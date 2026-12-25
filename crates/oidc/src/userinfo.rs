@@ -137,13 +137,13 @@ impl<S: Storage, P: Pages> App<S, P> {
         };
         let found = self.storage.app_session(access.sid, app.owner).await;
         let found = found.map_err(Failed::stored::<S>)?;
-        let found = found.filter(|(_, _, profile)| profile.subject == Some(access.sub));
-        Ok(found.map(|(person, app_session, profile)| Held {
+        let found = found.filter(|found| found.profile.subject == Some(access.sub));
+        Ok(found.map(|found| Held {
             app,
             access,
-            person,
-            app_session,
-            profile,
+            person: found.person,
+            app_session: found.app_session,
+            profile: found.profile,
         }))
     }
 

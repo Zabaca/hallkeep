@@ -461,8 +461,22 @@ fn did(event: &Event) -> String {
             "was signed out of {}, which sent a refresh token that had been replaced, so it may be stolen",
             app(one)
         ),
-        Event::SignOutNotTold { app: one } => {
-            format!("was signed out, and {} could not be told", app(one))
+        Event::SignOutNotTold {
+            app: one,
+            why,
+            since,
+            given_up,
+        } => {
+            let since = since.format(&Rfc3339).unwrap_or_default();
+            let then = if *given_up {
+                "What was older than a day is given up"
+            } else {
+                "It is tried again for a day"
+            };
+            format!(
+                "could not tell {} that people signed out, since {since}. {then}. {why}",
+                app(one)
+            )
         }
         // 12
         Event::PasskeyRemoved => "removed a passkey".to_owned(),

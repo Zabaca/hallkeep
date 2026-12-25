@@ -19,7 +19,8 @@ use crate::{App, Storage};
 #[template(path = "sign_out.html")]
 struct SignOutPage {
     frame: Frame,
-    name: String,
+    /// None when their session is over by its time, and only the apps they opened go on.
+    name: Option<String>,
     /// The title of the app that sent them.
     app: Option<String>,
     request: Option<String>,
@@ -33,18 +34,30 @@ pub async fn page<S: Storage>(
 ) -> Result<Response, Problem> {
     let asked = Asked::of(asked);
     let request = app.request(&here, asked.request.as_deref()).await?;
-    let Some(session) = here.session(&app).await? else {
+    let Some(found) = here.to_sign_out(&app).await? else {
         let to = match request {
             Some((id, request)) => onward(&request.continue_at, id, None),
             None => "/sign-in?signed-out".to_owned(),
         };
         return Ok(Redirect::to(&here.link(&to)).into_response());
     };
-    let home = app.storage.home(&session).await;
+    // After its time a session says nothing of whoever sits there now.
+    let session = if found.is_open {
+        here.session(&app).await?
+    } else {
+        None
+    };
+    let name = match session {
+        Some(session) => {
+            let home = app.storage.home(&session).await;
+            Some(home.map_err(Problem::stored::<S>)?.name)
+        }
+        None => None,
+    };
     let (id, request) = request.unzip();
     show(&SignOutPage {
         frame: Frame::of(&here),
-        name: home.map_err(Problem::stored::<S>)?.name,
+        name,
         app: request.and_then(|request| request.app).map(|app| app.title),
         request: id.map(|id| id.to_string()),
     })

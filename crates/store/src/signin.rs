@@ -1151,7 +1151,8 @@ mod tests {
         );
         fixture.database.run(sql).await;
         left().await;
-        let stay = "SELECT count(*) || ' ' || bool_and(id IN (SELECT app_session_id FROM refresh_tokens
+        let stay =
+            "SELECT count(*) || ' ' || bool_and(id IN (SELECT app_session_id FROM refresh_tokens
                 WHERE used_at IS NULL UNION SELECT app_session_id FROM front_sessions))
             FROM app_sessions WHERE ended_at IS NULL";
         assert_eq!(fixture.database.value(stay).await, "2 true");

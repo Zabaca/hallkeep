@@ -196,9 +196,9 @@ pub async fn out<S: Storage>(
 ) -> Result<Response, Problem> {
     let Form(sent) = sent.map_err(|_| Problem::Unreadable)?;
     let here = here.of_form(&sent.form).ok_or(Problem::PageOver)?;
-    if let Some(session) = here.session(&app).await? {
+    if let Some(found) = here.to_sign_out(&app).await? {
         let now = OffsetDateTime::now_utc();
-        let ended = app.storage.end_session(session.person, session.id, now);
+        let ended = app.storage.end_session(found.person, found.session, now);
         ended.await.map_err(Problem::stored::<S>)?;
     }
     let to = match app.request(&here, sent.request.as_deref()).await? {

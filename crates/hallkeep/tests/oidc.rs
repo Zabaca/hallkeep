@@ -739,11 +739,10 @@ async fn a_code_counts_once_in_time_and_for_its_own_app() {
         (&json!("code_of_another_app"), &me)
     );
     assert_eq!(said["sign_in"], sid(&tokens).await);
-    let said = noted(&server, &none).await;
-    assert_eq!(
-        (&said["why"], &said["by"]),
-        (&json!("code_unknown"), &Value::Null)
-    );
+    // Anybody can make one up, so nothing is written of it.
+    assert_eq!(none.json().get("reference"), None);
+    let unknown = "SELECT count(*) FROM audit_log WHERE details ->> 'why' LIKE '%unknown'";
+    assert_eq!(server.database.value(unknown).await, "0");
 
     // Late.
     let late = code().await;
@@ -913,20 +912,24 @@ async fn an_app_gets_nothing_for_someone_who_may_not_open_it() {
             "INSERT INTO access (id, organization_id, app_id, membership_id)
             SELECT gen_random_uuid(), a.organization_id, a.id, m.id FROM apps a, memberships m",
             "You do not have access to Wiki",
+            false,
         ),
         (
             "UPDATE apps SET disabled_at = now()",
             "UPDATE apps SET disabled_at = NULL",
             "Wiki is turned off",
+            // This is for good, so that no sign-in comes back with the app.
+            true,
         ),
         // Refusal R22: a proof that the organization asks for is missing.
         (
             r#"UPDATE organizations SET rules = '{"methods": ["outside_login"]}'"#,
             "UPDATE organizations SET rules = '{}'",
             "Wiki asks for another way to sign in",
+            false,
         ),
     ];
-    for (takes, gives, says) in ways {
+    for (takes, gives, says, is_over) in ways {
         let mut browser = browser.clone();
         let code = app.code(&browser.get(&app.asking(&[])).await);
         let before = app.code(&browser.get(&app.asking(&[])).await);
@@ -957,7 +960,12 @@ async fn an_app_gets_nothing_for_someone_who_may_not_open_it() {
 
         let page = app.exchange(&server, &code, &[]).await;
         assert_eq!(refused(&page), (400, "invalid_grant".to_owned()));
-        assert_eq!(noted(&server, &page).await["kind"], "app_refused");
+        let said = noted(&server, &page).await;
+        if is_over {
+            assert_eq!(said["why"], "code_over");
+        } else {
+            assert_eq!(said["kind"], "app_refused");
+        }
         let page = userinfo(&server, &tokens["access_token"]).await;
         assert_eq!(refused(&page), (401, "invalid_token".to_owned()));
 
@@ -965,7 +973,9 @@ async fn an_app_gets_nothing_for_someone_who_may_not_open_it() {
         // The one that was asked about is finished once they may.
         let page = browser.get(&path).await.onward();
         app.code(&browser.get(&page).await);
-        assert_eq!(userinfo(&server, &tokens["access_token"]).await.status, 200);
+        let expected = if is_over { 401 } else { 200 };
+        let page = userinfo(&server, &tokens["access_token"]).await;
+        assert_eq!(page.status, expected);
     }
 
     for (mut browser, ends, error, onward) in [

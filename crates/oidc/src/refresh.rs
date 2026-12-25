@@ -6,9 +6,7 @@
 //! may send the same token again: if that was used up already, it gets the answer that it missed.
 
 use axum::http::StatusCode;
-use hallkeep_core::{
-    AppSignIn, ClaimsAsked, CodeOf, ConnectedApp, Event, NewRefresh, Refreshed, RequestFault,
-};
+use hallkeep_core::{AppSignIn, ClaimsAsked, CodeOf, ConnectedApp, Event, Refreshed, RequestFault};
 use hallkeep_keys::{RandomToken, TokenKind, new_reference, new_salt};
 use serde_json::Value;
 use time::OffsetDateTime;
@@ -59,12 +57,8 @@ impl<S: Storage, P: Pages> App<S, P> {
     /// The first refresh token of a sign-in. None when that has ended since.
     pub async fn first_refresh(&self, sign_in: &AppSignIn) -> Result<Option<RandomToken>, Failed> {
         let first = RandomToken::new(TokenKind::Refresh).map_err(Failed::new)?;
-        let new = NewRefresh {
-            hash: *first.hash().as_bytes(),
-            salt: new_salt().map_err(Failed::new)?,
-        };
-        let now = OffsetDateTime::now_utc();
-        let given = self.storage.give_refresh_token(sign_in, new, now).await;
+        let (hash, now) = (*first.hash().as_bytes(), OffsetDateTime::now_utc());
+        let given = self.storage.give_refresh_token(sign_in, hash, now).await;
         Ok(given.map_err(Failed::stored::<S>)?.then_some(first))
     }
 

@@ -7,7 +7,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderValue, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use hallkeep_core::{CameFrom, PersonId, Session, SignInRefusal, SignedInBy};
+use hallkeep_core::{CameFrom, PersonId, Session, SignInRefusal, SignedInBy, ToSignOut};
 use hallkeep_keys::{Cookies, RandomToken, TokenKind, sent_by_own_page};
 use serde::de::DeserializeOwned;
 use time::OffsetDateTime;
@@ -82,6 +82,19 @@ impl Here {
         let now = OffsetDateTime::now_utc();
         let session = app.storage.session(*cookie.hash().as_bytes(), now);
         session.await.map_err(Problem::stored::<S>)
+    }
+
+    /// What there is to sign out of, which can be more than a session that is open.
+    pub async fn to_sign_out<S: Storage>(
+        &self,
+        app: &App<S>,
+    ) -> Result<Option<ToSignOut>, Problem> {
+        let Some(cookie) = &self.visitor.session else {
+            return Ok(None);
+        };
+        let now = OffsetDateTime::now_utc();
+        let found = app.storage.to_sign_out(*cookie.hash().as_bytes(), now);
+        found.await.map_err(Problem::stored::<S>)
     }
 
     /// Starts a session for someone who has just proven who they are, in the place of the one the

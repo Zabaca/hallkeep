@@ -6,17 +6,36 @@
 //! allows it. What counts is the address that is connected to: a name is looked up once, by
 //! [`Resolver`], and what is not allowed is left out before anything is connected. A redirect is
 //! never followed.
+//!
+//! Whoever answers is not trusted either. The usual clients read as many answers of the kind that comes
+//! before the real one (`103`) as they are sent, without an end. So this connects by itself, and
+//! counts every byte that comes in.
 
+use std::error::Error;
+use std::future::Future;
+use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::PathBuf;
+use std::pin::{Pin, pin};
 use std::sync::Arc;
+use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
 use clap::Args;
+use hyper::client::conn::http1;
+use hyper::{Request, StatusCode, Uri, header};
+use hyper_util::client::legacy::connect::HttpConnector;
+use hyper_util::client::legacy::connect::dns::Name;
+use hyper_util::rt::TokioIo;
 use ipnet::{IpNet, Ipv4Net, Ipv6Net};
-use reqwest::dns::{Addrs, Name, Resolve, Resolving};
-use reqwest::{Client, StatusCode, header, redirect};
-use tokio::net::lookup_host;
+use rustls_platform_verifier::BuilderVerifierExt;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::net::{TcpStream, lookup_host};
+use tokio::time::timeout;
+use tokio_rustls::TlsConnector;
+use tokio_rustls::rustls::pki_types::ServerName;
+use tokio_rustls::rustls::{self, ClientConfig, crypto::aws_lc_rs};
+use tower_service::Service;
 use url::{Host, Url};
 
 use crate::config::{Faults, Setting};
@@ -24,6 +43,9 @@ use crate::config::{Faults, Setting};
 /// How long an app has to answer, from the first moment on.
 const LASTS: Duration = Duration::from_secs(10);
 const CONNECTS_WITHIN: Duration = Duration::from_secs(5);
+/// How much is read of whatever an app sends, its certificates included. All that is looked at is
+/// whether it took what it was told.
+const READS: usize = 256 * 1024;
 
 /// What the operator allows, such as an app in a private network.
 #[derive(Args)]
@@ -151,15 +173,26 @@ impl Allowed {
     }
 }
 
-/// Looks names up for the client, and gives it nothing that it may not connect to.
+/// Looks names up for whoever connects, and gives them nothing that they may not connect to.
+#[derive(Clone)]
 struct Resolver(Allowed);
 
 #[derive(Debug, thiserror::Error)]
 #[error("the name leads to no address that is allowed")]
 struct NotAllowed;
 
-impl Resolve for Resolver {
-    fn resolve(&self, name: Name) -> Resolving {
+type Found<T> = Pin<Box<dyn Future<Output = Result<T, Box<dyn Error + Send + Sync>>> + Send>>;
+
+impl Service<Name> for Resolver {
+    type Response = std::vec::IntoIter<SocketAddr>;
+    type Error = Box<dyn Error + Send + Sync>;
+    type Future = Found<Self::Response>;
+
+    fn poll_ready(&mut self, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, name: Name) -> Self::Future {
         let allowed = self.0.clone();
         Box::pin(async move {
             let found = lookup_host((name.as_str(), 0)).await?;
@@ -170,8 +203,53 @@ impl Resolve for Resolver {
             if some && may.is_empty() {
                 return Err(NotAllowed.into());
             }
-            Ok(Box::new(may.into_iter()) as Addrs)
+            Ok(may.into_iter())
         })
+    }
+}
+
+/// A connection of which no more than so much is read.
+struct Counted {
+    stream: TcpStream,
+    left: usize,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("more was sent than is read")]
+struct TooMuch;
+
+impl AsyncRead for Counted {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        into: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let before = into.filled().len();
+        ready!(Pin::new(&mut self.stream).poll_read(context, into))?;
+        let read = into.filled().len().saturating_sub(before);
+        let Some(left) = self.left.checked_sub(read) else {
+            return Poll::Ready(Err(io::Error::other(TooMuch)));
+        };
+        self.left = left;
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl AsyncWrite for Counted {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        from: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write(context, from)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(context)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(context)
     }
 }
 
@@ -190,6 +268,11 @@ pub enum NotTaken {
     #[error("The app did not answer within {} seconds.", LASTS.as_secs())]
     TooSlow,
     #[error(
+        "The app sent more than {} KiB and had not said yet whether it took this. Have it answer with 200 and nothing else.",
+        READS / 1024
+    )]
+    TooMuch,
+    #[error(
         "The app could not be reached. Check that its name is right, that it is running, and that its certificate is one that Hallkeep's machine trusts."
     )]
     NotReached,
@@ -203,49 +286,80 @@ pub enum NotTaken {
 
 #[derive(Clone)]
 pub struct Outgoing {
-    client: Client,
+    connector: HttpConnector<Resolver>,
+    tls: TlsConnector,
     allowed: Allowed,
 }
 
 impl Outgoing {
-    fn new(allowed: Vec<IpNet>) -> Result<Self, reqwest::Error> {
+    fn new(allowed: Vec<IpNet>) -> Result<Self, rustls::Error> {
         let allowed = Allowed(allowed.into());
-        let client = Client::builder()
-            .user_agent("Hallkeep")
-            // A proxy that a variable of the machine names would look the name up itself.
-            .no_proxy()
-            .redirect(redirect::Policy::none())
-            .referer(false)
-            .dns_resolver(Arc::new(Resolver(allowed.clone())))
-            .connect_timeout(CONNECTS_WITHIN)
-            .timeout(LASTS)
-            .build()?;
-        Ok(Self { client, allowed })
+        // It asks no proxy that a variable of the machine names, which would look the name up itself.
+        let mut connector = HttpConnector::new_with_resolver(Resolver(allowed.clone()));
+        connector.enforce_http(false);
+        connector.set_connect_timeout(Some(CONNECTS_WITHIN));
+        let provider = Arc::new(aws_lc_rs::default_provider());
+        let tls = ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()?
+            .with_platform_verifier()?
+            .with_no_client_auth();
+        Ok(Self {
+            connector,
+            tls: TlsConnector::from(Arc::new(tls)),
+            allowed,
+        })
     }
 
     /// Sends a form to an app, which has to answer that it took it. What else it answers is not read.
     pub async fn send_form(&self, address: &str, form: String) -> Result<(), NotTaken> {
         let address = Url::parse(address).map_err(|_| NotTaken::Address)?;
-        if !matches!(address.scheme(), "https" | "http") {
-            return Err(NotTaken::Address);
-        }
-        // An address that is no name is not looked up, so the client would just connect to it.
-        let number = match address.host() {
-            None => return Err(NotTaken::Address),
-            Some(Host::Domain(_)) => None,
-            Some(Host::Ipv4(four)) => Some(IpAddr::from(four)),
-            Some(Host::Ipv6(six)) => Some(IpAddr::from(six)),
+        let is_https = match address.scheme() {
+            "https" => true,
+            "http" => false,
+            _ => return Err(NotTaken::Address),
+        };
+        // An address that is no name is not looked up, so it would just be connected to.
+        let (number, name) = match address.host().ok_or(NotTaken::Address)? {
+            Host::Domain(name) => (None, ServerName::try_from(name.to_owned())),
+            Host::Ipv4(four) => (Some(IpAddr::from(four)), Ok(IpAddr::from(four).into())),
+            Host::Ipv6(six) => (Some(IpAddr::from(six)), Ok(IpAddr::from(six).into())),
         };
         if number.is_some_and(|number| !self.allowed.takes(number)) {
             return Err(NotTaken::NotPublic);
         }
-        let request = self
-            .client
-            .post(address)
+        let host = address.host_str().ok_or(NotTaken::Address)?;
+        let host = match address.port() {
+            Some(port) => format!("{host}:{port}"),
+            None => host.to_owned(),
+        };
+        let to: Uri = format!("{}://{host}/", address.scheme())
+            .parse()
+            .map_err(|_| NotTaken::Address)?;
+        let query = address.query().map(|query| format!("?{query}"));
+        let request = Request::post(format!("{}{}", address.path(), query.unwrap_or_default()))
+            .header(header::HOST, host)
+            .header(header::USER_AGENT, "Hallkeep")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
             .body(form)
-            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
-        let answer = request.send().await.map_err(|error| why(&error))?;
-        match answer.status() {
+            .map_err(|_| NotTaken::Address)?;
+
+        let asked = async {
+            let stream = self.connector.clone().call(to).await;
+            let stream = Counted {
+                stream: stream.map_err(|error| why(&error))?.into_inner(),
+                left: READS,
+            };
+            if !is_https {
+                return ask(stream, request).await;
+            }
+            let name = name.map_err(|_| NotTaken::Address)?;
+            let stream = self.tls.connect(name, stream).await;
+            ask(stream.map_err(|error| why(&error))?, request).await
+        };
+        match timeout(LASTS, asked)
+            .await
+            .map_err(|_| NotTaken::TooSlow)??
+        {
             StatusCode::OK | StatusCode::NO_CONTENT => Ok(()),
             status if status.is_redirection() => Err(NotTaken::Redirect(status)),
             status => Err(NotTaken::Refused(status)),
@@ -253,19 +367,44 @@ impl Outgoing {
     }
 }
 
-fn why(error: &reqwest::Error) -> NotTaken {
-    let mut source = std::error::Error::source(error);
-    while let Some(inner) = source {
-        if inner.is::<NotAllowed>() {
+/// Sends the request, and leaves when the answer has begun.
+async fn ask(
+    stream: impl AsyncRead + AsyncWrite + Send + Unpin + 'static,
+    request: Request<String>,
+) -> Result<StatusCode, NotTaken> {
+    let asked = async {
+        let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
+        let mut answer = pin!(sender.send_request(request));
+        tokio::select! {
+            answer = &mut answer => answer,
+            ended = connection => match ended {
+                Ok(()) => answer.await,
+                Err(error) => Err(error),
+            },
+        }
+    };
+    let answer = asked.await.map_err(|error| why(&error))?;
+    Ok(answer.status())
+}
+
+fn why(error: &(dyn Error + 'static)) -> NotTaken {
+    let mut next = Some(error);
+    while let Some(error) = next {
+        if error.is::<NotAllowed>() {
             return NotTaken::NotPublic;
         }
-        source = inner.source();
+        if let Some(error) = error.downcast_ref::<io::Error>() {
+            // What it holds is not among its sources.
+            if error.get_ref().is_some_and(|held| held.is::<TooMuch>()) {
+                return NotTaken::TooMuch;
+            }
+            if error.kind() == io::ErrorKind::TimedOut {
+                return NotTaken::TooSlow;
+            }
+        }
+        next = error.source();
     }
-    if error.is_timeout() {
-        NotTaken::TooSlow
-    } else {
-        NotTaken::NotReached
-    }
+    NotTaken::NotReached
 }
 
 #[cfg(test)]
@@ -427,6 +566,76 @@ mod tests {
         }
         stream.write_all(answer.as_bytes()).await.unwrap();
         String::from_utf8(read).unwrap()
+    }
+
+    /// Refusal R7: an answer without an end, of the kind that comes before the real one.
+    #[tokio::test]
+    async fn no_more_is_read_than_an_answer_takes() {
+        const HINT: &str = "HTTP/1.1 103 Early Hints\r\nLink: </a.css>; rel=preload\r\n\r\n";
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}/ended", listener.local_addr().unwrap());
+        let outgoing = outgoing("127.0.0.0/8");
+        let some = HINT.repeat(9) + "HTTP/1.1 200 OK\r\n\r\n";
+        let sent = outgoing.send_form(&address, "token=abc".to_owned());
+        let (sent, _) = tokio::join!(sent, answers(&listener, &some));
+        assert_eq!(sent, Ok(()));
+
+        let endless = async {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let hints = HINT.repeat(100);
+            let mut written = 0;
+            // Until nobody reads it any more.
+            while stream.write_all(hints.as_bytes()).await.is_ok() {
+                written += hints.len();
+            }
+            written
+        };
+        let sent = outgoing.send_form(&address, "token=abc".to_owned());
+        let (sent, written) = tokio::join!(sent, endless);
+        assert_eq!(sent, Err(NotTaken::TooMuch));
+        // What the machine itself takes in before anybody reads is a few megabytes at most.
+        assert!(written < 20 * 1024 * 1024, "{written}");
+    }
+
+    /// An app that keeps no secret from whoever listens is one with a certificate nobody vouches for.
+    #[tokio::test]
+    async fn an_app_shows_a_certificate_before_it_is_told_anything() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let address = format!("https://localhost:{port}/ended");
+        let outgoing = outgoing("127.0.0.0/8, ::1");
+        let sent = outgoing.send_form(&address, "token=abc".to_owned());
+        let app = async {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut hello = vec![0; 4096];
+            let read = stream.read(&mut hello).await.unwrap();
+            hello.truncate(read);
+            stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await.unwrap();
+            hello
+        };
+        let (sent, hello) = tokio::join!(sent, app);
+        assert_eq!(sent, Err(NotTaken::NotReached));
+        // The first message of TLS, which says whom it wants to reach.
+        assert_eq!(hello.first(), Some(&0x16));
+        assert!(hello.windows(9).any(|piece| piece == b"localhost"));
+        assert!(!hello.windows(5).any(|piece| piece == b"token"));
+    }
+
+    #[tokio::test]
+    async fn an_app_is_asked_for_by_the_whole_address_that_it_gave() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let outgoing = outgoing("127.0.0.0/8, ::1");
+        let address = format!("http://localhost:{port}/a%20b/ended?of=wiki&x=%2F");
+        let sent = outgoing.send_form(&address, "token=abc".to_owned());
+        let answer = "HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n";
+        let (sent, read) = tokio::join!(sent, answers(&listener, answer));
+        assert_eq!(sent, Ok(()));
+        let first = "POST /a%20b/ended?of=wiki&x=%2F HTTP/1.1\r\n";
+        assert!(read.starts_with(first), "{read}");
+        let read = read.to_lowercase();
+        assert!(read.contains(&format!("\r\nhost: localhost:{port}\r\n")));
+        assert!(read.contains("\r\ncontent-length: 9\r\n"), "{read}");
     }
 
     #[tokio::test]

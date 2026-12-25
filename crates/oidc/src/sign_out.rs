@@ -1,9 +1,13 @@
 //! Signing out that begins at an app (OpenID Connect RP-Initiated Logout).
 //!
-//! An app that shows an ID token of ours says with it whose sign-in is to end. That sign-in to the app
-//! ends at once. The person is signed out of Hallkeep without being asked when it is they who sit at
-//! this browser; anyone else, and everyone whose app shows no token, is asked on a page of the
-//! sign-in pages, because any site can send a browser here.
+//! An app that shows an ID token of ours says with it which sign-in is to end. That sign-in to the app
+//! ends at once. The person is signed out of Hallkeep without being asked when it was begun with the
+//! session of this browser. Everyone else is asked on a page of the sign-in pages, because any site can
+//! send a browser here: also when it is the same person, whose token of another day or another browser
+//! somebody else may hold.
+//!
+//! A session that is over by its time is signed out of as well, for as long as a sign-in to an app that
+//! was begun with it goes on.
 //!
 //! They go back to the app only by an address that it registered, and by themselves only when an app
 //! showed whose it is. After the page that asks, the way back is a link: a page of ours may not send
@@ -17,7 +21,8 @@ use axum::extract::{Query, RawForm, RawQuery, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
 use hallkeep_core::{
-    CameFrom, ConnectedApp, OidcAddresses, PendingRequest, PersonId, RequestFault, Session,
+    CameFrom, ConnectedApp, OidcAddresses, PendingRequest, PersonId, RequestFault, SessionId,
+    ToSignOut,
 };
 use hallkeep_keys::{Cookies, TokenKind};
 use serde::{Deserialize, Serialize};
@@ -206,34 +211,38 @@ impl<S: Storage, P: Pages> App<S, P> {
         Ok(Ok(Asked { app, hint, address }))
     }
 
-    /// Who is signed in at this browser.
-    async fn session(&self, headers: &HeaderMap, issuer: &str) -> Result<Option<Session>, Failed> {
+    /// What there is at this browser to sign out of.
+    async fn to_sign_out(
+        &self,
+        headers: &HeaderMap,
+        issuer: &str,
+    ) -> Result<Option<ToSignOut>, Failed> {
         let cookie = Cookies::of(issuer).read(cookies(headers), TokenKind::Session);
         let Some(cookie) = cookie else {
             return Ok(None);
         };
-        let now = OffsetDateTime::now_utc();
-        let found = self.storage.session(*cookie.hash().as_bytes(), now).await;
+        let (cookie, now) = (*cookie.hash().as_bytes(), OffsetDateTime::now_utc());
+        let found = self.storage.to_sign_out(cookie, now).await;
         found.map_err(Failed::stored::<S>)
     }
 
-    /// Ends the sign-in that an ID token came with, and says whose it was.
+    /// Ends the sign-in that an ID token came with, and says with which session it was begun.
     async fn end_hinted(
         &self,
         app: &ConnectedApp,
         hint: &Hint,
-    ) -> Result<Option<PersonId>, Failed> {
+    ) -> Result<Option<SessionId>, Failed> {
         let found = self.storage.app_session(hint.sid, app.owner).await;
         let found = found.map_err(Failed::stored::<S>)?;
-        let Some((person, app_session, _)) =
-            found.filter(|(_, _, profile)| profile.subject == Some(hint.sub))
-        else {
+        let Some(known) = found.filter(|known| known.profile.subject == Some(hint.sub)) else {
             return Ok(None);
         };
         let now = OffsetDateTime::now_utc();
-        let ended = self.storage.sign_out_of_app(person, app_session, now).await;
-        ended.map_err(Failed::stored::<S>)?;
-        Ok(Some(person))
+        let ended = self
+            .storage
+            .sign_out_of_app(known.person, known.app_session, now);
+        ended.await.map_err(Failed::stored::<S>)?;
+        Ok(known.session)
     }
 
     async fn sign_out(
@@ -249,19 +258,20 @@ impl<S: Storage, P: Pages> App<S, P> {
                 return Err(self.wrong_sign_out(app.as_ref(), &wrong).await?);
             }
         };
-        let session = self.session(headers, &issuer).await?;
-        let whose = match (&asked.app, &asked.hint) {
+        // First, because a session that is over may have nothing left but the sign-in that this ends.
+        let here = self.to_sign_out(headers, &issuer).await?;
+        let begun_with = match (&asked.app, &asked.hint) {
             (Some(app), Some(hint)) => self.end_hinted(app, hint).await?,
             _ => None,
         };
-        match session {
-            Some(session) if whose != Some(session.person) => {
-                self.ask_first(headers, &issuer, from, session.person, &asked)
+        match here {
+            Some(here) if begun_with != Some(here.session) => {
+                self.ask_first(headers, &issuer, from, here.person, &asked)
                     .await
             }
-            Some(session) => {
+            Some(here) => {
                 let now = OffsetDateTime::now_utc();
-                let ended = self.storage.end_session(session.person, session.id, now);
+                let ended = self.storage.end_session(here.person, here.session, now);
                 ended.await.map_err(Failed::stored::<S>)?;
                 let mut response = self.go_back(&asked)?;
                 let cleared = Cookies::of(&issuer).clear(TokenKind::Session);
@@ -326,7 +336,7 @@ impl<S: Storage, P: Pages> App<S, P> {
     ) -> Result<Response, PageProblem> {
         let issuer = self.issuer().await?.ok_or(PageProblem::NotSetUp)?;
         // The page says that they are signed out, so it has to be so.
-        if self.session(headers, &issuer).await?.is_some() {
+        if self.to_sign_out(headers, &issuer).await?.is_some() {
             return redirect(&format!("{issuer}/sign-out"));
         }
         let Some(Query(asked)) = asked else {

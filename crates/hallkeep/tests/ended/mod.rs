@@ -222,7 +222,10 @@ async fn a_refresh_token_counts_once_in_time_and_for_its_own_app() {
     let why = async |page: &Page| noted(&server, page).await["why"].clone();
     assert_eq!(noted(&server, &page).await["by"], "Robin Vega");
     assert_eq!(why(&page).await, "refresh_of_another_app");
-    assert_eq!(why(&unknown).await, "refresh_unknown");
+    // Anybody can make one up, so nothing is written of it.
+    let written = server.database.value("SELECT count(*) FROM audit_log");
+    let written = written.await;
+    assert_eq!(unknown.json().get("reference"), None);
     let altered = support::altered(other["refresh_token"].as_str().unwrap());
     for wrong in [
         altered.as_str(),
@@ -231,8 +234,12 @@ async fn a_refresh_token_counts_once_in_time_and_for_its_own_app() {
     ] {
         let page = wiki.refresh(&server, &json!(wrong), &[]).await;
         assert_eq!(refused(&page), (400, grant.clone()));
-        assert_eq!(why(&page).await, "refresh_unknown");
+        assert_eq!(page.json().get("reference"), None);
     }
+    let now = server.database.value("SELECT count(*) FROM audit_log");
+    assert_eq!(now.await, written);
+    let unknown = "SELECT count(*) FROM audit_log WHERE details ->> 'why' = 'refresh_unknown'";
+    assert_eq!(server.database.value(unknown).await, "0");
     let page = wiki.refresh(&server, &json!(""), &[]).await;
     assert_eq!(refused(&page), (400, "invalid_request".to_owned()));
     // With another app's secret, and with none.
@@ -439,6 +446,54 @@ async fn signing_out_of_hallkeep_ends_the_sign_ins_to_apps() {
     lasting.next(&server, &kept).await;
 }
 
+/// The session at Hallkeep is long over, and the apps went on by themselves.
+#[tokio::test]
+async fn signing_out_after_days_ends_what_the_apps_kept_going() {
+    let server = Server::start().await;
+    let (_, mut passkey) = server.set_up().await;
+    let wiki = connect_offline(&server, "Wiki", true).await;
+    let crm = connect_offline(&server, "Crm", true).await;
+    for by_the_app in [false, true] {
+        let mut browser = server.browser();
+        browser.sign_in("/sign-in", &mut passkey).await;
+        let one = wiki.open(&server, &mut browser).await;
+        let two = crm.open(&server, &mut browser).await;
+        let away = "UPDATE sessions SET last_seen_at = now() - interval '20 days',
+            created_at = now() - interval '20 days', expires_at = now() - interval '1 day'
+            WHERE expires_at > now()";
+        server.database.run(away).await;
+        assert_eq!(browser.get("/apps").await.onward(), "/sign-in");
+        let one = wiki.next(&server, &one).await;
+        let two = crm.next(&server, &two).await;
+
+        if by_the_app {
+            // It is this browser's own, so nobody is asked.
+            let page = browser.get(&wiki.signing_out(&one, &[])).await;
+            assert!(page.header("location").starts_with(&bye(&wiki)));
+            assert!(!browser.cookies.contains_key(SESSION));
+        } else {
+            // To look at the page ends nothing, and it does not say who it was.
+            let page = browser.get("/sign-out").await;
+            assert_eq!(page.status, 200);
+            assert!(page.body.contains("Do you want to sign out?"));
+            assert!(page.body.contains("are still signed in"), "{}", page.body);
+            assert!(!page.body.contains("Robin"), "{}", page.body);
+            assert_eq!(browser.get("/oauth/signed-out").await.onward(), "/sign-out");
+            assert!(is_open(&server, &one).await);
+            let form = format!("form={}", page.form_token());
+            let to = browser.submit("/sign-out", form).await.onward();
+            assert_eq!(to, "/sign-in?signed-out");
+        }
+        for (app, tokens) in [(&wiki, &one), (&crm, &two)] {
+            assert!(!is_open(&server, tokens).await);
+            let (_, said) = app.refused(&server, tokens).await;
+            assert_eq!(said["why"], "refresh_over");
+        }
+        let after = browser.get("/sign-out").await.onward();
+        assert_eq!(after, "/sign-in?signed-out");
+    }
+}
+
 #[tokio::test]
 async fn an_app_gives_back_and_asks_about_its_own_tokens_only() {
     let server = Server::start().await;
@@ -575,6 +630,13 @@ async fn whoever_did_not_say_so_is_asked_before_they_are_signed_out() {
     let app = connect_offline(&server, "Wiki", true).await;
     let own = app.open(&server, &mut browser).await;
     let theirs = app.open(&server, &mut colleague).await;
+    // The same person at another browser, once while that goes on and once when it is over.
+    let mut elsewhere = server.browser();
+    elsewhere.sign_in("/sign-in", &mut passkey).await;
+    let open = app.open(&server, &mut elsewhere).await;
+    let over = app.open(&server, &mut elsewhere).await;
+    app.revoke(&server, over["refresh_token"].as_str().unwrap())
+        .await;
     let whole = format!("{}?state=a%26b", bye(&app));
     for (path, app_known) in [
         ("/oauth/sign-out".to_owned(), false),
@@ -589,6 +651,8 @@ async fn whoever_did_not_say_so_is_asked_before_they_are_signed_out() {
         ),
         // Someone else sits here than the app means.
         (app.signing_out(&theirs, &[]), true),
+        (app.signing_out(&open, &[]), true),
+        (app.signing_out(&over, &[]), true),
     ] {
         let mut browser = server.browser();
         browser.sign_in("/sign-in", &mut passkey).await;
@@ -623,6 +687,8 @@ async fn whoever_did_not_say_so_is_asked_before_they_are_signed_out() {
     // The one that the app named is signed out of the app all the same, and of nothing else.
     assert!(!is_open(&server, &theirs).await);
     assert_eq!(colleague.get("/apps").await.status, 200);
+    assert!(!is_open(&server, &open).await);
+    assert_eq!(elsewhere.get("/apps").await.status, 200);
     // Nobody at all is signed in: there is nothing to ask, and nowhere that they are sent.
     let path = app.signing_out(&own, &[("id_token_hint", "")]);
     let page = server.browser().get(&path).await;
@@ -771,6 +837,9 @@ async fn until_value(server: &Server, sql: &str, expected: &str) {
 
 const WAITS: &str = "SELECT count(*) FROM jobs WHERE done_at IS NULL";
 
+/// No pause is waited for: neither the job's nor that of the place it goes to.
+const NOW: &str = "UPDATE jobs SET next_at = now(); UPDATE silent_lines SET next_at = now()";
+
 /// The app checks what it is told as the standard says, and tries again when it could not take it.
 #[tokio::test]
 async fn an_app_is_told_of_an_end_until_it_has_heard_it() {
@@ -794,8 +863,8 @@ async fn an_app_is_told_of_an_end_until_it_has_heard_it() {
     )
     .await;
     told.answer.store(200, Ordering::SeqCst);
-    let now = "UPDATE jobs SET next_at = now()";
-    server.database.run(now).await;
+    until_value(&server, "SELECT count(*) FROM silent_lines", "1").await;
+    server.database.run(NOW).await;
     told.until(2).await;
     until_value(&server, WAITS, "0").await;
 
@@ -818,7 +887,17 @@ async fn an_app_is_told_of_an_end_until_it_has_heard_it() {
     }
     assert_ne!(ids[0], ids[1]);
     let log = server.logged().await;
-    assert!(log.contains("Work has to be done again later"), "{log}");
+    // Which app, what is wrong, and since when, in one place.
+    let mut lines = log.lines().filter(|line| line.contains(" WARN "));
+    let line = lines.next().unwrap();
+    for said in [
+        "An app could not be told that someone signed out, and it is tried again.",
+        "The app answered with 500 Internal Server Error",
+        "app=\"wiki\"",
+        "since=\"20",
+    ] {
+        assert!(line.contains(said), "{line}");
+    }
     assert!(!log.contains("eyJ") && !log.contains(id["sub"].as_str().unwrap()));
 }
 
@@ -899,16 +978,27 @@ async fn an_address_inside_is_not_reached_unless_the_operator_allows_it() {
         let tokens = app.open(&server, &mut browser).await;
         app.revoke(&server, tokens["refresh_token"].as_str().unwrap())
             .await;
+        // The first address failed a moment ago, and the app is not tried for a while.
+        server.database.run(NOW).await;
         let why = "SELECT coalesce(max(last_error), '') LIKE '%HALLKEEP_OUTGOING_NETWORKS%'
             FROM jobs WHERE done_at IS NULL";
         until_value(&server, why, "true").await;
-        let day = "UPDATE jobs SET next_at = now(), created_at = now() - interval '1 day'";
+        let day = "UPDATE jobs SET created_at = now() - interval '1 day'";
         server.database.run(day).await;
+        server.database.run(NOW).await;
         until_value(&server, WAITS, "0").await;
     }
-    let noted = "SELECT count(*) FROM audit_log WHERE kind = 'sign_out_not_told'
-        AND organization_id IS NOT NULL AND actor = 'system'";
-    until_value(&server, noted, "2").await;
+    let noted = "SELECT count(*) || ' ' || bool_and((details -> 'given_up')::boolean
+            AND details ->> 'why' LIKE '%not public%' AND details -> 'since' IS NOT NULL)
+        FROM audit_log WHERE kind = 'sign_out_not_told' AND organization_id IS NOT NULL
+            AND actor = 'system'";
+    until_value(&server, noted, "2 true").await;
+    // Whoever looks after the app reads there what is wrong, and no more about the network.
+    let log = server
+        .database
+        .value("SELECT string_agg(details::text, ' ') FROM audit_log")
+        .await;
+    assert!(!log.contains("127.0.0.1:"), "{log}");
     assert_eq!(told.names(), [""; 0]);
 }
 
