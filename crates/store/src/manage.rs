@@ -806,6 +806,8 @@ pub(crate) fn role_in(row: &PgRow, column: &str) -> Result<Role> {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use hallkeep_core::{
         Maker, Organizations, ProofRow, Proven, SecondStep, SessionId, Sessions, SignedInBy,
         decide_inside, decide_key,
@@ -1011,8 +1013,9 @@ pub(crate) mod tests {
     }
 
     /// A change is halfway when what lets its maker act ends. Whoever is told that it ended finds the
-    /// change saved by then, or it never is.
-    async fn ends_during_a_change(end: End) {
+    /// change saved by then, or it never is. The fixture comes back to be dropped when all cases are done,
+    /// see [`crate::testing::TestDatabase`].
+    async fn ends_during_a_change(end: End) -> Fixture {
         let fixture = Fixture::create().await;
         let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
         let (now, operator) = (OffsetDateTime::now_utc(), Acting::operator(a.organization));
@@ -1031,6 +1034,7 @@ pub(crate) mod tests {
         let mut holder = hold(&fixture, format!("apps WHERE id = '{}'", a.app)).await;
         let (change, other) = (titled("Other"), another(&fixture).await);
         let change = other.change_app(&by, &app, None, &change, now);
+        let answered = AtomicBool::new(false);
         let ending = async {
             database.until_one_waits().await;
             let by_operator = &operator;
@@ -1062,11 +1066,14 @@ pub(crate) mod tests {
                 End::SignedOut => store.end_session(admin.person, admin.session, now).await,
             }
             .unwrap();
-            database.value(title.clone()).await
+            let when_told = database.value(title.clone()).await;
+            answered.store(true, Ordering::SeqCst);
+            when_told
         };
         let release = async {
-            database.until_one_waits().await;
-            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            // Only when the end waits for the change as well, or was answered while that still waits.
+            let is_answered = || answered.load(Ordering::SeqCst);
+            database.until_waiting(2, is_answered).await;
             holder.execute("ROLLBACK").await.unwrap();
         };
         let (_, when_told, ()) = tokio::join!(change, ending, release);
@@ -1075,19 +1082,18 @@ pub(crate) mod tests {
         let late = store.change_app(&by, &app, None, &change, now).await;
         let refused = Err(Error::NotAllowed(NotAllowed::Permission));
         assert_eq!(late.map(drop), refused, "{end:?}");
+        fixture
     }
 
     #[tokio::test]
     async fn nothing_is_saved_by_someone_after_the_answer_that_they_ended() {
-        tokio::join!(
+        let _until_all_are_done = tokio::join!(
             ends_during_a_change(End::Key),
             ends_during_a_change(End::Agent),
             ends_during_a_change(End::Role),
             ends_during_a_change(End::Membership),
             ends_during_a_change(End::Disabled),
             ends_during_a_change(End::SignedOut),
-        );
-        tokio::join!(
             ends_during_a_change(End::MakersRole),
             ends_during_a_change(End::MakersMembership),
             ends_during_a_change(End::MakerDisabled),
