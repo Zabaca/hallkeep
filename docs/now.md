@@ -7,7 +7,7 @@ Rewritten by the lead at each step. Git wins where they disagree.
 | Ticket | Branch | Worktree | Agent | State |
 |---|---|---|---|---|
 | 10b | `10b-limits`, PR 19 | `../hallkeep-wt/10b` | hk-b10b; two reviewers | CI |
-| 11 | `11-oidc-complete`, PR 18 | `../hallkeep-wt/11` | hk-b11, also asked for a claim `organization` (which one the person came through; 15 may need it as a header); two reviewers (it decides what a sign-out ends) | CI |
+| 11 | `11-oidc-complete`, PR 18 at 60ebc8a | `../hallkeep-wt/11` | built by hk-b11, green; hk-r11-1 reads refresh and protocol, hk-r11-2 signing out, jobs and what we send out. hk-b11 also adds a claim `organization`, which gets a short look of its own | review |
 | 14 | `14-organization-api`, PR 16 | `../hallkeep-wt/14` | hk-b14, first fix round, both reviews hold: a refused offer names who refused; a lowered owner came back with their own key (decided: a key never does more than its maker may now); rules judged by an old role; an export outlives access. Then hk-r14-1 and hk-r14-2 look again | fixing |
 | 15 | `15-front-check`, PR 17 | `../hallkeep-wt/15` | hk-b15, first fix round. Review 1 (outside): merge. Review 2 (inside): hold, another organization got in through an app's own proxy when a front check is known by network only. Decided: a proxy always has a key. Then hk-r15-2 looks again | fixing |
 
