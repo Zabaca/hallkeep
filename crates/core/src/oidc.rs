@@ -70,6 +70,48 @@ pub struct ConnectedApp {
     pub offline_access: bool,
 }
 
+/// This machine, as an app on it may name it. The name `localhost` is not here: it can be made to
+/// mean another machine (RFC 8252, 8.3).
+const THIS_MACHINE: [&str; 2] = ["http://127.0.0.1", "http://[::1]"];
+
+/// Whether an app that has these addresses may have people sent to this one. It is compared as the text
+/// it is, and never taken apart, because a browser and a server do not take every address apart in the
+/// same way.
+///
+/// An app without a secret, which is what `public` says, runs on the person's own machine and takes
+/// whatever port is free, so for it alone the port of [`THIS_MACHINE`] is not compared (RFC 8252, 7.3).
+pub fn may_return_to(registered: &[String], public: bool, sent: &str) -> bool {
+    registered.iter().any(|registered| {
+        registered == sent
+            || public && without_port(registered).is_some_and(|one| without_port(sent) == Some(one))
+    })
+}
+
+/// The address as it is to be registered: without the port, where that is not compared.
+pub fn to_register(sent: &str, public: bool) -> String {
+    let free = without_port(sent).filter(|_| public);
+    free.map_or_else(
+        || sent.to_owned(),
+        |(machine, path)| format!("{machine}{path}"),
+    )
+}
+
+/// The two sides of the port in an address on this machine. None for any other address.
+pub(crate) fn without_port(address: &str) -> Option<(&str, &str)> {
+    THIS_MACHINE.iter().find_map(|machine| {
+        let rest = address.strip_prefix(machine)?;
+        let after = match rest.strip_prefix(':') {
+            Some(port) => {
+                let after = port.trim_start_matches(|letter: char| letter.is_ascii_digit());
+                port.strip_suffix(after)?.parse::<u16>().ok()?;
+                after
+            }
+            None => rest,
+        };
+        (after.is_empty() || after.starts_with(['/', '?'])).then_some((*machine, after))
+    })
+}
+
 /// The names of the claims an app is to get in each place.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClaimsAsked {
@@ -120,8 +162,9 @@ pub struct CodeOf {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CameAs {
     pub person: PersonId,
-    /// None when they had not come through any yet.
-    pub through: Option<OrganizationId>,
+    /// The one they came through, or the one they could have come through when the request was wrong
+    /// before that was settled. Someone who could come through none is not told to any.
+    pub through: OrganizationId,
 }
 
 /// A sign-in to an app with what the app was given for it, which each token for it is made of.
@@ -213,6 +256,14 @@ pub trait Connections: AccessStorage {
         hash: [u8; 32],
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<CodeTaken, Self::Error>> + Send;
+
+    /// Whose code this is, if it is one of this app's. It is not used up. This is for the log only: an
+    /// app that has not shown who it is is told nothing of it.
+    fn code_of(
+        &self,
+        app: AppId,
+        hash: [u8; 32],
+    ) -> impl Future<Output = Result<Option<CodeOf>, Self::Error>> + Send;
 
     /// Ends a sign-in to an app, and with it all that rests on it.
     fn end_app_session(

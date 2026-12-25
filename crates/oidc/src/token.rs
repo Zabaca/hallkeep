@@ -8,8 +8,8 @@ use axum::{Extension, Json};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use hallkeep_core::{
-    AppSignIn, AskedAt, Attempt, CameFrom, CodeRow, CodeTaken, ConnectedApp, Granted, Missing,
-    Reason, RequestFault, Try, decide_again,
+    AppSignIn, AskedAt, Attempt, CameFrom, CodeOf, CodeRow, CodeTaken, ConnectedApp, Granted,
+    Missing, Reason, RequestFault, Try, decide_again,
 };
 use hallkeep_keys::{
     Binding, Keys, RandomToken, TokenHash, TokenKind, TokenType, code_challenge, new_reference,
@@ -161,6 +161,10 @@ pub async fn exchange<S: Storage, P: Pages>(
     let app = app.at(AskedAt::Token);
     let issuer = app.issuer().await?.ok_or(AppProblem::NotSetUp)?;
     let sent = app.read(sent, PARAMETERS).await?;
+    let app = match sent.get("grant_type") {
+        Some("refresh_token") => app.at(AskedAt::Refresh),
+        _ => app,
+    };
     let caller = app.caller(from, &headers, &sent).await?;
     let refuse = |wrong| app.wrong(Some(&caller), wrong);
     match sent.get("grant_type") {
@@ -386,7 +390,8 @@ impl<S: Storage, P: Pages> App<S, P> {
         }
         let Some(app) = self.app(Some(&credentials.client_id)).await? else {
             let wrong = Wrong::new(RequestFault::AppUnknown, "invalid_client", WRONG);
-            return Err(self.wrong(None, wrong.sent(&credentials.client_id)).await);
+            let wrong = wrong.sent_client_id(&credentials.client_id);
+            return Err(self.wrong(None, wrong).await);
         };
         let hash = |secret: &str| {
             let hash = TokenHash::of_presented(TokenKind::AppSecret, secret);
@@ -403,7 +408,35 @@ impl<S: Storage, P: Pages> App<S, P> {
             (Some(_), Some(_)) => not_proven(WRONG).sent("a wrong secret"),
             (None, Some(_)) => not_proven(WRONG).sent("a secret, and the app has none"),
         };
+        let wrong = match self.sign_in_behind(&app, sent).await? {
+            Some(of) => wrong.about(of),
+            None => wrong,
+        };
         Err(self.wrong(Some(&app), wrong).await)
+    }
+
+    /// The sign-in that an app came for which has not shown who it is. Only whoever has a code or a
+    /// refresh token of the app can name one, and nothing is used up or told of it: without this, a
+    /// wrong secret would be nobody's, and the person would seem to have been let in.
+    async fn sign_in_behind(
+        &self,
+        app: &ConnectedApp,
+        sent: &Parameters,
+    ) -> Result<Option<CodeOf>, Failed> {
+        let hash = |kind, name| {
+            let hash = TokenHash::of_presented(kind, sent.get(name)?).ok()?;
+            Some(*hash.as_bytes())
+        };
+        if let Some(code) = hash(TokenKind::Code, "code") {
+            let of = self.storage.code_of(app.app.id, code).await;
+            return of.map_err(Failed::stored::<S>);
+        }
+        let Some(token) = hash(TokenKind::Refresh, "refresh_token") else {
+            return Ok(None);
+        };
+        let row = self.storage.refresh_token(token).await;
+        let row = row.map_err(Failed::stored::<S>)?;
+        Ok(row.filter(|row| row.app == app.app.id).map(|row| row.of))
     }
 
     async fn tokens(

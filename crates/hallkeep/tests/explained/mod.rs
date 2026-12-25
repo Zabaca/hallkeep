@@ -1109,6 +1109,394 @@ async fn an_address_that_is_nearly_right_is_put_beside_the_right_one() {
     }
 }
 
+#[tokio::test]
+async fn a_stranger_has_no_command_printed_about_someone_who_got_in() {
+    let mut world = World::new().await;
+    world.tokens().await;
+    let mut stranger = world.server.browser();
+    let id = world.wiki.client_id.clone();
+    let guess = [
+        ("grant_type", "authorization_code"),
+        ("code", "x"),
+        ("client_id", id.as_str()),
+        ("client_secret", "guess"),
+    ];
+    let mut wrong = Vec::new();
+    for what in ["no pkce", "secret", "address"] {
+        match what {
+            "no pkce" => {
+                let without = [("code_challenge", ""), ("code_challenge_method", "")];
+                stranger.get(&world.wiki.asking(&without)).await;
+            }
+            "secret" => {
+                stranger.send_form("/oauth/token", &guess).await;
+            }
+            _ => {
+                let to = [("redirect_uri", "https://wiki.example.com/pages/mallory")];
+                stranger.get(&world.wiki.asking(&to)).await;
+            }
+        }
+        let told = world.helper.explain(ROBIN);
+        if told.said.contains("Robin Vega did not get into") || told.said.contains("\n  hallkeep ")
+        {
+            wrong.push((what, told.said));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[tokio::test]
+async fn what_a_stranger_sent_is_not_said_of_robin() {
+    let world = World::new().await;
+    let made_up = [("redirect_uri", "https://other.example.net/callback")];
+    let mut stranger = world.server.browser();
+    let page = stranger.get(&world.wiki.asking(&made_up)).await;
+    let told = world.helper.explain(ROBIN);
+    assert!(
+        !told.said.contains("Robin Vega did not get into Wiki"),
+        "{}",
+        told.said
+    );
+    // It is told apart, as nobody's.
+    let reference = reference_in(&page).unwrap();
+    assert_eq!(told.code(), "opened");
+    told.has(&[
+        "Wiki has also been turned away without it being known who came",
+        "Anyone can send such a request",
+        &reference,
+    ]);
+    let told = world.helper.explain(&reference);
+    told.has(&["It is not known who sent this", "need not be its own"]);
+    assert_eq!(told.json["person"], Value::Null);
+}
+
+/// What makes an app less safe, or stops it, is no way to mend what works. Said by reference as well,
+/// where somebody else may have sent the request.
+#[tokio::test]
+async fn nothing_is_to_be_changed_about_an_app_that_works() {
+    let mut world = World::new().await;
+    for (why, shown) in [
+        (RequestFault::PkceMissing, "with PKCE since"),
+        (RequestFault::AppNotProven, "the right secret since"),
+        (RequestFault::RedirectAddress, "with an address that it has"),
+    ] {
+        let reference = reference_in(&world.does(why).await).unwrap();
+        let before = world.helper.explain(&reference);
+        assert!(!before.commands().is_empty(), "{}", before.said);
+        world.tokens().await;
+        let after = world.helper.explain(&reference);
+        assert_eq!(after.commands(), [""; 0], "{}", after.said);
+        assert_eq!(after.who_mends(), "app_keeper");
+        after.has(&["There is nothing to change here", shown]);
+    }
+    // One that got people in before is said to have.
+    let mut stranger = world.server.browser();
+    let without = [("code_challenge", ""), ("code_challenge_method", "")];
+    let page = stranger.get(&world.wiki.asking(&without)).await;
+    let told = world.helper.explain(&reference_in(&page).unwrap());
+    told.has(&[
+        "Wiki got people in before it",
+        "Before you change anything",
+        "takes away what protects",
+    ]);
+    // Set in another way since, it says nothing that it worked before that.
+    world.tokens().await;
+    let is_offered = |world: &World| {
+        let told = world.helper.explain(&reference_in(&page).unwrap());
+        !told.commands().is_empty()
+    };
+    assert!(!is_offered(&world));
+    world.helper.good("hallkeep app change wiki --title Pages");
+    assert!(is_offered(&world));
+    world.helper.good("hallkeep app change wiki --title Wiki");
+    // A code that was given and then found wrong is no time at which it worked.
+    let code = world.code().await;
+    let other = [("code_verifier", "x".repeat(43))];
+    let other = other.each_ref().map(|(name, one)| (*name, one.as_str()));
+    assert_eq!(world.exchange(&code, &other).await.status, 400);
+    assert!(is_offered(&world));
+}
+
+#[tokio::test]
+async fn a_hidden_letter_is_not_mended() {
+    let mut world = World::new().await;
+    let sent = format!("{}\u{200b}", world.wiki.redirect);
+    let page = world.asks(&[("redirect_uri", &sent)]).await;
+    let told = world.helper.explain(&reference_in(&page).unwrap());
+    assert_eq!(told.json["mended"], false, "{}", told.said);
+    assert_eq!(world.helper.explain(ROBIN).code(), "redirect_address");
+}
+
+/// Of an address that is not kept whole it is never said that it is there now, nor that it is not.
+#[tokio::test]
+async fn an_address_that_was_added_is_told_as_far_as_it_is_known() {
+    let mut world = World::new().await;
+    let right = world.wiki.redirect.clone();
+    let sent = format!("{right}?tenant=hush");
+    let page = world.asks(&[("redirect_uri", &sent)]).await;
+    let reference = reference_in(&page).unwrap();
+    let told = world.helper.explain(&reference);
+    told.has(&["?tenant=...", "something was left out", "app change wiki"]);
+    assert_eq!(told.commands(), [""; 0]);
+    let add = |sent: &str| {
+        let line = format!("hallkeep app change wiki --redirect '{right}' --redirect '{sent}'");
+        world.helper.good(&line)
+    };
+    add(&format!("{right}/other"));
+    let told = world.helper.explain(&reference);
+    told.has(&["Set the address in Wiki to"]);
+    add(&sent);
+    let told = world.helper.explain(&reference);
+    assert_eq!(told.json["mended"], false);
+    told.has(&["An address like the one that was sent was added since"]);
+}
+
+/// There is no command for what the API would refuse, nor for an address that leads somewhere else than
+/// it looks.
+#[tokio::test]
+async fn an_address_is_offered_only_when_it_can_be_added() {
+    let mut world = World::new().await;
+    for sent in [
+        "/callback/../admin",
+        "/callback/%2e%2e/admin",
+        "/callback/%252e%252e",
+        "/callback%2f..%2fadmin",
+        "/callback%20",
+        "/callback/caf\u{e9}",
+        "/callback*",
+        "/callback;a=b",
+    ] {
+        let sent = format!("https://wiki.example.com{sent}");
+        let page = world.asks(&[("redirect_uri", &sent)]).await;
+        let told = world.helper.explain(&reference_in(&page).unwrap());
+        assert_eq!(told.commands(), [""; 0], "{sent}: {}", told.said);
+        assert_eq!(told.who_mends(), "app_keeper");
+    }
+    let slash = format!("{}/", world.wiki.redirect);
+    let page = world.asks(&[("redirect_uri", &slash)]).await;
+    let reference = reference_in(&page).unwrap();
+    assert_eq!(world.helper.explain(&reference).commands().len(), 1);
+    // It has as many as it may.
+    let all = "UPDATE oidc_connections SET redirect_addresses = redirect_addresses
+        || ARRAY(SELECT 'https://wiki.example.com/' || n FROM generate_series(1, 49) n)
+        WHERE client_id = ";
+    world
+        .run(&format!("{all} '{}'", world.wiki.client_id))
+        .await;
+    let told = world.helper.explain(&reference);
+    assert_eq!(told.commands(), [""; 0], "{}", told.said);
+}
+
+/// An app on the person's own machine takes whatever port is free.
+#[tokio::test]
+async fn the_port_of_an_app_on_ones_own_machine_is_no_mistake() {
+    let world = World::new().await;
+    let made = world
+        .helper
+        .good("hallkeep app add shell --public --redirect http://127.0.0.1/callback --json");
+    let made: Value = serde_json::from_str(&made).unwrap();
+    let shell = App {
+        id: made["id"].as_str().unwrap().parse().unwrap(),
+        client_id: made["settings"]["client_id"].as_str().unwrap().to_owned(),
+        secret: None,
+        redirect: "http://127.0.0.1/callback".to_owned(),
+    };
+    let sent = [("redirect_uri", "http://127.0.0.1:5123/callback/")];
+    let page = world.server.browser().get(&shell.asking(&sent)).await;
+    let reference = reference_in(&page).unwrap();
+    let told = world.helper.explain(&reference);
+    let differences = told.json["compared"]["differences"].as_array().unwrap();
+    assert_eq!(differences.len(), 1, "{}", told.said);
+    assert_eq!(differences[0]["what"], "slash_at_end");
+    // Registered without the port, it is the same address.
+    told.has(&["--redirect http://127.0.0.1/callback/\n"]);
+    world.helper.mends(&told);
+    let told = world.helper.explain(&reference);
+    assert_eq!(told.json["mended"], true, "{}", told.said);
+    assert!(!told.said.contains("Before you change anything"));
+}
+
+#[tokio::test]
+async fn a_wrong_secret_is_still_the_reason_a_minute_later() {
+    let mut world = World::new().await;
+    world.does(RequestFault::AppNotProven).await;
+    world
+        .run("UPDATE auth_codes SET expires_at = now() - interval '1 second' WHERE used_at IS NULL")
+        .await;
+    let told = world.helper.explain(ROBIN);
+    assert_eq!(told.code(), "app_not_proven", "{}", told.said);
+}
+
+/// The same for a refresh token. One of another app says nothing here, and a code is not used up by
+/// whoever has no secret.
+#[tokio::test]
+async fn a_wrong_secret_belongs_to_whoever_the_app_came_for() {
+    let mut world = World::new().await;
+    let tokens = world.tokens().await;
+    let theirs = world.crm.open(&world.server, &mut world.browser).await;
+    let right = world.wiki.secret.replace("a wrong one".to_owned());
+    for (tokens, is_known) in [(&tokens, true), (&theirs, false)] {
+        let page = world.refresh(tokens, &[]).await;
+        let told = world.helper.explain(&reference_in(&page).unwrap());
+        assert_eq!(told.code(), "app_not_proven");
+        assert_eq!(told.json["person"].is_null(), !is_known, "{}", told.said);
+        // They had been let in before, and it is not said that they were not.
+        assert!(!told.said.contains("did not get into"), "{}", told.said);
+        if is_known {
+            told.has(&[
+                "Robin Vega was in Wiki",
+                "exchanged the code for its tokens",
+            ]);
+        }
+    }
+    let code = world.code().await;
+    assert_eq!(world.exchange(&code, &[]).await.status, 401);
+    world.wiki.secret = right;
+    assert_eq!(world.exchange(&code, &[]).await.status, 200);
+}
+
+#[tokio::test]
+async fn nobody_is_sent_to_themselves_for_an_app_they_removed() {
+    let mut world = World::new().await;
+    let page = world.does(RequestFault::RedirectAddress).await;
+    let reference = reference_in(&page).unwrap();
+    world.run("DELETE FROM access").await;
+    let mut browser = world.browser.clone();
+    let no_access = reference_in(&world.sees_no(&mut browser).await).unwrap();
+    world.helper.good("hallkeep app remove wiki");
+    let told = world.helper.explain(&reference);
+    assert_ne!(told.who_mends(), "other_organization", "{}", told.said);
+    assert_eq!(told.commands(), [""; 0], "{}", told.said);
+    let told = world.helper.explain(&no_access);
+    assert_eq!(told.commands(), [""; 0], "{}", told.said);
+    told.has(&["Wiki was removed", "add it again"]);
+}
+
+#[tokio::test]
+async fn what_ended_the_sign_in_is_what_is_mended() {
+    let mut world = World::new().await;
+    let tokens = world.tokens().await;
+    world
+        .helper
+        .good("hallkeep access remove --app wiki --person robin@example.com");
+    let page = world.refresh(&tokens, &[]).await;
+    let told = world.helper.explain(&reference_in(&page).unwrap());
+    assert!(
+        !told.said.contains("Nothing is set up wrong"),
+        "{}",
+        told.said
+    );
+    assert!(!told.commands().is_empty());
+    // It is what stands in the way now, and once that is done the same person gets in.
+    world.helper.mends(&told);
+    world.tokens().await;
+}
+
+/// The same for whatever else took it away. The app's own mistake is still told as that.
+#[tokio::test]
+async fn what_stands_in_the_way_now_is_what_there_is_to_do() {
+    let mut world = World::new().await;
+    let slash = world.does(RequestFault::RedirectAddress).await;
+    let slash = reference_in(&slash).unwrap();
+    let tokens = world.tokens().await;
+    world
+        .helper
+        .good("hallkeep app change wiki --enabled false");
+    let page = world.refresh(&tokens, &[]).await;
+    let over = reference_in(&page).unwrap();
+    let told = world.helper.explain(&over);
+    assert_eq!(told.commands(), ["hallkeep app change wiki --enabled true"]);
+    let told = world.helper.explain(&slash);
+    assert_eq!(told.code(), "redirect_address");
+    told.has(&[
+        "it would stop at something else. Wiki was turned off",
+        "hallkeep explain --person",
+        "says what to do about that",
+    ]);
+    world.helper.good("hallkeep app change wiki --enabled true");
+    world
+        .run("UPDATE memberships SET ended_at = now() WHERE name = 'Robin Vega'")
+        .await;
+    let told = world.helper.explain(&over);
+    told.has(&["membership of Robin Vega", "invite them again"]);
+    assert!(!told.said.contains("Nothing is set up wrong"));
+}
+
+#[tokio::test]
+async fn the_owner_is_not_told_who_could_only_come_through_another_organization() {
+    let mut world = World::new().await;
+    let theirs = world.wiki.open(&world.server, &mut world.colleague).await;
+    let session = RandomToken::new(TokenKind::Session).unwrap();
+    let sql = include_str!("../../../../tests/front-check/another-organization.sql");
+    let sql = sql.replace("{session}", session.expose());
+    world
+        .run(&format!(
+            "{sql}; INSERT INTO memberships (id, organization_id, person_id, name, address)
+            SELECT gen_random_uuid(), o.id, m.person_id, m.name, m.address
+            FROM organizations o, memberships m
+            WHERE o.name = 'southwind' AND m.name = 'Robin Vega';
+            DELETE FROM app_organizations WHERE app_id = (SELECT id FROM apps WHERE name = 'wiki');
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+            SELECT a.organization_id, a.id, o.id FROM apps a, organizations o
+            WHERE a.name = 'wiki' AND o.name = 'southwind'"
+        ))
+        .await;
+    let hint = theirs["id_token"].as_str().unwrap();
+    let path = world.wiki.asking(&[("id_token_hint", hint)]);
+    let page = through_sign_in(&mut world.browser, &mut world.passkey, &path).await;
+    let reference = reference_in(&page).unwrap();
+    let told = world.helper.explain(&reference);
+    assert_eq!(told.json["person"], Value::Null, "{}", told.said);
+
+    // The one that they could come through is told, and not what the app sent.
+    let there = [
+        "key",
+        "create",
+        "--owner",
+        "--organization",
+        "southwind",
+        "--json",
+    ];
+    let (good, made) = support::run(&world.server.database, &there);
+    assert!(good, "{made}");
+    let there = Helper::with(&world.server, &serde_json::from_str(&made).unwrap());
+    let slash = world.does(RequestFault::RedirectAddress).await;
+    for reference in [reference, reference_in(&slash).unwrap()] {
+        let told = there.explain(&reference);
+        assert_eq!(told.json["person"]["name"], "Robin Vega", "{}", told.said);
+        assert!(!told.said.contains("/callback"), "{}", told.said);
+        // Where it leads for what stands in the way there.
+        if let Some((_, link)) = told.said.split_once("\"hallkeep explain --person") {
+            let (link, _) = link.split_once('"').unwrap();
+            let there = there.explain(&format!("--person{link}"));
+            assert_eq!(there.commands().len(), 1, "{}", there.said);
+        } else {
+            assert_eq!(told.commands().len(), 1, "{}", told.said);
+        }
+        let here = world.helper.explain(&reference);
+        assert_eq!(here.json["person"], Value::Null, "{}", here.said);
+    }
+}
+
+/// An app that has its two values the wrong way round sends its secret as the client_id.
+#[tokio::test]
+async fn a_secret_in_the_place_of_the_client_id_is_not_kept() {
+    let world = World::new().await;
+    let mut browser = world.browser.clone();
+    let swapped = [("client_id", "a wrong one")];
+    browser.get(&world.wiki.asking(&swapped)).await;
+    browser.get("/oauth/sign-out?client_id=a+wrong+one").await;
+    let form = [
+        ("grant_type", "authorization_code"),
+        ("client_id", "a wrong one"),
+        ("client_secret", world.wiki.client_id.as_str()),
+    ];
+    assert_eq!(browser.send_form("/oauth/token", &form).await.status, 401);
+    let kept = "SELECT count(*) FROM audit_log WHERE details ->> 'why' = 'app_unknown'";
+    assert_eq!(world.server.database.value(kept).await, "3");
+    nothing_secret_is_kept(&world).await;
+}
+
 /// Nobody is kept from an answer because it could not be written down.
 #[tokio::test]
 async fn what_cannot_be_written_down_is_answered_all_the_same() {
@@ -1261,6 +1649,19 @@ async fn a_test_sign_in_finds_what_the_app_asks_for_wrongly() {
             vec![("redirect_uri", slash.as_str())],
         ),
         (RequestFault::RedirectAddress, vec![("redirect_uri", "")]),
+        // Only what was there is tried, and nothing made up for the rest.
+        (
+            RequestFault::RedirectAddress,
+            vec![
+                ("redirect_uri", ""),
+                ("response_type", ""),
+                ("scope", ""),
+                ("state", ""),
+                ("nonce", ""),
+                ("code_challenge", ""),
+                ("code_challenge_method", ""),
+            ],
+        ),
         (RequestFault::Unreadable, vec![("response_type", "")]),
         (RequestFault::Unreadable, vec![("claims", "<b>")]),
         (RequestFault::NotSupported, vec![("response_type", "token")]),
@@ -1299,6 +1700,36 @@ async fn a_test_sign_in_finds_what_the_app_asks_for_wrongly() {
         assert!(!page.body.contains("would be told of you"));
         assert_eq!(everything(&world.server).await, before);
     }
+    // Sent twice, which is wrong with each of them, also for someone who has to sign in first.
+    for twice in [
+        "nonce=a",
+        "state=a",
+        "response_mode=query&response_mode=query",
+    ] {
+        let sent = format!("{}&{twice}", world.wiki.asking(&[]));
+        let real = world.browser.get(&sent).await;
+        let told = world.helper.explain(&reference_in(&real).unwrap());
+        assert_eq!(told.code(), "unreadable", "{twice}");
+        let link = world.try_link(&format!("--sent '{ISSUER}{sent}'"));
+        let mut new = world.server.browser();
+        let sign_in = new.get(&link).await.onward();
+        let done = new.sign_in(&sign_in, &mut world.passkey).await.onward();
+        for page in [world.tries(&mut browser, &link).await, new.get(&done).await] {
+            assert!(
+                page.body.contains("was sent twice"),
+                "{twice}: {}",
+                page.body
+            );
+        }
+    }
+    let sent = world
+        .wiki
+        .asking(&[])
+        .replace("redirect_uri", "redirect_url");
+    let said = world
+        .helper
+        .good(&format!("hallkeep try wiki --sent '{ISSUER}{sent}'"));
+    assert!(said.contains("Wiki sent redirect_url. "), "{said}");
     let sent = world.wiki.asking(&[]);
     let link = world.try_link(&format!("--sent '{ISSUER}{sent}'"));
     let page = world.tries(&mut browser, &link).await;

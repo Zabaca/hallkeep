@@ -460,7 +460,8 @@ async fn someone_in_two_organizations_acts_in_the_one_they_name() {
 async fn nobody_can_tell_whether_something_of_another_organization_exists() {
     let api = Api::start().await;
     let (a, b) = (&api.fixture.a, &api.fixture.b);
-    let admin_b = api.admin(b).await;
+    // One for each, because a caller may ask for only so much at once.
+    let callers = [("org-a", api.admin(b).await), ("org-b", api.admin(b).await)];
     let theirs = api.ids(a).await;
     let nowhere = theirs
         .keys()
@@ -470,14 +471,14 @@ async fn nobody_can_tell_whether_something_of_another_organization_exists() {
         .iter()
         .filter(|route| route.needs().is_some())
     {
-        for organization in ["org-a", "org-b"] {
+        for (organization, admin_b) in &callers {
             let answers = [&theirs, &nowhere].map(|ids| asked(route, ids, organization));
             if answers[0] == answers[1] {
                 continue;
             }
             let mut said = Vec::new();
             for asked in answers {
-                let answer = api.ask(&route.method, &asked, &admin_b).await;
+                let answer = api.ask(&route.method, &asked, admin_b).await;
                 let mut answer = answer.json();
                 answer["reference"] = Value::Null;
                 let mut text = answer.to_string();

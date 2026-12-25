@@ -168,7 +168,7 @@ impl<S: Storage, P: Pages> App<S, P> {
         };
         let came_as = Some(CameAs {
             person: of.person,
-            through: Some(of.organization),
+            through: of.organization,
         });
         let owner = Some(caller.owner);
         let noted = self

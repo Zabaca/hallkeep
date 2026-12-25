@@ -30,18 +30,28 @@ use crate::redirect::is_allowed;
 use crate::wanted::Wanted;
 use crate::{App, Pages, Storage, TRIED};
 
-/// The parameters that mean something here. The others are the app's own, say whom it means, or are for
-/// a page that it does not get to.
+/// Says that the other parameters are what the app sent, and that what is not there was missing. Without
+/// it, a request with nothing but the client_id would be taken for one to be made up.
+const AS_SENT: &str = "as_sent";
+
+/// Those of an authorization request, because what is wrong with any of them is wrong with the request,
+/// and the one of our own.
 const PARAMETERS: &[&str] = &[
+    AS_SENT,
     "client_id",
     "redirect_uri",
     "response_type",
     "response_mode",
     "scope",
+    "state",
+    "nonce",
     "code_challenge",
     "code_challenge_method",
     "prompt",
     "max_age",
+    "id_token_hint",
+    "login_hint",
+    "acr_values",
     "claims",
     "request",
     "request_uri",
@@ -91,11 +101,13 @@ pub struct TrialFault {
     pub compared: Option<Compared>,
 }
 
-impl From<Wrong> for TrialFault {
-    fn from(wrong: Wrong) -> Self {
+impl TrialFault {
+    fn of(wrong: Wrong, app: &ConnectedApp) -> Self {
         let (sent, allowed) = wrong.beside();
         let compared = match (wrong.why, sent) {
-            (RequestFault::RedirectAddress, Some(sent)) => compare(sent, allowed),
+            (RequestFault::RedirectAddress, Some(sent)) => {
+                compare(sent, allowed, app.secret.is_none())
+            }
             _ => None,
         };
         Self {
@@ -153,13 +165,16 @@ fn read(sent: &Parameters, app: &ConnectedApp) -> Result<(Wanted, String), Wrong
     Ok((Wanted::read(sent, app)?, address.to_owned()))
 }
 
-/// What is kept of it. A parameter that could not be read is one that was not sent.
+/// What is kept of it. A parameter that could not be read is kept as one that still cannot be: twice.
 fn written(sent: &Parameters) -> String {
     let mut query = form_urlencoded::Serializer::new(String::new());
     for name in PARAMETERS {
         if let Some(value) = sent.get(name) {
             query.append_pair(name, value);
         }
+    }
+    for name in sent.faulty() {
+        query.append_pair(name, "twice").append_pair(name, "twice");
     }
     query.finish()
 }
@@ -261,7 +276,7 @@ impl<S: Storage, P: Pages> App<S, P> {
             is_its_own,
         };
         match wanted {
-            Err(wrong) => trial.fault = Some(wrong.into()),
+            Err(wrong) => trial.fault = Some(TrialFault::of(wrong, &app)),
             Ok((wanted, address)) => {
                 let profile = self.storage.profile(session.person, app.owner).await;
                 let profile = profile.map_err(Failed::stored::<S>)?;
@@ -276,5 +291,37 @@ impl<S: Storage, P: Pages> App<S, P> {
             }
         }
         Ok(Some(trial))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+    use crate::wanted;
+
+    /// One that is left out here would be passed over, and the request seem to be right.
+    #[test]
+    fn whatever_an_app_can_send_is_tried() {
+        let tried: BTreeSet<_> = PARAMETERS.iter().filter(|one| **one != AS_SENT).collect();
+        assert_eq!(tried, wanted::PARAMETERS.iter().collect());
+    }
+
+    #[test]
+    fn what_was_wrong_is_wrong_after_signing_in() {
+        for sent in [
+            "client_id=a&as_sent=true",
+            "client_id=a&state=b&state=b",
+            "client_id=a&response_mode=query&response_mode=query&nonce=%00",
+            "client_id=a&scope=openid+email&redirect_uri=https%3A%2F%2Fa.example.com%2F%3Fb%3D%26",
+        ] {
+            let read = |sent: &str| Parameters::read(sent.as_bytes(), PARAMETERS);
+            let (before, after) = (read(sent), read(&written(&read(sent))));
+            assert_eq!(before.whole().is_ok(), after.whole().is_ok(), "{sent}");
+            for name in PARAMETERS {
+                assert_eq!(before.get(name), after.get(name), "{sent}");
+            }
+        }
     }
 }

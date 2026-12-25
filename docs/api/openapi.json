@@ -853,7 +853,7 @@
             "type": "boolean"
           },
           "asked_at": {
-            "description": "Where the app came with a wrong request: `sign_in`, `token`, `revocation`, `introspection` or\n`sign_out`.",
+            "description": "Where the app came with a wrong request: `sign_in`, `token`, `refresh`, `revocation`,\n`introspection` or `sign_out`.",
             "example": "sign_in",
             "type": "string"
           },

@@ -8,8 +8,9 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{
-    Acting, AppFound, AppId, AppState, Attempted, Event, Explains, Failure, Fetched, Member,
-    MembershipId, Mention, Named, Proven, Reason, Ref, SignInFound, Thing,
+    Acting, AppFound, AppId, AppState, AskedAt, Attempted, Event, Explains, Failure, Fetched,
+    Member, MembershipId, Mention, Named, Proven, Reason, Ref, RequestFault, SignInFound, Step,
+    Thing,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -24,9 +25,12 @@ use crate::scope::{InOrganization, Tx};
 /// The kinds of entry that tell of somebody on the way to an app.
 const KINDS: &str = "('app_opened', 'app_refused', 'app_request_refused', 'refresh_replayed')";
 
-/// How many entries are looked at, the newest first, for one that is about the app. Of what is older
-/// nobody says that they cannot get in, and an app that is asked a million times costs no more.
+/// How many entries of a person or about an app are looked at, the newest first. Of what is older nobody
+/// says that they cannot get in, and an app that is asked a million times costs no more.
 const LOOKED_AT: u32 = 1000;
+
+/// How many of the last sign-ins to an app are looked at for one that it came for.
+const LAST_OPENED: u32 = 20;
 
 /// A sign-in that no app came for is removed an hour after the time for it (`EXPIRED`), and any other
 /// stays for at least a day after its end. So one that is gone sooner than this was never fetched.
@@ -41,7 +45,7 @@ impl Explains for Store {
     ) -> Result<Option<SignInFound>> {
         self.read_one_moment(by, |mut tx| async move {
             let sql = format!("l.reference = $2 AND l.kind IN {KINDS}");
-            let entry = tx.last_entry(&sql, "true", reference, None).await?;
+            let entry = tx.last_entry(&sql, reference, None).await?;
             let Some(entry) = entry else {
                 return Ok((tx, None));
             };
@@ -70,11 +74,21 @@ impl Explains for Store {
             let person = tx.person_here(person).await?;
             let app = tx.app_here(app).await?.name;
             let app = tx.app_found(&app).await?;
-            let sql = format!("l.actor_id = $2::uuid AND l.kind IN {KINDS}");
-            let of = Some(app.name.id);
-            let entry = tx.last_entry(&sql, "true", person.id, of).await?;
+            let entry = tx.last_of_person(person.id, app.name.id).await?;
+            let of_nobody = match &app.state {
+                AppState::Own(_) => tx.last_of_nobody(app.name.id).await?,
+                AppState::OfAnother | AppState::Removed | AppState::Gone => None,
+            };
+            let is_newer = |last: &Read| entry.as_ref().is_none_or(|one| last.at > one.at);
+            let of_nobody = of_nobody.filter(is_newer).map(|entry| Attempted {
+                at: entry.at,
+                reference: entry.reference,
+                event: entry.event,
+                opened: None,
+                fetched: Fetched::NotKnown,
+            });
             let found = tx.found(entry, Some(app), Some(person), now).await?;
-            Ok((tx, found))
+            Ok((tx, SignInFound { of_nobody, ..found }))
         })
         .await
     }
@@ -132,12 +146,10 @@ fn sign_in_of(event: &Event) -> Option<Uuid> {
 
 impl Tx<InOrganization> {
     /// The newest entry that this is true of, about the app if one is named. `which` is what an index
-    /// finds, and `and` is asked only of the newest of those. Both are ours and never what somebody
-    /// sent; that is `value`, the $2 of the first.
+    /// finds. It is ours and never what somebody sent; that is `value`, its $2.
     async fn last_entry(
         &mut self,
         which: &str,
-        and: &str,
         value: impl ToString,
         app: Option<AppId>,
     ) -> Result<Option<Read>> {
@@ -147,7 +159,7 @@ impl Tx<InOrganization> {
                 SELECT l.id, l.at, l.kind, l.actor_id, l.reference, l.details FROM audit_log l
                 WHERE l.organization_id = $1 AND {which}
                 ORDER BY l.at DESC, l.id DESC LIMIT {LOOKED_AT}) l
-            WHERE ($3::text IS NULL OR l.details -> 'app' ->> 'id' = $3) AND {and}
+            WHERE $3::text IS NULL OR l.details -> 'app' ->> 'id' = $3
             ORDER BY l.at DESC, l.id DESC LIMIT 1"
         );
         let row = sqlx::query(sqlx::AssertSqlSafe(sql))
@@ -157,6 +169,37 @@ impl Tx<InOrganization> {
             .fetch_optional(self.connection())
             .await?;
         Ok(row.as_ref().map(Read::of).transpose()?.flatten())
+    }
+
+    /// The newest entry about an app that this is true of. `which` is ours and never what somebody sent.
+    async fn last_about(&mut self, app: AppId, which: &str) -> Result<Option<Read>> {
+        let sql = format!(
+            "SELECT l.at, l.kind, l.actor_id, l.reference, l.details
+            FROM (SELECT at, entry_id FROM audit_log_about
+                WHERE organization_id = $1 AND about = $2
+                ORDER BY at DESC, entry_id DESC LIMIT {LOOKED_AT}) o
+            CROSS JOIN LATERAL (SELECT * FROM audit_log WHERE id = o.entry_id OFFSET 0) l
+            WHERE l.organization_id = $1 AND {which}
+            ORDER BY o.at DESC, o.entry_id DESC LIMIT 1"
+        );
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(self.organization())
+            .bind(app.as_uuid())
+            .fetch_optional(self.connection())
+            .await?;
+        Ok(row.as_ref().map(Read::of).transpose()?.flatten())
+    }
+
+    /// The last that is known of a person on the way to an app. It is looked for among what they did and
+    /// among what is about the app, so that neither a person with many sign-ins elsewhere nor an app
+    /// with many faults hides it.
+    async fn last_of_person(&mut self, person: MembershipId, app: AppId) -> Result<Option<Read>> {
+        let theirs = format!("l.actor_id = $2::uuid AND l.kind IN {KINDS}");
+        let theirs = self.last_entry(&theirs, person, Some(app)).await?;
+        let person = person.as_uuid();
+        let about = format!("l.actor_id = '{person}' AND l.kind IN {KINDS}");
+        let about = self.last_about(app, &about).await?;
+        Ok(theirs.into_iter().chain(about).max_by_key(|entry| entry.at))
     }
 
     /// An app that an entry names, as it is now.
@@ -175,7 +218,12 @@ impl Tx<InOrganization> {
             }
             Err(error) if is_missing(&error) => match self.app_here(&by_id).await {
                 Ok(row) => (row.name, AppState::OfAnother),
-                Err(error) if is_missing(&error) => (app.clone(), AppState::Gone),
+                Err(error) if is_missing(&error) => {
+                    // Only the organization that it belonged to has this in its log.
+                    let removed = self.last_about(app.id, "l.kind = 'app_removed'").await?;
+                    let state = removed.map_or(AppState::Gone, |_| AppState::Removed);
+                    (app.clone(), state)
+                }
                 Err(error) => return Err(error),
             },
             Err(error) => return Err(error),
@@ -190,19 +238,15 @@ impl Tx<InOrganization> {
         person: Option<Member>,
         now: OffsetDateTime,
     ) -> Result<SignInFound> {
-        let opens = match (&app, &person) {
-            (Some(app), Some(person)) if app.state != AppState::Gone => {
-                Some(self.opens_now(app, person, now).await?)
-            }
+        let is_here = |app: &&AppFound| matches!(app.state, AppState::Own(_) | AppState::OfAnother);
+        let opens = match (app.as_ref().filter(is_here), &person) {
+            (Some(app), Some(person)) => Some(self.opens_now(app, person, now).await?),
             _ => None,
         };
-        let of_nobody = match &app {
-            Some(app) if matches!(app.state, AppState::Own(_)) => {
-                self.last_of_nobody(app.name.id).await?
-            }
+        let works = match &app {
+            Some(app) if matches!(app.state, AppState::Own(_)) => self.works(app.name.id).await?,
             _ => None,
         };
-        let of_nobody = of_nobody.filter(|last| entry.as_ref().is_none_or(|one| last.at > one.at));
         let attempt = match entry {
             Some(entry) => Some(self.attempted(entry, now).await?),
             None => None,
@@ -215,13 +259,8 @@ impl Tx<InOrganization> {
                 name: person.name,
             }),
             opens,
-            of_nobody: of_nobody.map(|entry| Attempted {
-                at: entry.at,
-                reference: entry.reference,
-                event: entry.event,
-                opened: None,
-                fetched: Fetched::NotKnown,
-            }),
+            of_nobody: None,
+            works,
         })
     }
 
@@ -238,9 +277,51 @@ impl Tx<InOrganization> {
     /// The last wrong request of the app that came before anybody was known. One about a sign-in is of
     /// someone, who came through another organization when they are not named.
     async fn last_of_nobody(&mut self, app: AppId) -> Result<Option<Read>> {
-        let of_nobody = "l.actor_id IS NULL AND l.details ->> 'sign_in' IS NULL";
-        self.last_entry("l.kind = $2", of_nobody, "app_request_refused", Some(app))
-            .await
+        let of_nobody = "l.kind = 'app_request_refused' AND l.actor_id IS NULL
+            AND l.details ->> 'sign_in' IS NULL";
+        self.last_about(app, of_nobody).await
+    }
+
+    /// When the app last came for tokens and got them, as it is set now: what it was set to before says
+    /// nothing of whether it would get them again. A code that was used and then found to be wrong in
+    /// another way is no such time either: that ended the sign-in, and is in the log.
+    async fn works(&mut self, app: AppId) -> Result<Option<OffsetDateTime>> {
+        let faults = RequestFault::ALL.into_iter();
+        let faults = faults.filter(|why| why.step(Some(AskedAt::Token)) == Step::Fetched);
+        let faults: Vec<_> = faults.map(RequestFault::code).collect();
+        // Along the index of the kind, which nobody fills who is not let in.
+        let sql = format!(
+            "SELECT max(c.used_at) FROM (
+                SELECT l.details ->> 'sign_in' AS sid FROM (
+                    SELECT l.id, l.at, l.details FROM audit_log l
+                    WHERE l.organization_id = $1 AND l.kind = 'app_opened'
+                    ORDER BY l.at DESC, l.id DESC LIMIT {LOOKED_AT}) l
+                WHERE l.details -> 'app' ->> 'id' = $2
+                ORDER BY l.at DESC, l.id DESC LIMIT {LAST_OPENED}) o
+            JOIN app_sessions s ON s.sid = o.sid::uuid AND s.organization_id = $1
+            JOIN auth_codes c ON c.app_session_id = s.id
+            WHERE (s.ended_at IS NULL OR c.used_at < s.ended_at)
+                AND NOT EXISTS (
+                    SELECT FROM audit_log_about r JOIN audit_log l ON l.id = r.entry_id
+                    WHERE r.organization_id = $1 AND r.about = s.sid AND l.organization_id = $1
+                        AND l.kind = 'app_request_refused' AND l.details ->> 'why' = ANY($3))"
+        );
+        let last: Option<OffsetDateTime> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(self.organization())
+            .bind(app.to_string())
+            .bind(faults)
+            .fetch_one(self.connection())
+            .await?;
+        let Some(last) = last else {
+            return Ok(None);
+        };
+        for kind in ["app_changed", "app_secret_made"] {
+            let changed = self.last_entry("l.kind = $2", kind, Some(app)).await?;
+            if changed.is_some_and(|changed| changed.at >= last) {
+                return Ok(None);
+            }
+        }
+        Ok(Some(last))
     }
 
     async fn attempted(&mut self, entry: Read, now: OffsetDateTime) -> Result<Attempted> {
@@ -317,7 +398,7 @@ impl Tx<InOrganization> {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{AskedAt, CameAs, Cause, Connections, RequestFault};
+    use hallkeep_core::{CameAs, Cause, Connections, Management};
 
     use super::*;
     use crate::testing::Fixture;
@@ -370,7 +451,7 @@ mod tests {
         // Someone who belongs to both opens A's app through B.
         let shared = Some(CameAs {
             person: fixture.shared,
-            through: Some(b.organization),
+            through: b.organization,
         });
         let sign_in = Some(Uuid::now_v7());
         note(owner, shared, &wrong(Some(a.app), sign_in), "BOTH").await;
@@ -430,7 +511,7 @@ mod tests {
         let owner = Some(a.organization);
         let came_as = Some(CameAs {
             person: a.member.person,
-            through: owner,
+            through: a.organization,
         });
         let event = wrong(Some(a.app), Some(Uuid::now_v7()));
         for (came_as, reference) in [(came_as, "MINE"), (None, "FIRST"), (None, "LAST")] {
@@ -453,6 +534,82 @@ mod tests {
         fixture.database.run(end).await;
         let ended = of(me, a.app).await.unwrap();
         assert_eq!(ended.opens, Some(Err(Reason::Ended)));
+    }
+
+    /// Neither what a person does elsewhere nor what is wrong with an app hides the last that is known.
+    #[tokio::test]
+    async fn a_thousand_other_entries_hide_nothing() {
+        let fixture = Fixture::create().await;
+        let (a, store) = (&fixture.a, &fixture.store);
+        let (by, owner) = (Acting::operator(a.organization), Some(a.organization));
+        let me = a.member.membership;
+        let came_as = Some(CameAs {
+            person: a.member.person,
+            through: a.organization,
+        });
+        for (came_as, event, reference) in [
+            (came_as, wrong(Some(a.app), Some(Uuid::now_v7())), "MINE"),
+            (None, wrong(Some(a.app), None), "NOBODYS"),
+        ] {
+            let noted = store.app_request_refused(owner, came_as, &event, reference);
+            noted.await.unwrap();
+        }
+        // Of a person with another app, and then of nobody with this one.
+        let others = async |app: AppId, actor: &str| {
+            let sql = format!(
+                "INSERT INTO audit_log (id, organization_id, actor, actor_id, kind, details, at)
+                SELECT gen_random_uuid(), '{}', 'person', {actor}, 'app_request_refused',
+                    jsonb_build_object('app', jsonb_build_object('id', '{app}', 'name', 'crm',
+                        'title', 'Crm'), 'why', 'scope', 'sign_in', NULL, 'sent', NULL, 'allowed',
+                        '[]'::jsonb), now() + n * interval '1 millisecond'
+                FROM generate_series(1, {LOOKED_AT}) n",
+                a.organization
+            );
+            fixture.database.run(sql).await;
+        };
+        let reference = |one: &Option<Attempted>| one.as_ref()?.reference.clone();
+        let found = async || {
+            let found = store.sign_in_of(&by, me, &Ref::Id(a.app), now()).await;
+            found.unwrap()
+        };
+        others(AppId::new(), &format!("'{me}'")).await;
+        let mine = found().await;
+        assert_eq!(reference(&mine.attempt).as_deref(), Some("MINE"));
+        assert_eq!(reference(&mine.of_nobody).as_deref(), Some("NOBODYS"));
+        others(a.app, "NULL").await;
+        assert_eq!(reference(&found().await.attempt).as_deref(), None);
+        let theirs = "DELETE FROM audit_log WHERE actor_id IS NOT NULL AND reference IS NULL";
+        let theirs = format!("SET session_replication_role = replica; {theirs}");
+        fixture.database.run(theirs).await;
+        let mine = found().await;
+        assert_eq!(reference(&mine.attempt).as_deref(), Some("MINE"));
+        assert!(mine.of_nobody.is_some());
+    }
+
+    /// Its own organization knows that it was removed. Another one, to which it was open, knows only that
+    /// it is not there any more.
+    #[tokio::test]
+    async fn an_app_that_is_gone_is_told_as_far_as_it_is_known() {
+        let fixture = Fixture::create().await;
+        let (a, b, store) = (&fixture.a, &fixture.b, &fixture.store);
+        let came_as = Some(CameAs {
+            person: fixture.shared,
+            through: b.organization,
+        });
+        let event = wrong(Some(a.app), Some(Uuid::now_v7()));
+        let noted = store.app_request_refused(Some(a.organization), came_as, &event, "BOTH");
+        noted.await.unwrap();
+        let state = async |organization| {
+            let by = Acting::operator(organization);
+            let found = store.sign_in_by_reference(&by, "BOTH", now()).await;
+            found.unwrap().unwrap().app.unwrap().state
+        };
+        assert!(matches!(state(a.organization).await, AppState::Own(_)));
+        let by = Acting::operator(a.organization);
+        let app = Ref::Id(a.app);
+        store.remove_app(&by, &app, None).await.unwrap();
+        assert_eq!(state(a.organization).await, AppState::Removed);
+        assert_eq!(state(b.organization).await, AppState::Gone);
     }
 
     #[tokio::test]

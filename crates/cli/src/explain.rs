@@ -95,7 +95,7 @@ pub async fn run(server: &Server, command: &Explain) -> Done {
     Ok(Said::new(server.ask(ask).await?, explained))
 }
 
-/// What of a request is tried. The rest is the app's own business, or says who somebody is.
+/// What of a request is tried as it is.
 const TRIED: [&str; 12] = [
     "redirect_uri",
     "response_type",
@@ -110,6 +110,42 @@ const TRIED: [&str; 12] = [
     "request_uri",
     "registration",
 ];
+
+/// What is the app's own business or says who somebody is. That it was sent, how often and how long it
+/// was can be wrong with a request, so something stands in its place.
+const PRIVATE: [&str; 5] = [
+    "state",
+    "nonce",
+    "id_token_hint",
+    "login_hint",
+    "acr_values",
+];
+
+/// As long as this, and as hard to read, with nothing of it.
+fn in_its_place(value: &str) -> String {
+    let instead = |letter: char| match letter {
+        char::REPLACEMENT_CHARACTER => letter.to_string(),
+        _ if letter.is_control() => letter.to_string(),
+        _ => "x".repeat(letter.len_utf8()),
+    };
+    value.chars().map(instead).collect()
+}
+
+/// The names of the parameters that nobody here knows, such as `redirect_url`. Anything can be in them.
+fn not_known(sent: &Url) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for (name, _) in sent.query_pairs() {
+        let is_known = name == "client_id"
+            || TRIED.contains(&name.as_ref())
+            || PRIVATE.contains(&name.as_ref());
+        let name: String = clean(&name).chars().take(40).collect();
+        if !is_known && !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names.truncate(5);
+    names
+}
 
 /// The link that tries an app, and what can be seen from here to be wrong with what it sent.
 fn trial(app: &Value, sent: Option<&str>) -> Result<Value, Problem> {
@@ -146,10 +182,22 @@ fn trial(app: &Value, sent: Option<&str>) -> Result<Value, Problem> {
                 "The client_id of {title} is {client_id}, and it sent {its}. Set that in {title}. The link goes on as if it were right."
             ));
         }
+        // What is not there was not sent, and is not to be made up.
+        link.query_pairs_mut().append_pair("as_sent", "true");
         for (name, value) in sent.query_pairs() {
             if TRIED.contains(&name.as_ref()) {
                 link.query_pairs_mut().append_pair(&name, &value);
+            } else if PRIVATE.contains(&name.as_ref()) {
+                let value = in_its_place(&value);
+                link.query_pairs_mut().append_pair(&name, &value);
             }
+        }
+        let not_known = not_known(&sent);
+        if !not_known.is_empty() {
+            notes.push(format!(
+                "Hallkeep passes over what it does not know, and {title} sent {}. If one of them is to be something else, such as redirect_uri, it has to have that name.",
+                not_known.join(", ")
+            ));
         }
     }
     Ok(json!({ "app": title, "address": link.as_str(), "notes": notes }))
@@ -440,11 +488,21 @@ mod tests {
         assert_eq!(of(None), Some((LINK.to_owned(), 0)));
         let sent = "https://login.example.com/oauth/authorize?client_id=0193&scope=openid%20email&state=hush&nonce=hush&redirect_uri=https%3A%2F%2Fa.example.com%2F&scope=roles#x";
         let link = format!(
-            "{LINK}&scope=openid+email&redirect_uri=https%3A%2F%2Fa.example.com%2F&scope=roles"
+            "{LINK}&as_sent=true&scope=openid+email&state=xxxx&nonce=xxxx&redirect_uri=https%3A%2F%2Fa.example.com%2F&scope=roles"
         );
         assert_eq!(of(Some(sent)), Some((link, 0)));
-        let elsewhere = "http://login.example.com/oauth/authorize?client_id=wiki";
-        assert_eq!(of(Some(elsewhere)), Some((LINK.to_owned(), 2)));
+        // What cannot be read still cannot be, and what is there twice still is.
+        let sent = "https://login.example.com/oauth/authorize?client_id=0193&state=hush%00%FF&nonce=%C3%A4&nonce=";
+        let link = format!("{LINK}&as_sent=true&state=xxxx%00%EF%BF%BD&nonce=xx&nonce=");
+        assert_eq!(of(Some(sent)), Some((link, 0)));
+        let elsewhere =
+            "http://login.example.com/oauth/authorize?client_id=wiki&redirect_url=a&redirect_url=b";
+        assert_eq!(
+            of(Some(elsewhere)),
+            Some((format!("{LINK}&as_sent=true"), 3))
+        );
+        let made = trial(&app, Some(elsewhere)).ok().unwrap();
+        assert!(tried(&made).contains("Wiki sent redirect_url. "));
         for broken in ["", "wiki", "https://login.example.com/oauth/authorize"] {
             assert_eq!(of(Some(broken)), None);
         }

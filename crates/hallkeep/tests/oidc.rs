@@ -506,8 +506,9 @@ async fn nobody_is_sent_to_an_address_that_is_not_the_apps() {
             assert!(!page.body.contains("example.com"), "{}", page.body);
             let said = logged(&server, &page).await;
             assert_eq!(said["why"], "redirect_address");
-            // Without what can be somebody's password or token.
-            let kept = address.replace("a=hush", "a=...");
+            // Only what cannot be somebody's password or token.
+            let kept = address.replace("a=hush", "...");
+            let kept = kept.replace("javascript:alert(1)", "...");
             assert_eq!(said["sent"], kept.replace("wiki.example.com@", "...@"));
             assert_eq!(said["allowed"], json!([app.redirect]));
             assert_eq!(

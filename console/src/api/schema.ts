@@ -1186,8 +1186,8 @@ export interface components {
             approval?: string;
             approved?: boolean;
             /**
-             * @description Where the app came with a wrong request: `sign_in`, `token`, `revocation`, `introspection` or
-             *     `sign_out`.
+             * @description Where the app came with a wrong request: `sign_in`, `token`, `refresh`, `revocation`,
+             *     `introspection` or `sign_out`.
              * @example sign_in
              */
             asked_at?: string;

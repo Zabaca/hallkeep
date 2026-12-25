@@ -3,14 +3,23 @@
 //! What is told here was decided elsewhere: by the decision when somebody came, or by it now. This
 //! puts it into words, says what mends it and who may do that. Each `match` over the reasons and the
 //! faults names every one, so a new one does not compile before it has its words and its fix.
+//!
+//! Three things are kept apart, because each can be true without the others:
+//!
+//! - **What happened** is the entry in the log ([`Attempted`]) and its [`Cause`]. It never changes.
+//! - **Whose it is known to be** is the person in the entry. A request that came without one is told as
+//!   nobody's, and never as that of whoever is asked about: anyone can send one in the name of an app.
+//! - **What stands in the way now** ([`InTheWay`]) is asked of the decision, now. What there is to do is
+//!   for that, and not for what once was.
 
 use std::collections::BTreeSet;
 
 use axum::http::Method;
 use hallkeep_core::{
     Acting, App, AppFound, AppId, AppState, AskedAt, Attempted, Cause, Compared, Difference,
-    Differs, Event, ExplainFailure, Fetched, MembershipId, Missing, Permission, Reason, Ref,
-    RequestFault, Role, Rules, SignInFound, Step, compare,
+    Differs, Event, ExplainFailure, Fetched, LEFT_OUT, MembershipId, Missing, Permission, Reason,
+    Ref, RequestFault, Role, Rules, SignInFound, Step, compare, could_be, is_as_sent,
+    may_return_to, to_register,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -23,6 +32,7 @@ use crate::description::Shape;
 use crate::log::{ToldAppShown, proof, reference, way_in};
 use crate::problem::{Code, Problem};
 use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, an_id};
+use crate::rules;
 use crate::shown::{Note, Short, Who};
 
 /// What the names in its paths stand for.
@@ -391,46 +401,70 @@ struct Teller<'a> {
     issuer: &'a str,
 }
 
-impl Teller<'_> {
+/// What would stop the person from the entry now, or the one who is asked about.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InTheWay<'a> {
+    /// The organization removed its app.
+    Removed,
+    /// The app is not here any more, and why is not known.
+    Gone,
+    /// The decision says no.
+    Refused(&'a Reason),
+}
+
+impl InTheWay<'_> {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Removed => "app_removed",
+            Self::Gone => "app_gone",
+            Self::Refused(reason) => reason.code(),
+        }
+    }
+
+    fn is_the_app_itself(&self) -> bool {
+        matches!(self, Self::Removed | Self::Gone)
+    }
+
+    /// Whether it is what stopped them then.
+    fn is(&self, cause: &Cause) -> bool {
+        match (self, cause) {
+            (Self::Refused(now), Cause::Refused(then)) => now.code() == then.code(),
+            (_, Cause::Refused(Reason::AppOff | Reason::NotAMember)) => true,
+            _ => false,
+        }
+    }
+}
+
+impl<'a> Teller<'a> {
     /// None when the entry is about something else.
     fn tell(&self, by_reference: bool) -> Option<Explanation> {
         let (attempt, cause) = self.about(by_reference)?;
         let stopped = self.stopped_at(attempt, &cause);
         let mended = attempt.is_some() && self.is_mended(&cause, attempt);
         let mut why = self.why(&cause, attempt);
-        let mut fix = self.fix(&cause, attempt);
-        let mut notes = Vec::new();
-        let later = match (&self.found.opens, &cause) {
-            (Some(Err(now)), Cause::Refused(then)) if now.code() == then.code() => None,
-            (Some(Err(now)), _) => Some(Cause::Refused(now.clone())),
-            _ => None,
-        };
-        if let Some(later) = &later {
-            let fix_now = self.fix(later, None);
-            let is_it = matches!(cause, Cause::Refused(_));
-            notes.push(Note::new(
-                later.code(),
-                format!(
-                    "As things are now it would stop at something else. {}",
-                    self.why(later, None)
-                ),
-                match &fix_now {
-                    // The other is what stands in the way now.
-                    _ if is_it => "What is said to do is for that.",
-                    Some(fix) => &fix.detail,
-                    None => "",
-                },
-            ));
-            if is_it {
-                fix = fix_now;
-            }
-        } else if mended {
+        if mended {
             why.push_str(" That is mended by now.");
-            fix = Some(elsewhere(
+        }
+        let mut notes = Vec::new();
+        let now = self.in_the_way();
+        let fix = match now {
+            // What the app does wrong has to be mended all the same, as long as there is an app.
+            Some(now) if is_the_apps(&cause) && !mended && !now.is_the_app_itself() => {
+                notes.push(self.also_in_the_way(now, &self.explained_by_person()));
+                self.fix(&cause, attempt)
+            }
+            Some(now) => {
+                if !now.is(&cause) {
+                    notes.push(self.also_in_the_way(now, "What is said to do is for that."));
+                }
+                Some(self.fix_now(now))
+            }
+            None if mended => Some(elsewhere(
                 WhoFixes::Person,
                 "There is nothing left to do here. Ask them to open the app again.",
-            ));
-        }
+            )),
+            None => self.fix(&cause, attempt),
+        };
         notes.extend(self.notes(by_reference, attempt, &cause));
         // Whose code it was says nothing of who came here.
         let is_theirs = !attempt.is_some_and(is_of_another_app);
@@ -482,9 +516,8 @@ impl Teller<'_> {
 
     /// Which of the things that are known answers the question.
     fn about(&self, by_reference: bool) -> Option<(Option<&Attempted>, Cause)> {
-        let cause_of = |one: &Attempted| Cause::of(&one.event, one.fetched);
         let attempt = self.found.attempt.as_ref();
-        let cause = attempt.and_then(cause_of);
+        let cause = attempt.and_then(|one| Cause::of(&one.event, one.fetched));
         if by_reference {
             return Some((attempt, cause?));
         }
@@ -494,15 +527,83 @@ impl Teller<'_> {
             let attempt = attempt.filter(|_| cause.as_ref().is_some_and(is_same));
             return Some((attempt, Cause::Refused(now.clone())));
         }
-        // An app that is set up wrong stops everyone before it is known who they are.
-        let of_nobody = self.found.of_nobody.as_ref();
-        let of_nobody = of_nobody.and_then(|one| Some((one, cause_of(one)?)));
-        let of_nobody = of_nobody.filter(|(one, cause)| !self.is_mended(cause, Some(one)));
-        match (cause, of_nobody) {
-            (None | Some(Cause::Opened), Some((one, cause))) => Some((Some(one), cause)),
-            (Some(cause), _) => Some((attempt, cause)),
-            (None, None) => Some((None, Cause::Opened)),
+        Some(match cause {
+            Some(cause) => (attempt, cause),
+            None => (None, Cause::Opened),
+        })
+    }
+
+    fn in_the_way(&self) -> Option<InTheWay<'a>> {
+        let app = self.found.app.as_ref();
+        match app.map(|app| &app.state) {
+            Some(AppState::Removed) => Some(InTheWay::Removed),
+            Some(AppState::Gone) => Some(InTheWay::Gone),
+            Some(AppState::Own(_) | AppState::OfAnother) | None => {
+                let opens = self.found.opens.as_ref()?;
+                opens.as_ref().err().map(InTheWay::Refused)
+            }
         }
+    }
+
+    fn also_in_the_way(&self, now: InTheWay<'_>, fix: &str) -> Note {
+        let (the_app, why) = (
+            self.the_app(),
+            "As things are now it would stop at something else.",
+        );
+        let why = match now {
+            InTheWay::Removed => format!("{the_app} was removed since."),
+            InTheWay::Gone => format!("{the_app} is not here any more."),
+            InTheWay::Refused(reason) => format!("{why} {}", self.why_refused(reason)),
+        };
+        Note::new(now.code(), why, fix)
+    }
+
+    /// Where it is said what stands in the way of the person now.
+    fn explained_by_person(&self) -> String {
+        let person = self.found.person.as_ref();
+        person.map_or_else(String::new, |person| {
+            format!(
+                "\"GET {}/explanation?person={}&app={}\" says what to do about that.",
+                self.at(),
+                person.id,
+                self.app_name()
+            )
+        })
+    }
+
+    /// What there is to do about it.
+    fn fix_now(&self, now: InTheWay<'_>) -> Fix {
+        match now {
+            InTheWay::Refused(reason) => self.fix_refused(reason),
+            InTheWay::Removed => elsewhere(
+                WhoFixes::Admin,
+                format!(
+                    "{} was removed here, and the audit log says by whom. If it is still needed, add it again. It gets a new client_id and a new secret then, which have to go into its settings.",
+                    self.the_app()
+                ),
+            ),
+            InTheWay::Gone => elsewhere(
+                WhoFixes::Admin,
+                format!(
+                    "{} was removed, or is not open to this organization any more. If it was yours and is still needed, add it again. If another organization offered it, ask there.",
+                    self.the_app()
+                ),
+            ),
+        }
+    }
+
+    /// Whether nothing but a new sign-in is needed, as far as this can tell.
+    fn nothing_is_wrong(&self) -> &'static str {
+        match self.found.opens {
+            Some(Ok(_)) => " Nothing is set up wrong.",
+            Some(Err(_)) | None => "",
+        }
+    }
+
+    /// When the app got somebody in after this, which it could not have with what is wrong here.
+    fn works_since(&self, attempt: Option<&Attempted>) -> Option<OffsetDateTime> {
+        let since = attempt?.at;
+        self.found.works.filter(|works| *works > since)
     }
 
     fn app(&self) -> String {
@@ -591,11 +692,11 @@ impl Teller<'_> {
     /// Whether what stopped it would not stop it now, as far as that can be known.
     fn is_mended(&self, cause: &Cause, attempt: Option<&Attempted>) -> bool {
         let own = self.own_app();
-        let has = |addresses: fn(&App) -> &Vec<String>| {
-            let sent = attempt.and_then(sent);
-            own.is_some_and(|app| {
-                sent.is_some_and(|sent| addresses(app).iter().any(|one| one == sent))
-            })
+        // Of an address that is not stored as it was sent it cannot be said that it is there now.
+        let sent = attempt.and_then(sent).filter(|sent| is_as_sent(sent));
+        let has = |addresses: fn(&App) -> &Vec<String>, public: bool| {
+            let has = own.zip(sent);
+            has.is_some_and(|(app, sent)| may_return_to(addresses(app), public, sent))
         };
         match cause {
             Cause::Refused(reason) => match reason {
@@ -610,8 +711,10 @@ impl Teller<'_> {
                 Reason::Disabled | Reason::ProofMissing(_) => false,
             },
             Cause::Request(why, _) => match why {
-                RequestFault::RedirectAddress => has(|app| &app.oidc.redirect_addresses),
-                RequestFault::SignOutAddress => has(|app| &app.oidc.logout_addresses),
+                RequestFault::RedirectAddress => {
+                    has(|app| &app.oidc.redirect_addresses, self.is_public())
+                }
+                RequestFault::SignOutAddress => has(|app| &app.oidc.logout_addresses, false),
                 RequestFault::PkceMissing => own.is_some_and(|app| !app.oidc.pkce_required),
                 RequestFault::RefreshNotAllowed => own.is_some_and(|app| app.oidc.offline_access),
                 // What the app sends next is not known.
@@ -650,15 +753,30 @@ impl Teller<'_> {
             return None;
         };
         let own = self.own_app();
-        let now = match why {
-            RequestFault::RedirectAddress => own.map(|app| &app.oidc.redirect_addresses),
-            RequestFault::SignOutAddress => own.map(|app| &app.oidc.logout_addresses),
-            RequestFault::CodeRedirectAddress => None,
+        let (now, public) = match why {
+            RequestFault::RedirectAddress => {
+                let now = own.map(|app| &app.oidc.redirect_addresses);
+                (now, self.is_public())
+            }
+            RequestFault::SignOutAddress => (own.map(|app| &app.oidc.logout_addresses), false),
+            // This is held against the one that the code was sent to, port and all.
+            RequestFault::CodeRedirectAddress => (None, false),
             _ => return None,
         };
         let sent = sent(attempt)?;
-        let now = now.filter(|now| !now.iter().any(|one| one == sent));
-        compare(sent, now.unwrap_or(allowed))
+        let now = now.filter(|now| !may_return_to(now, public, sent));
+        compare(sent, now.unwrap_or(allowed), public)
+    }
+
+    fn is_public(&self) -> bool {
+        self.own_app().is_some_and(|app| app.oidc.public)
+    }
+
+    /// Whether the entry has all that is in the log of the organization that the app belongs to. Any
+    /// other is not told what the app sent.
+    fn is_all_told(&self) -> bool {
+        let app = self.found.app.as_ref();
+        app.is_none_or(|app| matches!(app.state, AppState::Own(_) | AppState::Removed))
     }
 
     fn why(&self, cause: &Cause, attempt: Option<&Attempted>) -> String {
@@ -687,10 +805,10 @@ impl Teller<'_> {
                     }
                 ),
                 RequestFault::RedirectAddress => match sent {
-                    None => format!(
+                    None if self.is_all_told() => format!(
                         "{the_app} did not say where to send people back to, or not in a way that can be read: once, and in UTF-8."
                     ),
-                    Some(_) => format!(
+                    _ => format!(
                         "{the_app} asked to have people sent back to an address that it does not have here."
                     ),
                 },
@@ -714,7 +832,11 @@ impl Teller<'_> {
                     )
                 }
                 RequestFault::SomeoneElse => format!(
-                    "{the_app} asked for the person who was signed in to it before, and in this browser {them} is signed in."
+                    "{the_app} asked for the person who was signed in to it before, and in this browser {} is signed in.",
+                    match self.found.person {
+                        Some(_) => them,
+                        None => "someone else".to_owned(),
+                    }
                 ),
                 RequestFault::WayOfSignIn => format!(
                     "{the_app} asked for a stronger way to sign in than {them} had used, and they could not be asked for it."
@@ -762,7 +884,7 @@ impl Teller<'_> {
                     "{who} signed in to {app} longer ago than this organization takes, so {app} gets no new tokens for it."
                 ),
                 RequestFault::RefreshOver => format!(
-                    "The sign-in to {app} has ended, as it does when {them} signs out, so it gets no new tokens for it."
+                    "The sign-in to {app} has ended, so it gets no new tokens for it. That is so when {them} signs out, or when what let them in is taken away."
                 ),
                 RequestFault::RefreshScope => format!(
                     "{the_app} asked for more with its refresh token than it was given when {them} signed in."
@@ -799,9 +921,9 @@ impl Teller<'_> {
         match reason {
             Reason::Disabled => format!("{who} is disabled in this whole Hallkeep."),
             Reason::AppOff => match self.found.app.as_ref().map(|app| &app.state) {
-                Some(AppState::Gone) => format!(
-                    "{the_app} was turned off or removed, or is not open to this organization any more."
-                ),
+                Some(AppState::Removed | AppState::Gone) => {
+                    format!("{the_app} was turned off or removed, so nobody gets in.")
+                }
                 Some(AppState::OfAnother) => format!(
                     "{the_app} is turned off by the organization that it belongs to, so nobody gets in."
                 ),
@@ -863,7 +985,7 @@ impl Teller<'_> {
                 ),
                 RequestFault::AppNotProven => Some(self.fix_secret(attempt)),
                 RequestFault::RedirectAddress => {
-                    Some(self.fix_address(attempt, "redirect_addresses", |app| &app.oidc.redirect_addresses))
+                    Some(self.fix_address(attempt, REDIRECT, |app| &app.oidc.redirect_addresses))
                 }
                 RequestFault::SignOutAddress => {
                     Some(self.fix_address(attempt, "logout_addresses", |app| &app.oidc.logout_addresses))
@@ -879,7 +1001,7 @@ impl Teller<'_> {
                 RequestFault::Scope => keeper(format!(
                     "Set the scopes that {app} asks for to at least \"openid\". Most apps want \"openid profile email\"."
                 )),
-                RequestFault::PkceMissing => Some(self.fix_pkce()),
+                RequestFault::PkceMissing => Some(self.fix_pkce(attempt)),
                 RequestFault::PkceMethod => keeper(format!(
                     "Set the PKCE method in {app} to S256. {again}"
                 )),
@@ -904,7 +1026,7 @@ impl Teller<'_> {
                     "Open the app again, from its beginning. That is all when the page was loaded a second time. If it goes on, {app} sends each code twice: look for a request that is tried again, or for two servers that both answer."
                 )),
                 RequestFault::CodeOver | RequestFault::RefreshOver | RequestFault::RefreshExpired => {
-                    Some(elsewhere(WhoFixes::Person, format!("Open {app} again and sign in. Nothing is set up wrong.")))
+                    Some(elsewhere(WhoFixes::Person, format!("Open {app} again and sign in.{}", self.nothing_is_wrong())))
                 }
                 RequestFault::CodeRedirectAddress => keeper(format!(
                     "{the_app} has to name the same address both times, letter for letter: when it sends people to sign in, and when it comes for its tokens. {again}"
@@ -955,7 +1077,7 @@ impl Teller<'_> {
 
     fn is_anothers(&self) -> bool {
         let app = self.found.app.as_ref();
-        app.is_some_and(|app| !matches!(app.state, AppState::Own(_)))
+        app.is_some_and(|app| matches!(app.state, AppState::OfAnother))
     }
 
     fn fix_refused(&self, reason: &Reason) -> Fix {
@@ -975,12 +1097,8 @@ impl Teller<'_> {
                     WhoFixes::OtherOrganization,
                     format!("Ask the organization that {app} belongs to to turn it on."),
                 ),
-                Some(AppState::Gone) | None => elsewhere(
-                    WhoFixes::Admin,
-                    format!(
-                        "If {app} was yours and is still needed, add it again. If it belongs to another organization, ask there."
-                    ),
-                ),
+                Some(AppState::Removed) => self.fix_now(InTheWay::Removed),
+                Some(AppState::Gone) | None => self.fix_now(InTheWay::Gone),
             },
             Reason::NotAMember => self.fix_closed(),
             Reason::Ended => elsewhere(
@@ -1014,7 +1132,7 @@ impl Teller<'_> {
             Reason::ProofMissing(missing) => {
                 let detail = match missing {
                     Missing::SignIn => {
-                        format!("Open {app} again and sign in. Nothing is set up wrong.")
+                        format!("Open {app} again and sign in.{}", self.nothing_is_wrong())
                     }
                     Missing::AnotherWay => format!(
                         "Open {app} again, choose to sign in as someone else, and use a passkey or a password of your own."
@@ -1089,6 +1207,15 @@ impl Teller<'_> {
                 ),
             );
         }
+        if let Some(since) = self.works_since(attempt) {
+            return elsewhere(
+                WhoFixes::AppKeeper,
+                format!(
+                    "There is nothing to change here: {app} has shown the right secret since, last at {}. A new secret would only stop it. If another part of {app} sent this, copy the secret into the settings there once more.",
+                    at(since)
+                ),
+            );
+        }
         let sent = attempt.and_then(sent).unwrap_or_default();
         let first = if sent == "no secret" {
             format!("Put the secret into the settings of {app}, where it goes with the client_id.")
@@ -1099,13 +1226,22 @@ impl Teller<'_> {
         };
         self.admin(
             Permission::ManageApps,
-            format!("{first} If nobody has it, make a new one, as here, and put that in. The old one stops working at once."),
+            format!("{first} Only if nobody has it, make a new one, as here. That stops the old one at once, and nobody gets into {app} until the new one is in its settings."),
             vec![self.request("POST", &format!("/apps/{}/secret", self.app_name()), None)],
         )
     }
 
-    fn fix_pkce(&self) -> Fix {
+    fn fix_pkce(&self, attempt: Option<&Attempted>) -> Fix {
         let app = self.app();
+        if let Some(since) = self.works_since(attempt) {
+            return elsewhere(
+                WhoFixes::AppKeeper,
+                format!(
+                    "There is nothing to change here: {app} has got people in with PKCE since, last at {}. If another part of {app} sent this, turn on PKCE there, with the method S256.",
+                    at(since)
+                ),
+            );
+        }
         let turn_on = format!("Turn on PKCE in {app}, with the method S256.");
         if self.own_app().is_none_or(|app| app.oidc.public) {
             return elsewhere(
@@ -1115,7 +1251,7 @@ impl Teller<'_> {
         }
         self.admin(
             Permission::ManageApps,
-            format!("{turn_on} Only if it has no such setting, let it do without, as here: it still has its secret."),
+            format!("{turn_on} Only if it has no such setting, let it do without, as here. That takes away what protects a code that somebody else gets hold of on its way, and leaves the secret of {app} alone to do it."),
             self.change_app(json!({ "oidc": { "pkce_required": false } })),
         )
     }
@@ -1128,8 +1264,18 @@ impl Teller<'_> {
         addresses: fn(&App) -> &Vec<String>,
     ) -> Fix {
         let app = self.app();
+        let public = self.is_public();
+        let has = self.own_app().map(addresses);
+        if let Some(like) = has.and_then(|has| added_since(attempt?, has)) {
+            return elsewhere(
+                WhoFixes::Person,
+                format!(
+                    "Open {app} again. An address like the one that was sent was added since: {like}. Whether it is the very same cannot be told, because not all of what was sent is kept."
+                ),
+            );
+        }
         let Some(compared) = self.compared(attempt) else {
-            let has = self.own_app().map(addresses).filter(|has| !has.is_empty());
+            let has = has.filter(|has| !has.is_empty());
             return elsewhere(
                 WhoFixes::AppKeeper,
                 match has {
@@ -1148,29 +1294,49 @@ impl Teller<'_> {
             "Set the address in {app} to {}, letter for letter.",
             compared.registered
         );
-        let own = self.own_app().filter(|_| compared.is_at_the_same_place());
-        let Some(own) = own else {
-            let is_elsewhere = |one: &Difference| matches!(one.what, Differs::Host | Differs::Port);
-            let detail = if compared.differences.iter().any(is_elsewhere) {
+        if let Some(since) = self.works_since(attempt).filter(|_| field == REDIRECT) {
+            return elsewhere(
+                WhoFixes::AppKeeper,
                 format!(
-                    "{first} If {app} is at the other place too, look at that address twice: whoever answers there can sign in to {app} as your people. Then add it to those that the app has, with \"PATCH {}/apps/{}\".",
-                    self.at(),
-                    self.app_name()
-                )
-            } else {
-                first
-            };
-            return elsewhere(WhoFixes::AppKeeper, detail);
-        };
-        let mut all = addresses(own).clone();
-        all.push(compared.sent);
-        self.admin(
-            Permission::ManageApps,
+                    "There is nothing to change here: {app} has got people in since, last at {}, with an address that it has. If another part of {app} sent this, set the address there to {}, letter for letter.",
+                    at(since),
+                    compared.registered
+                ),
+            );
+        }
+        let is_elsewhere = |one: &Difference| matches!(one.what, Differs::Host | Differs::Port);
+        let is_elsewhere = compared.differences.iter().any(is_elsewhere);
+        let is_added = has.filter(|_| compared.is_at_the_same_place());
+        let with_it =
+            is_added.map(|has| [has.as_slice(), &[to_register(&compared.sent, public)]].concat());
+        // Only what the API takes, or there would be a command that cannot work.
+        let with_it = with_it.filter(|all| rules::addresses(&json!(all), public).is_ok());
+        if let Some(all) = with_it {
+            return self.admin(
+                Permission::ManageApps,
+                format!(
+                    "{first} Only if {app} is meant to be reached at the one that it sent, let it have that one too, as here: people are sent there with a code that signs them in."
+                ),
+                self.change_app(json!({ "oidc": { field: all } })),
+            );
+        }
+        let add = format!(
+            "add it to those that the app has, with \"PATCH {}/apps/{}\".",
+            self.at(),
+            self.app_name()
+        );
+        let detail = if is_elsewhere {
             format!(
-                "{first} If the one that it sent is right, let {app} have that one too, as here."
-            ),
-            self.change_app(json!({ "oidc": { field: all } })),
-        )
+                "{first} If {app} is at the other place too, look at that address twice: whoever answers there can sign in to {app} as your people. Then {add}"
+            )
+        } else if compared.sent.contains(LEFT_OUT) {
+            format!(
+                "{first} If the one that it sent is right, take it from the settings of {app}, where it is whole, and {add}"
+            )
+        } else {
+            first
+        };
+        elsewhere(WhoFixes::AppKeeper, detail)
     }
 
     fn app_name(&self) -> &str {
@@ -1372,6 +1538,40 @@ impl Teller<'_> {
             };
             notes.extend(untold.map(|(detail, fix)| Note::new("person_not_told", detail, fix)));
         }
+        if let Some(attempt) = attempt
+            && self.found.person.is_none()
+            && self.could_be_anyones(attempt)
+            // Only where there is something to change.
+            && self.works_since(Some(attempt)).is_none()
+            && !self.is_mended(cause, Some(attempt))
+        {
+            let mut detail = format!(
+                "It is not known who sent this. Anyone can send such a request in the name of {app}, so it need not be its own."
+            );
+            let before = self.found.works.filter(|works| *works <= attempt.at);
+            if let Some(before) = before {
+                detail.push_str(&format!(
+                    " {} got people in before it, last at {}.",
+                    self.the_app(),
+                    at(before)
+                ));
+            }
+            notes.push(Note::new(
+                "sender_not_known",
+                detail,
+                format!("Before you change anything, open {app} yourself and see whether the same happens."),
+            ));
+        }
+        if self
+            .compared(attempt)
+            .is_some_and(|compared| compared.sent.contains(LEFT_OUT))
+        {
+            notes.push(Note::new(
+                "left_out",
+                "Where the address that was sent has \"...\", something was left out that could be a secret.",
+                format!("The settings of {app} have all of it."),
+            ));
+        }
         if by_reference {
             return notes;
         }
@@ -1398,15 +1598,16 @@ impl Teller<'_> {
                 link(last),
             ));
         }
-        let of_nobody = self.found.of_nobody.as_ref().filter(|one| !is_told(one));
-        if let Some(one) = of_nobody
+        if let Some(one) = &self.found.of_nobody
             && let Some(cause) = Cause::of(&one.event, one.fetched)
             && !self.is_mended(&cause, Some(one))
+            && self.works_since(Some(one)).is_none()
         {
             notes.push(Note::new(
-                "app_asked_wrongly",
+                "app_turned_away",
                 format!(
-                    "At {} {app} itself sent something wrong ({}), before it was known who came.",
+                    "{} has also been turned away without it being known who came, at {} ({}). Anyone can send such a request in its name.",
+                    self.the_app(),
                     at(one.at),
                     cause.code()
                 ),
@@ -1423,6 +1624,103 @@ impl Teller<'_> {
         }
         notes
     }
+
+    /// Whether it takes nothing to send this in the name of the app: neither its secret nor somebody who
+    /// is signed in. An app without a secret shows nothing of itself.
+    fn could_be_anyones(&self, attempt: &Attempted) -> bool {
+        let Event::AppRequestRefused {
+            why,
+            sign_in: None,
+            asked_at,
+            ..
+        } = &attempt.event
+        else {
+            return false;
+        };
+        match why {
+            RequestFault::AppUnknown
+            | RequestFault::AppNotProven
+            | RequestFault::RedirectAddress
+            | RequestFault::Unreadable
+            | RequestFault::Scope
+            | RequestFault::PkceMissing
+            | RequestFault::PkceMethod
+            | RequestFault::SignOutAddress
+            | RequestFault::SignOutHint => true,
+            RequestFault::NotSupported => {
+                matches!(asked_at, None | Some(AskedAt::SignIn)) || self.is_public()
+            }
+            // Only someone who is signed in gets as far as this.
+            RequestFault::SomeoneElse | RequestFault::WayOfSignIn => false,
+            RequestFault::CodeUnknown
+            | RequestFault::CodeOfAnotherApp
+            | RequestFault::CodeExpired
+            | RequestFault::CodeUsed
+            | RequestFault::CodeOver
+            | RequestFault::CodeRedirectAddress
+            | RequestFault::VerifierWrong
+            | RequestFault::VerifierNotExpected
+            | RequestFault::RefreshNotAllowed
+            | RequestFault::RefreshUnknown
+            | RequestFault::RefreshOfAnotherApp
+            | RequestFault::RefreshExpired
+            | RequestFault::RefreshOver
+            | RequestFault::RefreshScope
+            | RequestFault::TokenOfAnotherApp => self.is_public(),
+        }
+    }
+}
+
+/// The field of an app's settings with the addresses that people come back to from signing in.
+const REDIRECT: &str = "redirect_addresses";
+
+/// Whether it is the app that has to do something else, whoever comes. The rest is between the person and
+/// the organization, and what is to be done about it is what stands in the way now.
+fn is_the_apps(cause: &Cause) -> bool {
+    match cause {
+        Cause::Refused(_) | Cause::Opened => false,
+        Cause::Replayed | Cause::NotFetched => true,
+        Cause::Request(why, _) => match why {
+            RequestFault::SomeoneElse
+            | RequestFault::WayOfSignIn
+            | RequestFault::CodeOver
+            | RequestFault::RefreshExpired
+            | RequestFault::RefreshOver => false,
+            RequestFault::AppUnknown
+            | RequestFault::AppNotProven
+            | RequestFault::RedirectAddress
+            | RequestFault::Unreadable
+            | RequestFault::NotSupported
+            | RequestFault::Scope
+            | RequestFault::PkceMissing
+            | RequestFault::PkceMethod
+            | RequestFault::CodeUnknown
+            | RequestFault::CodeOfAnotherApp
+            | RequestFault::CodeExpired
+            | RequestFault::CodeUsed
+            | RequestFault::CodeRedirectAddress
+            | RequestFault::VerifierWrong
+            | RequestFault::VerifierNotExpected
+            | RequestFault::RefreshNotAllowed
+            | RequestFault::RefreshUnknown
+            | RequestFault::RefreshOfAnotherApp
+            | RequestFault::RefreshScope
+            | RequestFault::TokenOfAnotherApp
+            | RequestFault::SignOutAddress
+            | RequestFault::SignOutHint => true,
+        },
+    }
+}
+
+/// An address that the app has now and did not have then, which can be the one that it sent. Only for one
+/// of which not everything is kept: any other is either there or it is not.
+fn added_since<'a>(attempt: &Attempted, has: &'a [String]) -> Option<&'a String> {
+    let Event::AppRequestRefused { allowed, .. } = &attempt.event else {
+        return None;
+    };
+    let sent = sent(attempt).filter(|sent| !is_as_sent(sent))?;
+    let mut added = has.iter().filter(|one| !allowed.contains(one));
+    added.find(|one| could_be(sent, one))
 }
 
 /// Something that is not done with a request here, or not by whoever asks.

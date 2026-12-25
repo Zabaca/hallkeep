@@ -5,14 +5,13 @@ use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::{
-    AppId, AskedAt, CameAs, CodeOf, Event, Mention, OrganizationId, Outage, PersonId, RequestFault,
-    ToldApp,
+    AppId, AskedAt, CameAs, CodeOf, Event, Mention, Outage, RequestFault, ToldApp,
 };
 use serde::Serialize;
 use time::Duration;
 use uuid::Uuid;
 
-use crate::parameters::{cleaned, cleaned_address};
+use crate::parameters::{cleaned, cleaned_address, cleaned_client_id};
 
 /// What is wrong with what an app sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +56,11 @@ impl Wrong {
         }
     }
 
+    /// The client_id that was wrong, for the audit log only.
+    pub fn sent_client_id(self, sent: &str) -> Self {
+        self.sent(&cleaned_client_id(sent))
+    }
+
     /// What would have been right, for the audit log only.
     pub fn allowed(self, allowed: impl IntoIterator<Item = impl Into<String>>) -> Self {
         Self {
@@ -73,10 +77,10 @@ impl Wrong {
         }
     }
 
-    /// `through` is the organization they came through, once that is known.
-    pub fn by(self, person: PersonId, through: Option<OrganizationId>) -> Self {
+    /// Whose request it was, as far as an organization may know.
+    pub fn by(self, person: Option<CameAs>) -> Self {
         Self {
-            person: Some(Box::new(CameAs { person, through })),
+            person: person.map(Box::new),
             ..self
         }
     }
@@ -86,7 +90,10 @@ impl Wrong {
     pub fn about(self, of: CodeOf) -> Self {
         Self {
             sign_in: Some(of.sid),
-            ..self.by(of.person, Some(of.organization))
+            ..self.by(Some(CameAs {
+                person: of.person,
+                through: of.organization,
+            }))
         }
     }
 

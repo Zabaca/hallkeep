@@ -194,6 +194,7 @@ mod tests {
             compared: compare(
                 "https://wiki.example.com/callback/",
                 std::slice::from_ref(&right),
+                false,
             ),
             allowed: vec![right],
         };

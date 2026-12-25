@@ -221,8 +221,8 @@ pub struct Details {
     /// `outside_login`, `totp` or `recovery_code`.
     #[schema(nullable = false, example = json!(["passkey"]))]
     with: Option<Vec<String>>,
-    /// Where the app came with a wrong request: `sign_in`, `token`, `revocation`, `introspection` or
-    /// `sign_out`.
+    /// Where the app came with a wrong request: `sign_in`, `token`, `refresh`, `revocation`,
+    /// `introspection` or `sign_out`.
     #[schema(nullable = false, example = "sign_in")]
     asked_at: Option<String>,
     #[schema(nullable = false)]

@@ -179,7 +179,7 @@ impl<S: Storage, P: Pages> App<S, P> {
                 if app.is_none() {
                     let detail = "No app has this client_id.";
                     let wrong = Wrong::new(RequestFault::AppUnknown, "invalid_client", detail);
-                    return Ok(Err((None, wrong.sent(id))));
+                    return Ok(Err((None, wrong.sent_client_id(id))));
                 }
                 app
             }
@@ -189,7 +189,7 @@ impl<S: Storage, P: Pages> App<S, P> {
         {
             let detail = "The id_token_hint was made for another app than the one in client_id.";
             let wrong = Wrong::new(RequestFault::SignOutHint, "invalid_request", detail);
-            return Ok(Err((app, wrong.sent(client_id))));
+            return Ok(Err((app, wrong.sent_client_id(client_id))));
         }
         let hint = hint.map(|(_, hint)| hint);
         let address = sent.get("post_logout_redirect_uri");

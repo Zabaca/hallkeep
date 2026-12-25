@@ -17,6 +17,7 @@ use std::future::Future;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
+use crate::oidc::without_port;
 use crate::{
     Acting, App, AppId, Event, MembershipId, Mention, Missing, Named, Proven, Reason, Ref,
     RequestFault, Storage,
@@ -60,9 +61,14 @@ pub struct SignInFound {
     /// Whether the app would open for the person now, if they proved all that is asked for, with their
     /// roles in it. None without a person or an app.
     pub opens: Option<Result<BTreeSet<String>, Reason>>,
-    /// The last request of the app itself that was wrong and of which nobody knows whose it was, when it
-    /// is newer than the attempt. An app that is set up wrong stops everyone before they are known.
+    /// Asked by a person and an app: the last request in the name of the app that was wrong and of which
+    /// nobody knows who sent it, when it is newer than the attempt. It is never taken for the person's.
+    /// Anyone can send one.
     pub of_nobody: Option<Attempted>,
+    /// When the app last came for the tokens of a sign-in and got them: it had an address that is its
+    /// own, had shown its secret if it has one, and kept to PKCE. None when that was too long ago to be
+    /// known or before the app was last changed, and for an app of another organization.
+    pub works: Option<OffsetDateTime>,
 }
 
 /// Something that was tried and is in the log.
@@ -103,7 +109,10 @@ pub enum AppState {
     Own(Box<App>),
     /// It belongs to another one and is open to this.
     OfAnother,
-    /// It was removed, or is not open to this organization any more.
+    /// It belonged to the organization, which removed it.
+    Removed,
+    /// It is not here any more. Whether it was removed or is only closed to this organization is not
+    /// known.
     Gone,
 }
 
@@ -113,6 +122,8 @@ pub enum AppState {
 pub enum AskedAt {
     SignIn,
     Token,
+    /// The same place, for new tokens in the place of old ones.
+    Refresh,
     Revocation,
     Introspection,
     SignOut,
@@ -331,7 +342,9 @@ impl RequestFault {
                     None if self == Self::AppNotProven => Step::Fetched,
                     None | Some(AskedAt::SignIn) => Step::Request,
                     Some(AskedAt::Token) => Step::Fetched,
-                    Some(AskedAt::Revocation | AskedAt::Introspection) => Step::Renewed,
+                    Some(AskedAt::Refresh | AskedAt::Revocation | AskedAt::Introspection) => {
+                        Step::Renewed
+                    }
                     Some(AskedAt::SignOut) => Step::SignedOut,
                 }
             }
@@ -341,8 +354,48 @@ impl RequestFault {
 
 /// What stands in a stored address where something was cut out of it.
 pub const LEFT_OUT: &str = "...";
+/// What stands at the end of what had something in it that cannot be seen, which was taken out.
+pub const UNSEEN: &str = " (with something that cannot be seen)";
 /// What stands at the end of what was too long to be stored.
 pub const CUT: &str = " (cut)";
+
+/// Whether a stored address is the very one that was sent. Of any other it cannot be said that it is the
+/// same as another, only that it is like it.
+pub fn is_as_sent(stored: &str) -> bool {
+    !stored.contains(LEFT_OUT) && !stored.contains(UNSEEN) && !stored.ends_with(CUT)
+}
+
+/// Whether what was sent can have been this address, by what is stored of it: something stands wherever
+/// something was left out.
+pub fn could_be(stored: &str, address: &str) -> bool {
+    if stored.contains(UNSEEN) {
+        return false;
+    }
+    let (stored, is_cut) = match stored.strip_suffix(CUT) {
+        Some(stored) => (stored, true),
+        None => (stored, false),
+    };
+    let mut parts = stored.split(LEFT_OUT);
+    let first = parts.next().unwrap_or_default();
+    let Some(mut rest) = address.strip_prefix(first) else {
+        return false;
+    };
+    let mut last = None;
+    for part in parts {
+        // The one before was found where it comes first, which leaves the most for those after it.
+        if let Some(before) = last.replace(part) {
+            let Some((_, after)) = rest.split_once(before) else {
+                return false;
+            };
+            rest = after;
+        }
+    }
+    match last {
+        None => is_cut || rest.is_empty(),
+        Some(last) if is_cut => rest.contains(last),
+        Some(last) => rest.ends_with(last),
+    }
+}
 
 /// An address that an app sent beside the nearest of those that it has.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -410,7 +463,7 @@ impl Difference {
                 "What was sent has something after a #, which no address to return to may have.".to_owned()
             }
             Differs::Hidden => {
-                "They look the same, and what was sent has something in it that cannot be seen, such as a space at the end.".to_owned()
+                "What was sent has something in it that cannot be seen, such as a space at the end.".to_owned()
             }
         }
     }
@@ -463,14 +516,16 @@ impl Differs {
 }
 
 /// Holds an address that was refused against those that would have been right, and says in what it
-/// differs from the nearest. This is for telling only: whether an address is allowed is a comparison of
-/// the whole text, in `oidc`.
-pub fn compare(sent: &str, registered: &[String]) -> Option<Compared> {
+/// differs from the nearest. This is for telling only: whether an address is allowed is
+/// [`may_return_to`]. `public` is whether the app has no secret, as there.
+///
+/// [`may_return_to`]: crate::may_return_to
+pub fn compare(sent: &str, registered: &[String], public: bool) -> Option<Compared> {
     if sent.is_empty() {
         return None;
     }
     let compared = registered.iter().map(|registered| {
-        let differences = differences(sent, registered);
+        let differences = differences(sent, registered, public);
         let far: u32 = differences.iter().map(|one| one.what.weight()).sum();
         (far, registered, differences)
     });
@@ -484,11 +539,12 @@ pub fn compare(sent: &str, registered: &[String]) -> Option<Compared> {
 
 impl Compared {
     /// Whether the address leads to a place that the app has another address at, over the same kind of
-    /// connection, and is written as an address is. Any other is not one to add, and neither is one of
-    /// which something was left out.
+    /// connection, and is written as an address is. Any other is not one to add. Neither is one of which
+    /// something was left out, nor one that a browser takes for another: with a step up in its path it
+    /// leads to a page of the app that nobody meant.
     pub fn is_at_the_same_place(&self) -> bool {
-        let is_whole = !self.sent.contains(LEFT_OUT) && !self.sent.ends_with(CUT);
-        is_whole
+        is_as_sent(&self.sent)
+            && !steps_elsewhere(&self.sent)
             && self.differences.iter().all(|one| match one.what {
                 Differs::Path | Differs::SlashAtEnd | Differs::Query => true,
                 Differs::UpperCase => one.sent.starts_with('/'),
@@ -503,6 +559,15 @@ impl Compared {
                 | Differs::Hidden => false,
             })
     }
+}
+
+/// Whether a part of the path is `.` or `..`, or has a slash in it, however often it was encoded.
+fn steps_elsewhere(address: &str) -> bool {
+    let path = Parts::of(address).map_or("", |parts| parts.path);
+    path.split('/').any(|part| {
+        let part = fully_decoded(part);
+        part == "." || part == ".." || part.contains(['/', '\\'])
+    })
 }
 
 /// An address in the parts that people know. It is never put together again to go anywhere.
@@ -556,6 +621,31 @@ impl<'a> Parts<'a> {
     }
 }
 
+/// How often something can have been encoded that is still read here. Nobody does it more often by
+/// mistake.
+const ENCODED: usize = 3;
+
+/// An address that was encoded as a whole, once more than it should be or several times, as it was before,
+/// with how often. None for one that begins as an address does, and for what is none.
+pub fn encoded_again(sent: &str) -> Option<(String, usize)> {
+    if sent.contains("://") {
+        return None;
+    }
+    let mut text = sent.to_owned();
+    for times in 1..=ENCODED {
+        text = decoded(&text);
+        if text.contains("://") {
+            return Some((text, times));
+        }
+    }
+    None
+}
+
+/// Without any `%` and number that stands for a letter, however often that was done.
+pub fn fully_decoded(text: &str) -> String {
+    (0..ENCODED).fold(text.to_owned(), |text, _| decoded(&text))
+}
+
 /// With each `%` and number as the letter that it stands for.
 fn decoded(text: &str) -> String {
     let bytes = text.as_bytes();
@@ -572,23 +662,26 @@ fn decoded(text: &str) -> String {
     String::from_utf8_lossy(&read).into_owned()
 }
 
-fn differences(sent: &str, registered: &str) -> Vec<Difference> {
+fn differences(sent: &str, registered: &str, public: bool) -> Vec<Difference> {
     let differ = |what, sent: &str, registered: &str| Difference {
         what,
         sent: sent.to_owned(),
         registered: registered.to_owned(),
     };
-    let once = decoded(sent);
-    let is_twice = !sent.contains("://") && once.contains("://");
+    let is_unseen = sent.contains(UNSEEN);
+    let sent = &sent.replace(UNSEEN, "");
     let mut found = Vec::new();
-    if is_twice {
-        found.push(differ(Differs::EncodedTwice, sent, &once));
+    let before = encoded_again(sent).map(|(before, _)| before);
+    if let Some(before) = &before {
+        found.push(differ(Differs::EncodedTwice, sent, before));
     }
-    let sent = if is_twice { &once } else { sent };
+    let sent = before.as_deref().unwrap_or(sent);
     let (Some(ours), Some(theirs)) = (Parts::of(sent), Parts::of(registered)) else {
         found.push(differ(Differs::Incomplete, sent, registered));
         return found;
     };
+    // Whatever port was free on the person's own machine is right.
+    let is_any_port = public && without_port(sent).is_some() && without_port(registered).is_some();
     let mut hold = |what, sent: &str, registered: &str| {
         if sent == registered {
             return;
@@ -607,11 +700,13 @@ fn differences(sent: &str, registered: &str) -> Vec<Difference> {
     hold(Differs::Scheme, ours.scheme, theirs.scheme);
     hold(Differs::BeforeHost, ours.before_host, theirs.before_host);
     hold(Differs::Host, ours.host, theirs.host);
-    hold(Differs::Port, ours.port, theirs.port);
+    if !is_any_port {
+        hold(Differs::Port, ours.port, theirs.port);
+    }
     hold(Differs::Path, ours.path, theirs.path);
     hold(Differs::Query, ours.query, theirs.query);
     hold(Differs::Fragment, ours.fragment, theirs.fragment);
-    if found.is_empty() {
+    if is_unseen || found.is_empty() {
         found.push(differ(Differs::Hidden, sent, registered));
     }
     found
@@ -680,6 +775,7 @@ mod tests {
             (None, Step::Request),
             (Some(AskedAt::SignIn), Step::Request),
             (Some(AskedAt::Token), Step::Fetched),
+            (Some(AskedAt::Refresh), Step::Renewed),
             (Some(AskedAt::Revocation), Step::Renewed),
             (Some(AskedAt::SignOut), Step::SignedOut),
         ] {
@@ -693,7 +789,7 @@ mod tests {
 
     fn found(sent: &str, registered: &[&str]) -> Compared {
         let registered: Vec<_> = registered.iter().map(|one| (*one).to_owned()).collect();
-        compare(sent, &registered).unwrap()
+        compare(sent, &registered, false).unwrap()
     }
 
     #[test]
@@ -773,12 +869,92 @@ mod tests {
         );
         let what: Vec<_> = twice.differences.iter().map(|one| one.what).collect();
         assert_eq!(what, [EncodedTwice, SlashAtEnd]);
-        assert_eq!(compare("", &[REGISTERED.to_owned()]), None);
-        assert_eq!(compare(REGISTERED, &[]), None);
+        assert_eq!(compare("", &[REGISTERED.to_owned()], false), None);
+        assert_eq!(compare(REGISTERED, &[], false), None);
+        let thrice = found("https%25253A%25252F%25252Fwiki.example.com", &[REGISTERED]);
+        assert_eq!(thrice.differences[0].what, EncodedTwice);
+        let unseen = found(&format!("{REGISTERED}/{UNSEEN}"), &[REGISTERED]);
+        let what: Vec<_> = unseen.differences.iter().map(|one| one.what).collect();
+        assert_eq!(what, [SlashAtEnd, Hidden]);
         let phone = found("com.example.app:/Back", &["com.example.app:/back"]);
         assert_eq!(phone.differences[0].what, UpperCase);
         let v6 = found("http://[::1]:80/a", &["http://[::1]/a"]);
         assert_eq!((v6.differences[0].what, v6.differences.len()), (Port, 1));
+    }
+
+    /// An app on the person's own machine takes whatever port is free, which is no mistake.
+    #[test]
+    fn a_free_port_is_no_difference_where_it_is_not_compared() {
+        let differ = |sent: &str, registered: &str, public: bool| {
+            let compared = compare(sent, &[registered.to_owned()], public).unwrap();
+            let all = compared.differences.iter().map(|one| one.what);
+            all.collect::<Vec<_>>()
+        };
+        let (sent, registered) = ("http://127.0.0.1:5123/Back", "http://127.0.0.1/back");
+        assert_eq!(differ(sent, registered, true), [Differs::UpperCase]);
+        assert_eq!(
+            differ(sent, registered, false),
+            [Differs::Port, Differs::UpperCase]
+        );
+        let named = "http://localhost:5123/back";
+        assert_eq!(
+            differ(named, "http://localhost/back", true),
+            [Differs::Port]
+        );
+    }
+
+    /// What was changed before it was stored is like another address at most, and never the same.
+    #[test]
+    fn an_address_that_was_changed_can_only_be_like_another() {
+        for (stored, address, could) in [
+            (REGISTERED, REGISTERED, true),
+            (REGISTERED, "https://wiki.example.com/callback/", false),
+            (
+                "https://wiki.example.com/...",
+                "https://wiki.example.com/x",
+                true,
+            ),
+            (
+                "https://wiki.example.com/...",
+                "https://docs.example.com/x",
+                false,
+            ),
+            (
+                "https://wiki.example.com/callback?...&b=...",
+                "https://wiki.example.com/callback?a=1&b=2",
+                true,
+            ),
+            (
+                "https://wiki.example.com/callback?...&b=...#...",
+                "https://wiki.example.com/callback?a=1&b=2",
+                false,
+            ),
+            (
+                "https://wiki.example.com/.../a",
+                "https://wiki.example.com/x/a",
+                true,
+            ),
+            (
+                "https://wiki.example.com/.../a",
+                "https://wiki.example.com/x/ab",
+                false,
+            ),
+            ("https://wiki.example.com/call (cut)", REGISTERED, true),
+            (
+                "https://wiki.example.com/... (cut)",
+                "https://wiki.example.com/x",
+                true,
+            ),
+            ("https://docs.example.com/... (cut)", REGISTERED, false),
+        ] {
+            assert_eq!(could_be(stored, address), could, "{stored} {address}");
+            assert_eq!(
+                is_as_sent(stored),
+                stored.starts_with(REGISTERED) && !stored.contains('?')
+            );
+        }
+        let unseen = format!("{REGISTERED}{UNSEEN}");
+        assert!(!could_be(&unseen, REGISTERED) && !is_as_sent(&unseen));
     }
 
     #[test]
@@ -815,6 +991,13 @@ mod tests {
             // Something was left out of these.
             ("https://wiki.example.com/callback?a=...", false),
             ("https://wiki.example.com/other (cut)", false),
+            // A browser takes these for other addresses than they look.
+            ("https://wiki.example.com/callback/../admin", false),
+            ("https://wiki.example.com/callback/%2e%2E/admin", false),
+            ("https://wiki.example.com/callback/.%252e", false),
+            ("https://wiki.example.com/callback%2F..", false),
+            ("https://wiki.example.com/callback%5cadmin", false),
+            ("https://wiki.example.com/./callback", false),
             ("http://wiki.example.com/callback", false),
             ("https://WIKI.example.com/callback", false),
             ("https://other.example.com/callback", false),
@@ -837,7 +1020,7 @@ mod tests {
         #[test]
         fn any_text_can_be_compared(sent in "[a-zé:/?#@%.\\[\\]0-9]{1,30}", other in "\\PC{1,20}") {
             let registered = [REGISTERED.to_owned(), other];
-            let compared = compare(&sent, &registered).unwrap();
+            let compared = compare(&sent, &registered, true).unwrap();
             prop_assert!(!compared.differences.is_empty());
         }
     }

@@ -130,7 +130,7 @@ pub use manage::{
 };
 pub use oidc::{
     AppSignIn, CameAs, ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp,
-    Connections, KnownSignIn, NewCode, OidcAddresses, Profile,
+    Connections, KnownSignIn, NewCode, OidcAddresses, Profile, may_return_to, to_register,
 };
 pub use record::{Group, NewGroup};
 pub use roles::{
