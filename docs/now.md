@@ -6,7 +6,7 @@ Rewritten by the lead at each step. Git wins where they disagree.
 
 | Ticket | Branch | Worktree | Agent | State |
 |---|---|---|---|---|
-| 10b | `10b-limits`, PR 19 | `../hallkeep-wt/10b` | hk-b10b; at f515c63 all green but one share of the mutants, which ran past its hour (100 minutes now). Then two reviewers | CI |
+| 10b | `10b-limits`, PR 19 at c6db9ec | `../hallkeep-wt/10b` | built by hk-b10b, last CI run under way; hk-r10b-1 tries to keep people out, hk-r10b-2 reads addresses, answers and ends of keys | review |
 | 11 | `11-oidc-complete`, PR 18 | `../hallkeep-wt/11` | hk-b11, first fix round. hk-r11-2 holds: a member with very many sign-ins cannot be removed; one organization's silent apps hold up telling the others'. hk-r11-1 (protocol) holds for the same, and adds that access given back can revive a sign-in, that signing out after being away ends little, and that salts of refresh tokens are kept too long. Then both look again. The claim `organization` is built (0bc595a) and changed `conformance/judge.ts`: the second look reads that too | fixing |
 | 14 | `14-organization-api`, PR 16 | `../hallkeep-wt/14` | hk-b14, first fix round, both reviews hold: a refused offer names who refused; a lowered owner came back with their own key (decided: a key never does more than its maker may now); rules judged by an old role; an export outlives access. Then hk-r14-1 and hk-r14-2 look again | fixing |
 | 15 | `15-front-check`, PR 17 | `../hallkeep-wt/15` | second look: merge (850a5bd). hk-b15 adds the headers `Hallkeep-Organization` and `Hallkeep-Organization-Name`; the lead reads those and merges on green CI, mutants included | last step |
