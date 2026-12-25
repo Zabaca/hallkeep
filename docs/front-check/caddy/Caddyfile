@@ -1,0 +1,49 @@
+# An app that has no sign-in of its own, behind Caddy and Hallkeep's front check. ../README.md says what
+# each part is for and what goes wrong without it. Caddy reads the proxy's key from the variable
+# HALLKEEP_PROXY_KEY when it starts.
+
+# The host of the front check.
+wiki.example.com {
+	# `route` keeps to the order that is written here. Without it Caddy asks first and removes the
+	# headers afterwards.
+	route {
+		# What a visitor says of who they are. Leave this out, and anyone can say to the app that
+		# they are somebody else.
+		request_header -Hallkeep*
+		# A visitor can name headers here that Caddy then leaves out on the way to the app, such as
+		# the one that says who they are. WebSockets need this one word, and the rest does without.
+		request_header Connection Upgrade
+
+		# Hallkeep's own pages on this host, for signing in. They are not asked about.
+		handle /_hallkeep/* {
+			reverse_proxy hallkeep:8080 {
+				header_up Hallkeep-Proxy-Key "{$HALLKEEP_PROXY_KEY}"
+			}
+		}
+
+		# What everyone may have without signing in: one path, exactly, which the app gets as it is
+		# written here, whatever was sent. Leave this out when there is nothing.
+		handle /healthz {
+			rewrite * /healthz?
+			reverse_proxy wiki:3000
+		}
+
+		handle {
+			forward_auth hallkeep:8080 {
+				uri /front-check/caddy
+				header_up Hallkeep-Proxy-Key "{$HALLKEEP_PROXY_KEY}"
+				copy_headers {
+					Hallkeep-Person
+					Hallkeep-Name
+					Hallkeep-Email
+					Hallkeep-Groups
+					Hallkeep-Roles
+					Hallkeep-Organization
+					Hallkeep-Organization-Name
+					Hallkeep-Token
+				}
+			}
+			reverse_proxy wiki:3000
+		}
+	}
+}

@@ -1,0 +1,13 @@
+# What Traefik starts with, as /etc/traefik/traefik.yaml. The app is in wiki.yaml beside it.
+
+entryPoints:
+  websecure:
+    address: ":443"
+    http:
+      # Many apps read Hallkeep_Person as Hallkeep-Person, and Traefik takes them for two. Leave this
+      # out, and the first gets past the middleware that removes the second.
+      aliasHeadersStrategy: delete
+
+providers:
+  file:
+    filename: /etc/traefik/wiki.yaml

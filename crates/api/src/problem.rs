@@ -123,6 +123,9 @@ codes! {
     // 14
 
     // 15
+    FrontCheckNotFound "front_check_not_found" NOT_FOUND "The app has no front check",
+    FrontCheckExists "front_check_exists" CONFLICT "The app has a front check",
+    HostTaken "host_taken" CONFLICT "The host is in use",
 
     // 16
 

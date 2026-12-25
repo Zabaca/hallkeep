@@ -292,7 +292,7 @@ impl Tx<System> {
 }
 
 impl Tx<AsPerson> {
-    async fn profile(&mut self, owner: OrganizationId) -> Result<Profile> {
+    pub(crate) async fn profile(&mut self, owner: OrganizationId) -> Result<Profile> {
         // The address they showed to be theirs first, so that it stays the same.
         let row = sqlx::query(
             "SELECT p.name::text,

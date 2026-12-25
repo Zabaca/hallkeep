@@ -1,5 +1,5 @@
-//! The pages people see on the way from an app and back. `oidc` says what is the matter and `signin`
-//! has the words; neither knows of the other.
+//! The pages people see on the way from an app and back. `oidc` and `front-check` say what is the matter
+//! and `signin` has the words; none of them knows of the others.
 
 use axum::http::HeaderMap;
 use axum::response::Response;
@@ -36,5 +36,11 @@ impl Pages for Drawn {
         let choices = choosing.choices.into_iter();
         let choices = choices.map(|choice| (choice.title, choice.address));
         ChoosePage::answer(choosing.app, choices.collect())
+    }
+}
+
+impl hallkeep_front_check::Pages for Drawn {
+    fn over(&self, asked: &HeaderMap) -> Response {
+        Problem::RequestOver.answer(asked)
     }
 }

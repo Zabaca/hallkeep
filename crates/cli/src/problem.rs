@@ -161,6 +161,8 @@ fn given(field: &str) -> String {
         "oidc.outlasts_sign_out" => "--outlasts-sign-out",
         "oidc.tell_sign_out_address" => "--tell-sign-out",
         "launch_address" => "--launch",
+        "host" => "--host",
+        "proxy_networks" => "--network",
         "expires_in_days" => "--days",
         "Idempotency-Key" => "--idempotency-key",
         "If-Match" => "--if-version",
@@ -220,6 +222,12 @@ fn command_for(request: &str) -> Option<String> {
         ("GET", ["keys"]) => "hallkeep key list".to_owned(),
         ("POST", ["access"]) => "hallkeep access grant".to_owned(),
         ("POST", ["apps", app, "secret"]) => format!("hallkeep app new-secret {app}"),
+        ("POST", ["apps", app, "front-check"]) => {
+            format!("hallkeep front-check add {app} --host HOST")
+        }
+        ("POST", ["apps", app, "front-check", "proxy-key"]) => {
+            format!("hallkeep front-check new-key {app}")
+        }
         _ => return None,
     })
 }

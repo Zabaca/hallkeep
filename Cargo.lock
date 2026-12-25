@@ -1338,6 +1338,7 @@ dependencies = [
  "hallkeep-config",
  "hallkeep-core",
  "hallkeep-keys",
+ "ipnet",
  "serde",
  "serde_json",
  "strsim",
