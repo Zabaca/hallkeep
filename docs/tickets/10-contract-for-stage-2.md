@@ -36,8 +36,8 @@
 - *The crates* `front-check`, `config` and `mcp`, empty and mounted. The jobs, the pages and the API get the key ring, and the jobs also the signing keys, the mailer and what may be asked of apps.
 - *The audit log's kinds* for all of the stage, each with its sentence, and on an entry the key, the plan and the approval it was made with.
 - *One call where several tickets would have met:* `may_try` wherever a stranger tries something, `keep_request` with where they come from and who is signed in, `tell_apps_of_ends` at the end of every change that takes something away, `waits` and `warning` before every change through the API.
-- *The walk through the store's changes* (`store/src/changes.rs`): it makes each one, and fails when one that writes a taking away did not go through `take_away`, or when a change in the source is not among them. Broken by hand once (`remove_grant` through `change`): it failed.
-- *From the review of 03:* rules that nobody can meet are refused by the database, and where they are there already they close their own organization only, with the usual rules in their place for everything else. The scan for `Acting::operator` reads all of each file but the bodies of test modules. A session begun with the outside login of an organization that the person left is refused as `NotAMember`.
+- *The walk through the store's changes* (`store/src/changes.rs`): it makes each one, and fails when one that writes a taking away did not go through `take_away`, when the apps were not told of it, or when a change in the source is not among them. Broken by hand once (`remove_grant` through `change`): it failed.
+- *From the review of 03:* rules that nobody can meet are refused by the database. Where they are there already, Hallkeep starts all the same, and they close their own organization only. For everything else the usual rule stands in for the broken one, and the others stay. The scan for `Acting::operator` reads all of each file but the bodies of test modules. A session begun with the outside login of an organization that the person left is refused as `NotAMember`.
 - *The time limit for a broken line in CI* is ten minutes. The tests had grown to the four that it was, so lines that no test looks at counted as noticed.
 
 **Lets everything through, or does nothing, until its ticket.** Each is marked in capitals where it is.
@@ -72,11 +72,16 @@
 - The traits of 11 to 18 are empty. Each ticket gives its own the methods it needs.
 - `deny.toml` allows the license `0BSD`, which asks for nothing (`quoted_printable`, by `lettre`).
 
+- *Rules of which something cannot be read* shut their organization. For how its people change the way they sign in, what can be read counts, and the usual stands in for the rest. Where it cannot be known which sign-in was wanted (the methods cannot be read, or there is a rule that nobody knows), only a passkey is enough. Here the two aims pull against each other, and this is the safe side: someone who has no passkey cannot take a stolen one away until the rules can be read again or whoever runs the machine lets them in anew.
+- *Rules that name no method* are rules that can be read, so the usual methods stand in, always with their second step.
+- *Only `Store::take_away` can take a role or end a membership.* `take_role` and `end_membership` ask for the `TakingAway` that it alone hands out. `give_role` takes nothing away, and the walk refuses such a change in the fast line, so it asks for a `Judged`, which `Store::change` hands out too.
+
 **Made one:** which page may send a form (`api`, `signin`), the cookie that a waiting request is found by (`oidc`, `console`), who holds the signing keys (`hallkeep`, `oidc`).
 
 **Left**
 
 - `oidc`, `console`, `signin` and `api` each have a few lines of their own that read and set cookies.
-- `give_role`, `take_role` and `end_membership` on `Tx` can be called from any transaction. 13, 14, 17 and 34 make their changes with `Store::take_away`. The walk notices when they do not, once they have written their share of it.
+- What else takes something away on a `Tx`, such as `remove_group` or `delete_grant`, does not ask for a `TakingAway`. The walk sees it in `change` and `take_away`, and not where someone opens a transaction by `change_in` or `in_organization`.
+- An organization that has rules nobody can meet from before can have nothing else about it changed until its rules are mended: the database looks at the whole row. 14 has this in its spec.
 - A stricter rule is not counted as taking something away, so it waits in line with the other changes.
 - What is only asked for, such as a passkey or a sign-in, never counts as a good try. 10b sets the limits so that an office with one address is not held up.
