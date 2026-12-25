@@ -5,7 +5,7 @@
 #![cfg(test)]
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use hallkeep_core::{
@@ -233,6 +233,25 @@ async fn key(fixture: &Fixture, number: u8) -> [u8; 32] {
     new.hash
 }
 
+/// Looks again and again, for much longer than anything takes on a slow machine.
+async fn until(what: &str, is_so: impl AsyncFn() -> bool) {
+    let started = Instant::now();
+    while !is_so().await {
+        assert!(started.elapsed().as_secs() < 60, "never came: {what}");
+        sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// Until so many statements wait for what another has locked.
+async fn until_waiting(fixture: &Fixture, count: usize) {
+    let waiting = format!(
+        "SELECT count(*) >= {count} FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'"
+    );
+    let is_so = async || fixture.database.value(&waiting).await == "true";
+    until("changes that hang", is_so).await;
+}
+
 /// One change in A waits for a row that is not let go of, and 50 more come after it.
 async fn one_is_stuck(count: usize) -> bool {
     let fixture = Fixture::create().await;
@@ -379,12 +398,13 @@ async fn floods_are_ended(count: usize) -> bool {
     };
     let usual = end(&fixture.store, &keys.pop().unwrap()).await;
 
+    let told_to_wait = Arc::new(AtomicUsize::new(0));
     let mut flood = JoinSet::new();
     for number in 0..800 {
+        let told_to_wait = told_to_wait.clone();
         let (store, app) = (copies[number % copies.len()].clone(), Ref::Id(a.app));
         let hash = hashes[number / 4 % 10];
         flood.spawn(async move {
-            let mut told_to_wait = 0;
             for round in 0.. {
                 let now = OffsetDateTime::now_utc();
                 let by = match decide_key(&store, hash, now).await {
@@ -400,14 +420,17 @@ async fn floods_are_ended(count: usize) -> bool {
                     done.await.map(drop)
                 };
                 if done == Err(Error::Busy) {
-                    told_to_wait += 1;
+                    told_to_wait.fetch_add(1, Ordering::Relaxed);
                     sleep(Duration::from_millis(20)).await;
                 }
             }
-            told_to_wait
         });
     }
     sleep(Duration::from_secs(1)).await;
+    until("more than there is room for", async || {
+        told_to_wait.load(Ordering::Relaxed) > 0
+    })
+    .await;
     let mut longest = Duration::ZERO;
     let mut saved = Vec::new();
     for (key, store) in keys.iter().zip(copies.iter().cycle()) {
@@ -418,7 +441,8 @@ async fn floods_are_ended(count: usize) -> bool {
         );
         saved.push((fixture.database.value(&by_it).await, by_it));
     }
-    let told_to_wait: usize = flood.join_all().await.into_iter().sum();
+    flood.join_all().await;
+    let told_to_wait = told_to_wait.load(Ordering::Relaxed);
     println!(
         "10 keys that flood, {count} copies: the longest end took {longest:?}, and {usual:?} on a quiet server; {told_to_wait} times one was told to wait"
     );
@@ -518,7 +542,7 @@ async fn a_key_is_ended_when_the_changes_under_way_give_up() {
             done.await.map(drop)
         });
     }
-    sleep(Duration::from_millis(300)).await;
+    until_waiting(&fixture, 2).await;
     let started = Instant::now();
     let by = inside(&copies[0], a, a.admin.person, a.admin.session).await;
     let ended = copies[0].end_key(&by, id, now).await;
@@ -563,7 +587,7 @@ async fn whoever_makes_a_change_that_hangs_signs_in_and_out_meanwhile() {
             let done = store.change_app(&by, &app, None, &change, now);
             done.await.map(drop)
         }));
-        sleep(Duration::from_millis(100)).await;
+        until_waiting(&fixture, 1).await;
     }
 
     let mut browsers = JoinSet::new();
