@@ -81,6 +81,9 @@ impl Plans for Store {
                 return Err(PlanFailure::Changed(names).into());
             }
             tx.word.plan = Some(id);
+            if planned.steps.len() > MANY_STEPS {
+                tx.expects_many_rows().await?;
+            }
             let marks = planned.marks;
             let mut work = Work::new(by, &judged, &was, now);
             for step in tx.own_role_last(by, planned.steps).await? {
@@ -112,6 +115,9 @@ impl Plans for Store {
         .await
     }
 }
+
+/// From here on it is worth it to have Postgres think again how it goes about them.
+const MANY_STEPS: usize = 20;
 
 /// The plan's steps, each done as the same change by itself is, and written down as that.
 struct Work<'a> {
@@ -683,6 +689,16 @@ impl Tx<InOrganization> {
 
 /// All that a file can set.
 impl Tx<InOrganization> {
+    /// Postgres checks each new row against the tables it names, in the way it chose when they were
+    /// small, and it does not choose again before the end. In a new organization that was reading all of
+    /// the log for each entry, and a first plan took longer than any may.
+    async fn expects_many_rows(&mut self) -> Result<()> {
+        for asks in ["DISCARD PLANS", "SET LOCAL enable_seqscan = off"] {
+            sqlx::query(asks).execute(self.connection()).await?;
+        }
+        Ok(())
+    }
+
     async fn setup(&mut self) -> Result<Setup> {
         Ok(Setup {
             settings: self.settings(None).await?,
@@ -696,11 +712,14 @@ impl Tx<InOrganization> {
 
     async fn people_there(&mut self) -> Result<BTreeMap<MembershipId, PersonThere>> {
         let rows = sqlx::query(
-            "SELECT m.id, m.name::text, m.address::text, ARRAY(
-                SELECT r.key::text FROM membership_roles h
+            "SELECT m.id, m.name::text, m.address::text, coalesce(h.roles, '{}') AS roles
+            FROM memberships m LEFT JOIN (
+                SELECT h.membership_id, array_agg(r.key::text) AS roles
+                FROM membership_roles h
                 JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
-                WHERE h.organization_id = m.organization_id AND h.membership_id = m.id) AS roles
-            FROM memberships m WHERE m.organization_id = $1 AND m.ended_at IS NULL",
+                WHERE h.organization_id = $1 GROUP BY h.membership_id
+            ) h ON h.membership_id = m.id
+            WHERE m.organization_id = $1 AND m.ended_at IS NULL",
         )
         .bind(self.organization())
         .fetch_all(self.connection())
