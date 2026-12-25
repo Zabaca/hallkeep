@@ -1,6 +1,8 @@
 //! Apps that sign people in with OpenID Connect: whom a request comes from, and codes from the making
 //! to the end.
 
+use std::collections::HashMap;
+
 use hallkeep_core::{
     AppId, AppSessionId, ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp,
     Connections, Event, Granted, Mention, NewCode, OrganizationId, PersonId, Profile, RequestId,
@@ -14,23 +16,36 @@ use crate::Store;
 use crate::error::{Error, Result};
 use crate::scope::{AsPerson, InOrganization, System, Tx};
 
-impl Connections for Store {
-    async fn connected_app(&self, client_id: &str) -> Result<Option<ConnectedApp>> {
+impl Store {
+    async fn connected_apps(self, ids: Vec<String>) -> Result<HashMap<String, ConnectedApp>> {
+        let ids = &ids;
         self.system(System::FindApp, |mut tx| async move {
-            let row = sqlx::query(
+            let rows = sqlx::query(
                 "SELECT a.id, a.name::text, a.title::text, a.organization_id, c.client_id, c.client_secret_hash,
                     c.pkce_required, c.redirect_addresses, c.groups_in_id_token
                 FROM oidc_connections c
                 JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
-                WHERE c.client_id = $1",
+                WHERE c.client_id = ANY($1)",
             )
-            .bind(client_id)
-            .fetch_optional(tx.connection())
+            .bind(ids)
+            .fetch_all(tx.connection())
             .await?;
-            let app = row.as_ref().map(connected_app).transpose()?;
-            Ok((tx, app))
+            let apps = rows.iter().map(|row| {
+                let app = connected_app(row)?;
+                Ok((app.client_id.clone(), app))
+            });
+            let apps = apps.collect::<Result<_>>()?;
+            Ok((tx, apps))
         })
         .await
+    }
+}
+
+impl Connections for Store {
+    async fn connected_app(&self, client_id: &str) -> Result<Option<ConnectedApp>> {
+        let id = client_id.to_owned();
+        self.together(|store| &store.pages.apps, id, Self::connected_apps)
+            .await
     }
 
     async fn is_origin_of_an_app(&self, origin: &str) -> Result<bool> {

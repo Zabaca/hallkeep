@@ -22,12 +22,13 @@ use hallkeep_core::{
 };
 use time::{Duration, OffsetDateTime};
 use tokio::sync::oneshot;
-use tokio::time::{Instant, timeout};
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::error::{Error, Result};
 use crate::keys::UNKNOWN_KEYS;
 use crate::scope::{Limits, System, Tx};
+use crate::together::Together;
 use crate::turns::{Caller, Turn};
 use crate::{Lane, Store};
 
@@ -143,7 +144,10 @@ impl Counts {
 
 /// What this copy of the program remembers between tries.
 #[derive(Default)]
-pub(crate) struct Memory(Mutex<Remembered>);
+pub(crate) struct Memory {
+    remembered: Mutex<Remembered>,
+    cookies: Together<[u8; 32], PersonId>,
+}
 
 #[derive(Default)]
 struct Remembered {
@@ -155,15 +159,11 @@ struct Remembered {
     open: HashMap<Count, u32>,
     refused: HashMap<&'static str, u32>,
     /// What waits to be counted together. It is there for as long as someone sees to it.
-    together: HashMap<Count, Together>,
-    /// The cookies that wait to be looked up. None when nobody looks any up.
-    asked: Option<Vec<Asked>>,
+    together: HashMap<Count, Waiting>,
 }
 
-type Asked = ([u8; 32], oneshot::Sender<Result<Option<PersonId>>>);
-
 #[derive(Default)]
-struct Together {
+struct Waiting {
     /// Tries, each with its moment. What holds one back is told until when.
     takes: Vec<(
         OffsetDateTime,
@@ -175,7 +175,9 @@ struct Together {
 
 impl Memory {
     fn lock(&self) -> MutexGuard<'_, Remembered> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.remembered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Until when any of these has to wait, as far as is known here.
@@ -214,7 +216,7 @@ impl Memory {
     }
 
     /// Adds something to what is counted together. Whether nobody sees to it yet.
-    fn join(&self, count: Count, add: impl FnOnce(&mut Together)) -> bool {
+    fn join(&self, count: Count, add: impl FnOnce(&mut Waiting)) -> bool {
         let together = &mut self.lock().together;
         let is_first = !together.contains_key(&count);
         add(together.entry(count).or_default());
@@ -232,7 +234,7 @@ impl Memory {
         waits
     }
 
-    fn waiting(&self, count: Count) -> Together {
+    fn waiting(&self, count: Count) -> Waiting {
         let there = &mut self.lock().together;
         there
             .get_mut(&count)
@@ -391,57 +393,26 @@ impl Store {
         Ok(theirs.await?.then_some(whose))
     }
 
-    /// Whose cookie this is or was. All that are asked for at once are looked up together, over one
-    /// connection, so no number of made-up ones is in anybody's way.
-    async fn whose(&self, cookie: [u8; 32]) -> Result<Option<PersonId>> {
-        let (tell, told) = oneshot::channel();
-        let is_first = {
-            let asked = &mut self.memory.lock().asked;
-            let is_first = asked.is_none();
-            asked.get_or_insert_default().push((cookie, tell));
-            is_first
-        };
-        if is_first {
-            let store = self.clone();
-            // It goes on for the others when the one who came first has gone away.
-            tokio::spawn(async move { store.look_up_cookies().await });
-        }
-        let told = timeout(self.patience, told).await;
-        told.map_err(|_| Error::Busy)?.map_err(|_| Error::Busy)?
+    /// Whose cookie this is or was.
+    pub(crate) async fn whose(&self, cookie: [u8; 32]) -> Result<Option<PersonId>> {
+        self.together(|store| &store.memory.cookies, cookie, Self::owners)
+            .await
     }
 
-    /// Until nobody asks any more.
-    async fn look_up_cookies(&self) {
-        loop {
-            let asked = {
-                let all = &mut self.memory.lock().asked;
-                let some = all.take().unwrap_or_default();
-                if some.is_empty() {
-                    return;
-                }
-                // So that whoever comes now is not the first.
-                *all = Some(Vec::new());
-                some
-            };
-            let cookies: &Vec<&[u8]> = &asked.iter().map(|(cookie, _)| &cookie[..]).collect();
-            let found = self.system(System::FindSession, |mut tx| async move {
-                let found: Vec<(Vec<u8>, Uuid)> = sqlx::query_as(
-                    "SELECT cookie_hash::bytea, person_id FROM sessions WHERE cookie_hash = ANY($1)",
-                )
-                .bind(cookies)
-                .fetch_all(tx.connection())
-                .await?;
-                Ok((tx, found.into_iter().collect::<HashMap<_, _>>()))
-            });
-            let found = found.await;
-            for (cookie, tell) in asked {
-                let person = found.as_ref().map(|found| {
-                    let person = found.get(&cookie[..]).copied();
-                    person.map(PersonId::from_uuid)
-                });
-                let _ = tell.send(person.map_err(Clone::clone));
-            }
-        }
+    async fn owners(self, cookies: Vec<[u8; 32]>) -> Result<HashMap<[u8; 32], PersonId>> {
+        let cookies: &Vec<&[u8]> = &cookies.iter().map(|cookie| &cookie[..]).collect();
+        self.system(System::FindSession, |mut tx| async move {
+            let found: Vec<([u8; 32], Uuid)> = sqlx::query_as(
+                "SELECT cookie_hash::bytea, person_id FROM sessions WHERE cookie_hash = ANY($1)",
+            )
+            .bind(cookies)
+            .fetch_all(tx.connection())
+            .await?;
+            let found = found.into_iter();
+            let found = found.map(|(cookie, person)| (cookie, PersonId::from_uuid(person)));
+            Ok((tx, found.collect()))
+        })
+        .await
     }
 
     /// Waits for a turn to count, and gives the store to do it with.
@@ -467,20 +438,20 @@ impl Store {
         now: OffsetDateTime,
     ) -> Result<Option<OffsetDateTime>> {
         let (tell, told) = oneshot::channel();
-        let add = |together: &mut Together| together.takes.push((now, tell));
+        let add = |together: &mut Waiting| together.takes.push((now, tell));
         self.see_to(count, rate, line, add);
         told.await.map_err(|_| Error::Busy)?
     }
 
     async fn give_back(&self, count: Count, rate: Rate, line: Line) -> Result<()> {
         let (tell, told) = oneshot::channel();
-        let add = |together: &mut Together| together.returns.push(tell);
+        let add = |together: &mut Waiting| together.returns.push(tell);
         self.see_to(count, rate, line, add);
         told.await.map_err(|_| Error::Busy)?
     }
 
     /// It goes on when whoever came first has gone away, since others wait for it too.
-    fn see_to(&self, count: Count, rate: Rate, line: Line, add: impl FnOnce(&mut Together)) {
+    fn see_to(&self, count: Count, rate: Rate, line: Line, add: impl FnOnce(&mut Waiting)) {
         if self.memory.join(count, add) {
             let store = self.clone();
             tokio::spawn(async move {
@@ -500,8 +471,8 @@ impl Store {
         }
     }
 
-    async fn count_together(&self, count: Count, rate: Rate, waiting: Together) {
-        let Together { takes, returns } = waiting;
+    async fn count_together(&self, count: Count, rate: Rate, waiting: Waiting) {
+        let Waiting { takes, returns } = waiting;
         let (wanted, returned) = (takes.len(), returns.len());
         let now = takes.iter().map(|(now, _)| *now).max();
         let done = self.system(System::Tries, |mut tx| async move {
@@ -590,7 +561,7 @@ impl Store {
     }
 }
 
-impl Together {
+impl Waiting {
     fn has_no_turn(self) {
         for (now, tell) in self.takes {
             let _ = tell.send(Ok(Some(now + NO_ROOM)));

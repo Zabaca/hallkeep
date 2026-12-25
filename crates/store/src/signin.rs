@@ -34,11 +34,17 @@ pub enum Recovery {
 
 impl SignIns for Store {
     async fn installation(&self) -> Result<Option<Installation>> {
-        self.system(System::Setup, |mut tx| async move {
-            let installation = tx.installation().await?;
-            Ok((tx, installation))
-        })
-        .await
+        // Every page asks for it.
+        let look_up = |store: Self, _| async move {
+            store
+                .system(System::Setup, |mut tx| async move {
+                    let installation = tx.installation().await?;
+                    Ok((tx, installation.map(|one| ((), one)).into_iter().collect()))
+                })
+                .await
+        };
+        self.together(|store| &store.pages.installation, (), look_up)
+            .await
     }
 
     async fn setup_link_works(&self, link: [u8; 32], now: OffsetDateTime) -> Result<bool> {

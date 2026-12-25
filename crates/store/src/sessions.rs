@@ -74,6 +74,11 @@ impl Sessions for Store {
     }
 
     async fn session(&self, cookie_hash: [u8; 32], now: OffsetDateTime) -> Result<Option<Session>> {
+        // Anyone can send a cookie that they made up, as fast as they like, and those take no
+        // connection each.
+        if self.whose(cookie_hash).await?.is_none() {
+            return Ok(None);
+        }
         self.system(System::FindSession, |mut tx| async move {
             let found: Option<(Uuid, Uuid)> =
                 sqlx::query_as("SELECT id, person_id FROM sessions WHERE cookie_hash = $1")

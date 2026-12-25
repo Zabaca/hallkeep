@@ -2,6 +2,7 @@
 //! that lets what is under way finish.
 
 use std::any::Any;
+use std::convert::Infallible;
 use std::io;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -17,7 +18,9 @@ use hallkeep_core::{CameFrom, ConnectedFrom};
 use hallkeep_keys::{KeyRing, KeysNow};
 use hallkeep_signin::{Problem, PublicAddress};
 use hallkeep_store::Store;
+use hyper::body::Incoming;
 use hyper::server::conn::http1;
+use hyper::service::{Service, service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::graceful::GracefulShutdown;
 use hyper_util::service::TowerToHyperService;
@@ -170,6 +173,8 @@ pub async fn run(
         .timer(TokioTimer::new())
         .header_read_timeout(limits.header)
         .max_buf_size(HEAD);
+    // Made once: what is made for each connection is what thousands of them cost.
+    let routes = TowerToHyperService::new(router);
     let open = Connections::default();
     let connections = GracefulShutdown::new();
     tokio::pin!(stop);
@@ -191,18 +196,19 @@ pub async fn run(
         let open = Arc::new(open);
         let told_to_close = open.told_to_close();
         let connected_from = ConnectedFrom(from.ip().to_canonical());
-        let came_from = came_from.clone();
-        let said = from_fn(move |mut request: Request, next: Next| {
+        let (came_from, routes) = (came_from.clone(), routes.clone());
+        let service = service_fn(move |request: hyper::Request<Incoming>| {
+            let mut request = request.map(Body::new);
             let came_from = came_from(connected_from, &request);
             request.extensions_mut().insert(came_from);
             request.extensions_mut().insert(connected_from);
             let works = open.works();
+            let answer = routes.call(request);
             async move {
-                let answer = next.run(request).await;
-                answer.map(|body| Body::new(Answer::new(body, works)))
+                let answer = answer.await?;
+                Ok::<_, Infallible>(answer.map(|body| Answer::new(body, works)))
             }
         });
-        let service = TowerToHyperService::new(router.clone().layer(said));
         let stream = TokioIo::new(Impatient::new(stream, limits.answer));
         let connection = server.serve_connection(stream, service);
         let connection = connections.watch(connection);

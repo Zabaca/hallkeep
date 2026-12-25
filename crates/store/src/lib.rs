@@ -6,9 +6,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use hallkeep_core::Outage;
+use hallkeep_core::{ConnectedApp, Installation, Outage};
 use sqlx::PgPool;
 
+use together::Together;
 use turns::Turns;
 
 mod access;
@@ -42,6 +43,7 @@ mod signin;
 mod signing;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+mod together;
 mod tokens;
 mod tries;
 mod turns;
@@ -86,6 +88,15 @@ pub struct Store {
     /// What strangers try is counted over half of the connections for signing in, at most.
     counting: Arc<Turns>,
     memory: Arc<tries::Memory>,
+    pages: Arc<Pages>,
+}
+
+/// What strangers ask for with each page.
+#[derive(Default)]
+struct Pages {
+    installation: Together<(), Installation>,
+    /// By their client ids.
+    apps: Together<String, ConnectedApp>,
 }
 
 /// Connections for one kind of work.
