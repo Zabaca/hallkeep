@@ -207,6 +207,16 @@ pub struct RulesRow {
 }
 
 impl Method {
+    /// The name it is stored under, which never changes.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Passkey => "passkey",
+            Self::Password => "password",
+            Self::EmailCode => "email_code",
+            Self::OutsideLogin => "outside_login",
+        }
+    }
+
     /// A passkey asks for the finger or PIN as well, and an outside login has its own rules.
     fn is_enough_alone(self) -> bool {
         matches!(self, Self::Passkey | Self::OutsideLogin)

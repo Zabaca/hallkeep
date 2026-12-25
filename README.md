@@ -82,7 +82,7 @@ Two uses share one core:
 
 What it is meant to be, against the servers that exist: set up in minutes, light enough to forget about, and pleasant to administer.
 
-The words used here are defined in [CONTEXT.md](CONTEXT.md), and the decisions so far are in [docs/adr](docs/adr/README.md).
+What each role inside Hallkeep may do is one table, [docs/roles.md](docs/roles.md). The words used here are defined in [CONTEXT.md](CONTEXT.md), and the decisions so far are in [docs/adr](docs/adr/README.md).
 
 ## License
 

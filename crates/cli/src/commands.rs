@@ -1,12 +1,14 @@
 //! What can be typed after `hallkeep` to talk to a running Hallkeep.
 
+use std::path::PathBuf;
+
 use clap::{Args, Subcommand};
 
 use crate::approvals::Approvals;
 use crate::config_files::ConfigFiles;
 use crate::explain::Explain;
 use crate::front_check::FrontCheck;
-use crate::organization::Organization;
+use crate::organization::{ItsVersion, Organization};
 use crate::people::People;
 use crate::place::Place;
 use crate::problem::Problem;
@@ -194,8 +196,8 @@ pub enum AppCommand {
         /// there
         #[arg(long)]
         groups_in_id_token: bool,
-        /// Where the page with a person's apps leads. Without it the app is not on that page. Not
-        /// yet: it is saved, and nothing comes of it
+        /// Where the page with a person's apps leads. Without it the app is named there and is no
+        /// link
         #[arg(long = "launch", value_name = "ADDRESS")]
         launch_address: Option<String>,
         /// Give the app a refresh token when it asks for one, for what it does while nobody is
@@ -227,6 +229,26 @@ pub enum AppCommand {
         app: String,
         #[command(flatten)]
         version: Version,
+    },
+    /// List the organizations that an app is open or offered to. "hallkeep offer make" offers it.
+    OpenedTo {
+        /// Its short name or its id
+        app: String,
+    },
+    /// Close an app to an organization, or take back the offer. The access that was given there goes.
+    Close {
+        /// Its short name or its id
+        app: String,
+        /// The organization's id, from "hallkeep app opened-to"
+        #[arg(long, value_name = "ID")]
+        to: String,
+    },
+    /// List the apps of other organizations that are open to this one.
+    FromOthers,
+    /// Give up an app of another organization. The access that was given to it here goes.
+    GiveUp {
+        /// Its id, from "hallkeep app from-others"
+        id: String,
     },
     /// Remove an app, and all access to it. Adding it again gives it another client id and secret.
     Remove {
@@ -261,8 +283,8 @@ pub struct AppToChange {
     /// Whether the ID token names the person's groups and roles too
     #[arg(long, value_name = "true|false")]
     pub groups_in_id_token: Option<bool>,
-    /// Where the page with a person's apps leads. Empty text takes the app off that page. Not yet:
-    /// it is saved, and nothing comes of it
+    /// Where the page with a person's apps leads. With empty text the app is named there and is no
+    /// link
     #[arg(long = "launch", value_name = "ADDRESS")]
     pub launch_address: Option<String>,
     /// Whether the app gets a refresh token when it asks for one
@@ -306,8 +328,33 @@ pub enum AccessCommand {
         app: String,
         #[command(flatten)]
         to: To,
+        /// What it makes them in the app: one of the roles from "hallkeep app-role list"
+        #[arg(long)]
+        role: Option<String>,
         #[command(flatten)]
         once: Once,
+    },
+    /// Say who can open an app, through which access, and why the others cannot.
+    Who {
+        /// The app's short name or id
+        app: String,
+        /// Only who is called something like this
+        #[arg(long, value_name = "WORDS")]
+        search: Option<String>,
+        /// Only those who can, or with false only those who cannot
+        #[arg(long, value_name = "true|false")]
+        opens: Option<bool>,
+        /// Also those who have left
+        #[arg(long)]
+        ended: bool,
+    },
+    /// Say which apps a person can open, through which access, and why not the others.
+    What {
+        /// Their email address or id
+        person: String,
+        /// Only those they can open, or with false only those they cannot
+        #[arg(long, value_name = "true|false")]
+        opens: Option<bool>,
     },
     /// List the access that was given.
     List {
@@ -351,8 +398,26 @@ pub enum GroupCommand {
         /// What people read, such as "Staff". Without it, the name
         #[arg(long)]
         title: Option<String>,
+        /// What another system calls it, if one keeps the groups
+        #[arg(long, value_name = "TEXT")]
+        external_id: Option<String>,
         #[command(flatten)]
         once: Once,
+    },
+    /// Change what is given of a group, and leave the rest as it is.
+    Change {
+        /// Its short name or its id
+        group: String,
+        /// Another short name. Apps, commands and files that use the old one no longer find it
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long, help = "What people read")]
+        title: Option<String>,
+        /// What another system calls it. Empty text takes that away
+        #[arg(long, value_name = "TEXT")]
+        external_id: Option<String>,
+        #[command(flatten)]
+        version: ItsVersion,
     },
     /// List the groups.
     List,
@@ -403,11 +468,27 @@ pub enum PersonCommand {
         /// Their email address or id
         person: String,
     },
+    /// Give a person a role inside Hallkeep, up to your own.
+    GiveRole {
+        /// Their email address or id
+        person: String,
+        /// owner, admin, helper, auditor or member
+        role: String,
+    },
+    /// Take a role inside Hallkeep from a person. They stay in the organization, with their apps. The keys
+    /// they made do no more than they may, and it says which do less.
+    TakeRole {
+        /// Their email address or id
+        person: String,
+        /// owner, admin, helper, auditor or member
+        role: String,
+    },
 }
 
 #[derive(Subcommand)]
 pub enum KeyCommand<M: Args> {
-    /// Make a key for an agent, and the agent too when it is not there yet. Prints the key, once.
+    /// Make a key for an agent, and the agent too when it is not there yet. Prints the key, once. It never
+    /// does more than you may, also later.
     Create(KeyToCreate<M>),
     /// List the keys, also those that have ended.
     List,
@@ -460,6 +541,9 @@ pub struct AuditFilter {
     /// Only what names this app, group, person, agent or key: its id
     #[arg(long, value_name = "ID")]
     pub about: Option<String>,
+    /// Only what a person was shown this reference for, when something went wrong for them
+    #[arg(long)]
+    pub reference: Option<String>,
     /// Only from this time on, such as 2027-01-10T00:00:00Z
     #[arg(long, value_name = "TIME")]
     pub from: Option<String>,
@@ -469,6 +553,9 @@ pub struct AuditFilter {
     /// How many entries at most
     #[arg(long, value_name = "NUMBER", default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..))]
     pub limit: u32,
+    /// Write all that fits to this new file, one entry in JSON on each line
+    #[arg(long, value_name = "FILE", conflicts_with = "limit")]
+    pub export: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]

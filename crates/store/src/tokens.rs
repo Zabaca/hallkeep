@@ -2,7 +2,7 @@
 
 use hallkeep_core::{
     ASKED_TWICE_WITHIN, AccessId, AppId, AppSessionId, AppSignIn, CodeOf, Event, GroupId,
-    MembershipId, Mention, OrganizationId, PersonId, Place, RefreshRow, Refreshed, Tokens,
+    MembershipId, Mention, OrganizationId, PersonId, Place, RefreshRow, Refreshed, RoleId, Tokens,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -311,8 +311,7 @@ pub(crate) enum Gives {
     Group(GroupId),
     GroupMember(GroupId, MembershipId),
     /// One in an app of the organization's, which every organization that has the app can give.
-    #[expect(dead_code, reason = "ticket 14 removes roles, and says it with this")]
-    Role(Uuid),
+    Role(RoleId),
 }
 
 /// That a change has ended the sign-ins to apps which rested on what it takes away. Whoever takes
@@ -348,7 +347,7 @@ impl Tx<InOrganization> {
             Gives::Grant(id) => ("access", id.as_uuid(), None),
             Gives::Group(id) => ("group", id.as_uuid(), None),
             Gives::GroupMember(id, member) => ("member", id.as_uuid(), Some(member.as_uuid())),
-            Gives::Role(id) => ("role", id, None),
+            Gives::Role(id) => ("role", id.as_uuid(), None),
         };
         sqlx::query("SELECT end_admissions_by($1, $2, $3)")
             .bind(kind)
@@ -1368,8 +1367,15 @@ mod tests {
         assert_eq!(told(&fixture).await, sign_in.of.sid.to_string());
     }
 
+    /// Whoever an app is open to can give that up as well, which ends what its own people have there.
     #[tokio::test]
     async fn an_owner_ends_the_sign_ins_to_its_app_of_everyone_it_serves_and_no_others() {
+        for gives_up in [false, true] {
+            ends_of_everyone_served(gives_up).await;
+        }
+    }
+
+    async fn ends_of_everyone_served(gives_up: bool) {
         let fixture = Fixture::create().await;
         let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
         tell_all(&fixture).await;
@@ -1421,11 +1427,12 @@ mod tests {
             tx.commit().await.unwrap();
         };
         // B is served, and does not own it.
-        for at in [None, Some(a.organization), Some(b.organization)] {
+        for at in [None, Some(a.organization)] {
             end(b.organization, a.app, at).await;
             assert!(open(a.member.app_session).await && open(there).await);
         }
-        end(a.organization, a.app, Some(b.organization)).await;
+        let closes = if gives_up { b } else { a };
+        end(closes.organization, a.app, Some(b.organization)).await;
         assert!(open(a.member.app_session).await && !open(there).await);
         assert!(open(b.member.app_session).await);
         let whose = "SELECT string_agg(organization_id::text, ' ') FROM jobs
@@ -1555,7 +1562,7 @@ mod tests {
                 copies[1].end_session(me.person, session, now()).await
             };
             let release = async {
-                fixture.database.until_waiting(2).await;
+                fixture.database.until_waiting(2, || false).await;
                 holder.execute("ROLLBACK").await.unwrap();
             };
             let (changed, ended, ()) = tokio::join!(change, ending, release);

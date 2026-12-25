@@ -12,6 +12,9 @@ mod plans;
 pub struct Part {
     /// Each route with the permission it needs, in the order in which the API lists them.
     pub needs: &'static str,
+    /// What the fixture lacks, as SQL that can be run more than once. `{organization}` in it becomes
+    /// the organization's id.
+    pub lacks: &'static [&'static str],
     /// What a name in an address, a parameter or a body stands for, with the SQL that finds its id
     /// in the fixture. `{organization}` in it becomes the organization's id.
     pub ids: &'static [(&'static str, &'static str)],
@@ -32,6 +35,7 @@ pub struct Part {
 impl Part {
     const NONE: Self = Self {
         needs: "",
+        lacks: &[],
         ids: &[],
         instead: &[],
         held: 0,

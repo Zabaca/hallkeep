@@ -3,6 +3,79 @@
 use super::Part;
 
 pub const PART: Part = Part {
+    needs: "
+GET    /api/v1/organizations/{organization}                               read
+PATCH  /api/v1/organizations/{organization}                               change_organization
+GET    /api/v1/organizations/{organization}/rules                         read
+PATCH  /api/v1/organizations/{organization}/rules                         change_organization
+POST   /api/v1/organizations/{organization}/people/{person}/roles         manage_people
+DELETE /api/v1/organizations/{organization}/people/{person}/roles/{inside_role} manage_people
+GET    /api/v1/organizations/{organization}/apps/{app}/roles              read
+POST   /api/v1/organizations/{organization}/apps/{app}/roles              manage_apps
+GET    /api/v1/organizations/{organization}/apps/{app}/roles/{app_role}   read
+PATCH  /api/v1/organizations/{organization}/apps/{app}/roles/{app_role}   manage_apps
+DELETE /api/v1/organizations/{organization}/apps/{app}/roles/{app_role}   manage_apps
+GET    /api/v1/organizations/{organization}/apps/{app}/people             read
+GET    /api/v1/organizations/{organization}/people/{person}/apps          read
+GET    /api/v1/organizations/{organization}/apps/{app}/organizations      read
+POST   /api/v1/organizations/{organization}/apps/{app}/offers             manage_apps
+DELETE /api/v1/organizations/{organization}/apps/{app}/organizations/{served} manage_apps
+GET    /api/v1/organizations/{organization}/offers                        read
+POST   /api/v1/organizations/{organization}/offers/{offer}/accept         manage_apps
+DELETE /api/v1/organizations/{organization}/offers/{offer}                manage_apps
+GET    /api/v1/organizations/{organization}/apps-from-others              read
+DELETE /api/v1/organizations/{organization}/apps-from-others/{opened}     manage_apps
+",
+    // Something that is open from one organization to another: for each side a third one, with an app
+    // that is open to it.
+    lacks: &[
+        "INSERT INTO organizations (id, name, title)
+        VALUES (md5('third {organization}')::uuid, 'third-' || right('{organization}', 12), 'Third')
+        ON CONFLICT DO NOTHING",
+        "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+        SELECT md5('its app {organization}')::uuid, md5('third {organization}')::uuid, id, 'notes', 'Notes'
+        FROM issuers
+        ON CONFLICT DO NOTHING",
+        "INSERT INTO app_organizations (organization_id, app_id, served_organization_id, owner_title)
+        VALUES (md5('third {organization}')::uuid, md5('its app {organization}')::uuid, '{organization}', 'Third')
+        ON CONFLICT DO NOTHING",
+    ],
+    ids: &[
+        (
+            "app_role",
+            "SELECT id FROM roles WHERE organization_id = '{organization}' AND app_id IS NOT NULL ORDER BY id LIMIT 1",
+        ),
+        ("inside_role", "SELECT 'auditor'"),
+        (
+            "offer",
+            "SELECT id FROM app_offers WHERE served_organization_id = '{organization}' LIMIT 1",
+        ),
+        ("opened", "SELECT md5('its app {organization}')::uuid"),
+        // Whom an app is offered to, and then not.
+        ("to", "SELECT md5('third {organization}')::uuid"),
+        ("served", "SELECT md5('third {organization}')::uuid"),
+    ],
+    held: 15,
+    headers: &[
+        "add_app_role Idempotency-Key",
+        "change_app_role If-Match",
+        "change_organization If-Match",
+        "change_rules If-Match",
+        "offer_app Idempotency-Key",
+        "remove_app_role If-Match",
+    ],
+    last: &[
+        "take_role",
+        "refuse_offer",
+        "give_up_app",
+        "close_app",
+        "remove_app_role",
+    ],
+    left: &[
+        // An offer is answered once, and an app takes its roles and its offers along.
+        "offer_not_found",
+        "app_not_found",
+    ],
     entries: &[
         (
             "organization_changed",

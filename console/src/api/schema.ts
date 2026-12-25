@@ -29,8 +29,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Shows the organization.
-         * @description Needs the permission `read`.
+         * Shows the organization and its settings, but for its sign-in rules.
+         * @description Its id is what another organization needs to offer an app to this one. Needs the permission `read`.
          */
         get: operations["get_organization"];
         put?: never;
@@ -38,7 +38,11 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Changes what is sent of the organization's settings, and leaves the rest as it is.
+         * @description Needs the permission `change_organization`.
+         */
+        patch: operations["change_organization"];
         trace?: never;
     };
     "/api/v1/organizations/{organization}/access": {
@@ -50,13 +54,13 @@ export interface paths {
         };
         /**
          * Lists the access that was given, to people and to groups.
-         * @description Someone can open an app through a group too, so ask for the groups of a person as well as for the person. Needs the permission `read`.
+         * @description Someone can open an app through a group too. Who can open an app in the end, and what someone can open, have lists of their own: "apps/{app}/people" and "people/{person}/apps". Needs the permission `read`.
          */
         get: operations["list_access"];
         put?: never;
         /**
          * Lets a person or everyone in a group open an app.
-         * @description Needs the permission `manage_access`.
+         * @description The app can be one of another organization that is open to this one. With a role, the app is told that they have it. To change the role of access that was given, remove it and give it again. Needs the permission `manage_access`.
          */
         post: operations["grant_access"];
         delete?: never;
@@ -104,6 +108,46 @@ export interface paths {
          */
         post: operations["add_app"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/apps-from-others": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lists the apps of other organizations that are open to this one.
+         * @description Needs the permission `read`.
+         */
+        get: operations["list_apps_from_others"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/apps-from-others/{opened}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Gives up an app of another organization.
+         * @description The access that was given to it here is gone, and whoever is signed in to it from here is signed out of it. To have it again, the other organization has to offer it again. The answer is how it was. Needs the permission `manage_apps`.
+         */
+        delete: operations["give_up_app"];
         options?: never;
         head?: never;
         patch?: never;
@@ -189,6 +233,138 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{organization}/apps/{app}/offers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Offers to open an app to another organization, which then decides.
+         * @description Nothing comes of it until an admin there accepts it. From then on they give their own people access to the app. The app is told the roles that they give access with, and never the groups that people are in there, because another organization can call a group anything. Which organization someone came through it is told in the claim "organization", with its id and name. An organization that refuses one can be offered nothing more by this one for a day. Needs the permission `manage_apps`.
+         */
+        post: operations["offer_app"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/apps/{app}/organizations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lists the organizations that an app is open or offered to, the own one among them.
+         * @description Needs the permission `read`.
+         */
+        get: operations["list_app_organizations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/apps/{app}/organizations/{served}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Closes an app to an organization, or takes back the offer.
+         * @description The access that was given there is gone, and whoever is signed in to the app from there is signed out of it. The answer is how it was. Needs the permission `manage_apps`.
+         */
+        delete: operations["close_app"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/apps/{app}/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lists the people with whether each can open an app, through which access, and why not.
+         * @description This asks the same decision that a sign-in asks, as for someone who has just proven all that the sign-in rules want. What belongs to the person alone is not told here: that whoever runs Hallkeep has disabled them, or how they last signed in. Needs the permission `read`.
+         */
+        get: operations["who_can_open"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/apps/{app}/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lists the roles that an app knows. They are the app's own, and mean nothing inside Hallkeep.
+         * @description Needs the permission `read`.
+         */
+        get: operations["list_app_roles"];
+        put?: never;
+        /**
+         * Adds a role to an app, which access to it can then be given with.
+         * @description The app is told the short name, so give the one that the app knows. Needs the permission `manage_apps`.
+         */
+        post: operations["add_app_role"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/apps/{app}/roles/{app_role}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Shows one role of an app.
+         * @description Needs the permission `read`.
+         */
+        get: operations["get_app_role"];
+        put?: never;
+        post?: never;
+        /**
+         * Removes a role from an app, and with it all access that was given with it.
+         * @description Whoever has access to the app only with this role can no longer open it, in every organization that the app is open to. To keep them, give them access without it first. The answer is the role as it was. Needs the permission `manage_apps`.
+         */
+        delete: operations["remove_app_role"];
+        options?: never;
+        head?: never;
+        /**
+         * Changes what is sent of a role in an app, and leaves the rest as it is.
+         * @description Needs the permission `manage_apps`.
+         */
+        patch: operations["change_app_role"];
+        trace?: never;
+    };
     "/api/v1/organizations/{organization}/apps/{app}/secret": {
         parameters: {
             query?: never;
@@ -221,6 +397,26 @@ export interface paths {
          * @description That an app was opened means that a sign-in to it was allowed and handed out. Whether the app then took it, Hallkeep cannot see. Needs the permission `read_audit_log`.
          */
         get: operations["list_audit_log"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/audit-log/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Gives the whole log, or all of it that the filters leave, with one entry on each line.
+         * @description The newest first, as in the list, and to the end without pages. Each line is JSON. When something goes wrong in the middle, or the caller may not read the log any more, the connection is cut, so an answer that ends well is whole. A person or an agent can have two at once, and one that nobody reads for two minutes makes room for another. Needs the permission `read_audit_log`.
+         */
+        get: operations["export_audit_log"];
         put?: never;
         post?: never;
         delete?: never;
@@ -274,7 +470,11 @@ export interface paths {
         delete: operations["remove_group"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Changes what is sent of a group, and leaves the rest as it is.
+         * @description Apps that read the groups of a person are told the short name, from the next sign-in on. Needs the permission `manage_groups`.
+         */
+        patch: operations["change_group"];
         trace?: never;
     };
     "/api/v1/organizations/{organization}/groups/{group}/members": {
@@ -336,7 +536,7 @@ export interface paths {
         put?: never;
         /**
          * Makes a key for an agent, and the agent too when it is not there yet.
-         * @description The key itself is only in this answer. Nobody can make one with a role above their own, and a key cannot make one that works longer than itself. Needs the permission `manage_agents`.
+         * @description The key itself is only in this answer. Nobody can make one with a role above their own, and a key cannot make one that works longer than itself. It never does more than whoever made it may do then: when they lose a role it does less, and when they leave it is refused with `key_maker_gone`, so someone else has to make a new one. Needs the permission `manage_agents`.
          */
         post: operations["add_key"];
         delete?: never;
@@ -360,6 +560,66 @@ export interface paths {
          * @description A key that ended before stays as it was. To change keys without a gap, make another for the same agent first. Needs the permission `manage_agents`.
          */
         delete: operations["end_key"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/offers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lists the apps that other organizations offer to open to this one.
+         * @description Needs the permission `read`.
+         */
+        get: operations["list_offers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/offers/{offer}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Says no to an offer.
+         * @description The same organization's other offers here are refused with it, and it can make none here for a day. Accept first what you want of it. The answer is the offer as it was. Needs the permission `manage_apps`.
+         */
+        delete: operations["refuse_offer"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/offers/{offer}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accepts an offer, which opens the app to this organization.
+         * @description Nobody can open the app until they are given access, as with an app of one's own. The organization that offered it learns the name of this one. Needs the permission `manage_apps`.
+         */
+        post: operations["accept_offer"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -405,6 +665,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{organization}/people/{person}/apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lists the apps with whether a person can open each, through which access, and why not.
+         * @description This asks the same decision that a sign-in asks, as for someone who has just proven all that the sign-in rules want. What belongs to the person alone is not told here: that whoever runs Hallkeep has disabled them, or how they last signed in. Needs the permission `read`.
+         */
+        get: operations["what_opens"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/people/{person}/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Gives a person a role inside Hallkeep, beside those they have.
+         * @description Nobody gives a role above their own, nor any role to someone who has one above it. The highest role counts. Needs the permission `manage_people`.
+         */
+        post: operations["give_role"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/people/{person}/roles/{inside_role}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Takes a role inside Hallkeep from a person.
+         * @description They stay in the organization, and keep the apps they can open. The last owner cannot lose the role. The answer is the person as they are now, with the keys that do less because of it: a key never does more than whoever made it may. Needs the permission `manage_people`.
+         */
+        delete: operations["take_role"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Shows the sign-in rules: what people have to prove before they are let in, and for how long that counts.
+         * @description Needs the permission `read`.
+         */
+        get: operations["get_rules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Changes what is sent of the sign-in rules, and leaves the rest as it is.
+         * @description They count at once, also for those who are signed in: whoever does not meet them has to sign in again. Rules that nobody can meet are refused, and so are rules that would shut out whoever sends this or every owner. The version is that of the organization. Needs the permission `change_organization`.
+         */
+        patch: operations["change_rules"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -439,6 +783,21 @@ export interface components {
              */
             next: string | null;
         };
+        /** @description Access that someone has to an app. */
+        AccessThrough: {
+            group: components["schemas"]["Short"] | null;
+            /**
+             * Format: uuid
+             * @description Of the access. Removing that takes it away.
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            id: string;
+            /**
+             * @description The role in the app that comes with it.
+             * @example null
+             */
+            role: string | null;
+        };
         /**
          * @description Access to give, to either a person or a group.
          * @example {
@@ -456,6 +815,11 @@ export interface components {
              * @description The person's id, from the list of people. Leave it out for a group.
              */
             person?: string;
+            /**
+             * @description What it makes them in the app: the id or the short name of one of the app's own roles. Leave
+             *     it out when the app has none, or decides that itself.
+             */
+            role?: string;
         };
         /** @description Who did something. */
         Actor: {
@@ -507,8 +871,7 @@ export interface components {
              */
             id: string;
             /**
-             * @description Where the page with a person's apps leads. Without one the app is not on that page.
-             *     Not yet: it is saved, and nothing comes of it.
+             * @description Where the page with a person's apps leads. Without one the app is named there and is no link.
              * @example https://grafana.example.com/
              */
             launch_address: string | null;
@@ -523,6 +886,42 @@ export interface components {
              * @example 1
              */
             version: number;
+        };
+        /** @description An app of another organization that is open to this one. */
+        AppFromOther: {
+            /**
+             * @description Whether anyone can sign in to it at all, which the other organization decides.
+             * @example true
+             */
+            enabled: boolean;
+            /**
+             * @description What the organization is called that the app belongs to, as it was in the offer.
+             * @example Northwind Dental
+             */
+            from: string | null;
+            /**
+             * Format: uuid
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            id: string;
+            /** @example wiki */
+            name: string;
+            /**
+             * Format: date-time
+             * @example 2027-01-10T09:30:00Z
+             */
+            since: string;
+            /** @example Wiki */
+            title: string;
+        };
+        /** @description Part of a list. */
+        AppFromOtherList: {
+            items: components["schemas"]["AppFromOther"][];
+            /**
+             * @description Send this as `after`, just as it is, to go on. Null when there is nothing after these.
+             * @example null
+             */
+            next: string | null;
         };
         /** @description An app, with what to enter in its own settings. */
         AppInFull: components["schemas"]["App"] & {
@@ -539,6 +938,119 @@ export interface components {
              */
             next: string | null;
         };
+        /** @description Whether an app can be opened by a person. */
+        AppOpening: components["schemas"]["OpeningAnswer"] & {
+            app: components["schemas"]["Short"];
+        };
+        /** @description Part of a list. */
+        AppOpeningList: {
+            items: components["schemas"]["AppOpening"][];
+            /**
+             * @description Send this as `after`, just as it is, to go on. Null when there is nothing after these.
+             * @example null
+             */
+            next: string | null;
+        };
+        /** @description An organization that an app is open or offered to. */
+        AppOrganization: {
+            /**
+             * Format: uuid
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            id: string;
+            /**
+             * @description As it was called when it accepted. Null until then.
+             * @example northwind
+             */
+            name: string | null;
+            /**
+             * @description Whether it has accepted. Until then the app is only offered to it.
+             * @example true
+             */
+            open: boolean;
+            /**
+             * Format: date-time
+             * @description Since when the app is open or offered to it.
+             * @example 2027-01-10T09:30:00Z
+             */
+            since: string;
+            /** @example Northwind Dental */
+            title: string | null;
+        };
+        /** @description Part of a list. */
+        AppOrganizationList: {
+            items: components["schemas"]["AppOrganization"][];
+            /**
+             * @description Send this as `after`, just as it is, to go on. Null when there is nothing after these.
+             * @example null
+             */
+            next: string | null;
+        };
+        /** @description A role in an app. */
+        AppRole: {
+            /**
+             * Format: date-time
+             * @example 2027-01-10T09:30:00Z
+             */
+            created_at: string;
+            /**
+             * Format: int64
+             * @description How many times this organization gave access with it.
+             * @example 0
+             */
+            grants: number;
+            /**
+             * Format: uuid
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            id: string;
+            /**
+             * @description What the app is told.
+             * @example editor
+             */
+            name: string;
+            /** @example Editor */
+            title: string;
+            /**
+             * Format: int64
+             * @description Goes up with each change.
+             * @example 1
+             */
+            version: number;
+        };
+        /** @description Part of a list. */
+        AppRoleList: {
+            items: components["schemas"]["AppRole"][];
+            /**
+             * @description Send this as `after`, just as it is, to go on. Null when there is nothing after these.
+             * @example null
+             */
+            next: string | null;
+        };
+        /**
+         * @description A role to add to an app.
+         * @example {
+         *       "name": "viewer",
+         *       "title": "Viewer"
+         *     }
+         */
+        AppRoleToAdd: {
+            /** @description What the app is told. Unique among the roles of the app: small letters, digits and hyphens. */
+            name: string;
+            /** @description What people read. Without it, the name. */
+            title?: string;
+        };
+        /**
+         * @description What to change of a role in an app.
+         * @example {
+         *       "title": "Can edit"
+         *     }
+         */
+        AppRoleToChange: {
+            /** @description The app is told the new one from the next sign-in on. */
+            name?: string;
+            title?: string;
+        };
         /**
          * @description An app to add.
          * @example {
@@ -552,10 +1064,7 @@ export interface components {
          *     }
          */
         AppToAdd: {
-            /**
-             * @description Where the page with a person's apps leads. Without one the app is not on that page.
-             *     Not yet: it is saved, and nothing comes of it.
-             */
+            /** @description Where the page with a person's apps leads. Without one the app is named there and is no link. */
             launch_address?: string;
             /** @description Unique among the apps, for addresses, files and commands: small letters, digits and hyphens. */
             name: string;
@@ -575,15 +1084,26 @@ export interface components {
         AppToChange: {
             /** @description With false, nobody can sign in to it, and nothing else about it is lost. */
             enabled?: boolean;
-            /**
-             * @description Null takes the app off the page with a person's apps.
-             *     Not yet: it is saved, and nothing comes of it.
-             */
+            /** @description With null the page with a person's apps names the app and does not lead there. */
             launch_address?: string | null;
             /** @description Files and commands that use the old name no longer find it. */
             name?: string;
             oidc?: components["schemas"]["OidcToChange"];
             title?: string;
+        };
+        /**
+         * @description Whom to offer an app to.
+         * @example {
+         *       "to": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+         *     }
+         */
+        AppToOffer: {
+            /**
+             * Format: uuid
+             * @description The other organization's id. Someone there has to give it to you: `GET /api/v1/me` shows it
+             *     to them.
+             */
+            to: string;
         };
         /** @description Where each kind of proxy asks, at the address by which it reaches Hallkeep. */
         AsksAt: {
@@ -778,7 +1298,7 @@ export interface components {
          * @description Every code there is. A code never changes, so programs decide by it and not by the words.
          * @enum {string}
          */
-        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "front_check_not_found" | "front_check_exists" | "host_taken";
+        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken";
         /** @description One thing that is wrong with what was sent. */
         Fault: {
             code: components["schemas"]["Code"];
@@ -900,6 +1420,12 @@ export interface components {
             name: string;
             /** @example Staff */
             title: string;
+            /**
+             * Format: int64
+             * @description Goes up with each change of these. Who is in the group does not count.
+             * @example 1
+             */
+            version: number;
         };
         /** @description Part of a list. */
         GroupList: {
@@ -918,12 +1444,27 @@ export interface components {
          *     }
          */
         GroupToAdd: {
+            /** @description What another system calls it, if one keeps the groups. No two groups have the same. */
+            external_id?: string;
             /**
              * @description Unique among the groups, for addresses, files and commands: small letters, digits and
              *     hyphens.
              */
             name: string;
             /** @description What people read. Without it, the name. */
+            title?: string;
+        };
+        /**
+         * @description What to change of a group.
+         * @example {
+         *       "title": "Everyone who works here"
+         *     }
+         */
+        GroupToChange: {
+            /** @description Null takes it away. */
+            external_id?: string | null;
+            /** @description Files, commands and apps that use the old name no longer find it. */
+            name?: string;
             title?: string;
         };
         /** @description With a role it is the person, and with access it is one of the two others. */
@@ -975,6 +1516,16 @@ export interface components {
              * @example null
              */
             next: string | null;
+        };
+        /** @description A key that does less than it did. */
+        KeyLowered: {
+            agent: components["schemas"]["Who"];
+            /**
+             * Format: uuid
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            id: string;
+            role: components["schemas"]["Role"] | null;
         };
         /** @description A key that was just made. */
         KeyMade: components["schemas"]["Key"] & {
@@ -1084,6 +1635,50 @@ export interface components {
             detail: string;
             fix: string;
         };
+        /** @description An app that an organization offers to another. */
+        Offer: {
+            app: components["schemas"]["OfferedApp"];
+            /**
+             * Format: date-time
+             * @example 2027-01-10T09:30:00Z
+             */
+            created_at: string;
+            /**
+             * @description What the organization is called that the app belongs to.
+             * @example Northwind Dental
+             */
+            from: string;
+            /**
+             * Format: uuid
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            id: string;
+            /**
+             * Format: uuid
+             * @description The id of the organization that it is offered to.
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5f
+             */
+            to: string;
+        };
+        /** @description Part of a list. */
+        OfferList: {
+            items: components["schemas"]["Offer"][];
+            /**
+             * @description Send this as `after`, just as it is, to go on. Null when there is nothing after these.
+             * @example null
+             */
+            next: string | null;
+        };
+        /** @description What an offer says of the app. */
+        OfferedApp: {
+            /**
+             * Format: uuid
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            id: string;
+            /** @example Wiki */
+            title: string;
+        };
         /** @description How an app is connected with OpenID Connect. */
         Oidc: {
             /** @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e */
@@ -1173,6 +1768,70 @@ export interface components {
             /** @description With null it is no longer told. */
             tell_sign_out_address?: string | null;
         };
+        /** @description What the decision says. */
+        OpeningAnswer: {
+            /** @description Each access that they have to it, also when they would be refused for something else. */
+            access: components["schemas"]["AccessThrough"][];
+            /** @example true */
+            opens: boolean;
+            reason: components["schemas"]["Note"] | null;
+            /**
+             * @description What the app would be told that they are. Empty when they would be refused.
+             * @example [
+             *       "editor"
+             *     ]
+             */
+            roles: string[];
+        };
+        /** @description An organization with its settings. */
+        Organization: {
+            /**
+             * Format: int32
+             * @description After how many days an entry of the audit log goes by itself.
+             * @example 365
+             */
+            audit_kept_days: number;
+            /**
+             * Format: date-time
+             * @example 2027-01-10T09:30:00Z
+             */
+            created_at: string;
+            /**
+             * Format: uuid
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            id: string;
+            /** @example northwind */
+            name: string;
+            /** @example Northwind Dental */
+            title: string;
+            /**
+             * Format: int64
+             * @description Goes up with each change of this or of the sign-in rules. Send it as `If-Match` with a change
+             *     that rests on what you read.
+             * @example 1
+             */
+            version: number;
+        };
+        /**
+         * @description What to change of the organization.
+         * @example {
+         *       "audit_kept_days": 730,
+         *       "title": "Northwind Dental"
+         *     }
+         */
+        OrganizationToChange: {
+            /**
+             * Format: int32
+             * @description With fewer days, what is older goes within the hour, and does not come back. So an admin may give
+             *     more, and only an owner fewer.
+             */
+            audit_kept_days?: number;
+            /** @description Addresses, files and commands that use the old name no longer find it. */
+            name?: string;
+            /** @description What people read, on the sign-in page too. */
+            title?: string;
+        };
         /** @description A person, as this organization knows them. */
         Person: {
             /**
@@ -1211,6 +1870,24 @@ export interface components {
         /** @description Part of a list. */
         PersonList: {
             items: components["schemas"]["Person"][];
+            /**
+             * @description Send this as `after`, just as it is, to go on. Null when there is nothing after these.
+             * @example null
+             */
+            next: string | null;
+        };
+        /** @description A person who lost a role, as they are now. */
+        PersonLowered: components["schemas"]["Person"] & {
+            /** @description The working keys that they made, or that were made with one of those, and that do less from now on. */
+            keys: components["schemas"]["KeyLowered"][];
+        };
+        /** @description Whether a person can open an app. */
+        PersonOpening: components["schemas"]["OpeningAnswer"] & {
+            person: components["schemas"]["Who"];
+        };
+        /** @description Part of a list. */
+        PersonOpeningList: {
+            items: components["schemas"]["PersonOpening"][];
             /**
              * @description Send this as `after`, just as it is, to go on. Null when there is nothing after these.
              * @example null
@@ -1266,6 +1943,33 @@ export interface components {
          * @enum {string}
          */
         Role: "member" | "auditor" | "helper" | "admin" | "owner";
+        /**
+         * @description A role to give.
+         * @example {
+         *       "role": "auditor"
+         *     }
+         */
+        RoleToGive: {
+            role: components["schemas"]["Role"];
+        };
+        /**
+         * @description What to change of the sign-in rules.
+         * @example {
+         *       "longest_hours": 24,
+         *       "methods": [
+         *         "passkey"
+         *       ]
+         *     }
+         */
+        RulesToChange: {
+            /** Format: int32 */
+            idle_minutes?: number;
+            /** Format: int32 */
+            longest_hours?: number;
+            /** @description All of them: those that are left out no longer count. */
+            methods?: components["schemas"]["SignInMethod"][];
+            second_step?: boolean;
+        };
         /**
          * @description What the app's own settings page asks for. Many apps need only `issuer`, `client_id` and
          *     `client_secret`, and find the rest themselves.
@@ -1328,6 +2032,42 @@ export interface components {
             /** @example Staff */
             title: string;
         };
+        /**
+         * @description A way to sign in.
+         * @example passkey
+         * @enum {string}
+         */
+        SignInMethod: "passkey" | "password" | "email_code" | "outside_login";
+        /** @description What people have to prove before the organization lets them in. */
+        SignInRules: {
+            /**
+             * Format: int32
+             * @description After how many minutes without a sign of them they have to sign in again.
+             * @example 1440
+             */
+            idle_minutes: number;
+            /**
+             * Format: int32
+             * @description After how many hours they have to sign in again in any case.
+             * @example 168
+             */
+            longest_hours: number;
+            /** @description Any one of these will do. */
+            methods: components["schemas"]["SignInMethod"][];
+            /** @description What is wrong with them, if anything is. */
+            notes: components["schemas"]["Note"][];
+            /**
+             * @description Whether a second step is asked for after a password, a code or an outside login.
+             * @example true
+             */
+            second_step: boolean;
+            /**
+             * Format: int64
+             * @description That of the organization, which goes up with each change of its settings too.
+             * @example 1
+             */
+            version: number;
+        };
         /** @description A person or an agent. A person's id is that of their place in this organization. */
         Who: {
             /**
@@ -1350,6 +2090,7 @@ export interface components {
          *     | `key_unknown` | 401 | There is no such key |
          *     | `key_ended` | 401 | The key was ended |
          *     | `key_expired` | 401 | The key has expired |
+         *     | `key_maker_gone` | 401 | Whoever made the key may do nothing here any more |
          *     | `sign_in_missing` | 401 | The session is over |
          *     | `sign_in_method_missing` | 403 | The organization asks for another way to sign in |
          *     | `second_step_missing` | 403 | The organization asks for a second step |
@@ -1403,6 +2144,24 @@ export interface components {
          *     | `database_busy` | 503 | Hallkeep is doing as much as it can |
          *     | `database_interrupted` | 503 | The database went away in the middle |
          *     | `failed` | 500 | Something went wrong in Hallkeep |
+         *     | `external_id_taken` | 409 | The outside id is in use |
+         *     | `already_has_role` | 409 | The person has the role already |
+         *     | `role_not_held` | 404 | The person does not have the role |
+         *     | `too_many_exports` | 429 | Too many exports of the audit log at once |
+         *     | `log_shortened_by_owner` | 403 | Only an owner shortens the audit log |
+         *     | `rules_nobody_meets` | 422 | Nobody could sign in by these rules |
+         *     | `rules_unreadable` | 409 | The stored rules cannot be read |
+         *     | `rules_shut_out_maker` | 409 | These rules would shut out whoever makes them |
+         *     | `rules_shut_out_owners` | 409 | These rules would shut out every owner |
+         *     | `rules_first` | 409 | The sign-in rules have to be mended first |
+         *     | `nobody_to_offer` | 422 | There is no organization with this id |
+         *     | `already_offered` | 409 | The app was offered before |
+         *     | `offer_refused_lately` | 409 | The organization refused an offer a short while ago |
+         *     | `too_many_offers` | 409 | Too many offers wait for an answer |
+         *     | `already_open` | 409 | The app is open to the organization already |
+         *     | `not_open_here` | 409 | The app is closed to its own organization |
+         *     | `opening_not_found` | 404 | The app is not open to that organization |
+         *     | `several_apps` | 409 | Several apps have this short name |
          *     | `front_check_not_found` | 404 | The app has no front check |
          *     | `front_check_exists` | 409 | The app has a front check |
          *     | `host_taken` | 409 | The host is in use |
@@ -1509,17 +2268,80 @@ export interface operations {
             /** @description It went well. */
             200: {
                 headers: {
+                    /**
+                     * @description The `version` in the answer, in quotes, for `If-Match`.
+                     * @example "3"
+                     */
+                    ETag: string;
                     [name: string]: unknown;
                 };
                 content: {
                     /**
                      * @example {
+                     *       "audit_kept_days": 365,
+                     *       "created_at": "2027-01-10T09:30:00Z",
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                     *       "name": "staff",
-                     *       "title": "Staff"
+                     *       "name": "northwind",
+                     *       "title": "Northwind Dental",
+                     *       "version": 1
                      *     }
                      */
-                    "application/json": components["schemas"]["Short"];
+                    "application/json": components["schemas"]["Organization"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    change_organization: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @example "3"
+                 */
+                "If-Match"?: string;
+            };
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "audit_kept_days": 730,
+                 *       "title": "Northwind Dental"
+                 *     }
+                 */
+                "application/json": components["schemas"]["OrganizationToChange"];
+            };
+        };
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    /**
+                     * @description The `version` in the answer, in quotes, for `If-Match`.
+                     * @example "3"
+                     */
+                    ETag: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "audit_kept_days": 365,
+                     *       "created_at": "2027-01-10T09:30:00Z",
+                     *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "name": "northwind",
+                     *       "title": "Northwind Dental",
+                     *       "version": 1
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Organization"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -1990,6 +2812,92 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["AppInFull"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    list_apps_from_others: {
+        parameters: {
+            query?: {
+                /**
+                 * @description How many to give, from 1 to 200. Without it, 50.
+                 * @example 50
+                 */
+                limit?: number;
+                /**
+                 * @description Where to go on: `next` of the answer before, just as it is. Without it, the list begins at its beginning.
+                 * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+                 */
+                after?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "enabled": true,
+                     *           "from": "Northwind Dental",
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "wiki",
+                     *           "since": "2027-01-10T09:30:00Z",
+                     *           "title": "Wiki"
+                     *         }
+                     *       ],
+                     *       "next": null
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AppFromOtherList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    give_up_app: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id, from the list of apps from others. Its short name does not do. */
+                opened: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "enabled": true,
+                     *       "from": "Northwind Dental",
+                     *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "name": "wiki",
+                     *       "since": "2027-01-10T09:30:00Z",
+                     *       "title": "Wiki"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AppFromOther"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -2648,6 +3556,541 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    offer_app: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Up to 200 letters, digits or signs, new for each new thing. Sending the same request again with the same key within a day creates nothing more, and answers with what was created, the header `Idempotent-Replay: true`, and no secret.
+                 * @example 6f1c1f9e-2f0b-4a53-9a52-0a4c8f3b7a11
+                 */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "to": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                 *     }
+                 */
+                "application/json": components["schemas"]["AppToOffer"];
+            };
+        };
+        responses: {
+            /** @description The same request created it before. Nothing was done this time. */
+            200: {
+                headers: {
+                    /**
+                     * @description Says that this was done before.
+                     * @example true
+                     */
+                    "Idempotent-Replay": "true";
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "app": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "title": "Wiki"
+                     *       },
+                     *       "created_at": "2027-01-10T09:30:00Z",
+                     *       "from": "Northwind Dental",
+                     *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "to": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5f"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Offer"];
+                };
+            };
+            /** @description It was created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "app": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "title": "Wiki"
+                     *       },
+                     *       "created_at": "2027-01-10T09:30:00Z",
+                     *       "from": "Northwind Dental",
+                     *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "to": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5f"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Offer"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    list_app_organizations: {
+        parameters: {
+            query?: {
+                /**
+                 * @description How many to give, from 1 to 200. Without it, 50.
+                 * @example 50
+                 */
+                limit?: number;
+                /**
+                 * @description Where to go on: `next` of the answer before, just as it is. Without it, the list begins at its beginning.
+                 * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+                 */
+                after?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "northwind",
+                     *           "open": true,
+                     *           "since": "2027-01-10T09:30:00Z",
+                     *           "title": "Northwind Dental"
+                     *         }
+                     *       ],
+                     *       "next": null
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AppOrganizationList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    close_app: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+                /** @description The id of the organization that the app is open or offered to. */
+                served: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "name": "northwind",
+                     *       "open": true,
+                     *       "since": "2027-01-10T09:30:00Z",
+                     *       "title": "Northwind Dental"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AppOrganization"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    who_can_open: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Only who is called something like this. Every word has to be somewhere in their name or their address, in capitals or not.
+                 * @example robin
+                 */
+                search?: string;
+                /**
+                 * @description Send true for only those that would be let in, or false for only those that would be refused.
+                 * @example true
+                 */
+                opens?: boolean;
+                /**
+                 * @description Send true to also see those who have left.
+                 * @example true
+                 */
+                ended?: boolean;
+                /**
+                 * @description How many to give, from 1 to 200. Without it, 50.
+                 * @example 50
+                 */
+                limit?: number;
+                /**
+                 * @description Where to go on: `next` of the answer before, just as it is. Without it, the list begins at its beginning.
+                 * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+                 */
+                after?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "access": [
+                     *             {
+                     *               "group": {
+                     *                 "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *                 "name": "staff",
+                     *                 "title": "Staff"
+                     *               },
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "role": null
+                     *             }
+                     *           ],
+                     *           "opens": true,
+                     *           "person": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "reason": {
+                     *             "code": "nobody_has_access",
+                     *             "detail": "Nobody can open this app yet.",
+                     *             "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *           },
+                     *           "roles": [
+                     *             "editor"
+                     *           ]
+                     *         }
+                     *       ],
+                     *       "next": null
+                     *     }
+                     */
+                    "application/json": components["schemas"]["PersonOpeningList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    list_app_roles: {
+        parameters: {
+            query?: {
+                /**
+                 * @description How many to give, from 1 to 200. Without it, 50.
+                 * @example 50
+                 */
+                limit?: number;
+                /**
+                 * @description Where to go on: `next` of the answer before, just as it is. Without it, the list begins at its beginning.
+                 * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+                 */
+                after?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "created_at": "2027-01-10T09:30:00Z",
+                     *           "grants": 0,
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "editor",
+                     *           "title": "Editor",
+                     *           "version": 1
+                     *         }
+                     *       ],
+                     *       "next": null
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AppRoleList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    add_app_role: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Up to 200 letters, digits or signs, new for each new thing. Sending the same request again with the same key within a day creates nothing more, and answers with what was created, the header `Idempotent-Replay: true`, and no secret.
+                 * @example 6f1c1f9e-2f0b-4a53-9a52-0a4c8f3b7a11
+                 */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "name": "viewer",
+                 *       "title": "Viewer"
+                 *     }
+                 */
+                "application/json": components["schemas"]["AppRoleToAdd"];
+            };
+        };
+        responses: {
+            /** @description The same request created it before. Nothing was done this time. */
+            200: {
+                headers: {
+                    /**
+                     * @description The `version` in the answer, in quotes, for `If-Match`.
+                     * @example "3"
+                     */
+                    ETag: string;
+                    /**
+                     * @description Says that this was done before.
+                     * @example true
+                     */
+                    "Idempotent-Replay": "true";
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "created_at": "2027-01-10T09:30:00Z",
+                     *       "grants": 0,
+                     *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "name": "editor",
+                     *       "title": "Editor",
+                     *       "version": 1
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AppRole"];
+                };
+            };
+            /** @description It was created. */
+            201: {
+                headers: {
+                    /**
+                     * @description The `version` in the answer, in quotes, for `If-Match`.
+                     * @example "3"
+                     */
+                    ETag: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "created_at": "2027-01-10T09:30:00Z",
+                     *       "grants": 0,
+                     *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "name": "editor",
+                     *       "title": "Editor",
+                     *       "version": 1
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AppRole"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    get_app_role: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+                /** @description The id of the role in the app, or its short name. */
+                app_role: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    /**
+                     * @description The `version` in the answer, in quotes, for `If-Match`.
+                     * @example "3"
+                     */
+                    ETag: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "created_at": "2027-01-10T09:30:00Z",
+                     *       "grants": 0,
+                     *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "name": "editor",
+                     *       "title": "Editor",
+                     *       "version": 1
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AppRole"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    remove_app_role: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @example "3"
+                 */
+                "If-Match"?: string;
+            };
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+                /** @description The id of the role in the app, or its short name. */
+                app_role: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "created_at": "2027-01-10T09:30:00Z",
+                     *       "grants": 0,
+                     *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "name": "editor",
+                     *       "title": "Editor",
+                     *       "version": 1
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AppRole"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    change_app_role: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @example "3"
+                 */
+                "If-Match"?: string;
+            };
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+                /** @description The id of the role in the app, or its short name. */
+                app_role: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "title": "Can edit"
+                 *     }
+                 */
+                "application/json": components["schemas"]["AppRoleToChange"];
+            };
+        };
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    /**
+                     * @description The `version` in the answer, in quotes, for `If-Match`.
+                     * @example "3"
+                     */
+                    ETag: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "created_at": "2027-01-10T09:30:00Z",
+                     *       "grants": 0,
+                     *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "name": "editor",
+                     *       "title": "Editor",
+                     *       "version": 1
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AppRole"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     new_app_secret: {
         parameters: {
             query?: never;
@@ -2835,6 +4278,85 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    export_audit_log: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Only this kind of entry.
+                 * @example access_given
+                 */
+                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_started" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended";
+                /**
+                 * @description Only what this person or agent did. Their id.
+                 * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+                 */
+                actor?: string;
+                /**
+                 * @description Only what names this app, group, person, agent or key. Its id.
+                 * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+                 */
+                about?: string;
+                /**
+                 * @description Only what a person was shown this reference for, when something went wrong for them.
+                 * @example 7KQ2-M4XD
+                 */
+                reference?: string;
+                /**
+                 * @description Only from this time on.
+                 * @example 2027-01-10T00:00:00Z
+                 */
+                from?: string;
+                /**
+                 * @description Only before this time.
+                 * @example 2027-01-11T00:00:00Z
+                 */
+                until?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "actor": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5f",
+                     *         "kind": "agent",
+                     *         "name": "deploy-agent"
+                     *       },
+                     *       "approval": null,
+                     *       "at": "2027-01-10T09:30:00Z",
+                     *       "details": {
+                     *         "app": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d60",
+                     *           "name": "grafana-prod",
+                     *           "title": "Grafana"
+                     *         }
+                     *       },
+                     *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+                     *       "kind": "app_added",
+                     *       "plan": null,
+                     *       "reference": null,
+                     *       "sentence": "deploy-agent added the app Grafana."
+                     *     }
+                     */
+                    "application/x-ndjson": components["schemas"]["AuditEntry"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     list_groups: {
         parameters: {
             query?: {
@@ -2877,7 +4399,8 @@ export interface operations {
                      *           "external_id": null,
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *           "name": "staff",
-                     *           "title": "Staff"
+                     *           "title": "Staff",
+                     *           "version": 1
                      *         }
                      *       ],
                      *       "next": null
@@ -2921,6 +4444,11 @@ export interface operations {
             200: {
                 headers: {
                     /**
+                     * @description The `version` in the answer, in quotes, for `If-Match`.
+                     * @example "3"
+                     */
+                    ETag: string;
+                    /**
                      * @description Says that this was done before.
                      * @example true
                      */
@@ -2934,7 +4462,8 @@ export interface operations {
                      *       "external_id": null,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "name": "staff",
-                     *       "title": "Staff"
+                     *       "title": "Staff",
+                     *       "version": 1
                      *     }
                      */
                     "application/json": components["schemas"]["Group"];
@@ -2943,6 +4472,11 @@ export interface operations {
             /** @description It was created. */
             201: {
                 headers: {
+                    /**
+                     * @description The `version` in the answer, in quotes, for `If-Match`.
+                     * @example "3"
+                     */
+                    ETag: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -2952,7 +4486,8 @@ export interface operations {
                      *       "external_id": null,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "name": "staff",
-                     *       "title": "Staff"
+                     *       "title": "Staff",
+                     *       "version": 1
                      *     }
                      */
                     "application/json": components["schemas"]["Group"];
@@ -2978,6 +4513,11 @@ export interface operations {
             /** @description It went well. */
             200: {
                 headers: {
+                    /**
+                     * @description The `version` in the answer, in quotes, for `If-Match`.
+                     * @example "3"
+                     */
+                    ETag: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -2987,7 +4527,8 @@ export interface operations {
                      *       "external_id": null,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "name": "staff",
-                     *       "title": "Staff"
+                     *       "title": "Staff",
+                     *       "version": 1
                      *     }
                      */
                     "application/json": components["schemas"]["Group"];
@@ -3022,7 +4563,64 @@ export interface operations {
                      *       "external_id": null,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "name": "staff",
-                     *       "title": "Staff"
+                     *       "title": "Staff",
+                     *       "version": 1
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Group"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    change_group: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @example "3"
+                 */
+                "If-Match"?: string;
+            };
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The group's id or its short name. */
+                group: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "title": "Everyone who works here"
+                 *     }
+                 */
+                "application/json": components["schemas"]["GroupToChange"];
+            };
+        };
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    /**
+                     * @description The `version` in the answer, in quotes, for `If-Match`.
+                     * @example "3"
+                     */
+                    ETag: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "created_at": "2027-01-10T09:30:00Z",
+                     *       "external_id": null,
+                     *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "name": "staff",
+                     *       "title": "Staff",
+                     *       "version": 1
                      *     }
                      */
                     "application/json": components["schemas"]["Group"];
@@ -3413,6 +5011,132 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    list_offers: {
+        parameters: {
+            query?: {
+                /**
+                 * @description How many to give, from 1 to 200. Without it, 50.
+                 * @example 50
+                 */
+                limit?: number;
+                /**
+                 * @description Where to go on: `next` of the answer before, just as it is. Without it, the list begins at its beginning.
+                 * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+                 */
+                after?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "app": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "title": "Wiki"
+                     *           },
+                     *           "created_at": "2027-01-10T09:30:00Z",
+                     *           "from": "Northwind Dental",
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "to": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5f"
+                     *         }
+                     *       ],
+                     *       "next": null
+                     *     }
+                     */
+                    "application/json": components["schemas"]["OfferList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    refuse_offer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The offer's id, from the list of offers. */
+                offer: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "app": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "title": "Wiki"
+                     *       },
+                     *       "created_at": "2027-01-10T09:30:00Z",
+                     *       "from": "Northwind Dental",
+                     *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "to": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5f"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Offer"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    accept_offer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The offer's id, from the list of offers. */
+                offer: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "enabled": true,
+                     *       "from": "Northwind Dental",
+                     *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "name": "wiki",
+                     *       "since": "2027-01-10T09:30:00Z",
+                     *       "title": "Wiki"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AppFromOther"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     list_people: {
         parameters: {
             query?: {
@@ -3534,6 +5258,312 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["Person"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    what_opens: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Only what is called something like this. Every word has to be somewhere in the short name or the title, in capitals or not.
+                 * @example graf
+                 */
+                search?: string;
+                /**
+                 * @description Send true for only those that would be let in, or false for only those that would be refused.
+                 * @example true
+                 */
+                opens?: boolean;
+                /**
+                 * @description How many to give, from 1 to 200. Without it, 50.
+                 * @example 50
+                 */
+                limit?: number;
+                /**
+                 * @description Where to go on: `next` of the answer before, just as it is. Without it, the list begins at its beginning.
+                 * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+                 */
+                after?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The person's id, from the list of people. */
+                person: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "items": [
+                     *         {
+                     *           "access": [
+                     *             {
+                     *               "group": {
+                     *                 "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *                 "name": "staff",
+                     *                 "title": "Staff"
+                     *               },
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "role": null
+                     *             }
+                     *           ],
+                     *           "app": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "staff",
+                     *             "title": "Staff"
+                     *           },
+                     *           "opens": true,
+                     *           "reason": {
+                     *             "code": "nobody_has_access",
+                     *             "detail": "Nobody can open this app yet.",
+                     *             "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *           },
+                     *           "roles": [
+                     *             "editor"
+                     *           ]
+                     *         }
+                     *       ],
+                     *       "next": null
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AppOpeningList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    give_role: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The person's id, from the list of people. */
+                person: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "role": "auditor"
+                 *     }
+                 */
+                "application/json": components["schemas"]["RoleToGive"];
+            };
+        };
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "address": "robin@example.com",
+                     *       "ended_at": null,
+                     *       "external_id": "e-1042",
+                     *       "groups": [
+                     *         {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "staff",
+                     *           "title": "Staff"
+                     *         }
+                     *       ],
+                     *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "joined_at": "2027-01-10T09:30:00Z",
+                     *       "name": "Robin Vega",
+                     *       "roles": [
+                     *         "admin"
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Person"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    take_role: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The person's id, from the list of people. */
+                person: string;
+                /** @description The role inside Hallkeep: owner, admin, helper, auditor or member. */
+                inside_role: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "address": "robin@example.com",
+                     *       "ended_at": null,
+                     *       "external_id": "e-1042",
+                     *       "groups": [
+                     *         {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "staff",
+                     *           "title": "Staff"
+                     *         }
+                     *       ],
+                     *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "joined_at": "2027-01-10T09:30:00Z",
+                     *       "keys": [
+                     *         {
+                     *           "agent": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "role": "admin"
+                     *         }
+                     *       ],
+                     *       "name": "Robin Vega",
+                     *       "roles": [
+                     *         "admin"
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["PersonLowered"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    get_rules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    /**
+                     * @description The `version` in the answer, in quotes, for `If-Match`.
+                     * @example "3"
+                     */
+                    ETag: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "idle_minutes": 1440,
+                     *       "longest_hours": 168,
+                     *       "methods": [
+                     *         "passkey"
+                     *       ],
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
+                     *       "second_step": true,
+                     *       "version": 1
+                     *     }
+                     */
+                    "application/json": components["schemas"]["SignInRules"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    change_rules: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @example "3"
+                 */
+                "If-Match"?: string;
+            };
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "longest_hours": 24,
+                 *       "methods": [
+                 *         "passkey"
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["RulesToChange"];
+            };
+        };
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    /**
+                     * @description The `version` in the answer, in quotes, for `If-Match`.
+                     * @example "3"
+                     */
+                    ETag: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "idle_minutes": 1440,
+                     *       "longest_hours": 168,
+                     *       "methods": [
+                     *         "passkey"
+                     *       ],
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
+                     *       "second_step": true,
+                     *       "version": 1
+                     *     }
+                     */
+                    "application/json": components["schemas"]["SignInRules"];
                 };
             };
             default: components["responses"]["Problem"];

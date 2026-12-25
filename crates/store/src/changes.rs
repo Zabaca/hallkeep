@@ -33,8 +33,11 @@ struct Done {
 /// What the database saw of one change.
 #[derive(Debug)]
 struct Noted {
-    /// What was written in the audit log.
+    /// What was written in the audit log, of whichever organization.
     events: Vec<Event>,
+    /// What of it stands in the log of the organization where the change was made, by whoever made it.
+    /// The kinds, with a space between them.
+    own: String,
     /// Whether the apps were told before one was closed to anyone. None when none was.
     told_first: Option<bool>,
     /// Who lost their access to an app with it, and whether that ended what their sign-ins rest on.
@@ -65,13 +68,15 @@ impl<'a> Walk<'a> {
     async fn begin(fixture: &'a Fixture, by: &'a Acting) -> Self {
         // The log itself is never changed, so what was seen of it is kept beside it, when all of the
         // change is done.
-        let beside = "CREATE TABLE IF NOT EXISTS public.walked (entry jsonb);
+        let beside = "CREATE TABLE IF NOT EXISTS public.walked (entry jsonb, organization uuid,
+                actor text);
             CREATE TABLE IF NOT EXISTS public.removed (told boolean);
             CREATE TABLE IF NOT EXISTS public.were_in (admission uuid, who text);
             CREATE OR REPLACE FUNCTION public.walk() RETURNS trigger LANGUAGE plpgsql
                 SECURITY DEFINER AS $$ BEGIN
                     INSERT INTO public.walked
-                    VALUES (NEW.details || jsonb_build_object('kind', NEW.kind));
+                    VALUES (NEW.details || jsonb_build_object('kind', NEW.kind),
+                        NEW.organization_id, NEW.actor);
                     RETURN NULL;
                 END $$;
             CREATE OR REPLACE FUNCTION public.remove() RETURNS trigger LANGUAGE plpgsql
@@ -113,6 +118,12 @@ impl<'a> Walk<'a> {
         let database = &self.fixture.database;
         let value = async |sql: &str| database.value(sql).await;
         let events = value("SELECT coalesce(json_agg(entry), '[]') FROM public.walked").await;
+        let own = format!(
+            "SELECT coalesce(string_agg(entry ->> 'kind', ' ' ORDER BY entry ->> 'kind'), '')
+            FROM public.walked WHERE organization = '{}' AND actor <> 'system'",
+            self.side.organization
+        );
+        let own = value(&own).await;
         let first = "SELECT coalesce(bool_and(told)::text, 'none') FROM public.removed";
         let first = value(first).await;
         // What the change found by itself, beside a look at everybody.
@@ -128,7 +139,24 @@ impl<'a> Walk<'a> {
         let lost = those("NOT may", "json_build_array(who, NOT stands)");
         let lost = value(&lost).await;
         let thrown_out = value(&those("may AND NOT stands", "who")).await;
-        // Before the next one, everybody is signed in to all they may open.
+        self.sign_in().await;
+        Noted {
+            events: serde_json::from_str(&events).unwrap(),
+            own,
+            told_first: first.parse().ok(),
+            lost: serde_json::from_str(&lost).unwrap(),
+            thrown_out: serde_json::from_str(&thrown_out).unwrap(),
+        }
+    }
+
+    /// Puts there what the next change needs.
+    pub async fn prepare(&self, sql: String) {
+        self.fixture.database.run(sql).await;
+        self.sign_in().await;
+    }
+
+    /// Before the next change, everybody is signed in to all they may open, and nothing was seen yet.
+    async fn sign_in(&self) {
         let sign_in = format!(
             "TRUNCATE public.walked, public.removed, public.were_in;
             UPDATE admissions a SET ended_at = now() WHERE ended_at IS NULL AND NOT stands(a);
@@ -140,13 +168,7 @@ impl<'a> Walk<'a> {
                 FROM admissions a JOIN memberships m ON m.id = a.membership_id
                 JOIN apps p ON p.id = a.app_id WHERE stands(a)"
         );
-        database.run(sign_in).await;
-        Noted {
-            events: serde_json::from_str(&events).unwrap(),
-            told_first: first.parse().ok(),
-            lost: serde_json::from_str(&lost).unwrap(),
-            thrown_out: serde_json::from_str(&thrown_out).unwrap(),
-        }
+        self.fixture.database.run(sign_in).await;
     }
 }
 
@@ -259,11 +281,27 @@ async fn whoever_loses_access_is_signed_out_and_nobody_else_is() {
         "remove_from_group",
         "remove_group",
         "remove_app",
+        "remove_app_role",
+        "give_up_app",
+        "close_app to another",
+        "close_app to its own",
     ];
     assert_eq!(
         takes_access, known,
         "the ones that take access from somebody"
     );
+}
+
+/// Nothing is changed in an organization that its own log does not tell of, with who did it.
+#[tokio::test]
+async fn every_change_is_in_the_log_of_its_organization() {
+    let done = every_change(When::Usual).await;
+    assert!(done.len() > 20);
+    for change in done {
+        let two = change.name == "add_key";
+        let kinds = change.noted.own.split_whitespace().count();
+        assert_eq!(kinds, if two { 2 } else { 1 }, "{change:?}");
+    }
 }
 
 /// Whoever was let in a moment before changes nothing once that has ended, by any way there is.

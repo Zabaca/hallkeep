@@ -958,8 +958,9 @@ mod tests {
     }
 
     /// The code is halfway when it happens: the session was found open, and the app's request is
-    /// still to be answered.
-    async fn ends_while_a_code_is_given_out(end: End) {
+    /// still to be answered. The fixture comes back to be dropped when all cases are done, see
+    /// [`crate::testing::TestDatabase`].
+    async fn ends_while_a_code_is_given_out(end: End) -> Fixture {
         let fixture = Fixture::create().await;
         let (store, a) = (&fixture.store, &fixture.a);
         let me = &a.member;
@@ -1013,12 +1014,13 @@ mod tests {
             _ => false,
         };
         assert!(!works, "{end:?}");
+        fixture
     }
 
     #[tokio::test]
     async fn whatever_ends_while_a_code_is_given_out_takes_it_along() {
         let [a, b, c, d, e, f] = End::ALL.map(ends_while_a_code_is_given_out);
-        tokio::join!(a, b, c, d, e, f);
+        let _until_all_are_done = tokio::join!(a, b, c, d, e, f);
     }
 
     /// What one browser and its app saw: codes given out, and tokens that were given or worked, each

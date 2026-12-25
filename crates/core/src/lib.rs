@@ -114,12 +114,12 @@ mod waiting;
 pub use access::{
     AccessRows, AccessStorage, AppRow, AppSessionRows, Choice, Decision, FullySignedIn, Granted,
     MembershipRow, Missing, OrganizationRow, Place, Reason, Refused, decide_access, decide_again,
-    decide_fully_signed_in, decide_inside,
+    decide_fully_signed_in, decide_inside, judge_opening,
 };
 pub use audit::{Actor, Change, Entry, EntryActor, EntryFilter, Event, Named, RequestFault, Word};
 pub use id::*;
 pub use manage::{
-    App, AppChange, Failure, Grant, GrantFilter, Holder, Key, Listed, MOST_KEYS,
+    App, AppChange, Failure, Grant, GrantFilter, Holder, Key, KeyLowered, Listed, MOST_KEYS,
     MOST_KEYS_OF_AGENT, Made, Maker, Management, Member, MemberFilter, Mention, NewApp, NewKey,
     ONCE_LASTS, OidcConnection, Once, Page, Ref, Thing, Whoami, Words,
 };
@@ -130,7 +130,7 @@ pub use oidc::{
 pub use record::{Group, NewGroup};
 pub use roles::{
     Acting, KeyRefused, KeyRow, KeyStorage, NotAllowed, Permission, Role, RoleChange, Standing,
-    Through, decide_key,
+    Through, decide_key, within_makers,
 };
 pub use rules::{Rules, RulesFault};
 pub use session::{

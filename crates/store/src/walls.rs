@@ -1117,14 +1117,17 @@ async fn an_app_opened_to_an_organization_shows_it_the_app_and_nothing_else() {
     // They hold no role in it yet.
     assert_eq!(attempt(store, person(b.member.person), role).await, Ok(0));
 
-    // B's people are B's to let in, and B changes nothing about the app.
+    // B's people are B's to let in, and B changes nothing about the app. That it is open to B is
+    // the one thing B can end, and not that it is open to its owner.
     assert_eq!(attempt(store, in_b, grant(member)).await, Ok(1));
     let somebody_of_a = attempt(store, in_b, grant(a.member.membership.as_uuid())).await;
     assert_eq!(somebody_of_a, Err(FOREIGN_KEY.to_owned()));
     for sql in [
         format!("UPDATE apps SET title = 'Mine' WHERE id = '{app}'"),
         format!("DELETE FROM apps WHERE id = '{app}'"),
-        format!("DELETE FROM app_organizations WHERE app_id = '{app}'"),
+        format!(
+            "DELETE FROM app_organizations WHERE app_id = '{app}' AND organization_id = served_organization_id"
+        ),
         format!(
             "UPDATE roles SET title = 'Mine' WHERE id = '{}'",
             a.app_role

@@ -1,7 +1,6 @@
-//! Who is calling, the organization itself, and what the caller may do there.
+//! Who is calling, and what they may do where.
 
-use axum::http::Method;
-use hallkeep_core::{Acting, OrganizationId, Permission, Role, decide_inside};
+use hallkeep_core::{Acting, Role, decide_inside};
 use serde::Serialize;
 use serde_json::json;
 use time::OffsetDateTime;
@@ -13,26 +12,15 @@ use crate::Storage;
 use crate::caller::{Caller, failed};
 use crate::description::Shape;
 use crate::problem::{Code, Problem, name_of};
-use crate::route::{Answer, Call, Route};
-use crate::shown::{Note, RoleShown, Short};
+use crate::route::{Answer, Route};
+use crate::shown::{Note, RoleShown};
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
-    vec![
-        Route::me(
-            "whoami",
-            "Says who is calling, and what they may do in which organization.",
-            Shape::of::<Me>(),
-        ),
-        Route::inside(
-            Method::GET,
-            "",
-            "get_organization",
-            "Shows the organization.",
-            Permission::Read,
-            Shape::of::<Short>(),
-            organization,
-        ),
-    ]
+    vec![Route::me(
+        "whoami",
+        "Says who is calling, and what they may do in which organization.",
+        Shape::of::<Me>(),
+    )]
 }
 
 /// Who is calling.
@@ -163,10 +151,4 @@ async fn mine<S: Storage>(storage: &S, by: &Acting) -> Result<Mine, Problem> {
             Vec::new()
         },
     })
-}
-
-async fn organization<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
-    let whoami = call.storage.whoami(&call.by).await.map_err(failed)?;
-    let organization = Short::of(whoami.organization, OrganizationId::as_uuid);
-    Ok(Answer::of(&organization))
 }

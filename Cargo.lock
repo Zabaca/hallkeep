@@ -1338,6 +1338,7 @@ name = "hallkeep-api"
 version = "0.0.0"
 dependencies = [
  "axum",
+ "futures-util",
  "hallkeep-config",
  "hallkeep-core",
  "hallkeep-keys",

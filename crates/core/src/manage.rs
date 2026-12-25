@@ -12,8 +12,8 @@ use time::OffsetDateTime;
 use crate::{
     AccessId, Acting, AgentId, AppId, ApprovalFailure, Change, Entry, EntryFilter, EntryId,
     ExplainFailure, FrontCheckFailure, GroupId, InvitationFailure, KeyId, MailFailure,
-    MembershipId, Named, NewGroup, NotAllowed, OrganizationFailure, OrganizationId, PlanFailure,
-    Role, Session, Storage,
+    MembershipId, Method, Named, NewGroup, NotAllowed, OrganizationFailure, OrganizationId,
+    PlanFailure, Role, RoleId, Session, Storage,
 };
 
 /// How something is pointed at: by its id, or by the short name it has in its organization.
@@ -231,6 +231,22 @@ impl Setter<'_> {
         self.set(field, now, becomes.as_ref(), bool::to_string);
     }
 
+    pub fn number(&mut self, field: &str, now: &mut u16, becomes: Option<u16>) {
+        self.set(field, now, becomes.as_ref(), u16::to_string);
+    }
+
+    pub fn methods(
+        &mut self,
+        field: &str,
+        now: &mut BTreeSet<Method>,
+        becomes: &Option<BTreeSet<Method>>,
+    ) {
+        self.set(field, now, becomes.as_ref(), |methods| {
+            let methods: Vec<_> = methods.iter().map(|method| method.as_str()).collect();
+            methods.join(", ")
+        });
+    }
+
     pub fn list(&mut self, field: &str, now: &mut Vec<String>, becomes: &Option<Vec<String>>) {
         self.set(field, now, becomes.as_ref(), |list| list.join(" "));
     }
@@ -276,6 +292,15 @@ pub struct Key {
     /// To within a few minutes.
     pub last_used_at: Option<OffsetDateTime>,
     pub made_by: Maker,
+}
+
+/// A working key that does less from now on, because whoever made it lost a role or left.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyLowered {
+    pub id: KeyId,
+    pub agent: Named<AgentId>,
+    /// What it still does. None when it does nothing.
+    pub role: Option<Role>,
 }
 
 /// Who made something, as the organization calls them now.
@@ -549,11 +574,13 @@ pub trait Management: Storage<Error: Into<Failure>> {
         page: Page<AccessId>,
     ) -> impl Future<Output = Result<Listed<Grant>, Self::Error>> + Send;
 
+    /// The app can be another organization's that is open to this one. `role` is one of the app's.
     fn grant(
         &self,
         by: &Acting,
         app: &Ref<AppId>,
         to: &Holder<MembershipId, Ref<GroupId>>,
+        role: Option<&Ref<RoleId>>,
         once: Option<&Once>,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Made<Grant>, Self::Error>> + Send;
@@ -585,6 +612,13 @@ pub trait Management: Storage<Error: Into<Failure>> {
         id: KeyId,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Key, Self::Error>> + Send;
+
+    /// What the caller's key does at this moment, for an answer that goes on after it began. None when it
+    /// does nothing any more, and for whoever has no key.
+    fn key_role(
+        &self,
+        by: &Acting,
+    ) -> impl Future<Output = Result<Option<Role>, Self::Error>> + Send;
 
     /// The audit log, the newest first.
     fn entries(

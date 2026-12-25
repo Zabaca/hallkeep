@@ -41,8 +41,10 @@ for (const colorScheme of ["light", "dark"] as const) {
       for (const title of titles) {
         const id = crypto.randomUUID();
         const name = title.toLowerCase().replace(" ", "-");
-        await db`INSERT INTO apps (id, organization_id, issuer_id, name, title)
-          SELECT ${id}, o.id, i.id, ${name}, ${title} FROM organizations o, issuers i`;
+        // One of them leads nowhere.
+        const launch = title === "Notion" ? null : `https://${name}.example.com/`;
+        await db`INSERT INTO apps (id, organization_id, issuer_id, name, title, launch_address)
+          SELECT ${id}, o.id, i.id, ${name}, ${title}, ${launch} FROM organizations o, issuers i`;
         await db`INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
           SELECT id, ${id}, id FROM organizations`;
         await db`INSERT INTO access (id, organization_id, app_id, membership_id)

@@ -188,6 +188,19 @@ pub struct KeyRow {
     /// The agent's.
     pub role: Role,
     pub agent_ended_at: Option<OffsetDateTime>,
+    /// Whoever it goes back to, with the highest role that each has now: the agent whose key made it,
+    /// and the person who made it or the key before it. None for one who may do nothing here any more:
+    /// an agent that ended, and a person who left or is disabled. Empty for a key that was made at the
+    /// machine itself, which stands by itself.
+    pub makers: Vec<Option<Role>>,
+}
+
+/// What a key does now, which is never more than each of its makers may. None when one of them may do
+/// nothing here any more.
+pub fn within_makers(role: Role, makers: &[Option<Role>]) -> Option<Role> {
+    makers
+        .iter()
+        .try_fold(role, |least, maker| maker.map(|maker| least.min(maker)))
 }
 
 pub trait KeyStorage: Storage {
@@ -209,6 +222,11 @@ pub enum KeyRefused {
     Ended,
     #[error("This key has expired. Ask an admin for a new one.")]
     Expired,
+    /// They left, are disabled, or are an agent that ended. Which of these is not said.
+    #[error(
+        "Whoever made this key may do nothing here any more, so the key does nothing either. Ask someone else, who is an admin, to make a new one."
+    )]
+    MakerGone,
 }
 
 impl KeyRefused {
@@ -218,6 +236,7 @@ impl KeyRefused {
             Self::Unknown => "key_unknown",
             Self::Ended => "key_ended",
             Self::Expired => "key_expired",
+            Self::MakerGone => "key_maker_gone",
         }
     }
 }
@@ -239,11 +258,12 @@ fn judge_key(row: Option<KeyRow>, now: OffsetDateTime) -> Result<Acting, KeyRefu
     if key.expires_at <= now {
         return Err(KeyRefused::Expired);
     }
+    let role = within_makers(key.role, &key.makers).ok_or(KeyRefused::MakerGone)?;
     Ok(Acting {
         organization: key.organization,
         actor: Actor::Agent(key.agent),
         through: Through::Key(key.id),
-        role: key.role,
+        role,
     })
 }
 
@@ -265,8 +285,8 @@ pub struct Standing {
     pub by: Option<Role>,
     /// The roles held by the member it is about.
     pub held: BTreeSet<Role>,
-    /// Whether another member is an owner: one whose membership has not ended and who is not
-    /// disabled.
+    /// Whether another member is an owner who can get in: one whose membership has not ended, who is not
+    /// disabled, and who has what the sign-in rules ask for.
     pub other_owner: bool,
 }
 
@@ -278,7 +298,7 @@ pub enum NotAllowed {
     #[error("This is about a role above yours. Ask someone who has that role.")]
     AboveOwnRole,
     #[error(
-        "This is the last owner who can sign in, and an organization always has one. Make someone else an owner first."
+        "This is the last owner who can sign in by the organization's rules, and there is always one. Make someone else an owner first, who has what the rules ask for."
     )]
     LastOwner,
 }
@@ -324,6 +344,75 @@ mod tests {
 
     use super::*;
     use crate::MembershipId;
+
+    /// What each permission is for, in the words of `docs/roles.md`.
+    fn words(permission: Permission) -> &'static str {
+        match permission {
+            Permission::Read => {
+                "See the organization, its people, groups, apps, access, agents and sign-in rules"
+            }
+            Permission::ReadAuditLog => "Read and export the audit log",
+            Permission::StartRecovery => {
+                "Start a recovery for someone who cannot sign in, without seeing the link"
+            }
+            Permission::ChangeOrganization => "Change the settings and the sign-in rules",
+            Permission::ManagePeople => {
+                "Invite people, end memberships, and give and take roles up to their own"
+            }
+            Permission::ManageGroups => "Add, change and remove groups and who is in them",
+            Permission::ManageApps => {
+                "Add, change and remove apps and their roles, and open them to other organizations"
+            }
+            Permission::ManageAccess => "Give and take access to apps",
+            Permission::ManageAgents => "Make and end keys for agents, up to their own role",
+        }
+    }
+
+    /// `docs/roles.md` is what the code allows. `HALLKEEP_WRITE=1` writes it.
+    #[test]
+    fn the_table_of_roles_is_committed() {
+        let mut roles = Role::ALL;
+        roles.reverse();
+        let names: Vec<_> = roles.iter().map(|role| role.as_str()).collect();
+        let mut made = format!(
+            "# What each role may do
+
+This is made from `crates/core/src/roles.rs` by `HALLKEEP_WRITE=1 cargo test -p hallkeep-core table_of_roles`.
+
+These are the roles inside Hallkeep. A role in an app is the app's own and means nothing here, whatever it is called. Everyone in an organization is at least a member, who opens the apps they were given access to and sees nothing else. What people do with their own sign-in methods and sessions takes no role.
+
+| | {} |
+|---|{}
+",
+            names.join(" | "),
+            "---|".repeat(names.len())
+        );
+        for permission in Role::Owner.permissions() {
+            let marks = roles.map(|role| if role.may(*permission) { "yes" } else { "" });
+            made += &format!("| {} | {} |\n", words(*permission), marks.join(" | "));
+        }
+        let up_to = roles.map(|role| {
+            let all = Role::ALL.into_iter();
+            let within =
+                all.filter(|other| role.may(Permission::ManagePeople) && role.reaches(*other));
+            let highest = within.max();
+            highest.map_or(String::new(), |other| format!("up to {}", other.as_str()))
+        });
+        made += &format!(
+            "| Give or take a role, end a membership, or make or end a key | {} |\n",
+            up_to.join(" | ")
+        );
+        made += "\nNobody gives, takes or changes a role above their own, whoever it is about and by whichever way: directly, through a group, or with a key. What concerns someone with a higher role is out of reach as a whole. The last owner who can act cannot be removed, nor lose the role.\n\nA key never does more than whoever made it may do at that moment. When its maker loses a role, the key does as much less, and when they are given it back, as much more. When its maker leaves the organization or is disabled, the key is refused with `key_maker_gone`, and someone else has to make a new one; coming back does not wake it. A key that was made with a key goes back to the same person, however many keys lie between, and is not more than the agent whose key made it either. Taking a role answers with the keys that do less from then on. Only a key that was made at the machine, by whoever runs Hallkeep, has no maker to follow. Ending a key does not end those that were made with it, so that an agent can change its own key without a gap.\n";
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/roles.md");
+        if std::env::var_os("HALLKEEP_WRITE").is_some() {
+            std::fs::write(&file, &made).unwrap();
+        }
+        let committed = std::fs::read_to_string(&file).unwrap_or_default();
+        assert!(
+            committed == made,
+            "docs/roles.md is not what the code allows. Run HALLKEEP_WRITE=1 cargo test -p hallkeep-core table_of_roles"
+        );
+    }
 
     #[test]
     fn a_higher_role_may_do_all_that_a_lower_one_may() {
@@ -429,6 +518,7 @@ mod tests {
             agent: AgentId::new(),
             role: Role::Auditor,
             agent_ended_at: None,
+            makers: Vec::new(),
         };
         let acting = judge_key(Some(key.clone()), now).unwrap();
         assert_eq!(acting.organization(), key.organization);
@@ -455,12 +545,50 @@ mod tests {
         }
     }
 
+    /// Refusal R19, for each role of the agent and each that whoever made the key has now.
+    #[test]
+    fn a_key_does_no_more_than_the_least_of_its_makers() {
+        let now = datetime!(2027-01-10 12:00 UTC);
+        let judged = |role, makers| {
+            let key = KeyRow {
+                id: KeyId::new(),
+                expires_at: now + Duration::SECOND,
+                ended_at: None,
+                organization: OrganizationId::new(),
+                agent: AgentId::new(),
+                role,
+                agent_ended_at: None,
+                makers,
+            };
+            judge_key(Some(key), now).map(|acting| acting.role())
+        };
+        for own in Role::ALL {
+            assert_eq!(judged(own, vec![]), Ok(own));
+            for person in Role::ALL {
+                assert_eq!(judged(own, vec![Some(person)]), Ok(own.min(person)));
+                for agent in Role::ALL {
+                    let least = own.min(person).min(agent);
+                    assert_eq!(judged(own, vec![Some(agent), Some(person)]), Ok(least));
+                }
+                for gone in [vec![None, Some(person)], vec![Some(person), None]] {
+                    assert_eq!(judged(own, gone), Err(KeyRefused::MakerGone));
+                }
+            }
+            assert_eq!(judged(own, vec![None]), Err(KeyRefused::MakerGone));
+        }
+    }
+
     #[test]
     fn each_refusal_has_a_code_of_its_own() {
-        let keys = [KeyRefused::Unknown, KeyRefused::Ended, KeyRefused::Expired];
+        let keys = [
+            KeyRefused::Unknown,
+            KeyRefused::Ended,
+            KeyRefused::Expired,
+            KeyRefused::MakerGone,
+        ];
         assert_eq!(
             keys.map(KeyRefused::code),
-            ["key_unknown", "key_ended", "key_expired"]
+            ["key_unknown", "key_ended", "key_expired", "key_maker_gone"]
         );
         let changes = [
             NotAllowed::Permission,
