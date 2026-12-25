@@ -17,11 +17,11 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 03 | Sessions and `decide_access` | 02, 03a | merged |
 | 04 | First admin with a passkey, sign-in pages | 03 | merged |
 | 05 | API and command line: add an app, give access | 03 | merged |
-| 05b | Changes never hold up signing in | 05 | doing |
+| 05b | Changes never hold up signing in | 05 | merged |
 | 06 | OpenID Connect: code flow, discovery, userinfo | 05 | merged |
 | 07 | Container image, real Grafana, OpenID suite | 06 | merged |
 | | **2. Company login** | | |
-| 10 | Contract: schema, types, routes, dependencies for stage 2 | 07 | todo |
+| 10 | Contract: schema, types, routes, dependencies for stage 2 | 07 | doing |
 | 10b | Limits on tries: nobody is kept out by a stranger | 10 | todo |
 | 11 | OIDC complete: refresh, revocation, both logouts | 10 | todo |
 | 12 | Passwords with a second step, emailed codes, recovery | 10b | todo |

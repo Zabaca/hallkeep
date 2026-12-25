@@ -82,7 +82,7 @@ After an end was answered, the audit log had nothing more by that key, in each r
 - *It is the key or session that counts, not whose it is.* A new key for the same agent is not behind the stolen one. And no admin's key goes before an owner's, however many an admin's key has made.
 - *The turn of someone who gave up is free as soon as their connection is,* 2 s at most. Otherwise ends that are given up on would hold up the admin's for 2 s each.
 - *8 is the least,* because with fewer there is one connection for changes, and one organization would have it. Of 8, three are for signing in, one for finding out who calls, and two each for the others.
-- *200 and 10 keys.* An agent needs two while it changes from one to the next. The limit is on keys that work: those that ended or expired do not count, so an admin always has a way to make room.
+- *200 and 10 keys.* An agent needs two while it changes from one to the next. The limit is on keys that work: those that ended or expired do not count, so an admin can make room by ending some. That is no answer to a thief with 190 stolen keys, who can fill the places again as they come free: ticket 10b ends every key in one step.
 - *The log is in the order of time and not of ids any more,* which are the same for all that Hallkeep wrote. Whoever asks for the page after an entry that is gone gets an empty one.
 - *Searching people, groups and apps by what they are called* (ticket 06) goes through all of an organization's. It has the same second.
 - *The ids of an entry are found by the database as it is written,* so that nothing that writes to the log can forget them, and they go with it.
@@ -102,7 +102,7 @@ After an end was answered, the audit log had nothing more by that key, in each r
 - Taking someone's access away marks no sign-in to an app as ended. Each use of a code or token asks again and is refused, and would be let in again if the access came back meanwhile.
 - Asking the log for two things at once, such as an app and who opened it, reads along one index. When both are common and never come together, that is a long way, which ends after a second. Meanwhile it has one of the two connections of its organization.
 - Two organizations that read as much as they can fill the connections for reading. Others then wait behind at most two lists of each.
-- Requests with made-up keys are looked up one by one, each over a line of its own, since nobody knows whose they are. That can slow down the API of others, and nobody who signs in. The proxy in front can limit each address.
+- Requests with made-up keys are looked up one by one, each over a line of its own, since nobody knows whose they are. That can slow down the API of others, and nobody who signs in: with 30,000 of them at once an admin's end took 20 s. Ticket 10b limits them; until then the proxy in front can limit each address.
 - A key that is about to be ended can make another until then, and ending it does not end those (ticket 17).
 - Removing an app waits for those who are signing in to it at that moment: 1.6 s in the worst case tried, four copies with 40 loops. Turning it off does not.
 - Roles, memberships and disabling someone have no way in yet. Whoever builds it uses `Store::take_away`, and `hold` before anything of a person's ends.
