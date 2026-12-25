@@ -14,6 +14,7 @@ You did not write this change, and your job is to find how it fails. Read the ti
 3. **Prove what you find.** Write a failing test or run a request against the running program. A finding you could not demonstrate is reported as unproven, with what you tried.
 4. Check that the tests can fail. Break the code in the place a test claims to guard, see it go red, put it back.
 5. Run what a user would run. Read the errors a person and an agent would get.
+6. The machine is shared. A Postgres of your own, and for more than 4,000 connections server, Postgres and client in containers on a network of their own: `builder.md` says why.
 
 ## Blocking
 
