@@ -71,7 +71,7 @@ Give the same secret to the app, and all is ready the moment the plan is applied
 - It is refused as `plan_outdated` when anything that it rests on was changed since, also by another plan. Plan again and read what is different.
 - All of it is done or nothing. If the answer to `apply` is lost, send it again: it says `plan_applied` if it was done.
 - Whether a host or an owner's way to sign in fits is known only when it is applied. It is refused then with the reason, and nothing is done.
-- Whoever ends a key, takes access or removes someone meanwhile goes first. A plan that is in the way of that makes room and answers `database_busy`: apply it again. One that takes longer than 8 seconds is refused as `plan_too_long`; split the file.
+- Whoever ends a key, takes access or removes someone meanwhile goes first. A plan that is in the way of that makes room and answers `database_busy`: apply it again. Every other change in the organization waits until it is done. One that takes longer than 8 seconds is refused as `plan_too_long`; split the file. (200 new apps and 5000 people in 51 groups took between 4 and 5 seconds.)
 
 Each change has its own entry in the audit log, by whoever applied it and with the plan's id.
 
@@ -86,9 +86,10 @@ Whoever changes something by hand that a file sets is told so, and the file's ne
 On a proposed change, `hallkeep check` and then `hallkeep plan` with an auditor's key, and show what it prints. Once it is agreed to, plan again and apply that:
 
 ```sh
-plan=$(hallkeep plan hallkeep.toml --json) || exit
-echo "$plan" | jq --raw-output '.changes[].says, .effects[].says'
-hallkeep apply "$(echo "$plan" | jq --raw-output .id)"
+set -e
+hallkeep plan hallkeep.toml --json >plan.json
+jq --raw-output '.changes[].says, .effects[].says' plan.json
+hallkeep apply "$(jq --raw-output .id plan.json)"
 ```
 
 With `--json`, `empty` says whether anything changes, `takes_away` whether someone loses something or something stops working, `needs_role` who can apply it, and `effects` who can open what from then on. An error has a `code` that never changes, and in `faults` each thing that is wrong with its `line`, its `column` and what to write there. The exit codes are in `hallkeep --help`.

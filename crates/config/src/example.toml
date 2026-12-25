@@ -51,6 +51,7 @@ tell_sign_out_address = ""         # Where it is told of a sign-out (back-channe
 # Where the secret is kept, and never the secret itself. "hallkeep plan" reads it on your machine:
 # a variable, or { file = "grafana.secret" }, from this file's folder. Without this line a new app gets
 # a secret that nobody knows, and "hallkeep app new-secret grafana" makes one that is shown to you.
+# "hallkeep new-secret app" makes one to keep there first, without a server.
 secret = { variable = "GRAFANA_SECRET" }
 # Who can open it. A name is a group's, and what has an @ is a person. Without any, nobody can.
 access = [
