@@ -14,7 +14,7 @@ use hallkeep_core::{
 };
 use hallkeep_keys::{KeyRing, RandomToken, TokenKind};
 use hallkeep_store::Store;
-use hallkeep_store::testing::{Fixture, Side};
+use hallkeep_store::testing::{Fixture, Side, keys_after_ending};
 use reqwest::{Method, RequestBuilder};
 use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime};
@@ -2229,6 +2229,125 @@ async fn nobody_gives_or_takes_a_role_above_their_own() {
     );
 }
 
+/// Refusal R19: a key does no more than whoever made it may do at that moment, so nobody keeps in a
+/// key what was taken from them.
+#[tokio::test]
+async fn a_key_never_does_more_than_its_maker_may_now() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    api.make_owner(a, &a.shared.membership).await;
+    api.make_owner(a, &a.admin.membership).await;
+    let (maker, other) = (
+        api.console(a.admin.person).await,
+        api.console(a.shared.person).await,
+    );
+    let (_, machine) = api.key(a.organization, Role::Owner).await;
+    let keys = format!("{HERE}/keys");
+    let make = async |agent: &str, role: &str, by: &As| {
+        let body = json!({ "agent": agent, "role": role });
+        let made = api.post(&keys, body, by).await.good();
+        let secret = As::Key(made["secret"].as_str().unwrap().to_owned());
+        (made["id"].clone(), secret)
+    };
+    let (mine_id, mine) = make("mine", "owner", &maker).await;
+    // A key that a key made stands on the same person's word.
+    let (next_id, next) = make("next", "owner", &mine).await;
+    let (_, reader) = make("reader", "auditor", &mine).await;
+    let (_, others) = make("others", "owner", &other).await;
+
+    let of = |one: &hallkeep_core::MembershipId| format!("{HERE}/people/{one}/roles");
+    let (own, member) = (of(&a.admin.membership), of(&a.member.membership));
+    let owner = json!({ "role": "owner" });
+    let lost = |said: &Value| {
+        let mut keys: Vec<_> = said["keys"].as_array().unwrap().clone();
+        keys.sort_by_key(|key| key["agent"]["name"].to_string());
+        keys
+    };
+
+    // An admin still, and their keys are no more than that.
+    let taken = api.delete(&format!("{own}/owner"), &other).await.good();
+    let less = lost(&taken);
+    assert_eq!(less.len(), 2, "{taken}");
+    for (key, (id, name)) in less.iter().zip([(&mine_id, "mine"), (&next_id, "next")]) {
+        assert_eq!((&key["id"], &key["agent"]["name"]), (id, &json!(name)));
+        assert_eq!(key["role"], "admin");
+    }
+    for key in [&mine, &next] {
+        for path in [&own, &member] {
+            let said = api.post(path, owner.clone(), key).await;
+            assert_eq!(
+                (said.status, said.problem().as_str()),
+                (403, "role_above_own")
+            );
+        }
+        let me = api.get("/api/v1/me", key).await.good();
+        assert_eq!(me["organizations"][0]["role"], "admin", "{me}");
+    }
+    let said = api.post(&member, json!({ "role": "helper" }), &mine).await;
+    said.good();
+
+    // No role is left, so the keys may nothing, not even read.
+    let taken = api.delete(&format!("{own}/admin"), &other).await.good();
+    let less = lost(&taken);
+    assert_eq!(less.len(), 3, "{taken}");
+    assert!(less.iter().all(|key| key["role"] == "member"), "{taken}");
+    for key in [&mine, &next, &reader] {
+        for path in [&own, &member] {
+            let said = api.post(path, owner.clone(), key).await;
+            assert_eq!(
+                (said.status, said.problem().as_str()),
+                (403, "not_permitted")
+            );
+        }
+        assert_eq!(api.get(APPS, key).await.problem(), "not_permitted");
+    }
+
+    // Their role is given again, and the keys do as much as before.
+    api.post(&own, json!({ "role": "auditor" }), &other)
+        .await
+        .good();
+    for key in [&mine, &next, &reader] {
+        api.get(APPS, key).await.good();
+    }
+
+    // Whoever is disabled, or has left, has no key that does anything.
+    let person = a.admin.person.as_uuid();
+    let disabled = |at: &str| format!("UPDATE people SET disabled_at = {at} WHERE id = '{person}'");
+    api.fixture.database.run(disabled("now()")).await;
+    let refused = async || {
+        let mut fixes = Vec::new();
+        for key in [&mine, &next, &reader] {
+            let asked = [
+                api.get(APPS, key).await,
+                api.get("/api/v1/me", key).await,
+                api.post(&member, owner.clone(), key).await,
+            ];
+            for said in asked {
+                assert_eq!(
+                    (said.status, said.problem().as_str()),
+                    (401, "key_maker_gone")
+                );
+                fixes.push(said.json()["fix"].as_str().unwrap().to_owned());
+            }
+        }
+        fixes
+    };
+    assert!(refused().await[0].contains("Someone else"));
+    api.fixture.database.run(disabled("NULL")).await;
+    api.get(APPS, &reader).await.good();
+    let by = Acting::operator(a.organization);
+    let ended = keys_after_ending(&api.fixture.store, &by, a.admin.membership).await;
+    assert_eq!(ended.unwrap().len(), 3);
+    refused().await;
+
+    // Nobody else's key lost anything: another owner's, and one that was made at the machine.
+    for key in [&others, &machine] {
+        let said = api.post(&member, owner.clone(), key).await.good();
+        assert!(said["roles"].as_array().unwrap().contains(&json!("owner")));
+        api.delete(&format!("{member}/owner"), key).await.good();
+    }
+}
+
 /// Rules that would leave nobody to mend them are refused, with what to do about it (refusal R21).
 #[tokio::test]
 async fn sign_in_rules_that_shut_people_out_are_refused_with_the_way_to_do_it() {
@@ -2403,7 +2522,14 @@ async fn an_organization_is_changed_by_its_version_and_keeps_its_log_for_so_long
     let old = api.request(&Method::PATCH, HERE, &agent).json(&change);
     let old = api.send(old.header("if-match", "\"2\"")).await;
     assert_eq!(old.problem(), "version_old");
-    let done = api.patch(HERE, change, &agent).await;
+    // What is older would be gone for good, so it takes an owner. More days do not.
+    let shorter = api.patch(HERE, change.clone(), &agent).await;
+    assert_eq!(
+        (shorter.status, shorter.problem().as_str()),
+        (403, "log_shortened_by_owner")
+    );
+    let (_, owner) = api.key(api.fixture.a.organization, Role::Owner).await;
+    let done = api.patch(HERE, change, &owner).await;
     assert_eq!(done.header("etag"), "\"2\"");
     assert_eq!(done.good()["audit_kept_days"], 30);
     let said = api.newest(&agent).await;
@@ -2435,6 +2561,8 @@ async fn an_organization_is_changed_by_its_version_and_keeps_its_log_for_so_long
             "{body}"
         );
     }
+    let longer = api.patch(HERE, json!({ "audit_kept_days": 31 }), &agent);
+    assert_eq!(longer.await.good()["audit_kept_days"], 31);
     // By its new name from then on, and the old one is nobody's.
     let renamed = api.patch(HERE, json!({ "name": "north" }), &agent).await;
     assert_eq!(renamed.good()["name"], "north");

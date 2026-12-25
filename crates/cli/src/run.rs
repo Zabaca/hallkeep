@@ -745,6 +745,25 @@ fn with_roles(person: &Value) -> String {
     )
 }
 
+/// What became of the keys that someone made, when they lost what those rest on.
+fn keys_that_do_less(person: &Value) -> String {
+    let keys = items(person, "/keys");
+    if keys.is_empty() {
+        return String::new();
+    }
+    let rows = keys.iter().map(|key| {
+        let now = match text(key, "/role") {
+            none if none.is_empty() || none == "member" => "nothing".to_owned(),
+            role => role,
+        };
+        [text(key, "/agent/name"), now, text(key, "/id")]
+    });
+    format!(
+        "\n\nA key does no more than whoever made it may, so these do less now. Where an agent needs more, someone who has that role makes it a new key with \"hallkeep key create\".\n\n{}",
+        table(["AGENT", "DOES NOW", "ID"], rows.collect())
+    )
+}
+
 async fn person(server: &Server, command: &PersonCommand) -> Done {
     match command {
         PersonCommand::List {
@@ -774,7 +793,9 @@ async fn person(server: &Server, command: &PersonCommand) -> Done {
         PersonCommand::TakeRole { person, role } => {
             let id = person_id(server, person).await?;
             let ask = Ask::delete(&["people", &id, "roles", named(role)?]);
-            Ok(Said::new(server.ask(ask).await?, with_roles))
+            Ok(Said::new(server.ask(ask).await?, |person| {
+                format!("{}{}", with_roles(person), keys_that_do_less(person))
+            }))
         }
         PersonCommand::Show { person } => {
             let id = person_id(server, person).await?;

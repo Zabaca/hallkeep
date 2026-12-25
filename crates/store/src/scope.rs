@@ -218,8 +218,9 @@ pub struct Tx<S> {
     inner: Transaction<'static, Postgres>,
     scope: S,
     open: Open,
-    /// Whose session let in whoever makes this change. See [`Tx::confirm`].
-    by: Option<(PersonId, SessionId)>,
+    /// The person on whose word this change is made: with a session of theirs, or by a key that goes back
+    /// to them. See [`Tx::confirm`].
+    by: Option<(PersonId, Option<SessionId>)>,
     /// On what word it is made, for every entry of the audit log that it writes.
     pub(crate) word: Word,
 }
@@ -290,7 +291,8 @@ impl<S> Tx<S> {
         let settings: Settings = AsPerson(person).into();
         self.inner.execute(AssertSqlSafe(settings.sql())).await?;
         // The person first: nobody replaces a session while their row is held.
-        for question in [not_disabled(person), still_open(person, session)] {
+        let session = session.map(|session| still_open(person, session));
+        for question in std::iter::once(not_disabled(person)).chain(session) {
             if question.fetch_optional(&mut *self.inner).await? != Some(true) {
                 return Err(NotAllowed::Permission.into());
             }
@@ -331,8 +333,8 @@ impl Tx<InOrganization> {
         self.scope.0.as_uuid()
     }
 
-    /// This session has to be open still when all of this is saved.
-    pub(crate) fn is_by(&mut self, person: PersonId, session: SessionId) {
+    /// This person may not be disabled when all of this is saved, and the session has to be open still.
+    pub(crate) fn is_by(&mut self, person: PersonId, session: Option<SessionId>) {
         self.by = Some((person, session));
     }
 
@@ -389,6 +391,16 @@ impl Store {
         F: Future<Output = Result<(Tx<E>, T)>>,
     {
         self.run(Mode::Changes, InOrganization(id), work).await
+    }
+
+    /// Only reads, and all of it as it was at one moment. For an answer that is put together from several
+    /// statements, and would otherwise say what was true at no time.
+    pub(crate) async fn at_one_moment<T, E, W, F>(&self, id: OrganizationId, work: W) -> Result<T>
+    where
+        W: Fn(Tx<InOrganization>) -> F,
+        F: Future<Output = Result<(Tx<E>, T)>>,
+    {
+        self.run(Mode::OneMoment, InOrganization(id), work).await
     }
 
     pub async fn as_person<T, E, W, F>(&self, id: PersonId, work: W) -> Result<T>

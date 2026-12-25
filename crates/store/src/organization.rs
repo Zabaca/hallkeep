@@ -6,11 +6,11 @@ use std::collections::{BTreeSet, HashMap};
 
 use hallkeep_core::{
     AccessId, Acting, Actor, AppId, AppRole, AppRoleChange, AppRow, Event, Failure, Given, Group,
-    GroupChange, GroupId, Listed, Made, Member, MembershipId, MembershipRow, Mention, Method,
-    Named, NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING, Offer, OfferId, Once, OpenedApp, Opening,
-    OpeningFilter, OrganizationFailure, OrganizationId, OrganizationRow, Organizations, Page,
-    Permission, PersonId, REFUSED_FOR, Ref, Role, RoleId, Rules, RulesChange, RulesNow, Served,
-    Settings, SettingsChange, Thing, Through, judge_opening, would_let_in,
+    GroupChange, GroupId, KeyLowered, Listed, Made, Member, MembershipId, MembershipRow, Mention,
+    Method, Named, NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING, Offer, OfferId, Once, OpenedApp,
+    Opening, OpeningFilter, OrganizationFailure, OrganizationId, OrganizationRow, Organizations,
+    Page, Permission, PersonId, REFUSED_FOR, Ref, Role, RoleId, Rules, RulesChange, RulesNow,
+    Served, Settings, SettingsChange, Thing, Through, judge_opening, would_let_in,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -44,11 +44,15 @@ impl Organizations for Store {
         change: &SettingsChange,
     ) -> Result<Settings> {
         let permission = Permission::ChangeOrganization;
-        self.change(by, permission, |mut tx, _| async move {
+        self.change(by, permission, |mut tx, own| async move {
             let was = tx.settings(version).await?;
             let (becomes, changes) = was.changed(change);
             if changes.is_empty() {
                 return Ok((tx, was));
+            }
+            // To shorten it and lengthen it again takes away what is older for good.
+            if becomes.audit_kept_days < was.audit_kept_days && own.role() != Role::Owner {
+                return Err(OrganizationFailure::LogShortenedByOwner.into());
             }
             tx.save_settings(&becomes).await?;
             tx.record(by.actor(), &Event::OrganizationChanged { changes })
@@ -75,13 +79,13 @@ impl Organizations for Store {
         now: OffsetDateTime,
     ) -> Result<RulesNow> {
         let permission = Permission::ChangeOrganization;
-        self.take_away(by, permission, |mut tx, _| async move {
+        self.take_away(by, permission, |mut tx, own| async move {
             let was = tx.rules(version).await?;
             let (rules, changes) = was.rules.changed(change)?;
             if changes.is_empty() {
                 return Ok((tx, was));
             }
-            let mut tx = tx.leaves_someone_in(by, &rules, now).await?;
+            let mut tx = tx.leaves_someone_in(by, own.role(), &rules, now).await?;
             tx.save_rules(&rules).await?;
             tx.record(by.actor(), &Event::SignInRulesChanged { changes })
                 .await?;
@@ -125,12 +129,17 @@ impl Organizations for Store {
         .await
     }
 
-    async fn take_role(&self, by: &Acting, from: MembershipId, role: Role) -> Result<Member> {
+    async fn take_role(
+        &self,
+        by: &Acting,
+        from: MembershipId,
+        role: Role,
+    ) -> Result<(Member, Vec<KeyLowered>)> {
         self.take_away(by, Permission::ManagePeople, |mut tx, taking| async move {
             tx.person_now(from).await?;
-            tx.take_role(&taking, by, from, role).await?;
+            let keys = tx.take_role(&taking, by, from, role).await?;
             let person = tx.person_here(from).await?;
-            Ok((tx, person))
+            Ok((tx, (person, keys)))
         })
         .await
     }
@@ -260,7 +269,7 @@ impl Organizations for Store {
         page: Page<MembershipId>,
         now: OffsetDateTime,
     ) -> Result<Listed<Opening<Named<MembershipId>>>> {
-        self.read(by, |mut tx| async move {
+        self.read_one_moment(by, |mut tx| async move {
             let app = tx.app_here(app).await?;
             let shown = tx.as_shown().await?;
             let mut found = Found::new(filter, page.limit);
@@ -288,9 +297,9 @@ impl Organizations for Store {
         page: Page<AppId>,
         now: OffsetDateTime,
     ) -> Result<Listed<Opening<Mention<AppId>>>> {
-        self.read(by, |mut tx| async move {
-            let ended_at = tx.person_here(person).await?.ended_at;
+        self.read_one_moment(by, |mut tx| async move {
             let shown = tx.as_shown().await?;
+            let ended_at = tx.person_here(person).await?.ended_at;
             let mut found = Found::new(filter, page.limit);
             let mut after = page.after;
             while !found.is_full() {
@@ -725,7 +734,7 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
-    async fn rules(&mut self, version: Option<i64>) -> Result<RulesNow> {
+    pub(crate) async fn rules(&mut self, version: Option<i64>) -> Result<RulesNow> {
         let row = sqlx::query("SELECT rules, version FROM organizations WHERE id = $1")
             .bind(self.organization())
             .fetch_one(self.connection())
@@ -749,10 +758,12 @@ impl Tx<InOrganization> {
     }
 
     /// Refuses rules that would shut out the person who makes them, or every owner. What someone has
-    /// to sign in with is theirs and shows in nothing but this.
+    /// to sign in with is theirs and shows in nothing but this. `role` is the one that whoever makes them
+    /// has now.
     async fn leaves_someone_in(
         mut self,
         by: &Acting,
+        role: Role,
         rules: &Rules,
         now: OffsetDateTime,
     ) -> Result<Self> {
@@ -763,7 +774,7 @@ impl Tx<InOrganization> {
             let row = row.ok_or(hallkeep_core::NotAllowed::Permission)?;
             would_let_in(&row, by.organization(), rules, now)
                 .map_err(OrganizationFailure::RulesShutOutMaker)?;
-            if by.role() == Role::Owner {
+            if role == Role::Owner {
                 return Ok(self);
             }
         }
@@ -784,7 +795,7 @@ impl Tx<InOrganization> {
     /// Whether someone has what it takes to sign in by these rules: a passkey, or a password or an
     /// address of theirs, with a second step where one is asked for. An outside login is the
     /// organization's, and there is none yet (ticket 44).
-    async fn has_means(&mut self, person: PersonId, rules: &Rules) -> Result<bool> {
+    pub(crate) async fn has_means(&mut self, person: PersonId, rules: &Rules) -> Result<bool> {
         let question = sqlx::query_scalar(
             "SELECT ($2 AND EXISTS (SELECT FROM passkeys WHERE person_id = $1))
                 OR ((NOT $5 OR EXISTS (SELECT FROM second_steps WHERE person_id = $1
@@ -1389,6 +1400,8 @@ pub(crate) mod tests {
     };
     use time::Duration;
 
+    use sqlx::Executor;
+
     use super::*;
     use crate::changes::Walk;
     use crate::manage::tests::{agent, inside};
@@ -1584,7 +1597,7 @@ pub(crate) mod tests {
                         true => Ok(BTreeSet::new()),
                         false => Err(failure(OrganizationFailure::RoleNotHeld)),
                     });
-                    let taken = taken.map(|member| member.roles);
+                    let taken = taken.map(|(member, _)| member.roles);
                     assert_eq!(taken, expected, "{own:?} takes {role:?} from a {held:?}");
                 }
                 // By making a key, for a new agent and for one that has the role.
@@ -1839,6 +1852,160 @@ pub(crate) mod tests {
         let entries = store.entries(&operator, &kinds, page()).await.unwrap();
         assert_eq!(entries.items.len(), 2, "what was refused is not in the log");
         assert!(entries.items[1].details.contains("passkey, password"));
+    }
+
+    /// Refusal R21: the role that counts is the one that whoever makes the rules has when they are made.
+    #[tokio::test]
+    async fn an_owner_who_was_lowered_meanwhile_does_not_shut_out_the_others() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        for owner in [&a.admin, &a.member] {
+            set_roles(&fixture, a, owner, &[Role::Owner]).await;
+        }
+        let other = a.member.person.as_uuid();
+        let sql = format!("DELETE FROM passkeys WHERE person_id = '{other}'");
+        fixture.database.run(sql).await;
+        let by = inside(store, a, &a.admin).await;
+        assert_eq!(by.role(), Role::Owner);
+        set_roles(&fixture, a, &a.admin, &[Role::Admin]).await;
+        let passkey = methods(&[Method::Passkey]);
+        let refused = store.change_rules(&by, None, &passkey, now()).await;
+        let shut_out = failure(OrganizationFailure::RulesShutOutOwners);
+        assert_eq!(refused, Err(shut_out));
+        // As an owner they may, since they are in themselves.
+        set_roles(&fixture, a, &a.admin, &[Role::Owner]).await;
+        let changed = store.change_rules(&by, None, &passkey, now()).await;
+        changed.unwrap();
+    }
+
+    /// Refusal R19: of the owners there is always one who can get in by the rules there are.
+    #[tokio::test]
+    async fn the_last_owner_is_one_who_can_get_in() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let operator = Acting::operator(a.organization);
+        for owner in [&a.admin, &a.member] {
+            set_roles(&fixture, a, owner, &[Role::Owner]).await;
+        }
+        let (one, two) = (a.admin.membership, a.member.membership);
+        let other = a.member.person.as_uuid();
+        let passkey = format!("FROM passkeys WHERE person_id = '{other}'");
+        let sql = format!("CREATE TABLE kept AS SELECT * {passkey}; DELETE {passkey}");
+        fixture.database.run(sql).await;
+        let rules = methods(&[Method::Passkey]);
+        let owner = inside(store, a, &a.admin).await;
+        let set = store.change_rules(&owner, None, &rules, now()).await;
+        set.unwrap();
+        for by in [&owner, &operator] {
+            let taken = store.take_role(by, one, Role::Owner).await;
+            assert_eq!(taken.map(drop), Err(LAST_OWNER));
+            let ended = crate::testing::end_membership(store, by, one).await;
+            assert_eq!(ended, Err(LAST_OWNER));
+        }
+        // Rules that nobody can meet say nothing about one owner or another.
+        break_rules(&fixture, a, r#"{"methods": []}"#).await;
+        store.take_role(&operator, one, Role::Owner).await.unwrap();
+        set_roles(&fixture, a, &a.admin, &[Role::Owner]).await;
+        break_rules(&fixture, a, r#"{"methods": ["passkey"]}"#).await;
+        // The one who does it is here, whatever they could sign in with the next time.
+        let here = inside(store, a, &a.member).await;
+        store.take_role(&here, one, Role::Owner).await.unwrap();
+        set_roles(&fixture, a, &a.admin, &[Role::Owner]).await;
+        let back = "INSERT INTO passkeys SELECT * FROM kept";
+        fixture.database.run(back).await;
+        store.take_role(&owner, one, Role::Owner).await.unwrap();
+        let last = store.take_role(&operator, two, Role::Owner).await;
+        assert_eq!(last.map(drop), Err(LAST_OWNER));
+    }
+
+    /// The log can be kept for longer by an admin. For less time only by an owner, whatever they were when
+    /// they asked.
+    #[tokio::test]
+    async fn only_an_owner_shortens_the_log() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let days = |days: u16| SettingsChange {
+            audit_kept_days: Some(days),
+            ..SettingsChange::default()
+        };
+        set_roles(&fixture, a, &a.admin, &[Role::Owner]).await;
+        let owner = inside(store, a, &a.admin).await;
+        set_roles(&fixture, a, &a.admin, &[Role::Admin]).await;
+        let admin = inside(store, a, &a.admin).await;
+        for by in [&owner, &admin] {
+            let shorter = store.change_settings(by, None, &days(364)).await;
+            let refused = failure(OrganizationFailure::LogShortenedByOwner);
+            assert_eq!(shorter, Err(refused));
+        }
+        for kept in [366, 366] {
+            let longer = store.change_settings(&admin, None, &days(kept)).await;
+            assert_eq!(longer.unwrap().audit_kept_days, kept);
+        }
+        set_roles(&fixture, a, &a.admin, &[Role::Owner]).await;
+        let shorter = store.change_settings(&owner, None, &days(30)).await;
+        assert_eq!(shorter.unwrap().audit_kept_days, 30);
+    }
+
+    /// While it is looked at, an app is turned off, or the rules shut everyone out, and access is given with
+    /// it. So nobody can open anything at any moment, and nobody is said to.
+    #[tokio::test]
+    async fn who_can_open_what_is_true_at_one_moment() {
+        let fixture = Fixture::create().await;
+        let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+        let (organization, app, member) = (a.organization, a.app, a.member.membership);
+        let sql = "ALTER TABLE organizations DROP CONSTRAINT rules_can_be_met; DELETE FROM access";
+        database.run(sql).await;
+        let given = format!(
+            "INSERT INTO access (id, organization_id, app_id, membership_id)
+            VALUES (gen_random_uuid(), '{organization}', '{app}', '{member}')"
+        );
+        let (by, of) = (Acting::operator(organization), Ref::Id(app));
+        let everyone = OpeningFilter::default();
+        for (shut, open) in [
+            (
+                format!("UPDATE apps SET disabled_at = now() WHERE id = '{app}'"),
+                "UPDATE apps SET disabled_at = NULL".to_owned(),
+            ),
+            (
+                format!(
+                    "UPDATE organizations SET rules = '{{\"methods\": []}}' WHERE id = '{organization}'"
+                ),
+                "UPDATE organizations SET rules = '{}'".to_owned(),
+            ),
+        ] {
+            for of_app in [true, false] {
+                // A statement that a connection has run before waits with what it saw before the wait.
+                let store = Store::open(&database.url()).await.unwrap();
+                let mut other = database.superuser().await;
+                let hold = "BEGIN; LOCK TABLE access IN ACCESS EXCLUSIVE MODE";
+                other.execute(hold).await.unwrap();
+                let asked = async {
+                    if of_app {
+                        let who = store.who_can_open(&by, &of, &everyone, page(), now());
+                        let who = who.await.unwrap().items.into_iter();
+                        who.filter(|one| one.opens.is_ok()).count()
+                    } else {
+                        let what = store.what_opens(&by, member, &everyone, page(), now());
+                        let what = what.await.unwrap().items.into_iter();
+                        what.filter(|one| one.opens.is_ok()).count()
+                    }
+                };
+                let meanwhile = async {
+                    database.until_one_waits().await;
+                    let sql = format!("{shut}; {given}; COMMIT");
+                    other.execute(sqlx::AssertSqlSafe(sql)).await.unwrap();
+                };
+                let (opens, ()) = tokio::join!(asked, meanwhile);
+                assert_eq!(opens, 0, "{shut}, of the app: {of_app}");
+                database.run("DELETE FROM access").await;
+                database.run(open.clone()).await;
+            }
+        }
+        // It would have been seen.
+        database.run(given).await;
+        let who = store.who_can_open(&by, &of, &everyone, page(), now());
+        let who = who.await.unwrap().items;
+        assert_eq!(who.iter().filter(|one| one.opens.is_ok()).count(), 1);
     }
 
     /// An organization that is shut by its own rules is changed in nothing until those are mended, and
@@ -2717,6 +2884,7 @@ pub(crate) mod tests {
     async fn old_entries_go_by_themselves_and_no_others() {
         let fixture = Fixture::create().await;
         let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        set_roles(&fixture, a, &a.admin, &[Role::Owner]).await;
         let by = inside(store, a, &a.admin).await;
         let change = |days| SettingsChange {
             audit_kept_days: Some(days),

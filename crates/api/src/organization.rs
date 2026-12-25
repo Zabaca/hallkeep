@@ -3,10 +3,11 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    AUDIT_KEPT_DAYS, AccessId, AppId, AppRole, AppRoleChange, GroupId, Made, MembershipId,
-    Method as Way, Missing, NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING, Offer, OfferId, OpenedApp,
-    Opening, OpeningFilter, OrganizationFailure, OrganizationId, Page, Permission, Reason, Ref,
-    Role, RoleId, RulesChange, RulesFault, RulesNow, Served, Settings, SettingsChange, Thing,
+    AUDIT_KEPT_DAYS, AccessId, AgentId, AppId, AppRole, AppRoleChange, GroupId, KeyLowered, Made,
+    MembershipId, Method as Way, Missing, NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING, Offer,
+    OfferId, OpenedApp, Opening, OpeningFilter, OrganizationFailure, OrganizationId, Page,
+    Permission, Reason, Ref, Role, RoleId, RulesChange, RulesFault, RulesNow, Served, Settings,
+    SettingsChange, Thing,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -130,10 +131,10 @@ fn of_roles<S: Storage>() -> Vec<Route<S>> {
             "take_role",
             "Takes a role inside Hallkeep from a person.",
             Permission::ManagePeople,
-            Shape::of::<Person>(),
+            Shape::of::<PersonLowered>(),
             take_role,
         )
-        .more("They stay in the organization, and keep the apps they can open. The last owner cannot lose the role. The answer is the person as they are now."),
+        .more("They stay in the organization, and keep the apps they can open. The last owner cannot lose the role. The answer is the person as they are now, with the keys that do less because of it: a key never does more than whoever made it may."),
         Route::inside(
             Method::GET,
             "/apps/{app}/roles",
@@ -370,7 +371,8 @@ pub struct OrganizationToChange {
     /// What people read, on the sign-in page too.
     #[schema(max_length = 200, nullable = false)]
     title: Option<String>,
-    /// With fewer days, what is older goes within the hour, and does not come back.
+    /// With fewer days, what is older goes within the hour, and does not come back. So an admin may give
+    /// more, and only an owner fewer.
     #[schema(minimum = 30, maximum = 3660, nullable = false)]
     audit_kept_days: Option<u16>,
 }
@@ -556,6 +558,38 @@ pub struct AccessThrough {
     /// The role in the app that comes with it.
     #[schema(required = true, example = json!(null))]
     role: Option<String>,
+}
+
+/// A person who lost a role, as they are now.
+#[derive(Serialize, ToSchema)]
+pub struct PersonLowered {
+    #[serde(flatten)]
+    person: Person,
+    /// The working keys that they made, or that were made with one of those, and that do less from now on.
+    keys: Vec<KeyLessShown>,
+}
+
+/// A key that does less than it did.
+#[derive(Serialize, ToSchema)]
+#[schema(as = KeyLowered)]
+pub struct KeyLessShown {
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    id: Uuid,
+    agent: Who,
+    /// What it does from now on, whatever role its agent has. With `member` it does nothing here. Null
+    /// when it is refused.
+    #[schema(required = true)]
+    role: Option<RoleShown>,
+}
+
+impl From<KeyLowered> for KeyLessShown {
+    fn from(key: KeyLowered) -> Self {
+        Self {
+            id: key.id.as_uuid(),
+            agent: Who::of(key.agent, AgentId::as_uuid),
+            role: key.role.map(RoleShown::from),
+        }
+    }
 }
 
 /// Whether a person can open an app.
@@ -927,8 +961,12 @@ async fn take_role<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
             format!("Give one of: {}.", names_of_roles()),
         ));
     };
-    let person = call.storage.take_role(&call.by, person, role).await;
-    Ok(Answer::of(&Person::from(person.map_err(failed)?)))
+    let taken = call.storage.take_role(&call.by, person, role).await;
+    let (person, keys) = taken.map_err(failed)?;
+    Ok(Answer::of(&PersonLowered {
+        person: person.into(),
+        keys: keys.into_iter().map(KeyLessShown::from).collect(),
+    }))
 }
 
 async fn app_roles<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
@@ -1226,6 +1264,11 @@ impl From<OrganizationFailure> for Problem {
                 Code::RulesShutOutOwners,
                 "No owner has set up what these rules want, so none of them could sign in any more. Nothing was changed.",
                 "Have an owner set up a passkey, or a second step beside their password, whichever these rules want. An outside login does not count yet. Then send this again.",
+            ),
+            OrganizationFailure::LogShortenedByOwner => Self::new(
+                Code::LogShortenedByOwner,
+                "With fewer days, what is older is removed from the audit log for good, so only an owner may set them. Nothing was changed.",
+                "Leave the days as they are or give more, or ask an owner of the organization to do it.",
             ),
             OrganizationFailure::RulesFirst => Self::new(
                 Code::RulesFirst,

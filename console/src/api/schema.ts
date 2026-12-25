@@ -665,7 +665,7 @@ export interface paths {
         post?: never;
         /**
          * Takes a role inside Hallkeep from a person.
-         * @description They stay in the organization, and keep the apps they can open. The last owner cannot lose the role. The answer is the person as they are now. Needs the permission `manage_people`.
+         * @description They stay in the organization, and keep the apps they can open. The last owner cannot lose the role. The answer is the person as they are now, with the keys that do less because of it: a key never does more than whoever made it may. Needs the permission `manage_people`.
          */
         delete: operations["take_role"];
         options?: never;
@@ -1232,7 +1232,7 @@ export interface components {
          * @description Every code there is. A code never changes, so programs decide by it and not by the words.
          * @enum {string}
          */
-        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "external_id_taken" | "already_has_role" | "role_not_held" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps";
+        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "external_id_taken" | "already_has_role" | "role_not_held" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps";
         /** @description One thing that is wrong with what was sent. */
         Fault: {
             code: components["schemas"]["Code"];
@@ -1364,6 +1364,16 @@ export interface components {
              * @example null
              */
             next: string | null;
+        };
+        /** @description A key that does less than it did. */
+        KeyLowered: {
+            agent: components["schemas"]["Who"];
+            /**
+             * Format: uuid
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            id: string;
+            role: components["schemas"]["Role"] | null;
         };
         /** @description A key that was just made. */
         KeyMade: components["schemas"]["Key"] & {
@@ -1676,7 +1686,8 @@ export interface components {
         OrganizationToChange: {
             /**
              * Format: int32
-             * @description With fewer days, what is older goes within the hour, and does not come back.
+             * @description With fewer days, what is older goes within the hour, and does not come back. So an admin may give
+             *     more, and only an owner fewer.
              */
             audit_kept_days?: number;
             /** @description Addresses, files and commands that use the old name no longer find it. */
@@ -1727,6 +1738,11 @@ export interface components {
              * @example null
              */
             next: string | null;
+        };
+        /** @description A person who lost a role, as they are now. */
+        PersonLowered: components["schemas"]["Person"] & {
+            /** @description The working keys that they made, or that were made with one of those, and that do less from now on. */
+            keys: components["schemas"]["KeyLowered"][];
         };
         /** @description Whether a person can open an app. */
         PersonOpening: components["schemas"]["OpeningAnswer"] & {
@@ -1937,6 +1953,7 @@ export interface components {
          *     | `key_unknown` | 401 | There is no such key |
          *     | `key_ended` | 401 | The key was ended |
          *     | `key_expired` | 401 | The key has expired |
+         *     | `key_maker_gone` | 401 | Whoever made the key may do nothing here any more |
          *     | `sign_in_missing` | 401 | The session is over |
          *     | `sign_in_method_missing` | 403 | The organization asks for another way to sign in |
          *     | `second_step_missing` | 403 | The organization asks for a second step |
@@ -1993,6 +2010,7 @@ export interface components {
          *     | `external_id_taken` | 409 | The outside id is in use |
          *     | `already_has_role` | 409 | The person has the role already |
          *     | `role_not_held` | 404 | The person does not have the role |
+         *     | `log_shortened_by_owner` | 403 | Only an owner shortens the audit log |
          *     | `rules_nobody_meets` | 422 | Nobody could sign in by these rules |
          *     | `rules_unreadable` | 409 | The stored rules cannot be read |
          *     | `rules_shut_out_maker` | 409 | These rules would shut out whoever makes them |
@@ -4872,13 +4890,23 @@ export interface operations {
                      *       ],
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "joined_at": "2027-01-10T09:30:00Z",
+                     *       "keys": [
+                     *         {
+                     *           "agent": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "role": "admin"
+                     *         }
+                     *       ],
                      *       "name": "Robin Vega",
                      *       "roles": [
                      *         "admin"
                      *       ]
                      *     }
                      */
-                    "application/json": components["schemas"]["Person"];
+                    "application/json": components["schemas"]["PersonLowered"];
                 };
             };
             default: components["responses"]["Problem"];

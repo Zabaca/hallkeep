@@ -8,9 +8,9 @@ use time::{Duration, OffsetDateTime};
 
 use crate::manage::Setter;
 use crate::{
-    AccessId, Acting, AppId, Change, Group, GroupId, Listed, Made, Member, MembershipId, Mention,
-    Method, Missing, Named, OfferId, Once, OrganizationId, Page, Reason, Ref, Role, RoleId, Rules,
-    RulesFault, SessionRow, Storage, Words,
+    AccessId, Acting, AppId, Change, Group, GroupId, KeyLowered, Listed, Made, Member,
+    MembershipId, Mention, Method, Missing, Named, OfferId, Once, OrganizationId, Page, Reason,
+    Ref, Role, RoleId, Rules, RulesFault, SessionRow, Storage, Words,
 };
 
 /// How long the audit log is kept, in days: what an organization may choose.
@@ -298,12 +298,14 @@ pub trait Organizations: Storage {
         role: Role,
     ) -> impl Future<Output = Result<Member, Self::Error>> + Send;
 
+    /// Takes a role inside Hallkeep from someone, and says which of the keys that they made do less from
+    /// then on.
     fn take_role(
         &self,
         by: &Acting,
         from: MembershipId,
         role: Role,
-    ) -> impl Future<Output = Result<Member, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<(Member, Vec<KeyLowered>), Self::Error>> + Send;
 
     fn app_roles(
         &self,
@@ -445,6 +447,8 @@ pub enum OrganizationFailure {
     ExternalIdTaken,
     AlreadyHasRole,
     RoleNotHeld,
+    /// Shortening the log removes what is older, and only an owner may.
+    LogShortenedByOwner,
     RulesNobodyMeets(RulesFault),
     /// Something in the stored rules cannot be read, and the change does not replace all of them.
     RulesUnread,

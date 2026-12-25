@@ -294,6 +294,15 @@ pub struct Key {
     pub made_by: Maker,
 }
 
+/// A working key that does less from now on, because whoever made it lost a role or left.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyLowered {
+    pub id: KeyId,
+    pub agent: Named<AgentId>,
+    /// What it still does. None when it does nothing.
+    pub role: Option<Role>,
+}
+
 /// Who made something, as the organization calls them now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Maker {
