@@ -11,8 +11,9 @@
 //!   goes in turn and someone who is known goes first.
 //! - Refusals are counted here, and written to the audit log now and then as one entry.
 //!
-//! Whoever tried something that was good does not wait for the count to be put right, nor is turned
-//! away when that fails.
+//! Whoever tried something that was good is not turned away when the count cannot be put right. They
+//! wait for it as long as for a turn, since a slow server would otherwise have their next step to do as
+//! well, just when it is behind. Then it goes on without them.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -40,8 +41,6 @@ use crate::turns::{Caller, Turn};
 /// How long it is remembered that something has to wait. It can have been let off since, by another
 /// copy of the program.
 const REMEMBERED: Duration = Duration::seconds(10);
-/// How long someone whose try was good waits for the count to be put right. It goes on without them.
-const PUT_RIGHT_SOON: Pause = Pause::from_millis(250);
 /// The pauses between the times that something is tried which nobody waits for. Each is twice as long as
 /// the one before, so that is for a minute in all.
 const PAUSES: [Pause; 2] = [Pause::from_millis(250), Pause::from_secs(32)];
@@ -453,7 +452,13 @@ impl Store {
         match line {
             Line::Calling(id, caller) => self.judge(id, caller).await,
             Line::Trying(caller) => {
-                let until = Instant::now() + self.patience / 2;
+                // Someone who is known is not turned away here as long as a slow server would let them
+                // in. Strangers can be many, and make room sooner.
+                let wait = match caller {
+                    Caller::Person(_) => self.patience,
+                    _ => self.patience / 2,
+                };
+                let until = Instant::now() + wait;
                 let turn = self.counting.wait(Uuid::nil(), Some(caller), until).await?;
                 Ok((self.over(&self.own_lane(), Limits::USUAL), turn))
             }
@@ -756,7 +761,7 @@ impl Tries for Store {
                 );
             }
         });
-        let _ = timeout(PUT_RIGHT_SOON, putting_right).await;
+        let _ = timeout(self.patience / 2, putting_right).await;
     }
 }
 
@@ -1289,6 +1294,45 @@ mod tests {
             .await;
     }
 
+    #[tokio::test]
+    async fn who_is_known_waits_for_a_turn_all_the_time_they_have() {
+        let fixture = Fixture::create().await;
+        let (second, at) = (std::time::Duration::from_secs(1), now());
+        let store = fixture.store.with_patience(second * 4);
+        let (person, by) = (fixture.a.member.person, SignedInBy::Passkey);
+        let started = store.start_session(person, by, [9; 32], at).await;
+        started.unwrap().unwrap();
+        let mut turns = Vec::new();
+        while let Ok(turn) = store
+            .counting
+            .wait(Uuid::nil(), Some(Caller::Unknown), Instant::now())
+            .await
+        {
+            turns.push(turn);
+        }
+        let stranger = Attempt {
+            what: Try::PasskeyAsked,
+            about: None,
+            from: from("192.0.2.1"),
+            at: None,
+            session: None,
+        };
+        let known = Attempt {
+            session: Some([9; 32]),
+            ..stranger
+        };
+        let release = async {
+            sleep(second * 3).await;
+            drop(turns);
+        };
+        let (known, stranger, ()) = tokio::join!(
+            store.may_try(known, at),
+            store.may_try(stranger, at),
+            release
+        );
+        assert_eq!((known, stranger), (Ok(NOW), Ok(after(1))));
+    }
+
     /// Whatever became of those who should have counted it, whoever tries is told something.
     #[tokio::test]
     async fn nobody_waits_for_ever_to_be_counted() {
@@ -1303,10 +1347,12 @@ mod tests {
         let told = store.may_try(robin, now()).await;
         assert_eq!(told, Err(Error::Unavailable));
         assert!(started.elapsed() >= patience);
-        // Nor to be let in: that goes on without it.
+        // Nor to be let in: that goes on without it, after half the time they have.
+        let store = store.with_patience(std::time::Duration::from_secs(2));
         let started = Instant::now();
         store.it_worked(robin).await;
-        assert!(started.elapsed() < patience * 20);
+        let (took, second) = (started.elapsed(), std::time::Duration::from_secs(1));
+        assert!(took >= second && took < second * 3, "{took:?}");
     }
 
     /// Or a flood would wait for the disk, once for each count. What lets someone in does wait.

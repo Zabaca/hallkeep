@@ -589,6 +589,27 @@ mod tests {
         assert!(changed.is_ok());
     }
 
+    /// A slow server lets a person in late, and does not turn them away.
+    #[tokio::test]
+    async fn a_person_waits_for_their_turn_all_the_time_they_have() {
+        let fixture = Fixture::create().await;
+        let store = fixture.store.with_patience(Duration::from_secs(4));
+        let (person, now) = (fixture.a.admin.person, OffsetDateTime::now_utc());
+        let started = store.start_session(person, SignedInBy::Passkey, [1; 32], now);
+        started.await.unwrap().unwrap();
+        let mut others = Vec::new();
+        for _ in 0..store.people.at_once {
+            let other = Caller::SignedIn(Uuid::now_v7());
+            others.push(store.for_person(person, other).await.unwrap());
+        }
+        let release = async {
+            sleep(Duration::from_millis(2500)).await;
+            drop(others);
+        };
+        let (session, ()) = tokio::join!(store.session([1; 32], now), release);
+        assert!(session.unwrap().is_some());
+    }
+
     /// A change that hangs begins again, as long as nobody waits for it to end something.
     #[tokio::test]
     async fn a_change_that_hangs_begins_again() {

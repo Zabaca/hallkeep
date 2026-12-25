@@ -642,11 +642,12 @@ async fn no_stranger_takes_a_connection_with_each_request() {
         }
     }
 
-    let mut too_many = Vec::new();
+    let (mut too_many, mut any) = (Vec::new(), false);
     let mut look = |name: String, (begun, told): (u32, Vec<u16>)| {
         println!("{name}: {begun} transactions, told {told:?}");
         // What fails in itself would show nothing.
         assert!(told.iter().all(|status| *status < 500), "{name}: {told:?}");
+        any |= begun > 0;
         if begun >= AT_ONCE / 2 {
             too_many.push(format!("{name}: {begun} for {AT_ONCE}"));
         }
@@ -675,6 +676,7 @@ async fn no_stranger_takes_a_connection_with_each_request() {
         );
     }
     assert!(too_many.is_empty(), "{too_many:#?}");
+    assert!(any, "nothing is counted");
 }
 
 /// A stranger at the same address, or everybody behind a proxy that nobody named, uses up all there is.

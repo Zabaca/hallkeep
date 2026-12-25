@@ -8,7 +8,6 @@
 //! The same is seen from outside, for every address there is, by `strangers` in the crate `hallkeep`.
 
 use std::pin::Pin;
-use std::sync::atomic::Ordering;
 
 use hallkeep_core::{
     AppId, Connections, FrontChecks, KeyStorage, RequestId, Sessions, SignIns, Try, Waiting,
@@ -19,7 +18,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::changes::{functions_with, in_all_files};
-use crate::testing::Fixture;
+use crate::testing::{Fixture, begun};
 
 /// What a stranger can ask with something that they made up, which is not there.
 type Ask = fn(Store, Known) -> Pin<Box<dyn Future<Output = ()> + Send>>;
@@ -233,14 +232,16 @@ async fn what_strangers_ask_at_once_is_asked_together() {
             }
         };
         for ask in *asks {
-            let before = fixture.store.begun.load(Ordering::Relaxed);
+            let before = begun(&fixture.store);
             let mut all = JoinSet::new();
             for _ in 0..AT_ONCE {
                 all.spawn(ask(fixture.store.clone(), known.clone()));
             }
             all.join_all().await;
-            let begun = fixture.store.begun.load(Ordering::Relaxed) - before;
-            assert!(begun < AT_ONCE / 2, "{name}: {begun} for {AT_ONCE}");
+            let asked = begun(&fixture.store) - before;
+            assert!(asked < AT_ONCE / 2, "{name}: {asked} for {AT_ONCE}");
+            // Otherwise this counts nothing.
+            assert!(asked > 0, "{name}");
         }
     }
 }

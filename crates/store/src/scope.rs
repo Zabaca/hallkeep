@@ -468,15 +468,18 @@ impl Store {
 
     /// For what is asked for someone who is signed in, with each page and with each request to an app.
     /// Whoever never stops asking leaves half of the connections to those who sign in. Their browsers go
-    /// in turn, so that one that was stolen does not keep the person out of the others.
+    /// in turn, so that one that was stolen does not keep the person out of the others. They wait as
+    /// long as for a connection, so that nobody is turned away here whom a slow server would let in.
     pub(crate) async fn for_person(
         &self,
         person: PersonId,
         browser: Caller,
     ) -> Result<(Self, Turn)> {
-        let (id, lane) = (person.as_uuid(), self.own_lane());
-        self.turn(&self.people, id, Some(browser), &lane, self.limits)
-            .await
+        let until = Instant::now() + self.patience;
+        let turn = self.people.wait(person.as_uuid(), Some(browser), until);
+        let (mut turn, lane) = (turn.await?, self.own_lane());
+        turn.begin(&lane);
+        Ok((self.over(&lane, self.limits), turn))
     }
 
     /// For what somebody in an organization reads. The others there who read go in turn, see
