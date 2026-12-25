@@ -9,12 +9,17 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 
 use crate::Store;
 use crate::error::{Error, Result};
+
+/// How much longer than for the database itself one waits to be told, or nobody would hear whether it is
+/// busy or away.
+const TO_BE_TOLD: Duration = Duration::from_millis(500);
 
 /// Who asks for what, and waits to be told.
 type Asked<K, V> = Vec<(K, oneshot::Sender<Result<Option<V>>>)>;
@@ -71,7 +76,9 @@ impl Store {
             tokio::spawn(async move {
                 while let Some(asked) = of(&store).next() {
                     let keys = asked.iter().map(|(key, _)| key.clone()).collect();
-                    let found = look_up(store.clone(), keys).await;
+                    // Apart, so that if it panics there is still someone who sees to the next ones.
+                    let found = tokio::spawn(look_up(store.clone(), keys)).await;
+                    let found = found.unwrap_or(Err(Error::Busy));
                     for (key, tell) in asked {
                         let found = found.as_ref().map(|found| found.get(&key).cloned());
                         let _ = tell.send(found.map_err(Clone::clone));
@@ -80,7 +87,7 @@ impl Store {
             });
         }
         // The one who came first may be ready to wait for longer than this one is.
-        let told = timeout(self.patience, told).await;
+        let told = timeout(self.patience + TO_BE_TOLD, told).await;
         told.map_err(|_| Error::Unavailable)?
             .map_err(|_| Error::Busy)?
     }
@@ -90,7 +97,6 @@ impl Store {
 mod tests {
     use std::sync::LazyLock;
     use std::sync::atomic::{AtomicU32, Ordering};
-    use std::time::Duration;
 
     use tokio::sync::Semaphore;
     use tokio::task::JoinSet;
@@ -102,13 +108,15 @@ mod tests {
     static MAY_ANSWER: Semaphore = Semaphore::const_new(0);
     static NUMBERS: LazyLock<Together<u32, u32>> = LazyLock::new(Together::default);
 
-    /// Finds the double of each that is even, fails when 13 is among them, and waits to be let go on.
+    /// Finds the double of each that is even, fails when 13 is among them, breaks when 17 is, and waits
+    /// to be let go on.
     async fn double(_: Store, numbers: Vec<u32>) -> Result<HashMap<u32, u32>> {
         ASKED.fetch_add(1, Ordering::Relaxed);
         MAY_ANSWER.acquire().await.unwrap().forget();
         if numbers.contains(&13) {
             return Err(Error::Reference);
         }
+        assert!(!numbers.contains(&17), "on purpose");
         let even = numbers.into_iter().filter(|number| number % 2 == 0);
         Ok(even.map(|number| (number, number * 2)).collect())
     }
@@ -144,7 +152,9 @@ mod tests {
             tokio::task::yield_now().await;
         }
 
-        MAY_ANSWER.add_permits(1);
+        // One that breaks is not in the way of the next.
+        MAY_ANSWER.add_permits(2);
+        assert_eq!(ask(17).await, Err(Error::Busy));
         assert_eq!(ask(13).await, Err(Error::Reference));
         // Nobody waits for longer than they are ready to.
         let hurried = store.with_patience(Duration::from_millis(50));

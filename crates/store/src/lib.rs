@@ -91,9 +91,10 @@ pub struct Store {
     pages: Arc<Pages>,
 }
 
-/// What strangers ask for with each page.
+/// What strangers ask for, with each page and with each key that they made up.
 #[derive(Default)]
 struct Pages {
+    keys: Together<[u8; 32], ()>,
     installation: Together<(), Installation>,
     /// By their client ids.
     apps: Together<String, ConnectedApp>,

@@ -26,7 +26,7 @@ R25 has its tests: 50 tries at once over two copies of the program, and one mach
 - *A browser in which someone signed in before is counted apart,* by its session's cookie, whether that session is still open or not. So nobody at the same address takes that person's tries.
 - *A flood is cheap.* What has to wait is refused from memory for up to ten seconds (ADR 0007, amended). What comes at the same moment for the same count is one statement, and so are the look-ups that every page makes: the installation, an app by its client id, whose a cookie is. Counting has half of the connections for signing in, and each network goes in turn.
 - *Places for those who wait to sign in:* 3000 for a network, 100 for a person who is signed in, 20,000 in all. Nobody is turned away. The oldest of the same share goes, and when all are taken, 100 of whoever has the most.
-- *Made-up keys* wait in one line behind the keys that are known, and are counted by network.
+- *Made-up keys* are counted by network, and all that are sent at one moment are looked for with one question. A key that there is then goes on in a line of its own. So all 200 agents of an organization can come back at once to a copy that was just started.
 - *Every key of an organization, or of a person, ends in one step:* `Approvals::end_keys`. A person's are those they made, those made with one of these, and so on. It has no way in yet; 17 gives it one.
 - *Refusals are one entry* for each kind and copy, `tries_refused`, written every ten minutes. What apps send wrong makes 300 entries at once and one more each 10 s, for each organization and for each person who is signed in; the rest is counted into that entry.
 - *Connections:* 4000 at most, or what the system allows less 256. When there are more, whoever has the most gives way, one that asks for nothing first. 15 s to say something, 60 s to read an answer.
@@ -34,7 +34,7 @@ R25 has its tests: 50 tries at once over two copies of the program, and one mach
 
 **Measured**
 
-On a Mac that other builds kept busy (load 16 to 21), against the tests' Postgres, which keeps its data in memory and does not wait for a disk.
+On a Mac that other builds kept busy (load 16 to 21), against the tests' Postgres, which keeps its data in memory and does not wait for a disk. The numbers over HTTP are from before made-up keys were looked for together, those of the store from after.
 
 | | Under attack | Quiet |
 |---|---|---|
@@ -45,12 +45,12 @@ On a Mac that other builds kept busy (load 16 to 21), against the tests' Postgre
 | An admin ends a key | 29 and 37 ms | 9 ms |
 | Memory of each copy | 99 to 103 MB | 18 to 22 MB |
 | 6000 connections that say nothing: a sign-in in a new browser, 5 times | 227 ms, the longest 238 ms | as above |
-| The store alone, two copies, debug build. 78 sign-ins while one machine tries everything from 600 tasks | none failed, the longest 253 ms | 236 ms |
-| An admin's end meanwhile | 75 ms | |
-| 30,000 made-up keys at once from one network: an admin's end | 55 ms (300 keys were looked up) | |
-| The same from 3000 networks | 113 ms (5809 were looked up) | |
+| The store alone, two copies, debug build. 78 sign-ins while one machine tries everything from 600 tasks | none failed, the longest 304 ms | 233 ms |
+| An admin's end meanwhile | 51 ms | |
+| 30,000 made-up keys at once from one network: an admin's end | 48 ms (300 keys were looked up) | |
+| The same from 3000 networks | 64 ms (2613 were looked up) | |
 
-- *An office:* **500 people behind one address, all at the same moment,** 6 tries each over two copies: nobody was refused, and all were done in 267 ms. That is counting alone, in the store. 500 real browsers were not tried. With more than 500 at the same moment, some are told to wait, for 20 seconds at most.
+- *An office:* **500 people behind one address, all at the same moment,** 6 tries each over two copies: nobody was refused, and all were done in 285 ms. That is counting alone, in the store. 500 real browsers were not tried. With more than 500 at the same moment, some are told to wait, for 20 seconds at most.
 - *The log:* 545,000 wrong requests of apps made 1208 entries.
 - *Before the look-ups were put together,* the same kind of flood made a new sign-in take 2.6 to 4.7 s. The limits were right by then; what a page asks before it gets to them was not cheap.
 

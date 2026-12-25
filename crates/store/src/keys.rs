@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::access::role;
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::manage::{listed, missing, role_in, rows_of};
 use crate::scope::{InOrganization, System, Tx};
 use crate::turns::Caller;
@@ -76,17 +76,16 @@ fn read(row: &PgRow) -> Result<Key> {
 
 impl KeyStorage for Store {
     async fn key_row(&self, hash: [u8; 32]) -> Result<Option<KeyRow>> {
-        if let Some((id, caller)) = self.known.line(&hash) {
-            return self.look_up(hash, id, caller).await;
+        if self.known.line(&hash).is_none() {
+            // Anyone can make one up, so first it is asked whether there is one, for all at once.
+            let there = self.together(|store| &store.pages.keys, hash, Self::there_are);
+            if there.await?.is_none() {
+                self.memory.forget(Try::UnknownKey, &hash);
+                return Ok(None);
+            }
         }
-        // It goes on when whoever asked has gone away, or their turn would only be free when the
-        // connection they left behind is, and all unknown keys wait for each other.
-        let store = self.clone();
-        let found = tokio::spawn(async move {
-            let unknown = Caller::Unknown;
-            store.look_up(hash, UNKNOWN_KEYS, unknown).await
-        });
-        found.await.map_err(|_| Error::Busy)?
+        let (id, caller) = self.known.line_of(&hash);
+        self.look_up(hash, id, caller).await
     }
 }
 
@@ -94,8 +93,30 @@ impl KeyStorage for Store {
 pub(crate) const UNKNOWN_KEYS: Uuid = Uuid::nil();
 
 impl Store {
-    async fn look_up(&self, hash: [u8; 32], id: Uuid, caller: Caller) -> Result<Option<KeyRow>> {
-        let (store, turn) = self.judge(id, Some(caller)).await?;
+    /// Which of these are keys, whether they still work or not.
+    async fn there_are(self, hashes: Vec<[u8; 32]>) -> Result<HashMap<[u8; 32], ()>> {
+        let (store, turn) = self.judge(UNKNOWN_KEYS, Some(Caller::Unknown)).await?;
+        let hashes: &Vec<&[u8]> = &hashes.iter().map(|hash| &hash[..]).collect();
+        let found = store.system(System::FindKey, |mut tx| async move {
+            let found: Vec<[u8; 32]> =
+                sqlx::query_scalar("SELECT hash::bytea FROM keys WHERE hash = ANY($1)")
+                    .bind(hashes)
+                    .fetch_all(tx.connection())
+                    .await?;
+            Ok((tx, found.into_iter().map(|hash| (hash, ())).collect()))
+        });
+        let found = found.await;
+        turn.done();
+        found
+    }
+
+    async fn look_up(
+        &self,
+        hash: [u8; 32],
+        id: Uuid,
+        caller: Option<Caller>,
+    ) -> Result<Option<KeyRow>> {
+        let (store, turn) = self.judge(id, caller).await?;
         let found = store.system(System::FindKey, |mut tx| async move {
             let organization: Option<Uuid> =
                 sqlx::query_scalar("SELECT organization_id FROM keys WHERE hash = $1")
@@ -144,7 +165,8 @@ impl Known {
         self.keys().get(hash).copied()
     }
 
-    /// The line of someone who was let in, which for a session is one of its own.
+    /// The same, or a line of its own for a session, and for a key of which it is only known that there
+    /// is one.
     pub fn line_of(&self, hash: &[u8; 32]) -> (Uuid, Option<Caller>) {
         self.line(hash).map_or_else(
             || {

@@ -813,6 +813,24 @@ async fn as_many_keys_as_there_can_be_that_read_are_ended_at_once() {
     soon_enough(async || keys_that_read_are_ended().await).await;
 }
 
+/// After an update of Hallkeep all agents come back at once, to a copy that knows none of their keys,
+/// while someone sends it made-up ones.
+#[tokio::test(flavor = "multi_thread")]
+async fn as_many_keys_as_there_can_be_are_found_by_a_new_copy_at_once() {
+    let _alone = ONE_AT_A_TIME.lock().await;
+    let fixture = Fixture::create().await;
+    let mut asked = JoinSet::new();
+    for hash in all_keys(&fixture).await {
+        for sent in [hash, cookie(), cookie(), cookie()] {
+            let store = fixture.store.clone();
+            asked.spawn(async move { (sent == hash, store.key_row(sent).await) });
+        }
+    }
+    for (is_there, found) in asked.join_all().await {
+        assert_eq!(found.map(|key| key.is_some()), Ok(is_there));
+    }
+}
+
 /// One thing that a stranger can have Hallkeep do, as each way in does it. Says whether it was done.
 async fn stranger_tries(store: &Store, turn: usize, from: CameFrom) -> Result<bool> {
     let (now, made_up) = (OffsetDateTime::now_utc(), cookie());
@@ -893,8 +911,9 @@ async fn one_machine_tries_everything() -> bool {
                     Ok(true) => done.fetch_add(1, Ordering::Relaxed),
                     _ => refused.fetch_add(1, Ordering::Relaxed),
                 };
-                // The way there and back.
-                sleep(Duration::from_millis(5)).await;
+                // The way there and back. With less, a small machine has no time left for anyone, in
+                // the quiet server either, and this is not about that.
+                sleep(Duration::from_millis(100)).await;
             }
         });
     }

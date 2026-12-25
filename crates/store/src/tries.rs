@@ -495,8 +495,12 @@ impl Store {
                     let waiting = store.memory.waiting(count);
                     match turn {
                         Ok((over, turn)) => {
-                            over.count_together(count, rate, waiting).await;
-                            turn.done();
+                            // Apart, so that if it panics there is still someone who sees to the next.
+                            let counting = tokio::spawn(async move {
+                                over.count_together(count, rate, waiting).await;
+                                turn.done();
+                            });
+                            let _ = counting.await;
                         }
                         Err(_) => waiting.has_no_turn(),
                     }
