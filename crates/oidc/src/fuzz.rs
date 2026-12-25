@@ -6,7 +6,8 @@ use hallkeep_core::{AppId, ConnectedApp, Mention, OrganizationId};
 use url::Url;
 
 use crate::parameters::Parameters;
-use crate::redirect::{Back, is_allowed};
+use crate::redirect::{Back, after_sign_out, is_allowed};
+use crate::sign_out;
 use crate::token::{self, Credentials};
 use crate::wanted::{self, Wanted};
 
@@ -28,7 +29,7 @@ fn app(secret: bool) -> ConnectedApp {
         secret: secret.then_some([0; 32]),
         pkce_required: false,
         redirect_addresses: REGISTERED.map(str::to_owned).to_vec(),
-        logout_addresses: Vec::new(),
+        logout_addresses: REGISTERED.map(str::to_owned).to_vec(),
         groups_in_id_token: false,
         offline_access: true,
     }
@@ -83,6 +84,24 @@ pub fn token(sent: &str) {
     }
 }
 
+/// The query of a request to sign out, or its form. Refusal R7.
+pub fn sign_out(sent: &str) {
+    let sent = Parameters::read(sent.as_bytes(), sign_out::PARAMETERS);
+    let address = sent.get("post_logout_redirect_uri").unwrap_or_default();
+    let state = sent.get("state");
+    let to = after_sign_out(&app(true), address, state);
+    assert_eq!(to.is_some(), REGISTERED.contains(&address));
+    let Some(to) = to else { return };
+    assert!(HeaderValue::from_str(&to).is_ok());
+    let (Ok(to), Ok(registered)) = (Url::parse(&to), Url::parse(address)) else {
+        panic!("{to} is no address");
+    };
+    assert_eq!(to.origin(), registered.origin());
+    assert_eq!(to.path(), registered.path());
+    let back = to.query_pairs().find(|(name, _)| name == "state");
+    assert_eq!(back.as_ref().map(|(_, state)| state.as_ref()), state);
+}
+
 /// What may be in an `error_description` (RFC 6749, 5.2).
 fn fits_the_standard(detail: &str) {
     let fits = |letter: char| matches!(letter, ' '..='~') && !matches!(letter, '"' | '\\');
@@ -116,6 +135,13 @@ mod tests {
         #[test]
         fn whatever_is_sent_to_authorize_is_read_or_refused(sent in sent(crate::wanted::PARAMETERS)) {
             super::authorize(&sent);
+        }
+
+        #[test]
+        fn whatever_is_sent_to_sign_out_leads_only_to_the_app(
+            sent in sent(crate::sign_out::PARAMETERS),
+        ) {
+            super::sign_out(&sent);
         }
 
         #[test]

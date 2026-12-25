@@ -2,7 +2,7 @@
 
 An open source login server for companies and for the apps they build, written in Rust.
 
-**Status: not ready to use.** What works so far: you set it up, make a passkey, sign in and sign out. You can add apps and say who may open them, from the command or with the API, and people sign in to them with OpenID Connect.
+**Status: not ready to use.** What works so far: you set it up, make a passkey, sign in and sign out. You can add apps and say who may open them, from the command or with the API, and people sign in to them with OpenID Connect. Signing out of Hallkeep also ends the sign-ins to apps that were begun from there, unless an app is set to outlast it, and tells each app that wants to know.
 
 ## Try it
 
@@ -44,6 +44,8 @@ target/debug/hallkeep serve
 It prints the link to standard output and keeps it out of its own log. For anything but trying it out, the public address is an `https` one that stays the same for good, with a proxy in front that speaks `https`. `hallkeep serve --help` lists the settings, and each of them can come from a file too.
 
 **Connections to Postgres.** One copy of Hallkeep opens up to 20, or what `HALLKEEP_DATABASE_CONNECTIONS` says (8 at least). Two fifths are kept for people who sign in. A fifth each is for changes, for what the API reads and for finding out who calls it, so changes and lists, however many, keep nobody from signing in, and no organization has more than half of what the API reads with. Postgres allows 100 in all unless it is set up otherwise, and a small hosted one often far fewer: `SHOW max_connections` tells. Take what it allows, leave out ten for yourself, for commands and for backups, and what other programs use, and divide the rest by the number of copies. Count one copy more, because the old and the new one run side by side during an update. So with 100 and three copies, 20 each is good; with 30 and one copy, give 10.
+
+**Apps in a private network.** Hallkeep tells an app that someone signed out at the address that was given for it, if one was. Admins write those addresses, so it reaches public ones only. If apps of yours are in a private network, name that network: `HALLKEEP_OUTGOING_NETWORKS=10.20.0.0/16`, with commas between several. Whoever may add an app can then have Hallkeep send such a message to anything in there, so name no more than you need. A proxy for outgoing requests is not used.
 
 Then add an app, from another terminal on the same machine with the same variables. With Docker, type `docker compose exec -e HALLKEEP_KEY hallkeep hallkeep` where this says `target/debug/hallkeep`, and leave `HALLKEEP_SERVER` as it is:
 
