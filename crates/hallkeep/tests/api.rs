@@ -2674,12 +2674,34 @@ async fn an_app_is_opened_to_another_organization_by_an_offer_and_a_yes() {
     let person = b.member.membership;
     let what = format!("{THERE}/people/{person}/apps?opens=true&search=notes");
     assert_eq!(list(&what, &theirs).await.len(), 1);
-    // A role that goes takes what they gave with it, so they are told.
+    // A role that goes takes what they gave with it, so they are told, and not of one that they never
+    // gave: otherwise the owner of the app could fill their log.
     let roles = format!("{APPS}/notes/roles");
-    api.post(&roles, json!({ "name": "writer" }), &ours)
+    for (role, given) in [("writer", true), ("reader", false)] {
+        api.post(&roles, json!({ "name": role }), &ours)
+            .await
+            .good();
+        if given {
+            let with = json!({ "app": "notes", "person": person, "role": role });
+            api.post(&access, with, &theirs).await.good();
+        }
+        api.delete(&format!("{roles}/{role}"), &ours).await.good();
+    }
+    // Nobody there can open an app that is turned off. What else was changed is not theirs to know.
+    let off = json!({ "enabled": false, "launch_address": "https://notes.example.com/secret" });
+    let own = format!("{APPS}/notes");
+    api.patch(&own, off, &ours).await.good();
+    api.patch(&own, json!({ "enabled": true }), &ours)
         .await
         .good();
-    api.delete(&format!("{roles}/writer"), &ours).await.good();
+    let turned = list(&format!("{THERE}/audit-log?kind=app_changed"), &theirs).await;
+    assert_eq!(turned.len(), 1, "{turned:?}");
+    assert_eq!(
+        turned[0]["sentence"],
+        "The other organization turned off the app notes."
+    );
+    let changes = turned[0]["details"]["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 1, "{changes:?}");
 
     let closed = api
         .delete(&format!("{served}/{}", b.organization), &ours)
@@ -2705,17 +2727,13 @@ async fn an_app_is_opened_to_another_organization_by_an_offer_and_a_yes() {
         .await;
     assert_eq!(again.problem(), "opening_not_found");
 
-    // The other side can say no, and can give up what it has.
+    // The other side can give up what it has, and can say no.
     let second = api.post(&offers, to.clone(), &ours).await.good();
-    let answer = format!("{THERE}/offers/{}", second["id"].as_str().unwrap());
-    api.delete(&answer, &theirs).await.good();
-    assert_eq!(
-        api.delete(&answer, &theirs).await.problem(),
-        "offer_not_found"
-    );
-    let third = api.post(&offers, to, &ours).await.good();
-    let accept = format!("{THERE}/offers/{}/accept", third["id"].as_str().unwrap());
+    let accept = format!("{THERE}/offers/{}/accept", second["id"].as_str().unwrap());
     api.post(&accept, json!({}), &theirs).await.good();
+    // What it is called from here on is told to nobody: it said yes under its old name.
+    let renamed = json!({ "title": "Renamed since" });
+    api.patch(THERE, renamed, &theirs).await.good();
     let give_up = format!(
         "{THERE}/apps-from-others/{}",
         offer["app"]["id"].as_str().unwrap()
@@ -2725,6 +2743,15 @@ async fn an_app_is_opened_to_another_organization_by_an_offer_and_a_yes() {
         api.delete(&give_up, &theirs).await.problem(),
         "app_not_found"
     );
+    let third = api.post(&offers, to, &ours).await.good();
+    let answer = format!("{THERE}/offers/{}", third["id"].as_str().unwrap());
+    api.delete(&answer, &theirs).await.good();
+    assert_eq!(
+        api.delete(&answer, &theirs).await.problem(),
+        "offer_not_found"
+    );
+    let log = api.get(&format!("{HERE}/audit-log?limit=200"), &ours).await;
+    assert!(!log.text.contains("Renamed since"), "{}", log.text);
 
     // Both logs tell it, and neither who it was on the other side.
     let told = async |here: &str, by: &As| {
@@ -2751,7 +2778,7 @@ async fn an_app_is_opened_to_another_organization_by_an_offer_and_a_yes() {
             .iter()
             .filter(|one| one.starts_with("The other organization "));
         // Three answers and giving up on the one side, and closing and the role on the other.
-        let expected = if here == HERE { (9, 4) } else { (6, 2) };
+        let expected = if here == HERE { (10, 4) } else { (6, 2) };
         assert_eq!((said.len(), other_did.count()), expected, "{said:#?}");
         let log = api.get(&format!("{here}/audit-log?limit=200"), by).await;
         let keys = format!(
@@ -2762,6 +2789,44 @@ async fn an_app_is_opened_to_another_organization_by_an_offer_and_a_yes() {
             assert!(!log.text.contains(agent), "{here}");
         }
     }
+}
+
+/// Whoever knows only its id does not learn what an organization is called by offering it something
+/// (R17). A no is also not asked for again at once.
+#[tokio::test]
+async fn an_organization_that_refuses_an_offer_is_not_named_to_whoever_made_it() {
+    const THERE: &str = "/api/v1/organizations/org-b";
+    let api = Api::start().await;
+    let (a, b) = (&api.fixture.a, &api.fixture.b);
+    let (ours, theirs) = (api.admin(a).await, api.admin(b).await);
+    api.post(APPS, wiki2(), &ours).await.good();
+    let offers = format!("{APPS}/notes/offers");
+    let to = json!({ "to": b.organization });
+    let offer = api.post(&offers, to.clone(), &ours).await.good();
+    let answer = format!("{THERE}/offers/{}", offer["id"].as_str().unwrap());
+    api.delete(&answer, &theirs).await.good();
+
+    let id = b.organization.to_string();
+    for from in ["audit-log", "audit-log/export"] {
+        for kind in ["?kind=app_offer_answered", ""] {
+            let log = api.get(&format!("{HERE}/{from}{kind}"), &ours).await.text;
+            assert!(log.contains("app_offer_answered") && log.contains(&id));
+            for name in ["Organization b", "org-b"] {
+                assert!(!log.contains(name), "{name} in {from}{kind}: {log}");
+            }
+        }
+    }
+    // Its own log names it, as any other entry there would.
+    let own = format!("{THERE}/audit-log?kind=app_offer_answered");
+    let own = api.get(&own, &theirs).await;
+    assert!(own.text.contains("Organization b"), "{}", own.text);
+
+    let again = api.post(&offers, to, &ours).await;
+    assert_eq!(
+        (again.status, again.problem().as_str()),
+        (409, "offer_refused_lately")
+    );
+    assert!(!again.text.contains("rganization b"), "{}", again.text);
 }
 
 /// The whole of it, however long, in the order of the list, and only the caller's own (R17).

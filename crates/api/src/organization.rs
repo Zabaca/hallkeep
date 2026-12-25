@@ -4,13 +4,14 @@
 use axum::http::Method;
 use hallkeep_core::{
     AUDIT_KEPT_DAYS, AccessId, AppId, AppRole, AppRoleChange, GroupId, Made, MembershipId,
-    Method as Way, Missing, NewAppRole, Offer, OfferId, OpenedApp, Opening, OpeningFilter,
-    OrganizationFailure, OrganizationId, Page, Permission, Reason, Ref, Role, RoleId, RulesChange,
-    RulesFault, RulesNow, Served, Settings, SettingsChange, Thing,
+    Method as Way, Missing, NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING, Offer, OfferId, OpenedApp,
+    Opening, OpeningFilter, OrganizationFailure, OrganizationId, Page, Permission, Reason, Ref,
+    Role, RoleId, RulesChange, RulesFault, RulesNow, Served, Settings, SettingsChange, Thing,
 };
 use serde::Serialize;
 use serde_json::Value;
 use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -254,7 +255,7 @@ fn of_others<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OfferShown>(),
             offer,
         )
-        .more("Nothing comes of it until an admin there accepts it. From then on they give their own people access to the app. The app is told the roles that they give access with, and never the groups that people are in there, because another organization can call a group anything. Which organization someone came through it is not told yet.")
+        .more("Nothing comes of it until an admin there accepts it. From then on they give their own people access to the app. The app is told the roles that they give access with, and never the groups that people are in there, because another organization can call a group anything. Which organization someone came through it is told in the claim \"organization\", with its id and name. An organization that refuses an app can be offered it again after a day.")
         .takes::<AppToOffer>()
         .creates(),
         Route::inside(
@@ -1242,6 +1243,24 @@ impl From<OrganizationFailure> for Problem {
                 Code::AlreadyOffered,
                 "The app was offered to this organization before, and it has not answered. Nothing was changed.",
                 "Wait for its answer. To take the offer back, use \"DELETE /api/v1/organizations/{organization}/apps/{app}/organizations/\" with its id.",
+            ),
+            OrganizationFailure::OfferRefusedLately(from) => Self::new(
+                Code::OfferRefusedLately,
+                "The organization refused this app less than a day ago. Nothing was changed.",
+                format!(
+                    "Ask someone there first whether they want it. It can be offered again from {} on.",
+                    from.format(&Rfc3339).unwrap_or_default()
+                ),
+            ),
+            OrganizationFailure::TooManyOffersToOne => Self::new(
+                Code::TooManyOffers,
+                format!("{OFFERS_TO_ONE} offers of yours wait for the answer of this organization, and there can be no more. Nothing was changed."),
+                "Wait until it answers one, or take one back with \"DELETE /api/v1/organizations/{organization}/apps/{app}/organizations/\" and its id.",
+            ),
+            OrganizationFailure::TooManyOffersThere => Self::new(
+                Code::TooManyOffers,
+                format!("{OFFERS_WAITING} offers wait for the answer of this organization, and there can be no more. Nothing was changed."),
+                "Ask someone there to answer some of them. \"GET /api/v1/organizations/{organization}/offers\" lists them there. Then send this again.",
             ),
             OrganizationFailure::AlreadyOpen => Self::new(
                 Code::AlreadyOpen,

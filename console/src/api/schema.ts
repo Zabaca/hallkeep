@@ -192,7 +192,7 @@ export interface paths {
         put?: never;
         /**
          * Offers to open an app to another organization, which then decides.
-         * @description Nothing comes of it until an admin there accepts it. From then on they give their own people access to the app. The app is told the roles that they give access with, and never the groups that people are in there, because another organization can call a group anything. Which organization someone came through it is not told yet. Needs the permission `manage_apps`.
+         * @description Nothing comes of it until an admin there accepts it. From then on they give their own people access to the app. The app is told the roles that they give access with, and never the groups that people are in there, because another organization can call a group anything. Which organization someone came through it is told in the claim "organization", with its id and name. An organization that refuses an app can be offered it again after a day. Needs the permission `manage_apps`.
          */
         post: operations["offer_app"];
         delete?: never;
@@ -1232,7 +1232,7 @@ export interface components {
          * @description Every code there is. A code never changes, so programs decide by it and not by the words.
          * @enum {string}
          */
-        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "external_id_taken" | "already_has_role" | "role_not_held" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps";
+        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "external_id_taken" | "already_has_role" | "role_not_held" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps";
         /** @description One thing that is wrong with what was sent. */
         Fault: {
             code: components["schemas"]["Code"];
@@ -2000,6 +2000,8 @@ export interface components {
          *     | `rules_first` | 409 | The sign-in rules have to be mended first |
          *     | `nobody_to_offer` | 422 | There is no organization with this id |
          *     | `already_offered` | 409 | The app was offered before |
+         *     | `offer_refused_lately` | 409 | The app was refused a short while ago |
+         *     | `too_many_offers` | 409 | Too many offers wait for an answer |
          *     | `already_open` | 409 | The app is open to the organization already |
          *     | `not_open_here` | 409 | The app is closed to its own organization |
          *     | `opening_not_found` | 404 | The app is not open to that organization |

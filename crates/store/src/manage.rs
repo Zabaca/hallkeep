@@ -485,6 +485,20 @@ impl Management for Store {
                 return Err(Failure::PublicNeedsPkce.into());
             }
             tx.save_app(&becomes, now).await?;
+            if was.enabled && !becomes.enabled {
+                // Whoever was given access elsewhere loses it as well. What else was changed is not
+                // told there.
+                let off = changes.iter().filter(|change| change.field == "enabled");
+                let event = Event::AppChanged {
+                    app: app_named(&becomes),
+                    changes: off.cloned().collect(),
+                };
+                let others;
+                (tx, others) = tx.others_with_access(was.id, None).await?;
+                for there in others {
+                    tx = tx.record_there(there, &event).await?;
+                }
+            }
             let event = Event::AppChanged {
                 app: app_named(&becomes),
                 changes,

@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::future::Future;
 
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 
 use crate::manage::Setter;
 use crate::{
@@ -15,6 +15,16 @@ use crate::{
 
 /// How long the audit log is kept, in days: what an organization may choose.
 pub const AUDIT_KEPT_DAYS: std::ops::RangeInclusive<u16> = 30..=3660;
+
+/// How many offers of one organization can wait for the answer of another.
+pub const OFFERS_TO_ONE: i64 = 10;
+
+/// How many offers can wait for the answer of one organization, whoever made them.
+pub const OFFERS_WAITING: i64 = 100;
+
+/// How long an app is not offered again to an organization that refused it. It is less than an audit
+/// log is kept, which is where the refusal is looked up.
+pub const REFUSED_FOR: Duration = Duration::DAY;
 
 /// An organization's settings, but for its sign-in rules.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -448,6 +458,12 @@ pub enum OrganizationFailure {
     /// There is no organization with the id that an app is to be offered to.
     NobodyToOffer,
     AlreadyOffered,
+    /// The organization refused the app a short while ago. From this moment on it can be offered again.
+    OfferRefusedLately(OffsetDateTime),
+    /// As many offers of this organization as there can be wait for the answer of that one.
+    TooManyOffersToOne,
+    /// As many offers as there can be wait there, whoever made them.
+    TooManyOffersThere,
     AlreadyOpen,
     /// The app belongs to this organization, which has closed it to its own people.
     NotOpenHere,

@@ -290,6 +290,7 @@ impl From<Entry> for EntryShown {
                     event,
                     Some(
                         Event::AppOfferAnswered { .. }
+                            | Event::AppChanged { .. }
                             | Event::AppClosedTo { .. }
                             | Event::AppRoleRemoved { .. }
                     )
@@ -453,9 +454,13 @@ fn did(event: &Event) -> String {
             format!("took {} out of the group {}", member.name, group.title)
         }
         Event::AppAdded { app: one } => format!("added {}", app(one)),
-        Event::AppChanged { app: one, changes } => {
-            format!("changed {} of {}", fields(changes), app(one))
-        }
+        Event::AppChanged { app: one, changes } => match changes.as_slice() {
+            [only] if only.field == "enabled" => {
+                let how = if only.to == "true" { "on" } else { "off" };
+                format!("turned {how} {}", app(one))
+            }
+            _ => format!("changed {} of {}", fields(changes), app(one)),
+        },
         Event::AppRemoved { app: one } => format!("removed {} and all access to it", app(one)),
         Event::AppSecretMade { app: one } => {
             format!(

@@ -7,10 +7,10 @@ use std::collections::{BTreeSet, HashMap};
 use hallkeep_core::{
     AccessId, Acting, Actor, AppId, AppRole, AppRoleChange, AppRow, Event, Failure, Given, Group,
     GroupChange, GroupId, Listed, Made, Member, MembershipId, MembershipRow, Mention, Method,
-    Named, NewAppRole, Offer, OfferId, Once, OpenedApp, Opening, OpeningFilter,
-    OrganizationFailure, OrganizationId, OrganizationRow, Organizations, Page, Permission,
-    PersonId, Ref, Role, RoleId, Rules, RulesChange, RulesNow, Served, Settings, SettingsChange,
-    Thing, Through, judge_opening, would_let_in,
+    Named, NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING, Offer, OfferId, Once, OpenedApp, Opening,
+    OpeningFilter, OrganizationFailure, OrganizationId, OrganizationRow, Organizations, Page,
+    Permission, PersonId, REFUSED_FOR, Ref, Role, RoleId, Rules, RulesChange, RulesNow, Served,
+    Settings, SettingsChange, Thing, Through, judge_opening, would_let_in,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -226,8 +226,9 @@ impl Organizations for Store {
             let app = tx.own_app(app).await?;
             let role = tx.app_role(app.id, role).await?;
             expected(version, role.version)?;
-            let others = tx.others_served(app.id).await?;
             let id = app.id;
+            tx.hold_app_role(id, role.id).await?;
+            let (mut tx, others) = tx.others_with_access(id, Some(role.id)).await?;
             let event = Event::AppRoleRemoved {
                 app,
                 role: role.name.clone(),
@@ -235,7 +236,7 @@ impl Organizations for Store {
             tx.record(by.actor(), &event).await?;
             tx.delete_app_role(id, role.id).await?;
             // The access that was given with it there went as well.
-            for (there, _) in others {
+            for there in others {
                 tx = tx.record_there(there, &event).await?;
             }
             Ok((tx, role))
@@ -344,6 +345,21 @@ impl Organizations for Store {
                 Some(_) => return Err(OrganizationFailure::AlreadyOffered.into()),
                 None => {}
             }
+            // An organization does not have to be kept from its own offers.
+            if to != by.organization() {
+                if let Some(refused_at) = tx.refused_lately(app.id, to, now).await? {
+                    let from = refused_at + REFUSED_FOR;
+                    return Err(OrganizationFailure::OfferRefusedLately(from).into());
+                }
+                let waiting;
+                (tx, waiting) = tx.offers_waiting(to).await?;
+                if waiting.of_this_one >= OFFERS_TO_ONE {
+                    return Err(OrganizationFailure::TooManyOffersToOne.into());
+                }
+                if waiting.of_all >= OFFERS_WAITING {
+                    return Err(OrganizationFailure::TooManyOffersThere.into());
+                }
+            }
             tx.create_offer(id, &app, to).await?;
             let to = known_by_id(to);
             tx.record(by.actor(), &Event::AppOffered { app, to })
@@ -427,14 +443,17 @@ impl Organizations for Store {
                 return Err(missing(Thing::App));
             }
             let opened = tx.opened_app(app).await?;
+            let known_there = tx.known_to_owner(app).await?;
             tx.tell_before_removal(app, Some(by.organization())).await?;
             tx.close(app, by.organization()).await?;
-            let event = Event::AppClosedTo {
-                app: here.name,
-                organization: tx.settings(None).await?.organization,
+            let organization = tx.settings(None).await?.organization;
+            let event = |organization| Event::AppClosedTo {
+                app: here.name.clone(),
+                organization,
             };
-            tx.record(by.actor(), &event).await?;
-            let tx = tx.record_there(here.owner, &event).await?;
+            tx.record(by.actor(), &event(organization)).await?;
+            // What it is called by now is not told there.
+            let tx = tx.record_there(here.owner, &event(known_there)).await?;
             Ok((tx, opened))
         })
         .await
@@ -470,6 +489,12 @@ fn called(served: &Served) -> Mention<OrganizationId> {
         },
         None => known_by_id(id),
     }
+}
+
+/// How many offers wait for the answer of an organization.
+struct Waiting {
+    of_this_one: i64,
+    of_all: i64,
 }
 
 /// An offer with whom it comes from, which the organization that it is made to is not told.
@@ -862,6 +887,19 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
+    /// From here on nobody gives access with the role, in any organization, until this is done.
+    async fn hold_app_role(&mut self, app: AppId, id: RoleId) -> Result<()> {
+        sqlx::query(
+            "SELECT FROM roles WHERE organization_id = $1 AND app_id = $2 AND id = $3 FOR UPDATE",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(id.as_uuid())
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
     /// The access that was given with it goes too, wherever that was.
     async fn delete_app_role(&mut self, app: AppId, id: RoleId) -> Result<()> {
         sqlx::query("DELETE FROM roles WHERE organization_id = $1 AND app_id = $2 AND id = $3")
@@ -1052,6 +1090,85 @@ impl Tx<InOrganization> {
         rows.iter().map(read).collect()
     }
 
+    /// Those of them where someone was given access to the app, or with this role in it. Each is asked
+    /// inside its own walls, since its access is not for the owner of the app to read, and not told
+    /// to them either.
+    pub(crate) async fn others_with_access(
+        mut self,
+        app: AppId,
+        role: Option<RoleId>,
+    ) -> Result<(Self, Vec<OrganizationId>)> {
+        let here = OrganizationId::from_uuid(self.organization());
+        let mut with_access = Vec::new();
+        for (there, _) in self.others_served(app).await? {
+            self = self.in_organization(there).await?;
+            let given: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT FROM access WHERE organization_id = $1 AND app_id = $2
+                    AND ($3::uuid IS NULL OR role_id = $3))",
+            )
+            .bind(self.organization())
+            .bind(app.as_uuid())
+            .bind(role.map(RoleId::as_uuid))
+            .fetch_one(self.connection())
+            .await?;
+            if given {
+                with_access.push(there);
+            }
+        }
+        Ok((self.in_organization(here).await?, with_access))
+    }
+
+    /// When this organization was last told that the other one refuses the app, if that is not long
+    /// ago. The log is what remembers it: whoever made the offer can take that back, and not this.
+    async fn refused_lately(
+        &mut self,
+        app: AppId,
+        to: OrganizationId,
+        now: OffsetDateTime,
+    ) -> Result<Option<OffsetDateTime>> {
+        let at = sqlx::query_scalar(
+            "SELECT max(at) FROM audit_log
+            WHERE organization_id = $1 AND kind = 'app_offer_answered' AND at > $4
+                AND details -> 'accepted' = 'false'
+                AND details -> 'app' ->> 'id' = $2::uuid::text
+                AND details -> 'by' ->> 'id' = $3::uuid::text",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(to.as_uuid())
+        .bind(now - REFUSED_FOR)
+        .fetch_one(self.connection())
+        .await?;
+        Ok(at)
+    }
+
+    /// Counts the offers that wait for the answer of an organization, of which this one can see only its
+    /// own. Whoever else offers something there waits until this is done, or each would be counted
+    /// without the others.
+    async fn offers_waiting(self, to: OrganizationId) -> Result<(Self, Waiting)> {
+        let here = OrganizationId::from_uuid(self.organization());
+        let mut there = self.in_organization(to).await?;
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock(hashtextextended('offers to ' || $1::uuid::text, 0))",
+        )
+        .bind(there.organization())
+        .execute(there.connection())
+        .await?;
+        let row = sqlx::query(
+            "SELECT count(*) FILTER (WHERE organization_id = $2) AS of_this_one, count(*) AS of_all
+            FROM app_offers WHERE served_organization_id = $1",
+        )
+        .bind(there.organization())
+        .bind(here.as_uuid())
+        .fetch_one(there.connection())
+        .await?;
+        let waiting = Waiting {
+            of_this_one: row.try_get("of_this_one")?,
+            of_all: row.try_get("of_all")?,
+        };
+        Ok((there.in_organization(here).await?, waiting))
+    }
+
     async fn create_offer(
         &mut self,
         id: OfferId,
@@ -1184,7 +1301,27 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
-    /// Writes the answer in the logs of both. Who gave it is told only here.
+    /// What this organization is called by the owner of an app that is open to it: as it was when it
+    /// said yes.
+    async fn known_to_owner(&mut self, app: AppId) -> Result<Mention<OrganizationId>> {
+        let row = sqlx::query(
+            "SELECT served_name::text AS name, served_title::text AS title FROM app_organizations
+            WHERE served_organization_id = $1 AND app_id = $2",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        let id = OrganizationId::from_uuid(self.organization());
+        let name: Option<String> = row.try_get("name")?;
+        Ok(match name.zip(row.try_get("title")?) {
+            Some((name, title)) => Mention { id, name, title },
+            None => known_by_id(id),
+        })
+    }
+
+    /// Writes the answer in the logs of both. Who gave it is told only here, and to the one that made
+    /// the offer not even which organization it was, beyond the id it knows, unless that says yes.
     async fn answered(mut self, by: &Acting, offered: Offered, accepted: bool) -> Result<Self> {
         let organization = self.settings(None).await?.organization;
         // One that was not accepted is not to be read here, so it goes by the title in the offer.
@@ -1196,19 +1333,22 @@ impl Tx<InOrganization> {
                 title: offered.offer.app_title,
             },
         };
-        let event = |app| Event::AppOfferAnswered {
-            app,
-            by: organization.clone(),
-            accepted,
+        let known_there = if accepted {
+            organization.clone()
+        } else {
+            known_by_id(organization.id)
         };
-        self.record(by.actor(), &event(app)).await?;
+        let event = |app, by| Event::AppOfferAnswered { app, by, accepted };
+        self.record(by.actor(), &event(app, organization)).await?;
         if offered.owner == by.organization() {
             return Ok(self);
         }
         let word = std::mem::take(&mut self.word);
         let mut there = self.in_organization(offered.owner).await?;
         let app = there.own_app(&Ref::Id(offered.app)).await?;
-        there.record(Actor::System, &event(app)).await?;
+        there
+            .record(Actor::System, &event(app, known_there))
+            .await?;
         let mut back = there.in_organization(by.organization()).await?;
         back.word = word;
         Ok(back)
@@ -1244,8 +1384,8 @@ pub(crate) mod tests {
     use std::time::Instant;
 
     use hallkeep_core::{
-        Decision, EntryFilter, GrantFilter, Holder, Management, Missing, NewKey, NotAllowed,
-        Reason, decide_access, decide_inside,
+        AppChange, Decision, EntryFilter, GrantFilter, Holder, Management, Missing, NewKey,
+        NotAllowed, Reason, decide_access, decide_inside,
     };
     use time::Duration;
 
@@ -1915,13 +2055,13 @@ pub(crate) mod tests {
         let refused = failure(OrganizationFailure::NotOpenThere);
         assert_eq!(closed, Err(refused));
 
-        // An offer is refused, and one is taken back.
-        let offered = offer().await.unwrap().into_inner();
-        store.refuse_offer(&by_b, offered.id).await.unwrap();
+        // An offer is taken back, and one is refused.
         let offered = offer().await.unwrap().into_inner();
         let back = store.close_app(&by_a, &app, b.organization).await;
         assert!(!back.unwrap().open);
         assert_eq!(store.accept_offer(&by_b, offered.id).await, not_there);
+        let offered = offer().await.unwrap().into_inner();
+        store.refuse_offer(&by_b, offered.id).await.unwrap();
 
         let nobody = store.offer_app(&by_a, &app, OrganizationId::new(), None, now());
         let refused = failure(OrganizationFailure::NobodyToOffer);
@@ -1946,12 +2086,165 @@ pub(crate) mod tests {
             in_a(closed),
             told("b", closed),
             in_a(offered),
+            in_a(closed),
+            in_a(offered),
             in_b(answered),
             told("a", answered),
-            in_a(offered),
-            in_a(closed),
         ];
         assert_eq!(log(&fixture).await, expected);
+    }
+
+    /// Whoever offers an app cannot answer for the other side, although they can see the offer. What
+    /// takes it out refuses as well, so this asks the query alone.
+    #[tokio::test]
+    async fn an_offer_is_found_only_by_the_organization_it_is_made_to() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let (by_a, app) = (inside(store, a, &a.admin).await, Ref::Id(a.app));
+        let made = store.offer_app(&by_a, &app, b.organization, None, now());
+        let id = made.await.unwrap().into_inner().id;
+        let mut tx = store
+            .begin(InOrganization::from(a.organization))
+            .await
+            .unwrap();
+        assert_eq!(tx.own_offer(id).await.map(|offer| offer.id), Ok(id));
+        let found = tx.offer(id).await.map(|offered| offered.offer.id);
+        assert_eq!(found, Err(missing(Thing::Offer)));
+        let mut tx = tx.in_organization(b.organization).await.unwrap();
+        let found = tx.offer(id).await.map(|offered| offered.offer.id);
+        assert_eq!(found, Ok(id));
+        assert_eq!(tx.own_offer(id).await, Err(missing(Thing::Offer)));
+    }
+
+    /// A no holds for a day, also when the offer that it was given to is long gone, and only for the
+    /// app and the two that it was between.
+    #[tokio::test]
+    async fn an_app_that_was_refused_is_not_offered_again_for_a_day() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by_a = inside(store, a, &a.admin).await;
+        let by_b = inside(store, b, &b.admin).await;
+        let app = Ref::Id(a.app);
+        let offer = async |app: &Ref<AppId>, at: OffsetDateTime| {
+            let made = store.offer_app(&by_a, app, b.organization, None, at).await;
+            made.map(|made| made.into_inner().id)
+        };
+        // A yes holds nothing up.
+        let id = offer(&app, now()).await.unwrap();
+        store.accept_offer(&by_b, id).await.unwrap();
+        store.give_up_app(&by_b, a.app).await.unwrap();
+
+        let id = offer(&app, now()).await.unwrap();
+        store.refuse_offer(&by_b, id).await.unwrap();
+        let until = match offer(&app, now()).await {
+            Err(Error::Management(Failure::Organization(
+                OrganizationFailure::OfferRefusedLately(until),
+            ))) => until,
+            other => panic!("{other:?}"),
+        };
+        let left = until - now();
+        assert!(
+            left > Duration::hours(23) && left <= Duration::DAY,
+            "{left}"
+        );
+        let early = offer(&app, until - Duration::MICROSECOND).await;
+        let refused = failure(OrganizationFailure::OfferRefusedLately(until));
+        assert_eq!(early, Err(refused));
+
+        // Another app, or the same one to someone else, or something of the one that refused.
+        let other = AppId::new();
+        let sql = format!(
+            "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                SELECT '{other}', '{}', id, 'other', 'Other' FROM issuers LIMIT 1;
+            INSERT INTO organizations (id, name, title) VALUES (gen_random_uuid(), 'org-c', 'C')",
+            a.organization
+        );
+        fixture.database.run(sql).await;
+        offer(&Ref::Id(other), now()).await.unwrap();
+        let c = "SELECT id FROM organizations WHERE name = 'org-c'";
+        let c = fixture.database.value(c).await.parse().unwrap();
+        let to_c = store.offer_app(&by_a, &app, OrganizationId::from_uuid(c), None, now());
+        to_c.await.unwrap();
+        let of_b = Ref::Id(b.app);
+        let back = store.offer_app(&by_b, &of_b, a.organization, None, now());
+        back.await.unwrap();
+
+        offer(&app, until).await.unwrap();
+    }
+
+    /// Nobody can fill the list of another organization, alone or with others, also when they all offer
+    /// at once. Taking one back makes room.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn only_so_many_offers_wait_at_an_organization() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by_a = inside(store, a, &a.admin).await;
+        let app = Ref::Id(a.app);
+        // Offers of as many apps, each made for this, from an organization that is there.
+        let fill = async |from: OrganizationId, count: i64| {
+            let sql = format!(
+                "WITH new AS (
+                    INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                    SELECT gen_random_uuid(), '{from}', (SELECT id FROM issuers LIMIT 1),
+                        'app-' || substr(gen_random_uuid()::text, 1, 13), 'App'
+                    FROM generate_series(1, {count}) RETURNING id)
+                INSERT INTO app_offers (organization_id, app_id, served_organization_id, app_title,
+                    organization_title) SELECT '{from}', id, '{}', 'App', 'Someone' FROM new",
+                b.organization
+            );
+            fixture.database.run(sql).await;
+        };
+        let waiting = format!(
+            "SELECT count(*) FROM app_offers WHERE served_organization_id = '{}'",
+            b.organization
+        );
+        let clear = format!(
+            "DELETE FROM app_offers WHERE served_organization_id = '{}'",
+            b.organization
+        );
+        let offer = || store.offer_app(&by_a, &app, b.organization, None, now());
+        let to_one = failure(OrganizationFailure::TooManyOffersToOne);
+        let there = failure(OrganizationFailure::TooManyOffersThere);
+
+        fixture.database.run(clear.clone()).await;
+        fill(a.organization, OFFERS_TO_ONE).await;
+        assert_eq!(offer().await.map(drop), Err(to_one));
+        // To the organization itself any number goes, and what waits elsewhere does not count.
+        let close = store.close_app(&by_a, &app, a.organization).await;
+        assert!(close.unwrap().open);
+        let own = store.offer_app(&by_a, &app, a.organization, None, now());
+        own.await.unwrap();
+        let one = format!(
+            "DELETE FROM app_offers WHERE id = (SELECT id FROM app_offers
+                WHERE served_organization_id = '{}' LIMIT 1)",
+            b.organization
+        );
+        fixture.database.run(one).await;
+        offer().await.unwrap();
+
+        // Others fill it, all but one place, and two want that at the same moment.
+        for _ in 0..10 {
+            fixture.database.run(clear.clone()).await;
+            let (c, d) = (OrganizationId::new(), OrganizationId::new());
+            let app_of_d = AppId::new();
+            let sql = format!(
+                "INSERT INTO organizations (id, name, title) VALUES
+                    ('{c}', 'c-' || substr('{c}', 25), 'C'), ('{d}', 'd-' || substr('{d}', 25), 'D');
+                INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                    SELECT '{app_of_d}', '{d}', id, 'wiki', 'Wiki' FROM issuers LIMIT 1"
+            );
+            fixture.database.run(sql).await;
+            fill(c, OFFERS_WAITING - 1).await;
+            let by_d = Acting::operator(d);
+            let app_of_d = Ref::Id(app_of_d);
+            let of_d = store.offer_app(&by_d, &app_of_d, b.organization, None, now());
+            let (one, other) = tokio::join!(offer(), of_d);
+            let refused = [one.map(drop), other.map(drop)];
+            let refused: Vec<_> = refused.into_iter().filter_map(Result::err).collect();
+            assert_eq!(refused, std::slice::from_ref(&there));
+            let now_there = fixture.database.value(waiting.clone()).await;
+            assert_eq!(now_there, OFFERS_WAITING.to_string());
+        }
     }
 
     /// One takes the offer back while the other accepts it. In the end the app is closed, or it is open
@@ -2025,11 +2318,32 @@ pub(crate) mod tests {
             .unwrap();
         let left = format!("SELECT count(*) FROM access WHERE app_id = '{}'", a.app);
         assert_eq!(fixture.database.value(left).await, "0");
+        // Nobody there has access now, so neither a role nor the app itself takes anything from them.
+        let turn = async |enabled: bool| {
+            let change = AppChange {
+                enabled: Some(enabled),
+                ..AppChange::default()
+            };
+            let turned = store.change_app(&by_a, &app, None, &change, now()).await;
+            assert_eq!(turned.unwrap().enabled, enabled);
+        };
+        let add = store.add_app_role(&by_a, &app, &viewer, None, now()).await;
+        let viewer = Ref::Id(add.unwrap().into_inner().id);
+        turn(false).await;
+        turn(true).await;
+        // With access, but not by this role, the app is what they lose, once for each time.
+        let given = store.grant(&by_b, &app, &to, None, None, now()).await;
+        given.unwrap();
+        let removed = store.remove_app_role(&by_a, &app, &viewer, None).await;
+        removed.unwrap();
+        turn(false).await;
+        turn(false).await;
+        turn(true).await;
         store.remove_app(&by_a, &app, None).await.unwrap();
         let mut told = log(&fixture).await;
         told.retain(|line| line.starts_with("org-b"));
         let system = |kind: &str| format!("org-b {kind} system - no key");
-        let expected = [system("app_role_removed"), system("app_closed_to")];
+        let expected = ["app_role_removed", "app_changed", "app_closed_to"].map(system);
         assert_eq!(told, expected);
     }
 
