@@ -3499,6 +3499,7 @@ export interface operations {
                      *         ],
                      *         "tell_sign_out_address": null
                      *       },
+                     *       "set_by_file": "hallkeep.toml",
                      *       "settings": {
                      *         "authorization_address": "https://login.example.com/oauth/authorize",
                      *         "client_authentication": [
@@ -3527,7 +3528,7 @@ export interface operations {
                      *       "version": 1
                      *     }
                      */
-                    "application/json": components["schemas"]["AppInFull"];
+                    "application/json": components["schemas"]["AppToShow"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -5033,11 +5034,12 @@ export interface operations {
                      *       "external_id": null,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "name": "staff",
+                     *       "set_by_file": "hallkeep.toml",
                      *       "title": "Staff",
                      *       "version": 1
                      *     }
                      */
-                    "application/json": components["schemas"]["Group"];
+                    "application/json": components["schemas"]["GroupToShow"];
                 };
             };
             default: components["responses"]["Problem"];

@@ -1102,7 +1102,7 @@ proxy_key = { file = \"proxy.key\" }
     // Changed beside the file: it works, warns on standard error alone, and the next plan has it.
     let heard = agent.types("group change office --title Bureau");
     assert_eq!(heard.exit, 0);
-    assert!(heard.out.contains("Bureau") && !heard.out.contains("hallkeep.toml"));
+    assert!(heard.out.contains("Bureau") && !heard.out.contains("sets this"));
     assert!(
         heard
             .err

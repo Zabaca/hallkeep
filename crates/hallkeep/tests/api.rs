@@ -1437,8 +1437,6 @@ async fn a_change_leaves_the_rest_and_an_old_one_is_refused() {
     .await;
     assert_eq!(after.header("etag"), "\"2\"");
     let mut expected = before.clone();
-    // Only whoever looks is told which file sets it. Whoever changes it is warned with a header.
-    expected.as_object_mut().unwrap().remove("set_by_file");
     expected["version"] = json!(2);
     expected["oidc"]["groups_in_id_token"] = json!(true);
     assert_eq!(after.good(), expected);

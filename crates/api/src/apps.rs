@@ -60,7 +60,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             "change_app",
             "Changes what is sent of an app, and leaves the rest as it is.",
             Permission::ManageApps,
-            Shape::of::<AppInFull>(),
+            Shape::of::<AppToShow>(),
             change,
         )
         .more("A list that is sent takes the place of the whole list that is there. Its id, its client id and whether it is public never change.")
@@ -415,9 +415,15 @@ fn wanted<S>(call: &Call<S>) -> Result<Ref<AppId>, Problem> {
     call.reference("app", AppId::from_uuid, Thing::App)
 }
 
-fn answer<S>(app: App, call: &Call<S>) -> Answer {
+async fn file_of<S: Storage>(app: &App, call: &Call<S>) -> Result<Option<String>, Problem> {
+    let what = Pointed::App(Ref::Id(app.id));
+    call.storage.set_by(&call.by, &what).await.map_err(failed)
+}
+
+fn answer<S>(app: App, call: &Call<S>, set_by_file: Option<String>) -> Answer {
     let version = app.version;
-    Answer::of(&AppInFull::of(app, call, None)).at_version(version)
+    let app = AppInFull::of(app, call, None);
+    Answer::of(&AppToShow { app, set_by_file }).at_version(version)
 }
 
 async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
@@ -433,12 +439,8 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let app = call.storage.app(&call.by, &wanted(&call)?).await;
     let app = app.map_err(failed)?;
-    let (version, what) = (app.version, Pointed::App(Ref::Id(app.id)));
-    let shown = AppToShow {
-        set_by_file: call.storage.set_by(&call.by, &what).await.map_err(failed)?,
-        app: AppInFull::of(app, &call, None),
-    };
-    Ok(Answer::of(&shown).at_version(version))
+    let file = file_of(&app, &call).await?;
+    Ok(answer(app, &call, file))
 }
 
 const PKCE_NEEDED: (&str, &str) = (
@@ -503,6 +505,8 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let wanted = wanted(&call)?;
     let app = call.storage.app(&call.by, &wanted).await.map_err(failed)?;
+    // Asked before, so that a change that was done is not answered with an error.
+    let file = file_of(&app, &call).await?;
     // This never changes, and decides which addresses the app may have.
     let public = app.oidc.public;
     let mut body = std::mem::take(&mut call.body);
@@ -531,7 +535,7 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         .storage
         .change_app(&call.by, &id, call.version, &change, call.now)
         .await;
-    Ok(answer(app.map_err(failed)?, &call))
+    Ok(answer(app.map_err(failed)?, &call, file))
 }
 
 async fn remove<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {

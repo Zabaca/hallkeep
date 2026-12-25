@@ -4400,6 +4400,7 @@
                     ],
                     "tell_sign_out_address": null
                   },
+                  "set_by_file": "hallkeep.toml",
                   "settings": {
                     "authorization_address": "https://login.example.com/oauth/authorize",
                     "client_authentication": [
@@ -4428,7 +4429,7 @@
                   "version": 1
                 },
                 "schema": {
-                  "$ref": "#/components/schemas/AppInFull"
+                  "$ref": "#/components/schemas/AppToShow"
                 }
               }
             },
@@ -6692,11 +6693,12 @@
                   "external_id": null,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                   "name": "staff",
+                  "set_by_file": "hallkeep.toml",
                   "title": "Staff",
                   "version": 1
                 },
                 "schema": {
-                  "$ref": "#/components/schemas/Group"
+                  "$ref": "#/components/schemas/GroupToShow"
                 }
               }
             },
