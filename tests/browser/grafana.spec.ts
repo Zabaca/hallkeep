@@ -230,8 +230,9 @@ async function timePasses() {
 
 test("Grafana asks again, and ends its session with someone's membership", async () => {
   const made = compose(..."exec -T hallkeep hallkeep key create --owner --json".split(" "));
-  const member = "group add-member grafana-admins --person robin@example.com";
-  command(JSON.parse(made).secret, ...member.split(" "));
+  const hallkeepRun = (line: string) => command(JSON.parse(made).secret, ...line.split(" "));
+  hallkeepRun("access grant --app grafana --person robin@example.com");
+  hallkeepRun("group add-member grafana-admins --person robin@example.com");
   composeThere("--profile", "grafana", "up", "--detach");
   const up = () => page.request.get(`${grafana}/api/health`).then((answer) => answer.ok());
   await expect.poll(() => up().catch(() => false), { timeout: 4 * 60_000 }).toBe(true);
@@ -245,9 +246,12 @@ test("Grafana asks again, and ends its session with someone's membership", async
   const asked = "SELECT count(*) FROM hallkeep.refresh_tokens WHERE used_at IS NOT NULL";
   const user = () => page.request.get(`${grafana}/api/user`).then((answer) => answer.status());
   expect(inHallkeep(asked)).toBe("0");
+  hallkeepRun("group remove-member grafana-admins --person robin@example.com");
   await timePasses();
   expect(await user()).toBe(200);
   expect(inHallkeep(asked)).toBe("1");
+  // It takes no notice of the groups then, as README.md there says.
+  expect(await whoGrafanaSees()).toMatchObject({ role: "Admin" });
 
   await timePasses();
   // Nothing in the command or the API ends a membership yet (ticket 13).
