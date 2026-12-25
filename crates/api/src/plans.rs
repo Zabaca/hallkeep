@@ -577,7 +577,7 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 /// Why there is no plan. Looking for less, as other questions are advised, is no way to ask for one.
 fn not_planned(error: impl Into<Failure>) -> Problem {
     let why = match error.into() {
-        Failure::TooMuchToRead => PlanFailure::TooMuch.into(),
+        Failure::TooMuchToRead => Failure::Plan(PlanFailure::TooMuch),
         why => why,
     };
     failed(why)
