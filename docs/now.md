@@ -6,7 +6,7 @@ Rewritten by the lead at each step. Git wins where they disagree.
 
 | Ticket | Branch | Worktree | Agent | State |
 |---|---|---|---|---|
-| 10b | `10b-limits`, PR 19 | `../hallkeep-wt/10b` | hk-b10b, second and last fix round. Both first blockers held as fixed. hk-r10b-2 holds for one: keys that have ended get past the counting and delay an admin's end. Also: the timing tests in `busy.rs` come out of the mutants, for all tickets. Then hk-r10b-2 looks a third time at that point | fixing |
+| 10b | `10b-limits`, PR 19 | `../hallkeep-wt/10b` | hk-b10b, second and last fix round, on top of bea6473 (a real fault behind the failed timing tests: on a slow server round one turned people away; they wait their whole patience again). hk-r10b-2 has not seen bea6473: its third look covers that too. Both first blockers held as fixed. hk-r10b-2 holds for one: keys that have ended get past the counting and delay an admin's end. Also: the timing tests in `busy.rs` come out of the mutants, for all tickets. Then hk-r10b-2 looks a third time at that point | fixing |
 | 11 | `11-oidc-complete`, PR 18 at 54a8161 | `../hallkeep-wt/11` | HELD after two fix rounds (see Held). Meanwhile hk-b11 takes main in (14), with five small points on jobs and the specs of 12 and 13, as a draft | held |
 | 14-steady | `14-steady-test` | `../hallkeep-wt/14-steady` | hk-b14: 14 is merged; this mends two tests that could freeze themselves. The lead reads it and merges on green CI | CI |
 | 16 | `16-files` | `../hallkeep-wt/16` | hk-b16; migration 0012 if it needs one; begun early, since it needs only 14; two reviewers (it changes everything at once) | building |
