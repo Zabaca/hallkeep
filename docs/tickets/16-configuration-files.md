@@ -19,4 +19,4 @@
 
 ## Done when
 
-An organization is exported, wiped and applied again, and the export is the same. 50 applies of one plan at once: one happens. A plan of organization A is not found by B.
+An organization is exported, wiped and applied again, and the export is the same. 50 applies of one plan at once: one happens. A plan of organization A is not found by B. A long plan in the fast line does not keep an admin from ending a stolen key: 60 stolen keys apply plans of 0.3 s without a pause, and an admin who works by key ends one in under a second (in the trial for ticket 10 the answer was `database_busy` after 5 s). For example, a plan goes behind every single end.
