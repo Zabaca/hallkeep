@@ -15,6 +15,8 @@ on:
       - console/src/styles/fonts.css
       - 'console/src/fonts/*.woff2'
   pull_request:
+    # The last is for the mutants, which a draft does not get.
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: *paths
   # A vulnerability can be published against a dependency nobody has touched.
   schedule:
@@ -61,10 +63,11 @@ jobs:
       - run: scripts/check
 
   mutants:
-    if: github.event_name == 'pull_request'
+    # Not for a draft: they take sixteen machines up to an hour, and several tickets share those.
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    # One machine took 22 minutes over a large change, so sixteen share it.
+    # The slowest of a large change took 58 minutes, and one did not finish in 60.
+    timeout-minutes: 100
     strategy:
       # One run names every survivor.
       fail-fast: false

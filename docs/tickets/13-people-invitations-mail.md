@@ -14,6 +14,7 @@
 - **Mail:** SMTP by settings or variables, with TLS required unless switched off by name; a test message that says in plain words what is wrong. Text and simple HTML, no pictures or tracking. Every link from the stored issuer. Sending is a job.
 - An organization's own mail settings can be removed (`MailSettingsRemoved`, through `take_away`), and that is the quick way to stop letters going through a server that somebody else put there.
 - Without mail everything still works by links that are passed on, and says so.
+- **Another organization** (left by 14): whoever runs the machine makes one with a command, `hallkeep organization create`, with a link that invites its first owner. Until 42 there is no other way to have a second one. An existing person can be that owner; the answer does not tell whether the address belongs to someone.
 
 ## Done when
 
