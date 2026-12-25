@@ -376,6 +376,17 @@ mod tests {
         }
     }
 
+    /// Lets the others go on until each line is so. It takes them a few steps, or for ever.
+    async fn until_there(turns: &Turns, is_so: impl Fn(&Line) -> bool) {
+        for _ in 0..10_000 {
+            if turns.lines().of.values().all(&is_so) {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!("they never came into the line");
+    }
+
     /// Whoever goes away in the middle of a change leaves its connection waiting for an answer. If the
     /// next took another one, a single organization would soon have them all.
     #[tokio::test]
@@ -417,14 +428,7 @@ mod tests {
             let (turns, until) = (turns.clone(), soon());
             waiting.spawn(async move { turns.wait(a, None, until).await.map(Turn::done) });
         }
-        while turns
-            .lines()
-            .of
-            .values()
-            .any(|line| line.changes.len() < MOST)
-        {
-            tokio::task::yield_now().await;
-        }
+        until_there(&turns, |line| line.changes.len() >= MOST).await;
         // One more is told at once, and another organization has a line of its own.
         let started = Instant::now();
         assert_eq!(turns.wait(a, None, soon()).await.err(), Some(Error::Busy));
@@ -509,9 +513,7 @@ mod tests {
                         .map(|(_, ends)| ends.len())
                         .sum::<usize>()
             };
-            while turns.lines().of.values().any(|line| waiting(line) <= there) {
-                tokio::task::yield_now().await;
-            }
+            until_there(&turns, |line| waiting(line) > there).await;
         }
         // One who goes away is nobody's to wait for.
         let gone = turns.wait(id, Some(owner), Instant::now()).await;
