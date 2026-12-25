@@ -2033,6 +2033,48 @@ pub(crate) mod tests {
         assert_eq!(told, expected);
     }
 
+    /// Two organizations can each open an app with the same short name to a third. Which of them was
+    /// meant is not guessed, or people would be let into the wrong one.
+    #[tokio::test]
+    async fn a_short_name_that_several_opened_apps_have_is_not_guessed_at() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by = inside(store, b, &b.admin).await;
+        let (c, group) = (OrganizationId::new(), Holder::Group(Ref::Id(b.group)));
+        let of_c = format!(
+            "INSERT INTO organizations (id, name, title) VALUES ('{c}', 'org-c', 'Organization c')"
+        );
+        fixture.database.run(of_c).await;
+        let shared = Ref::Name("shared".to_owned());
+        let app_of = async |owner: OrganizationId| {
+            let id = AppId::new();
+            let sql = format!(
+                "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                    SELECT '{id}', '{owner}', id, 'shared', 'Shared' FROM issuers LIMIT 1;
+                INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                    VALUES ('{owner}', '{id}', '{}')",
+                b.organization
+            );
+            fixture.database.run(sql).await;
+            id
+        };
+        let found = async |app: &Ref<AppId>| store.app_here(&by, app).await.map(|app| app.id);
+
+        let of_a = app_of(a.organization).await;
+        assert_eq!(found(&shared).await, Ok(of_a));
+        let of_c = app_of(c).await;
+        let several = failure(OrganizationFailure::SeveralApps);
+        assert_eq!(found(&shared).await, Err(several.clone()));
+        let given = store.grant(&by, &shared, &group, None, None, now()).await;
+        assert_eq!(given.map(drop), Err(several));
+        for id in [of_a, of_c] {
+            assert_eq!(found(&Ref::Id(id)).await, Ok(id));
+        }
+        // One of its own goes before all of them.
+        let own = app_of(b.organization).await;
+        assert_eq!(found(&shared).await, Ok(own));
+    }
+
     /// Numbers that look random and are the same each time.
     struct Random(u64);
 
