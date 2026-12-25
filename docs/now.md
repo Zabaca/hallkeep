@@ -6,7 +6,7 @@ Rewritten by the lead at each step. Git wins where they disagree.
 
 | Ticket | Branch | Worktree | Agent | State |
 |---|---|---|---|---|
-| 10b | `10b-limits`, PR 19 at 6cefedb | `../hallkeep-wt/10b` | fix round two done by hk-b10b, main with 14 is in it; it finishes the mutants, pushes once more and marks it ready. hk-r10b-2 looks a third time: ended keys, keys that a copy has not seen yet, whether a failed count lets anyone guess for nothing | third look |
+| 10b | `10b-limits`, PR 19 at 7fb1a42 | `../hallkeep-wt/10b` | hk-r10b-2, third look: no blocker in the code (interim, at 6cefedb). CI's `check` is red at 7fb1a42 (`a_caller_who_asks_too_much_...`, `tests/api.rs`): hk-b10b looks why, then the mutants, then merge | CI |
 | 11 | `11-oidc-complete`, PR 18 at 54a8161 | `../hallkeep-wt/11` | hk-b11, third and last fix round: the owner said yes to it on 2026-12-25, for the two points under Held. In the same push: main (14), five small points on jobs and the specs of 12 and 13, shards 9 and 11 of the mutants. Then hk-r11-1 looks at the two points | fixing |
 | 16 | `16-files`, PR 22 at 89477ac | `../hallkeep-wt/16` | hk-b16, first fix round: hk-r16-2 (used by an agent with the docs alone) holds, since a plan is silent about people of other organizations who lose an app; also four silences and nine points of use. hk-r16-1 (what a plan may do, races) still looks; its findings belong to the same round. Merges after 11. It meets 11 in `store` `front_check`, `manage`, `organization` (`Work::taking` in `store/src/plans.rs` has to collect 11's `Ended`) and 10b in `changes`, `front_check`, `turns` | review |
 
