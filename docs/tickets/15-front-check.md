@@ -77,7 +77,6 @@ Three smaller ones: of 50 that came back at once with one code some got a 500; a
 
 **Left**
 
-- When 11 is merged: `Hallkeep-Organization-Name`, and `"organization": {"id", "name"}` in the signed token, both from `Granted::organization()`. The configurations and the attacks have the header already.
 - A WebSocket that is open stays open when access ends.
 - The time after which an organization signs people out who do nothing is not counted at an app behind a front check: 15b. A day is the most.
 - Whoever registers a host first keeps others from it: 15b.

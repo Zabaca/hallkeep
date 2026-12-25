@@ -7,9 +7,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use hallkeep_core::{
-    AppSessionId, ConnectedApp, Guarded, Installation, Outage, PersonId, RequestId,
+    AppSessionId, ConnectedApp, Guarded, Installation, Outage, PersonId, RefreshRow, RequestId,
 };
 use sqlx::PgPool;
+use uuid::Uuid;
 
 use together::Together;
 use turns::Turns;
@@ -59,7 +60,7 @@ pub use error::{Error, Result, Taken};
 pub use scope::{AsPerson, InOrganization, Joining, System, Tx};
 pub use setup::{FEWEST_CONNECTIONS, SetupError, USUAL_CONNECTIONS, migrate};
 pub use signin::{Owner, Recovery};
-pub use signing::{SigningKeyChange, SigningKeyRow};
+pub use signing::{PastKeyRow, SigningKeyChange, SigningKeyRow};
 
 /// The database, ready for use. It is cheap to clone, and the clones share their connections.
 ///
@@ -112,6 +113,9 @@ struct Pages {
     origins: Together<String, ()>,
     /// Whose they are, and of which sign-in to an app.
     codes: Together<[u8; 32], (PersonId, AppSessionId)>,
+    refresh_tokens: Together<[u8; 32], RefreshRow>,
+    /// By the ids that apps know them by.
+    app_sessions: Together<Uuid, oidc::FoundSignIn>,
     requests: Together<(RequestId, [u8; 32]), waiting::Kept>,
     /// Apps behind a front check, by their hosts.
     guarded: Together<String, Guarded>,

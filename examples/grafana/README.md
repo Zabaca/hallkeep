@@ -24,7 +24,7 @@ hallkeep audit
 
 Someone who has access to Grafana without being in that group is a viewer there. Grafana lets nobody sign in who would stop being its last admin that way.
 
-Grafana keeps its own session once someone is in, so what changes in Hallkeep counts from their next sign-in there.
+Grafana asks Hallkeep again when someone does something there and it last asked five minutes ago or longer. Whoever has lost their access by then, or has signed out of Hallkeep, is signed out of Grafana too. What they are there, an admin or a viewer, changes only when they sign in again.
 
 ## When the secret is lost
 

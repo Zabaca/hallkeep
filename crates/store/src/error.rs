@@ -126,6 +126,16 @@ impl Error {
         }
     }
 
+    /// When the walls refuse to add something to a sign-in to an app that was open a moment ago, what it
+    /// rested on was taken meanwhile. That is no fault, and is not logged as one.
+    pub(crate) fn of_a_sign_in(error: sqlx::Error) -> Self {
+        let state = error.as_database_error().and_then(DatabaseError::code);
+        if state.as_deref() == Some("42501") {
+            return Self::Reference;
+        }
+        error.into()
+    }
+
     /// What a lost connection means once the changes were being saved.
     pub(crate) fn while_saving(self) -> Self {
         match self {
@@ -205,13 +215,63 @@ fn is_lost(state: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use hallkeep_core::{Outage, Storage};
     use sqlx::Executor;
+    use tracing::span::{Attributes, Id, Record};
+    use tracing::subscriber::with_default;
+    use tracing::{Metadata, Subscriber};
 
     use super::*;
     use crate::Store;
+    use crate::scope::InOrganization;
     use crate::testing::Fixture;
+
+    /// Counts what is logged.
+    struct Log(Arc<AtomicUsize>);
+
+    impl Subscriber for Log {
+        fn enabled(&self, _: &Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &Attributes<'_>) -> Id {
+            Id::from_u64(1)
+        }
+        fn record(&self, _: &Id, _: &Record<'_>) {}
+        fn record_follows_from(&self, _: &Id, _: &Id) {}
+        fn event(&self, _: &tracing::Event<'_>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+        fn enter(&self, _: &Id) {}
+        fn exit(&self, _: &Id) {}
+    }
+
+    #[tokio::test]
+    async fn only_what_the_walls_refuse_is_taken_for_a_sign_in_that_is_over() {
+        let fixture = Fixture::create().await;
+        let walled =
+            "INSERT INTO jobs (id, kind, key) VALUES (gen_random_uuid(), 'send_mail', 'x')";
+        for (sql, expected, logged) in [
+            (walled, Error::Reference, 0),
+            (
+                "SELECT 1 / 0",
+                Error::Refused {
+                    state: "22012".to_owned(),
+                },
+                1,
+            ),
+        ] {
+            let own = InOrganization::from(fixture.a.organization);
+            let mut tx = fixture.store.begin(own).await.unwrap();
+            let error = tx.connection().execute(sql).await.unwrap_err();
+            let count = Arc::new(AtomicUsize::new(0));
+            let error = with_default(Log(count.clone()), || Error::of_a_sign_in(error));
+            assert_eq!(error, expected);
+            assert_eq!(count.load(Ordering::SeqCst), logged, "{sql}");
+        }
+    }
 
     #[tokio::test]
     async fn an_error_does_not_show_the_row_it_ran_into() {

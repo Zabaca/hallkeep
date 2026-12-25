@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use hallkeep_core::SignIns;
+use hallkeep_core::{SignIns, Tokens};
 use hallkeep_keys::KeyRing;
 use hallkeep_signin::PublicAddress;
 use hallkeep_store::Store;
@@ -27,6 +27,8 @@ use crate::outgoing::Outgoing;
 use crate::proxies::Proxies;
 use crate::server::{self, LIMITS, Limits};
 
+/// How often the salts are removed whose half minute is over.
+const SALTS_EVERY: Duration = Duration::from_secs(10);
 /// How often what has expired is removed.
 const UPKEEP_EVERY: Duration = Duration::from_secs(10 * 60);
 
@@ -75,13 +77,13 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         opened.ring(),
         LIMITS,
     );
-    let work = jobs::With {
+    let work = Arc::new(jobs::With {
         store: store.clone(),
         ring: opened.ring(),
         keys: opened.keys(),
         mailer,
         outgoing,
-    };
+    });
     tracing::info!(%listening, "Hallkeep has started.");
     // Not in the log, which is often kept, and sent elsewhere.
     if let Some(link) = setup_link {
@@ -96,7 +98,8 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         () = server::run(listener, router, limits, came_from, told) => {}
         () = opened.keep_signing_keys(&set_up) => {}
         () = keep_clean(store) => {}
-        () = jobs::keep_doing(&work) => {}
+        () = forget_salts(store) => {}
+        () = jobs::keep_doing(work) => {}
     }
     // What was only counted until now would be lost.
     if !matches!(timeout(LAST_WORDS, store.note_refused()).await, Ok(Ok(()))) {
@@ -172,6 +175,17 @@ async fn same_address(store: &Store, given: &PublicAddress) -> Result<(), String
             made.issuer
         )),
         _ => Ok(()),
+    }
+}
+
+/// Whoever has a copy of the database and an old refresh token makes the next one with its salt. So a
+/// salt goes within seconds of the half minute it is for, and not with the rest of the upkeep.
+async fn forget_salts(store: &Store) {
+    loop {
+        if let Err(error) = store.forget_salts(OffsetDateTime::now_utc()).await {
+            tracing::error!(code = error.code(), "{error}");
+        }
+        sleep(SALTS_EVERY).await;
     }
 }
 

@@ -42,8 +42,8 @@ If something does not work, Hallkeep's log says what about the question was wron
 | `Hallkeep-Email` | Their address, only when it is verified. It can change, and go to someone else later |
 | `Hallkeep-Groups`, `Hallkeep-Roles` | The names, with commas between them |
 | `Hallkeep-Organization` | The id of the organization through which they came, which never changes. It need not be the one that the app belongs to. Go by this one |
-| `Hallkeep-Organization-Name` | Its short name, which can change. It is not sent yet, and the configurations are ready for it |
-| `Hallkeep-Token` | All of it signed by Hallkeep, as a JWT that is good for a minute |
+| `Hallkeep-Organization-Name` | Its short name, which can change |
+| `Hallkeep-Token` | All of it signed by Hallkeep, as a JWT that is good for a minute. In it the organization is one claim: `"organization": { "id": "...", "name": "..." }` |
 
 What there is nothing to say of is left out or empty. So are the groups of someone who came through another organization than the app's own, because a group's name means something only where it was made.
 
@@ -116,7 +116,7 @@ Times are medians. A page with 50 pictures asks 51 times. Pictures and styles th
 
 - **When Hallkeep or its database is away, the app is closed.**
 - **A WebSocket is asked about when it opens.** One that is open stays so when access ends, until either side closes it. Have the app or the proxy close them after a time, if that matters.
-- **Someone who is signed in to the app signs in again after a day at the latest.** When they sign out of Hallkeep, or their session there ends, the app is closed at the next request. The time after which an organization signs people out who do nothing does not count at the app yet.
+- **Someone who is signed in to the app signs in again after a day at the latest.** When they sign out of Hallkeep, or their session there ends, or they lose access, the app is closed at the next request. With access given back they sign in anew. The time after which an organization signs people out who do nothing does not count at the app yet.
 - **Each app needs a host of its own.** Browsers do not tell ports apart for cookies, nor paths. Whoever answers on another port of that name gets the app's cookie from whoever goes there, and can open the app as them.
 - **The app sees the cookie of the front check.** It opens that app and nothing else, not even Hallkeep.
 - **A program with no browser** cannot sign in here. It gets 401 and what to do about it, as JSON.

@@ -1,7 +1,8 @@
 use hallkeep_core::{
     AgentId, AppId, AppSessionId, GroupId, IssuerId, MembershipId, OrganizationId, PersonId,
-    RoleId, SessionId,
+    RoleId, SessionId, Work,
 };
+use serde_json::Value;
 use sqlx::postgres::PgArguments;
 use sqlx::query::Query;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, Postgres};
@@ -131,6 +132,18 @@ impl Fixture {
         )
         .await;
 
+        insert(
+            &mut db,
+            sqlx::query("INSERT INTO silent_lines (line, since, next_at, new_at) VALUES ('elsewhere', now(), now(), now())"),
+        )
+        .await;
+
+        insert(
+            &mut db,
+            sqlx::query("INSERT INTO removed_apps (app_id) VALUES ($1)").bind(Uuid::now_v7()),
+        )
+        .await;
+
         let (shared, shared_session) = person(&mut db, "shared").await;
         let a = side(&mut db, "a", issuer, shared, shared_session).await;
         let b = side(&mut db, "b", issuer, shared, shared_session).await;
@@ -143,6 +156,39 @@ impl Fixture {
             shared,
             shared_session,
             database,
+        }
+    }
+
+    /// Does the work that writes down which sign-ins to apps are over, as the program does soon after
+    /// something was taken away, and leaves all other work.
+    pub async fn write_ends(&self) {
+        let mut db = self.database.superuser().await;
+        let jobs: Vec<(Uuid, Option<Uuid>, Option<Uuid>, Value)> = sqlx::query_as(
+            "SELECT id, organization_id, person_id, data || jsonb_build_object('kind', kind)
+            FROM jobs WHERE kind LIKE 'end\\_sign\\_ins%' AND done_at IS NULL",
+        )
+        .fetch_all(&mut db)
+        .await
+        .expect("the jobs are there");
+        for (id, organization, person, work) in jobs {
+            let done = "UPDATE jobs SET done_at = now() WHERE id = $1";
+            insert(&mut db, sqlx::query(done).bind(id)).await;
+            let done = match serde_json::from_value(work).expect("the work can be read") {
+                Work::EndSignInsToApp { app, told } => {
+                    let organization = OrganizationId::from_uuid(organization.expect("whose"));
+                    let end = self
+                        .store
+                        .end_sign_ins_to_app(organization, app, told.as_ref());
+                    end.await
+                }
+                Work::EndSignInsOfSession { session } => {
+                    let person = PersonId::from_uuid(person.expect("whose"));
+                    let session = SessionId::from_uuid(session);
+                    self.store.end_sign_ins_of_session(person, session).await
+                }
+                other => panic!("this ends no sign-ins: {other:?}"),
+            };
+            done.expect("the ends are written");
         }
     }
 
@@ -366,12 +412,6 @@ async fn side(
         )
         .await;
     }
-    insert(
-        db,
-        sqlx::query("UPDATE memberships SET ended_at = now() WHERE id = $1")
-            .bind(ended.membership.as_uuid()),
-    )
-    .await;
     for (membership, group) in [
         (Some(admin.membership.as_uuid()), None),
         (None, Some(group.as_uuid())),
@@ -387,6 +427,17 @@ async fn side(
                 .bind(group),
         )
         .await;
+    }
+    for one in [&admin, &ordinary, &shared, &ended] {
+        sign_in(db, &place, one).await;
+    }
+    // With what the job does that this queues.
+    for sql in [
+        "UPDATE memberships SET ended_at = now() WHERE id = $1",
+        "UPDATE app_sessions SET ended_at = now() WHERE membership_id = $1",
+        "DELETE FROM jobs WHERE kind = 'end_sign_ins_to_app' AND $1::uuid IS NOT NULL",
+    ] {
+        insert(db, sqlx::query(sql).bind(ended.membership.as_uuid())).await;
     }
 
     // Proven by a login of this organization's own, which counts nowhere else.
@@ -442,6 +493,7 @@ async fn side(
         "INSERT INTO managed (organization_id, kind, object_id, file) VALUES ($1, 'app', $2, 'main')",
         "INSERT INTO approvals (id, organization_id, agent_id, key_id, kind, change, expires_at) VALUES (gen_random_uuid(), $1, $3, $4, 'key_made', '{}', now() + interval '1 day')",
         "INSERT INTO key_apps (organization_id, key_id, app_id) VALUES ($1, $4, $2)",
+        "INSERT INTO not_told (organization_id, app_id, app, job_id, why, since, given_up_at, count) VALUES ($1, gen_random_uuid(), '{\"id\": \"00000000-0000-0000-0000-000000000001\", \"name\": \"gone\", \"title\": \"Gone\"}', gen_random_uuid(), 'It is silent.', now(), 'infinity', 1)",
         "INSERT INTO sign_in_steps (id, organization_id, app_id, sign_in_id, membership_id, kind, expires_at) VALUES (gen_random_uuid(), $1, $2, gen_random_uuid(), $7, 'asked', now() + interval '1 day')",
     ] {
         // Postgres wants to know the type of a parameter that a statement leaves out.
@@ -553,7 +605,25 @@ async fn member(
             .bind(person.as_uuid()),
     )
     .await;
-    let app_session = AppSessionId::new();
+    Member {
+        person,
+        membership,
+        session,
+        app_session: AppSessionId::new(),
+        code: hash(),
+    }
+}
+
+/// Signs a member in to the app, which only someone with access can be.
+async fn sign_in(db: &mut PgConnection, place: &Place, member: &Member) {
+    let organization = place.organization.as_uuid();
+    let Member {
+        person,
+        membership,
+        session,
+        app_session,
+        code,
+    } = member;
     insert(
         db,
         sqlx::query("INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id, session_id, issuer_id, auth_time, methods) VALUES ($1, $2, $3, $4, $5, $6, $7, now(), '{passkey}')")
@@ -566,7 +636,6 @@ async fn member(
             .bind(place.issuer.as_uuid()),
     )
     .await;
-    let code = hash();
     insert(
         db,
         sqlx::query("INSERT INTO auth_codes (hash, organization_id, person_id, app_id, app_session_id, redirect_address, scopes, expires_at) VALUES ($1, $2, $3, $4, $5, 'https://wiki.example.com/callback', '{openid}', now() + interval '1 hour')")
@@ -597,11 +666,4 @@ async fn member(
             .bind(app_session.as_uuid()),
     )
     .await;
-    Member {
-        person,
-        membership,
-        session,
-        app_session,
-        code,
-    }
 }

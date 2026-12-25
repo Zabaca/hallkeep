@@ -62,6 +62,7 @@ const EMAIL: &str = "hallkeep-email";
 const GROUPS: &str = "hallkeep-groups";
 const ROLES: &str = "hallkeep-roles";
 const ORGANIZATION: &str = "hallkeep-organization";
+const ORGANIZATION_NAME: &str = "hallkeep-organization-name";
 const TOKEN: &str = "hallkeep-token";
 
 /// What it needs of the database.
@@ -328,11 +329,17 @@ fn tell(
             "someone has a cookie and no id for the app",
         ));
     };
+    // The one in which it was decided, as an app that signs people in by itself is told of it.
+    let through = granted.organization();
     let mut claims = Map::from_iter([
         ("sub".to_owned(), json!(subject)),
         ("name".to_owned(), json!(profile.name)),
         ("host".to_owned(), json!(guarded.host)),
         ("roles".to_owned(), json!(granted.roles())),
+        (
+            "organization".to_owned(),
+            json!({ "id": through.id, "name": through.name }),
+        ),
     ]);
     if let Some(address) = &profile.address {
         claims.insert("email".to_owned(), json!(address));
@@ -362,8 +369,8 @@ fn tell(
         (EMAIL, profile.address.clone()),
         (GROUPS, granted.groups().map(list)),
         (ROLES, Some(list(granted.roles()))),
-        // The one in which it was decided. Its name comes with ticket 11, here and in the token.
-        (ORGANIZATION, Some(granted.place().organization.to_string())),
+        (ORGANIZATION, Some(through.id.to_string())),
+        (ORGANIZATION_NAME, Some(through.name.clone())),
         (TOKEN, Some(token)),
     ] {
         if let Some(value) = value {

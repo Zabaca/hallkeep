@@ -11,6 +11,8 @@ use time::OffsetDateTime;
 
 use crate::claims::{ACR_VALUES, ALL, SCOPES};
 use crate::problem::{AppProblem, Failed};
+use crate::token::GRANTS;
+use crate::wanted::PROMPTS;
 use crate::{App, Pages, Storage};
 
 /// Keys are published for days before they sign, so nobody misses one by keeping these for an hour.
@@ -27,13 +29,22 @@ fn described(issuer: &str) -> Value {
         "scopes_supported": SCOPES,
         "response_types_supported": ["code"],
         "response_modes_supported": ["query"],
-        "grant_types_supported": ["authorization_code"],
+        "grant_types_supported": GRANTS,
         "subject_types_supported": ["public"],
         "id_token_signing_alg_values_supported": [Algorithm::default().as_str()],
         "token_endpoint_auth_methods_supported":
             ["client_secret_basic", "client_secret_post", "none"],
         "code_challenge_methods_supported": ["S256"],
-        "prompt_values_supported": ["none", "login", "consent", "select_account"],
+        "revocation_endpoint": addresses.revocation,
+        "revocation_endpoint_auth_methods_supported":
+            ["client_secret_basic", "client_secret_post", "none"],
+        "introspection_endpoint": addresses.introspection,
+        "introspection_endpoint_auth_methods_supported":
+            ["client_secret_basic", "client_secret_post"],
+        "end_session_endpoint": addresses.sign_out,
+        "backchannel_logout_supported": true,
+        "backchannel_logout_session_supported": true,
+        "prompt_values_supported": PROMPTS,
         "acr_values_supported": ACR_VALUES,
         "claim_types_supported": ["normal"],
         "claims_supported": ALL,

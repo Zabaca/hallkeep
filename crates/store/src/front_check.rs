@@ -17,6 +17,7 @@ use crate::error::{Error, Result};
 use crate::manage::before;
 use crate::scope::{AsPerson, InOrganization, Mode, System, Tx};
 use crate::sessions::open_now;
+use crate::tokens::Ended;
 use crate::turns::Caller;
 
 impl From<FrontCheckFailure> for Error {
@@ -76,7 +77,7 @@ impl FrontChecks for Store {
             let was = tx.front_check(id).await?;
             let (becomes, changes) = was.changed(change);
             if changes.is_empty() {
-                return Ok((tx, was));
+                return Ok((tx, was, Ended::no_access()));
             }
             tx.save_front_check(&becomes).await?;
             if becomes.host != was.host {
@@ -89,15 +90,18 @@ impl FrontChecks for Store {
             };
             tx.record(by.actor(), &event).await?;
             let is = tx.front_check(id).await?;
-            Ok((tx, is))
+            Ok((tx, is, Ended::no_access()))
         };
         // A proxy that is left out may not ask any more, and nor may any at the old host.
         if change.proxy_networks.is_some() || change.host.is_some() {
             self.take_away(by, Permission::ManageApps, |tx, _| work(tx))
                 .await
         } else {
-            self.change(by, Permission::ManageApps, |tx, _| work(tx))
-                .await
+            self.change(by, Permission::ManageApps, |tx, _| async {
+                let (tx, is, _) = work(tx).await?;
+                Ok((tx, is))
+            })
+            .await
         }
     }
 
@@ -117,7 +121,7 @@ impl FrontChecks for Store {
                 app: is.app.clone(),
             };
             tx.record(by.actor(), &event).await?;
-            Ok((tx, is))
+            Ok((tx, is, Ended::no_access()))
         })
         .await
     }
@@ -137,7 +141,7 @@ impl FrontChecks for Store {
                 app: was.app.clone(),
             };
             tx.record(by.actor(), &event).await?;
-            Ok((tx, was))
+            Ok((tx, was, Ended::no_access()))
         })
         .await
     }
@@ -197,17 +201,9 @@ impl FrontChecks for Store {
     }
 
     async fn start_front_session(&self, new: &NewFrontSession<'_>) -> Result<bool> {
-        self.as_person(new.person, |mut tx| async move {
-            // It is held, so that it does not end before this is saved.
-            let open = sqlx::query(
-                "SELECT FROM app_sessions WHERE person_id = $1 AND id = $2 AND ended_at IS NULL
-                FOR SHARE",
-            )
-            .bind(tx.person())
-            .bind(new.app_session.as_uuid())
-            .fetch_optional(tx.connection())
-            .await?;
-            if open.is_none() {
+        let started = self.as_person(new.person, |mut tx| async move {
+            // It is held, so that its end is not written down before this is saved.
+            if tx.hold_app_session(new.app_session).await? {
                 return Ok((tx, false));
             }
             sqlx::query(
@@ -223,10 +219,14 @@ impl FrontChecks for Store {
             .bind(new.host)
             .bind(new.expires_at)
             .execute(tx.connection())
-            .await?;
+            .await
+            .map_err(Error::of_a_sign_in)?;
             Ok((tx, true))
-        })
-        .await
+        });
+        match started.await {
+            Err(Error::Reference) => Ok(false),
+            started => started,
+        }
     }
 }
 
@@ -668,7 +668,7 @@ mod tests {
             },
         ];
         for other in of_another {
-            assert_ne!(store.start_front_session(&other).await, Ok(true));
+            assert_eq!(store.start_front_session(&other).await, Ok(false));
         }
         let by = Acting::operator(a.organization);
         end_membership(store, &by, a.member.membership)

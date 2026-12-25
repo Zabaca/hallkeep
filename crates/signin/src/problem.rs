@@ -73,6 +73,10 @@ pub enum Problem {
     AppRequest {
         reference: String,
     },
+    /// An app sent someone here to sign out, and something is wrong with how it did.
+    AppSignOut {
+        reference: String,
+    },
     /// What someone was on the way to was finished, is too old, or was begun in another browser.
     RequestOver,
     /// Too much was tried from one place, or about one thing.
@@ -145,7 +149,8 @@ impl Problem {
             Self::Unreadable
             | Self::AppUnknown { .. }
             | Self::AppAddress { .. }
-            | Self::AppRequest { .. } => StatusCode::BAD_REQUEST,
+            | Self::AppRequest { .. }
+            | Self::AppSignOut { .. } => StatusCode::BAD_REQUEST,
             Self::RequestOver => StatusCode::GONE,
             Self::TooLong => StatusCode::PAYLOAD_TOO_LARGE,
             Self::TooManyTries { .. } => StatusCode::TOO_MANY_REQUESTS,
@@ -255,6 +260,11 @@ impl Problem {
                 "Hallkeep could not read what the app sent",
                 "Nothing is wrong with your sign-in, and there is nothing for you to change. Whoever looks after the app can put it right: it has to send its request in the address, or as a form of at most 16 KiB (application/x-www-form-urlencoded).",
             ),
+            Self::AppSignOut { .. } => (
+                "sign_out_request",
+                "The app could not sign you out here",
+                "Hallkeep could not take what the app sent, so nothing has ended. You did nothing wrong, and you can sign out of Hallkeep yourself. Whoever looks after the app can put it right.",
+            ),
             Self::RequestOver => (
                 "request_over",
                 "This sign-in is over",
@@ -305,7 +315,8 @@ impl Problem {
                 Self::PasskeyRefused { reference }
                 | Self::PersonDisabled { reference }
                 | Self::AppUnknown { reference }
-                | Self::AppRequest { reference } => Some(reference),
+                | Self::AppRequest { reference }
+                | Self::AppSignOut { reference } => Some(reference),
                 Self::Outage { reference, .. }
                 | Self::Failed { reference }
                 | Self::Told { reference, .. } => reference.as_deref(),

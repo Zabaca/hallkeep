@@ -13,7 +13,7 @@
 use std::pin::Pin;
 
 use hallkeep_core::{
-    AppId, Connections, FrontChecks, KeyStorage, RequestId, Sessions, SignIns, Try, Waiting,
+    AppId, Connections, FrontChecks, KeyStorage, RequestId, Sessions, SignIns, Tokens, Try, Waiting,
 };
 use time::OffsetDateTime;
 use tokio::task::JoinSet;
@@ -77,6 +77,28 @@ const CODE: Ask = |store, known| {
         assert!(matches!(taken, Ok(hallkeep_core::CodeTaken::Unknown)));
     })
 };
+const REFRESH: Ask = |store, known| {
+    Box::pin(async move {
+        let now = OffsetDateTime::now_utc();
+        let next = |salt: &[u8; 32]| *salt;
+        let refreshed = store
+            .refresh(known.app, known.owner, made_up(), next, made_up(), now)
+            .await;
+        assert_eq!(refreshed, Ok(hallkeep_core::Refreshed::Unknown));
+    })
+};
+const REFRESH_TOKEN: Ask =
+    |store, _| Box::pin(async move { assert_eq!(store.refresh_token(made_up()).await, Ok(None)) });
+const SIGN_IN: Ask = |store, known| {
+    Box::pin(async move {
+        let found = store.app_session(Uuid::now_v7(), known.owner).await;
+        assert_eq!(found, Ok(None));
+    })
+};
+const SIGN_OUT: Ask = |store, _| {
+    let now = OffsetDateTime::now_utc();
+    Box::pin(async move { assert_eq!(store.to_sign_out(made_up(), now).await, Ok(None)) })
+};
 const REQUEST: Ask = |store, _| {
     Box::pin(async move {
         let now = OffsetDateTime::now_utc();
@@ -108,7 +130,20 @@ const HELD: &[(&str, Held)] = &[
     ("oidc::codes", Together(&[CODE])),
     ("oidc::take_code", Together(&[CODE])),
     ("oidc::issue_code", Not("someone who was let in, in turn")),
-    ("oidc::app_session", Not("a token that we signed")),
+    ("oidc::app_sessions", Together(&[SIGN_IN])),
+    ("tokens::refresh", Together(&[REFRESH])),
+    ("tokens::refresh_rows", Together(&[REFRESH_TOKEN, REFRESH])),
+    ("tokens::forget_salts", Not("the program itself")),
+    ("sessions::to_sign_out", Together(&[SIGN_OUT])),
+    (
+        "sessions::start_session_after",
+        Not("someone whose passkey was good"),
+    ),
+    ("jobs::take_jobs", Not("the program itself")),
+    ("jobs::told_now", Not("the program itself")),
+    ("jobs::job_done", Not("the program itself")),
+    ("jobs::job_failed", Not("the program itself")),
+    ("jobs::note_given_up", Not("the program itself")),
     (
         "oidc::app_request_refused",
         Not("so many for each organization, and then counted into one: `Memory::is_noted`"),
@@ -154,6 +189,7 @@ const HELD: &[(&str, Held)] = &[
     ("manage::organizations", Not("the machine itself")),
     ("signing::check_key_ring", Not("the program itself")),
     ("signing::issuers", Not("the program itself")),
+    ("signing::past_signing_keys", Not("the program itself")),
     ("signing::change_signing_keys", Not("the program itself")),
     ("setup::read", Not("the program itself, as it starts")),
 ];

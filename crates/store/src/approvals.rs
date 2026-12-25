@@ -10,6 +10,7 @@ use crate::Store;
 use crate::error::Result;
 use crate::manage::role_in;
 use crate::scope::{InOrganization, Tx};
+use crate::tokens::Ended;
 
 impl Tx<InOrganization> {
     /// The keys that work, with their agents and the roles of those.
@@ -79,7 +80,7 @@ impl Approvals for Store {
                     ended.push(key);
                 }
             }
-            Ok((tx, ended))
+            Ok((tx, ended, Ended::no_access()))
         })
         .await
     }

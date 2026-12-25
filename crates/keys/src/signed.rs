@@ -7,7 +7,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use time::{Duration, OffsetDateTime};
 
-use crate::{KeySet, Signer, StaleKeys};
+use crate::{KeySet, PastKey, Signer, StaleKeys};
 
 /// No token is signed for longer. Retired signing keys are published for as long as this.
 pub const LONGEST_TOKEN: Duration = Duration::hours(24);
@@ -90,6 +90,13 @@ impl Read {
     fn claims<T: DeserializeOwned>(self) -> Result<T, CheckError> {
         serde_json::from_value(Value::Object(self.claims)).map_err(|_| CheckError::Malformed)
     }
+
+    /// With the audience beside them, for whoever takes a token of any app.
+    fn any<T: DeserializeOwned>(self) -> Result<(String, T), CheckError> {
+        let audience = self.claims.get("aud").and_then(Value::as_str);
+        let audience = audience.ok_or(CheckError::Malformed)?.to_owned();
+        Ok((audience, self.claims()?))
+    }
 }
 
 /// Set by [`Signer::sign`], or never used by us.
@@ -160,23 +167,7 @@ impl KeySet {
         if read.expired {
             return Err(CheckError::Expired);
         }
-        let audience = read.claims.get("aud").and_then(Value::as_str);
-        let audience = audience.ok_or(CheckError::Malformed)?.to_owned();
-        Ok((audience, read.claims()?))
-    }
-
-    /// The claims of an ID token that an app shows to say whom it means, which may have expired and
-    /// has to be right in everything else. It proves nothing about who shows it, so it lets nobody
-    /// in.
-    pub fn check_hint<T: DeserializeOwned>(
-        &self,
-        token: &str,
-        issuer: &str,
-        audience: &str,
-        now: OffsetDateTime,
-    ) -> Result<T, CheckError> {
-        self.read(token, TokenType::Id, issuer, Some(audience), now)?
-            .claims()
+        read.any()
     }
 
     /// Everything that is checked of any token, and whether it has expired. Without an audience, any
@@ -243,6 +234,33 @@ impl KeySet {
             ErrorKind::InvalidAudience => CheckError::WrongAudience,
             _ => CheckError::Malformed,
         })
+    }
+}
+
+/// Every signing key the issuer has had, also those that apps are shown no more. It knows an ID token
+/// of ours however old it is, and is good for nothing else: there is no way to check another token
+/// with it.
+#[derive(Clone, Debug)]
+pub struct KnownKeys(KeySet);
+
+impl KnownKeys {
+    /// What is published, with what no longer is.
+    pub fn new(published: &KeySet, past: &[PastKey]) -> Self {
+        let mut known = published.clone();
+        known.keys.keys.extend(past.iter().map(PastKey::jwk));
+        Self(known)
+    }
+
+    /// The audience and the claims of an ID token that an app shows to say whom it means. It may have
+    /// expired, and has to be right in everything else. The caller holds the audience against the app.
+    /// It proves nothing about who shows it, so it lets nobody in.
+    pub fn check_hint<T: DeserializeOwned>(
+        &self,
+        token: &str,
+        issuer: &str,
+        now: OffsetDateTime,
+    ) -> Result<(String, T), CheckError> {
+        self.0.read(token, TokenType::Id, issuer, None, now)?.any()
     }
 }
 
@@ -558,40 +576,75 @@ mod tests {
         };
         let claims = json!({"sub": "ann"});
         let token = fixture.signer.sign(&id, &claims, NOW, LIFETIME).unwrap();
-        let hint = |token: &str, issuer: &str, audience: &str, now| {
-            let read = fixture
-                .keys
-                .check_hint::<Claims>(token, issuer, audience, now);
-            read.map(|claims| claims.sub)
+        let known = KnownKeys::new(&fixture.keys, &[]);
+        let hint = |token: &str, issuer: &str, now| {
+            let read = known.check_hint::<Claims>(token, issuer, now);
+            read.map(|(audience, claims)| (audience, claims.sub))
         };
-        let (issuer, wiki) = (BINDING.issuer, BINDING.audience);
+        let issuer = BINDING.issuer;
         for now in [NOW, NOW + LIFETIME, NOW + Duration::HOUR] {
-            assert_eq!(hint(&token, issuer, wiki, now), Ok("ann".to_owned()));
+            let expected = ("wiki".to_owned(), "ann".to_owned());
+            assert_eq!(hint(&token, issuer, now), Ok(expected));
         }
+        let several = fixture.forge(&fixture.signer.key, |header, claims| {
+            header.typ = Some("JWT".to_owned());
+            claims["aud"] = json!(["wiki", "crm"]);
+        });
         for (refused, expected) in [
+            (hint(&fixture.token(), issuer, NOW), CheckError::WrongType),
             (
-                hint(&fixture.token(), issuer, wiki, NOW),
-                CheckError::WrongType,
-            ),
-            (
-                hint(&token, "https://a.example.com", wiki, NOW),
+                hint(&token, "https://a.example.com", NOW),
                 CheckError::WrongIssuer,
             ),
-            (hint(&token, issuer, "crm", NOW), CheckError::WrongAudience),
             (
-                hint(&token, issuer, wiki, NOW - Duration::HOUR),
+                hint(&token, issuer, NOW - Duration::HOUR),
                 CheckError::NotYetValid,
             ),
+            (hint(&several, issuer, NOW), CheckError::Malformed),
         ] {
             assert_eq!(refused, Err(expected));
         }
         let (message, _) = token.rsplit_once('.').unwrap();
         let (_, other) = fixture.token().rsplit_once('.').map(own).unwrap();
         let forged = format!("{message}.{other}");
-        assert_eq!(
-            hint(&forged, issuer, wiki, NOW),
-            Err(CheckError::BadSignature)
-        );
+        assert_eq!(hint(&forged, issuer, NOW), Err(CheckError::BadSignature));
+    }
+
+    /// The key that signed it is gone, and only its public half is there.
+    #[test]
+    fn a_hint_is_known_after_its_key_was_removed_and_a_strangers_is_not() {
+        for algorithm in [Algorithm::Rs256, Algorithm::Es256] {
+            let old = fixture(algorithm);
+            let id = Binding {
+                token_type: TokenType::Id,
+                ..BINDING
+            };
+            let claims = json!({"sub": "ann"});
+            let token = old.signer.sign(&id, &claims, NOW, LIFETIME).unwrap();
+            let new = key(&old.ring, algorithm, State::Active, 2);
+            let (published, _) = KeySet::published(&old.ring, &[new], ISSUER, NOW);
+            let past = PastKey {
+                id: old.stored.id,
+                algorithm,
+                public_key: old.stored.public_key.clone(),
+            };
+            let hint = |past: &[PastKey]| {
+                let known = KnownKeys::new(&published, past);
+                let read = known.check_hint::<Claims>(&token, BINDING.issuer, NOW);
+                read.map(|(_, claims)| claims.sub)
+            };
+            assert_eq!(hint(&[]), Err(CheckError::UnknownKey));
+            assert_eq!(hint(std::slice::from_ref(&past)), Ok("ann".to_owned()));
+            let another = PastKey {
+                public_key: fixture(algorithm).stored.public_key,
+                ..past.clone()
+            };
+            assert_eq!(hint(&[another]), Err(CheckError::BadSignature));
+            // It is not shown to apps, and no other token is taken for it.
+            assert_eq!(published.jwks(NOW).unwrap().keys.len(), 1);
+            let refused = published.check::<Claims>(&token, &id, NOW);
+            assert_eq!(refused, Err(CheckError::UnknownKey));
+        }
     }
 
     fn own((a, b): (&str, &str)) -> (String, String) {

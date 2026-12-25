@@ -2,7 +2,7 @@
 // wrote: Grafana. scripts/test-containers runs it, on a copy of those files.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, statSync } from "node:fs";
 import { connect } from "node:net";
 import { type Browser, expect, type Page, test } from "@playwright/test";
 import { Device, linkIn, setUpAt } from "./device.ts";
@@ -206,6 +206,60 @@ test("a key ring that was lost is put back from its copy, and people sign in aga
   await page.goto(`${hallkeep}/sign-in`);
   await page.getByRole("button", { name: "Use your passkey" }).click();
   await expect(page).toHaveTitle("Home · Northwind Dental");
+});
+
+/** As if Grafana had asked Hallkeep longer ago than a token lasts. It keeps that in its database,
+ * which has to be at rest for this. */
+async function timePasses() {
+  const file = `${checkout}/grafana.db`;
+  const there = "grafana:/var/lib/grafana/grafana.db";
+  // An open page of Grafana's connects again by itself, and would ask before the test does.
+  await page.goto("about:blank");
+  composeThere("stop", "grafana");
+  composeThere("cp", there, file);
+  const late = `const { Database } = require("bun:sqlite");
+    const { changes } = new Database(process.argv[1]).run(
+      "UPDATE user_external_session SET expires_at = datetime('now', '-1 minute')");
+    if (changes === 0) throw new Error("Grafana keeps no session");`;
+  run(checkout, "bun", ["-e", late, file]);
+  // In the container it is root's then, and Grafana is not root.
+  chmodSync(file, 0o666);
+  composeThere("cp", file, there);
+  composeThere("start", "grafana");
+  const up = () => page.request.get(`${grafana}/api/health`).then((answer) => answer.ok());
+  await expect.poll(() => up().catch(() => false), { timeout: 4 * 60_000 }).toBe(true);
+}
+
+test("Grafana asks again, and ends its session with someone's membership", async () => {
+  const made = compose(..."exec -T hallkeep hallkeep key create --owner --json".split(" "));
+  const hallkeepRun = (line: string) => command(JSON.parse(made).secret, ...line.split(" "));
+  hallkeepRun("access grant --app grafana --person robin@example.com");
+  hallkeepRun("group add-member grafana-admins --person robin@example.com");
+  composeThere("--profile", "grafana", "up", "--detach");
+  const up = () => page.request.get(`${grafana}/api/health`).then((answer) => answer.ok());
+  await expect.poll(() => up().catch(() => false), { timeout: 4 * 60_000 }).toBe(true);
+  await signInToGrafana();
+  expect(await whoGrafanaSees()).toMatchObject({ role: "Admin" });
+
+  const inHallkeep = (sql: string) => {
+    const psql = "exec -T postgres psql --username=hallkeep --quiet --tuples-only --no-align -c";
+    return compose(...psql.split(" "), sql).trim();
+  };
+  const asked = "SELECT count(*) FROM hallkeep.refresh_tokens WHERE used_at IS NOT NULL";
+  const user = () => page.request.get(`${grafana}/api/user`).then((answer) => answer.status());
+  expect(inHallkeep(asked)).toBe("0");
+  hallkeepRun("group remove-member grafana-admins --person robin@example.com");
+  await timePasses();
+  expect(await user()).toBe(200);
+  expect(inHallkeep(asked)).toBe("1");
+  // It takes no notice of the groups then, as README.md there says.
+  await page.goto(grafana);
+  expect(await whoGrafanaSees()).toMatchObject({ role: "Admin" });
+
+  await timePasses();
+  // Nothing in the command or the API ends a membership yet (ticket 13).
+  inHallkeep("UPDATE hallkeep.memberships SET ended_at = now()");
+  expect(await user()).toBe(401);
 });
 
 test("the image has no shell, runs as nobody in particular and writes nowhere", () => {

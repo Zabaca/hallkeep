@@ -286,6 +286,70 @@ impl SignIns for Store {
     }
 }
 
+/// What goes when its time is over, a thousand at a time where there can be many. What hangs on others
+/// is before them.
+const EXPIRED: [&str; 21] = [
+    "DELETE FROM setup_links WHERE expires_at < now()",
+    "DELETE FROM recovery_links WHERE expires_at < now()",
+    "DELETE FROM passkey_steps WHERE expires_at < now()",
+    "DELETE FROM pending_requests WHERE expires_at < now()",
+    "DELETE FROM created_once WHERE expires_at < now()",
+    // 10b
+    "DELETE FROM tries WHERE kept_until < now()",
+    // 12
+    "DELETE FROM email_codes WHERE expires_at < now()",
+    "DELETE FROM first_steps WHERE expires_at < now()",
+    // Begun, and never shown to work.
+    "DELETE FROM second_steps WHERE kind = 'totp' AND confirmed_at IS NULL
+        AND created_at < now() - interval '1 day'",
+    // 15
+    "DELETE FROM front_sessions WHERE expires_at < now()",
+    // 16
+    "DELETE FROM plans WHERE expires_at < now()",
+    // 17
+    "DELETE FROM approvals WHERE expires_at < now()",
+    // 18
+    "DELETE FROM sign_in_steps WHERE expires_at < now()",
+    // 11
+    "DELETE FROM jobs WHERE id IN (
+        SELECT id FROM jobs WHERE done_at < now() - interval '30 days' LIMIT 1000)",
+    // What waited for the app was told or given up long ago.
+    "DELETE FROM removed_apps WHERE removed_at < now() - interval '30 days'",
+    "DELETE FROM refresh_tokens WHERE hash IN (
+        SELECT hash FROM refresh_tokens WHERE expires_at < now() ORDER BY expires_at LIMIT 1000)",
+    // Sign-ins to apps, with all that hangs on them. A day after the end nobody asks about one.
+    "DELETE FROM app_sessions WHERE id IN (
+        SELECT id FROM app_sessions WHERE ended_at < now() - interval '1 day'
+        ORDER BY ended_at LIMIT 1000)",
+    // The app never fetched what the code was for, so it knows of no sign-in.
+    "DELETE FROM app_sessions WHERE id IN (
+        SELECT app_session_id FROM auth_codes
+        WHERE used_at IS NULL AND expires_at < now() - interval '1 hour'
+        ORDER BY expires_at LIMIT 1000)",
+    // Nobody ended these. Without the session no sign-out reaches them, and without a token the app
+    // has nothing of us that works.
+    "DELETE FROM app_sessions WHERE id IN (
+        SELECT s.id FROM app_sessions s
+        WHERE s.ended_at IS NULL AND s.created_at < now() - interval '30 days'
+            AND (s.session_id IS NULL OR EXISTS (
+                SELECT FROM sessions o WHERE o.id = s.session_id AND o.expires_at < now()))
+            AND NOT EXISTS (
+                SELECT FROM refresh_tokens t WHERE t.app_session_id = s.id
+                    AND t.used_at IS NULL AND t.revoked_at IS NULL AND t.expires_at > now())
+            AND NOT EXISTS (SELECT FROM front_sessions f WHERE f.app_session_id = s.id)
+        ORDER BY s.created_at LIMIT 1000)",
+    // Its policy says when nothing that came of one can still be in use. One that was never used goes
+    // with its sign-in, because it is how that is known.
+    "DELETE FROM auth_codes WHERE hash IN (
+        SELECT hash FROM auth_codes WHERE used_at IS NOT NULL AND expires_at < now()
+        ORDER BY expires_at LIMIT 1000)",
+    // Its policy keeps those that a sign-in still hangs on.
+    "DELETE FROM sessions WHERE id IN (
+        SELECT o.id FROM sessions o WHERE o.expires_at < now() AND NOT EXISTS (
+            SELECT FROM app_sessions s WHERE s.session_id = o.id AND s.ended_at IS NULL)
+        ORDER BY o.expires_at LIMIT 1000)",
+];
+
 /// What is done at the machine itself, and by the program on its own.
 impl Store {
     /// Keeps the hash of a new setup link. False when setup has been done, and then there is none.
@@ -351,46 +415,27 @@ impl Store {
         .await
     }
 
-    /// Removes links, passkey steps, requests, codes and what was created once, when their time is
-    /// over, and says how many.
+    /// Removes links, passkey steps, requests, codes, sessions, sign-ins to apps and what was created
+    /// once, when their time is over, and says how many.
     pub async fn remove_expired(&self) -> Result<u64> {
         // 10b. What is over goes also when this fails.
         let noted = self.note_refused().await;
-        let removed = self.system(System::Upkeep, |mut tx| async move {
-            let mut removed = 0;
-            for sql in [
-                "DELETE FROM setup_links WHERE expires_at < now()",
-                "DELETE FROM recovery_links WHERE expires_at < now()",
-                "DELETE FROM passkey_steps WHERE expires_at < now()",
-                "DELETE FROM pending_requests WHERE expires_at < now()",
-                "DELETE FROM created_once WHERE expires_at < now()",
-                // Its policy says when nothing that came of one can still be in use.
-                "DELETE FROM auth_codes WHERE expires_at < now()",
-                // 10b
-                "DELETE FROM tries WHERE kept_until < now()",
-                // 12
-                "DELETE FROM email_codes WHERE expires_at < now()",
-                "DELETE FROM first_steps WHERE expires_at < now()",
-                // Begun, and never shown to work.
-                "DELETE FROM second_steps WHERE kind = 'totp' AND confirmed_at IS NULL
-                    AND created_at < now() - interval '1 day'",
-                // 15
-                "DELETE FROM front_sessions WHERE expires_at < now()",
-                // 16
-                "DELETE FROM plans WHERE expires_at < now()",
-                // 17
-                "DELETE FROM approvals WHERE expires_at < now()",
-                // 18
-                "DELETE FROM sign_in_steps WHERE expires_at < now()",
-            ] {
-                removed += sqlx::query(sql)
-                    .execute(tx.connection())
-                    .await?
-                    .rows_affected();
+        let mut removed = 0;
+        for sql in EXPIRED {
+            // Each time in a transaction of its own, so that nobody waits for long behind it. What is
+            // more than a hundred of them goes the next time.
+            for _ in 0..100 {
+                let portion = self.system(System::Upkeep, |mut tx| async move {
+                    let gone = sqlx::query(sql).execute(tx.connection()).await?;
+                    Ok((tx, gone.rows_affected()))
+                });
+                let portion = portion.await?;
+                removed += portion;
+                if portion < 1000 {
+                    break;
+                }
             }
-            Ok((tx, removed))
-        });
-        let removed = removed.await?;
+        }
         noted.map(|()| removed)
     }
 
@@ -1056,15 +1101,80 @@ mod tests {
             .run(
                 "UPDATE setup_links SET expires_at = now(); UPDATE recovery_links SET
                 expires_at = now(); UPDATE passkey_steps SET expires_at = now();
-                UPDATE pending_requests SET expires_at = now()",
+                UPDATE pending_requests SET expires_at = now();
+                UPDATE refresh_tokens SET expires_at = now() WHERE hash = (SELECT min(hash::text)::bytea
+                    FROM refresh_tokens);
+                UPDATE jobs SET done_at = now() - interval '29 days' WHERE person_id IS NOT NULL;
+                UPDATE jobs SET done_at = now() - interval '31 days'
+                    WHERE organization_id = (SELECT min(id::text)::uuid FROM organizations)",
             )
             .await;
         store.keep_step(BROWSER, None, "{}", now()).await.unwrap();
         let people = fixture.database.value("SELECT count(*) FROM people").await;
         let removed = store.remove_expired().await.unwrap();
-        assert_eq!(removed, 3 + people.parse::<u64>().unwrap());
+        // One refresh token and one job among them.
+        assert_eq!(removed, 5 + people.parse::<u64>().unwrap());
         let steps = "SELECT count(*) FROM passkey_steps";
         assert_eq!(fixture.database.value(steps).await, "1");
+    }
+
+    /// More than one portion of each. Nobody ends most sign-ins to apps, and without this they would
+    /// stay for good.
+    #[tokio::test]
+    async fn sign_ins_to_apps_are_removed_once_nothing_can_come_of_them() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let like = a.member.app_session;
+        // Without a token or a code, and with a session of its own that is over.
+        let begin = async |count: usize, ended: &str, created: &str| {
+            let sql = format!(
+                "SET session_replication_role = replica;
+                WITH new AS (
+                    INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
+                        session_id, issuer_id, auth_time, methods, admission_id, created_at, ended_at)
+                    SELECT gen_random_uuid(), organization_id, app_id, membership_id, person_id,
+                        gen_random_uuid(), issuer_id, auth_time, methods, admission_id,
+                        now() - interval '{created}', now() - {ended}
+                    FROM app_sessions, generate_series(1, {count}) WHERE id = '{like}'
+                    RETURNING session_id, person_id)
+                INSERT INTO sessions (id, person_id, cookie_hash, expires_at)
+                SELECT session_id, person_id, sha256(session_id::text::bytea),
+                    now() - interval '1 day' FROM new"
+            );
+            fixture.database.run(sql).await;
+        };
+        let left = async || {
+            store.remove_expired().await.unwrap();
+            let left = "SELECT concat_ws(' ', (SELECT count(*) FROM app_sessions),
+                (SELECT count(*) FROM sessions WHERE expires_at < now()))";
+            fixture.database.value(left).await
+        };
+        assert_eq!(left().await, "8 0");
+        begin(2500, "interval '25 hours'", "26 hours").await;
+        begin(1, "interval '23 hours'", "40 days").await;
+        begin(2500, "NULL::interval", "31 days").await;
+        begin(1, "NULL::interval", "29 days").await;
+        // Of the two that stay, one has not ended, and so its session stays too.
+        assert_eq!(left().await, "10 1");
+
+        // Nor does one go whose app has something that works, however old it is.
+        let sql = format!(
+            "SET session_replication_role = replica;
+            UPDATE sessions SET expires_at = now() - interval '1 day';
+            UPDATE app_sessions SET created_at = now() - interval '31 days';
+            UPDATE auth_codes SET used_at = coalesce(used_at, now());
+            DELETE FROM refresh_tokens WHERE app_session_id NOT IN ('{like}', '{}');
+            DELETE FROM front_sessions WHERE app_session_id <> '{}';
+            UPDATE refresh_tokens SET used_at = now() WHERE app_session_id <> '{like}'",
+            a.admin.app_session, a.shared.app_session
+        );
+        fixture.database.run(sql).await;
+        left().await;
+        let stay =
+            "SELECT count(*) || ' ' || bool_and(id IN (SELECT app_session_id FROM refresh_tokens
+                WHERE used_at IS NULL UNION SELECT app_session_id FROM front_sessions))
+            FROM app_sessions WHERE ended_at IS NULL";
+        assert_eq!(fixture.database.value(stay).await, "2 true");
     }
 
     #[tokio::test]

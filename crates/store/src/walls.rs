@@ -18,10 +18,11 @@ use crate::testing::{Fixture, Member, Side, TestDatabase, TestLogin};
 const WHO_MAY: &str = "
 table             | a    | in a | was  | join | system
 access            | siud | s    |      |      |
+admissions        |      | s    | s    |      |
 agents            | siud |      |      |      |
 app_offers        | siud |      |      |      |
 app_organizations | siud | s    |      |      | find_app s
-app_sessions      | su   | siu  | su   |      | find_token s
+app_sessions      | su   | siu  | su   |      | find_token s, upkeep sd
 approvals         | siu  |      |      |      |
 apps              | siud | s    |      |      | find_app s
 audit_log         | si   | i    | i    |      | operator si, upkeep si
@@ -31,7 +32,7 @@ created_once      | siud |      |      |      |
 email_codes       |      |      |      |      | sign_in siu
 first_steps       |      |      |      |      | sign_in sid
 front_checks      | siud |      |      |      | find_app s
-front_sessions    | s    | si   | s    |      | find_token s
+front_sessions    | s    | si   | s    |      | find_token s, upkeep s
 group_members     | siud | s    |      |      |
 groups            | siud | s    |      |      |
 invitation_groups | siud |      |      |      |
@@ -45,6 +46,7 @@ mail_settings     | siud |      |      |      | jobs s
 managed           | siud |      |      |      |
 membership_roles  | siud | s    |      |      | operator s
 memberships       | su   | s    | s    | i    | operator s
+not_told          | siud |      |      |      | jobs s
 oidc_connections  | siud |      |      |      | find_app s
 organizations     | su   | s    |      |      | setup si, operator si, upkeep s
 passkey_steps     |      |      |      |      | sign_in sid
@@ -56,6 +58,7 @@ person_emails     |      | siud | siud |      | operator su, find_person s
 plans             | siu  |      |      |      |
 recovery_links    |      | su   | su   |      | operator i, find_person s, jobs i
 refresh_tokens    | su   | siu  | su   |      | find_token s, upkeep s
+removed_apps      |      |      |      |      | upkeep sd
 roles             | siud | s    |      |      | operator s
 second_steps      |      | siud | siud |      |
 session_proofs    |      | si   | si   |      |
@@ -63,6 +66,7 @@ sessions          |      | siu  | siu  |      | find_session s
 setup_links       |      |      |      |      | setup siu
 sign_in_steps     | si   | i    |      |      |
 signing_keys      |      |      |      |      | signing siud
+silent_lines      |      |      |      |      | jobs siud
 subjects          | s    | si   | s    |      |
 tries             |      |      |      |      | tries siud
 ";
@@ -680,11 +684,12 @@ async fn an_ended_membership_holds_nothing_and_begins_again_only_by_joining() {
     let held = "SELECT (SELECT count(*) FROM membership_roles WHERE membership_id = m.id) || ' '
             || (SELECT count(*) FROM group_members WHERE membership_id = m.id) || ' '
             || (SELECT count(*) FROM access WHERE membership_id = m.id) || ' '
-            || (SELECT count(*) FROM app_sessions WHERE membership_id = m.id AND ended_at IS NULL)
+            || (SELECT count(*) FROM app_sessions s
+                WHERE membership_id = m.id AND NOT sign_in_is_over(s))
             || ' ' || (SELECT count(*) FROM auth_codes c JOIN app_sessions s ON s.id = app_session_id
-                WHERE membership_id = m.id AND used_at IS NULL) || ' '
+                WHERE membership_id = m.id AND used_at IS NULL AND NOT sign_in_is_over(s)) || ' '
             || (SELECT count(*) FROM refresh_tokens t JOIN app_sessions s ON s.id = app_session_id
-                WHERE membership_id = m.id AND revoked_at IS NULL)
+                WHERE membership_id = m.id AND revoked_at IS NULL AND NOT sign_in_is_over(s))
         FROM memberships m WHERE m.id = ";
     let held = format!("{held}'{member}'");
     assert_eq!(text(&mut superuser, held.clone()).await, ["1 1 1 1 1 1"]);
@@ -764,6 +769,16 @@ async fn an_ended_membership_holds_nothing_and_begins_again_only_by_joining() {
     for sql in old {
         assert_eq!(attempt(store, own, sql.clone()).await, wall, "{sql}");
     }
+    // Access is not among what comes back by itself.
+    let anew = attempt(store, own, sign_in_to_app(&a.admin)).await;
+    assert_eq!(anew, refused);
+    let access = format!(
+        "INSERT INTO access (id, organization_id, app_id, membership_id)
+        VALUES (gen_random_uuid(), '{id}', '{}', '{member}')",
+        a.app
+    );
+    assert_eq!(attempt(store, org, access.clone()).await, Ok(1));
+    superuser.execute(AssertSqlSafe(access)).await.unwrap();
     let anew = attempt(store, own, sign_in_to_app(&a.admin)).await;
     assert_eq!(anew, Ok(1));
 }
@@ -813,7 +828,8 @@ fn add_token(member: &Member) -> String {
     )
 }
 
-/// Of ending something and adding to it at once, one waits for the other.
+/// Of ending something and adding to it at once, one waits for the other, or what was added is worth
+/// nothing.
 #[tokio::test]
 async fn what_is_being_ended_is_given_nothing_meanwhile() {
     let fixture = Fixture::create().await;
@@ -857,14 +873,34 @@ async fn what_is_being_ended_is_given_nothing_meanwhile() {
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
             ending.commit().await.unwrap();
         });
-        assert_eq!(added, Err(TRIGGER.to_owned()), "{add}");
+        let mut superuser = fixture.database.superuser().await;
+        // Nobody who takes access away waits for a sign-in to it that is in use. What is added to one
+        // in that moment is worth nothing, because the sign-in is over.
+        let is_over = "SELECT sign_in_is_over(s)::text FROM app_sessions s WHERE s.id = ";
+        let is_over = text(
+            &mut superuser,
+            format!("{is_over}'{}'", a.member.app_session),
+        )
+        .await;
+        let expected = if end == &membership && add.contains("app_session_id") {
+            assert_eq!(is_over, ["true"], "{add}");
+            Ok(1)
+        } else {
+            Err(TRIGGER.to_owned())
+        };
+        assert_eq!(added, expected, "{add}");
 
         // As it was, for the next one.
-        let mut superuser = fixture.database.superuser().await;
-        let undo = "SET session_replication_role = replica;
+        let undo = format!(
+            "SET session_replication_role = replica;
             UPDATE memberships SET ended_at = NULL; UPDATE app_sessions SET ended_at = NULL;
-            UPDATE agents SET ended_at = NULL";
-        superuser.execute(undo).await.unwrap();
+            UPDATE agents SET ended_at = NULL;
+            INSERT INTO group_members (organization_id, group_id, membership_id)
+                VALUES ('{}', '{}', '{}') ON CONFLICT DO NOTHING;
+            UPDATE admissions SET ended_at = NULL",
+            a.organization, a.group, a.member.membership
+        );
+        superuser.execute(AssertSqlSafe(undo)).await.unwrap();
     }
 }
 
@@ -926,7 +962,7 @@ async fn work_waits_through_the_closing_of_an_app_and_only_once() {
     let (a, store) = (&fixture.a, &fixture.store);
     let org = organization(a.organization);
     let mut superuser = fixture.database.superuser().await;
-    let waiting = "SELECT count(*)::text FROM jobs WHERE organization_id IS NOT NULL";
+    let waiting = "SELECT count(*)::text FROM jobs WHERE kind = 'sign_out'";
     assert_eq!(text(&mut superuser, waiting.into()).await, ["2"]);
     for close in ["DELETE FROM app_organizations", "DELETE FROM apps"] {
         superuser.execute(close).await.unwrap();
@@ -1424,8 +1460,18 @@ async fn a_purpose_finds_only_what_it_is_for() {
     let fixture = Fixture::create().await;
     let store = &fixture.store;
     let mut superuser = fixture.database.superuser().await;
+    // A session that is over by its time stays while a sign-in to an app hangs on it.
+    let sql = "DELETE FROM sessions";
+    let past = "UPDATE sessions SET expires_at = now() - interval '1 second'
+        WHERE id = (SELECT session_id FROM app_sessions WHERE ended_at IS NULL LIMIT 1)";
+    let end = "UPDATE app_sessions SET ended_at = now()
+        WHERE ended_at IS NULL AND session_id IN (SELECT id FROM sessions WHERE expires_at < now())";
+    for (change, goes) in [("SELECT", 0), (past, 0), (end, 1)] {
+        superuser.execute(change).await.unwrap();
+        let gone = attempt(store, system(System::Upkeep), sql.into()).await;
+        assert_eq!(gone, Ok(goes), "{change}");
+    }
     let expired = [
-        "sessions",
         "refresh_tokens",
         "setup_links",
         "recovery_links",

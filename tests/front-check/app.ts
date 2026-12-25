@@ -1,11 +1,20 @@
 // An app that knows nothing of sign-in. It says exactly what reached it, byte for byte, which no server
 // that reads HTTP for us would, and it speaks as a WebSocket when asked to.
 
+import type { Socket } from "bun";
 import { createHash } from "node:crypto";
 
 interface Heard {
   text: string;
   open: boolean;
+  /** What is still to be sent. */
+  rest: Uint8Array;
+}
+
+/** A long answer is taken in parts, each when there is room for it. */
+function send(socket: Socket<Heard>, bytes: Uint8Array | string = "") {
+  const all = Buffer.concat([socket.data.rest, typeof bytes === "string" ? Buffer.from(bytes, "latin1") : bytes]);
+  socket.data.rest = all.subarray(Math.max(0, socket.write(all)));
 }
 
 function frame(text: string): Uint8Array {
@@ -18,12 +27,15 @@ Bun.listen<Heard>({
   port: 3000,
   socket: {
     open(socket) {
-      socket.data = { text: "", open: false };
+      socket.data = { text: "", open: false, rest: new Uint8Array() };
+    },
+    drain(socket) {
+      send(socket);
     },
     data(socket, bytes) {
       const heard = socket.data;
       if (heard.open) {
-        socket.write(frame("still here"));
+        send(socket, frame("still here"));
         return;
       }
       heard.text += Buffer.from(bytes).toString("latin1");
@@ -46,17 +58,18 @@ Bun.listen<Heard>({
         const accept = createHash("sha1")
           .update(`${one("sec-websocket-key")}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
           .digest("base64");
-        socket.write(
+        send(
+          socket,
           `HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: upgrade\r\nx-reached: app\r\nsec-websocket-accept: ${accept}\r\n\r\n`,
         );
-        socket.write(frame("hello"));
+        send(socket, frame("hello"));
         return;
       }
       const said = JSON.stringify({ method, target, headers, body });
       const shown = method === "HEAD" ? "" : said;
-      socket.write(
+      send(
+        socket,
         `HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nx-reached: app\r\ncontent-length: ${said.length}\r\n\r\n${shown}`,
-        "latin1",
       );
     },
   },

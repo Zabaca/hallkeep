@@ -106,6 +106,10 @@ pub enum PageProblem {
     Unreadable {
         reference: String,
     },
+    /// An app sent someone to sign out, and something is wrong with how it did. Nothing was ended.
+    SignOut {
+        reference: String,
+    },
     /// The request was answered, is too old, or was begun in another browser.
     RequestOver,
     /// Too many sign-ins were begun from one place.

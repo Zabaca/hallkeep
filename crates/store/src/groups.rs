@@ -9,6 +9,7 @@ use sqlx::postgres::PgRow;
 use crate::error::{Error, Result, Taken};
 use crate::manage::{id_and_name, listed, missing, rows_of};
 use crate::scope::{InOrganization, Tx};
+use crate::tokens::{Ended, Gives};
 
 fn read(row: &PgRow) -> Result<Group> {
     Ok(Group {
@@ -119,12 +120,14 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
-    /// False when they were not in it.
+    /// None when they were not in it.
     pub(crate) async fn remove_group_member(
         &mut self,
         group: GroupId,
         member: MembershipId,
-    ) -> Result<bool> {
+    ) -> Result<Option<Ended>> {
+        let ended = self.end_what_rests_on(Gives::GroupMember(group, member));
+        let ended = ended.await?;
         let removed = sqlx::query(
             "DELETE FROM group_members
             WHERE organization_id = $1 AND group_id = $2 AND membership_id = $3",
@@ -134,17 +137,18 @@ impl Tx<InOrganization> {
         .bind(member.as_uuid())
         .execute(self.connection())
         .await?;
-        Ok(removed.rows_affected() == 1)
+        Ok((removed.rows_affected() == 1).then_some(ended))
     }
 
-    /// Removes the group with the access given to it. False when there is no such group here.
-    pub(crate) async fn remove_group(&mut self, id: GroupId) -> Result<bool> {
+    /// Removes the group with the access given to it. None when there is no such group here.
+    pub(crate) async fn remove_group(&mut self, id: GroupId) -> Result<Option<Ended>> {
+        let ended = self.end_what_rests_on(Gives::Group(id)).await?;
         let removed = sqlx::query("DELETE FROM groups WHERE organization_id = $1 AND id = $2")
             .bind(self.organization())
             .bind(id.as_uuid())
             .execute(self.connection())
             .await?;
-        Ok(removed.rows_affected() == 1)
+        Ok((removed.rows_affected() == 1).then_some(ended))
     }
 }
 
@@ -203,8 +207,8 @@ mod tests {
             .store
             .in_organization(a, |mut tx| async move {
                 let found = tx.group(by_name).await?;
-                let removed = tx.remove_group(created.id).await?;
-                let again = tx.remove_group(created.id).await?;
+                let removed = tx.remove_group(created.id).await?.is_some();
+                let again = tx.remove_group(created.id).await?.is_some();
                 Ok((tx, (found, removed, again)))
             })
             .await
@@ -228,7 +232,7 @@ mod tests {
         let answer = store
             .in_organization(a.organization, |mut tx| async move {
                 let found = tx.group(&Ref::Id(theirs)).await;
-                let removed = tx.remove_group(theirs).await?;
+                let removed = tx.remove_group(theirs).await?.is_some();
                 Ok((tx, (found, removed)))
             })
             .await

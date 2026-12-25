@@ -56,13 +56,29 @@ impl Back {
             query.append_pair("state", state);
         }
         query.append_pair("iss", &self.issuer);
-        let joint = match self.address.split_once('?') {
-            None => "?",
-            Some((_, "")) => "",
-            Some(_) => "&",
-        };
-        format!("{}{joint}{}", self.address, query.finish())
+        joined(&self.address, &query.finish())
     }
+}
+
+fn joined(address: &str, query: &str) -> String {
+    let joint = match address.split_once('?') {
+        None => "?",
+        Some((_, "")) => "",
+        Some(_) => "&",
+    };
+    format!("{address}{joint}{query}")
+}
+
+/// Where someone goes back to who signed out by way of an app, if the app has registered it: compared
+/// as the text it is, for every app. The app gets its `state` back and nothing else.
+pub fn after_sign_out(app: &ConnectedApp, sent: &str, state: Option<&str>) -> Option<String> {
+    let address = app.logout_addresses.iter().find(|own| *own == sent)?;
+    let Some(state) = state else {
+        return Some(address.clone());
+    };
+    let mut query = form_urlencoded::Serializer::new(String::new());
+    query.append_pair("state", state);
+    Some(joined(address, &query.finish()))
 }
 
 #[cfg(test)]
@@ -85,7 +101,9 @@ mod tests {
             secret: (!public).then_some([0; 32]),
             pkce_required: true,
             redirect_addresses: registered.iter().map(|one| (*one).to_owned()).collect(),
+            logout_addresses: Vec::new(),
             groups_in_id_token: false,
+            offline_access: false,
         }
     }
 
@@ -177,6 +195,63 @@ mod tests {
         let with_secret = app(&registered, false);
         assert!(is_allowed(&with_secret, "http://127.0.0.1/callback"));
         assert!(!is_allowed(&with_secret, "http://127.0.0.1:1/callback"));
+    }
+
+    /// Refusal R7. Each differs from what is registered in one thing.
+    #[test]
+    fn after_signing_out_someone_goes_only_to_an_address_that_is_registered_for_it() {
+        for public in [false, true] {
+            let app = ConnectedApp {
+                logout_addresses: vec![
+                    "https://wiki.example.com/bye".to_owned(),
+                    "https://wiki.example.com/bye?a=b".to_owned(),
+                    "http://127.0.0.1/bye".to_owned(),
+                ],
+                ..app(&[REGISTERED], public)
+            };
+            let back = |sent, state| after_sign_out(&app, sent, state);
+            for (sent, state, whole) in [
+                (
+                    "https://wiki.example.com/bye",
+                    None,
+                    "https://wiki.example.com/bye",
+                ),
+                (
+                    "https://wiki.example.com/bye",
+                    Some("a&b=c#"),
+                    "https://wiki.example.com/bye?state=a%26b%3Dc%23",
+                ),
+                (
+                    "https://wiki.example.com/bye?a=b",
+                    Some("x"),
+                    "https://wiki.example.com/bye?a=b&state=x",
+                ),
+            ] {
+                assert_eq!(back(sent, state).as_deref(), Some(whole));
+            }
+            for sent in [
+                "",
+                // Where a sign-in goes back to is another list.
+                REGISTERED,
+                "https://wiki.example.com/bye/",
+                "https://wiki.example.com/bye?",
+                "https://wiki.example.com/bye?a=c",
+                "https://wiki.example.com/bye#",
+                "https://wiki.example.com/Bye",
+                "https://WIKI.example.com/bye",
+                "http://wiki.example.com/bye",
+                "https://wiki.example.com:443/bye",
+                "https://other.example.com/bye",
+                "https://wiki.example.com@other.example.com/bye",
+                // Nor is the port free, not even for an app without a secret.
+                "http://127.0.0.1:8000/bye",
+                "//wiki.example.com/bye",
+                " https://wiki.example.com/bye",
+            ] {
+                assert_eq!(back(sent, None), None, "{sent:?}");
+                assert_eq!(back(sent, Some("x")), None, "{sent:?}");
+            }
+        }
     }
 
     #[test]

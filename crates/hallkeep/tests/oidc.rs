@@ -4,6 +4,7 @@
 #![cfg(test)]
 #![allow(clippy::string_slice, reason = "a test may panic")]
 
+mod ended;
 mod support;
 
 use std::collections::BTreeMap;
@@ -327,10 +328,18 @@ async fn an_app_signs_someone_in_knowing_only_the_issuer() {
         "iat",
         "iss",
         "nonce",
+        "organization",
         "sid",
         "sub",
     ];
     assert_eq!(names, expected);
+    for name in names {
+        assert!(listed("claims_supported", &name), "{name}");
+    }
+    let through = "SELECT json_build_object('id', id, 'name', name) FROM organizations";
+    let through = server.database.value(through).await;
+    let through: Value = serde_json::from_str(&through).unwrap();
+    assert_eq!(id["organization"], through);
 
     let access = claims(&server, &app, &tokens["access_token"], "at+jwt").await;
     assert_eq!((&access["sub"], &access["sid"]), (&id["sub"], &id["sid"]));
@@ -340,7 +349,9 @@ async fn an_app_signs_someone_in_knowing_only_the_issuer() {
     let told = userinfo(&server, &tokens["access_token"]).await;
     assert_eq!(told.status, 200, "{}", told.body);
     // Setup did not check the address, so there is none to tell.
-    let expected = json!({ "sub": id["sub"], "name": "Robin Vega", "groups": [], "roles": [] });
+    let expected = json!({
+        "sub": id["sub"], "name": "Robin Vega", "groups": [], "roles": [], "organization": through,
+    });
     assert_eq!(told.json(), expected);
     let token = tokens["access_token"].as_str().unwrap();
     let form = [("access_token", token)];
@@ -354,7 +365,7 @@ async fn an_app_signs_someone_in_knowing_only_the_issuer() {
     assert_eq!(second["sub"], id["sub"]);
     assert_ne!(second["sid"], id["sid"]);
     let told = userinfo(&server, &again["access_token"]).await.json();
-    assert_eq!(told, json!({ "sub": id["sub"] }));
+    assert_eq!(told, json!({ "sub": id["sub"], "organization": through }));
     // It is not Hallkeep's own id, which an organization could compare with another's.
     let own = server.database.value("SELECT id FROM people").await;
     assert_ne!(id["sub"], own.as_str());
@@ -728,11 +739,10 @@ async fn a_code_counts_once_in_time_and_for_its_own_app() {
         (&json!("code_of_another_app"), &me)
     );
     assert_eq!(said["sign_in"], sid(&tokens).await);
-    let said = noted(&server, &none).await;
-    assert_eq!(
-        (&said["why"], &said["by"]),
-        (&json!("code_unknown"), &Value::Null)
-    );
+    // Anybody can make one up, so nothing is written of it.
+    assert_eq!(none.json().get("reference"), None);
+    let unknown = "SELECT count(*) FROM audit_log WHERE details ->> 'why' LIKE '%unknown'";
+    assert_eq!(server.database.value(unknown).await, "0");
 
     // Late.
     let late = code().await;
@@ -862,8 +872,8 @@ async fn an_app_proves_that_it_is_that_app() {
         assert!(page.header("www-authenticate").starts_with("Basic"));
         said.push(page.json()["error_description"].clone());
     }
-    // Whether there is such an app is not told.
-    assert_eq!(said[2], said[4]);
+    // Whether there is such an app is not told, nor whether it is one without a secret.
+    assert_eq!((&said[2], &said[2]), (&said[4], &said[7]));
     // In the form it is as good as in the header, and the code was not spoiled by any of that.
     let sent = [("client_id", id), ("client_secret", secret.as_str())];
     let sent = wiki.exchanges(&code, &sent);
@@ -902,20 +912,24 @@ async fn an_app_gets_nothing_for_someone_who_may_not_open_it() {
             "INSERT INTO access (id, organization_id, app_id, membership_id)
             SELECT gen_random_uuid(), a.organization_id, a.id, m.id FROM apps a, memberships m",
             "You do not have access to Wiki",
+            false,
         ),
         (
             "UPDATE apps SET disabled_at = now()",
             "UPDATE apps SET disabled_at = NULL",
             "Wiki is turned off",
+            // This is for good, so that no sign-in comes back with the app.
+            true,
         ),
         // Refusal R22: a proof that the organization asks for is missing.
         (
             r#"UPDATE organizations SET rules = '{"methods": ["outside_login"]}'"#,
             "UPDATE organizations SET rules = '{}'",
             "Wiki asks for another way to sign in",
+            false,
         ),
     ];
-    for (takes, gives, says) in ways {
+    for (takes, gives, says, is_over) in ways {
         let mut browser = browser.clone();
         let code = app.code(&browser.get(&app.asking(&[])).await);
         let before = app.code(&browser.get(&app.asking(&[])).await);
@@ -946,7 +960,12 @@ async fn an_app_gets_nothing_for_someone_who_may_not_open_it() {
 
         let page = app.exchange(&server, &code, &[]).await;
         assert_eq!(refused(&page), (400, "invalid_grant".to_owned()));
-        assert_eq!(noted(&server, &page).await["kind"], "app_refused");
+        let said = noted(&server, &page).await;
+        if is_over {
+            assert_eq!(said["why"], "code_over");
+        } else {
+            assert_eq!(said["kind"], "app_refused");
+        }
         let page = userinfo(&server, &tokens["access_token"]).await;
         assert_eq!(refused(&page), (401, "invalid_token".to_owned()));
 
@@ -954,7 +973,9 @@ async fn an_app_gets_nothing_for_someone_who_may_not_open_it() {
         // The one that was asked about is finished once they may.
         let page = browser.get(&path).await.onward();
         app.code(&browser.get(&page).await);
-        assert_eq!(userinfo(&server, &tokens["access_token"]).await.status, 200);
+        let expected = if is_over { 401 } else { 200 };
+        let page = userinfo(&server, &tokens["access_token"]).await;
+        assert_eq!(page.status, expected);
     }
 
     for (mut browser, ends, error, onward) in [
@@ -1032,6 +1053,48 @@ async fn access_that_is_lost_while_an_app_asks_is_gone() {
     assert_eq!(refused(&page), (401, "invalid_token".to_owned()));
 }
 
+/// Whoever opens an app in the moment that it is closed reads why it does not open.
+#[tokio::test]
+async fn an_app_that_is_closed_while_someone_opens_it_says_so() {
+    let server = Server::start().await;
+    let (browser, _) = server.set_up().await;
+    for (quietly, name) in [(false, "Wiki"), (true, "Crm")] {
+        let app = connect(&server, name, true).await;
+        // Whoever is let in waits for their own row before they get a code, and it is closed by then.
+        let closes = format!(
+            "BEGIN; SELECT FROM people FOR UPDATE; SELECT pg_advisory_xact_lock(11);
+            DO $$ BEGIN FOR tries IN 1..1000 LOOP
+                PERFORM pg_stat_clear_snapshot();
+                EXIT WHEN EXISTS (SELECT FROM pg_stat_activity
+                    WHERE datname = current_database() AND wait_event_type = 'Lock');
+                PERFORM pg_sleep(0.01);
+            END LOOP; END $$;
+            DELETE FROM app_organizations WHERE app_id = '{}'; COMMIT",
+            app.id
+        );
+        let mut browser = browser.clone();
+        let prompt = if quietly { "none" } else { "" };
+        let opens = async {
+            let closed = "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database
+                WHERE d.datname = current_database() AND l.locktype = 'advisory'
+                    AND l.classid = 0 AND l.objid = 11";
+            while server.database.value(closed).await == "0" {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            browser.get(&app.asking(&[("prompt", prompt)])).await
+        };
+        let ((), page) = tokio::join!(server.database.run(closes), opens);
+        if quietly {
+            assert_eq!(app.error(&page), "access_denied");
+            continue;
+        }
+        let to = page.onward();
+        assert!(to.starts_with("/no-access?request="), "{to}");
+        let page = browser.get(&to).await;
+        assert!(page.body.contains("You do not have access to Wiki"));
+    }
+}
+
 /// The code is used up by then, and using one twice ends the sign-in. So the app is not told to try
 /// again.
 #[tokio::test]
@@ -1071,6 +1134,10 @@ impl hallkeep_oidc::Pages for NoPages {
     }
 
     fn choose(&self, _: hallkeep_oidc::Choosing) -> Response {
+        StatusCode::IM_A_TEAPOT.into_response()
+    }
+
+    fn signed_out(&self, _: hallkeep_oidc::SignedOut) -> Response {
         StatusCode::IM_A_TEAPOT.into_response()
     }
 }
@@ -1711,6 +1778,7 @@ async fn groups_of_an_organization_that_does_not_own_the_app_are_not_told() {
                 assert_eq!(claims.get("groups"), groups.as_ref(), "{claims}");
                 // The app's own, which nobody but its owner makes.
                 assert_eq!(claims["roles"], json!(["editor"]));
+                assert_eq!(claims["organization"]["id"], **through);
             }
         }
     }
@@ -1772,6 +1840,7 @@ async fn a_page_of_an_app_may_read_what_is_for_apps_and_nothing_else() {
         "/.well-known/openid-configuration",
         "/oauth/keys",
         "/oauth/token",
+        "/oauth/revoke",
         "/oauth/userinfo",
     ];
     for path in for_apps {
@@ -1803,6 +1872,8 @@ async fn a_page_of_an_app_may_read_what_is_for_apps_and_nothing_else() {
     for path in [
         "/oauth/authorize",
         "/oauth/continue",
+        "/oauth/sign-out",
+        "/oauth/introspect",
         "/sign-in",
         "/apps",
         "/console",

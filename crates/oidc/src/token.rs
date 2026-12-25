@@ -1,4 +1,4 @@
-//! Where an app exchanges its code for tokens.
+//! Where an app exchanges its code for tokens, and a refresh token for new ones: see `refresh`.
 
 use axum::extract::rejection::RawFormRejection;
 use axum::extract::{RawForm, State};
@@ -8,10 +8,12 @@ use axum::{Extension, Json};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use hallkeep_core::{
-    Attempt, CameFrom, CodeRow, CodeTaken, ConnectedApp, Granted, RequestFault, Try, decide_again,
+    AppSignIn, Attempt, CameFrom, CodeRow, CodeTaken, ConnectedApp, Granted, RequestFault, Try,
+    decide_again,
 };
 use hallkeep_keys::{
-    Binding, Keys, TokenHash, TokenKind, TokenType, code_challenge, new_reference, token_half_hash,
+    Binding, Keys, RandomToken, TokenHash, TokenKind, TokenType, code_challenge, new_reference,
+    token_half_hash,
 };
 use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
@@ -19,7 +21,7 @@ use tokio::time::{Instant, sleep_until};
 use url::form_urlencoded;
 use uuid::Uuid;
 
-use crate::claims::{how, tell};
+use crate::claims::{OFFLINE, how, tell};
 use crate::parameters::Parameters;
 use crate::problem::{AppProblem, Failed, Wrong};
 use crate::{App, Pages, Storage, TOKEN_LASTS};
@@ -36,7 +38,12 @@ pub const PARAMETERS: &[&str] = &[
     "code_verifier",
     "client_id",
     "client_secret",
+    "refresh_token",
+    "scope",
 ];
+
+/// What an app can exchange for tokens.
+pub const GRANTS: [&str; 2] = ["authorization_code", "refresh_token"];
 
 /// How an app says who it is, once in the header or once in the form.
 #[derive(Debug, PartialEq, Eq)]
@@ -111,6 +118,13 @@ fn wrong_code(why: RequestFault, detail: &str) -> Wrong {
     Wrong::new(why, "invalid_grant", detail)
 }
 
+fn code_over() -> Wrong {
+    wrong_code(
+        RequestFault::CodeOver,
+        "The sign-in that this code was for has ended. Begin again with a new sign-in.",
+    )
+}
+
 /// Holds what the app sends against what the code was made for. PKCE is for both or neither: a
 /// verifier for a code without a challenge means that someone took the challenge out on the way.
 fn fits(code: &CodeRow, redirect_address: &str, verifier: Option<&str>) -> Result<(), Wrong> {
@@ -143,29 +157,24 @@ pub async fn exchange<S: Storage, P: Pages>(
     sent: Result<RawForm, RawFormRejection>,
 ) -> Result<Response, AppProblem> {
     let issuer = app.issuer().await?.ok_or(AppProblem::NotSetUp)?;
-    let Ok(RawForm(sent)) = sent else {
-        let detail =
-            "The request has to be a form of at most 16 KiB, as application/x-www-form-urlencoded.";
-        return Err(app.wrong(None, Wrong::unreadable(detail)).await);
-    };
-    let sent = Parameters::read(&sent, PARAMETERS);
-    if let Err(wrong) = sent.whole() {
-        return Err(app.wrong(None, wrong).await);
-    }
+    let sent = app.read(sent, PARAMETERS).await?;
     let caller = app.caller(from, &headers, &sent).await?;
     let refuse = |wrong| app.wrong(Some(&caller), wrong);
     match sent.get("grant_type") {
         Some("authorization_code") => {}
+        Some("refresh_token") => {
+            let tokens = app.refresh(&issuer, &caller, &sent).await?;
+            return Ok(Json(tokens).into_response());
+        }
         None => {
-            let detail = "The parameter grant_type is missing. Send grant_type=authorization_code.";
+            let detail = "The parameter grant_type is missing. Send grant_type=authorization_code, or refresh_token.";
             return Err(refuse(Wrong::unreadable(detail)).await);
         }
         Some(other) => {
-            let detail = "Hallkeep only exchanges codes. Send grant_type=authorization_code.";
+            let detail = "Hallkeep exchanges codes and refresh tokens. Send grant_type=authorization_code, or refresh_token.";
             let why = RequestFault::NotSupported;
             let wrong = Wrong::new(why, "unsupported_grant_type", detail);
-            let wrong = wrong.sent(other).allowed(["authorization_code"]);
-            return Err(refuse(wrong).await);
+            return Err(refuse(wrong.sent(other).allowed(GRANTS)).await);
         }
     }
     let (Some(code), Some(redirect_address)) = (sent.get("code"), sent.get("redirect_uri")) else {
@@ -211,19 +220,31 @@ fn begin_again(problem: AppProblem) -> AppProblem {
     }
 }
 
-/// Both tokens hold for the same person, app and sign-in, and only as long as each other.
-fn tokens(
+/// What an app is given tokens for.
+pub struct Given<'a> {
+    pub app: &'a ConnectedApp,
+    /// With no more scopes and claims than this answer is for.
+    pub sign_in: &'a AppSignIn,
+    /// What the app sent when it began. A refresh has none.
+    pub nonce: Option<&'a str>,
+    /// Its next refresh token, for an app that has them.
+    pub refresh: Option<&'a RandomToken>,
+}
+
+/// The access token and the ID token hold for the same person, app and sign-in, and only as long as
+/// each other.
+pub fn tokens(
     keys: &Keys,
     issuer: &str,
-    app: &ConnectedApp,
-    code: &CodeRow,
+    given: &Given<'_>,
     granted: &Granted,
     now: OffsetDateTime,
 ) -> Result<Value, Failed> {
-    let subject = code
+    let Given { app, sign_in, .. } = given;
+    let subject = sign_in
         .profile
         .subject
-        .ok_or_else(|| Failed::new("someone has a code and no id for the app"))?;
+        .ok_or_else(|| Failed::new("someone signed in to an app that has no id for them"))?;
     let sign = |token_type, claims: &Value| {
         let binding = Binding {
             token_type,
@@ -233,22 +254,22 @@ fn tokens(
         let signed = keys.signer.sign(&binding, claims, now, TOKEN_LASTS);
         signed.map_err(Failed::new)
     };
-    let scope = code.scopes.join(" ");
+    let scope = sign_in.scopes.join(" ");
     let access = json!({
         "sub": subject,
         "client_id": app.client_id,
         "scope": scope,
-        "sid": code.of.sid,
+        "sid": sign_in.of.sid,
         "jti": Uuid::now_v7(),
         // For userinfo, which is asked with nothing but this.
-        "userinfo_claims": code.claims.userinfo,
+        "userinfo_claims": sign_in.claims.userinfo,
     });
     let access = sign(TokenType::Access, &access)?;
 
     let (amr, acr) = how(granted.proofs());
-    let mut id: Map<String, Value> = tell(&code.claims.id_token, granted, &code.profile);
+    let mut id: Map<String, Value> = tell(&sign_in.claims.id_token, granted, &sign_in.profile);
     id.insert("sub".to_owned(), json!(subject));
-    id.insert("sid".to_owned(), json!(code.of.sid));
+    id.insert("sid".to_owned(), json!(sign_in.of.sid));
     let auth_time = granted.auth_time().unix_timestamp();
     id.insert("auth_time".to_owned(), auth_time.into());
     id.insert("at_hash".to_owned(), token_half_hash(&access).into());
@@ -258,25 +279,56 @@ fn tokens(
     if let Some(acr) = acr {
         id.insert("acr".to_owned(), acr.into());
     }
-    if let Some(nonce) = &code.nonce {
-        id.insert("nonce".to_owned(), nonce.clone().into());
+    if let Some(nonce) = given.nonce {
+        id.insert("nonce".to_owned(), nonce.into());
     }
     let id = sign(TokenType::Id, &Value::Object(id))?;
-    Ok(json!({
+    let mut answer = json!({
         "access_token": access,
         "token_type": "Bearer",
         "expires_in": TOKEN_LASTS.whole_seconds(),
         "id_token": id,
         "scope": scope,
-    }))
+    });
+    if let (Some(refresh), Value::Object(answer)) = (given.refresh, &mut answer) {
+        answer.insert("refresh_token".to_owned(), refresh.expose().into());
+    }
+    Ok(answer)
 }
 
 impl<S: Storage, P: Pages> App<S, P> {
+    /// The form that a program sent, if all of it can be read.
+    pub async fn read(
+        &self,
+        sent: Result<RawForm, RawFormRejection>,
+        known: &[&'static str],
+    ) -> Result<Parameters, AppProblem> {
+        let Ok(RawForm(sent)) = sent else {
+            let detail = "The request has to be a form of at most 16 KiB, as application/x-www-form-urlencoded.";
+            return Err(self.wrong(None, Wrong::unreadable(detail)).await);
+        };
+        let sent = Parameters::read(&sent, known);
+        match sent.whole() {
+            Ok(()) => Ok(sent),
+            Err(wrong) => Err(self.wrong(None, wrong).await),
+        }
+    }
+
     /// Writes down what was wrong, and says it to the app.
-    async fn wrong(&self, app: Option<&ConnectedApp>, wrong: Wrong) -> AppProblem {
-        let reference = match self.note(app, &wrong).await {
-            Ok(reference) => reference,
-            Err(failed) => return failed.into(),
+    pub async fn wrong(&self, app: Option<&ConnectedApp>, wrong: Wrong) -> AppProblem {
+        // Anyone can make up a token for an app that has no secret, as fast as they like, and there is
+        // nothing to say of one that belongs to nobody but that.
+        let is_made_up = matches!(
+            wrong.why,
+            RequestFault::CodeUnknown | RequestFault::RefreshUnknown
+        );
+        let reference = if is_made_up {
+            None
+        } else {
+            match self.note(app, &wrong).await {
+                Ok(reference) => Some(reference),
+                Err(failed) => return failed.into(),
+            }
         };
         let unknown = wrong.error == "invalid_client";
         AppProblem::Wrong {
@@ -287,7 +339,7 @@ impl<S: Storage, P: Pages> App<S, P> {
             },
             error: wrong.error,
             detail: wrong.detail,
-            reference: Some(reference),
+            reference,
             authenticate: unknown.then(|| HeaderValue::from_static("Basic realm=\"Hallkeep\"")),
         }
     }
@@ -295,7 +347,7 @@ impl<S: Storage, P: Pages> App<S, P> {
     /// The app that calls, once it has shown that it is that app. Whether there is one
     /// with this client id is not told, nor how long it took to find out: the entry in the log takes
     /// longer for an app that there is.
-    async fn caller(
+    pub async fn caller(
         &self,
         from: Option<Extension<CameFrom>>,
         headers: &HeaderMap,
@@ -315,7 +367,9 @@ impl<S: Storage, P: Pages> App<S, P> {
         headers: &HeaderMap,
         sent: &Parameters,
     ) -> Result<ConnectedApp, AppProblem> {
-        const WRONG: &str = "The client_id or the secret of the app is wrong. Copy both again from where the app was added.";
+        // One answer for all of it, also for an app without a secret that sent one, or it would say
+        // which apps there are.
+        const WRONG: &str = "The client_id or the secret of the app is wrong. Copy both again from where the app was added. An app that was added without a secret sends its client_id alone.";
         let authorization = headers.get_all(header::AUTHORIZATION);
         let credentials = match Credentials::read(authorization, sent) {
             Ok(credentials) => credentials,
@@ -335,10 +389,7 @@ impl<S: Storage, P: Pages> App<S, P> {
             Some(there) => match (there.secret, shown) {
                 (None, None) => return Ok(there.clone()),
                 (Some(known), Some(sent)) if hash(sent) == Some(known) => return Ok(there.clone()),
-                (None, Some(_)) => not_proven(
-                    "This app was added as one without a secret. Send its client_id alone.",
-                ),
-                (Some(_), _) => not_proven(WRONG),
+                _ => not_proven(WRONG),
             },
         };
         let attempt = Attempt {
@@ -369,20 +420,44 @@ impl<S: Storage, P: Pages> App<S, P> {
             Ok(code) => code,
             Err(wrong) => return Err(refuse(wrong).await),
         };
+        let sign_in = &code.sign_in;
         if let Err(wrong) = fits(&code, sent.redirect_address, sent.verifier) {
-            self.end(&code).await?;
-            return Err(refuse(wrong.about(code.of, caller)).await);
+            self.end(sign_in).await?;
+            return Err(refuse(wrong.about(sign_in.of, caller)).await);
         }
+        let wants_refresh = sign_in.scopes.iter().any(|scope| scope == OFFLINE);
+        let refresh = if wants_refresh && caller.offline_access {
+            let Some(first) = self.first_refresh(sign_in).await? else {
+                return Err(refuse(code_over().about(sign_in.of, caller)).await);
+            };
+            Some(first)
+        } else {
+            None
+        };
 
-        // From here on nothing is read: see the crate's documentation.
+        let given = Given {
+            app: caller,
+            sign_in,
+            nonce: code.nonce.as_deref(),
+            refresh: refresh.as_ref(),
+        };
+        let (granted, now) = self.may_still_open(caller, sign_in).await?;
+        Ok(tokens(keys, issuer, &given, &granted, now)?)
+    }
+
+    /// The last thing before an app is given tokens: from here on nothing is read, see the crate's
+    /// documentation.
+    pub async fn may_still_open(
+        &self,
+        caller: &ConnectedApp,
+        sign_in: &AppSignIn,
+    ) -> Result<(Granted, OffsetDateTime), AppProblem> {
         let now = OffsetDateTime::now_utc();
-        let person = code.of.person;
-        let decided = decide_again(&self.storage, person, code.app_session, now).await;
+        let person = sign_in.of.person;
+        let decided = decide_again(&self.storage, person, sign_in.app_session, now).await;
         match decided.map_err(Failed::stored::<S>)? {
-            Ok(granted) if granted.app().id == caller.app.id => {
-                Ok(tokens(keys, issuer, caller, &code, &granted, now)?)
-            }
-            Ok(_) => Err(Failed::new("a code of one app led to another").into()),
+            Ok(granted) if granted.app().id == caller.app.id => Ok((granted, now)),
+            Ok(_) => Err(Failed::new("a sign-in to one app led to another").into()),
             Err(refused) => {
                 let reference = new_reference().map_err(Failed::new)?;
                 let noted = self
@@ -441,20 +516,16 @@ impl<S: Storage, P: Pages> App<S, P> {
                 RequestFault::CodeUsed,
                 "The code was used before, so the sign-in that came of it has ended. Exchange a code once.",
             ),
-            CodeTaken::Over(of) => (
-                of,
-                RequestFault::CodeOver,
-                "The sign-in that this code was for has ended. Begin again with a new sign-in.",
-            ),
+            CodeTaken::Over(of) => return Ok(Err(code_over().about(of, caller))),
         };
         Ok(Err(wrong_code(why, detail).about(of, caller)))
     }
 
-    async fn end(&self, code: &CodeRow) -> Result<(), Failed> {
+    async fn end(&self, sign_in: &AppSignIn) -> Result<(), Failed> {
         let now = OffsetDateTime::now_utc();
         let ended = self
             .storage
-            .end_app_session(code.of.person, code.app_session, now);
+            .end_app_session(sign_in.of.person, sign_in.app_session, now);
         ended.await.map_err(Failed::stored::<S>)
     }
 }
@@ -521,22 +592,24 @@ mod tests {
 
     fn code(challenge: Option<&str>) -> CodeRow {
         CodeRow {
-            of: CodeOf {
-                person: PersonId::new(),
-                organization: OrganizationId::new(),
-                sid: Uuid::now_v7(),
-            },
-            app_session: AppSessionId::new(),
-            profile: Profile {
-                subject: None,
-                name: String::new(),
-                address: None,
+            sign_in: AppSignIn {
+                of: CodeOf {
+                    person: PersonId::new(),
+                    organization: OrganizationId::new(),
+                    sid: Uuid::now_v7(),
+                },
+                app_session: AppSessionId::new(),
+                profile: Profile {
+                    subject: None,
+                    name: String::new(),
+                    address: None,
+                },
+                scopes: Vec::new(),
+                claims: ClaimsAsked::default(),
             },
             redirect_address: ADDRESS.to_owned(),
             code_challenge: challenge.map(str::to_owned),
             nonce: None,
-            scopes: Vec::new(),
-            claims: ClaimsAsked::default(),
         }
     }
 

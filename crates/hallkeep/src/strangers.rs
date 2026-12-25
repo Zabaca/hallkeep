@@ -127,14 +127,34 @@ impl Stranger {
         self.asks(method, path, &headers, body)
     }
 
+    fn as_public(&self) -> String {
+        format!("client_id={}", self.public)
+    }
+
+    fn with_a_wrong_secret(&self) -> String {
+        let secret = token(TokenKind::AppSecret);
+        format!("client_id={}&client_secret={secret}", self.app)
+    }
+
     fn exchanges(&self, app: &str) -> Asked {
         let code = token(TokenKind::Code);
         let verifier = "a".repeat(43);
         let body = format!(
             "grant_type=authorization_code&code={code}&{app}&code_verifier={verifier}&redirect_uri=https%3A%2F%2Fwiki.example.com%2Fcallback"
         );
+        self.sends_as_an_app("/oauth/token", body)
+    }
+
+    fn sends_as_an_app(&self, path: &str, body: String) -> Asked {
         let form = [("content-type", "application/x-www-form-urlencoded")];
-        self.on_a_page("POST", "/oauth/token", &form, body)
+        self.on_a_page("POST", path, &form, body)
+    }
+
+    /// With a refresh token that was made up.
+    fn holds(&self, path: &str, app: &str, name: &str) -> Asked {
+        let refresh = token(TokenKind::Refresh);
+        let body = format!("grant_type=refresh_token&{name}={refresh}&{app}");
+        self.sends_as_an_app(path, body)
     }
 
     /// What a proxy sends of its own, for a visitor with a cookie that they made up.
@@ -296,11 +316,8 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
     (
         "oidc OidcAddresses::TOKEN",
         Ok(&[
-            |they| they.exchanges(&format!("client_id={}", they.public)),
-            |they| {
-                let secret = token(TokenKind::AppSecret);
-                they.exchanges(&format!("client_id={}&client_secret={secret}", they.app))
-            },
+            |they| they.exchanges(&they.as_public()),
+            |they| they.exchanges(&they.with_a_wrong_secret()),
             |they| {
                 let secret = token(TokenKind::AppSecret);
                 they.exchanges(&format!(
@@ -309,7 +326,40 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
                 ))
             },
             |they| they.exchanges(&format!("client_id={}", Uuid::now_v7())),
+            |they| they.holds("/oauth/token", &they.as_public(), "refresh_token"),
         ]),
+    ),
+    (
+        "oidc OidcAddresses::REVOCATION",
+        Ok(&[
+            |they| they.holds("/oauth/revoke", &they.as_public(), "token"),
+            |they| they.holds("/oauth/revoke", &they.with_a_wrong_secret(), "token"),
+            |they| {
+                let body = format!("token=made.up.token&{}", they.as_public());
+                they.sends_as_an_app("/oauth/revoke", body)
+            },
+        ]),
+    ),
+    (
+        "oidc OidcAddresses::INTROSPECTION",
+        Ok(&[
+            |they| they.holds("/oauth/introspect", &they.as_public(), "token"),
+            |they| they.holds("/oauth/introspect", &they.with_a_wrong_secret(), "token"),
+        ]),
+    ),
+    (
+        "oidc OidcAddresses::SIGN_OUT",
+        Ok(&[
+            |they| they.opens("/oauth/sign-out"),
+            |they| they.opens(&format!("/oauth/sign-out?client_id={}", they.app)),
+            |they| they.opens(&format!("/oauth/sign-out?client_id={}", Uuid::now_v7())),
+            |they| they.opens("/oauth/sign-out?id_token_hint=made.up.token"),
+            |they| they.sends_as_an_app("/oauth/sign-out", format!("client_id={}", they.app)),
+        ]),
+    ),
+    (
+        "oidc SIGNED_OUT",
+        Ok(&[|they| they.opens(&format!("/oauth/signed-out?request={}", Uuid::now_v7()))]),
     ),
     (
         "oidc OidcAddresses::USERINFO",

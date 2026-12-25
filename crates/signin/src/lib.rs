@@ -31,6 +31,7 @@ mod problem;
 mod recover;
 mod setup;
 mod sign_in;
+mod sign_out;
 mod site;
 mod steps;
 mod tries;
@@ -38,6 +39,7 @@ mod tries;
 pub use address::{BadAddress, PublicAddress};
 pub use pages::ChoosePage;
 pub use problem::Problem;
+pub use sign_out::SignedOutPage;
 
 /// More than any of these pages sends: the largest is a new passkey.
 const LONGEST_BODY: usize = 64 * 1024;
@@ -84,7 +86,10 @@ pub fn routes<S: Storage>(
         .route("/sign-in", get(sign_in::page::<S>))
         .route("/sign-in/start", post(sign_in::start::<S>))
         .route("/sign-in/finish", post(sign_in::finish::<S>))
-        .route("/sign-out", post(sign_in::out::<S>))
+        .route(
+            "/sign-out",
+            get(sign_out::page::<S>).post(sign_in::out::<S>),
+        )
         .route("/passkeys/new", get(home::passkey_page::<S>))
         .route("/passkeys/new/start", post(home::passkey_start::<S>))
         .route("/passkeys/new/finish", post(home::passkey_finish::<S>))

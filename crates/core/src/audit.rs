@@ -258,9 +258,17 @@ pub enum Event {
     RefreshReplayed {
         app: Mention<AppId>,
     },
-    /// The app could not be told for a day that a sign-in had ended.
+    /// The app cannot be told that sign-ins to it have ended.
     SignOutNotTold {
         app: Mention<AppId>,
+        /// In plain words, for whoever looks after the app. No secret, and nothing about the network
+        /// that Hallkeep stands in.
+        why: String,
+        #[serde(with = "time::serde::rfc3339")]
+        since: OffsetDateTime,
+        /// How many ends that it was to be told of are not tried again, all in one hour. None yet when it
+        /// is 0. The entry's reference is then what the program's own log has for the first of them.
+        given_up: u32,
     },
 
     // 12
@@ -433,6 +441,21 @@ pub enum RequestFault {
     VerifierWrong,
     /// PKCE's verifier came although nothing was sent for it at the start.
     VerifierNotExpected,
+    /// The app is not set to have refresh tokens, or is not any more.
+    RefreshNotAllowed,
+    RefreshUnknown,
+    RefreshOfAnotherApp,
+    RefreshExpired,
+    /// The sign-in that the refresh token was for had ended.
+    RefreshOver,
+    /// More than the app was given.
+    RefreshScope,
+    /// An app wanted to revoke a token that another one was given.
+    TokenOfAnotherApp,
+    /// To send the person to once they have signed out, and not one of the app's.
+    SignOutAddress,
+    /// The ID token that says who signs out is not one of ours, or another app's.
+    SignOutHint,
 }
 
 impl Event {
@@ -922,8 +945,19 @@ mod tests {
                 json!({ "kind": "refresh_replayed", "app": wiki }),
             ),
             (
-                Event::SignOutNotTold { app: app.clone() },
-                json!({ "kind": "sign_out_not_told", "app": wiki }),
+                Event::SignOutNotTold {
+                    app: app.clone(),
+                    why: "The app answered with 500.".to_owned(),
+                    since: OffsetDateTime::UNIX_EPOCH,
+                    given_up: 3,
+                },
+                json!({
+                    "kind": "sign_out_not_told",
+                    "app": wiki,
+                    "why": "The app answered with 500.",
+                    "since": "1970-01-01T00:00:00Z",
+                    "given_up": 3,
+                }),
             ),
             // 12
             (Event::PasskeyRemoved, json!({ "kind": "passkey_removed" })),

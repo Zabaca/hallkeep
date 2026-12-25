@@ -1,7 +1,7 @@
 use hallkeep_core::{
     AppId, AppSessionId, AppSessionRow, Event, Granted, OrganizationId, PersonId, ProofRow, Proven,
     RulesRow, SecondStep, Session, SessionId, SessionRow, Sessions, SignInRefusal, SignedInBy,
-    session_ends_at,
+    ToSignOut, session_ends_at,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{Error as SqlError, Row};
@@ -12,6 +12,25 @@ use crate::Store;
 use crate::error::{Error, Result};
 use crate::scope::{AsPerson, Question, System, Tx};
 use crate::turns::Caller;
+
+/// How many sign-ins to one app may be open that were begun with the same session.
+#[derive(Clone, Copy)]
+pub(crate) enum Open {
+    /// The app has not exchanged the code. Any page can have a browser begin such, so they make room
+    /// only for each other and never cost anybody the sign-in that they work with.
+    Begun,
+    /// The app knows of it. Some keep one for a browser and some for a tab.
+    Exchanged,
+}
+
+impl Open {
+    pub(crate) const fn at_most(self) -> i64 {
+        match self {
+            Self::Begun => 50,
+            Self::Exchanged => 500,
+        }
+    }
+}
 
 impl Sessions for Store {
     async fn start_session(
@@ -35,6 +54,59 @@ impl Sessions for Store {
                 replaces: None,
             };
             let id = tx.create_session(&new, &cookie_hash, now).await?;
+            let event = Event::SessionStarted { by };
+            tx.record(None, None, &event).await?;
+            Ok((tx, Ok(id)))
+        })
+        .await
+    }
+
+    async fn start_session_after(
+        &self,
+        before: [u8; 32],
+        person: PersonId,
+        by: SignedInBy,
+        cookie_hash: [u8; 32],
+        now: OffsetDateTime,
+    ) -> Result<Result<SessionId, SignInRefusal>> {
+        let find = self.system(System::FindSession, |mut tx| async move {
+            let found = tx.find_session(&before).await?;
+            Ok((tx, found))
+        });
+        let before = match find.await? {
+            Some((before, whose)) if whose == person => before,
+            other => {
+                let started = self.start_session(person, by, cookie_hash, now).await?;
+                // Only once there is somebody new.
+                if let (Some((before, whose)), Ok(_)) = (other, &started) {
+                    self.end_session(whose, before, now).await?;
+                }
+                return Ok(started);
+            }
+        };
+        self.as_person(person, |mut tx| async move {
+            // As when something more is proven: nobody opens an app with the old session meanwhile.
+            hold(person).fetch_optional(tx.connection()).await?;
+            let enabled = not_disabled(person).fetch_optional(tx.connection()).await?;
+            if enabled != Some(true) {
+                return Ok((tx, Err(SignInRefusal::PersonDisabled)));
+            }
+            let (proven, belongs_to) = (Proven::SignIn(by), tx.belongs_to().await?);
+            if !proven.counts_in(&belongs_to) {
+                return Ok((tx, Err(SignInRefusal::NotAMember)));
+            }
+            // In another tab it may have been replaced already, and then that one is.
+            let last = tx.last_session(before).await?;
+            let new = New {
+                proofs: vec![ProofRow::new(proven, now)],
+                belongs_to,
+                replaces: last,
+            };
+            let id = tx.create_session(&new, &cookie_hash, now).await?;
+            if let Some(last) = last {
+                tx.move_app_sessions(last, id).await?;
+                tx.revoke_session(last, now).await?;
+            }
             let event = Event::SessionStarted { by };
             tx.record(None, None, &event).await?;
             Ok((tx, Ok(id)))
@@ -84,14 +156,14 @@ impl Sessions for Store {
             .for_person(whose, Caller::with_cookie(cookie_hash))
             .await?;
         let found = store.system(System::FindSession, |mut tx| async move {
-            let found: Option<(Uuid, Uuid)> =
-                sqlx::query_as("SELECT id, person_id FROM sessions WHERE cookie_hash = $1")
-                    .bind(cookie_hash.as_slice())
-                    .fetch_optional(tx.connection())
-                    .await?;
+            let nobody = || {
+                (
+                    SessionId::from_uuid(Uuid::nil()),
+                    PersonId::from_uuid(Uuid::nil()),
+                )
+            };
             // Without a session there is no person either, and none has the id zero.
-            let (id, person) = found.unwrap_or_default();
-            let (id, person) = (SessionId::from_uuid(id), PersonId::from_uuid(person));
+            let (id, person) = tx.find_session(&cookie_hash).await?.unwrap_or_else(nobody);
             let mut tx = tx.as_person(person).await?;
             let (Some(row), _) = tx.open_session(id, now).await? else {
                 return Ok((tx, None));
@@ -105,6 +177,40 @@ impl Sessions for Store {
                 proofs: row.proofs,
             };
             Ok((tx, Some(session)))
+        });
+        let found = found.await;
+        turn.done();
+        found
+    }
+
+    async fn to_sign_out(
+        &self,
+        cookie_hash: [u8; 32],
+        now: OffsetDateTime,
+    ) -> Result<Option<ToSignOut>> {
+        // As in `session`.
+        let Some(whose) = self.whose(cookie_hash).await? else {
+            return Ok(None);
+        };
+        let browser = Caller::with_cookie(cookie_hash);
+        let (store, turn) = self.for_person(whose, browser).await?;
+        let found = store.system(System::FindSession, |mut tx| async move {
+            let found = tx.find_session(&cookie_hash).await?;
+            // As in `session`: none has the id zero.
+            let nobody = PersonId::from_uuid(Uuid::nil());
+            let person = found.map_or(nobody, |(_, person)| person);
+            let mut tx = tx.as_person(person).await?;
+            let Some((session, _)) = found else {
+                return Ok((tx, None));
+            };
+            let is_open = tx.open_session(session, now).await?.0.is_some();
+            let is_left = is_open || tx.has_begun_sign_ins(session).await?;
+            let found = ToSignOut {
+                session,
+                person,
+                is_open,
+            };
+            Ok((tx, is_left.then_some(found)))
         });
         let found = found.await;
         turn.done();
@@ -127,6 +233,18 @@ impl Sessions for Store {
             Ok((tx, ()))
         })
         .await
+    }
+}
+
+impl Tx<System> {
+    /// The session with this cookie, over or not, and whose it is.
+    async fn find_session(&mut self, cookie: &[u8; 32]) -> Result<Option<(SessionId, PersonId)>> {
+        let found: Option<(Uuid, Uuid)> =
+            sqlx::query_as("SELECT id, person_id FROM sessions WHERE cookie_hash = $1")
+                .bind(cookie.as_slice())
+                .fetch_optional(self.connection())
+                .await?;
+        Ok(found.map(|(id, person)| (SessionId::from_uuid(id), PersonId::from_uuid(person))))
     }
 }
 
@@ -214,6 +332,9 @@ impl Tx<AsPerson> {
         let Some(session) = self.last_session(session).await? else {
             return Ok(None);
         };
+        let begun = Open::Begun;
+        self.keep_newest(begun, begun.at_most() - 1, session, granted.app().id)
+            .await?;
         let methods = granted.proofs().iter().map(|proof| method(proof.proven).0);
         let id = AppSessionId::new();
         let written = sqlx::query(
@@ -230,11 +351,88 @@ impl Tx<AsPerson> {
         .bind(granted.auth_time())
         .bind(methods.collect::<Vec<_>>())
         .execute(self.connection())
-        .await?;
+        .await
+        .map_err(Error::of_a_sign_in)?;
         if written.rows_affected() == 0 {
             return Err(Error::Reference);
         }
         Ok(Some(id))
+    }
+
+    /// Ends all but the newest sign-ins of a session to an app that are open in this way.
+    async fn keep_newest(
+        &mut self,
+        open: Open,
+        count: i64,
+        session: SessionId,
+        app: AppId,
+    ) -> Result<()> {
+        let is_begun = matches!(open, Open::Begun);
+        // Their ids are in the order in which they began. One that is held is being ended, or used, and
+        // is left to the next time.
+        let oldest: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM app_sessions WHERE id IN (
+                SELECT s.id FROM app_sessions s
+                WHERE s.person_id = $1 AND s.session_id = $2 AND s.app_id = $3
+                    AND s.ended_at IS NULL AND $5 = EXISTS (
+                        SELECT FROM auth_codes c WHERE c.app_session_id = s.id AND c.used_at IS NULL)
+                ORDER BY s.id DESC OFFSET $4)
+            ORDER BY id FOR NO KEY UPDATE SKIP LOCKED",
+        )
+        .bind(self.person())
+        .bind(session.as_uuid())
+        .bind(app.as_uuid())
+        .bind(count)
+        .bind(is_begun)
+        .fetch_all(self.connection())
+        .await?;
+        if oldest.is_empty() {
+            return Ok(());
+        }
+        // Asked again now that they are held: a code can have been exchanged right before.
+        sqlx::query(
+            "UPDATE app_sessions s SET ended_at = now()
+            WHERE s.person_id = $1 AND s.id = ANY($2) AND s.ended_at IS NULL AND $3 = EXISTS (
+                SELECT FROM auth_codes c WHERE c.app_session_id = s.id AND c.used_at IS NULL)",
+        )
+        .bind(self.person())
+        .bind(oldest)
+        .bind(is_begun)
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// For whoever has just exchanged the code of this sign-in, which counts among those by now.
+    pub(crate) async fn make_room_beside(&mut self, id: AppSessionId) -> Result<()> {
+        let begun_with: Option<(Option<Uuid>, Uuid)> = sqlx::query_as(
+            "SELECT session_id, app_id FROM app_sessions WHERE person_id = $1 AND id = $2",
+        )
+        .bind(self.person())
+        .bind(id.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        let Some((Some(session), app)) = begun_with else {
+            return Ok(());
+        };
+        let (session, app) = (SessionId::from_uuid(session), AppId::from_uuid(app));
+        let open = Open::Exchanged;
+        self.keep_newest(open, open.at_most(), session, app).await
+    }
+
+    /// Whether a sign-in to an app that was begun with this session, which is over by its time, goes on.
+    async fn has_begun_sign_ins(&mut self, session: SessionId) -> Result<bool> {
+        let has = sqlx::query_scalar(
+            "SELECT EXISTS (
+                SELECT FROM app_sessions s JOIN sessions o ON o.id = s.session_id
+                WHERE s.person_id = $1 AND s.session_id = $2 AND s.ended_at IS NULL
+                    AND o.revoked_at IS NULL AND NOT sign_in_is_over(s))",
+        )
+        .bind(self.person())
+        .bind(session.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        Ok(has)
     }
 
     /// Whether [`Tx::start_app_session`] can go on from this, which holds until the transaction ends.
@@ -292,7 +490,8 @@ impl Tx<AsPerson> {
         id: AppSessionId,
     ) -> Result<Option<(AppId, AppSessionRow)>> {
         let row = sqlx::query(
-            "SELECT s.app_id, s.organization_id, s.session_id, p.disabled_at, s.ended_at,
+            "SELECT s.app_id, s.organization_id, s.session_id, p.disabled_at,
+                CASE WHEN sign_in_is_over(s) THEN coalesce(s.ended_at, now()) END AS ended_at,
                 s.auth_time, s.methods
             FROM app_sessions s JOIN people p ON p.id = s.person_id
             WHERE s.person_id = $1 AND s.id = $2",
@@ -441,10 +640,15 @@ impl Tx<AsPerson> {
     }
 
     /// What was signed in to with the old session goes on with the new one, which says that it takes
-    /// the old one's place. The database allows no other exchange.
+    /// the old one's place. The database allows no other exchange. What has ended stays where it was,
+    /// since there is no limit to how much that is.
     async fn move_app_sessions(&mut self, old: SessionId, new: SessionId) -> Result<()> {
+        // In the order in which whoever ends several takes them.
         sqlx::query(
-            "UPDATE app_sessions SET session_id = $3 WHERE person_id = $1 AND session_id = $2",
+            "UPDATE app_sessions SET session_id = $3 WHERE id IN (
+                SELECT id FROM app_sessions
+                WHERE person_id = $1 AND session_id = $2 AND ended_at IS NULL
+                ORDER BY app_id, id FOR NO KEY UPDATE)",
         )
         .bind(self.person())
         .bind(old.as_uuid())
@@ -569,6 +773,71 @@ mod tests {
             person.as_uuid()
         );
         fixture.database.value(sql).await
+    }
+
+    /// Someone who comes back after days and signs out ends what they began with that browser.
+    #[tokio::test]
+    async fn a_session_that_is_over_by_its_time_is_signed_out_of_while_something_hangs_on_it() {
+        let fixture = Fixture::create().await;
+        let (store, database) = (&fixture.store, &fixture.database);
+        let (member, now) = (&fixture.a.member, now());
+        let (person, session) = (member.person, member.session);
+        database
+            .run(format!(
+                "UPDATE sessions SET cookie_hash = decode(repeat('01', 32), 'hex') WHERE id = '{}'",
+                session.as_uuid()
+            ))
+            .await;
+        let found = |is_open| {
+            Ok(Some(ToSignOut {
+                session,
+                person,
+                is_open,
+            }))
+        };
+        assert_eq!(store.to_sign_out([1; 32], now).await, found(true));
+        assert_eq!(store.to_sign_out([2; 32], now).await, Ok(None));
+
+        // By the longest time, and the row's own.
+        let later = now + Duration::days(400);
+        assert_eq!(store.session([1; 32], later).await, Ok(None));
+        assert_eq!(store.to_sign_out([1; 32], later).await, found(false));
+        database
+            .run("UPDATE sessions SET expires_at = now() - interval '1 day'")
+            .await;
+        store.remove_expired().await.unwrap();
+        assert_eq!(store.session([1; 32], now).await, Ok(None));
+        assert_eq!(store.to_sign_out([1; 32], now).await, found(false));
+
+        let is_over = format!(
+            "SELECT sign_in_is_over(s) FROM app_sessions s WHERE id = '{}'",
+            member.app_session
+        );
+        assert_eq!(database.value(&is_over).await, "false");
+        store.end_session(person, session, now).await.unwrap();
+        assert_eq!(database.value(&is_over).await, "true");
+        // Once, whether or not that is written down yet.
+        assert_eq!(store.to_sign_out([1; 32], now).await, Ok(None));
+        fixture.write_ends().await;
+        assert_eq!(store.to_sign_out([1; 32], now).await, Ok(None));
+    }
+
+    #[tokio::test]
+    async fn a_session_that_is_over_and_began_nothing_that_lasts_is_not_signed_out_of() {
+        let fixture = Fixture::create().await;
+        let (store, member, now) = (&fixture.store, &fixture.a.member, now());
+        let start = store.start_session(member.person, SignedInBy::Passkey, [1; 32], now);
+        start.await.unwrap().unwrap();
+        let later = now + Duration::days(400);
+        assert_eq!(store.to_sign_out([1; 32], later).await, Ok(None));
+
+        let lost = format!(
+            "UPDATE sessions SET cookie_hash = decode(repeat('02', 32), 'hex') WHERE id = '{}';
+            DELETE FROM admissions",
+            member.session.as_uuid()
+        );
+        fixture.database.run(lost).await;
+        assert_eq!(store.to_sign_out([2; 32], later).await, Ok(None));
     }
 
     #[tokio::test]
@@ -820,6 +1089,11 @@ mod tests {
         for granted in [&granted, &last] {
             assert_eq!(write(granted, person).await, Ok(None));
         }
+        // What was begun with it ended too, though it was begun before they proved something more.
+        let ended = decide_again(store, person, id, later).await.unwrap();
+        assert_eq!(ended.unwrap_err().reason, Missing::SignIn.into());
+        // One whose session is gone lets nobody begin another.
+        let id = a.member.app_session;
         let rests_on_no_session =
             format!("UPDATE app_sessions SET session_id = NULL WHERE id = '{id}'");
         fixture.database.run(rests_on_no_session).await;

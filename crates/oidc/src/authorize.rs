@@ -6,11 +6,12 @@ use axum::extract::{Query, RawForm, RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::{
-    Attempt, CameFrom, CodeIssued, ConnectedApp, Decision, Granted, Missing, NewCode,
+    AppId, Attempt, CameFrom, CodeIssued, ConnectedApp, Decision, Granted, Missing, NewCode,
     OrganizationId, PendingRequest, PersonId, REQUEST_LASTS, REQUESTS_OF_A_BROWSER, Reason,
     Refused, RequestFault, RequestId, Session, Try, Visitor, decide_access,
 };
 use hallkeep_keys::{Cookies, RandomToken, TokenKind, new_reference};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
@@ -50,9 +51,20 @@ struct Asked {
     at: OffsetDateTime,
 }
 
+/// Whose request is kept.
+pub struct By<'a> {
+    pub headers: &'a HeaderMap,
+    pub issuer: &'a str,
+    pub from: Option<CameFrom>,
+    /// Who is signed in, once that is known.
+    pub person: Option<PersonId>,
+    /// The app that sent them, and whose it is.
+    pub at: (OrganizationId, AppId),
+}
+
 /// The kept request that the person came back with.
 #[derive(Clone, Copy)]
-struct Return {
+pub struct Return {
     request: RequestId,
     /// The hash of the cookie it was found with.
     browser: [u8; 32],
@@ -133,7 +145,7 @@ pub async fn go_on<S: Storage, P: Pages>(
 ) -> Response {
     let answer = async {
         let Query(asked) = asked.map_err(|_| PageProblem::RequestOver)?;
-        let (asked, returned) = app.kept(&headers, &asked).await?;
+        let (asked, returned) = app.kept(&headers, &asked, CONTINUE).await?;
         match app.judge_again(asked, returned).await? {
             Ok(turn) => app.answer(&headers, turn).await,
             Err(wrong) => Ok(wrong),
@@ -142,19 +154,19 @@ pub async fn go_on<S: Storage, P: Pages>(
     app.show(answer.await, &headers)
 }
 
-fn cookies(headers: &HeaderMap) -> impl Iterator<Item = &str> {
+pub fn cookies(headers: &HeaderMap) -> impl Iterator<Item = &str> {
     let sent = headers.get_all(header::COOKIE).into_iter();
     sent.filter_map(|value| value.to_str().ok())
 }
 
 /// 303, so that a browser does not send a form on (refusal R8). The address can hold a code.
-fn redirect(to: &str) -> Result<Response, PageProblem> {
+pub fn redirect(to: &str) -> Result<Response, PageProblem> {
     let mut to = HeaderValue::from_str(to).map_err(Failed::new)?;
     to.set_sensitive(true);
     Ok((StatusCode::SEE_OTHER, [(header::LOCATION, to)]).into_response())
 }
 
-fn set_cookie(response: &mut Response, cookie: &str) -> Result<(), PageProblem> {
+pub fn set_cookie(response: &mut Response, cookie: &str) -> Result<(), PageProblem> {
     let mut cookie = HeaderValue::from_str(cookie).map_err(Failed::new)?;
     cookie.set_sensitive(true);
     response.headers_mut().append(header::SET_COOKIE, cookie);
@@ -180,7 +192,7 @@ fn quiet_error(reason: &Reason) -> &'static str {
 }
 
 impl<S: Storage, P: Pages> App<S, P> {
-    fn show(&self, answer: Result<Response, PageProblem>, asked: &HeaderMap) -> Response {
+    pub fn show(&self, answer: Result<Response, PageProblem>, asked: &HeaderMap) -> Response {
         answer.unwrap_or_else(|problem| self.pages.problem(problem, asked))
     }
 
@@ -306,10 +318,9 @@ impl<S: Storage, P: Pages> App<S, P> {
             sub: String,
         }
         let keys = self.keys(now)?;
-        let hint = keys
-            .published
-            .check_hint::<Hint>(hint, issuer, &app.client_id, now);
-        Ok(hint.ok().map(|hint| hint.sub))
+        let hint = keys.known.check_hint::<Hint>(hint, issuer, now).ok();
+        let hint = hint.filter(|(audience, _)| *audience == app.client_id);
+        Ok(hint.map(|(_, hint)| hint.sub))
     }
 
     /// Writes down what is wrong and tells it to the app, with the number it is found by.
@@ -324,12 +335,13 @@ impl<S: Storage, P: Pages> App<S, P> {
         refuse(back, wrong.error, &detail)
     }
 
-    /// The kept request that is named, if it is this browser's.
-    async fn kept(
+    /// The kept request that is named, if it is this browser's and goes on at `at`.
+    pub async fn kept<T: DeserializeOwned>(
         &self,
         headers: &HeaderMap,
         asked: &GoOn,
-    ) -> Result<(Asked, Return), PageProblem> {
+        at: &str,
+    ) -> Result<(T, Return), PageProblem> {
         let issuer = self.issuer().await?.ok_or(PageProblem::NotSetUp)?;
         let over = PageProblem::RequestOver;
         let request: RequestId = asked.request.parse().map_err(|_| over.clone())?;
@@ -343,7 +355,7 @@ impl<S: Storage, P: Pages> App<S, P> {
         let found = self.storage.request(request, browser, now).await;
         let found = found.map_err(Failed::stored::<S>)?;
         // One of another page of ours is not for here.
-        let found = found.filter(|found| found.continue_at == CONTINUE);
+        let found = found.filter(|found| found.continue_at == at);
         let kept = serde_json::from_str(&found.ok_or(over)?.data).map_err(Failed::new)?;
         let returned = Return {
             request,
@@ -519,6 +531,14 @@ impl<S: Storage, P: Pages> App<S, P> {
             CodeIssued::Issued => {}
             CodeIssued::SessionOver => return self.sign_in(headers, turn).await,
             CodeIssued::RequestOver => return Err(PageProblem::RequestOver),
+            // The page decides again, and finds what was taken away.
+            CodeIssued::Changed if !wanted.quietly => {
+                return self.send_on(headers, turn, "/no-access").await;
+            }
+            CodeIssued::Changed => {
+                let detail = "The app does not open for this person any more.";
+                return refuse(&turn.back, "access_denied", detail);
+            }
         }
         let mut response = redirect(&turn.back.with(&[("code", token.expose())]))?;
         if let Some(returned) = turn.returned {
@@ -543,31 +563,51 @@ impl<S: Storage, P: Pages> App<S, P> {
             let to = to(returned.request);
             return redirect(&format!("{to}{}", through.unwrap_or_default()));
         }
-        let session = Cookies::of(&turn.issuer).read(cookies(headers), TokenKind::Session);
-        let attempt = Attempt {
-            what: Try::SignInBegun,
-            about: None,
-            from: turn.from,
-            at: Some((turn.app.owner, turn.app.app.id)),
-            session: session.map(|cookie| *cookie.hash().as_bytes()),
-        };
-        if let Some(wait) = self.has_to_wait(attempt).await? {
-            return Err(PageProblem::TooManyTries { wait });
-        }
-        let kept_for = Cookies::of(&turn.issuer).keep_for(cookies(headers));
-        let kept_for = kept_for.map_err(Failed::new)?;
         let request = PendingRequest {
             app: Some(turn.app.app.clone()),
             continue_at: CONTINUE.to_owned(),
             data: serde_json::to_string(&turn.asked).map_err(Failed::new)?,
         };
+        let by = By {
+            headers,
+            issuer: &turn.issuer,
+            from: turn.from,
+            person: turn.person,
+            at: (turn.app.owner, turn.app.app.id),
+        };
+        self.keep_and_send(&by, &request, to).await
+    }
+
+    /// Keeps a request for this browser alone, and sends the person to the page that `to` makes of
+    /// its id.
+    pub async fn keep_and_send(
+        &self,
+        by: &By<'_>,
+        request: &PendingRequest,
+        to: impl Fn(RequestId) -> String,
+    ) -> Result<Response, PageProblem> {
+        let ours = Cookies::of(by.issuer);
+        let session = ours.read(cookies(by.headers), TokenKind::Session);
+        let attempt = Attempt {
+            what: Try::SignInBegun,
+            about: None,
+            from: by.from,
+            at: Some(by.at),
+            session: session.map(|cookie| *cookie.hash().as_bytes()),
+        };
+        if let Some(wait) = self.has_to_wait(attempt).await? {
+            return Err(PageProblem::TooManyTries { wait });
+        }
+        let kept_for = ours.keep_for(cookies(by.headers));
+        let kept_for = kept_for.map_err(Failed::new)?;
         let visitor = Visitor {
             browser: kept_for.browser(),
             also: &kept_for.also(),
-            from: turn.from,
-            person: turn.person,
+            from: by.from,
+            person: by.person,
         };
-        let kept = self.storage.keep_request(visitor, &request, turn.now).await;
+        let now = OffsetDateTime::now_utc();
+        let kept = self.storage.keep_request(visitor, request, now).await;
         let request = kept.map_err(Failed::stored::<S>)?;
         let mut response = redirect(&to(request))?;
         for cookie in kept_for.set(request.as_uuid(), REQUEST_LASTS, REQUESTS_OF_A_BROWSER) {

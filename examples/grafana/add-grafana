@@ -36,7 +36,7 @@ fi
 umask 077
 trap 'rm -f .env.grafana.new' EXIT
 hallkeep app add grafana --title Grafana --redirect "$grafana/login/generic_oauth" \
-  --groups-in-id-token --json |
+  --groups-in-id-token --offline-access --json |
   jq -r '.settings |
     "GF_AUTH_GENERIC_OAUTH_CLIENT_ID=\(.client_id)",
     "GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET=\(.client_secret)"' >.env.grafana.new

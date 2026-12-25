@@ -11,7 +11,14 @@ include:
 services:
   proxy:
     image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
-    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro"]
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "certificates:/certificates"]
+    # Ready once Hallkeep, which starts after it, can read the certificate that the others hang on.
+    healthcheck:
+      test: [CMD, install, -m, "644", /data/caddy/pki/authorities/local/root.crt, /certificates/root.crt]
+      interval: 1m
+      retries: 60
+      start_period: 60s
+      start_interval: 1s
     ports: ["127.0.0.1:${CONFORMANCE_PROXY_PORT:-18443}:443"]
     networks:
       default:
@@ -39,3 +46,6 @@ services:
     # It keeps the results only while this runs.
     tmpfs: [/data/db, /data/configdb]
     attach: false
+
+volumes:
+  certificates:

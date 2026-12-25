@@ -3,7 +3,37 @@
     "oidcc-discovery-endpoint-verification": "PASSED"
   },
   "oidcc-basic-certification-test-plan": {
-    "oidcc-server": "PASSED",
+    "oidcc-server": {
+      "result": "WARNING",
+      "lines": [
+        {
+          "result": "WARNING",
+          "src": "EnsureIdTokenDoesNotContainNonRequestedClaims",
+          "msg": "id_token contains non-requested claim 'organization'"
+        },
+        {
+          "result": "WARNING",
+          "src": "EnsureIdTokenDoesNotContainNonRequestedClaims",
+          "msg": "id_token contains non-requested claims. This may indicate the authorization server is returning data about the user that it should not, or that a specification has been wrongly implemented, or that it implements an extension the conformance suite is currently aware of.",
+          "requested_scope": "openid",
+          "supplied": [
+            "acr",
+            "amr",
+            "at_hash",
+            "aud",
+            "auth_time",
+            "exp",
+            "iat",
+            "iss",
+            "nonce",
+            "organization",
+            "sid",
+            "sub"
+          ]
+        }
+      ],
+      "why": "Every app is told through which organization someone came, without asking, so that one that is open to several does not show the people of one what is another's (ADR 0007). The standard lets an ID token have other claims (OpenID Connect Core, 2), and an app passes over those it does not know."
+    },
     "oidcc-response-type-missing": "PASSED",
     "oidcc-userinfo-get": "PASSED",
     "oidcc-userinfo-post-header": "PASSED",
@@ -48,7 +78,7 @@
             "website",
             "zoneinfo"
           ],
-          "actual_scope_items": ["name", "sub"]
+          "actual_scope_items": ["name", "organization", "sub"]
         }
       ],
       "why": "The scope profile can stand for 14 claims, and Hallkeep tells `name`. It keeps a person's name as they write it and knows none of the others (first and last name apart, birthdate, website and so on). The standard lets a server leave out what it has no value for (OpenID Connect Core, 5.3.2), and discovery names only what there is."
@@ -107,10 +137,56 @@
       "shows": "This app cannot sign you in yet",
       "why": "A person has to look at the picture. The registered address is only inside a request object, which Hallkeep does not take, and the one outside it is not registered. So it is the same page."
     },
-    "oidcc-refresh-token": {
-      "result": "SKIPPED",
-      "why": "Hallkeep gives no refresh tokens yet. Ticket 11 adds them and changes this."
-    },
+    "oidcc-refresh-token": "PASSED",
     "oidcc-ensure-request-with-valid-pkce-succeeds": "PASSED"
+  },
+  "oidcc-rp-initiated-logout-certification-test-plan": {
+    "oidcc-rp-initiated-logout-discovery-endpoint-verification": "PASSED",
+    "oidcc-rp-initiated-logout": "PASSED",
+    "oidcc-rp-initiated-logout-bad-post-logout-redirect-uri": {
+      "result": "REVIEW",
+      "shows": "The app could not sign you out here",
+      "why": "A person has to look at the picture. It is of the page that says so when the address to go back to is not one of the app's. Nothing was ended, and the browser went nowhere from it."
+    },
+    "oidcc-rp-initiated-logout-modified-id-token-hint": {
+      "result": "REVIEW",
+      "shows": "The app could not sign you out here",
+      "why": "A person has to look at the picture. It is of the page that says so when the ID token was changed. Nothing was ended, and the browser went nowhere from it."
+    },
+    "oidcc-rp-initiated-logout-no-id-token-hint": {
+      "result": "REVIEW",
+      "shows": "Sign in",
+      "why": "A person has to look at the picture. The suite would see an error page here, because nothing says who signs out. Hallkeep asks the person instead, as the standard lets it (RP-Initiated Logout, 2), and the picture was taken after they said yes: the page to sign in again, which begins with \"You are signed out\". It leads to no address of the app's, since nothing says which app sent it."
+    },
+    "oidcc-rp-initiated-logout-no-params": {
+      "result": "REVIEW",
+      "shows": "Sign in",
+      "why": "A person has to look at the picture. Any page can send a browser here, so the person was asked first, and the picture was taken after they said yes: the page to sign in again, which begins with \"You are signed out\"."
+    },
+    "oidcc-rp-initiated-logout-no-post-logout-redirect-uri": {
+      "result": "REVIEW",
+      "shows": "You are signed out",
+      "why": "A person has to look at the picture. The ID token says who signs out, so nobody was asked, and without an address the last page is Hallkeep's."
+    },
+    "oidcc-rp-initiated-logout-no-state": "PASSED",
+    "oidcc-rp-initiated-logout-only-state": {
+      "result": "REVIEW",
+      "shows": "Sign in",
+      "why": "A person has to look at the picture. As without any parameters: the person was asked first, and the picture was taken after they said yes: the page to sign in again, which begins with \"You are signed out\"."
+    },
+    "oidcc-rp-initiated-logout-query-added-to-post-logout-redirect-uri": {
+      "result": "REVIEW",
+      "shows": "The app could not sign you out here",
+      "why": "A person has to look at the picture. An address is compared as a whole, so one with something added is not one of the app's. Nothing was ended, and the browser went nowhere from it."
+    },
+    "oidcc-rp-initiated-logout-bad-id-token-hint": {
+      "result": "REVIEW",
+      "shows": "The app could not sign you out here",
+      "why": "A person has to look at the picture. It is of the page that says so when the ID token is none of Hallkeep's. Nothing was ended, and the browser went nowhere from it."
+    }
+  },
+  "oidcc-backchannel-rp-initiated-logout-certification-test-plan": {
+    "oidcc-backchannel-logout-discovery-endpoint-verification": "PASSED",
+    "oidcc-backchannel-rp-initiated-logout": "PASSED"
   }
 }

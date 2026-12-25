@@ -25,7 +25,7 @@ Nine login servers published 309 security advisories in three years. The largest
 ## Amended 2026-12-24: how the decision is asked, and what counts for whom
 
 - **The decision reads its own rows.** `decide_access` takes ids and asks the store for everything, from one moment, each time. A caller cannot hand in what it read earlier and cannot skip a check. The store reports what it found and judges nothing. Only `store` may implement what the decision reads through, and a test holds that.
-- **What an app was given earlier is asked about with `decide_again`:** a code, an access token, a refresh token. It reads the person, the membership, the access and the app like `decide_access`, and takes what was proven from the sign-in to the app, which keeps when and how the person signed in. The browser's session may be gone by then. So signing out of Hallkeep ends no refresh token by itself, and the organization's longest time for a sign-in does. How long someone has been away cannot be told from an app that renews on its own, so that limit does not count here.
+- **What an app was given earlier is asked about with `decide_again`:** a code, an access token, a refresh token. It reads the person, the membership, the access and the app like `decide_access`, and takes what was proven from the sign-in to the app, which keeps when and how the person signed in. The browser's session may be gone by then, when the app is set to outlast it. The organization's longest time for a sign-in counts all the same. How long someone has been away cannot be told from an app that renews on its own, so that limit does not count here.
 - **Only the latest way in counts.** When what was proven satisfies the rules in several ways, the sign-in to the app keeps the latest of them, and nothing older than it. So one time is true of all that is kept, and a new proof makes no old one younger.
 - **Three more doors work the same way:** `decide_inside` for a person in an organization's console or API, `decide_key` for an agent, and `decide_fully_signed_in` for a person who changes how they sign in. What they may do is a closed list of permissions, and each role is a set of them.
 - **Time limits belong to the organization too.** Each has its own for how long a sign-in counts and how long someone may be away. A session therefore remembers its longest time away, and each proof takes that along into the session that replaces it. Otherwise coming back to a patient organization, or proving something to it, would make a stale session fresh for a strict one.
@@ -43,3 +43,33 @@ Nine login servers published 309 security advisories in three years. The largest
 
 - **That something has to wait,** for ten seconds at most. So someone whom another copy has let off meanwhile can be told to wait for up to ten seconds more. That something may be tried is asked of the database each time.
 - **A secret that Hallkeep made is not among it:** a key, the secret of an app, the key of a proxy. Nobody guesses one, so it is looked at first, each time, and only a wrong one is counted (amended 2026-12-25). So a right one is never held back by what others send from the same address.
+
+## Amended 2026-12-25: an app is told through which organization someone came
+
+- **Every app is told, without asking:** the claim `organization`, with the `id` and the `name` (the short name) of the organization that the access was decided in. An app that is open to several could otherwise show the people of one what is another's, and one that is open to a single one today can be opened to more tomorrow. So it hangs on no scope, and not on `groups`: groups are left out for people of another organization than the app's own, which are the very people an app has to tell apart by this.
+- **It comes from the decision and from nowhere else,** so it is never one that the person merely belongs to. It stays the same through every refresh, because a sign-in to an app is for one organization. When access through that one ends, the refresh is refused, also for someone who could open the app through another.
+
+## Amended 2026-12-24: what signing out ends
+
+- **Signing out of Hallkeep ends the sign-ins to apps that were begun from that session,** with their codes and refresh tokens. An app can be set to outlast it (`outlasts_sign_out`), for one that works while nobody is there. Its refresh token then goes on, and it is told of the sign-out all the same. An access token that an app checks by itself still lives out its five minutes.
+- **Signing in again is not signing out.** The session that takes the place of another takes its sign-ins to apps along, unless someone else signed in.
+- **It ends them also when the session is long over by its time,** as after days away in which the apps went on by themselves. So a session is kept for as long as such a sign-in hangs on it, and is worth nothing else. The page then names nobody. Once the browser has dropped its cookie nothing ties it to them any more.
+- **An end is written by the database,** wherever a sign-in to an app is marked as ended: what was given for it ends with it, and the job that tells the app is queued in the same transaction. So no way to end something can forget either.
+- **Access taken away ends the sign-in to the app.** Giving it back later does not bring that sign-in back. Changed rules end nothing by themselves: the next refresh asks, and is refused.
+
+## Amended 2026-12-25: a sign-in to an app rests on an admission
+
+- **Someone can begin sign-ins without number, and whoever takes their access away may not wait for that.** So one row for a member and an app, the **admission**, says that they were let in. It is made at their first sign-in there and ended when they lose access, and every sign-in names the one it rests on.
+- **What a change costs depends on whom it touches, and not on how large the organization is.** So each change that can take access away says what it takes: a grant, a group, a member's place in one, a role of an app. The database ends the admissions that rested on that and on nothing else. The type that such a change works with asks for it, so that none can be written that forgets.
+- **What concerns everybody at an app is one row.** An admission rests on a **ground**, which the app and its being open to the organization make together. When the app is turned off, removed or closed to the organization, that ground is gone, and every admission on it is worth nothing at that moment. An app that is turned on again, or opened again, has a new ground.
+- **A sign-in whose admission is gone is over at once,** whatever its own row says. With access given back, the next sign-in makes another admission, so what was over stays over. Whoever reads a sign-in asks `sign_in_is_over` or `decide_again`, never `ended_at` alone.
+- **Whoever begins a sign-in and whoever takes access away hold the same lock,** so that one of them sees what the other did. It is the lock of the one grant, role, group or place in a group, so nobody else who opens an app waits.
+- **The ends are written down after the answer,** by a job from the same transaction, 500 at a time. The apps are told from there.
+- **A session has at most 500 open sign-ins to one app, and 50 more that the app never took up,** because it did not exchange the code. The oldest of the same kind gives way. Any page can have a browser begin sign-ins that nobody finishes, and those may not cost anybody the one they work with.
+
+## Amended 2026-12-25: how an app is told
+
+- **An app that answers is there, whatever it says.** What it refuses is asked again about a minute, an hour, six hours and a day later and then given up, and holds up nothing else: what refuses can be a proxy in front of an app that is away. Only silence (no connection, no answer in time, or an answer that says that something is wrong with the app or that it is asked too much) has all that goes there wait, a quarter of an hour at most. What was never tried goes first, and waits a minute at most.
+- **Nothing is given up before it was tried.** What an app was silent about is given up after a day.
+- **An app is told where it wants to be told by then,** and not where it was when the sign-in ended. When the app is gone, it is told at the last address it had.
+- **What nobody ended is removed too:** once a sign-in can lead to nothing any more, upkeep takes it away, in portions.
