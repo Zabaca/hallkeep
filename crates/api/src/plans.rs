@@ -6,7 +6,7 @@ use std::time::Duration;
 use axum::http::{HeaderValue, Method};
 use hallkeep_config::{Faults, File, Kept, LONGEST, LONGEST_NAME, SecretKind, SecretRef};
 use hallkeep_core::{
-    AccessId, AppId, Applied, Effort, GroupId, KeyLowered, Permission, Plan, PlanEntry,
+    AccessId, AppId, Applied, Effort, Failure, GroupId, KeyLowered, Permission, Plan, PlanEntry,
     PlanFailure, PlanId, Pointed, Ref, Role, Thing, Wanted,
 };
 use hallkeep_keys::{RandomToken, TokenKind};
@@ -39,7 +39,7 @@ const LONGEST_BODY: usize = 2 * LONGEST + 1024 * 1024;
 /// As many as a file can refer to.
 const MOST_SECRETS: usize = 10_000;
 /// What to do with a file that is too much at once.
-const PART_FIRST: &str = "Plan and apply a part of the file first, such as its groups and half of its apps, without allow_remove, and then the whole file under the same name.";
+const PART_FIRST: &str = "Plan and apply a part of the file first, such as its groups and half of its apps, without \"allow_remove\", and then the whole file under the same name.";
 /// How long a file is read. One that is as long as any may be takes a small part of this.
 const READS_LONGEST: Duration = Duration::from_secs(2);
 
@@ -571,7 +571,16 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let (place, wanted) = desk::apart(place, read).await?;
     drop(waits);
     let plan = call.storage.make_plan(&call.by, &wanted?, call.now).await;
-    shown(place, &call, plan.map_err(failed)?, Vec::new()).await
+    shown(place, &call, plan.map_err(not_planned)?, Vec::new()).await
+}
+
+/// Why there is no plan. Looking for less, as other questions are advised, is no way to ask for one.
+fn not_planned(error: impl Into<Failure>) -> Problem {
+    let why = match error.into() {
+        Failure::TooMuchToRead => PlanFailure::TooMuch.into(),
+        why => why,
+    };
+    failed(why)
 }
 
 /// The file with the hashes of the secrets that it refers to.
