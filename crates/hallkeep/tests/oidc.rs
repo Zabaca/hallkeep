@@ -1060,16 +1060,16 @@ async fn an_app_that_is_closed_while_someone_opens_it_says_so() {
     let (browser, _) = server.set_up().await;
     for (quietly, name) in [(false, "Wiki"), (true, "Crm")] {
         let app = connect(&server, name, true).await;
-        // Closed, and not said yet until the one who opens it waits to hear.
+        // Whoever is let in waits for their own row before they get a code, and it is closed by then.
         let closes = format!(
-            "BEGIN; DELETE FROM app_organizations WHERE app_id = '{}';
-            SELECT pg_advisory_xact_lock(11);
+            "BEGIN; SELECT FROM people FOR UPDATE; SELECT pg_advisory_xact_lock(11);
             DO $$ BEGIN FOR tries IN 1..1000 LOOP
                 PERFORM pg_stat_clear_snapshot();
                 EXIT WHEN EXISTS (SELECT FROM pg_stat_activity
                     WHERE datname = current_database() AND wait_event_type = 'Lock');
                 PERFORM pg_sleep(0.01);
-            END LOOP; END $$; COMMIT",
+            END LOOP; END $$;
+            DELETE FROM app_organizations WHERE app_id = '{}'; COMMIT",
             app.id
         );
         let mut browser = browser.clone();

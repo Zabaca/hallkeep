@@ -420,6 +420,11 @@ mod tests {
         now - Duration::nanoseconds(i64::from(now.nanosecond() % 1000))
     }
 
+    /// Whoever takes things away in these tests.
+    fn acting(side: &Side) -> Acting {
+        Acting::operator(side.organization)
+    }
+
     /// Stands in for what `keys` makes of a token and a salt.
     fn after(hash: [u8; 32]) -> impl Fn(&[u8; 32]) -> [u8; 32] {
         move |salt| {

@@ -163,7 +163,7 @@ impl Take {
 
     async fn happens(self, fixture: &Fixture) {
         let (store, a) = (&fixture.store, &fixture.a);
-        let by = Acting::operator(a.organization);
+        let by = acting(a);
         let app = Ref::Id(AppId::from_uuid(id(fixture, "app", self.app()).await));
         let group = async |n| Ref::Id(GroupId::from_uuid(id(fixture, "group", n).await));
         let grant = async |n| AccessId::from_uuid(id(fixture, "grant", n).await);
