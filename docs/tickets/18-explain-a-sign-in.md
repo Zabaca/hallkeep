@@ -25,23 +25,28 @@ For each reason in `Reason` and each refusal of the token endpoint a test brings
 
 - *Explain:* `GET /api/v1/organizations/{organization}/explanation`, and `hallkeep explain`, from a reference or from a person and an app. It says the steps in order, where it stopped, a code that never changes, why, what the app was told, what was sent beside the nearest registered address, whether it is mended by now, and the fix: who does it, whether the caller may, and the requests or commands ready to be sent. Whoever may read the log may ask: auditor, helper, admin and owner (`docs/roles.md`).
 - *It is told from what decided.* A sign-in that happened is read from the audit log, which has the `Reason` or the fault as it was found. What would happen now is asked of `judge_opening`, which is the decision. Each `match` over `Reason` and `RequestFault` names every one, so a new one does not compile before it has its step, its words and its fix.
+- *Three things are kept apart,* since each can be true without the others: what happened, which is the entry in the log; whose it is known to be; and what stands in the way now, which is asked of the decision. A request that came without anybody is told beside the person's own and never as theirs, and what there is to do is for what stands in the way now.
 - *What if* is the same question for someone who has not tried.
 - *Try it:* `/oauth/try` and `hallkeep try APP [--sent ADDRESS]`. Someone who looks after an app opens it as themselves and reads the first thing that is wrong with what it asks for, or the claims that it would get, and what stands in their own way and in that of others. The request is read by the same functions as a real one. No code, token, admission or entry is made, and nobody is sent to the app.
-- *The faults that an app reports* are in the log with the sign-in they belong to (`sign_in`), where the app came with them (`asked_at`) and what it was answered (`told_app`). Of an address, what stands before an `@`, after a `#` or behind a name in the query is cut out before it is written.
-- *Migration 0016* drops `sign_in_steps`, which nothing ever wrote to.
+- *The faults that an app reports* are in the log with the sign-in they belong to (`sign_in`), where the app came with them (`asked_at`) and what it was answered (`told_app`). Of an address only what is known to be harmless is written: the scheme, the host, the port, and those words of the path and names in the query that the app's own addresses have too or that apps commonly use. `...` stands for the rest. A `client_id` is written only when it looks like one of ours, because an app can be set up with its secret there.
+- *Migration 0016* drops `sign_in_steps`, which nothing ever wrote to. The version before cleans that table up, but it refuses to start on a database that a newer one has changed (`store/src/setup.rs`), so there is no way back that this would break.
 
-**Measured** once, in a debug build on a busy machine, with 200,000 entries in the log about one sign-in of one person: an explanation by person and app took 11 to 15 ms. It took 500 ms before the lookups were bounded; now each reads at most the newest 1000 entries that an index finds. A sign-in writes nothing more than before, only two more fields in the entry it had.
+**Measured** once, in a debug build on a busy machine, in a Postgres of its own, with 200,000 faults of one app and 200,000 sign-ins of one person to it in the log: an explanation by person and app took 7 to 19 ms, and one by reference 3 to 6 ms (45 and 16 ms the first time). Each lookup reads at most the newest 1000 entries that an index finds. A sign-in writes nothing more than before, only two more fields in the entry it had. When a request is wrong, the session of the browser is looked up too, and nothing for one that is right.
 
 **Tested**
 
 - Each of the 9 reasons and the 27 faults is brought about as an app or a person does it, explained by the command, and what that prints is typed into a shell. Then the same sign-in works. What is not done in Hallkeep, the test does at the app or as the person. Three are in no organization's log, so their reference is answered with what else to ask and not with an explanation of their own: `person_disabled`, `another_way_missing` and `app_unknown`. Two reasons are mended in the test with SQL, because Hallkeep has no command for it yet: a person who is disabled, and a membership that ended.
 - For random rows: whoever mends a reason gets further or in, and never back to a step before it. Only someone who may read the owner's log tries an app.
+- What a stranger sends about an app that works, and what was so then and is not now: access taken away, an app turned off or removed, a code that has expired since.
 - By hand, with `--help` alone, six broken set-ups on a real server. What stopped me is changed: the bare command says what it wants, a page that only a person saw no longer says that the app was told, and an address at another place is told with its warning first.
 
 **Decided here**
 
 - *The owner of an app is told that someone was turned away because it is off or not open to them,* and not who. That they are disabled, or need another way to sign in, is in no organization's log (ADR 0002). An organization that asks for such a reference gets the answer for one that never was.
-- *Someone who came through another organization* is named there alone. The app's owner reads what the app sent, and the other organization does not.
+- *Someone who came through another organization* is named there alone. The app's owner reads what the app sent, and the other organization does not. When a request was wrong before it was settled through which they came, the decision says through which they could: the only one, or the app's own among several. Otherwise nobody is told who it was.
+- *A wrong secret belongs to somebody* only when it came with a code or a refresh token of that app. Neither is used up by it.
+- *What makes an app less safe or stops it* (no PKCE, a new secret, one more address) says that first, and when it is right. When the app has come for tokens and got them since, as it is set now, there is no command at all. Where anybody could have sent the request, that is said, with what to try before changing anything.
+- *An address is called mended* only when it was stored just as it was sent. Of one with something left out it is said that one like it was added. One with `..` in it, one that the API would refuse and a 51st are never offered as a command.
 - *An app that proved its secret* gets codes and refresh tokens that nobody knows written down. In the name of one without a secret anybody can make one up, so those are not.
 - *An address at another host, port or scheme* is never offered as a command to run, since whoever answers there could sign in as people.
 - *A refusal is told also when it cannot be written down.* The reference then finds the line in the program's own log. A sign-in that works still needs its entry, which is written with the code (ADR 0007), as before.
@@ -54,7 +59,7 @@ For each reason in `Reason` and each refusal of the token endpoint a test brings
 
 **Left**
 
-- How many entries a stranger can cause is 10b's. When it is merged, `/oauth/try` and `/oauth/tried` belong in its list of what a stranger reaches, and the entry for a second organization is written only when the first is.
+- How many entries a stranger can cause is 10b's. When it is merged, `/oauth/try` and `/oauth/tried` belong in its list of what a stranger reaches, `app_refused` belongs in its limit on entries, and the entry for a second organization is written only when the first is.
 - Whoever runs Hallkeep has no command for a reference that is no organization's, nor one that enables a person.
 - "Invite them again" is said without a command until 13 has one.
 - An admin of an organization that an app was opened to cannot try it.
