@@ -33,6 +33,10 @@ pub enum TokenKind {
     Recovery,
     /// The cookie that tells one browser from another, before it is known who is there.
     Browser,
+    /// The cookie on the host of an app behind a front check. It is worth nothing at Hallkeep itself.
+    Front,
+    /// What a proxy shows that asks whether to let someone through to an app.
+    ProxyKey,
 }
 
 /// What a token on a page is made of, so that it is never the same as anything else made of the
@@ -76,6 +80,8 @@ impl TokenKind {
             Self::Setup => "hk_setup_",
             Self::Recovery => "hk_recover_",
             Self::Browser => "hk_browser_",
+            Self::Front => "hk_front_",
+            Self::ProxyKey => "hk_proxy_",
         }
     }
 
@@ -90,6 +96,8 @@ impl TokenKind {
             Self::Setup => "setup",
             Self::Recovery => "recovery",
             Self::Browser => "browser",
+            Self::Front => "front check",
+            Self::ProxyKey => "proxy key",
         }
     }
 }
@@ -211,7 +219,7 @@ mod tests {
 
     use super::*;
 
-    const KINDS: [TokenKind; 9] = [
+    const KINDS: [TokenKind; 11] = [
         TokenKind::Key,
         TokenKind::Session,
         TokenKind::Code,
@@ -221,6 +229,8 @@ mod tests {
         TokenKind::Setup,
         TokenKind::Recovery,
         TokenKind::Browser,
+        TokenKind::Front,
+        TokenKind::ProxyKey,
     ];
 
     #[test]

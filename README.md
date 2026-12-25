@@ -30,6 +30,8 @@ docker compose restart hallkeep
 
 [examples/grafana](examples/grafana/README.md) goes on from here: it adds a real Grafana to this Hallkeep, which people then sign in to with their passkey.
 
+An app that has no sign-in of its own can be closed too: the proxy in front of it asks Hallkeep about each request. [docs/front-check](docs/front-check/README.md) has the configuration for nginx, Caddy, Traefik and Envoy.
+
 Without Docker you need Rust and an empty Postgres (16 or later):
 
 ```sh

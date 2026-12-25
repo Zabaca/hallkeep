@@ -194,6 +194,17 @@ impl Cookies {
         format!("{}_{}", self.name(kind), what.simple())
     }
 
+    /// Whether this cookie is there more than once. No browser sends a cookie of ours twice, so
+    /// someone else put one there.
+    pub fn is_doubled<'a>(
+        self,
+        headers: impl IntoIterator<Item = &'a str>,
+        kind: TokenKind,
+    ) -> bool {
+        let name = self.name(kind);
+        pairs(headers).filter(|(named, _)| *named == name).count() > 1
+    }
+
     /// The token in the values of `Cookie`. None also when there are two, because one of them was
     /// put there by someone else and nothing says which.
     pub fn read<'a>(

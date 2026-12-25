@@ -222,11 +222,7 @@ impl Tx<AsPerson> {
         .bind(ends_at)
         .execute(self.connection())
         .await
-        .map_err(|error| match Error::from(error) {
-            // The walls let nobody add to a sign-in that rests on nothing, and it did when this began.
-            Error::Refused { state } if state == "42501" => Error::Reference,
-            error => error,
-        })?;
+        .map_err(|error| Error::from(error).of_a_sign_in())?;
         Ok(())
     }
 

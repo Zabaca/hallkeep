@@ -78,7 +78,7 @@ Built 2026-12-24. An app that is set to have refresh tokens keeps someone signed
 - *No more than 256 KiB is read* of what an app answers, certificates and any number of answers like `103` included. The library that was used has no such limit, so `outgoing.rs` makes the connection itself, with hyper and rustls.
 - *A salt goes when the 30 seconds are over,* within ten seconds of it, and the one before as soon as the next token is used.
 - *A code or refresh token that belongs to nobody is not written down* and gets no number, since anybody can make them up without end. When 10b's counted refusals are in, it can be one entry with a count.
-- *An app is told through which organization someone came,* asked for after the rest was built, since 14 lets an app be opened to others: the claim `organization`, as `{"id": "...", "name": "..."}`, in the ID token and at userinfo, for every app and with every scope. `name` is the short name, which can change; an app goes by the `id`. It is not under the scope `groups`, because groups are left out for exactly the people that an app has to tell apart by this. The answer about a token (introspection) does not have it.
+- *An app is told through which organization someone came,* asked for after the rest was built, since 14 lets an app be opened to others: the claim `organization`, as `{"id": "...", "name": "..."}`, in the ID token and at userinfo, for every app and with every scope. `name` is the short name, which can change; an app goes by the `id`. An app behind a front check is told the same: `Hallkeep-Organization-Name` beside the id, and the claim in its token. It is not under the scope `groups`, because groups are left out for exactly the people that an app has to tell apart by this. The answer about a token (introspection) does not have it.
 - *A copy without signing keys takes no jobs.* One that started before setup has none for up to a minute, and used up the first tries of the others. The test with two copies found it. This holds for letters too (13).
 
 **Changed outside this ticket's files**
@@ -86,7 +86,8 @@ Built 2026-12-24. An app that is set to have refresh tokens keeps someone signed
 - `store`: migration 0009; `signing.rs`, `signin.rs` (what upkeep removes), `scope.rs`, `access.rs`, `walls.rs`, `testing.rs`, `lib.rs`, `tests/busy.rs`, and a few lines in `manage.rs`, `changes.rs` and the tests of `roles.rs`. `core`: `session.rs`, `access.rs`, `audit.rs`, `lib.rs`. `keys`: `cookies.rs`, `random.rs`, `lib.rs`.
 - `signin`: `site.rs` (a session takes the place of another), `sign_in.rs`, `problem.rs`, `lib.rs`, `problem.html`. `hallkeep`: `config.rs`, `serve.rs`, `tests/pages.rs`, `tests/cli.rs`, `tests/support/mod.rs`.
 - `api/src/apps.rs` and `cli/src/commands.rs`: only the sentences that said "Not yet". `api/src/log.rs`: a sign-out that was refused no longer reads "was not signed in to", and an app that could not be told is there with why and since when. The workspace's `Cargo.toml`: `tokio-rustls`, `rustls-platform-verifier` and `tower-service`, which were there by way of others.
-- `examples/grafana`, `tests/browser`, the README, ADR 0007.
+- `examples/grafana`, `tests/browser`, the README, CONTEXT.md (**admission**), ADR 0007.
+- 15, which was merged first: `front-check/src/lib.rs` tells the organization's name, and `store/src/front_check.rs` begins no session for a sign-in that is over by what it rested on. An app behind a front check now asks for a new sign-in when access was lost and given back, as every other app does; its test and `docs/front-check/README.md` say so.
 
 **Left**
 

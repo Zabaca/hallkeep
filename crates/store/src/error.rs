@@ -133,6 +133,15 @@ impl Error {
         }
     }
 
+    /// What it means that the walls refuse to add something to a sign-in to an app that was open a moment
+    /// ago: what it rested on was taken meanwhile.
+    pub(crate) fn of_a_sign_in(self) -> Self {
+        match self {
+            Self::Refused { state } if state == "42501" => Self::Reference,
+            other => other,
+        }
+    }
+
     /// What a lost connection means once the changes were being saved.
     pub(crate) fn while_saving(self) -> Self {
         match self {
@@ -219,6 +228,15 @@ mod tests {
     use super::*;
     use crate::Store;
     use crate::testing::Fixture;
+
+    #[test]
+    fn only_what_the_walls_refuse_is_taken_for_a_sign_in_that_is_over() {
+        let refused = |state: &str| Error::Refused {
+            state: state.to_owned(),
+        };
+        assert_eq!(refused("42501").of_a_sign_in(), Error::Reference);
+        assert_eq!(refused("23514").of_a_sign_in(), refused("23514"));
+    }
 
     #[tokio::test]
     async fn an_error_does_not_show_the_row_it_ran_into() {

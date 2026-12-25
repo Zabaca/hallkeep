@@ -459,7 +459,9 @@ impl Event {
                 .iter()
                 .any(|change| change.field == "enabled" && change.to == "false"),
             Self::FrontCheckChanged { changes, .. } => {
-                changes.iter().any(|change| change.field == "proxy_networks")
+                changes
+                .iter()
+                .any(|change| ["host", "proxy_networks"].contains(&change.field.as_str()))
             }
             Self::AppOfferAnswered { accepted, .. } => !accepted,
             Self::ApprovalAnswered { approved, .. } => !approved,
@@ -1201,6 +1203,10 @@ mod tests {
                 json!({ "app": mention,
                 "changes": changed("proxy_networks", "192.0.2.0/24") }),
             ),
+            (
+                "front_check_changed",
+                json!({ "app": mention, "changes": changed("host", "b.example.com") }),
+            ),
             ("proxy_key_made", app.clone()),
             ("front_check_ended", app.clone()),
             (
@@ -1227,7 +1233,7 @@ mod tests {
             ("front_check_added", app.clone()),
             (
                 "front_check_changed",
-                json!({ "app": mention, "changes": changed("host", "b") }),
+                json!({ "app": mention, "changes": changed("refuse_sent_headers", "true") }),
             ),
             (
                 "approval_answered",

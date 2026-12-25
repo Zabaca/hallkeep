@@ -67,7 +67,7 @@ How an app and Hallkeep talk about a sign-in. It is one of **OIDC**, **SAML** or
 _Avoid_: Provider, integration
 
 **Front check**:
-The connection for an app with no login of its own: a proxy asks Hallkeep about each request before the app sees it.
+The connection for an app with no login of its own: a proxy asks Hallkeep about each request before the app sees it, and shows the key that it has for this one app.
 _Avoid_: Forward auth, proxy provider, outpost
 
 **Template**:
