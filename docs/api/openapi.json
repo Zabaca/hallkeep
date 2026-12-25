@@ -229,6 +229,63 @@
         "example": "agent",
         "type": "string"
       },
+      "AddressCompared": {
+        "description": "Two addresses that are not the same, with what differs.",
+        "properties": {
+          "differences": {
+            "description": "In the order they are in an address.",
+            "items": {
+              "$ref": "#/components/schemas/AddressDifference"
+            },
+            "type": "array"
+          },
+          "registered": {
+            "example": "https://wiki.example.com/callback",
+            "type": "string"
+          },
+          "sent": {
+            "description": "Without what could be a secret in it: `...` stands where something was left out.",
+            "example": "https://wiki.example.com/callback/",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sent",
+          "registered",
+          "differences"
+        ],
+        "type": "object"
+      },
+      "AddressDifference": {
+        "properties": {
+          "detail": {
+            "example": "What was sent has a slash at the end, and the registered address has none.",
+            "type": "string"
+          },
+          "registered": {
+            "description": "The same part of what is registered.",
+            "example": "/callback",
+            "type": "string"
+          },
+          "sent": {
+            "description": "That part of what was sent.",
+            "example": "/callback/",
+            "type": "string"
+          },
+          "what": {
+            "description": "A name for programs, which never changes: `encoded_twice`, `incomplete`, `scheme`, `before_host`,\n`host`, `port`, `path`, `slash_at_end`, `upper_case`, `encoded`, `query`, `fragment` or `hidden`.",
+            "example": "slash_at_end",
+            "type": "string"
+          }
+        },
+        "required": [
+          "what",
+          "sent",
+          "registered",
+          "detail"
+        ],
+        "type": "object"
+      },
       "AgentRole": {
         "description": "What an agent can be.",
         "enum": [
@@ -1248,6 +1305,161 @@
         ],
         "type": "string"
       },
+      "Explanation": {
+        "description": "A sign-in to an app, from what the app asked for to its tokens.",
+        "properties": {
+          "app": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Short",
+                "description": "Null when it is not known which app it was."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "at": {
+            "description": "When it happened. Null when it is about what would happen.",
+            "example": "2027-01-10T09:30:00Z",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "code": {
+            "description": "Why it stopped. It never changes, so programs can decide by it. When nothing stopped it, this is\n`opened`.",
+            "example": "no_access",
+            "type": "string"
+          },
+          "compared": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AddressCompared",
+                "description": "The address that the app sent beside the nearest one that it has. Null when it is not about one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fix": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SignInFix",
+                "description": "What to do. Null when there is nothing to do."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mended": {
+            "description": "Whether what stopped it is mended by now.",
+            "example": false,
+            "type": "boolean"
+          },
+          "notes": {
+            "description": "What else there is to know.",
+            "items": {
+              "$ref": "#/components/schemas/Note"
+            },
+            "type": "array"
+          },
+          "now": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SignInNow",
+                "description": "What the decision says now, if the person proved all that they are asked for. Null when it is not\nknown who it was."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/Outcome"
+          },
+          "person": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Who",
+                "description": "Null when it is not known who it was, or when they came through another organization."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reference": {
+            "description": "What the person or the app was shown for it.",
+            "example": "7F3K-20QX",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "steps": {
+            "description": "What happened, in the order in which it did.",
+            "items": {
+              "$ref": "#/components/schemas/SignInStep"
+            },
+            "type": "array"
+          },
+          "stopped_at": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StepName",
+                "description": "Where on the way it stopped. Null when it did not."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "description": "All of it in one sentence.",
+            "example": "Robin Vega did not get into Wiki.",
+            "type": "string"
+          },
+          "told_app": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToldApp",
+                "description": "What the app was answered. Null when it was told nothing, or that is not known."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "why": {
+            "description": "Why, in plain words.",
+            "example": "Neither Robin Vega nor a group they are in was given access to Wiki.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "outcome",
+          "title",
+          "at",
+          "reference",
+          "app",
+          "person",
+          "stopped_at",
+          "why",
+          "steps",
+          "compared",
+          "told_app",
+          "mended",
+          "fix",
+          "now",
+          "notes"
+        ],
+        "type": "object"
+      },
       "Fault": {
         "description": "One thing that is wrong with what was sent.",
         "properties": {
@@ -1273,6 +1485,25 @@
           "code",
           "detail",
           "fix"
+        ],
+        "type": "object"
+      },
+      "FillIn": {
+        "properties": {
+          "detail": {
+            "description": "Where to find it.",
+            "example": "The \"id\" in the answer to the request before.",
+            "type": "string"
+          },
+          "name": {
+            "description": "As it stands in the path or the body, in braces.",
+            "example": "offer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "detail"
         ],
         "type": "object"
       },
@@ -2266,6 +2497,16 @@
         },
         "type": "object"
       },
+      "Outcome": {
+        "enum": [
+          "opened",
+          "stopped",
+          "would_open",
+          "would_stop"
+        ],
+        "example": "stopped",
+        "type": "string"
+      },
       "Person": {
         "description": "A person, as this organization knows them.",
         "properties": {
@@ -2494,6 +2735,40 @@
         "title": "Problem",
         "type": "object"
       },
+      "RequestToSend": {
+        "description": "A request to this API.",
+        "properties": {
+          "body": {
+            "description": "Null when it takes none.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "fill_in": {
+            "description": "What still has to be put in the place of a name in braces. Mostly there is nothing.",
+            "items": {
+              "$ref": "#/components/schemas/FillIn"
+            },
+            "type": "array"
+          },
+          "method": {
+            "example": "POST",
+            "type": "string"
+          },
+          "path": {
+            "example": "/api/v1/organizations/northwind/access",
+            "type": "string"
+          }
+        },
+        "required": [
+          "method",
+          "path",
+          "body",
+          "fill_in"
+        ],
+        "type": "object"
+      },
       "Role": {
         "description": "A role inside Hallkeep.",
         "enum": [
@@ -2675,6 +2950,37 @@
         ],
         "type": "object"
       },
+      "SignInFix": {
+        "description": "What mends it.",
+        "properties": {
+          "detail": {
+            "example": "Give them access, or put them in a group that has it.",
+            "type": "string"
+          },
+          "requests": {
+            "description": "What does it, one after the other. Empty when it is not done in Hallkeep.",
+            "items": {
+              "$ref": "#/components/schemas/RequestToSend"
+            },
+            "type": "array"
+          },
+          "who": {
+            "$ref": "#/components/schemas/WhoFixes"
+          },
+          "yours": {
+            "description": "Whether the caller may send all of the requests.",
+            "example": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "detail",
+          "who",
+          "yours",
+          "requests"
+        ],
+        "type": "object"
+      },
       "SignInMethod": {
         "description": "A way to sign in.",
         "enum": [
@@ -2685,6 +2991,37 @@
         ],
         "example": "passkey",
         "type": "string"
+      },
+      "SignInNow": {
+        "description": "What would happen if they came now.",
+        "properties": {
+          "opens": {
+            "example": false,
+            "type": "boolean"
+          },
+          "reason": {
+            "description": "The code of why not. Null when it opens.",
+            "example": "no_access",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "roles": {
+            "description": "What the app would be told that they are.",
+            "example": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "opens",
+          "roles",
+          "reason"
+        ],
+        "type": "object"
       },
       "SignInRules": {
         "description": "What people have to prove before the organization lets them in.",
@@ -2739,6 +3076,53 @@
         ],
         "type": "object"
       },
+      "SignInStep": {
+        "properties": {
+          "detail": {
+            "example": "They signed in with a passkey.",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/State"
+          },
+          "step": {
+            "$ref": "#/components/schemas/StepName"
+          }
+        },
+        "required": [
+          "step",
+          "state",
+          "detail"
+        ],
+        "type": "object"
+      },
+      "State": {
+        "enum": [
+          "done",
+          "stopped",
+          "not_reached",
+          "unknown"
+        ],
+        "example": "done",
+        "type": "string"
+      },
+      "StepName": {
+        "description": "A step on the way to an app, or after it.",
+        "enum": [
+          "request",
+          "signed_in",
+          "app",
+          "membership",
+          "access",
+          "rules",
+          "answered",
+          "fetched",
+          "renewed",
+          "signed_out"
+        ],
+        "example": "access",
+        "type": "string"
+      },
       "ToldApp": {
         "description": "What the app was answered.",
         "properties": {
@@ -2776,6 +3160,18 @@
           "name"
         ],
         "type": "object"
+      },
+      "WhoFixes": {
+        "description": "Who can do it.",
+        "enum": [
+          "admin",
+          "other_organization",
+          "app_keeper",
+          "person",
+          "operator"
+        ],
+        "example": "admin",
+        "type": "string"
       }
     },
     "securitySchemes": {
@@ -5841,6 +6237,143 @@
           }
         },
         "summary": "Gives the whole log, or all of it that the filters leave, with one entry on each line."
+      }
+    },
+    "/api/v1/organizations/{organization}/explanation": {
+      "get": {
+        "description": "Ask with the \"reference\" from the page that somebody was shown, or from what the app was answered. Without one, ask with a \"person\" and an \"app\": that tells of the last time they came, or what would happen if they came now. Nothing is made and nobody is signed in. \"requests\" in the fix can be sent as they are. Needs the permission `read_audit_log`.",
+        "operationId": "explain_sign_in",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The reference that somebody was shown. Small letters and a missing hyphen do not matter.",
+            "example": "7F3K-20QX",
+            "in": "query",
+            "name": "reference",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Their id. It goes with \"app\", and not with \"reference\".",
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "in": "query",
+            "name": "person",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The app's id or its short name. It goes with \"person\".",
+            "example": "grafana-prod",
+            "in": "query",
+            "name": "app",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "app": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "staff",
+                    "title": "Staff"
+                  },
+                  "at": "2027-01-10T09:30:00Z",
+                  "code": "no_access",
+                  "compared": {
+                    "differences": [
+                      {
+                        "detail": "What was sent has a slash at the end, and the registered address has none.",
+                        "registered": "/callback",
+                        "sent": "/callback/",
+                        "what": "slash_at_end"
+                      }
+                    ],
+                    "registered": "https://wiki.example.com/callback",
+                    "sent": "https://wiki.example.com/callback/"
+                  },
+                  "fix": {
+                    "detail": "Give them access, or put them in a group that has it.",
+                    "requests": [
+                      {
+                        "body": null,
+                        "fill_in": [
+                          {
+                            "detail": "The \"id\" in the answer to the request before.",
+                            "name": "offer"
+                          }
+                        ],
+                        "method": "POST",
+                        "path": "/api/v1/organizations/northwind/access"
+                      }
+                    ],
+                    "who": "admin",
+                    "yours": true
+                  },
+                  "mended": false,
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
+                  "now": {
+                    "opens": false,
+                    "reason": "no_access",
+                    "roles": []
+                  },
+                  "outcome": "stopped",
+                  "person": {
+                    "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                    "name": "Robin Vega"
+                  },
+                  "reference": "7F3K-20QX",
+                  "steps": [
+                    {
+                      "detail": "They signed in with a passkey.",
+                      "state": "done",
+                      "step": "access"
+                    }
+                  ],
+                  "stopped_at": "access",
+                  "title": "Robin Vega did not get into Wiki.",
+                  "told_app": {
+                    "detail": "This redirect_uri is not one of the app's.",
+                    "error": "invalid_request"
+                  },
+                  "why": "Neither Robin Vega nor a group they are in was given access to Wiki."
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Explanation"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Says what happened when somebody opened an app, or what would, and what to do about it."
       }
     },
     "/api/v1/organizations/{organization}/groups": {

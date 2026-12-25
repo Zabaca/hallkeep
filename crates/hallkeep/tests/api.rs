@@ -257,7 +257,12 @@ impl Api {
 
 /// A request to a route that is right in every way, with these ids wherever it names something.
 fn asked(route: &Route<Store>, ids: &BTreeMap<&str, String>, organization: &str) -> Asked {
-    let mut path = route.whole_path().replace("{organization}", organization);
+    let mut path = route.whole_path();
+    let mut queries = PARTS.iter().flat_map(|part| part.queries);
+    if let Some((_, query)) = queries.find(|(id, _)| *id == route.id) {
+        path = format!("{path}?{query}");
+    }
+    path = path.replace("{organization}", organization);
     for (name, id) in ids {
         path = path.replace(&format!("{{{name}}}"), id);
     }
@@ -398,7 +403,13 @@ async fn no_route_reaches_another_organization() {
             .iter()
             .filter(|one| ids_a.contains_key(one.name))
         {
-            let path = format!("{}?{}={}", asked_b.path, one.name, ids_a[one.name]);
+            // This one thing is the other's, and all else is their own.
+            let mut mixed = ids_b.clone();
+            mixed.insert(one.name, ids_a[one.name].clone());
+            let mut path = asked(route, &mixed, &ids_b["organization"]).path;
+            if !path.contains('?') {
+                path = format!("{path}?{}={}", one.name, ids_a[one.name]);
+            }
             let said = api.get(&path, &admin_b).await;
             assert_eq!(said.status, 404, "{path}: {}", said.text);
         }

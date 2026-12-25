@@ -111,6 +111,7 @@ pub struct Explanation {
     #[schema(required = true)]
     told_app: Option<ToldAppShown>,
     /// Whether what stopped it is mended by now.
+    #[schema(example = false)]
     mended: bool,
     /// What to do. Null when there is nothing to do.
     #[schema(required = true)]
@@ -243,6 +244,7 @@ pub struct Fix {
     detail: String,
     who: WhoFixes,
     /// Whether the caller may send all of the requests.
+    #[schema(example = true)]
     yours: bool,
     /// What does it, one after the other. Empty when it is not done in Hallkeep.
     requests: Vec<RequestShown>,
