@@ -857,30 +857,32 @@ async fn an_app_with_a_secret_waits_in_its_own_line() {
         let held = |name: &str| said[name].as_str().unwrap().to_owned();
         let (access, next) = (held("access_token"), held("refresh_token"));
         let about = |path, token: &str| they.sends_as_an_app(path, format!("token={token}&{app}"));
-        let told = async || {
+        let asks = || {
             let bearer = format!("Bearer {access}");
             let bearer = [("authorization", bearer.as_str())];
-            let whose = they.asks("GET", "/oauth/userinfo", &bearer, String::new());
+            let mut asks = vec![they.asks("GET", "/oauth/userinfo", &bearer, String::new())];
             // Only an app with a secret may ask about a token.
-            let may = side.app == a.app;
-            let asks = ["/oauth/introspect"; 2].iter().zip([&access, &next]);
-            let asks = asks.filter(|_| may).map(|(path, token)| about(path, token));
-            let mut told = vec![ask(whose).await.0];
-            for asked in asks {
-                let (status, said) = ask(asked).await;
-                assert!(status != 200 || said["active"] == true, "{said}");
-                told.push(status);
+            if side.app == a.app {
+                asks.extend([&access, &next].map(|token| about("/oauth/introspect", token)));
             }
-            told.push(ask(refresh(&next)).await.0);
-            told
+            asks.push(refresh(&next));
+            asks.push(about("/oauth/revoke", &access));
+            asks
         };
         let line = hold_line(store, own).await;
-        assert!(told().await.iter().all(|status| *status == 503));
-        assert_eq!(ask(about("/oauth/revoke", &access)).await.0, 503);
+        let mut waits = JoinSet::new();
+        for asked in asks() {
+            let answer = all.routes.call(asked);
+            waits.spawn(async move { answer.await.unwrap().status().as_u16() });
+        }
+        let told = waits.join_all().await;
+        assert!(told.iter().all(|status| *status == 503), "{told:?}");
         drop(line);
         let _line = hold_line(store, other).await;
-        assert!(told().await.iter().all(|status| *status == 200));
-        assert_eq!(ask(about("/oauth/revoke", &access)).await.0, 200);
+        for asked in asks() {
+            let (status, said) = ask(asked).await;
+            assert!(status == 200 && said["active"] != false, "{status} {said}");
+        }
     }
 }
 
