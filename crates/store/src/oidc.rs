@@ -356,7 +356,8 @@ impl Tx<AsPerson> {
         .bind(owner.as_uuid())
         .bind(self.person())
         .execute(self.connection())
-        .await?;
+        .await
+        .map_err(Error::of_a_sign_in)?;
         Ok(())
     }
 
@@ -501,7 +502,8 @@ mod tests {
     }
 
     /// Whoever was let in and finds the app gone before they have the code is told that something changed,
-    /// whichever of the two is first and however close they are. It is no fault of ours.
+    /// whichever of the two is first and however close they are. It is no fault of ours. The app is the
+    /// only one that its owner has open to them, so the owner is nobody to them once it is gone.
     #[tokio::test]
     async fn an_app_that_is_removed_while_someone_opens_it_is_no_fault() {
         let fixture = Fixture::create().await;
@@ -517,17 +519,17 @@ mod tests {
                 "INSERT INTO apps (id, organization_id, issuer_id, name, title)
                     SELECT '{app}', '{0}', id, 'app-{round}', 'App' FROM issuers LIMIT 1;
                 INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
-                    VALUES ('{0}', '{app}', '{0}');
+                    VALUES ('{0}', '{app}', '{1}');
                 INSERT INTO oidc_connections (organization_id, app_id, client_id, redirect_addresses)
                     VALUES ('{0}', '{app}', 'app-{round}', '{{https://app.example.com/callback}}');
                 INSERT INTO access (id, organization_id, app_id, membership_id)
-                    VALUES (gen_random_uuid(), '{0}', '{app}', '{1}')",
-                a.organization, me.membership
+                    VALUES (gen_random_uuid(), '{1}', '{app}', '{2}')",
+                b.organization, a.organization, me.membership
             );
             fixture.database.run(add).await;
             let one = granted(&copies[0], app, me).await;
             let code = new_code(round, None);
-            let by = Acting::operator(a.organization);
+            let by = Acting::operator(b.organization);
             let gone = Ref::Id(app);
             let remove = async {
                 // Before it begins, and later and later while it is under way.
@@ -542,7 +544,7 @@ mod tests {
                 "{issued:?}"
             );
             seen.insert(format!("{issued:?}"));
-            let taken = copies[0].take_code(app, a.organization, code.hash, now());
+            let taken = copies[0].take_code(app, b.organization, code.hash, now());
             assert!(!matches!(taken.await.unwrap(), CodeTaken::Taken(_)));
         }
         assert_eq!(seen.len(), 2, "{seen:?}");
@@ -556,8 +558,15 @@ mod tests {
             .unwrap();
         let issued = copies[0].issue_code(one, &new_code(255, None), now()).await;
         assert_eq!(issued, Ok(CodeIssued::Changed));
-        // The same for whoever is no member any more, but signed in still.
+        // The same for whoever is no member any more, but signed in still. That they can open the app as
+        // a member of another organization is another sign-in.
         let one = granted(&copies[0], b.app, &b.shared).await;
+        let open = format!(
+            "INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                VALUES ('{0}', '{1}', '{2}')",
+            b.organization, b.app, a.organization
+        );
+        fixture.database.run(open).await;
         let end = format!(
             "UPDATE memberships SET ended_at = now() WHERE id = '{}'",
             b.shared.membership
@@ -565,6 +574,35 @@ mod tests {
         fixture.database.run(end).await;
         let issued = copies[0].issue_code(one, &new_code(254, None), now()).await;
         assert_eq!(issued, Ok(CodeIssued::Changed));
+    }
+
+    /// The app goes when the sign-in is written already, and the rest is not.
+    #[tokio::test]
+    async fn an_app_that_is_removed_halfway_through_opening_it_is_no_fault() {
+        let fixture = Fixture::create().await;
+        let (store, a, me) = (&fixture.store, &fixture.a, &fixture.a.member);
+        let other = Store::open(&fixture.database.url()).await.unwrap();
+        let one = granted(store, a.app, me).await;
+        // Whoever begins a sign-in asks last whether the membership goes on.
+        let mut holder = fixture.database.superuser().await;
+        let hold = format!(
+            "BEGIN; SELECT FROM memberships WHERE id = '{}' FOR UPDATE",
+            me.membership
+        );
+        holder.execute(AssertSqlSafe(hold)).await.unwrap();
+        let remove = async {
+            fixture.database.until_one_waits().await;
+            let by = Acting::operator(a.organization);
+            let removed = other.remove_app(&by, &Ref::Id(a.app), None).await;
+            holder.execute("ROLLBACK").await.unwrap();
+            removed
+        };
+        let code = new_code(7, None);
+        let (issued, removed) = tokio::join!(store.issue_code(one, &code, now()), remove);
+        assert!(removed.is_ok(), "{removed:?}");
+        assert_eq!(issued, Ok(CodeIssued::Changed));
+        let taken = store.take_code(a.app, a.organization, code.hash, now());
+        assert!(matches!(taken.await, Ok(CodeTaken::Unknown)));
     }
 
     /// Another site can have somebody's browser open an app as often as it likes. That costs nobody the

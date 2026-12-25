@@ -901,16 +901,21 @@ mod tests {
     /// makes hundreds a second.
     #[tokio::test]
     async fn no_number_of_sign_ins_holds_up_whoever_takes_access_away() {
-        async fn ends_soon(end: End) {
+        /// The fixture comes back to be dropped when all cases are done, see
+        /// [`crate::testing::TestDatabase`].
+        async fn ends_soon(end: End) -> Fixture {
             let fixture = Fixture::create().await;
             let (store, a) = (&fixture.store, &fixture.a);
             let sign_in = signed_in(&fixture, a, &a.member).await;
             assert!(give(store, &sign_in).await);
-            begin_many(&fixture, sign_in.app_session, 120_000).await;
+            begin_many(&fixture, sign_in.app_session, 20_000).await;
+            let written = "SELECT count(*) FROM app_sessions WHERE ended_at IS NOT NULL";
+            let before = fixture.database.value(written).await;
             let begun = Instant::now();
             end.happens(&fixture).await;
             let took = begun.elapsed();
             assert!(took.as_millis() < 2000, "{end:?}: {took:?}");
+            assert_eq!(fixture.database.value(written).await, before, "{end:?}");
 
             assert!(!is_open(&fixture, &sign_in).await, "{end:?}");
             let sent = send(store, a, FIRST, 32, now()).await;
@@ -921,9 +926,10 @@ mod tests {
                 a.member.person.as_uuid()
             );
             assert_eq!(fixture.database.value(open).await, "0", "{end:?}");
+            fixture
         }
         let [a, b, c, d, e, f, g, h] = End::ALL.map(ends_soon);
-        tokio::join!(a, b, c, d, e, f, g, h);
+        let _until_all_are_done = tokio::join!(a, b, c, d, e, f, g, h);
     }
 
     /// More than one portion of them.

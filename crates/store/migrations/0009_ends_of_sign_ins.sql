@@ -93,6 +93,11 @@ CREATE FUNCTION ground(app uuid, organization uuid) RETURNS uuid LANGUAGE sql ST
     WHERE a.id = app AND o.served_organization_id = organization AND a.disabled_at IS NULL
 $$;
 
+-- An app in one organization, as one value. Whoever looks for it makes the value first: behind the walls
+-- Postgres goes by an index for a value it has, and not always for one it has yet to work out.
+CREATE FUNCTION app_here(app uuid, organization uuid) RETURNS uuid LANGUAGE sql IMMUTABLE
+    RETURN md5(app::text || organization::text)::uuid;
+
 -- That a member is let in to an app, from their first sign-in there until they lose access to it. All
 -- their sign-ins to it name this row. It is ended when they lose access, by whatever way, or its ground
 -- goes, and with that every one of them is over. When they have access again their next sign-in makes
@@ -108,14 +113,16 @@ CREATE TABLE admissions (
     ground uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     ended_at timestamptz,
+    app_here uuid NOT NULL GENERATED ALWAYS AS (app_here(app_id, organization_id)) STORED,
     FOREIGN KEY (organization_id, membership_id, person_id)
         REFERENCES memberships (organization_id, id, person_id)
 );
 
 CREATE UNIQUE INDEX admissions_open ON admissions (organization_id, membership_id, app_id)
     WHERE ended_at IS NULL;
-CREATE INDEX admissions_open_of_app ON admissions (app_id, organization_id, ground)
-    WHERE ended_at IS NULL;
+-- By a value of its own, so that only what asks for all of an app's goes by it. Postgres can believe that
+-- few are let in to any one app, and would then look for one member's among all of the app's.
+CREATE INDEX admissions_open_of_app ON admissions (app_here, ground) WHERE ended_at IS NULL;
 CREATE INDEX admissions_open_of_person ON admissions (person_id) WHERE ended_at IS NULL;
 -- Those of which the ends are not written down yet.
 CREATE INDEX admissions_ended ON admissions (app_id, organization_id) WHERE ended_at IS NOT NULL;
@@ -337,6 +344,11 @@ $$;
 -- one (`member`, with their membership). Whoever takes it away calls this first. It asks about those
 -- whom it concerns and nobody else, however many the organization has.
 --
+-- That may not hang on what Postgres believes of the tables, which can be wrong by any factor. So each
+-- `LATERAL` has an `OFFSET 0`: Postgres does not turn that into a join of all with all, and looks up
+-- what belongs to one row at a time, by its index. And what goes by a list is not asked with an empty
+-- one: for that Postgres may read any index from end to end, since nothing is what every index holds.
+--
 -- Someone with two ways in keeps their admission when one is taken, so no two may be taken at once. The
 -- changes of one organization are made one after the other. A role goes in every organization that has
 -- the app, so whoever takes it has the lock for the ways to that app alone, and all others share it.
@@ -347,6 +359,7 @@ DECLARE
     own uuid := hallkeep.scope_organization();
     given uuid[];
     apps uuid[];
+    over uuid[];
     lost record;
 BEGIN
     -- What is another organization's is not taken away by this one, and it learns nothing of it.
@@ -370,48 +383,62 @@ BEGIN
             FROM hallkeep.roles WHERE id = which;
         -- In every organization that the app is open to.
         given := ARRAY(SELECT id FROM hallkeep.access WHERE role_id = which);
-    ELSE
+    ELSIF cardinality(given) > 0 THEN
         apps := ARRAY(
             SELECT DISTINCT app_id FROM hallkeep.access WHERE id = ANY (given) ORDER BY app_id);
         PERFORM pg_advisory_xact_lock_shared(hallkeep.lock_of('ways ' || app))
             FROM unnest(apps) WITH ORDINALITY AS a (app, place) ORDER BY place;
     END IF;
-    FOR lost IN
-        WITH theirs AS MATERIALIZED (
-            SELECT g.organization_id, g.app_id, g.membership_id FROM hallkeep.access g
-            WHERE g.id = ANY (given) AND g.membership_id IS NOT NULL
-            UNION
-            SELECT g.organization_id, g.app_id, m.membership_id FROM hallkeep.access g
-            JOIN hallkeep.group_members m
-                ON m.organization_id = g.organization_id AND m.group_id = g.group_id
-            WHERE g.id = ANY (given) AND (membership IS NULL OR m.membership_id = membership)
-        ), held AS MATERIALIZED (
-            SELECT a.id FROM hallkeep.admissions a JOIN theirs t
-                ON a.organization_id = t.organization_id AND a.app_id = t.app_id
-                    AND a.membership_id = t.membership_id
-            WHERE a.ended_at IS NULL
-                AND NOT EXISTS (
-                    SELECT FROM hallkeep.access g
-                    WHERE g.organization_id = t.organization_id AND g.app_id = t.app_id
-                        AND g.membership_id = t.membership_id AND g.id <> ALL (given))
-                AND NOT EXISTS (
-                    SELECT FROM hallkeep.group_members m
-                    JOIN hallkeep.access g
-                        ON g.organization_id = m.organization_id AND g.group_id = m.group_id
-                    WHERE m.organization_id = t.organization_id
-                        AND m.membership_id = t.membership_id AND g.app_id = t.app_id
-                        AND g.id <> ALL (given))
-            -- In one order for all who end several, so that no two wait for each other.
-            ORDER BY a.id FOR NO KEY UPDATE OF a
-        ), ended AS (
-            UPDATE hallkeep.admissions a SET ended_at = now() FROM held h WHERE a.id = h.id
-            RETURNING a.organization_id, a.app_id
-        )
-        SELECT DISTINCT organization_id, app_id FROM ended
-    LOOP
-        PERFORM hallkeep.queue_ends(lost.organization_id, lost.app_id,
-            hallkeep.told_at(lost.app_id));
-    END LOOP;
+    over := ARRAY(
+        SELECT a.id
+        FROM unnest(given) AS way (id)
+        CROSS JOIN LATERAL (
+            SELECT g.organization_id, g.app_id, g.group_id, coalesce(g.membership_id, membership) AS one
+            FROM hallkeep.access g WHERE g.id = way.id OFFSET 0) g
+        CROSS JOIN LATERAL (
+            SELECT g.one AS id WHERE g.one IS NOT NULL
+            UNION ALL
+            SELECT m.membership_id FROM hallkeep.group_members m
+            WHERE g.one IS NULL AND m.organization_id = g.organization_id AND m.group_id = g.group_id
+            OFFSET 0) member
+        CROSS JOIN LATERAL (
+            SELECT a.id FROM hallkeep.admissions a
+            WHERE a.organization_id = g.organization_id AND a.membership_id = member.id
+                AND a.app_id = g.app_id AND a.ended_at IS NULL OFFSET 0) a
+        -- Unless there is another way in, of their own or by a group.
+        WHERE NOT EXISTS (
+                SELECT FROM hallkeep.access o
+                WHERE o.organization_id = g.organization_id AND o.app_id = g.app_id
+                    AND o.membership_id = member.id
+                    AND CASE what WHEN 'access' THEN o.id WHEN 'role' THEN o.role_id END
+                        IS DISTINCT FROM which
+                OFFSET 0)
+            AND NOT EXISTS (
+                SELECT FROM hallkeep.group_members m
+                CROSS JOIN LATERAL (
+                    SELECT FROM hallkeep.access o
+                    WHERE o.organization_id = g.organization_id AND o.app_id = g.app_id
+                        AND o.membership_id IS NULL AND o.group_id = m.group_id
+                        AND CASE what WHEN 'access' THEN o.id WHEN 'role' THEN o.role_id
+                            ELSE o.group_id END IS DISTINCT FROM which
+                    OFFSET 0) o
+                WHERE m.membership_id = member.id
+                OFFSET 0));
+    IF cardinality(over) > 0 THEN
+        -- In one order for all who end several, so that no two wait for each other.
+        PERFORM FROM hallkeep.admissions WHERE id = ANY (over) ORDER BY id FOR NO KEY UPDATE;
+        FOR lost IN
+            WITH ended AS (
+                UPDATE hallkeep.admissions SET ended_at = now()
+                WHERE id = ANY (over) AND ended_at IS NULL
+                RETURNING organization_id, app_id
+            )
+            SELECT DISTINCT organization_id, app_id FROM ended
+        LOOP
+            PERFORM hallkeep.queue_ends(lost.organization_id, lost.app_id,
+                hallkeep.told_at(lost.app_id));
+        END LOOP;
+    END IF;
     PERFORM set_config('hallkeep.system', coalesce(purpose, ''), true);
 END
 $$;
@@ -431,11 +458,12 @@ BEGIN
     told := hallkeep.told_at(app);
     PERFORM hallkeep.queue_ends(o.served_organization_id, app, told)
         FROM hallkeep.app_organizations o
+        CROSS JOIN LATERAL (
+            SELECT hallkeep.app_here(app, o.served_organization_id) AS value OFFSET 0) here
         WHERE o.app_id = app AND (served IS NULL OR o.served_organization_id = served)
             AND EXISTS (
                 SELECT FROM hallkeep.admissions a
-                WHERE a.app_id = app AND a.organization_id = o.served_organization_id
-                    AND a.ended_at IS NULL);
+                WHERE a.app_here = here.value AND a.ended_at IS NULL OFFSET 0);
     PERFORM set_config('hallkeep.system', coalesce(purpose, ''), true);
 END
 $$;
@@ -480,22 +508,24 @@ CREATE TRIGGER disabled AFTER UPDATE ON apps
 CREATE FUNCTION end_admissions_of(person uuid, membership uuid) RETURNS void LANGUAGE plpgsql AS $$
 DECLARE
     purpose text := current_setting('hallkeep.system', true);
+    held uuid[];
     lost record;
 BEGIN
     PERFORM set_config('hallkeep.system', 'ending', true);
-    FOR lost IN
-        WITH held AS MATERIALIZED (
-            SELECT id FROM hallkeep.admissions
-            WHERE person_id = person AND ended_at IS NULL
-                AND (membership IS NULL OR membership_id = membership)
-            ORDER BY id FOR NO KEY UPDATE
-        )
-        UPDATE hallkeep.admissions a SET ended_at = now() FROM held h WHERE a.id = h.id
-        RETURNING a.organization_id, a.app_id
-    LOOP
-        PERFORM hallkeep.queue_ends(lost.organization_id, lost.app_id,
-            hallkeep.told_at(lost.app_id));
-    END LOOP;
+    held := ARRAY(
+        SELECT id FROM hallkeep.admissions
+        WHERE person_id = person AND ended_at IS NULL
+            AND (membership IS NULL OR membership_id = membership)
+        ORDER BY id FOR NO KEY UPDATE);
+    IF cardinality(held) > 0 THEN
+        FOR lost IN
+            UPDATE hallkeep.admissions SET ended_at = now() WHERE id = ANY (held)
+            RETURNING organization_id, app_id
+        LOOP
+            PERFORM hallkeep.queue_ends(lost.organization_id, lost.app_id,
+                hallkeep.told_at(lost.app_id));
+        END LOOP;
+    END IF;
     PERFORM set_config('hallkeep.system', coalesce(purpose, ''), true);
 END
 $$;
@@ -571,8 +601,11 @@ CREATE FUNCTION end_what_they_gave() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     purpose text := current_setting('hallkeep.system', true);
     ended uuid[];
+    since timestamptz;
 BEGIN
-    SELECT array_agg(b.id) INTO ended FROM becomes b JOIN was w ON w.id = b.id
+    -- What ends in one statement ends at one time.
+    SELECT array_agg(b.id), max(b.ended_at) INTO ended, since
+        FROM becomes b JOIN was w ON w.id = b.id
         WHERE w.ended_at IS NULL AND b.ended_at IS NOT NULL;
     IF ended IS NULL THEN
         RETURN NULL;
@@ -580,10 +613,10 @@ BEGIN
     PERFORM set_config('hallkeep.system', 'ending', true);
     -- First, while it still shows whether the code was ever exchanged.
     PERFORM hallkeep.tell_apps(ended, NULL);
-    UPDATE hallkeep.auth_codes c SET used_at = b.ended_at FROM becomes b
-        WHERE c.app_session_id = b.id AND b.id = ANY (ended) AND c.used_at IS NULL;
-    UPDATE hallkeep.refresh_tokens t SET revoked_at = b.ended_at FROM becomes b
-        WHERE t.app_session_id = b.id AND b.id = ANY (ended) AND t.revoked_at IS NULL;
+    UPDATE hallkeep.auth_codes SET used_at = since
+        WHERE app_session_id = ANY (ended) AND used_at IS NULL;
+    UPDATE hallkeep.refresh_tokens SET revoked_at = since
+        WHERE app_session_id = ANY (ended) AND revoked_at IS NULL;
     PERFORM set_config('hallkeep.system', coalesce(purpose, ''), true);
     RETURN NULL;
 END
@@ -601,7 +634,9 @@ LANGUAGE plpgsql AS $$
 DECLARE
     purpose text := current_setting('hallkeep.system', true);
     own uuid := hallkeep.scope_organization();
+    here uuid := hallkeep.app_here(app, own);
     over uuid[];
+    found uuid[];
     ended uuid[];
 BEGIN
     PERFORM set_config('hallkeep.system', 'ending', true);
@@ -612,27 +647,43 @@ BEGIN
         (SELECT id FROM hallkeep.admissions
             WHERE app_id = app AND organization_id = own AND ended_at IS NOT NULL LIMIT up_to)
         UNION ALL (SELECT id FROM hallkeep.admissions
-            WHERE app_id = app AND organization_id = own AND ended_at IS NULL
+            WHERE app_here = here AND ended_at IS NULL
                 AND (SELECT n.ground FROM now n) IS NULL LIMIT up_to)
         UNION ALL (SELECT id FROM hallkeep.admissions a
-            WHERE app_id = app AND organization_id = own AND ended_at IS NULL
+            WHERE app_here = here AND ended_at IS NULL
                 AND a.ground < (SELECT n.ground FROM now n) LIMIT up_to)
         UNION ALL (SELECT id FROM hallkeep.admissions a
-            WHERE app_id = app AND organization_id = own AND ended_at IS NULL
+            WHERE app_here = here AND ended_at IS NULL
                 AND a.ground > (SELECT n.ground FROM now n) LIMIT up_to));
-    ended := ARRAY(
-        SELECT s.id FROM hallkeep.app_sessions s
-        WHERE s.admission_id = ANY (over) AND s.ended_at IS NULL
-        ORDER BY s.id LIMIT up_to FOR NO KEY UPDATE OF s);
-    -- What was known when access was lost goes first: the app may be gone.
-    PERFORM hallkeep.tell_apps(ended, known);
-    UPDATE hallkeep.app_sessions SET ended_at = now() WHERE id = ANY (ended) AND ended_at IS NULL;
-    IF cardinality(ended) < up_to THEN
+    IF cardinality(over) = 0 THEN
+        PERFORM set_config('hallkeep.system', coalesce(purpose, ''), true);
+        RETURN false;
+    END IF;
+    -- One admission after the other, and not in the order of the sign-ins, which would go through
+    -- those of everybody to find the first of these.
+    found := ARRAY(
+        SELECT s.id FROM unnest(over) AS admission (id)
+        CROSS JOIN LATERAL (
+            SELECT s.id FROM hallkeep.app_sessions s
+            WHERE s.admission_id = admission.id AND s.ended_at IS NULL LIMIT up_to) s
+        LIMIT up_to);
+    IF cardinality(found) > 0 THEN
+        ended := ARRAY(
+            SELECT id FROM hallkeep.app_sessions WHERE id = ANY (found) AND ended_at IS NULL
+            ORDER BY id FOR NO KEY UPDATE);
+    END IF;
+    IF cardinality(ended) > 0 THEN
+        -- What was known when access was lost goes first: the app may be gone.
+        PERFORM hallkeep.tell_apps(ended, known);
+        UPDATE hallkeep.app_sessions SET ended_at = now()
+            WHERE id = ANY (ended) AND ended_at IS NULL;
+    END IF;
+    IF cardinality(found) < up_to THEN
         PERFORM FROM hallkeep.admissions WHERE id = ANY (over) ORDER BY id FOR UPDATE;
         DELETE FROM hallkeep.admissions WHERE id = ANY (over);
     END IF;
     PERFORM set_config('hallkeep.system', coalesce(purpose, ''), true);
-    RETURN cardinality(over) > 0;
+    RETURN true;
 END
 $$;
 
@@ -656,18 +707,37 @@ BEGIN
             AND EXISTS (
                 SELECT FROM hallkeep.sessions o WHERE o.id = session AND o.revoked_at IS NOT NULL)
         ORDER BY s.app_id, s.id LIMIT up_to FOR NO KEY UPDATE OF s);
+    IF cardinality(theirs) = 0 THEN
+        PERFORM set_config('hallkeep.system', coalesce(purpose, ''), true);
+        RETURN false;
+    END IF;
     -- Only now that they are held, so that no token is given meanwhile.
     outlast := ARRAY(
         SELECT s.id FROM hallkeep.app_sessions s
         WHERE s.id = ANY (theirs) AND hallkeep.outlasts(s) ORDER BY s.id);
-    PERFORM hallkeep.tell_apps(outlast, NULL);
-    UPDATE hallkeep.app_sessions SET session_id = NULL WHERE id = ANY (outlast);
+    IF cardinality(outlast) > 0 THEN
+        PERFORM hallkeep.tell_apps(outlast, NULL);
+        UPDATE hallkeep.app_sessions SET session_id = NULL WHERE id = ANY (outlast);
+    END IF;
     UPDATE hallkeep.app_sessions SET ended_at = now()
         WHERE id = ANY (theirs) AND id <> ALL (outlast) AND ended_at IS NULL;
     PERFORM set_config('hallkeep.system', coalesce(purpose, ''), true);
-    RETURN cardinality(theirs) > 0;
+    RETURN true;
 END
 $$;
+
+-- Each of these asks for few rows by an index, however large the tables are. Where Postgres believes that
+-- they are small, or that it meets the first of what it looks for soon, it would read them from end to end.
+-- And where it believes that there is much to do it compiles the query first, which takes a third of a
+-- second, for one person as for all.
+ALTER FUNCTION let_in() SET enable_seqscan = off SET jit = off;
+ALTER FUNCTION end_admissions_by(text, uuid, uuid) SET enable_seqscan = off SET jit = off;
+ALTER FUNCTION end_admissions_of(uuid, uuid) SET enable_seqscan = off SET jit = off;
+ALTER FUNCTION queue_ends_to(uuid, uuid) SET enable_seqscan = off SET jit = off;
+ALTER FUNCTION queue_ends_of_session() SET enable_seqscan = off SET jit = off;
+ALTER FUNCTION end_what_they_gave() SET enable_seqscan = off SET jit = off;
+ALTER FUNCTION end_sign_ins_to_app(uuid, jsonb, integer) SET enable_seqscan = off SET jit = off;
+ALTER FUNCTION end_sign_ins_of_session(uuid, integer) SET enable_seqscan = off SET jit = off;
 
 -- Upkeep: what is over goes after a time, and so do the sign-ins that nobody ended.
 CREATE POLICY upkeep_reads ON app_sessions FOR SELECT USING (scope_purpose() = 'upkeep');
