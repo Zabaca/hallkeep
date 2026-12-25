@@ -890,6 +890,44 @@ async fn whoever_may_not_mend_it_is_told_who_may() {
     }
 }
 
+/// A question that says too little, or two things at once, is sent back with what to say.
+#[tokio::test]
+async fn a_question_that_is_not_one_is_sent_back() {
+    let mut world = World::new().await;
+    let page = world.is_refused(&Reason::NoAccess).await;
+    let reference = reference_in(&page).unwrap();
+    let own = world.own_organization().await;
+    let somebody = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e";
+    for (asked, name) in [
+        (String::new(), "reference"),
+        (format!("person={somebody}"), "app"),
+        ("app=wiki".to_owned(), "person"),
+        (format!("reference={reference}&app=wiki"), "reference"),
+        (
+            format!("reference={reference}&person={somebody}&app=wiki"),
+            "reference",
+        ),
+        // One thing is said of what cannot be read, and nothing of what goes with it.
+        ("person=robin&app=wiki".to_owned(), "person"),
+        ("reference=nonsense!".to_owned(), "reference"),
+    ] {
+        let path = format!("/api/v1/organizations/{own}/explanation?{asked}");
+        let page = world.browser.get(&path).await;
+        assert!((400..500).contains(&page.status), "{asked}: {}", page.body);
+        let faults = page.json()["faults"].as_array().unwrap().clone();
+        assert_eq!(faults.len(), 1, "{asked}: {faults:?}");
+        assert!(faults[0].to_string().contains(name), "{asked}: {faults:?}");
+        assert!(!faults[0]["fix"].as_str().unwrap().is_empty());
+    }
+    // Typed as somebody would who only heard of the command.
+    let (good, said) = world.helper.types("hallkeep explain");
+    assert!(!good && said.contains("[sign_in_not_said]"), "{said}");
+    assert!(said.contains("hallkeep explain --person robin@example.com --app wiki"));
+    // As people read a number out.
+    let read_out = reference.to_lowercase().replace('-', "");
+    assert_eq!(world.helper.explain(&read_out).code(), "no_access");
+}
+
 /// The walls: whose sign-in it was is told in the organization they came through. The one that the app
 /// belongs to is told what its app sent, and not who came or from where.
 #[tokio::test]

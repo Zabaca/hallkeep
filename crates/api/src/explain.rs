@@ -93,7 +93,8 @@ pub struct Explanation {
     /// Null when it is not known which app it was.
     #[schema(required = true)]
     app: Option<Short>,
-    /// Null when it is not known who it was, or when they came through another organization.
+    /// Null when it is not known who it was, as when an app came with another one's code, or when they
+    /// came through another organization.
     #[schema(required = true)]
     person: Option<Who>,
     /// Where on the way it stopped. Null when it did not.
@@ -456,6 +457,7 @@ impl Teller<'_> {
                 .found
                 .person
                 .clone()
+                .filter(|_| is_theirs)
                 .map(|person| Who::of(person, MembershipId::as_uuid)),
             stopped_at: stopped.map(StepName::from),
             steps: self.steps(attempt, &cause, stopped, &why),

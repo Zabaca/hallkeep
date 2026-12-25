@@ -380,39 +380,39 @@ impl Difference {
             )
         };
         match self.what {
-        Differs::EncodedTwice => {
-            "What was sent was encoded twice: the app encodes it, and then its library does so again.".to_owned()
+            Differs::EncodedTwice => {
+                "What was sent was encoded twice: the app encodes it, and then its library does so again.".to_owned()
+            }
+            Differs::Incomplete => {
+                format!("What was sent is no whole address. It has to begin as the registered one does: {registered}")
+            }
+            Differs::Scheme => format!(
+                "What was sent begins with {sent}, and the registered address with {registered}. An app behind a proxy often does not know that it is reached by https."
+            ),
+            Differs::BeforeHost => "Something stands before the host in what was sent, up to an @.".to_owned(),
+            Differs::Host => both("host"),
+            Differs::Port => both("port"),
+            Differs::Path => both("path"),
+            Differs::SlashAtEnd if sent.len() > registered.len() => {
+                "What was sent has a slash at the end, and the registered address has none.".to_owned()
+            }
+            Differs::SlashAtEnd => {
+                "What was sent has no slash at the end, and the registered address has one.".to_owned()
+            }
+            Differs::UpperCase => format!(
+                "Capital and small letters differ: {sent} was sent, and {registered} is registered."
+            ),
+            Differs::Encoded => format!(
+                "The same letters are written in another way: {sent} was sent, and {registered} is registered."
+            ),
+            Differs::Query => both("query"),
+            Differs::Fragment => {
+                "What was sent has something after a #, which no address to return to may have.".to_owned()
+            }
+            Differs::Hidden => {
+                "They look the same, and what was sent has something in it that cannot be seen, such as a space at the end.".to_owned()
+            }
         }
-        Differs::Incomplete => {
-            format!("What was sent is no whole address. It has to begin as the registered one does: {registered}")
-        }
-        Differs::Scheme => format!(
-            "What was sent begins with {sent}, and the registered address with {registered}. An app behind a proxy often does not know that it is reached by https."
-        ),
-        Differs::BeforeHost => "Something stands before the host in what was sent, up to an @.".to_owned(),
-        Differs::Host => both("host"),
-        Differs::Port => both("port"),
-        Differs::Path => both("path"),
-        Differs::SlashAtEnd if sent.len() > registered.len() => {
-            "What was sent has a slash at the end, and the registered address has none.".to_owned()
-        }
-        Differs::SlashAtEnd => {
-            "What was sent has no slash at the end, and the registered address has one.".to_owned()
-        }
-        Differs::UpperCase => format!(
-            "Capital and small letters differ: {sent} was sent, and {registered} is registered."
-        ),
-        Differs::Encoded => format!(
-            "The same letters are written in another way: {sent} was sent, and {registered} is registered."
-        ),
-        Differs::Query => both("query"),
-        Differs::Fragment => {
-            "What was sent has something after a #, which no address to return to may have.".to_owned()
-        }
-        Differs::Hidden => {
-            "They look the same, and what was sent has something in it that cannot be seen, such as a space at the end.".to_owned()
-        }
-    }
     }
 }
 

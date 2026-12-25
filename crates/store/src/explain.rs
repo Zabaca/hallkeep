@@ -41,7 +41,7 @@ impl Explains for Store {
     ) -> Result<Option<SignInFound>> {
         self.read_one_moment(by, |mut tx| async move {
             let sql = format!("l.reference = $2 AND l.kind IN {KINDS}");
-            let entry = tx.last_entry(&sql, reference, None).await?;
+            let entry = tx.last_entry(&sql, "true", reference, None).await?;
             let Some(entry) = entry else {
                 return Ok((tx, None));
             };
@@ -71,7 +71,8 @@ impl Explains for Store {
             let app = tx.app_here(app).await?.name;
             let app = tx.app_found(&app).await?;
             let sql = format!("l.actor_id = $2::uuid AND l.kind IN {KINDS}");
-            let entry = tx.last_entry(&sql, person.id, Some(app.name.id)).await?;
+            let of = Some(app.name.id);
+            let entry = tx.last_entry(&sql, "true", person.id, of).await?;
             let found = tx.found(entry, Some(app), Some(person), now).await?;
             Ok((tx, found))
         })
@@ -130,11 +131,13 @@ fn sign_in_of(event: &Event) -> Option<Uuid> {
 }
 
 impl Tx<InOrganization> {
-    /// The newest entry that this is true of, about the app if one is named. `which` is ours and never
-    /// what somebody sent; that is `value`, its $2.
+    /// The newest entry that this is true of, about the app if one is named. `which` is what an index
+    /// finds, and `and` is asked only of the newest of those. Both are ours and never what somebody
+    /// sent; that is `value`, the $2 of the first.
     async fn last_entry(
         &mut self,
         which: &str,
+        and: &str,
         value: impl ToString,
         app: Option<AppId>,
     ) -> Result<Option<Read>> {
@@ -144,7 +147,7 @@ impl Tx<InOrganization> {
                 SELECT l.id, l.at, l.kind, l.actor_id, l.reference, l.details FROM audit_log l
                 WHERE l.organization_id = $1 AND {which}
                 ORDER BY l.at DESC, l.id DESC LIMIT {LOOKED_AT}) l
-            WHERE $3::text IS NULL OR l.details -> 'app' ->> 'id' = $3
+            WHERE ($3::text IS NULL OR l.details -> 'app' ->> 'id' = $3) AND {and}
             ORDER BY l.at DESC, l.id DESC LIMIT 1"
         );
         let row = sqlx::query(sqlx::AssertSqlSafe(sql))
@@ -235,8 +238,8 @@ impl Tx<InOrganization> {
     /// The last wrong request of the app that came before anybody was known. One about a sign-in is of
     /// someone, who came through another organization when they are not named.
     async fn last_of_nobody(&mut self, app: AppId) -> Result<Option<Read>> {
-        let which = "l.kind = $2 AND l.actor_id IS NULL AND l.details ->> 'sign_in' IS NULL";
-        self.last_entry(which, "app_request_refused", Some(app))
+        let of_nobody = "l.actor_id IS NULL AND l.details ->> 'sign_in' IS NULL";
+        self.last_entry("l.kind = $2", of_nobody, "app_request_refused", Some(app))
             .await
     }
 
@@ -262,13 +265,14 @@ impl Tx<InOrganization> {
 
     /// When a sign-in to an app began, and what the person had proven.
     async fn opened(&mut self, sign_in: Uuid) -> Result<Option<(OffsetDateTime, Vec<Proven>)>> {
-        // What names an id is found first, as in the list of entries.
+        // What names an id is found first, as in the list of entries. A sign-in begins with its code, so
+        // when that is not among the first entries about it, it is too old to be there.
         let row = sqlx::query(
             "SELECT l.at, l.kind, l.actor_id, l.reference, l.details
-            FROM audit_log_about o CROSS JOIN LATERAL (
-                SELECT * FROM audit_log WHERE id = o.entry_id OFFSET 0) l
-            WHERE o.organization_id = $1 AND o.about = $2 AND l.organization_id = $1
-                AND l.kind = 'app_opened'
+            FROM (SELECT * FROM audit_log_about WHERE organization_id = $1 AND about = $2
+                ORDER BY at, entry_id LIMIT 10) o
+            CROSS JOIN LATERAL (SELECT * FROM audit_log WHERE id = o.entry_id OFFSET 0) l
+            WHERE l.organization_id = $1 AND l.kind = 'app_opened'
             ORDER BY o.at, o.entry_id LIMIT 1",
         )
         .bind(self.organization())

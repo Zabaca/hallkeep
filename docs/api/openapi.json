@@ -1385,7 +1385,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Who",
-                "description": "Null when it is not known who it was, or when they came through another organization."
+                "description": "Null when it is not known who it was, as when an app came with another one's code, or when they\ncame through another organization."
               },
               {
                 "type": "null"
