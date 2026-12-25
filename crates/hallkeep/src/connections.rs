@@ -1,8 +1,12 @@
 //! How many connections are open, and which one goes when there is no room for another (ticket 10b).
 //!
-//! Anyone can open thousands and say nothing. A limit for each address would shut out an office, or
-//! everyone who comes through a proxy, so there is none: whoever has the most gives way, one that asks
-//! for nothing first. So a machine that fills all there are is only in its own way.
+//! Anyone can open thousands and say nothing. A limit for each address would shut out an office, so
+//! there is none: whoever has the most gives way, one that asks for nothing first. So a machine that
+//! fills all there are is only in its own way.
+//!
+//! A proxy that is believed holds the connections of everyone behind it. While one of them works it is
+//! the visitor's for whom it does, and otherwise the proxy's. So a visitor who has the proxy open
+//! thousands gives way as they would without it, and a proxy that nobody named is as one visitor.
 
 use std::collections::HashMap;
 use std::io;
@@ -75,7 +79,10 @@ struct One {
 /// A connection, which is open until this is dropped.
 pub struct Connection {
     all: Connections,
-    network: IpAddr,
+    /// Where it was opened from.
+    opened_from: IpAddr,
+    /// Whose it is now.
+    network: Mutex<IpAddr>,
     number: u64,
     close: Arc<Notify>,
 }
@@ -105,7 +112,8 @@ impl Connections {
         drop(open);
         Some(Connection {
             all: self.clone(),
-            network,
+            opened_from: network,
+            network: Mutex::new(network),
             number,
             close,
         })
@@ -139,16 +147,14 @@ impl Open {
         true
     }
 
-    fn remove(&mut self, network: IpAddr, number: u64) {
-        let Some(connections) = self.of.get_mut(&network) else {
-            return;
-        };
-        if connections.remove(&number).is_some() {
-            self.count -= 1;
-        }
+    fn remove(&mut self, network: IpAddr, number: u64) -> Option<One> {
+        let connections = self.of.get_mut(&network)?;
+        let one = connections.remove(&number)?;
+        self.count -= 1;
         if connections.is_empty() {
             self.of.remove(&network);
         }
+        Some(one)
     }
 }
 
@@ -159,24 +165,33 @@ impl Connection {
         async move { close.notified().await }
     }
 
-    /// From here on it works, until this is dropped.
-    pub fn works(self: &Arc<Self>) -> Works {
-        self.note(true);
+    /// From here on it works for whoever asks from there, until this is dropped.
+    pub fn works(self: &Arc<Self>, asks_from: IpAddr) -> Works {
+        self.note(true, network(asks_from));
         Works(self.clone())
     }
 
-    fn note(&self, works: bool) {
+    fn network(&self) -> MutexGuard<'_, IpAddr> {
+        self.network.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn note(&self, works: bool, whose: IpAddr) {
         let mut open = self.all.open();
-        let connections = open.of.get_mut(&self.network);
-        if let Some(one) = connections.and_then(|all| all.get_mut(&self.number)) {
+        let mut network = self.network();
+        // One that was told to go is not among them any more.
+        if let Some(mut one) = open.remove(*network, self.number) {
             (one.works, one.since) = (works, Instant::now());
+            open.of.entry(whose).or_default().insert(self.number, one);
+            open.count += 1;
+            *network = whose;
         }
     }
 }
 
 impl Drop for Connection {
     fn drop(&mut self) {
-        self.all.open().remove(self.network, self.number);
+        let mut open = self.all.open();
+        open.remove(*self.network(), self.number);
     }
 }
 
@@ -184,7 +199,7 @@ pub struct Works(Arc<Connection>);
 
 impl Drop for Works {
     fn drop(&mut self) {
-        self.0.note(false);
+        self.0.note(false, self.0.opened_from);
     }
 }
 
@@ -318,7 +333,7 @@ mod tests {
     fn open(connections: &[&Arc<Connection>]) -> Vec<bool> {
         let there = connections.iter().map(|one| {
             let all = one.all.open();
-            let of = all.of.get(&one.network);
+            let of = all.of.get(&one.network());
             of.is_some_and(|of| of.contains_key(&one.number))
         });
         there.collect()
@@ -333,12 +348,13 @@ mod tests {
         let [first, second, third, fourth] =
             [1, 2, 3, 4].map(|last| take(&format!("2001:db8::{last}")).unwrap());
         // The one that has asked for nothing for longest, which is not the one opened first.
-        drop(first.works());
+        let works = |one: &Arc<Connection>| one.works(one.opened_from);
+        drop(works(&first));
         let new = take("192.0.2.2").unwrap();
         assert_eq!(open(&[&other, &first, &third, &fourth, &new]), [true; 5]);
         assert_eq!(open(&[&second]), [false]);
         // Ones that work go last, and never for another of the same network.
-        let working = [&first, &third, &fourth].map(Connection::works);
+        let working = [&first, &third, &fourth].map(works);
         assert!(take("2001:db8::5").is_none());
         let newer = take("192.0.2.3").unwrap();
         assert_eq!(open(&[&first, &third, &fourth]), [false, true, true]);
@@ -350,6 +366,31 @@ mod tests {
         assert_eq!(all.open().count, 0);
         assert!(all.open().of.is_empty());
         assert!(!all.close_one());
+    }
+
+    /// A proxy opens all of them, and only one visitor is behind most.
+    #[test]
+    fn a_visitor_behind_a_proxy_makes_room_for_the_others_behind_it() {
+        let all = Connections::default();
+        let (proxy, many, few) = (at("10.0.0.5"), at("203.0.113.9"), at("192.0.2.1"));
+        let take = || all.take(proxy, 4).map(Arc::new);
+        let [first, second, third, other] = [(); 4].map(|()| take().unwrap());
+        let theirs = [&first, &second, &third].map(|one| one.works(many));
+        let work = other.works(few);
+        let new = take().unwrap();
+        assert_eq!(
+            open(&[&first, &second, &third, &other, &new]),
+            [false, true, true, true, true]
+        );
+        // When it is done it is the proxy's again, and goes first as one that asks for nothing.
+        drop(work);
+        assert_eq!(all.open().of.get(&proxy).unwrap().len(), 2);
+        let _new = new.works(few);
+        drop(theirs);
+        assert_eq!(all.open().of.len(), 2);
+        assert_eq!(all.open().count, 4);
+        drop((second, third));
+        assert_eq!(all.open().count, 2);
     }
 
     #[tokio::test]

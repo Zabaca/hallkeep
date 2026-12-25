@@ -202,7 +202,7 @@ pub async fn run(
             let came_from = came_from(connected_from, &request);
             request.extensions_mut().insert(came_from);
             request.extensions_mut().insert(connected_from);
-            let works = open.works();
+            let works = open.works(came_from.0);
             let answer = routes.call(request);
             async move {
                 let answer = answer.await?;
@@ -480,6 +480,17 @@ mod tests {
             "GET / HTTP/1.1\r\nHost: a\r\nX-Forwarded-For: 192.0.2.1\r\nConnection: close\r\n\r\n";
         let answer = all(server.send(request).await).await;
         assert!(answer.ends_with("192.0.2.1 by 127.0.0.1"), "{answer}");
+        // Whatever the visitor sent before it, as far as such a request is read at all.
+        let long = [b',', 0xff].repeat(HEAD / 2 - 200);
+        for written in [&b"\xff"[..], &long] {
+            let before = &b"GET / HTTP/1.1\r\nHost: a\r\nX-Forwarded-For: "[..];
+            let after = &b", 192.0.2.1\r\nConnection: close\r\n\r\n"[..];
+            let mut stream = TcpStream::connect(&server.address).await.unwrap();
+            let request = [before, written, after].concat();
+            stream.write_all(&request).await.unwrap();
+            let answer = all(stream).await;
+            assert!(answer.ends_with("192.0.2.1 by 127.0.0.1"), "{answer}");
+        }
     }
 
     #[tokio::test]
@@ -520,6 +531,38 @@ mod tests {
             last.try_read(&mut [0])
                 .is_err_and(|error| error.kind() == io::ErrorKind::WouldBlock)
         );
+    }
+
+    /// Refusal R25: a visitor has the proxy hold all connections there are with requests that never
+    /// end, and the next visitor behind it is answered.
+    #[tokio::test]
+    async fn a_visitor_does_not_fill_the_connections_of_a_proxy() {
+        let limits = Limits {
+            request: Duration::from_secs(60),
+            ..SHORT
+        };
+        let proxies = Proxies::believing("127.0.0.1");
+        let routes = Router::new().route("/", axum::routing::post(async |_: String| "read"));
+        let server = serve_within(routes, limits, move |from, request| {
+            proxies.came_from(from, request)
+        });
+        let server = server.await;
+        let asks = |from: &str, body: &str| {
+            format!(
+                "POST / HTTP/1.1\r\nHost: a\r\nX-Forwarded-For: {from}\r\nContent-Length: 4\r\nConnection: close\r\n\r\n{body}"
+            )
+        };
+        let mut held = Vec::new();
+        for _ in 0..limits.open + 20 {
+            held.push(server.send(&asks("203.0.113.9", "")).await);
+        }
+        for last in 1..=20 {
+            let from = format!("192.0.2.{last}");
+            let mut stream = server.send(&asks(&from, "body")).await;
+            let mut said = String::new();
+            let read = stream.read_to_string(&mut said).await;
+            assert!(said.ends_with("read"), "{last}: {read:?} {said}");
+        }
     }
 
     /// An answer without end, which says when nobody sends it any more.

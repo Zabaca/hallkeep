@@ -14,7 +14,7 @@ use axum::extract::Request;
 use axum::http::HeaderMap;
 use clap::Args;
 use hallkeep_core::{CameFrom, ConnectedFrom};
-use ipnet::IpNet;
+use ipnet::{IpNet, Ipv4Net};
 
 use crate::config::{Faults, Setting};
 
@@ -62,8 +62,15 @@ impl ProxySettings {
         if believed.is_none() {
             faults.add("HALLKEEP_PROXIES cannot be used. Give the address or network of each proxy in front of Hallkeep, with commas between them, such as 10.0.0.5 or 10.0.0.0/24, and none that is everyone. Leave it out when there is no proxy. [proxies_wrong]".to_owned());
         }
+        let believed = believed?;
+        for network in believed.iter().filter(|network| is_wide(network)) {
+            tracing::warn!(
+                code = "proxies_wide",
+                "HALLKEEP_PROXIES names {network}, which is more than anyone has to themselves. Whoever is in it can say that they come from anywhere, so that no limit on tries holds them. Name your proxies alone."
+            );
+        }
         Some(Proxies {
-            believed: believed?.into(),
+            believed: believed.into(),
             ..Proxies::default()
         })
     }
@@ -75,15 +82,33 @@ fn networks(text: &str) -> Option<Vec<IpNet>> {
     let named = named.filter(|one| !one.is_empty()).map(|one| {
         let address = one.parse::<IpAddr>().ok();
         let network = address.map(|address| address.to_canonical().into());
-        network.or_else(|| one.parse::<IpNet>().ok().filter(|net| net.prefix_len() > 0))
+        let network = network.or_else(|| Some(canonical(one.parse().ok()?)));
+        network.filter(|network| network.prefix_len() > 0)
     });
     named.collect()
 }
 
-/// An address as proxies write it, some of them with the port.
-fn address(text: &str) -> Option<IpAddr> {
-    let text = text.trim();
+/// An IPv4 network that is written as one of IPv6 is what it is, as each address is.
+fn canonical(network: IpNet) -> IpNet {
+    let IpAddr::V4(address) = network.network().to_canonical() else {
+        return network;
+    };
+    let inside = network.prefix_len().checked_sub(96);
+    let inside = inside.and_then(|length| Ipv4Net::new(address, length).ok());
+    inside.map_or(network, IpNet::V4)
+}
+
+/// Whether it is larger than any network that is for private use.
+fn is_wide(network: &IpNet) -> bool {
+    network.prefix_len() < if network.addr().is_ipv4() { 8 } else { 7 }
+}
+
+/// An address as proxies write it, some of them with the port, or with the name of their own network
+/// card behind it.
+fn address(text: &[u8]) -> Option<IpAddr> {
+    let text = std::str::from_utf8(text).ok()?.trim();
     let alone = text.trim_start_matches('[').trim_end_matches(']');
+    let alone = alone.split_once('%').map_or(alone, |(address, _)| address);
     let address = alone.parse().ok();
     let address = address.or_else(|| Some(text.parse::<SocketAddr>().ok()?.ip()));
     address.map(|address: IpAddr| address.to_canonical())
@@ -92,9 +117,11 @@ fn address(text: &str) -> Option<IpAddr> {
 /// What was said of where a request comes from, the last first.
 fn said(headers: &HeaderMap) -> impl Iterator<Item = Option<IpAddr>> {
     let lines = headers.get_all(FORWARDED_FOR).into_iter().rev();
+    // Letter by letter, because what a visitor wrote before it must not spoil what the proxy added.
     lines.flat_map(|line| {
-        let line = line.to_str().unwrap_or("not text");
-        line.rsplit(',').map(address)
+        line.as_bytes()
+            .rsplit(|letter| *letter == b',')
+            .map(address)
     })
 }
 
@@ -192,6 +219,56 @@ mod tests {
         assert_eq!(from(&named, "10.0.0.5", &[b"10.1.2.3"]), "10.1.2.3");
     }
 
+    /// Whatever they write, they are not taken for the proxy: then they would use up the tries of all
+    /// that is asked by the proxy's own machine.
+    #[test]
+    fn nothing_a_visitor_writes_spoils_what_the_proxy_adds() {
+        let named = Proxies::believing("10.0.0.5, 10.1.0.0/16");
+        let long = "a".repeat(50_000);
+        let commas = ",".repeat(100);
+        let believed = "10.1.2.3, ".repeat(5_000);
+        for written in [
+            &b"\xff"[..],
+            b"\xff\xfe, \xc3",
+            b"203.0.113.9, \xff",
+            b"",
+            b" ",
+            b"\t",
+            b",",
+            b"unknown",
+            b"_hidden",
+            b"\"",
+            b"\"203.0.113.9",
+            b"for=\"[2001:db8::1]:4711\";by=10.0.0.5, for=",
+            b"[",
+            b"[2001:db8::1",
+            b"203.0.113.9:4711",
+            b"203.0.113.9:",
+            b"fe80::1%eth0",
+            b"%",
+            b"203.0.113.9;",
+            b"203.0.113.9\\",
+            long.as_bytes(),
+            commas.as_bytes(),
+            believed.as_bytes(),
+        ] {
+            for added in ["192.0.2.1", "2001:db8:1::1"] {
+                let same = [written, b", ", added.as_bytes()].concat();
+                let close = [written, b",", added.as_bytes()].concat();
+                let shown = String::from_utf8_lossy(written);
+                for headers in [&[&same[..]][..], &[&close], &[written, added.as_bytes()]] {
+                    assert_eq!(from(&named, "10.0.0.5", headers), added, "{shown}");
+                }
+                // And by a second proxy, on its own line.
+                let two: &[&[u8]] = &[&same, b"10.1.2.3"];
+                assert_eq!(from(&named, "10.0.0.5", two), added, "{shown}");
+            }
+        }
+        let many = vec![&b"\xff"[..]; 90];
+        let many = [&many[..], &[b"192.0.2.1"]].concat();
+        assert_eq!(from(&named, "10.0.0.5", &many), "192.0.2.1");
+    }
+
     #[test]
     fn an_address_is_read_in_each_way_that_proxies_write_it() {
         let named = Proxies::believing("10.0.0.5");
@@ -201,6 +278,7 @@ mod tests {
             ("2001:db8::1", "2001:db8::1"),
             ("[2001:db8::1]", "2001:db8::1"),
             ("[2001:db8::1]:4711", "2001:db8::1"),
+            ("fe80::1%eth0", "fe80::1"),
         ] {
             let read = from(&named, "::ffff:10.0.0.5", &[written.as_bytes()]);
             assert_eq!(read, meant);
@@ -212,7 +290,13 @@ mod tests {
         assert_eq!(networks(" \n").unwrap(), []);
         assert_eq!(networks("::ffff:10.0.0.5,\n10.0.0.0/8 ").unwrap().len(), 2);
         assert!(Proxies::believing("::ffff:10.0.0.5").believes("10.0.0.5".parse().unwrap()));
+        // Written as one of IPv6, it is the same network, and everyone is.
+        let mapped = Proxies::believing("::ffff:172.16.0.0/108");
+        assert_eq!(*mapped.believed, networks("172.16.0.0/12").unwrap());
+        assert!(mapped.believes("172.31.0.1".parse().unwrap()));
+        assert!(!mapped.believes("172.32.0.1".parse().unwrap()));
         for wrong in [
+            "::ffff:0.0.0.0/96",
             "proxy",
             "10.0.0.0/33",
             "0.0.0.0/0",
@@ -220,6 +304,17 @@ mod tests {
             "10.0.0.5:80",
         ] {
             assert_eq!(networks(wrong), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_network_that_nobody_has_to_themselves_is_warned_of() {
+        let wide = |text: &str| networks(text).unwrap().iter().any(is_wide);
+        for one in ["10.0.0.0/8", "10.0.0.5", "fc00::/7", "::ffff:10.0.0.0/104"] {
+            assert!(!wide(one), "{one}");
+        }
+        for one in ["0.0.0.0/1", "8.0.0.0/7", "2000::/3", "::ffff:128.0.0.0/97"] {
+            assert!(wide(one), "{one}");
         }
     }
 }
