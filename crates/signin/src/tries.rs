@@ -14,6 +14,7 @@ impl Here {
             what,
             about,
             from: self.from,
+            at: None,
             session: self.session_shown(),
         }
     }
@@ -26,11 +27,6 @@ impl<S: Tries> App<S> {
             MayTry::Now => Ok(()),
             MayTry::After(wait) => Err(Problem::TooManyTries { wait }),
         }
-    }
-
-    pub async fn it_worked(&self, attempt: Attempt<'_>) -> Result<(), Problem> {
-        let said = self.storage.it_worked(attempt, OffsetDateTime::now_utc());
-        said.await.map_err(Problem::stored::<S>)
     }
 }
 
@@ -47,7 +43,7 @@ mod tests {
 
     const WAIT: Duration = Duration::seconds(90);
 
-    /// Lets nothing through, and cannot write down what worked.
+    /// Lets nothing through.
     struct Full;
 
     impl Storage for Full {
@@ -63,9 +59,7 @@ mod tests {
             Ok(MayTry::After(WAIT))
         }
 
-        async fn it_worked(&self, _: Attempt<'_>, _: OffsetDateTime) -> io::Result<()> {
-            Err(io::Error::other("away"))
-        }
+        async fn it_worked(&self, _: Attempt<'_>) {}
     }
 
     #[tokio::test]
@@ -80,17 +74,10 @@ mod tests {
             what: Try::Link,
             about: None,
             from: None,
+            at: None,
             session: None,
         };
         let refused = app.may_try(attempt).await.unwrap_err();
         assert!(matches!(refused, Problem::TooManyTries { wait } if wait == WAIT));
-        let failed = app.it_worked(attempt).await.unwrap_err();
-        assert!(matches!(
-            failed,
-            Problem::Outage {
-                outage: Outage::Away,
-                ..
-            }
-        ));
     }
 }

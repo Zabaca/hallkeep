@@ -5,7 +5,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use hallkeep_core::{
     Actor, AgentId, Key, KeyId, KeyRow, KeyStorage, Listed, Maker, MembershipId, Named,
-    OrganizationId, Page, Role, Thing, Try,
+    OrganizationId, Page, Role, Thing,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -80,7 +80,6 @@ impl KeyStorage for Store {
             // Anyone can make one up, so first it is asked whether there is one, for all at once.
             let there = self.together(|store| &store.pages.keys, hash, Self::there_are);
             if there.await?.is_none() {
-                self.memory.forget(Try::UnknownKey, &hash);
                 return Ok(None);
             }
         }
@@ -133,11 +132,8 @@ impl Store {
         turn.done();
         match &found {
             Ok(Some(key)) if works(key, OffsetDateTime::now_utc()) => self.known.note(hash, key),
-            // Whoever still sends it waits with those whose keys nobody knows, and is counted.
-            Ok(_) => {
-                self.known.forget(&hash);
-                self.memory.forget(Try::UnknownKey, &hash);
-            }
+            // Whoever still sends it waits with those whose keys nobody knows.
+            Ok(_) => self.known.forget(&hash),
             Err(_) => {}
         }
         found

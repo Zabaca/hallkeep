@@ -8,7 +8,7 @@ use std::net::IpAddr;
 
 use time::{Duration, OffsetDateTime};
 
-use crate::Storage;
+use crate::{AppId, OrganizationId, Storage};
 
 /// Where a request comes from: the address of its connection, unless the operator has named a proxy
 /// that may say otherwise. The program puts it with each request.
@@ -37,7 +37,9 @@ pub enum Try {
     NoAccessPage,
     /// A key that the API does not know.
     UnknownKey,
-    /// An app showing its secret.
+    /// An app showing a wrong secret. This, a key and what a proxy shows are secrets that we made, too
+    /// long to guess, so they are looked at first and only a wrong one is counted. A right one is
+    /// never held back, whatever comes from the same address.
     AppSecret,
 
     // 12
@@ -127,8 +129,7 @@ impl Try {
             of_person: None,
         };
         // A long random secret, which nobody guesses. This is against the work that a wrong one makes,
-        // and keeps a program that has a wrong one from using up what its neighbours may do. Those with
-        // the right one at the same moment count until they are looked at.
+        // and keeps a program that has a wrong one from using up what its neighbours may do.
         let secret = |every| TryLimits {
             of_one: Some(Growing {
                 free: 100,
@@ -193,12 +194,6 @@ impl Try {
                 | Self::RecoveryCode
         )
     }
-
-    /// Whether what it is about is the hash of the secret itself. Whoever sent one that worked has it,
-    /// so it need not be counted again for a while.
-    pub fn is_about_the_secret(self) -> bool {
-        matches!(self, Self::UnknownKey | Self::ProxyKey)
-    }
 }
 
 /// One try. It has no `Debug`, because `about` can be somebody's address.
@@ -211,6 +206,9 @@ pub struct Attempt<'a> {
     pub about: Option<&'a [u8]>,
     /// None where it is not known, as in a test without a connection.
     pub from: Option<CameFrom>,
+    /// The app that it is about, and the organization that it belongs to, whose log says how often this
+    /// was refused.
+    pub at: Option<(OrganizationId, AppId)>,
     /// The hash of the cookie of a session that the browser shows, whether that is still open or
     /// not. Someone signed in there, so they are not counted with strangers at the same address.
     pub session: Option<[u8; 32]>,
@@ -232,12 +230,9 @@ pub trait Tries: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<MayTry, Self::Error>> + Send;
 
-    /// The try was a good one, so it does not count against anybody.
-    fn it_worked(
-        &self,
-        attempt: Attempt<'_>,
-        now: OffsetDateTime,
-    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    /// The try was a good one, so it does not count against anybody. Whoever made it goes on whatever
+    /// becomes of this: what cannot be put right now is put right a little later.
+    fn it_worked(&self, attempt: Attempt<'_>) -> impl Future<Output = ()> + Send;
 }
 
 pub trait Asking: Storage {
@@ -284,7 +279,7 @@ mod tests {
             assert_eq!(what.limits().of_person, None);
         }
         for what in [Password, EmailCode, RecoveryCode, SecondStep, EmailCodeSent] {
-            assert!(what.is_about_a_person() && !what.is_about_the_secret());
+            assert!(what.is_about_a_person());
             assert!(what.limits().of_one.is_some());
         }
         // One network alone does not use up what there is an end to.
@@ -298,8 +293,5 @@ mod tests {
             assert!(!what.is_about_a_person());
             assert_eq!(what.limits().of_person, None);
         }
-        assert!(Try::UnknownKey.is_about_the_secret() && Try::ProxyKey.is_about_the_secret());
-        // Anyone knows a client id.
-        assert!(!Try::AppSecret.is_about_the_secret());
     }
 }

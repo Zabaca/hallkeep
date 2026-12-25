@@ -25,6 +25,8 @@ mod proxies;
 mod ready;
 mod serve;
 mod server;
+#[cfg(test)]
+mod strangers;
 
 use config::{AddressSetting, DatabaseSetting, ListenSetting, ServeSettings};
 

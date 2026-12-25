@@ -1,0 +1,654 @@
+//! Every address that Hallkeep answers, asked by someone who has shown nothing (refusal R25).
+//!
+//! One machine can ask thousands of times each second. If each of these took a connection to the
+//! database for itself, everyone else would wait to sign in. So what a stranger asks is counted, and
+//! refused when it is too much, or it is one question together with all others of that moment.
+//!
+//! The addresses are read from the source, so a new one is missing here until someone says what a
+//! stranger can send to it. What the store asks for them is walked through in its own `strangers`.
+
+use std::path::Path;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::Request;
+use hallkeep_api::table;
+use hallkeep_core::{
+    Attempt, CameFrom, ConnectedFrom, Connections, Event, MayTry, RequestFault, Tries, Try,
+};
+use hallkeep_keys::{Cookies, KeyRing, RandomToken, TokenKind};
+use hallkeep_store::Store;
+use hallkeep_store::testing::{Fixture, TestDatabase, begun};
+use hyper::service::Service;
+use hyper_util::service::TowerToHyperService;
+use serde_json::{Value, json};
+use time::OffsetDateTime;
+use tokio::task::JoinSet;
+use uuid::Uuid;
+
+use crate::keys::Opened;
+use crate::server::{LIMITS, router};
+
+const AT_ONCE: u32 = 100;
+const ISSUER: &str = "https://login.example.com";
+
+/// Someone with no session, who has opened the sign-in page as anyone can.
+struct Stranger {
+    from: CameFrom,
+    /// The cookie and the form's token of that page.
+    browser: String,
+    form: String,
+    /// The client id of an app without a secret, and of one that has one.
+    public: String,
+    app: String,
+    /// The host of an app behind a front check. They come to it through its proxy, which has this key.
+    host: String,
+    proxy_key: String,
+}
+
+type Asked = Request<Body>;
+type Ask = fn(&Stranger) -> Asked;
+
+fn token(kind: TokenKind) -> String {
+    RandomToken::new(kind).unwrap().expose().to_owned()
+}
+
+/// What a browser sends back of what `Set-Cookie` said.
+fn kept(set: &str) -> String {
+    set.split(';').next().unwrap().to_owned()
+}
+
+fn cookie(kind: TokenKind) -> String {
+    let made_up = RandomToken::new(kind).unwrap();
+    kept(&Cookies::of(ISSUER).set(kind, &made_up))
+}
+
+impl Stranger {
+    fn asks(&self, method: &str, path: &str, headers: &[(&str, &str)], body: String) -> Asked {
+        let mut asked = Request::builder()
+            .method(method)
+            .uri(path)
+            .extension(self.from)
+            .extension(ConnectedFrom(self.from.0));
+        for (name, value) in headers {
+            asked = asked.header(*name, *value);
+        }
+        asked.body(body.into()).unwrap()
+    }
+
+    /// Opens a page, with the cookies that a browser would have, of which that of the session is made
+    /// up.
+    fn opens(&self, path: &str) -> Asked {
+        let session = cookie(TokenKind::Session);
+        let cookies = format!("{}; {session}", self.browser);
+        self.asks("GET", path, &[("cookie", &cookies)], String::new())
+    }
+
+    /// Sends what a page of ours would.
+    fn sends(&self, path: &str, kind: &str, body: String) -> Asked {
+        let session = cookie(TokenKind::Session);
+        let cookies = format!("{}; {session}", self.browser);
+        let headers = [
+            ("cookie", cookies.as_str()),
+            ("origin", ISSUER),
+            ("sec-fetch-site", "same-origin"),
+            ("content-type", kind),
+        ];
+        self.asks("POST", path, &headers, body)
+    }
+
+    fn step(&self, path: &str, data: &Value) -> Asked {
+        let sent = json!({ "form": self.form, "data": data });
+        self.sends(path, "application/json", sent.to_string())
+    }
+
+    /// Answers with a passkey that is none.
+    fn answers(&self, path: &str, response: &Value) -> Asked {
+        let credential =
+            json!({ "id": "AAAA", "rawId": "AAAA", "type": "public-key", "response": response });
+        self.step(
+            path,
+            &json!({ "step": Uuid::now_v7(), "credential": credential }),
+        )
+    }
+
+    /// From a page at an address that no app has.
+    fn on_a_page(&self, method: &str, path: &str, more: &[(&str, &str)], body: String) -> Asked {
+        let origin = format!("https://{}.example.com", Uuid::now_v7());
+        let headers = [&[("origin", origin.as_str())], more].concat();
+        self.asks(method, path, &headers, body)
+    }
+
+    fn exchanges(&self, app: &str) -> Asked {
+        let code = token(TokenKind::Code);
+        let body = format!("grant_type=authorization_code&code={code}&{app}");
+        let form = [("content-type", "application/x-www-form-urlencoded")];
+        self.on_a_page("POST", "/oauth/token", &form, body)
+    }
+
+    /// What a proxy sends of its own, for a visitor with a cookie that they made up.
+    fn through_a_proxy(&self, path: &str, host: &str, key: &str) -> Asked {
+        let cookies = cookie(TokenKind::Front);
+        let url = format!("https://{host}/");
+        let headers = [
+            ("host", host),
+            ("cookie", cookies.as_str()),
+            ("hallkeep-proxy-key", key),
+            ("x-original-url", url.as_str()),
+            ("x-original-method", "GET"),
+            ("x-forwarded-method", "GET"),
+            ("x-forwarded-proto", "https"),
+            ("x-forwarded-host", host),
+            ("x-forwarded-uri", "/"),
+        ];
+        self.asks("GET", path, &headers, String::new())
+    }
+}
+
+const ATTESTED: fn() -> Value = || json!({ "attestationObject": "AAAA", "clientDataJSON": "AAAA" });
+
+/// Asked by the app's own proxy, by someone who made up its key, and at a host that has no app.
+macro_rules! question {
+    ($path:expr) => {
+        &[
+            |they| they.through_a_proxy($path, &they.host, &they.proxy_key),
+            |they| they.through_a_proxy($path, &they.host, &token(TokenKind::ProxyKey)),
+            |they| {
+                let host = format!("{}.example.com", Uuid::now_v7());
+                they.through_a_proxy($path, &host, &they.proxy_key)
+            },
+        ]
+    };
+}
+
+/// What stands in `route(..)`, after the name of the crate, and what a stranger can send there. Where
+/// that is nothing, it says why.
+const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
+    (
+        "hallkeep \"/healthz\"",
+        Ok(&[|they| they.opens("/healthz")]),
+    ),
+    ("hallkeep \"/readyz\"", Ok(&[|they| they.opens("/readyz")])),
+    // signin
+    ("signin \"/\"", Ok(&[|they| they.opens("/")])),
+    ("signin \"/apps\"", Ok(&[|they| they.opens("/apps")])),
+    (
+        "signin \"/no-access\"",
+        Ok(&[|they| they.opens(&format!("/no-access?request={}", Uuid::now_v7()))]),
+    ),
+    (
+        "signin \"/sign-in\"",
+        Ok(&[
+            |they| they.opens("/sign-in"),
+            |they| they.opens(&format!("/sign-in?request={}", Uuid::now_v7())),
+        ]),
+    ),
+    (
+        "signin \"/sign-in/start\"",
+        Ok(&[|they| they.step("/sign-in/start", &json!({ "request": Uuid::now_v7() }))]),
+    ),
+    (
+        "signin \"/sign-in/finish\"",
+        Ok(&[|they| {
+            let used = json!({
+                "authenticatorData": "AAAA", "clientDataJSON": "AAAA", "signature": "AAAA",
+            });
+            they.answers("/sign-in/finish", &used)
+        }]),
+    ),
+    (
+        "signin \"/sign-out\"",
+        Ok(&[|they| {
+            let body = format!("form={}&request={}", they.form, Uuid::now_v7());
+            they.sends("/sign-out", "application/x-www-form-urlencoded", body)
+        }]),
+    ),
+    (
+        "signin \"/passkeys/new\"",
+        Ok(&[|they| they.opens("/passkeys/new")]),
+    ),
+    (
+        "signin \"/passkeys/new/start\"",
+        Ok(&[|they| they.step("/passkeys/new/start", &json!({ "name": "laptop" }))]),
+    ),
+    (
+        "signin \"/passkeys/new/finish\"",
+        Ok(&[|they| they.answers("/passkeys/new/finish", &ATTESTED())]),
+    ),
+    (
+        "signin \"/recover/{link}\"",
+        Ok(&[|they| they.opens(&format!("/recover/{}", token(TokenKind::Recovery)))]),
+    ),
+    (
+        "signin \"/recover/{link}/start\"",
+        Ok(&[|they| {
+            let link = token(TokenKind::Recovery);
+            they.step(&format!("/recover/{link}/start"), &Value::Null)
+        }]),
+    ),
+    (
+        "signin \"/recover/{link}/finish\"",
+        Ok(&[|they| {
+            let link = token(TokenKind::Recovery);
+            they.answers(&format!("/recover/{link}/finish"), &ATTESTED())
+        }]),
+    ),
+    (
+        "signin \"/setup/{link}\"",
+        Ok(&[|they| they.opens(&format!("/setup/{}", token(TokenKind::Setup)))]),
+    ),
+    (
+        "signin \"/setup/{link}/start\"",
+        Ok(&[|they| {
+            let link = token(TokenKind::Setup);
+            they.step(&format!("/setup/{link}/start"), &json!({}))
+        }]),
+    ),
+    (
+        "signin \"/setup/{link}/finish\"",
+        Ok(&[|they| {
+            let link = token(TokenKind::Setup);
+            they.answers(&format!("/setup/{link}/finish"), &ATTESTED())
+        }]),
+    ),
+    (
+        "signin \"/assets/{version}/{folder}/{file}\"",
+        Ok(&[|they| they.opens("/assets/1/fonts/none.woff2")]),
+    ),
+    // oidc
+    (
+        "oidc OidcAddresses::DISCOVERY",
+        Ok(&[|they| {
+            they.on_a_page(
+                "GET",
+                "/.well-known/openid-configuration",
+                &[],
+                String::new(),
+            )
+        }]),
+    ),
+    (
+        "oidc OidcAddresses::KEYS",
+        Ok(&[
+            |they| they.on_a_page("GET", "/oauth/keys", &[], String::new()),
+            |they| they.on_a_page("OPTIONS", "/oauth/keys", &[], String::new()),
+        ]),
+    ),
+    (
+        "oidc OidcAddresses::TOKEN",
+        Ok(&[
+            |they| they.exchanges(&format!("client_id={}", they.public)),
+            |they| {
+                let secret = token(TokenKind::AppSecret);
+                they.exchanges(&format!("client_id={}&client_secret={secret}", they.app))
+            },
+            |they| {
+                let secret = token(TokenKind::AppSecret);
+                they.exchanges(&format!(
+                    "client_id={}&client_secret={secret}",
+                    Uuid::now_v7()
+                ))
+            },
+            |they| they.exchanges(&format!("client_id={}", Uuid::now_v7())),
+        ]),
+    ),
+    (
+        "oidc OidcAddresses::USERINFO",
+        Ok(&[|they| {
+            let made_up = [("authorization", "Bearer made.up.token")];
+            they.on_a_page("GET", "/oauth/userinfo", &made_up, String::new())
+        }]),
+    ),
+    (
+        "oidc OidcAddresses::AUTHORIZATION",
+        Ok(&[
+            |they| they.opens(&format!("/oauth/authorize?{}", they.wants(&they.app))),
+            |they| {
+                let nobody = Uuid::now_v7().to_string();
+                they.opens(&format!("/oauth/authorize?{}", they.wants(&nobody)))
+            },
+            |they| {
+                let elsewhere = they.wants(&they.app).replace("callback", "elsewhere");
+                they.opens(&format!("/oauth/authorize?{elsewhere}"))
+            },
+            |they| {
+                let form = [("content-type", "application/x-www-form-urlencoded")];
+                they.on_a_page("POST", "/oauth/authorize", &form, they.wants(&they.app))
+            },
+        ]),
+    ),
+    (
+        "oidc CONTINUE",
+        Ok(&[|they| they.opens(&format!("/oauth/continue?request={}", Uuid::now_v7()))]),
+    ),
+    // front-check
+    (
+        "front-check ASKED_BY_NGINX",
+        Ok(question!("/front-check/nginx")),
+    ),
+    (
+        "front-check ASKED_BY_CADDY",
+        Ok(question!("/front-check/caddy")),
+    ),
+    (
+        "front-check ASKED_BY_TRAEFIK",
+        Ok(question!("/front-check/traefik")),
+    ),
+    (
+        "front-check &format!(\"{ASKED_BY_ENVOY}/\")",
+        Ok(question!("/front-check/envoy/")),
+    ),
+    (
+        "front-check &format!(\"{ASKED_BY_ENVOY}/{{*path}}\")",
+        Ok(question!("/front-check/envoy/a")),
+    ),
+    (
+        "front-check own_pages::OVER",
+        Ok(&[|they| they.opens("/sign-in-over")]),
+    ),
+    (
+        "front-check &format!(\"{OWN_PATH}sign-in\")",
+        Ok(question!("/_hallkeep/sign-in?to=/")),
+    ),
+    (
+        "front-check &format!(\"{OWN_PATH}back\")",
+        Ok(&[|they| {
+            // With the cookie of a try, which they can make up as well.
+            let (id, code) = (Uuid::now_v7(), token(TokenKind::Code));
+            let (kind, lasts) = (TokenKind::Front, time::Duration::HOUR);
+            let begun = RandomToken::new(kind).unwrap();
+            let begun = kept(&Cookies::of(ISSUER).set_for(kind, id, &begun, lasts));
+            let path = format!(
+                "/_hallkeep/back?state={}./&code={code}&iss={ISSUER}",
+                id.simple()
+            );
+            let headers = [
+                ("cookie", begun.as_str()),
+                ("hallkeep-proxy-key", they.proxy_key.as_str()),
+                ("x-forwarded-proto", "https"),
+                ("x-forwarded-host", they.host.as_str()),
+            ];
+            they.asks("GET", &path, &headers, String::new())
+        }]),
+    ),
+    // console
+    ("console \"/console\"", Ok(&[|they| they.opens("/console")])),
+    (
+        "console \"/console/\"",
+        Ok(&[|they| they.opens("/console/")]),
+    ),
+    (
+        "console \"/console/{*path}\"",
+        Ok(&[|they| they.opens("/console/people")]),
+    ),
+    (
+        "console \"/console/_assets/{file}\"",
+        Ok(&[|they| they.opens("/console/_assets/none.js")]),
+    ),
+    (
+        "console \"/console/_sign-in\"",
+        Ok(&[|they| they.opens("/console/_sign-in?to=/console")]),
+    ),
+    (
+        "console \"/console/_back\"",
+        Ok(&[|they| they.opens(&format!("/console/_back?request={}", Uuid::now_v7()))]),
+    ),
+    // api
+    (
+        "api \"/openapi.json\"",
+        Ok(&[|they| they.opens("/api/openapi.json")]),
+    ),
+    ("api \"/api/\"", Ok(&[|they| they.opens("/api/")])),
+    (
+        "api path",
+        Err("each route of its table is asked for itself"),
+    ),
+    ("api nest \"/api\"", Err("the same")),
+];
+
+impl Stranger {
+    /// The request of an app that sends them to sign in.
+    fn wants(&self, client_id: &str) -> String {
+        format!(
+            "client_id={client_id}&redirect_uri=https%3A%2F%2Fwiki.example.com%2Fcallback&response_type=code&scope=openid&code_challenge={}&code_challenge_method=S256",
+            "a".repeat(43)
+        )
+    }
+}
+
+/// The first argument of each `route(..)` in the sources of a crate, and of what else adds addresses.
+/// What is below the first tests of a file is left out.
+fn routes_in(name: &str, text: &str) -> Vec<String> {
+    let code = text.split("#[cfg(test)]\nmod ").next().unwrap();
+    let ways = [
+        (".route(", ""),
+        (".nest(", "nest "),
+        (".route_service(", "service "),
+        (".nest_service(", "service "),
+        (".fallback_service(", "service "),
+    ];
+    let mut found = Vec::new();
+    for (way, called) in ways {
+        for after in code.split(way).skip(1) {
+            let first = after.split(',').next().unwrap().trim();
+            found.push(format!("{name} {called}{first}"));
+        }
+    }
+    found
+}
+
+#[test]
+fn an_address_is_seen_however_it_is_added() {
+    let text = "
+    Router::new()
+        .route(\"/one\", get(one))
+        .route(
+            TWO,
+            get(two),
+        )
+        .nest_service(\"/three\", three)
+#[cfg(test)]
+mod tests {
+    fn four() { Router::new().route(\"/four\", get(four)) }
+}
+";
+    let found = ["a \"/one\"", "a TWO", "a service \"/three\""];
+    assert_eq!(routes_in("a", text), found);
+}
+
+/// A new address is missing here until it is said what a stranger can send to it.
+#[test]
+fn every_address_there_is_is_among_them() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut there = Vec::new();
+    for one in std::fs::read_dir(crates).unwrap() {
+        let one = one.unwrap().path();
+        let name = one.file_name().unwrap().to_str().unwrap().to_owned();
+        let mut folders = vec![one.join("src")];
+        while let Some(folder) = folders.pop() {
+            let Ok(all) = std::fs::read_dir(&folder) else {
+                continue;
+            };
+            for path in all.map(|entry| entry.unwrap().path()) {
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|kind| kind == "rs")
+                    && !path.ends_with("hallkeep/src/strangers.rs")
+                {
+                    there.extend(routes_in(&name, &std::fs::read_to_string(path).unwrap()));
+                }
+            }
+        }
+    }
+    let mut said: Vec<_> = ROUTES.iter().map(|(name, _)| *name).collect();
+    said.sort_unstable();
+    there.sort_unstable();
+    assert_eq!(said, there);
+}
+
+/// Everything that is counted has been used up from where they are, as after a moment of a flood.
+async fn use_up(store: &Store, from: CameFrom) {
+    for what in [
+        Try::PasskeyAsked,
+        Try::PasskeyAnswered,
+        Try::Link,
+        Try::SignInBegun,
+        Try::NoAccessPage,
+        Try::UnknownKey,
+        Try::AppSecret,
+        Try::ProxyKey,
+    ] {
+        let attempt = Attempt {
+            what,
+            about: None,
+            from: Some(from),
+            at: None,
+            session: None,
+        };
+        let mut goes_on = true;
+        while goes_on {
+            let mut all = JoinSet::new();
+            for _ in 0..200 {
+                let store = store.clone();
+                all.spawn(async move { store.may_try(attempt, OffsetDateTime::now_utc()).await });
+            }
+            let answers = all.join_all().await;
+            goes_on = answers.iter().all(|one| *one == Ok(MayTry::Now));
+        }
+    }
+}
+
+struct Everything {
+    fixture: Fixture,
+    routes: TowerToHyperService<Router>,
+    they: Stranger,
+}
+
+impl Everything {
+    async fn start() -> Self {
+        let database = TestDatabase::create().await;
+        let ring = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
+        let opened = Opened::open(&database.url(), ring).await.unwrap();
+        let fixture = Fixture::fill(database, opened.store().clone()).await;
+        // The fixture's own cannot be opened.
+        fixture.database.run("DELETE FROM signing_keys").await;
+        let now = OffsetDateTime::now_utc();
+        opened.rotate_signing_keys(now).await.unwrap();
+
+        let (a, b) = (fixture.a.app, fixture.b.app);
+        let proxy_key = RandomToken::new(TokenKind::ProxyKey).unwrap();
+        let hash = proxy_key.hash();
+        let hash: String = hash.as_bytes().iter().map(|b| format!("{b:02x}")).collect();
+        let set = format!(
+            "UPDATE oidc_connections SET client_secret_hash = NULL WHERE app_id = '{b}';
+            UPDATE front_checks SET proxy_key_hash = decode('{hash}', 'hex') WHERE app_id = '{a}'"
+        );
+        fixture.database.run(set).await;
+        let of = async |what: &str, app| {
+            let find = format!("SELECT {what} WHERE app_id = '{app}'");
+            fixture.database.value(find).await
+        };
+        let mut they = Stranger {
+            from: CameFrom([192, 0, 2, 1].into()),
+            browser: String::new(),
+            form: String::new(),
+            public: of("client_id FROM oidc_connections", b).await,
+            app: of("client_id FROM oidc_connections", a).await,
+            host: of("host FROM front_checks", a).await,
+            proxy_key: proxy_key.expose().to_owned(),
+        };
+        let address = ISSUER.parse().unwrap();
+        let (keys, ring) = (opened.keys(), opened.ring());
+        let set_up = std::sync::Arc::default();
+        let routes = router(opened.store(), address, set_up, keys, ring, LIMITS);
+        // The keys are gone with whoever reads them.
+        std::mem::forget(opened);
+        let routes = TowerToHyperService::new(routes);
+
+        let page = they.asks("GET", "/sign-in", &[], String::new());
+        let page = routes.call(page).await.unwrap();
+        let cookie = page.headers()["set-cookie"].to_str().unwrap();
+        they.browser = kept(cookie);
+        let page = to_bytes(page.into_body(), usize::MAX).await.unwrap();
+        let page = String::from_utf8(page.to_vec()).unwrap();
+        let (_, form) = page.split_once("data-form=\"").unwrap();
+        they.form = form.split('"').next().unwrap().to_owned();
+        Self {
+            fixture,
+            routes,
+            they,
+        }
+    }
+
+    /// How many transactions began while so many asked this at once, and what they were told.
+    async fn at_once(&self, ask: impl Fn(&Stranger) -> Asked) -> (u32, Vec<u16>) {
+        let store = &self.fixture.store;
+        use_up(store, self.they.from).await;
+        let before = begun(store);
+        let mut all = JoinSet::new();
+        for _ in 0..AT_ONCE {
+            let answer = self.routes.call(ask(&self.they));
+            all.spawn(async move { answer.await.unwrap().status().as_u16() });
+        }
+        let mut told = all.join_all().await;
+        told.sort_unstable();
+        told.dedup();
+        (begun(store) - before, told)
+    }
+}
+
+#[tokio::test]
+async fn no_stranger_takes_a_connection_with_each_request() {
+    let all = Everything::start().await;
+    let store = &all.fixture.store;
+    // Of what an app or a stranger sends that cannot be read, so much is written down for each
+    // organization.
+    let event = Event::AppRequestRefused {
+        app: None,
+        why: RequestFault::Unreadable,
+        sign_in: None,
+        sent: None,
+        allowed: Vec::new(),
+    };
+    let (a, b) = (&all.fixture.a, &all.fixture.b);
+    for owner in [None, Some(a.organization), Some(b.organization)] {
+        for _ in 0..400 {
+            let noted = store.app_request_refused(owner, None, &event, "one").await;
+            noted.unwrap();
+        }
+    }
+
+    let mut too_many = Vec::new();
+    let mut look = |name: String, (begun, told): (u32, Vec<u16>)| {
+        println!("{name}: {begun} transactions, told {told:?}");
+        // What fails in itself would show nothing.
+        assert!(told.iter().all(|status| *status < 500), "{name}: {told:?}");
+        if begun >= AT_ONCE / 2 {
+            too_many.push(format!("{name}: {begun} for {AT_ONCE}"));
+        }
+    };
+    for (name, asks) in ROUTES {
+        for (at, ask) in asks.iter().copied().flatten().enumerate() {
+            look(format!("{name} {at}"), all.at_once(ask).await);
+        }
+    }
+    for route in table::<Store>() {
+        let path = route.whole_path().replace(['{', '}'], "");
+        let method = route.method.as_str();
+        let with_key = all.at_once(|they| {
+            let key = format!("Bearer {}", token(TokenKind::Key));
+            they.asks(method, &path, &[("authorization", &key)], String::new())
+        });
+        look(format!("{method} {path} with a key"), with_key.await);
+        let with_session = all.at_once(|they| {
+            let session = cookie(TokenKind::Session);
+            let headers = [("cookie", session.as_str()), ("origin", ISSUER)];
+            they.asks(method, &path, &headers, String::new())
+        });
+        look(
+            format!("{method} {path} with a session"),
+            with_session.await,
+        );
+    }
+    assert!(too_many.is_empty(), "{too_many:#?}");
+}

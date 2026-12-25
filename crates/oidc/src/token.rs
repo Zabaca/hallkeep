@@ -321,37 +321,40 @@ impl<S: Storage, P: Pages> App<S, P> {
             Ok(credentials) => credentials,
             Err(wrong) => return Err(self.wrong(None, wrong).await),
         };
-        let attempt = Attempt {
-            what: Try::AppSecret,
-            about: Some(credentials.client_id.as_bytes()),
-            from: from.map(|Extension(from)| from),
-            session: None,
-        };
-        if credentials.secret.is_some()
-            && let Some(wait) = self.has_to_wait(attempt).await?
-        {
-            return Err(AppProblem::TooManyTries(wait));
-        }
-        let Some(app) = self.app(Some(&credentials.client_id)).await? else {
-            let wrong = Wrong::new(RequestFault::AppUnknown, "invalid_client", WRONG);
-            return Err(self.wrong(None, wrong.sent(&credentials.client_id)).await);
-        };
+        let app = self.app(Some(&credentials.client_id)).await?;
         let hash = |secret: &str| {
             let hash = TokenHash::of_presented(TokenKind::AppSecret, secret);
             hash.ok().map(|hash| *hash.as_bytes())
         };
-        let wrong = match (app.secret, credentials.secret.as_deref()) {
-            (None, None) => return Ok(app),
-            (Some(known), Some(sent)) if hash(sent) == Some(known) => {
-                self.it_worked(attempt).await?;
-                return Ok(app);
+        let shown = credentials.secret.as_deref();
+        let wrong = match &app {
+            None => {
+                let wrong = Wrong::new(RequestFault::AppUnknown, "invalid_client", WRONG);
+                wrong.sent(&credentials.client_id)
             }
-            (None, Some(_)) => {
-                not_proven("This app was added as one without a secret. Send its client_id alone.")
-            }
-            (Some(_), _) => not_proven(WRONG),
+            Some(there) => match (there.secret, shown) {
+                (None, None) => return Ok(there.clone()),
+                (Some(known), Some(sent)) if hash(sent) == Some(known) => return Ok(there.clone()),
+                (None, Some(_)) => not_proven(
+                    "This app was added as one without a secret. Send its client_id alone.",
+                ),
+                (Some(_), _) => not_proven(WRONG),
+            },
         };
-        Err(self.wrong(Some(&app), wrong).await)
+        let attempt = Attempt {
+            what: Try::AppSecret,
+            about: Some(credentials.client_id.as_bytes()),
+            from: from.map(|Extension(from)| from),
+            at: app.as_ref().map(|app| (app.owner, app.app.id)),
+            session: None,
+        };
+        // Only now, so that the right secret is never held back.
+        if shown.is_some()
+            && let Some(wait) = self.has_to_wait(attempt).await?
+        {
+            return Err(AppProblem::TooManyTries(wait));
+        }
+        Err(self.wrong(app.as_ref(), wrong).await)
     }
 
     async fn tokens(

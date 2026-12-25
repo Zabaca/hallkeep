@@ -1,0 +1,246 @@
+//! What someone can have Hallkeep ask the database who has not shown who they are (refusal R25).
+//!
+//! If each such question took a connection of its own, one machine that asks without a pause would keep
+//! everyone else from signing in. So each is asked together with all others of that moment, or comes
+//! after a try that was counted. What the program looks up before it knows who is there, it asks as
+//! itself ([`System`](crate::System)), and every function that does so is named here, or this fails.
+//!
+//! The same is seen from outside, for every address there is, by `strangers` in the crate `hallkeep`.
+
+use std::pin::Pin;
+use std::sync::atomic::Ordering;
+
+use hallkeep_core::{
+    AppId, Connections, FrontChecks, KeyStorage, RequestId, Sessions, SignIns, Try, Waiting,
+};
+use time::OffsetDateTime;
+use tokio::task::JoinSet;
+use uuid::Uuid;
+
+use crate::Store;
+use crate::changes::{functions_with, in_all_files};
+use crate::testing::Fixture;
+
+/// What a stranger can ask with something that they made up, which is not there.
+type Ask = fn(Store, Known) -> Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// What anyone can know.
+#[derive(Clone)]
+struct Known {
+    app: AppId,
+    owner: hallkeep_core::OrganizationId,
+    host: String,
+}
+
+/// Why nobody is kept busy with it.
+enum Held {
+    /// All that ask at one moment are one question.
+    Together(&'static [Ask]),
+    /// Only after a try that was counted, by whoever asks for it.
+    After(&'static [Try]),
+    /// Only for someone who has shown who they are, or for the program itself.
+    Not(&'static str),
+}
+
+use Held::{After, Not, Together};
+
+fn made_up() -> [u8; 32] {
+    let mut hash = [0; 32];
+    for half in hash.chunks_mut(16) {
+        half.copy_from_slice(Uuid::now_v7().as_bytes());
+    }
+    hash
+}
+
+const KEY: Ask =
+    |store, _| Box::pin(async move { assert_eq!(store.key_row(made_up()).await, Ok(None)) });
+const SESSION: Ask = |store, _| {
+    let now = OffsetDateTime::now_utc();
+    Box::pin(async move { assert_eq!(store.session(made_up(), now).await, Ok(None)) })
+};
+const APP: Ask = |store, _| {
+    let id = Uuid::now_v7().to_string();
+    Box::pin(async move { assert_eq!(store.connected_app(&id).await, Ok(None)) })
+};
+const ORIGIN: Ask = |store, _| {
+    let origin = format!("https://{}.example.com", Uuid::now_v7());
+    Box::pin(async move { assert_eq!(store.is_origin_of_an_app(&origin).await, Ok(false)) })
+};
+const CODE: Ask = |store, known| {
+    Box::pin(async move {
+        let now = OffsetDateTime::now_utc();
+        let taken = store
+            .take_code(known.app, known.owner, made_up(), now)
+            .await;
+        assert!(matches!(taken, Ok(hallkeep_core::CodeTaken::Unknown)));
+    })
+};
+const REQUEST: Ask = |store, _| {
+    Box::pin(async move {
+        let now = OffsetDateTime::now_utc();
+        let found = store.request(RequestId::new(), made_up(), now).await;
+        assert_eq!(found, Ok(None));
+    })
+};
+const INSTALLATION: Ask =
+    |store, _| Box::pin(async move { assert!(store.installation().await.unwrap().is_some()) });
+const ANSWERS: Ask = |store, _| Box::pin(async move { assert_eq!(store.answers().await, Ok(())) });
+const HOST: Ask = |store, _| {
+    let host = format!("{}.example.com", Uuid::now_v7());
+    Box::pin(async move { assert_eq!(store.guarded(&host, Some(made_up())).await, Ok(None)) })
+};
+const FRONT_COOKIE: Ask = |store, known| {
+    Box::pin(async move {
+        let found = store.guarded(&known.host, Some(made_up())).await;
+        assert!(found.unwrap().unwrap().1.is_none());
+    })
+};
+
+const HELD: &[(&str, Held)] = &[
+    ("keys::there_are", Together(&[KEY])),
+    (
+        "keys::look_up",
+        Not("a key that there is, with others of its organization"),
+    ),
+    ("tries::owners", Together(&[SESSION])),
+    ("sessions::session", Together(&[SESSION])),
+    ("oidc::connected_apps", Together(&[APP])),
+    ("oidc::origins", Together(&[ORIGIN])),
+    ("oidc::codes", Together(&[CODE])),
+    ("oidc::take_code", Together(&[CODE])),
+    ("oidc::issue_code", Not("someone who was let in, in turn")),
+    ("oidc::app_session", Not("a token that we signed")),
+    (
+        "oidc::app_request_refused",
+        Not("so many for each organization, and then counted into one: `Memory::is_noted`"),
+    ),
+    (
+        "access::access_rows",
+        Not("someone who is signed in, in turn"),
+    ),
+    (
+        "access::app_session_rows",
+        Not("someone who is signed in to an app, in turn"),
+    ),
+    ("front_check::guarded_at", Together(&[HOST])),
+    ("front_check::front_cookies", Together(&[FRONT_COOKIE])),
+    ("front_check::guarded", Together(&[HOST, FRONT_COOKIE])),
+    ("waiting::requests", Together(&[REQUEST])),
+    ("waiting::keep_request", After(&[Try::SignInBegun])),
+    ("waiting::keep_step", After(&[Try::PasskeyAsked, Try::Link])),
+    (
+        "waiting::take_step",
+        After(&[Try::PasskeyAnswered, Try::Link]),
+    ),
+    ("signin::installation", Together(&[INSTALLATION])),
+    ("signin::answers", Together(&[ANSWERS])),
+    ("signin::setup_link_works", After(&[Try::Link])),
+    ("signin::set_up", After(&[Try::Link])),
+    ("signin::recovering", After(&[Try::Link])),
+    ("signin::sign_in_refused", After(&[Try::PasskeyAnswered])),
+    ("signin::add_setup_link", Not("the machine itself")),
+    ("signin::add_recovery_link", Not("the machine itself")),
+    ("signin::remove_expired", Not("the program itself")),
+    (
+        "tries::count_together",
+        Not("the counting: what comes at once is one"),
+    ),
+    (
+        "tries::count",
+        Not("the counting, after the count of the network"),
+    ),
+    ("tries::put_right", Not("someone whose try was good")),
+    ("tries::note_one", Not("the program itself")),
+    ("manage::organizations", Not("the machine itself")),
+    ("signing::check_key_ring", Not("the program itself")),
+    ("signing::issuers", Not("the program itself")),
+    ("signing::change_signing_keys", Not("the program itself")),
+    ("setup::read", Not("the program itself, as it starts")),
+];
+
+/// The functions that ask as the program itself.
+fn asks_in(text: &str) -> Vec<String> {
+    functions_with(text, |code| {
+        let mut after = code.split("System::").skip(1);
+        after.any(|name| name.starts_with(|first: char| first.is_ascii_uppercase()))
+    })
+}
+
+#[test]
+fn whoever_asks_as_the_program_itself_is_seen() {
+    let text = "
+impl Store {
+    async fn one(&self) {
+        self.run(
+            Mode::OneMoment,
+            System::FindApp,
+            work,
+        )
+    }
+    async fn two(&self) {
+        // Not System::FindApp.
+        self.as_person(id, |tx| async { tx.enter(System::FindApp) }).await
+    }
+    fn none(&self) {
+        let name = System::name;
+    }
+}
+";
+    assert_eq!(asks_in(text), ["one", "two"]);
+}
+
+/// A new one is looked up with [`Store::together`], or counted before with
+/// [`may_try`](hallkeep_core::Tries::may_try). Say here which.
+#[test]
+fn every_question_that_a_stranger_can_ask_is_among_them() {
+    let but = ["scope.rs", "strangers.rs", "walls.rs", "testing.rs"];
+    let there = in_all_files(&but, |file, text| {
+        let names = asks_in(text).into_iter();
+        names.map(|name| format!("{file}::{name}")).collect()
+    });
+    let mut said: Vec<_> = HELD.iter().map(|(name, _)| *name).collect();
+    said.sort_unstable();
+    assert_eq!(said, there);
+}
+
+/// What strangers ask at one moment is a few questions, and not one for each of them.
+#[tokio::test]
+async fn what_strangers_ask_at_once_is_asked_together() {
+    const AT_ONCE: u32 = 200;
+    let fixture = Fixture::create().await;
+    let host = "SELECT host FROM front_checks WHERE app_id = ";
+    let host = format!("{host}'{}'", fixture.a.app);
+    let known = Known {
+        app: fixture.a.app,
+        owner: fixture.a.organization,
+        host: fixture.database.value(host).await,
+    };
+    for (name, held) in HELD {
+        let asks = match held {
+            Together(asks) => asks,
+            // Each of these holds, once a network has used it up.
+            After(tries) => {
+                assert!(
+                    tries
+                        .iter()
+                        .all(|what| what.limits().of_network.at_once > 0)
+                );
+                continue;
+            }
+            Not(why) => {
+                assert!(!why.is_empty());
+                continue;
+            }
+        };
+        for ask in *asks {
+            let before = fixture.store.begun.load(Ordering::Relaxed);
+            let mut all = JoinSet::new();
+            for _ in 0..AT_ONCE {
+                all.spawn(ask(fixture.store.clone(), known.clone()));
+            }
+            all.join_all().await;
+            let begun = fixture.store.begun.load(Ordering::Relaxed) - before;
+            assert!(begun < AT_ONCE / 2, "{name}: {begun} for {AT_ONCE}");
+        }
+    }
+}

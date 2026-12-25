@@ -8,6 +8,7 @@
 )]
 
 use std::str::FromStr;
+use std::sync::atomic::Ordering;
 use std::thread;
 
 use hallkeep_core::{Acting, MembershipId, Permission};
@@ -31,6 +32,11 @@ pub async fn end_membership(store: &Store, by: &Acting, membership: MembershipId
             Ok((tx, ()))
         })
         .await
+}
+
+/// How many transactions this store and its clones began.
+pub fn begun(store: &Store) -> u32 {
+    store.begun.load(Ordering::Relaxed)
 }
 
 /// The Postgres server tests use. `scripts/check` sets it.

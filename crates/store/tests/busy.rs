@@ -123,11 +123,12 @@ async fn sign_in(store: &Store, who: Visitor) -> Result<()> {
             what,
             about: None,
             from: Some(who.from),
+            at: None,
             session: Some(who.cookie),
         };
         assert_eq!(store.may_try(attempt, now).await?, MayTry::Now);
         if what == Try::PasskeyAnswered {
-            store.it_worked(attempt, now).await?;
+            store.it_worked(attempt).await;
         }
     }
     let start = |cookie| store.start_session(who.person, SignedInBy::Passkey, cookie, now);
@@ -850,9 +851,14 @@ async fn stranger_tries(store: &Store, turn: usize, from: CameFrom) -> Result<bo
         what,
         about,
         from: Some(from),
+        at: None,
         // As if they had been here before.
         session: turn.is_multiple_of(2).then_some(made_up),
     };
+    // What is a secret of ours is looked at first.
+    if what == Try::UnknownKey {
+        assert_eq!(store.key_row(made_up).await?, None);
+    }
     if store.may_try(attempt, now).await? != MayTry::Now {
         return Ok(false);
     }
@@ -874,7 +880,6 @@ async fn stranger_tries(store: &Store, turn: usize, from: CameFrom) -> Result<bo
         Try::PasskeyAsked => {
             store.keep_step(made_up, Some(from), "{}", now).await?;
         }
-        Try::UnknownKey => assert_eq!(store.key_row(made_up).await?, None),
         _ => {}
     }
     Ok(true)
@@ -974,6 +979,61 @@ async fn one_machine_that_never_stops_trying_is_in_nobodys_way() {
     soon_enough(async || one_machine_tries_everything().await).await;
 }
 
+/// Someone who may sign in, and who opens pages and apps from many browsers without a pause.
+async fn one_who_is_signed_in_never_stops() -> bool {
+    let fixture = Fixture::create().await;
+    let here = visitors(&fixture).await;
+    let copies = copies(&fixture, 2).await;
+    let them = &fixture.a.shared;
+    let mut cookies = Vec::new();
+    for _ in 0..10 {
+        let (cookie, now) = (cookie(), OffsetDateTime::now_utc());
+        let started = copies[0].start_session(them.person, SignedInBy::Passkey, cookie, now);
+        started.await.unwrap().unwrap();
+        cookies.push(cookie);
+    }
+    let (person, app, done) = (them.person, fixture.a.app, Arc::new(AtomicBool::new(false)));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let mut all = JoinSet::new();
+    for turn in 0..1000 {
+        let store = copies[turn % 2].with_patience(Duration::from_secs(3));
+        let (cookie, done, asked) = (cookies[turn % 10], done.clone(), asked.clone());
+        all.spawn(async move {
+            while !done.load(Ordering::Relaxed) {
+                let now = OffsetDateTime::now_utc();
+                match store.session(cookie, now).await {
+                    Ok(Some(session)) => {
+                        asked.fetch_add(1, Ordering::Relaxed);
+                        let decided = decide_access(&store, person, app, None, session.id, now);
+                        if let Ok(Decision::Granted(granted)) = decided.await {
+                            let _ = give_code(&store, granted, now).await;
+                        }
+                    }
+                    Ok(None) => panic!("the session is over"),
+                    // Someone who is told that it is busy asks again at once.
+                    Err(_) => sleep(Duration::from_millis(1)).await,
+                }
+            }
+        });
+    }
+    let good = compare(
+        "one who is signed in",
+        here,
+        &copies,
+        sleep(Duration::from_secs(3)),
+    )
+    .await;
+    done.store(true, Ordering::Relaxed);
+    all.join_all().await;
+    println!("they were let in {} times", asked.load(Ordering::Relaxed));
+    good
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn someone_signed_in_who_never_stops_asking_is_in_nobodys_way() {
+    soon_enough(one_who_is_signed_in_never_stops).await;
+}
+
 /// Refusal R25: 30,000 made-up keys at once, from one machine or from many.
 async fn made_up_keys(networks: usize) -> bool {
     let (fixture, quiet) = (Fixture::create().await, Fixture::create().await);
@@ -999,9 +1059,9 @@ async fn made_up_keys(networks: usize) -> bool {
         sleep(EACH).await;
     }
     let done = flood.join_all().await;
-    let looked_up = done.iter().filter(|one| **one == Ok(true)).count();
+    let counted = done.iter().filter(|one| **one == Ok(true)).count();
     println!(
-        "30,000 made-up keys from {networks} networks: {looked_up} were looked up, all were answered in {:?}, and of 5 ends the longest took {longest:?}, and {usual:?} on a quiet server",
+        "30,000 made-up keys from {networks} networks: {counted} were counted, all were answered in {:?}, and of 5 ends the longest took {longest:?}, and {usual:?} on a quiet server",
         started.elapsed()
     );
     in_time(longest, usual)
@@ -1039,13 +1099,14 @@ async fn an_office_behind_one_address_signs_in_at_once() {
                         what,
                         about,
                         from: Some(STRANGER),
+                        at: None,
                         session: None,
                     };
                     let now = OffsetDateTime::now_utc();
                     let may = store.may_try(attempt, now).await;
                     assert_eq!(may, Ok(MayTry::Now), "{what:?} of {person}");
                     if [Try::PasskeyAnswered, Try::Password].contains(&what) {
-                        store.it_worked(attempt, now).await.unwrap();
+                        store.it_worked(attempt).await;
                     }
                 }
             }

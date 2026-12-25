@@ -13,7 +13,7 @@ use time::OffsetDateTime;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::Notify;
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 use tracing_subscriber::EnvFilter;
 use zeroize::Zeroizing;
 
@@ -98,8 +98,15 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         () = keep_clean(store) => {}
         () = jobs::keep_doing(&work) => {}
     }
+    // What was only counted until now would be lost.
+    if !matches!(timeout(LAST_WORDS, store.note_refused()).await, Ok(Ok(()))) {
+        tracing::warn!("how many tries were refused last could not be written to the audit log");
+    }
     Ok(STOPPED.to_owned())
 }
+
+/// How long the end waits for that. Kubernetes stops waiting 5 seconds after the last request may end.
+const LAST_WORDS: Duration = Duration::from_secs(3);
 
 const STOPPED: &str = "Hallkeep has stopped.";
 

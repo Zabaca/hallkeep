@@ -108,28 +108,32 @@ async fn agent<S: Storage>(
     if known {
         spend(app, hash, now).await?;
     }
-    let attempt = Attempt {
-        what: Try::UnknownKey,
-        about: Some(&hash),
-        from,
-        session: None,
+    // Before anything is counted, so that a key that works is never held back by those that do not.
+    let by = match decide_key(&app.storage, hash, now).await.map_err(failed)? {
+        Ok(by) => by,
+        Err(refused) => {
+            app.callers.forget(&hash);
+            let attempt = Attempt {
+                what: Try::UnknownKey,
+                about: Some(&hash),
+                from,
+                at: None,
+                session: None,
+            };
+            let may_try = app.storage.may_try(attempt, now).await.map_err(failed)?;
+            let MayTry::After(wait) = may_try else {
+                return Err(refused.into());
+            };
+            return Err(Problem {
+                retry_after: Some(wait.whole_seconds().max(1).unsigned_abs()),
+                ..Problem::new(
+                    Code::TooManyRequests,
+                    "This key does not work, and too many that do not were sent from the same place.",
+                    "Send a key that works, which is let in at once. An admin makes one with \"hallkeep key create\".",
+                )
+            });
+        }
     };
-    let may_try = app.storage.may_try(attempt, now).await.map_err(failed)?;
-    if let MayTry::After(wait) = may_try {
-        return Err(Problem {
-            retry_after: Some(wait.whole_seconds().max(1).unsigned_abs()),
-            ..Problem::new(
-                Code::TooManyRequests,
-                "Too many keys that nobody knows were sent from the same place.",
-                "Check the key that is sent, then try again after the time in \"Retry-After\".",
-            )
-        });
-    }
-    let by = decide_key(&app.storage, hash, now).await;
-    let by = by.map_err(failed)?.inspect_err(|_| {
-        app.callers.forget(&hash);
-    })?;
-    app.storage.it_worked(attempt, now).await.map_err(failed)?;
     let to_note = app.callers.let_in(hash, now);
     if !known {
         spend(app, hash, now).await?;

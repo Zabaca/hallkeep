@@ -1,6 +1,8 @@
 //! Requests and passkey steps that wait for someone who has not signed in, and who has to make room
 //! when there is none (ticket 10b).
 
+use std::collections::HashMap;
+
 use hallkeep_core::{
     AppId, CameFrom, PendingRequest, REQUEST_LASTS, REQUESTS_OF_A_BROWSER, RequestId, STEP_LASTS,
     StepId, Visitor, WAITING_IN_ALL, WAITING_OF_A_NETWORK, WAITING_OF_A_PERSON, Waiting,
@@ -14,6 +16,52 @@ use crate::error::Result;
 use crate::manage::mention;
 use crate::scope::{System, Tx};
 use crate::tries;
+
+/// A pending request, and when it is over.
+#[derive(Clone)]
+pub(crate) struct Kept {
+    request: PendingRequest,
+    until: OffsetDateTime,
+}
+
+/// Which request, and the hash of the browser's cookie.
+type Named = (RequestId, [u8; 32]);
+
+impl Store {
+    async fn requests(self, named: Vec<Named>) -> Result<HashMap<Named, Kept>> {
+        let ids: &Vec<Uuid> = &named.iter().map(|(id, _)| id.as_uuid()).collect();
+        let browsers: &Vec<&[u8]> = &named.iter().map(|(_, browser)| &browser[..]).collect();
+        self.system(System::SignIn, |mut tx| async move {
+            let rows = sqlx::query(
+                "SELECT id, browser_hash::bytea, app_id, app_name::text, app_title::text,
+                    continue_at, data::text, expires_at
+                FROM pending_requests
+                WHERE (id, browser_hash) IN (SELECT * FROM unnest($1::uuid[], $2::bytea[]))",
+            )
+            .bind(ids)
+            .bind(browsers)
+            .fetch_all(tx.connection())
+            .await?;
+            let found = rows.iter().map(|row| {
+                let app: Option<Uuid> = row.try_get("app_id")?;
+                let names = ["app_id", "app_name", "app_title"];
+                let app = app.map(|_| mention(row, names, AppId::from_uuid));
+                let request = PendingRequest {
+                    app: app.transpose()?,
+                    continue_at: row.try_get("continue_at")?,
+                    data: row.try_get("data")?,
+                };
+                let until = row.try_get("expires_at")?;
+                let id = RequestId::from_uuid(row.try_get("id")?);
+                let named = (id, row.try_get("browser_hash")?);
+                Ok((named, Kept { request, until }))
+            });
+            let found = found.collect::<Result<_>>()?;
+            Ok((tx, found))
+        })
+        .await
+    }
+}
 
 /// How many go at once when there is no room, so that not everyone who comes has to look for whose.
 const MADE_AT_ONCE: u32 = 100;
@@ -180,30 +228,11 @@ impl Waiting for Store {
         browser: [u8; 32],
         now: OffsetDateTime,
     ) -> Result<Option<PendingRequest>> {
-        self.system(System::SignIn, |mut tx| async move {
-            let row = sqlx::query(
-                "SELECT app_id, app_name::text, app_title::text, continue_at, data::text
-                FROM pending_requests WHERE id = $1 AND browser_hash = $2 AND expires_at > $3",
-            )
-            .bind(id.as_uuid())
-            .bind(browser.as_slice())
-            .bind(now)
-            .fetch_optional(tx.connection())
-            .await?;
-            let Some(row) = row else {
-                return Ok((tx, None));
-            };
-            let app: Option<Uuid> = row.try_get("app_id")?;
-            let names = ["app_id", "app_name", "app_title"];
-            let app = app.map(|_| mention(&row, names, AppId::from_uuid));
-            let request = PendingRequest {
-                app: app.transpose()?,
-                continue_at: row.try_get("continue_at")?,
-                data: row.try_get("data")?,
-            };
-            Ok((tx, Some(request)))
-        })
-        .await
+        // Anyone can name one that they made up, with a cookie that they made up.
+        let named = (id, browser);
+        let kept = self.together(|store| &store.pages.requests, named, Self::requests);
+        let kept = kept.await?.filter(|kept| kept.until > now);
+        Ok(kept.map(|kept| kept.request))
     }
 }
 

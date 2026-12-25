@@ -39,6 +39,41 @@ impl Store {
         })
         .await
     }
+
+    /// Those of these on which an app that is turned on has a redirect address.
+    async fn origins(self, origins: Vec<String>) -> Result<HashMap<String, ()>> {
+        let origins = &origins;
+        self.system(System::FindApp, |mut tx| async move {
+            // An origin is all before the path, so each address is held against all of them at once.
+            let found: Vec<String> = sqlx::query_scalar(
+                "SELECT DISTINCT origin FROM oidc_connections c
+                JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
+                CROSS JOIN unnest(c.redirect_addresses) AS address
+                CROSS JOIN substring(address FROM '^[^:/?]+://[^/?]+') AS origin
+                WHERE a.disabled_at IS NULL AND origin = ANY($1)",
+            )
+            .bind(origins)
+            .fetch_all(tx.connection())
+            .await?;
+            let found = found.into_iter().map(|origin| (origin, ()));
+            Ok((tx, found.collect()))
+        })
+        .await
+    }
+
+    /// Which of these are codes, whether they still work or not.
+    async fn codes(self, hashes: Vec<[u8; 32]>) -> Result<HashMap<[u8; 32], ()>> {
+        let hashes: &Vec<&[u8]> = &hashes.iter().map(|hash| &hash[..]).collect();
+        self.system(System::FindToken, |mut tx| async move {
+            let found: Vec<[u8; 32]> =
+                sqlx::query_scalar("SELECT hash::bytea FROM auth_codes WHERE hash = ANY($1)")
+                    .bind(hashes)
+                    .fetch_all(tx.connection())
+                    .await?;
+            Ok((tx, found.into_iter().map(|hash| (hash, ())).collect()))
+        })
+        .await
+    }
 }
 
 impl Connections for Store {
@@ -49,21 +84,9 @@ impl Connections for Store {
     }
 
     async fn is_origin_of_an_app(&self, origin: &str) -> Result<bool> {
-        self.system(System::FindApp, |mut tx| async move {
-            let is = sqlx::query_scalar(
-                "SELECT EXISTS (
-                    SELECT FROM oidc_connections c
-                    JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
-                    CROSS JOIN unnest(c.redirect_addresses) AS address
-                    WHERE a.disabled_at IS NULL AND (address = $1
-                        OR starts_with(address, $1 || '/') OR starts_with(address, $1 || '?')))",
-            )
-            .bind(origin)
-            .fetch_one(tx.connection())
-            .await?;
-            Ok((tx, is))
-        })
-        .await
+        let origin = origin.to_owned();
+        let is = self.together(|store| &store.pages.origins, origin, Self::origins);
+        Ok(is.await?.is_some())
     }
 
     async fn issue_code(
@@ -73,7 +96,8 @@ impl Connections for Store {
         now: OffsetDateTime,
     ) -> Result<CodeIssued> {
         let granted = &granted;
-        self.as_person(granted.person(), |mut tx| async move {
+        let (store, turn) = self.for_person(granted.person()).await?;
+        let issued = store.as_person(granted.person(), |mut tx| async move {
             // First what can turn out to be over, so that nothing has to be taken back.
             if !tx.holds_session(granted).await? {
                 return Ok((tx, CodeIssued::SessionOver));
@@ -102,8 +126,10 @@ impl Connections for Store {
             };
             tx.record(Some(granted.place()), None, &event).await?;
             Ok((tx, CodeIssued::Issued))
-        })
-        .await
+        });
+        let issued = issued.await;
+        turn.done();
+        issued
     }
 
     async fn take_code(
@@ -113,6 +139,11 @@ impl Connections for Store {
         hash: [u8; 32],
         now: OffsetDateTime,
     ) -> Result<CodeTaken> {
+        // Anyone can make one up in the name of an app that has no secret.
+        let there = self.together(|store| &store.pages.codes, hash, Self::codes);
+        if there.await?.is_none() {
+            return Ok(CodeTaken::Unknown);
+        }
         self.system(System::FindToken, |mut tx| async move {
             let row = sqlx::query(
                 "SELECT c.person_id, c.organization_id, c.app_id, c.app_session_id, s.sid,
@@ -204,7 +235,11 @@ impl Connections for Store {
         reference: &str,
     ) -> Result<()> {
         let now = OffsetDateTime::now_utc();
-        if !self.memory.is_noted(owner, person, now) {
+        let app = match event {
+            Event::AppRequestRefused { app, .. } => app.as_ref().map(|app| app.id),
+            _ => None,
+        };
+        if !self.memory.is_noted(owner, person, app, now) {
             return Ok(());
         }
         let Some(owner) = owner else {

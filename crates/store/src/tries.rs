@@ -4,39 +4,47 @@
 //! become the way to keep Hallkeep busy, so four things keep it small:
 //!
 //! - What the database said has to wait is remembered here until then, for a few seconds at most, and
-//!   is refused without asking again. That something may be tried is never remembered, but for a
-//!   secret that worked a moment ago.
+//!   is refused without asking again. That something may be tried is never remembered.
 //! - What comes at once for the same count is counted together, so an office whose people all come at
 //!   nine, or a machine that never stops, is one statement after the other and not thousands.
 //! - Counting waits in a line that has half of the connections it works over, in which each network
 //!   goes in turn and someone who is known goes first.
 //! - Refusals are counted here, and written to the audit log now and then as one entry.
+//!
+//! Whoever tried something that was good does not wait for the count to be put right, nor is turned
+//! away when that fails.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration as Pause;
 
 use aws_lc_rs::digest::{SHA256, digest};
 use hallkeep_core::{
-    ASKS, Actor, Asking, Attempt, CameFrom, Event, Growing, MayTry, OWN_TRIES, OrganizationId,
-    PersonId, Rate, Tries, Try,
+    ASKS, Actor, AppId, Asking, Attempt, CameFrom, Event, Growing, MayTry, OWN_TRIES,
+    OrganizationId, PersonId, Rate, Storage, Tries, Try,
 };
 use time::{Duration, OffsetDateTime};
 use tokio::sync::oneshot;
-use tokio::time::{Instant, timeout};
+use tokio::time::{Instant, sleep, timeout};
 use uuid::Uuid;
 
+use crate::Store;
 use crate::error::{Error, Result};
 use crate::keys::UNKNOWN_KEYS;
-use crate::scope::{Limits, System, Tx};
+use crate::manage::mention;
+use crate::scope::{InOrganization, Limits, System, Tx};
 use crate::together::Together;
 use crate::turns::{Caller, Turn};
-use crate::{Lane, Store};
 
 /// How long it is remembered that something has to wait. It can have been let off since, by another
 /// copy of the program.
 const REMEMBERED: Duration = Duration::seconds(10);
-/// How long a secret that worked is not counted.
-const GOOD_FOR: Duration = Duration::minutes(5);
+/// How long someone whose try was good waits for the count to be put right. It goes on without them.
+const PUT_RIGHT_SOON: Pause = Pause::from_millis(250);
+/// The pauses between the times that something is tried which nobody waits for. Each is twice as long as
+/// the one before, so that is for a minute in all.
+const PAUSES: [Pause; 2] = [Pause::from_millis(250), Pause::from_secs(32)];
 /// What there is no turn for is told to come back after this.
 const NO_ROOM: Duration = Duration::SECOND;
 /// How many of each are remembered. With more, all are forgotten, and the database is asked again.
@@ -65,10 +73,6 @@ fn hashed(kind: &str, parts: &[&[u8]]) -> [u8; 32] {
     let mut hash = [0; 32];
     hash.copy_from_slice(digest(&SHA256, &all).as_ref());
     hash
-}
-
-fn secret(what: Try, about: &[u8]) -> Count {
-    (what.as_str(), hashed("secret", &[about]))
 }
 
 /// Where someone comes from, which many people can share. IPv6 gives each customer a network of
@@ -150,6 +154,9 @@ impl Counts {
     }
 }
 
+/// What kind of try was refused, and at which app when it was about one.
+type Refused = (&'static str, Option<(OrganizationId, AppId)>);
+
 /// What this copy of the program remembers between tries.
 #[derive(Default)]
 pub(crate) struct Memory {
@@ -161,11 +168,7 @@ pub(crate) struct Memory {
 struct Remembered {
     /// What has to wait, until when, and until when this is believed.
     held: HashMap<Count, (OffsetDateTime, OffsetDateTime)>,
-    /// Secrets that worked, and until when they are not counted.
-    good: HashMap<Count, OffsetDateTime>,
-    /// How many tries of a secret were counted of which nobody has said how they went.
-    open: HashMap<Count, u32>,
-    refused: HashMap<&'static str, u32>,
+    refused: HashMap<Refused, u32>,
     /// Until when what is noted of requests that were refused is used up, by whose app it was and who
     /// was signed in. All strangers are one, so they use up nobody else's.
     noted: HashMap<(Option<OrganizationId>, Option<PersonId>), OffsetDateTime>,
@@ -185,9 +188,9 @@ struct Waiting {
 }
 
 impl Remembered {
-    fn count_refused(&mut self, what: &'static str) {
+    fn count_refused(&mut self, what: Refused, more: u32) {
         let count = self.refused.entry(what).or_default();
-        *count = count.saturating_add(1);
+        *count = count.saturating_add(more);
     }
 }
 
@@ -220,14 +223,9 @@ impl Memory {
         held.insert(count, (until, now + REMEMBERED));
     }
 
-    /// A secret that works no more is counted again.
-    pub fn forget(&self, what: Try, about: &[u8]) {
-        let secret = secret(what, about);
-        self.lock().good.remove(&secret);
-    }
-
-    fn refuse(&self, what: Try, wait: Duration) -> MayTry {
-        self.lock().count_refused(what.as_str());
+    fn refuse(&self, attempt: &Attempt<'_>, wait: Duration) -> MayTry {
+        let what = (attempt.what.as_str(), attempt.at);
+        self.lock().count_refused(what, 1);
         after(wait)
     }
 
@@ -236,13 +234,14 @@ impl Memory {
         &self,
         owner: Option<OrganizationId>,
         person: Option<PersonId>,
+        app: Option<AppId>,
         now: OffsetDateTime,
     ) -> bool {
         let remembered = &mut *self.lock();
         let at_first = now - NOTED.every * NOTED.at_once.saturating_sub(1);
         let until = remembered.noted.entry((owner, person)).or_insert(at_first);
         if now < *until {
-            remembered.count_refused("app_request");
+            remembered.count_refused(("app_request", owner.zip(app)), 1);
             return false;
         }
         *until = at_first.max(*until) + NOTED.every;
@@ -456,8 +455,7 @@ impl Store {
             Line::Trying(caller) => {
                 let until = Instant::now() + self.patience / 2;
                 let turn = self.counting.wait(Uuid::nil(), Some(caller), until).await?;
-                let (pool, open) = (self.pool.clone(), self.open.clone());
-                Ok((self.over(&Lane { pool, open }, Limits::USUAL), turn))
+                Ok((self.over(&self.own_lane(), Limits::USUAL), turn))
             }
         }
     }
@@ -579,32 +577,108 @@ impl Store {
         counting.await.map_err(|_| Error::Busy)?
     }
 
-    /// Writes down how many tries this copy of the program refused, one entry for each kind.
-    pub(crate) async fn note_refused(&self) -> Result<()> {
+    /// Writes down how many tries this copy of the program refused, one entry for each kind and app.
+    /// It is done now and then, and when the program stops.
+    pub async fn note_refused(&self) -> Result<()> {
         let refused = std::mem::take(&mut self.memory.lock().refused);
-        let events = refused.iter().map(|(what, count)| Event::TriesRefused {
-            what: (*what).to_owned(),
-            count: *count,
-        });
-        let events: &Vec<_> = &events.collect();
-        if events.is_empty() {
-            return Ok(());
-        }
-        let noted = self.system(System::Upkeep, |mut tx| async move {
-            for event in events {
-                tx.record(Actor::System, event).await?;
+        let mut away = Ok(());
+        for (what, count) in refused {
+            let noted = match &away {
+                Ok(()) => self.note_one(what, count).await,
+                Err(_) => away.clone(),
+            };
+            match noted {
+                Err(error) if Self::outage(&error).is_some() => {
+                    self.memory.lock().count_refused(what, count);
+                    away = Err(error);
+                }
+                // The same would come of it the next time.
+                Err(error) => {
+                    let (what, _) = what;
+                    tracing::error!(code = error.code(), what, count, "refused tries: {error}");
+                }
+                Ok(()) => {}
             }
+        }
+        away
+    }
+
+    async fn note_one(&self, (what, at): Refused, count: u32) -> Result<()> {
+        let event = |app| Event::TriesRefused {
+            what: what.to_owned(),
+            count,
+            app,
+        };
+        let Some((organization, app)) = at else {
+            let noted = self.system(System::Upkeep, |mut tx| async move {
+                tx.record(Actor::System, &event(None)).await?;
+                Ok((tx, ()))
+            });
+            return noted.await;
+        };
+        self.in_organization(organization, |mut tx: Tx<InOrganization>| async move {
+            // It can have been removed since.
+            let app = sqlx::query(
+                "SELECT id, name::text, title::text FROM apps
+                WHERE organization_id = $1 AND id = $2",
+            )
+            .bind(tx.organization())
+            .bind(app.as_uuid())
+            .fetch_optional(tx.connection())
+            .await?;
+            let names = ["id", "name", "title"];
+            let app = app.map(|row| mention(&row, names, AppId::from_uuid));
+            let event = event(app.transpose()?);
+            tx.record(Actor::System, &event).await?;
             Ok((tx, ()))
-        });
-        let noted = noted.await;
-        if noted.is_err() {
-            let again = &mut self.memory.lock().refused;
-            for (what, count) in refused {
-                let sum = again.entry(what).or_default();
-                *sum = sum.saturating_add(count);
+        })
+        .await
+    }
+
+    /// Takes back what a good try was counted for.
+    async fn put_right(&self, attempt: &Attempt<'_>) -> Result<()> {
+        let known = at_last(|| self.known_there(attempt)).await?;
+        let counts = &Counts::of(attempt, known);
+        let rates = async {
+            for (count, rate) in &counts.rates {
+                at_last(|| self.give_back(*count, *rate, counts.line)).await?;
             }
+            Ok(())
+        };
+        let growing = async {
+            let Some((count, _)) = counts.growing else {
+                return Ok(());
+            };
+            at_last(|| {
+                self.system(System::Tries, |mut tx| async move {
+                    tx.begin_anew(count).await?;
+                    Ok((tx, ()))
+                })
+            })
+            .await
+        };
+        let (rates, growing) = tokio::join!(rates, growing);
+        let held = &mut self.memory.lock().held;
+        for count in counts.all() {
+            held.remove(&count);
         }
-        noted
+        rates.and(growing)
+    }
+}
+
+/// Does something that nobody waits for until it is done, or for a minute.
+async fn at_last<T, F>(work: impl Fn() -> F) -> Result<T>
+where
+    F: Future<Output = Result<T>>,
+{
+    let [mut pause, longest] = PAUSES;
+    loop {
+        let done = work().await;
+        if done.is_ok() || pause > longest {
+            return done;
+        }
+        sleep(pause).await;
+        pause *= 2;
     }
 }
 
@@ -654,63 +728,38 @@ impl Store {
 
 impl Tries for Store {
     async fn may_try(&self, attempt: Attempt<'_>, now: OffsetDateTime) -> Result<MayTry> {
-        let what = attempt.what;
-        let secret = attempt.about.filter(|_| what.is_about_the_secret());
-        let secret = secret.map(|about| self::secret(what, about));
-        if let Some(secret) = secret
-            && self.memory.lock().good.get(&secret) > Some(&now)
-        {
-            return Ok(MayTry::Now);
-        }
         let known = self.known_there(&attempt).await?;
         let held = self.count_all(&Counts::of(&attempt, known), now).await?;
-        if let Some(until) = held {
-            return Ok(self.memory.refuse(what, until - now));
-        }
-        if let Some(secret) = secret {
-            let open = &mut self.memory.lock().open;
-            if open.len() >= MOST {
-                open.clear();
-            }
-            *open.entry(secret).or_default() += 1;
-        }
-        Ok(MayTry::Now)
+        Ok(held.map_or(MayTry::Now, |until| {
+            self.memory.refuse(&attempt, until - now)
+        }))
     }
 
-    async fn it_worked(&self, attempt: Attempt<'_>, now: OffsetDateTime) -> Result<()> {
-        if let Some(about) = attempt.about.filter(|_| attempt.what.is_about_the_secret()) {
-            let secret = secret(attempt.what, about);
-            let memory = &mut *self.memory.lock();
-            let Some(open) = memory.open.get_mut(&secret) else {
-                // It was not counted.
-                return Ok(());
+    async fn it_worked(&self, attempt: Attempt<'_>) {
+        let (store, about) = (self.clone(), attempt.about.map(<[u8]>::to_vec));
+        let Attempt {
+            what,
+            from,
+            at,
+            session,
+            ..
+        } = attempt;
+        let putting_right = tokio::spawn(async move {
+            let attempt = Attempt {
+                what,
+                about: about.as_deref(),
+                from,
+                at,
+                session,
             };
-            *open -= 1;
-            if *open == 0 {
-                memory.open.remove(&secret);
+            if let Err(error) = store.put_right(&attempt).await {
+                tracing::warn!(
+                    code = error.code(),
+                    "a good try stays counted as if it had failed: {error}"
+                );
             }
-            if memory.good.len() >= MOST {
-                memory.good.clear();
-            }
-            memory.good.insert(secret, now + GOOD_FOR);
-        }
-        let known = self.known_there(&attempt).await?;
-        let counts = Counts::of(&attempt, known);
-        for (count, rate) in &counts.rates {
-            self.give_back(*count, *rate, counts.line).await?;
-        }
-        if let Some((count, _)) = counts.growing {
-            self.system(System::Tries, |mut tx| async move {
-                tx.begin_anew(count).await?;
-                Ok((tx, ()))
-            })
-            .await?;
-        }
-        let held = &mut self.memory.lock().held;
-        for count in counts.all() {
-            held.remove(&count);
-        }
-        Ok(())
+        });
+        let _ = timeout(PUT_RIGHT_SOON, putting_right).await;
     }
 }
 
@@ -756,6 +805,7 @@ mod tests {
             what,
             about: Some(about.as_bytes()),
             from: from(address),
+            at: None,
             session: None,
         }
     }
@@ -817,7 +867,7 @@ mod tests {
         at += Duration::minutes(15) + Duration::DAY;
         assert_eq!(use_up(&copy(&fixture).await, robin, at).await, 10);
         // One that works does that too.
-        store.it_worked(robin, at).await.unwrap();
+        store.put_right(&robin).await.unwrap();
         assert_eq!(use_up(store, robin, at).await, 10);
     }
 
@@ -847,7 +897,7 @@ mod tests {
         assert_eq!(use_all(Try::Password, &address).await, 120);
         let elsewhere = about(Try::Password, &address, "192.0.2.1");
         assert_eq!(store.may_try(elsewhere, at).await, Ok(NOW));
-        store.it_worked(elsewhere, at).await.unwrap();
+        store.put_right(&elsewhere).await.unwrap();
         // Of what there is an end to, a new browser waits like anyone.
         assert_eq!(use_all(Try::EmailCodeSent, &address).await, 40);
         let letter = about(Try::EmailCodeSent, &address, "192.0.2.1");
@@ -866,7 +916,7 @@ mod tests {
                 ..about(what, typed, "198.51.100.1")
             };
             assert_eq!(store.may_try(there, at).await, Ok(NOW));
-            store.it_worked(there, at).await.unwrap();
+            store.put_right(&there).await.unwrap();
         }
         let id = member.person.as_uuid();
         let there = Attempt {
@@ -921,6 +971,7 @@ mod tests {
             what: Try::PasskeyAnswered,
             about: None,
             from: from(address),
+            at: None,
             session: None,
         };
         let rate = Try::PasskeyAnswered.limits().of_network;
@@ -945,7 +996,7 @@ mod tests {
         let later = start + rate.every * 3;
         assert_eq!(use_up(store, same, later).await, 3);
         // One that worked does not count.
-        store.it_worked(same, later).await.unwrap();
+        store.put_right(&same).await.unwrap();
         assert_eq!(use_up(store, same, later).await, 1);
         // However long it was, there are never more.
         let long = later + Duration::DAY;
@@ -984,6 +1035,7 @@ mod tests {
             what: Try::SignInBegun,
             about: None,
             from: from("192.0.2.1"),
+            at: None,
             session: None,
         };
         let person = fixture.a.member.person;
@@ -1012,54 +1064,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_key_that_worked_is_not_counted_until_it_works_no_more() {
-        let fixture = Fixture::create().await;
-        let (store, at) = (&fixture.store, now());
-        let keys = ["one key", "another key"];
-        let good = keys.map(|key| about(Try::UnknownKey, key, "192.0.2.1"));
-        let count = async || {
-            let count = "SELECT count(*) FROM tries WHERE kind = 'unknown_key'
-                AND held_until = '-infinity'";
-            fixture.database.value(count).await
-        };
-        let try_wrong = async |numbers: std::ops::Range<u32>| {
-            for number in numbers {
-                let wrong = format!("wrong {number}");
-                let wrong = about(Try::UnknownKey, &wrong, "192.0.2.1");
-                assert_eq!(store.may_try(wrong, at).await, Ok(NOW));
-            }
-        };
-        try_wrong(0..100).await;
-        for key in good {
-            assert_eq!(store.may_try(key, at).await, Ok(NOW));
-        }
-        assert_eq!(count().await, "102");
-        for key in good {
-            store.it_worked(key, at).await.unwrap();
-        }
-        for _ in 0..200 {
-            assert_eq!(store.may_try(good[0], at).await, Ok(NOW));
-            store.it_worked(good[0], at).await.unwrap();
-        }
-        assert_eq!(count().await, "100");
-        // What was not counted gives nothing back, so there are as many for wrong ones as before.
-        try_wrong(100..300).await;
-        let wrong = about(Try::UnknownKey, "wrong", "192.0.2.1");
-        assert_ne!(store.may_try(wrong, at).await, Ok(NOW));
-        // For five minutes. A wrong one is held back in the meantime, and not these.
-        for key in good {
-            assert_eq!(store.may_try(key, at).await, Ok(NOW));
-        }
-        store.memory.forget(Try::UnknownKey, keys[0].as_bytes());
-        assert_ne!(store.may_try(good[0], at).await, Ok(NOW));
-        let over = at + GOOD_FOR;
-        for (at, counted) in [(over - Duration::MICROSECOND, "300"), (over, "301")] {
-            assert_eq!(store.may_try(good[1], at).await, Ok(NOW));
-            assert_eq!(count().await, counted);
-        }
-    }
-
-    #[tokio::test]
     async fn refusals_are_one_entry_and_not_one_for_each() {
         let fixture = Fixture::create().await;
         let (store, at) = (&fixture.store, now());
@@ -1083,6 +1087,72 @@ mod tests {
         assert!(said.contains("1000") && !said.contains("robin"), "{said}");
         store.remove_expired().await.unwrap();
         assert_eq!(fixture.database.value(entries).await, said);
+    }
+
+    /// Whoever looks after an app sees in their own log that it is attacked, and how much.
+    #[tokio::test]
+    async fn what_was_refused_at_an_app_is_told_to_its_organization() {
+        let fixture = Fixture::create().await;
+        let (store, a, at) = (&fixture.store, &fixture.a, now());
+        let wrong = |app| Attempt {
+            at: Some((a.organization, app)),
+            ..about(Try::AppSecret, "wiki", "192.0.2.1")
+        };
+        let refuse = async |attempt, times| {
+            use_up(store, attempt, at).await;
+            for _ in 1..times {
+                assert_ne!(store.may_try(attempt, at).await, Ok(NOW));
+            }
+        };
+        refuse(wrong(a.app), 20).await;
+        // One that was removed since, and one of an organization that is not there.
+        refuse(wrong(AppId::new()), 30).await;
+        let nowhere = Some((OrganizationId::new(), a.app));
+        refuse(
+            Attempt {
+                at: nowhere,
+                ..wrong(a.app)
+            },
+            40,
+        )
+        .await;
+        let app = "SELECT jsonb_build_object('id', id, 'name', name::text, 'title', title::text)
+            FROM apps WHERE id = ";
+        let app = fixture.database.value(format!("{app}'{}'", a.app)).await;
+        let event = Event::AppRequestRefused {
+            app: serde_json::from_str(&app).unwrap(),
+            why: hallkeep_core::RequestFault::Unreadable,
+            sign_in: None,
+            sent: None,
+            allowed: Vec::new(),
+        };
+        let owner = Some(a.organization);
+        for _ in 0..NOTED.at_once + 5 {
+            let noted = store.app_request_refused(owner, None, &event, "one").await;
+            assert_eq!(noted, Ok(()));
+        }
+
+        // While there is no connection to be had, they stay counted.
+        let mut taken = Vec::new();
+        let hurried = store.with_patience(std::time::Duration::from_millis(50));
+        while let Ok(tx) = hurried.begin(System::Upkeep).await {
+            taken.push(tx);
+        }
+        assert_eq!(hurried.note_refused().await, Err(Error::Busy));
+        drop(taken);
+        assert_eq!(store.note_refused().await, Ok(()));
+        assert_eq!(store.note_refused().await, Ok(()));
+        let entries = format!(
+            "SELECT string_agg(concat_ws(' ', details->>'what', details->>'count',
+                details->'app'->>'title', organization_id = '{}', actor), ', '
+                ORDER BY (details->>'count')::int)
+            FROM audit_log WHERE kind = 'tries_refused'",
+            a.organization
+        );
+        assert_eq!(
+            fixture.database.value(entries).await,
+            "app_request 5 Wiki t system, app_secret 20 Wiki t system, app_secret 30 t system"
+        );
     }
 
     #[tokio::test]
@@ -1118,7 +1188,7 @@ mod tests {
         let person = Some(fixture.a.member.person);
         let noted = |owner, person, at| {
             (0..1000)
-                .filter(|_| store.memory.is_noted(owner, person, at))
+                .filter(|_| store.memory.is_noted(owner, person, None, at))
                 .count()
         };
         assert_eq!(noted(None, None, start), 300);
@@ -1153,13 +1223,14 @@ mod tests {
             what: Try::Password,
             about: None,
             from: from("192.0.2.1"),
+            at: None,
             session: None,
         };
         for _ in 0..Try::Password.limits().of_network.at_once {
             assert_eq!(store.may_try(office, at).await, Ok(NOW));
         }
         let other = copy(&fixture).await;
-        other.it_worked(office, at).await.unwrap();
+        other.put_right(&office).await.unwrap();
         assert_eq!(store.may_try(office, at).await, Ok(NOW));
 
         let wait = store.may_try(office, at).await;
@@ -1174,12 +1245,14 @@ mod tests {
         assert_eq!(store.may_try(office, later).await, Ok(NOW));
     }
 
+    /// What there is no turn for has to come back in a moment, and what was good goes on without it.
     #[tokio::test]
-    async fn what_there_is_no_turn_for_is_told_to_come_back_in_a_moment() {
+    async fn nobody_who_was_good_is_turned_away_because_there_is_no_turn_to_count() {
         let fixture = Fixture::create().await;
         let patience = std::time::Duration::from_millis(100);
         let (store, at) = (fixture.store.with_patience(patience), now());
         let robin = about(Try::Password, "robin", "192.0.2.1");
+        assert_eq!(store.may_try(robin, at).await, Ok(NOW));
         let mut turns = Vec::new();
         let caller = Caller::Unknown;
         while let Ok(turn) = store
@@ -1189,13 +1262,22 @@ mod tests {
         {
             turns.push(turn);
         }
-        assert_eq!(store.may_try(robin, at).await, Ok(after(1)));
-        assert_eq!(store.it_worked(robin, at).await, Err(Error::Busy));
+        let wrong = about(Try::Password, "somebody", "192.0.2.1");
+        assert_eq!(store.may_try(wrong, at).await, Ok(after(1)));
+        store.it_worked(robin).await;
+        let network = "SELECT held_until FROM tries WHERE kind = 'password'
+            AND held_until <> '-infinity'";
+        let before = fixture.database.value(network).await;
         let growing = Try::Password.limits().of_one.unwrap();
         let held = store.count(("password", [1; 32]), growing, Line::Trying(caller), at);
         assert_eq!(held.await, Ok(Some(at + NO_ROOM)));
         drop(turns);
-        assert_eq!(store.may_try(robin, at).await, Ok(NOW));
+        // The count is put right when there is one again: for the one, and for the whole network.
+        let database = &fixture.database;
+        let one = "SELECT count(*) FROM tries WHERE kind = 'password' AND held_until = '-infinity'";
+        while database.value(one).await != "0" || database.value(network).await == before {
+            sleep(Pause::from_millis(10)).await;
+        }
     }
 
     /// Whatever became of those who should have counted it, whoever tries is told something.
@@ -1212,8 +1294,10 @@ mod tests {
         let told = store.may_try(robin, now()).await;
         assert_eq!(told, Err(Error::Unavailable));
         assert!(started.elapsed() >= patience);
-        let told = store.it_worked(robin, now()).await;
-        assert_eq!(told, Err(Error::Unavailable));
+        // Nor to be let in: that goes on without it.
+        let started = Instant::now();
+        store.it_worked(robin).await;
+        assert!(started.elapsed() < patience * 20);
     }
 
     /// Or a flood would wait for the disk, once for each count. What lets someone in does wait.
@@ -1266,10 +1350,11 @@ mod tests {
                     what: Try::SignInBegun,
                     about: None,
                     from: from("192.0.2.1"),
+                    at: None,
                     session: None,
                 };
                 let may = store.may_try(office, at).await.unwrap();
-                store.it_worked(office, at).await.unwrap();
+                store.it_worked(office).await;
                 may
             });
         }
@@ -1279,12 +1364,15 @@ mod tests {
             .value("SELECT count(*) FROM public.written");
         let written: u32 = written.await.parse().unwrap();
         assert!(written < 50, "{written}");
-        assert!(store.memory.lock().together.is_empty());
+        while !store.memory.lock().together.is_empty() {
+            sleep(Pause::from_millis(10)).await;
+        }
         // All of them were given back.
         let office = Attempt {
             what: Try::SignInBegun,
             about: None,
             from: from("192.0.2.1"),
+            at: None,
             session: None,
         };
         assert_eq!(use_up(store, office, at).await, 1000);

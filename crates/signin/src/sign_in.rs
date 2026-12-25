@@ -161,7 +161,7 @@ pub async fn finish<S: Storage>(
         return Err(Problem::StepOver);
     }
 
-    app.it_worked(attempt).await?;
+    app.storage.it_worked(attempt).await;
 
     let by = SignedInBy::Passkey;
     let session = match here.start_session(&app, person, by).await? {

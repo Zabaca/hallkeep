@@ -1,6 +1,8 @@
 //! What the sign-in pages keep and read, before and after it is known who is there, and the links
 //! that the machine itself hands out.
 
+use std::collections::HashMap;
+
 use hallkeep_core::{
     Actor, AppId, Event, FullySignedIn, Home, Installation, IssuerId, LINK_LASTS, MembershipId,
     Mention, Named, NewInstallation, NewPasskey, OrganizationId, PersonId, Refused, Role, RoleId,
@@ -352,9 +354,9 @@ impl Store {
     /// Removes links, passkey steps, requests, codes and what was created once, when their time is
     /// over, and says how many.
     pub async fn remove_expired(&self) -> Result<u64> {
-        // 10b
-        self.note_refused().await?;
-        self.system(System::Upkeep, |mut tx| async move {
+        // 10b. What is over goes also when this fails.
+        let noted = self.note_refused().await;
+        let removed = self.system(System::Upkeep, |mut tx| async move {
             let mut removed = 0;
             for sql in [
                 "DELETE FROM setup_links WHERE expires_at < now()",
@@ -387,19 +389,26 @@ impl Store {
                     .rows_affected();
             }
             Ok((tx, removed))
-        })
-        .await
+        });
+        let removed = removed.await?;
+        noted.map(|()| removed)
     }
 
     /// Whether a query comes back.
     pub async fn answers(&self) -> Result<()> {
-        self.system(System::Setup, |mut tx| async move {
-            sqlx::query("SELECT FROM issuers")
-                .execute(tx.connection())
-                .await?;
-            Ok((tx, ()))
-        })
-        .await
+        // Anyone can ask, not only what looks after the program.
+        let ask = |store: Self, _| async move {
+            store
+                .system(System::Setup, |mut tx| async move {
+                    sqlx::query("SELECT FROM issuers")
+                        .execute(tx.connection())
+                        .await?;
+                    Ok((tx, HashMap::new()))
+                })
+                .await
+        };
+        let asked = self.together(|store| &store.pages.answers, (), ask);
+        asked.await.map(|_: Option<()>| ())
     }
 }
 

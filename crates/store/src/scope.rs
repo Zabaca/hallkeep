@@ -466,6 +466,14 @@ impl Store {
             .await
     }
 
+    /// For what is asked for someone who is signed in, with each page and with each request to an app.
+    /// Whoever never stops asking waits for themselves, and leaves half of the connections to those who
+    /// sign in.
+    pub(crate) async fn for_person(&self, person: PersonId) -> Result<(Self, Turn)> {
+        let (id, lane) = (person.as_uuid(), self.own_lane());
+        self.turn(&self.people, id, None, &lane, self.limits).await
+    }
+
     /// For what somebody in an organization reads. The others there who read go in turn, see
     /// [`Caller`], and leave half of the connections to other organizations.
     pub(crate) async fn reader(&self, by: &Acting) -> Result<(Self, Turn)> {
@@ -539,6 +547,8 @@ impl Store {
         mode: Mode,
         scope: S,
     ) -> Result<Tx<S>> {
+        #[cfg(any(test, feature = "testing"))]
+        self.begun.fetch_add(1, Ordering::Relaxed);
         let settings: Settings = scope.into();
         let left = deadline.saturating_duration_since(Instant::now());
         // Nothing would mean no limit.

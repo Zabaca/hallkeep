@@ -212,10 +212,21 @@ async fn no_change_is_made_by_someone_who_stands_there_no_more() {
     }
 }
 
-/// The functions in a file that change something in an organization for someone who asks, but for
-/// those in a module of tests. That one ends at the bracket below its first letter, as `cargo fmt`
-/// writes it.
+/// The functions in a file that change something in an organization for someone who asks.
 fn changes_in(text: &str) -> Vec<String> {
+    let changes = |code: &str| {
+        let changes = [".change(", ".take_away(", ".change_in("];
+        changes.iter().any(|call| code.contains(call))
+    };
+    let mut found = functions_with(text, changes);
+    // These two are what the others are made with.
+    found.retain(|function| !["change", "take_away"].contains(&function.as_str()));
+    found
+}
+
+/// The functions in a file that have such a line, but for those in a module of tests. That one ends at
+/// the bracket below its first letter, as `cargo fmt` writes it.
+pub(crate) fn functions_with(text: &str, such: impl Fn(&str) -> bool) -> Vec<String> {
     let mut found = Vec::new();
     let mut function = "";
     let mut lines = text.lines().peekable();
@@ -239,10 +250,7 @@ fn changes_in(text: &str) -> Vec<String> {
             let end = rest.find(|c: char| !c.is_alphanumeric() && c != '_');
             function = rest.split_at(end.unwrap_or(rest.len())).0;
         }
-        let changes = [".change(", ".take_away(", ".change_in("];
-        let changes = changes.iter().any(|call| code.contains(call));
-        // These two are what the others are made with.
-        if changes && !["change", "take_away"].contains(&function) {
+        if such(code) {
             found.push(function.to_owned());
         }
     }
@@ -287,8 +295,9 @@ async fn five(store: &Store) {
     assert_eq!(changes_in(text), ["one", "two", "three", "five"]);
 }
 
-#[tokio::test]
-async fn every_change_there_is_is_among_them() {
+/// What `find` finds in the files of this crate, each given with its name, in order and once. Those of
+/// `but` are left out.
+pub(crate) fn in_all_files(but: &[&str], find: impl Fn(&str, &str) -> Vec<String>) -> Vec<String> {
     let mut there = Vec::new();
     let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
     while let Some(folder) = folders.pop() {
@@ -296,16 +305,20 @@ async fn every_change_there_is_is_among_them() {
             let path = file.unwrap().path();
             if path.is_dir() {
                 folders.push(path);
-            } else if !["changes.rs", "testing.rs"]
-                .iter()
-                .any(|own| path.ends_with(own))
-            {
-                there.extend(changes_in(&std::fs::read_to_string(path).unwrap()));
+            } else if !but.iter().any(|own| path.ends_with(own)) {
+                let name = path.file_stem().unwrap().to_str().unwrap();
+                there.extend(find(name, &std::fs::read_to_string(&path).unwrap()));
             }
         }
     }
     there.sort();
     there.dedup();
+    there
+}
+
+#[tokio::test]
+async fn every_change_there_is_is_among_them() {
+    let there = in_all_files(&["changes.rs", "testing.rs"], |_, text| changes_in(text));
     assert!(there.len() > 10, "{there:?}");
 
     let done = every_change(When::Usual).await;

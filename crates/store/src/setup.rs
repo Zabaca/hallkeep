@@ -243,8 +243,11 @@ impl Store {
             known: Arc::default(),
             readers: Arc::new(Turns::with(half(others))),
             counting: Arc::new(Turns::with(half(signing_in))),
+            people: Arc::new(Turns::with(half(signing_in))),
             memory: Arc::default(),
             pages: Arc::default(),
+            #[cfg(any(test, feature = "testing"))]
+            begun: Arc::default(),
         }
     }
 }
