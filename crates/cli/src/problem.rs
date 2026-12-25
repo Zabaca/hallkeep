@@ -214,6 +214,12 @@ fn command_for(request: &str) -> Option<String> {
     if matches!(request, "limit" | "from" | "until") {
         return Some(format!("--{request}"));
     }
+    if matches!(
+        request,
+        "methods" | "second_step" | "idle_minutes" | "longest_hours" | "external_id"
+    ) {
+        return Some(given(request));
+    }
     let (method, path) = request.split_once(' ')?;
     let inside = path.strip_prefix("/api/v1/organizations/")?;
     let (_, path) = inside.split_once('/')?;
@@ -259,6 +265,14 @@ mod tests {
             (
                 "\"GET /api/v1/me\" says what",
                 "\"hallkeep whoami\" says what",
+            ),
+            (
+                "Use \"DELETE /api/v1/organizations/northwind/apps/wiki/organizations/\" with its id.",
+                "Use \"hallkeep app close wiki --to\" with its id.",
+            ),
+            (
+                "Send \"idle_minutes\" with a value that can be met.",
+                "Send \"--idle-minutes\" with a value that can be met.",
             ),
             ("\"GET /api/v1/unheard-of\"", "\"GET /api/v1/unheard-of\""),
             ("Leave it out.", "Leave it out."),

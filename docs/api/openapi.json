@@ -3744,7 +3744,7 @@
     },
     "/api/v1/organizations/{organization}/apps/{app}/offers": {
       "post": {
-        "description": "Nothing comes of it until an admin there accepts it. From then on they give their own people access to the app. The app is told which organization someone came through, and never the groups they are in there. Needs the permission `manage_apps`.",
+        "description": "Nothing comes of it until an admin there accepts it. From then on they give their own people access to the app. The app is told the roles that they give access with, and never the groups that people are in there, because another organization can call a group anything. Which organization someone came through it is not told yet. Needs the permission `manage_apps`.",
         "operationId": "offer_app",
         "parameters": [
           {

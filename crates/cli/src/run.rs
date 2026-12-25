@@ -103,11 +103,12 @@ pub(crate) fn named(sent: &str) -> Result<&str, Problem> {
 
 fn whoami(me: &Value) -> String {
     let mut said = format!(
-        "{} is an agent of {} with the role {}.\nIt may: {}.",
+        "{} is an agent of {} with the role {}.\nIt may: {}.\nThe organization's id is {}.",
         text(me, "/caller_name"),
         text(me, "/title"),
         text(me, "/role"),
         joined(me, "/permissions", "nothing"),
+        text(me, "/id"),
     );
     said.push_str(&notes(me));
     said

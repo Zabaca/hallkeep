@@ -22,6 +22,10 @@ _Avoid_: Account, seat
 A named set of an organization's members, used to grant access to several people at once.
 _Avoid_: Team, department
 
+**Outside id**:
+What another system calls a group, when that system says who is in it. It stays when the group gets another name.
+_Avoid_: External id (but for the field of the API)
+
 **Role**:
 What a member may do, inside Hallkeep or inside one app.
 _Avoid_: Permission (one thing a role allows)

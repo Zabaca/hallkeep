@@ -282,13 +282,22 @@ impl From<Entry> for EntryShown {
             "system" => ActorKind::System,
             _ => ActorKind::Person,
         };
+        let event = event(&entry.kind, &details);
         let who = entry.actor.name.as_deref().unwrap_or(match kind {
+            // Who it was there is not for this one to know.
+            ActorKind::System
+                if matches!(
+                    event,
+                    Some(Event::AppOfferAnswered { .. } | Event::AppClosedTo { .. })
+                ) =>
+            {
+                "The other organization"
+            }
             ActorKind::Operator => "Whoever runs Hallkeep",
             ActorKind::System => "Hallkeep",
             ActorKind::Agent => "An agent",
             ActorKind::Person => "Someone",
         });
-        let event = event(&entry.kind, &details);
         if let (Some(Event::AppRefused { reason, .. }), Some(details)) =
             (&event, details.as_object_mut())
         {
@@ -553,7 +562,11 @@ fn did(event: &Event) -> String {
             accepted,
         } => format!(
             "{} {} for the organization {}",
-            if *accepted { "accepted" } else { "declined" },
+            if *accepted {
+                "accepted the offer of"
+            } else {
+                "declined the offer of"
+            },
             app(one),
             by.title
         ),

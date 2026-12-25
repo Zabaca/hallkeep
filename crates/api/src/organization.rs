@@ -254,7 +254,7 @@ fn of_others<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OfferShown>(),
             offer,
         )
-        .more("Nothing comes of it until an admin there accepts it. From then on they give their own people access to the app. The app is told which organization someone came through, and never the groups they are in there.")
+        .more("Nothing comes of it until an admin there accepts it. From then on they give their own people access to the app. The app is told the roles that they give access with, and never the groups that people are in there, because another organization can call a group anything. Which organization someone came through it is not told yet.")
         .takes::<AppToOffer>()
         .creates(),
         Route::inside(
@@ -1133,7 +1133,7 @@ fn not_from_others() -> Problem {
     Problem::new(
         Code::AppNotFound,
         "No app of another organization with this id is open to this one.",
-        "List them with \"GET /api/v1/organizations/{organization}/apps-from-others\", and use the id from there. An app of one's own is removed under \"apps\".",
+        "List them with \"GET /api/v1/organizations/{organization}/apps-from-others\", and use the id from there. An app of one's own cannot be given up, only removed.",
     )
 }
 
@@ -1235,7 +1235,7 @@ impl From<OrganizationFailure> for Problem {
                 "to",
                 Code::NobodyToOffer,
                 "There is no organization with this id.",
-                "Ask someone in the other organization for its id. \"GET /api/v1/me\" shows it to them, and \"hallkeep organization show\" does too.",
+                "Ask someone in the other organization for its id. \"GET /api/v1/me\" shows it to them.",
             )
             .as_problem(),
             OrganizationFailure::AlreadyOffered => Self::new(

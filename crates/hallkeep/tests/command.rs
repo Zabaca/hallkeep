@@ -647,3 +647,237 @@ async fn the_first_key_is_made_at_the_machine_and_says_what_is_wrong() {
     let (good, said) = run(&["key", "create", "helper", "--owner"]);
     assert!(!good && said.contains("[agent_has_another_role]"), "{said}");
 }
+
+/// What ticket 14 adds, from the settings of the organization to the whole log in a file.
+#[tokio::test]
+async fn an_organization_is_looked_after_with_the_command_alone() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server));
+    let good = |line: &str| owner.types(line).good();
+    let has = |said: &str, parts: &[&str]| {
+        for part in parts {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+    };
+
+    has(
+        &good("organization show"),
+        &["Northwind Dental", "365 days", "Id"],
+    );
+    let said = good("organization change --audit-kept-days 400 --if-version 1");
+    has(&said, &["400 days", "2"]);
+    owner
+        .types("organization change --title North --if-version 1")
+        .bad(6, "version_old");
+    let said = owner
+        .types("organization change")
+        .bad(2, "nothing_to_change");
+    has(&said, &["--title"]);
+    let said = owner
+        .types("organization change --audit-kept-days 7")
+        .bad(7, "request_wrong");
+    has(&said, &["--audit-kept-days", "from 30 to 3660"]);
+
+    // The rules, and those that would leave nobody to mend them.
+    has(&good("rules show"), &["passkey", "minutes", "hours"]);
+    let said = owner
+        .types("rules change --idle-minutes 0")
+        .bad(7, "rules_nobody_meets");
+    has(&said, &["--idle-minutes"]);
+    owner
+        .types("rules change --method outside_login")
+        .bad(6, "rules_shut_out_owners");
+    let said = owner
+        .types("rules change --method passkey --method telepathy")
+        .bad(7, "request_wrong");
+    has(&said, &["--method number 2", "email_code"]);
+    let said = good("rules change --method passkey --longest-hours 12");
+    has(&said, &["12 hours", "passkey"]);
+
+    // An app with roles of its own, and access with one of them.
+    let app = "app add wiki --title Wiki --redirect https://wiki.example.com/callback";
+    good(app);
+    has(&good("app-role list wiki"), &["hallkeep app-role add wiki"]);
+    has(
+        &good("app-role add wiki editor --title Editor"),
+        &["access grant --app wiki --role editor"],
+    );
+    owner.types("app-role add wiki editor").bad(6, "name_taken");
+    good("app-role add wiki viewer");
+    has(
+        &good("app-role change wiki viewer --title Reader"),
+        &["Reader"],
+    );
+    good("group add staff --title Staff --external-id s-1");
+    has(
+        &good("group change staff --title Everyone --if-version 1"),
+        &["Everyone", "s-1"],
+    );
+    let said = good("group change staff --external-id=");
+    assert!(!said.contains("s-1"), "{said}");
+    good("group add-member staff --person robin@example.com");
+    let said = owner
+        .types("access grant --app wiki --group staff --role boss")
+        .bad(5, "role_not_found");
+    has(&said, &["hallkeep app-role list wiki"]);
+    has(&good("access who wiki"), &["Robin Vega", "no"]);
+    let said = good("access grant --app wiki --group staff --role editor");
+    has(&said, &["with the role editor"]);
+    has(&good("access list --app wiki"), &["editor"]);
+    has(
+        &good("access who wiki --opens true"),
+        &["Robin Vega", "yes", "editor", "group staff"],
+    );
+    has(
+        &good("access what robin@example.com"),
+        &["Wiki", "yes", "group staff"],
+    );
+    has(
+        &good("access what robin@example.com --opens false"),
+        &["Nothing fits."],
+    );
+
+    // The page with a person's apps leads there once there is somewhere to lead to.
+    let page = browser.get("/apps").await.body;
+    assert!(page.contains("<strong>Wiki</strong>"), "{page}");
+    good("app change wiki --launch https://wiki.example.com/?a=1&b=2");
+    let page = browser.get("/apps").await.body;
+    let link = "<a href=\"https://wiki.example.com/?a=1&#38;b=2\">Wiki</a>";
+    assert!(page.contains(link), "{page}");
+    for address in ["javascript:alert(1)", "http://wiki.example.com", "wiki"] {
+        let line = format!("app change wiki --launch {address}");
+        let said = owner.types(&line).bad(7, "request_wrong");
+        has(&said, &["--launch"]);
+    }
+
+    has(&good("app-role remove wiki editor"), &["1 given"]);
+    has(&good("access who wiki --opens true"), &["Nothing fits."]);
+
+    // Roles inside Hallkeep, up to one's own.
+    has(
+        &good("person give-role robin@example.com auditor"),
+        &["auditor, owner"],
+    );
+    owner
+        .types("person give-role robin@example.com auditor")
+        .bad(6, "already_has_role");
+    good("person take-role robin@example.com auditor");
+    owner
+        .types("person take-role robin@example.com owner")
+        .bad(6, "last_owner");
+    let said = owner
+        .types("person take-role robin@example.com helper")
+        .bad(5, "role_not_held");
+    has(&said, &["hallkeep person show"]);
+    let made = good("key create helper --role admin");
+    let admin = Someone::with(&server.base, &key_in(&made));
+    admin
+        .types("person take-role robin@example.com owner")
+        .bad(4, "role_above_own");
+
+    // The whole log, in a file that only whoever asked for it can read.
+    let file = owner.home.path().join("log.jsonl");
+    let line = format!("audit --export {}", file.display());
+    has(&good(&line), &["entries to", "readable only by you"]);
+    let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    let written = std::fs::read_to_string(&file).unwrap();
+    let entries: Vec<Value> = written
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let all = "SELECT count(*) FROM audit_log WHERE organization_id IS NOT NULL";
+    assert_eq!(entries.len().to_string(), server.database.value(all).await);
+    has(&written, &["changed launch_address of the app Wiki"]);
+    owner.types(&line).bad(7, "file_not_made");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), written);
+    let said = good("audit --kind sign_in_rules_changed");
+    has(&said, &["changed methods"]);
+    good("audit --reference 7KQ1-M0XD");
+}
+
+/// Two organizations on one server, each with an agent of its own.
+#[tokio::test]
+async fn an_app_is_opened_to_another_organization_with_the_command_alone() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let ours = Someone::with(&server.base, &owner_key(&server));
+    // Making a second one has no command yet (ticket 17).
+    let secret = RandomToken::new(TokenKind::Key).unwrap();
+    let hash = secret.hash();
+    let hash: String = hash
+        .as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let other = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e";
+    for sql in [
+        format!(
+            "INSERT INTO organizations (id, name, title) VALUES ('{other}', 'harbor', 'Harbor Books')"
+        ),
+        format!(
+            "INSERT INTO roles (id, organization_id, key, title)
+            SELECT gen_random_uuid(), '{other}', key, key
+            FROM unnest('{{owner,admin,helper,auditor,member}}'::text[]) key"
+        ),
+        format!(
+            "INSERT INTO agents (id, organization_id, name, role_id)
+            SELECT gen_random_uuid(), '{other}', 'ops', id FROM roles
+            WHERE organization_id = '{other}' AND key = 'admin'"
+        ),
+        format!(
+            "INSERT INTO keys (id, organization_id, agent_id, hash, expires_at)
+            SELECT gen_random_uuid(), '{other}', id, '\\x{hash}', now() + interval '1 day'
+            FROM agents WHERE organization_id = '{other}'"
+        ),
+    ] {
+        server.database.run(sql).await;
+    }
+    let theirs = Someone::with(&server.base, secret.expose());
+    let has = |said: &str, part: &str| assert!(said.contains(part), "{part}: {said}");
+
+    ours.types("app add wiki --title Wiki --redirect https://wiki.example.com/callback")
+        .good();
+    has(&theirs.types("organization show").good(), other);
+    has(&theirs.types("whoami").good(), other);
+    let nobody = "offer make wiki --to 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5f";
+    has(
+        &ours.types(nobody).bad(7, "nobody_to_offer"),
+        "hallkeep whoami",
+    );
+    let make = format!("offer make wiki --to {other}");
+    let said = ours.types(&make).good();
+    has(&said, "hallkeep offer accept ");
+    let said_again = ours.types(&make).bad(6, "already_offered");
+    has(&said_again, "hallkeep app close wiki --to");
+    has(&ours.types("app opened-to wiki").good(), "offered");
+    let offered = theirs.types("offer list").good();
+    has(&offered, "Northwind Dental");
+    let offer = offered.split_whitespace().last().unwrap().to_owned();
+    has(&said, &offer);
+    theirs
+        .types("access grant --app wiki --group staff")
+        .bad(5, "app_not_found");
+    let said = theirs.types(&format!("offer accept {offer}")).good();
+    has(&said, "hallkeep access grant --app wiki");
+    theirs
+        .types(&format!("offer refuse {offer}"))
+        .bad(5, "offer_not_found");
+    theirs.types("group add staff").good();
+    theirs.types("access grant --app wiki --group staff").good();
+    has(&ours.types("app opened-to wiki").good(), "Harbor Books");
+    let from = theirs.types("app from-others").good();
+    has(&from, "Northwind Dental");
+    let app = from.split_whitespace().last().unwrap().to_owned();
+    let close = format!("app close wiki --to {other}");
+    has(&ours.types(&close).good(), "closed to Harbor Books");
+    ours.types(&close).bad(5, "opening_not_found");
+    has(&theirs.types("access list").good(), "No access");
+    let said = theirs
+        .types(&format!("app give-up {app}"))
+        .bad(5, "app_not_found");
+    has(&said, "hallkeep app from-others");
+    ours.types(&make).good();
+    ours.types(&close).good();
+}

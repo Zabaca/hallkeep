@@ -371,19 +371,17 @@ These are the roles inside Hallkeep. A role in an app is the app's own and means
             let marks = roles.map(|role| if role.may(*permission) { "yes" } else { "" });
             made += &format!("| {} | {} |\n", words(*permission), marks.join(" | "));
         }
-        for (what, may) in [(
-            "Give or take a role, end a membership, or make or end a key",
-            Permission::ManagePeople,
-        )] {
-            let up_to = roles.map(|role| {
-                let all = Role::ALL.into_iter();
-                let highest = all
-                    .filter(|other| role.may(may) && role.reaches(*other))
-                    .max();
-                highest.map_or(String::new(), |other| format!("up to {}", other.as_str()))
-            });
-            made += &format!("| {what} | {} |\n", up_to.join(" | "));
-        }
+        let up_to = roles.map(|role| {
+            let all = Role::ALL.into_iter();
+            let within =
+                all.filter(|other| role.may(Permission::ManagePeople) && role.reaches(*other));
+            let highest = within.max();
+            highest.map_or(String::new(), |other| format!("up to {}", other.as_str()))
+        });
+        made += &format!(
+            "| Give or take a role, end a membership, or make or end a key | {} |\n",
+            up_to.join(" | ")
+        );
         made += "\nNobody gives, takes or changes a role above their own, whoever it is about and by whichever way: directly, through a group, or with a key. What concerns someone with a higher role is out of reach as a whole. The last owner who can act cannot be removed, nor lose the role.\n";
         let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/roles.md");
         if std::env::var_os("HALLKEEP_WRITE").is_some() {

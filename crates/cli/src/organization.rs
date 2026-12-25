@@ -416,8 +416,9 @@ pub(crate) async fn opened_to(server: &Server, app: &str) -> Done {
                 } else {
                     "offered"
                 };
+                let title = Some(text(one, "/title")).filter(|title| !title.is_empty());
                 [
-                    text(one, "/title"),
+                    title.unwrap_or_else(|| "not told before it accepts".to_owned()),
                     state.to_owned(),
                     time(one, "/since"),
                     text(one, "/id"),

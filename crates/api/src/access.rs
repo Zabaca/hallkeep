@@ -205,7 +205,14 @@ async fn grant<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         .storage
         .grant(&call.by, &app, &to, role, once, call.now)
         .await;
-    let made = made.map_err(|error| at_its_field(failed(error)))?;
+    let made = made.map_err(|error| {
+        // Which app it was stands in the body here, and not in the address.
+        let app = match &app {
+            Ref::Id(id) => id.to_string(),
+            Ref::Name(name) => name.clone(),
+        };
+        at_its_field(failed(error)).filled_in(&[("app".to_owned(), app)].into())
+    })?;
     let before = matches!(made, Made::Before(_));
     Ok(Answer::made(&Access::from(made.into_inner()), before))
 }
