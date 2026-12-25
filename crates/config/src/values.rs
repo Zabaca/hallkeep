@@ -107,7 +107,7 @@ fn turns(letter: char) -> bool {
 
 /// What takes room at most and shows nothing: spaces, and what Unicode says a reader may pass over
 /// (`Default_Ignorable_Code_Point`), with the empty braille pattern.
-fn unseen(letter: char) -> bool {
+pub fn is_unseen(letter: char) -> bool {
     letter.is_whitespace()
         || matches!(letter,
             '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
@@ -119,7 +119,7 @@ fn unseen(letter: char) -> bool {
 
 /// What people read.
 pub fn title(sent: &str) -> Read<String> {
-    if sent.chars().all(unseen) {
+    if sent.chars().all(is_unseen) {
         return wrong(
             "There is nothing in this that can be seen.",
             "Give what people should read, such as \"Grafana\".",

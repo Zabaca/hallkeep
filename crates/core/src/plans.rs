@@ -1,10 +1,663 @@
 //! Changes from configuration files: planned first, then applied as planned (ticket 16).
+//!
+//! A file is read into a [`Wanted`], an organization as it is into a [`Setup`], and [`work_out`] says
+//! what would make the one into the other. It is asked twice: when the plan is made, and again when it
+//! is applied, in the transaction that does it. Only when both say the same is anything done, so what
+//! is applied is what was read and agreed to.
 
-use crate::Storage;
+use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
+
+use serde::{Deserialize, Serialize};
+use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
+
+use crate::{
+    AccessId, Acting, App, AppChange, AppId, AppRole, AppRoleChange, AppRow, Change, FrontCheck,
+    FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyLowered, MembershipId, NewApp,
+    NewAppRole, NewFrontCheck, NewGroup, OrganizationId, Permission, PlanId, Role, RoleId, Rules,
+    RulesChange, RulesFault, Settings, SettingsChange, Storage,
+};
+
+mod opens;
+mod work_out;
+
+pub use work_out::work_out;
+
+/// How long a plan can be applied.
+pub const PLAN_LASTS: Duration = Duration::HOUR;
+
+/// How many plans of one person or agent wait at once. One more takes the place of the oldest.
+pub const MOST_PLANS: i64 = 20;
+
+/// Where something stands in a file: its line and its column, counted from 1.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+pub struct Spot {
+    pub line: u32,
+    pub column: u32,
+}
+
+/// Something in a file, with where it stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct At<T> {
+    pub spot: Spot,
+    pub is: T,
+}
+
+/// A person as a file names them.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Who {
+    /// In any mix of capitals.
+    Address(String),
+    /// For whom the address does not tell apart from someone else.
+    Id(MembershipId),
+}
+
+/// What a file asks for. What is None in it is not in the file, and stays as it is. An address or an
+/// outside id that is empty is taken away.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wanted {
+    /// What the file is called, which is written beside all that it sets.
+    pub file: String,
+    /// Whether what this file set before and does not name any more is removed, and what is in a list
+    /// and not in the file's.
+    pub allow_remove: bool,
+    /// The file whose place this one takes.
+    pub takes_over: Option<String>,
+    pub organization: Option<WantedOrganization>,
+    pub rules: Option<WantedRules>,
+    /// Who is to have which role inside Hallkeep.
+    pub roles: Vec<WantedRole>,
+    pub groups: Vec<WantedGroup>,
+    pub apps: Vec<WantedApp>,
+    /// Apps of other organizations that are open to this one.
+    pub opened_apps: Vec<WantedOpenedApp>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WantedOrganization {
+    pub spot: Spot,
+    /// Which organization the file is for. It renames nothing.
+    pub name: Option<At<String>>,
+    pub title: Option<String>,
+    pub audit_kept_days: Option<u16>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WantedRules {
+    pub spot: Spot,
+    pub change: RulesChange,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WantedRole {
+    pub spot: Spot,
+    pub role: Role,
+    pub people: Vec<At<Who>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WantedGroup {
+    pub spot: Spot,
+    pub name: String,
+    pub renamed_from: Option<At<String>>,
+    pub title: Option<String>,
+    pub external_id: Option<At<String>>,
+    pub members: Option<Vec<At<Who>>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WantedApp {
+    pub spot: Spot,
+    pub name: String,
+    pub renamed_from: Option<At<String>>,
+    pub title: Option<String>,
+    pub enabled: Option<bool>,
+    pub launch_address: Option<String>,
+    pub public: Option<At<bool>>,
+    pub redirect_addresses: Option<At<Vec<String>>>,
+    pub logout_addresses: Option<Vec<String>>,
+    pub pkce_required: Option<At<bool>>,
+    pub groups_in_id_token: Option<bool>,
+    pub offline_access: Option<bool>,
+    pub outlasts_sign_out: Option<bool>,
+    pub tell_sign_out_address: Option<String>,
+    /// The hash of the secret that the file refers to.
+    pub secret: Option<At<[u8; 32]>>,
+    /// The hash of a secret that nobody was shown, for an app that is new and has to have one while the
+    /// file refers to none.
+    pub unknown_secret: [u8; 32],
+    pub roles: Option<Vec<WantedAppRole>>,
+    pub access: Option<Vec<WantedAccess>>,
+    pub front_check: Option<WantedFrontCheck>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WantedAppRole {
+    pub spot: Spot,
+    pub name: String,
+    pub renamed_from: Option<At<String>>,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WantedAccess {
+    pub spot: Spot,
+    /// A person, or a group by its short name.
+    pub to: Holder<Who, String>,
+    /// The role in the app that comes with it.
+    pub role: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WantedFrontCheck {
+    pub spot: Spot,
+    pub host: Option<At<String>>,
+    pub proxy_networks: Option<Vec<String>>,
+    pub refuse_sent_headers: Option<bool>,
+    /// The hash of the key that the file refers to.
+    pub proxy_key: Option<At<[u8; 32]>>,
+    /// As in [`WantedApp::unknown_secret`].
+    pub unknown_key: [u8; 32],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WantedOpenedApp {
+    pub spot: Spot,
+    pub app: AppId,
+    pub access: Option<Vec<WantedAccess>>,
+}
+
+/// All of an organization that a file can set, as it is at one moment.
+#[derive(Clone, Debug)]
+pub struct Setup {
+    pub settings: Settings,
+    pub rules: Rules,
+    /// Those whose membership has not ended.
+    pub people: BTreeMap<MembershipId, PersonThere>,
+    pub groups: BTreeMap<GroupId, GroupThere>,
+    /// Its own, and those of others that are open to it.
+    pub apps: BTreeMap<AppId, AppThere>,
+    /// Which file sets what.
+    pub marks: BTreeMap<Mark, String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PersonThere {
+    pub name: String,
+    pub address: String,
+    pub roles: BTreeSet<Role>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupThere {
+    pub group: Group,
+    pub members: BTreeSet<MembershipId>,
+}
+
+#[derive(Clone, Debug)]
+pub struct AppThere {
+    /// As the decision on who gets in sees it.
+    pub row: AppRow,
+    /// What only the organization that it belongs to sees and sets.
+    pub own: Option<OwnApp>,
+    /// What the organization is called that it belongs to, for an app of another.
+    pub owner_title: Option<String>,
+    pub roles: BTreeMap<RoleId, AppRole>,
+    /// The access that was given to it here.
+    pub grants: BTreeMap<AccessId, GrantThere>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnApp {
+    pub app: App,
+    /// The hash of its secret.
+    pub secret: Option<[u8; 32]>,
+    pub front_check: Option<FrontCheckThere>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrontCheckThere {
+    pub check: FrontCheck,
+    /// The hash of the proxy's key.
+    pub proxy_key: [u8; 32],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GrantThere {
+    pub to: Holder<MembershipId, GroupId>,
+    pub role: Option<RoleId>,
+}
+
+/// Something that a file sets, and that no other file can set as well.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Mark {
+    Organization,
+    Rules,
+    /// Who has this role inside Hallkeep.
+    Role(Role),
+    /// With its members, if the file names any.
+    Group(GroupId),
+    /// With its connection, its roles and who has access.
+    App(AppId),
+    FrontCheck(AppId),
+    /// Who has access here to an app of another organization.
+    OpenedApp(AppId),
+}
+
+impl Mark {
+    /// How it is stored: its kind, and the id of what it is about. What an organization has one of goes
+    /// under the organization's own id.
+    pub fn stored(self, organization: OrganizationId) -> (String, Uuid) {
+        let own = organization.as_uuid();
+        let (kind, id) = match self {
+            Self::Organization => ("organization", own),
+            Self::Rules => ("rules", own),
+            Self::Role(role) => return (format!("role_{}", role.as_str()), own),
+            Self::Group(id) => ("group", id.as_uuid()),
+            Self::App(id) => ("app", id.as_uuid()),
+            Self::FrontCheck(id) => ("front_check", id.as_uuid()),
+            Self::OpenedApp(id) => ("opened_app", id.as_uuid()),
+        };
+        (kind.to_owned(), id)
+    }
+
+    /// None for a kind that this version does not know.
+    pub fn read(kind: &str, id: Uuid) -> Option<Self> {
+        Some(match kind {
+            "organization" => Self::Organization,
+            "rules" => Self::Rules,
+            "group" => Self::Group(GroupId::from_uuid(id)),
+            "app" => Self::App(AppId::from_uuid(id)),
+            "front_check" => Self::FrontCheck(AppId::from_uuid(id)),
+            "opened_app" => Self::OpenedApp(AppId::from_uuid(id)),
+            other => Self::Role(Role::from_name(other.strip_prefix("role_")?)?),
+        })
+    }
+}
+
+/// One thing to do, in the order in which they can be done. None is saved: they are worked out again
+/// when the plan is applied.
+#[derive(Clone, Debug)]
+pub enum Step {
+    ChangeSettings(SettingsChange),
+    /// Takes the outside ids of these groups away, which another group is about to get.
+    FreeOutsideIds(Vec<GroupId>),
+    AddGroup(GroupId, NewGroup),
+    ChangeGroup(GroupId, GroupChange),
+    RemoveApp(AppId),
+    EndFrontCheck(AppId),
+    AddApp(AppId, NewApp),
+    ChangeApp(AppId, AppChange),
+    NewSecret(AppId, [u8; 32]),
+    AddAppRole(AppId, RoleId, NewAppRole),
+    ChangeAppRole(AppId, RoleId, AppRoleChange),
+    ChangeFrontCheck(AppId, FrontCheckChange),
+    AddFrontCheck(AppId, NewFrontCheck),
+    NewProxyKey(AppId, [u8; 32]),
+    AddMembers(GroupId, Vec<MembershipId>),
+    GiveAccess(AppId, Vec<(AccessId, GrantThere)>),
+    GiveRole(MembershipId, Role),
+    TakeAccess(AppId, Vec<AccessId>),
+    TakeMembers(GroupId, Vec<MembershipId>),
+    RemoveAppRole(AppId, RoleId),
+    RemoveGroup(GroupId),
+    TakeRole(MembershipId, Role),
+    /// Last, so that who can still come in is judged by who is an owner then.
+    ChangeRules(RulesChange),
+}
+
+impl Step {
+    /// The permission that the same change takes by itself.
+    pub fn needs(&self) -> Permission {
+        match self {
+            Self::ChangeSettings(_) | Self::ChangeRules(_) => Permission::ChangeOrganization,
+            Self::FreeOutsideIds(_)
+            | Self::AddGroup(..)
+            | Self::ChangeGroup(..)
+            | Self::AddMembers(..)
+            | Self::TakeMembers(..)
+            | Self::RemoveGroup(_) => Permission::ManageGroups,
+            Self::RemoveApp(_)
+            | Self::EndFrontCheck(_)
+            | Self::AddApp(..)
+            | Self::ChangeApp(..)
+            | Self::NewSecret(..)
+            | Self::AddAppRole(..)
+            | Self::ChangeAppRole(..)
+            | Self::ChangeFrontCheck(..)
+            | Self::AddFrontCheck(..)
+            | Self::NewProxyKey(..)
+            | Self::RemoveAppRole(..) => Permission::ManageApps,
+            Self::GiveAccess(..) | Self::TakeAccess(..) => Permission::ManageAccess,
+            Self::GiveRole(..) | Self::TakeRole(..) => Permission::ManagePeople,
+        }
+    }
+
+    /// Whether the entry that it writes says so of itself: see [`crate::Event::takes_away`]. A test in
+    /// `store` holds the two together.
+    pub fn takes_away(&self) -> bool {
+        match self {
+            Self::ChangeApp(_, change) => change.enabled == Some(false),
+            Self::ChangeFrontCheck(_, change) => {
+                change.host.is_some() || change.proxy_networks.is_some()
+            }
+            Self::RemoveApp(_)
+            | Self::EndFrontCheck(_)
+            | Self::NewSecret(..)
+            | Self::NewProxyKey(..)
+            | Self::TakeAccess(..)
+            | Self::TakeMembers(..)
+            | Self::RemoveAppRole(..)
+            | Self::RemoveGroup(_)
+            | Self::TakeRole(..)
+            | Self::ChangeRules(_) => true,
+            Self::ChangeSettings(_)
+            | Self::FreeOutsideIds(_)
+            | Self::AddGroup(..)
+            | Self::ChangeGroup(..)
+            | Self::AddApp(..)
+            | Self::AddAppRole(..)
+            | Self::ChangeAppRole(..)
+            | Self::AddFrontCheck(..)
+            | Self::AddMembers(..)
+            | Self::GiveAccess(..)
+            | Self::GiveRole(..) => false,
+        }
+    }
+
+    /// Where it comes among the others. Whatever gives comes before what takes, so nobody loses in the
+    /// middle what they have at the end. What frees a name that is there once comes before what needs
+    /// it.
+    fn place(&self) -> u8 {
+        match self {
+            Self::ChangeSettings(_) => 0,
+            Self::FreeOutsideIds(_) => 1,
+            Self::AddGroup(..) => 2,
+            Self::ChangeGroup(..) => 3,
+            Self::RemoveApp(_) => 4,
+            Self::EndFrontCheck(_) => 5,
+            Self::AddApp(..) => 6,
+            Self::ChangeApp(..) => 7,
+            Self::NewSecret(..) => 8,
+            Self::AddAppRole(..) => 9,
+            Self::ChangeAppRole(..) => 10,
+            Self::ChangeFrontCheck(..) => 11,
+            Self::AddFrontCheck(..) => 12,
+            Self::NewProxyKey(..) => 13,
+            Self::AddMembers(..) => 14,
+            Self::GiveAccess(..) => 15,
+            Self::GiveRole(..) => 16,
+            Self::TakeAccess(..) => 17,
+            Self::TakeMembers(..) => 18,
+            Self::RemoveAppRole(..) => 19,
+            Self::RemoveGroup(_) => 20,
+            Self::TakeRole(..) => 21,
+            Self::ChangeRules(_) => 22,
+        }
+    }
+}
+
+/// What a plan does to something.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Does {
+    Add,
+    Change,
+    Remove,
+}
+
+/// To what it does it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Organization,
+    SignInRules,
+    /// Who has a role inside Hallkeep.
+    Role,
+    Group,
+    GroupMembers,
+    App,
+    AppSecret,
+    AppRole,
+    Access,
+    FrontCheck,
+    ProxyKey,
+}
+
+/// A person or a group that an entry of a plan is about.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum About {
+    /// The title and the short name.
+    Group {
+        title: String,
+        name: String,
+    },
+    Person {
+        name: String,
+        address: String,
+    },
+}
+
+/// One thing that a plan does, as it is shown. It holds no secret: it says that one changes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanEntry {
+    pub does: Does,
+    pub kind: Kind,
+    /// Where it is set in the file, such as `apps.wiki.access`.
+    pub at: String,
+    /// What it is about: a group or an app, by its short name. The role for [`Kind::Role`], and the
+    /// role in the app for [`Kind::AppRole`].
+    pub name: String,
+    pub title: String,
+    /// The app that a role in it belongs to, by its title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<String>,
+    /// The role in the app that access comes with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// What it was, and what it becomes. For something new, what is not the usual.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<Change>,
+    /// Who is put in, taken out or given something.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub who: Vec<About>,
+}
+
+/// How many are named of those whom something happens to. All are counted.
+pub const MOST_NAMED: usize = 20;
+
+/// Some people, of whom the first are named.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct People {
+    pub count: usize,
+    pub first: Vec<About>,
+}
+
+/// What a plan means for who can open an app.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Effect {
+    pub name: String,
+    pub title: String,
+    /// They can open it from then on.
+    pub gain: People,
+    /// They cannot open it any more.
+    pub lose: People,
+    /// They can open it before and after, with other roles in it.
+    pub other_roles: People,
+}
+
+/// What came of [`work_out`].
+#[derive(Clone, Debug)]
+pub struct Planned {
+    /// In the order in which to do them.
+    pub steps: Vec<Step>,
+    pub tells: Tells,
+    /// What this file sets from then on.
+    pub marks: BTreeSet<Mark>,
+    /// Everything that was looked at to work it out, by its place in the file, as it was. It can hold
+    /// the hash of a secret, so it is saved as a hash itself.
+    pub seen: BTreeMap<String, String>,
+}
+
+/// What a plan says of itself, which is saved, and has to be the same again when it is applied.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tells {
+    pub changes: Vec<PlanEntry>,
+    pub effects: Vec<Effect>,
+    /// What would go if removing were allowed, and stays.
+    pub left: Vec<PlanEntry>,
+    /// How many things the file sets that no file set until now.
+    pub takes_up: usize,
+    /// What the file set before and does not name, which no file sets from then on.
+    pub lets_go: Vec<String>,
+    /// Apps that get a secret which nobody knows, and their front checks a key.
+    pub without_secret: Vec<String>,
+    pub without_proxy_key: Vec<String>,
+    /// Whether only an owner can apply it.
+    pub needs_owner: bool,
+    /// Whether it takes something away from someone or something.
+    pub takes_away: bool,
+}
+
+impl Tells {
+    /// Whether the organization stays just as it is.
+    pub fn is_empty(&self) -> bool {
+        self.changes.is_empty()
+    }
+}
+
+/// A saved plan.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plan {
+    pub id: PlanId,
+    pub file: String,
+    pub tells: Tells,
+    pub created_at: OffsetDateTime,
+    pub expires_at: OffsetDateTime,
+    pub applied_at: Option<OffsetDateTime>,
+}
+
+/// What a plan did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Applied {
+    pub plan: Plan,
+    /// Keys that do less from now on, because whoever made them lost a role.
+    pub keys: Vec<KeyLowered>,
+}
+
+/// Something in a file that does not fit what is there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlanFault {
+    pub spot: Spot,
+    /// Its place in the file, such as `apps.wiki.access`.
+    pub at: String,
+    pub why: Misfit,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Misfit {
+    /// The file is for another organization than this one, which has this short name.
+    OtherOrganization(String),
+    RulesNobodyMeets(RulesFault),
+    /// The stored rules cannot be read, so the file has to give all of them.
+    RulesUnread,
+    /// They would leave the organization without an owner.
+    NoOwnerLeft,
+    /// Nobody here has this address or id.
+    NobodyHere,
+    /// Several people here have this address.
+    SeveralHere,
+    /// There is no such group, and these are there.
+    NoGroup(Vec<String>),
+    /// The app has no such role, and has these.
+    NoAppRole(Vec<String>),
+    /// Another file sets it.
+    SetByFile(String),
+    /// There is nothing with the name before.
+    NothingToRename,
+    /// Both the name before and the new one are in use.
+    BothNamesThere,
+    /// The outside id belongs to this other group.
+    OutsideIdTaken(String),
+    /// Another app here has a front check at this host.
+    HostTaken(String),
+    /// A new app, or one that loses its front check, needs an address to send people back to.
+    NoAddress,
+    /// Whether an app is public is decided when it is added.
+    PublicNeverChanges,
+    PublicHasNoSecret,
+    PublicNeedsPkce,
+    /// The app is closed to its own organization.
+    NotOpenHere,
+    /// There is no such app of another organization here.
+    NoOpenedApp,
+    /// A new front check needs a host.
+    NoHost,
+}
+
+/// What is of another organization or over is not found, and the two are not told apart.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlanFailure {
+    /// The file does not fit what is there. There is at least one.
+    Misfits(Vec<PlanFault>),
+    /// It was applied before, at this time.
+    AlreadyApplied(OffsetDateTime),
+    /// These were changed since the plan was made. Empty when it is only that this version of Hallkeep
+    /// makes something else of the same file.
+    Changed(Vec<String>),
+}
 
 /// What the API needs of the database for them.
-pub trait Plans: Storage {}
+pub trait Plans: Storage {
+    /// All of the organization that a file can set.
+    fn setup(&self, by: &Acting) -> impl Future<Output = Result<Setup, Self::Error>> + Send;
 
-/// Why something of it was not done. Its words are in `api`'s module of the same name.
+    /// Works out what a file would change, and saves that and nothing else.
+    fn make_plan(
+        &self,
+        by: &Acting,
+        wanted: &Wanted,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Plan, Self::Error>> + Send;
+
+    fn plan(
+        &self,
+        by: &Acting,
+        plan: PlanId,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Plan, Self::Error>> + Send;
+
+    /// Does all of a plan or nothing. Each step is judged as the same change by itself is, by the role
+    /// that whoever applies it has at that moment. Refused when anything that the plan read has changed.
+    fn apply_plan(
+        &self,
+        by: &Acting,
+        plan: PlanId,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Applied, Self::Error>> + Send;
+
+    /// Which file sets something here, if one does. An app and a group can be named by their short
+    /// names.
+    fn set_by(
+        &self,
+        by: &Acting,
+        what: &Pointed,
+    ) -> impl Future<Output = Result<Option<String>, Self::Error>> + Send;
+}
+
+/// What a change that did not come from a file is about.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PlanFailure {}
+pub enum Pointed {
+    Organization,
+    Rules,
+    Role(Role),
+    Group(crate::Ref<GroupId>),
+    App(crate::Ref<AppId>),
+    FrontCheck(crate::Ref<AppId>),
+    /// The app that this access is to.
+    AppOfAccess(AccessId),
+}

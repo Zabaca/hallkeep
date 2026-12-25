@@ -15,7 +15,6 @@ hallkeep-core.workspace = true
 hallkeep-keys.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-strsim.workspace = true
 time.workspace = true
 tokio.workspace = true
 tower-http.workspace = true

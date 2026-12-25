@@ -1,0 +1,80 @@
+# Everything that a file can say of an organization. Take what you need: what a file does not say stays
+# as it is, and nothing that is there is ever removed unless "hallkeep plan" is told --allow-remove.
+#
+#   hallkeep check hallkeep.toml     finds mistakes, without a server
+#   hallkeep plan hallkeep.toml      says what would change, and for whom
+#   hallkeep apply PLAN              does just that, or nothing
+
+[organization]
+name = "example"                   # Which organization this is for. It is checked, and changes nothing.
+title = "Example"                  # What people read, on the sign-in page too.
+audit_kept_days = 365              # 30 to 3660. Only an owner makes it shorter.
+
+[rules]                            # What everyone needs to sign in to anything here.
+methods = ["passkey", "password"]  # Also "email_code" and "outside_login".
+second_step = true                 # Whether a password or an emailed code needs one.
+idle_minutes = 1440                # Away for longer than this, they sign in again.
+longest_hours = 168                # So long a sign-in counts, however busy they are.
+
+[roles]                            # Who may do what inside Hallkeep. Each list is all who have the role.
+owner = ["ada@example.com"]
+admin = ["robin@example.com"]
+helper = []
+auditor = []
+
+# A table for each group, called [groups.NAME]. The name is short: small letters, digits, hyphens.
+[groups.staff]
+title = "Staff"
+external_id = "crm-7"              # What another system calls it. "" for none.
+members = [                        # All who are in it. Without this line the file leaves that alone.
+    "ada@example.com",
+    "robin@example.com",
+]
+
+[groups.platform]
+renamed_from = "ops"               # Only while it is still called that. It keeps its members and access.
+title = "Platform"
+
+# A table for each app, called [apps.NAME].
+[apps.grafana]
+title = "Grafana"
+enabled = true                     # With false nobody can sign in to it, and nothing else is lost.
+launch_address = "https://grafana.example.com/"  # Where the page with a person's apps leads. "" for none.
+public = false                     # Whether it cannot keep a secret, as on a phone. Never changes.
+redirect_addresses = ["https://grafana.example.com/login/generic_oauth"]
+logout_addresses = []              # Where people may be sent after they signed out.
+pkce_required = true               # Only turn it off for an app that cannot do PKCE.
+groups_in_id_token = false         # For an app that reads groups and roles only there.
+offline_access = false             # Whether it gets a refresh token when it asks for one.
+outlasts_sign_out = false          # Whether that goes on working when the person signs out.
+tell_sign_out_address = ""         # Where it is told of a sign-out (back-channel logout). "" for none.
+# Where the secret is kept, and never the secret itself. "hallkeep plan" reads it on your machine:
+# a variable, or { file = "grafana.secret" }, from this file's folder. Without this line a new app gets
+# a secret that nobody knows, and "hallkeep app new-secret grafana" makes one that is shown to you.
+secret = { variable = "GRAFANA_SECRET" }
+# Who can open it. A name is a group's, and what has an @ is a person. Without any, nobody can.
+access = [
+    "staff",
+    "robin@example.com",
+    { to = "platform", role = "admin" },
+]
+
+[apps.grafana.roles]               # What the app knows people as, and what each is called.
+admin = "Admin"
+editor = { title = "Editor", renamed_from = "writer" }
+
+# An app that knows nothing of sign-ins, closed by the proxy before it (docs/front-check).
+[apps.wiki]
+renamed_from = "handbook"          # As for a group.
+title = "Wiki"
+access = ["staff"]
+
+[apps.wiki.front_check]
+host = "wiki.example.com"
+proxy_networks = ["192.0.2.0/24"]  # From where the proxy has to ask. [] when that does not matter.
+refuse_sent_headers = true         # Whether a visitor who sends Hallkeep's own headers is refused.
+proxy_key = { file = "/run/secrets/wiki-proxy-key" }
+
+# Who here can open an app of another organization that is open to this one, by the app's id.
+[opened_apps.0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e]
+access = ["staff"]

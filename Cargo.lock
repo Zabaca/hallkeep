@@ -1341,7 +1341,6 @@ dependencies = [
  "hallkeep-keys",
  "serde",
  "serde_json",
- "strsim",
  "time",
  "tokio",
  "tower-http 0.7.1",

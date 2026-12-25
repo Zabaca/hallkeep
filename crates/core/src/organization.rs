@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::future::Future;
 
+use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 
 use crate::manage::Setter;
@@ -67,7 +68,7 @@ pub struct RulesNow {
 }
 
 /// What to change of the sign-in rules. What is None stays as it is.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RulesChange {
     pub methods: Option<BTreeSet<Method>>,
     pub second_step: Option<bool>,
