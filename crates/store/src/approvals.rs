@@ -215,6 +215,10 @@ mod tests {
             });
         }
         while made.load(Ordering::Relaxed) < 10 {
+            assert!(
+                thieves.try_join_next().is_none(),
+                "one gave up before the end"
+            );
             tokio::task::yield_now().await;
         }
         let ended = store.end_keys(&owner, KeysOf::Organization, now).await;
