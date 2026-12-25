@@ -587,12 +587,12 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     Ok(PlanShown::of(plan, &[]).answer(call.organization()))
 }
 
-async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+async fn show<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let id = call.id("plan", PlanId::from_uuid, Thing::Plan)?;
-    call.query.done(Some(()))?;
+    std::mem::take(&mut call.query).done(Some(()))?;
     let plan = call.storage.plan(&call.by, id, call.now).await;
     let plan = plan.map_err(failed)?;
-    Ok(PlanShown::of(plan, &[]).answer(""))
+    Ok(PlanShown::of(plan, &[]).answer(call.organization()))
 }
 
 async fn apply<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
@@ -671,7 +671,7 @@ fn pointed<S>(route: &str, call: &Call<S>) -> Option<Pointed> {
         "change_organization" => Some(Pointed::Organization),
         "change_rules" => Some(Pointed::Rules),
         "give_role" => role(sent("role")?),
-        "take_role" => role(call.name("role")),
+        "take_role" => role(call.name("inside_role")),
         "change_group" | "remove_group" | "add_group_member" | "remove_group_member" => {
             Some(Pointed::Group(group().ok()?))
         }

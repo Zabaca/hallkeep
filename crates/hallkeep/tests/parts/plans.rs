@@ -1,6 +1,18 @@
 //! Ticket 16.
 
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use hallkeep_api::{description, table};
+use hallkeep_config::shape::{COVERED, LEFT_OUT};
+use hallkeep_core::Role;
+use hallkeep_keys::{RandomToken, TokenKind};
+use hallkeep_store::Store;
+use reqwest::Method;
+use serde_json::{Value, json};
+
 use super::Part;
+use crate::{Api, As, HERE, Said, asked, leaves};
 
 pub const PART: Part = Part {
     needs: "
@@ -32,3 +44,417 @@ WHERE NOT EXISTS (SELECT FROM plans
     )],
     ..Part::NONE
 };
+
+const PLANS: &str = "/api/v1/organizations/org-a/plans";
+
+impl Api {
+    /// A key of an owner, who may apply everything.
+    async fn owner(&self) -> As {
+        self.key(self.fixture.a.organization, Role::Owner).await.1
+    }
+
+    async fn plan(&self, file: &str, text: &str, more: Value, by: &As) -> Said {
+        let mut body = json!({ "file": file, "text": text });
+        let fields = body.as_object_mut().unwrap();
+        fields.extend(more.as_object().cloned().unwrap_or_default());
+        self.post(PLANS, body, by).await
+    }
+
+    async fn apply(&self, plan: &Value, by: &As) -> Said {
+        let path = format!("{PLANS}/{}/apply", plan["id"].as_str().unwrap());
+        self.post(&path, json!({}), by).await
+    }
+
+    /// Plans it and applies it.
+    async fn have(&self, file: &str, text: &str, more: Value, by: &As) -> Value {
+        let plan = self.plan(file, text, more, by).await.good();
+        self.apply(&plan, by).await.good()
+    }
+
+    async fn exported(&self, by: &As) -> String {
+        let said = self.get(&format!("{HERE}/export"), by).await.good();
+        said["text"].as_str().unwrap().to_owned()
+    }
+}
+
+/// All that a change can be told: each field of its body, and the route alone where it has none.
+fn settings_of_the_api() -> BTreeSet<String> {
+    let all = description::<Store>();
+    let mut settings = BTreeSet::new();
+    for route in table::<Store>() {
+        if route.method == Method::GET || route.needs().is_none() {
+            continue;
+        }
+        let place = &all["paths"][route.whole_path()][route.method.as_str().to_lowercase()];
+        let schema = &place["requestBody"]["content"]["application/json"]["schema"];
+        let mut names = Vec::new();
+        if schema.is_object() {
+            leaves(schema, &all, "", &mut names);
+        }
+        if names.is_empty() {
+            settings.insert(route.id.to_owned());
+        }
+        settings.extend(names.iter().map(|name| format!("{}.{name}", route.id)));
+    }
+    settings
+}
+
+/// A setting that a later ticket adds to the API fails here until a file can have it.
+#[test]
+fn every_setting_of_the_api_is_in_a_file_or_left_out() {
+    let is = settings_of_the_api();
+    assert!(is.len() > 40, "{is:?}");
+    let covered: BTreeSet<_> = COVERED.iter().map(|(name, _)| *name).collect();
+    let left_out: BTreeSet<_> = LEFT_OUT.iter().map(|(name, _)| *name).collect();
+    // A whole route is left out with all that it takes.
+    let known = |name: &str| {
+        let route = name.split('.').next().unwrap();
+        covered.contains(name) || left_out.contains(name) || left_out.contains(route)
+    };
+    let missing: Vec<_> = is.iter().filter(|name| !known(name)).collect();
+    assert!(
+        missing.is_empty(),
+        "The API can set {missing:?}, and a configuration file cannot.
+
+An organization is set up with files, so give each of these a place in one:
+  1. crates/config/src/shape.rs: the setting in SECTIONS, and its name here with that place in COVERED.
+  2. crates/config/src/read.rs reads it and write.rs writes it; example.toml shows it.
+  3. crates/core/src/plans.rs: a field in what is wanted and in Setup; plans/work_out.rs compares them.
+  4. crates/store/src/plans.rs reads what is there and does the step, with the same function of Tx as
+     the change by itself, so that both are judged alike.
+  5. A new route that changes what a file sets: \"pointed\" in crates/api/src/plans.rs, for the warning.
+  6. HALLKEEP_WRITE=1 cargo test -p hallkeep --test api schema_of_files
+Or, when it is no setup to keep (a secret shown once, an answer to someone, a thing that ends by
+itself), put it into LEFT_OUT in shape.rs with the reason, in a sentence that people can read."
+    );
+    let gone: Vec<_> = covered
+        .iter()
+        .chain(&left_out)
+        .filter(|name| {
+            let whole = format!("{name}.");
+            !is.contains(**name) && !is.iter().any(|one| one.starts_with(&whole))
+        })
+        .collect();
+    assert!(
+        gone.is_empty(),
+        "crates/config/src/shape.rs names {gone:?}, which the API does not have. Take them out there."
+    );
+}
+
+/// `docs/configuration-files/schema.json` is what `hallkeep check --schema` prints. `HALLKEEP_WRITE=1`
+/// writes it.
+#[test]
+fn schema_of_files_is_committed() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let file = file.join("../../docs/configuration-files/schema.json");
+    let made = serde_json::to_string_pretty(&hallkeep_config::schema()).unwrap() + "\n";
+    if std::env::var_os("HALLKEEP_WRITE").is_some() {
+        std::fs::write(&file, &made).unwrap();
+    }
+    assert!(
+        std::fs::read_to_string(&file).unwrap_or_default() == made,
+        "docs/configuration-files/schema.json is old. Run HALLKEEP_WRITE=1 cargo test -p hallkeep --test api schema_of_files"
+    );
+}
+
+/// Each change of something that a file sets says so, by whatever route.
+#[tokio::test]
+async fn whoever_changes_what_a_file_sets_is_told() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let ids = api.ids(a).await;
+    let owner = api.owner().await;
+    let text = api.exported(&owner).await;
+    let file = "f\u{fc}r \"alle\".toml";
+    api.have(file, &text, json!({ "takes_over": "main" }), &owner)
+        .await;
+
+    let of_files: BTreeSet<_> = COVERED
+        .iter()
+        .map(|(name, _)| name.split('.').next().unwrap())
+        .collect();
+    let mut routes = table::<Store>();
+    routes.retain(|route| of_files.contains(route.id));
+    let order = [
+        "remove_access",
+        "take_role",
+        "remove_app_role",
+        "remove_group_member",
+        "remove_group",
+        "end_front_check",
+        "remove_app",
+    ];
+    routes.sort_by_key(|route| order.iter().position(|id| *id == route.id).map(|at| at + 1));
+    for route in &routes {
+        let mut asked = asked(route, &ids, "org-a");
+        if route.id == "grant_access" {
+            asked.body = Some(json!({ "app": "wiki", "group": "staff" }));
+        }
+        let said = api.ask(&route.method, &asked, &owner).await;
+        // There is one already, and what was not done warns of nothing.
+        if route.id == "add_front_check" {
+            assert_eq!(said.problem(), "front_check_exists");
+            continue;
+        }
+        assert!(
+            matches!(said.status, 200 | 201),
+            "{} {}",
+            route.id,
+            said.text
+        );
+        let told = said.header("hallkeep-warning");
+        if ["add_group", "add_app"].contains(&route.id) {
+            assert_eq!(told, "", "{}: no file sets what is new", route.id);
+        } else {
+            assert!(
+                told.starts_with("The configuration file \"f\\u{fc}r ")
+                    && told.contains("Change it there as well"),
+                "{} changes what a file sets and says {told:?}. See \"pointed\" in crates/api/src/plans.rs.",
+                route.id
+            );
+        }
+    }
+}
+
+/// Exported, taken away altogether and applied again, an organization is what it was.
+#[tokio::test]
+async fn an_organization_is_applied_again_as_it_was_exported() {
+    let api = Api::start().await;
+    api.ids(&api.fixture.a).await;
+    let owner = api.owner().await;
+    let first = api.exported(&owner).await;
+    let again = json!({ "takes_over": "main" });
+    let plan = api.plan("a.toml", &first, again, &owner).await.good();
+    assert_eq!(plan["empty"], true, "{plan}");
+    api.apply(&plan, &owner).await.good();
+
+    // Nothing is left in it but the organization.
+    let begins = first.split("[groups.").next().unwrap();
+    let wiped = json!({ "allow_remove": true });
+    let plan = api.plan("a.toml", begins, wiped, &owner).await.good();
+    assert_eq!(plan["takes_away"], true);
+    assert_eq!(plan["left"], json!([]));
+    assert!(plan["changes"].as_array().unwrap().len() >= 2, "{plan}");
+    api.apply(&plan, &owner).await.good();
+    let empty = api.exported(&owner).await;
+    assert!(
+        !empty.contains("[groups.") && !empty.contains("[apps."),
+        "{empty}"
+    );
+
+    api.have("a.toml", &first, json!({}), &owner).await;
+    assert_eq!(api.exported(&owner).await, first);
+    let plan = api.plan("a.toml", &first, json!({}), &owner).await.good();
+    assert_eq!(plan["empty"], true, "{plan}");
+}
+
+/// Refusal R27, and what is left of a plan for whoever asks for it in vain.
+#[tokio::test]
+async fn a_plan_is_applied_once_as_it_was_planned_and_only_where_it_was_made() {
+    let api = Api::start().await;
+    let owner = api.owner().await;
+    let text = "[groups.night]\ntitle = \"Night\"\nmembers = []\n";
+    let one = api.plan("a.toml", text, json!({}), &owner).await.good();
+    let other = api.plan("b.toml", text, json!({}), &owner).await.good();
+    assert_eq!(one["changes"][0]["does"], "add");
+    assert_eq!(one["changes"][0]["at"], "groups.night");
+    assert_eq!(one["needs_role"], "admin");
+    assert_eq!(one["applied_at"], Value::Null);
+
+    // Of organization A, and asked for by B: as one that never was.
+    let b = api.key(api.fixture.b.organization, Role::Owner).await.1;
+    let id = one["id"].as_str().unwrap();
+    for made_up in [id, "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"] {
+        for of in ["org-b", &api.fixture.b.organization.to_string()] {
+            let path = format!("/api/v1/organizations/{of}/plans/{made_up}");
+            assert_eq!(api.get(&path, &b).await.problem(), "plan_not_found");
+            let path = format!("{path}/apply");
+            let said = api.post(&path, json!({}), &b).await;
+            assert_eq!(said.problem(), "plan_not_found");
+        }
+    }
+    // Whoever may only read plans it and applies nothing.
+    let auditor = api.key(api.fixture.a.organization, Role::Auditor).await.1;
+    let own = api.plan("a.toml", text, json!({}), &auditor).await.good();
+    assert_eq!(own["changes"], one["changes"]);
+    assert_eq!(api.apply(&own, &auditor).await.problem(), "not_permitted");
+    assert!(!api.exported(&owner).await.contains("night"));
+
+    let done = api.apply(&one, &owner).await.good();
+    assert_eq!(done["changes"], one["changes"]);
+    assert!(done["applied_at"].is_string());
+    assert_eq!(api.apply(&one, &owner).await.problem(), "plan_applied");
+    let said = api.apply(&other, &owner).await;
+    assert_eq!(said.problem(), "plan_outdated");
+    assert!(said.text.contains("groups.night"), "{}", said.text);
+    let shown = api.get(&format!("{PLANS}/{id}"), &auditor).await.good();
+    assert_eq!(shown["applied_at"], done["applied_at"]);
+}
+
+/// All that is wrong with a file is said at once, each with its line and what to write.
+#[tokio::test]
+async fn each_fault_of_a_file_has_its_line_and_what_to_write() {
+    let api = Api::start().await;
+    let owner = api.owner().await;
+    let faults = async |text: &str, more: Value| {
+        let said = api.plan("a.toml", text, more, &owner).await;
+        assert_eq!((said.status, said.problem().as_str()), (422, "file_wrong"));
+        let said = said.json();
+        let faults = said["faults"].as_array().unwrap().iter().map(|one| {
+            assert!(!one["fix"].as_str().unwrap().is_empty(), "{one}");
+            (
+                one["code"].as_str().unwrap().to_owned(),
+                one["line"].as_u64().unwrap_or_default(),
+                one["column"].as_u64().unwrap_or_default(),
+            )
+        });
+        faults.collect::<Vec<_>>()
+    };
+    let at = |code: &str, line, column| (code.to_owned(), line, column);
+    let text = "[apps.wiki]\ntitel = \"W\"\nenabled = 1\n[groups.staff]\nmembers = [\"nobody@example.com\"]";
+    // What the text alone shows comes first, then what only the organization tells.
+    assert_eq!(
+        faults(text, json!({})).await,
+        [at("setting_unknown", 2, 1), at("value_wrong", 3, 11)]
+    );
+    let text = "[groups.staff]\nmembers = [\"nobody@example.com\"]\n[apps.new]\naccess = [\"stuff\"]\nredirect_addresses = [\"https://new.example.com/\"]";
+    assert_eq!(
+        faults(text, json!({})).await,
+        [at("person_not_found", 2, 12), at("group_not_found", 4, 11)]
+    );
+    assert_eq!(faults("[apps", json!({})).await[0].0, "file_not_toml");
+    let other = "[organization]\nname = \"org-b\"";
+    assert_eq!(
+        faults(other, json!({})).await,
+        [at("other_organization", 2, 8)]
+    );
+
+    // A secret is sent for the setting that refers to it, whole, and never told again.
+    let text = "[apps.wiki]\nsecret = { variable = \"WIKI_SECRET\" }";
+    assert_eq!(
+        faults(text, json!({})).await,
+        [at("secret_not_sent", 2, 10)]
+    );
+    let half = json!({ "secrets": { "apps.wiki.secret": "hk_app_half", "apps.b": "x" } });
+    let said = api.plan("a.toml", text, half, &owner).await;
+    assert_eq!(said.problem(), "file_wrong");
+    assert!(!said.text.contains("hk_app_half"), "{}", said.text);
+    let codes = said.json();
+    assert_eq!(codes["faults"][0]["code"], "value_wrong");
+    assert_eq!(codes["faults"][1]["code"], "field_unknown");
+}
+
+/// Two files each set their part, and no file sets what another does.
+#[tokio::test]
+async fn two_files_set_their_own_parts_and_never_the_same_thing() {
+    let api = Api::start().await;
+    let owner = api.owner().await;
+    let people = "[groups.night]\ntitle = \"Night\"\n";
+    let apps = "[apps.lamp]\ntitle = \"Lamp\"\nredirect_addresses = [\"https://lamp.example.com/back\"]\naccess = [\"night\"]\n";
+    api.have("people.toml", people, json!({}), &owner).await;
+    api.have("apps.toml", apps, json!({}), &owner).await;
+    let both = format!("{apps}{people}");
+    let said = api.plan("apps.toml", &both, json!({}), &owner).await;
+    assert_eq!(said.problem(), "file_wrong");
+    let fault = &said.json()["faults"][0];
+    assert_eq!(fault["code"], "set_by_another_file");
+    assert!(fault["detail"].as_str().unwrap().contains("people.toml"));
+    // Emptied with leave to remove, a file removes its own and nothing of the other.
+    let gone = json!({ "allow_remove": true });
+    let plan = api.plan("apps.toml", "", gone, &owner).await.good();
+    let at: Vec<_> = plan["changes"].as_array().unwrap().iter().collect();
+    assert!(at.iter().all(|one| one["at"] == "apps.lamp"), "{plan}");
+    api.apply(&plan, &owner).await.good();
+    let left = api.exported(&owner).await;
+    assert!(left.contains("[groups.night]") && !left.contains("[apps.lamp]"));
+}
+
+/// A secret goes from whoever has it to its hash and nowhere else, whether or not it is taken.
+#[tokio::test]
+async fn a_secret_of_a_file_is_kept_nowhere() {
+    let api = Api::start().await;
+    let owner = api.owner().await;
+    let secret = RandomToken::new(TokenKind::AppSecret).unwrap();
+    let hash = *secret.hash().as_bytes();
+    let secret = secret.expose();
+    let text = "[apps.lamp]\nredirect_addresses = [\"https://lamp.example.com/back\"]\nsecret = { variable = \"LAMP_SECRET\" }\n";
+    let more = json!({ "secrets": { "apps.lamp.secret": secret } });
+    let plan = api.plan("a.toml", text, more.clone(), &owner).await;
+    let mut said = plan.text.clone();
+    let plan = plan.good();
+    let applied = api.apply(&plan, &owner).await;
+    said.push_str(&applied.text);
+    applied.good();
+    // In the wrong place it is not repeated either.
+    let within = format!("[apps.lamp]\nsecret = \"{secret}\"\n");
+    let wrong = api.plan("a.toml", &within, json!({}), &owner).await;
+    assert_eq!(wrong.json()["faults"][0]["code"], "secret_in_file");
+    said.push_str(&wrong.text);
+    let sent = json!({ "secrets": { "apps.lamp.secret": secret }, "allow_remove": 1 });
+    let wrong = api.plan("a.toml", text, sent, &owner).await;
+    wrong.problem();
+    said.push_str(&wrong.text);
+    said.push_str(&api.exported(&owner).await);
+    said.push_str(
+        &api.get(&format!("{HERE}/audit-log?limit=200"), &owner)
+            .await
+            .text,
+    );
+    let kept = "SELECT string_agg(row_to_json(p)::text, '') FROM plans p";
+    said.push_str(&api.fixture.database.value(kept).await);
+    let log = "SELECT string_agg(row_to_json(l)::text, '') FROM audit_log l";
+    said.push_str(&api.fixture.database.value(log).await);
+    assert!(!said.contains(secret));
+    // Not the hash either, once the plan was applied, and what an app shows is what was sent.
+    let hex: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+    assert!(!said.contains(&hex));
+    let same = api.plan("a.toml", text, more, &owner).await.good();
+    assert_eq!(same["empty"], true, "{same}");
+    let new = RandomToken::new(TokenKind::AppSecret).unwrap();
+    let more = json!({ "secrets": { "apps.lamp.secret": new.expose() } });
+    let plan = api.plan("a.toml", text, more, &owner).await.good();
+    assert_eq!(plan["changes"][0]["kind"], "app_secret");
+    assert_eq!(plan["changes"][0]["settings"], json!([]));
+    assert_eq!(plan["takes_away"], true);
+}
+
+/// What others wrote stands in quotes in a sentence, begins no line and moves no letters about, and in
+/// a file it is one value.
+#[tokio::test]
+async fn text_of_others_breaks_neither_a_sentence_nor_a_file() {
+    let api = Api::start().await;
+    let owner = api.owner().await;
+    let title = async |title: &str| {
+        let sql = format!(
+            "UPDATE groups SET title = '{}' WHERE id = '{}'",
+            title.replace('\'', "''"),
+            api.fixture.a.group
+        );
+        api.fixture.database.run(sql).await;
+    };
+    // The API takes no such title. One that came there on another way is a value all the same, and is
+    // named with its line when the file is planned.
+    title("Pay\"\n[apps.evil]\ntitle = \"x\u{202e}\u{1b}[2J' # \\").await;
+    let text = api.exported(&owner).await;
+    assert!(!text.contains(['\u{1b}', '\u{202e}']) && !text.contains("\n[apps.evil]"));
+    let faults = hallkeep_config::read(&text, "a.toml", None).unwrap_err();
+    assert_eq!(
+        (faults.count, &*faults.first[0].at),
+        (1, "groups.staff.title")
+    );
+    // This one it takes.
+    title("Pay\" [apps.evil] \'\'\' \"\"\" = # \\").await;
+    let text = api.exported(&owner).await;
+    let read = hallkeep_config::read(&text, "a.toml", None).unwrap();
+    assert!(read.wanted.apps.iter().all(|app| app.name != "evil"));
+    let over = json!({ "takes_over": "main" });
+    let plan = api.plan("a.toml", &text, over, &owner).await.good();
+    assert_eq!(plan["empty"], true, "{plan}");
+    let gone = "[groups.staff]\ntitle = \"Staff\"\n";
+    let plan = api.plan("b.toml", gone, json!({}), &owner).await.good();
+    let says = plan["changes"][0]["says"].as_str().unwrap();
+    assert!(
+        !says.contains(['\n', '\u{1b}', '\u{202e}']) && says.contains("Pay\\\""),
+        "{says}"
+    );
+}
