@@ -649,13 +649,15 @@ impl Work<'_> {
     fn app(&mut self, wanted: &WantedApp, found: Found<AppId>) {
         let at = place_of_app(&wanted.name);
         let id = match found {
-            Found::New(id) => self.new_app(wanted, id, &at).then_some(id),
+            Found::New(id) => {
+                self.new_app(wanted, id, &at);
+                id
+            }
             Found::There(id) => {
                 self.change_app(wanted, id, &at);
-                Some(id)
+                id
             }
         };
-        let Some(id) = id else { return };
         if let Some(roles) = &wanted.roles {
             self.app_roles(id, roles, &format!("{at}.roles"));
         }
@@ -667,11 +669,11 @@ impl Work<'_> {
         }
     }
 
-    /// False when it cannot be added as it is.
-    fn new_app(&mut self, wanted: &WantedApp, id: AppId, at: &str) -> bool {
+    /// One that cannot be added as it is goes on all the same, so that what else is wrong with it is told
+    /// with that.
+    fn new_app(&mut self, wanted: &WantedApp, id: AppId, at: &str) {
         let public = wanted.public.as_ref().is_some_and(|public| public.is);
         let pkce_required = wanted.pkce_required.as_ref().is_none_or(|pkce| pkce.is);
-        let before = self.faults.len();
         self.may_be_public(wanted, public, pkce_required, at);
         let host = wanted
             .front_check
@@ -688,9 +690,6 @@ impl Work<'_> {
         if redirect.is_empty() {
             let at = format!("{at}.redirect_addresses");
             self.fault(wanted.spot, &at, Misfit::NoAddress);
-        }
-        if self.faults.len() > before {
-            return false;
         }
         let secret = wanted
             .secret
@@ -752,7 +751,6 @@ impl Work<'_> {
             self.steps.push(Step::ChangeApp(id, off));
             self.turned_off(id, true);
         }
-        true
     }
 
     fn turned_off(&mut self, id: AppId, off: bool) {

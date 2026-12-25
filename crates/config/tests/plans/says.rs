@@ -140,6 +140,41 @@ fn a_first_file_says_all_that_it_makes() {
     );
 }
 
+/// Each setting of a new app that is not as usual is told.
+#[test]
+fn a_new_app_is_told_with_all_that_is_its_own() {
+    let text = r#"
+[apps.new]
+enabled = false
+launch_address = "https://new.example.com/"
+redirect_addresses = ["https://new.example.com/back"]
+logout_addresses = ["https://new.example.com/bye"]
+pkce_required = false
+groups_in_id_token = true
+offline_access = true
+outlasts_sign_out = true
+tell_sign_out_address = "https://new.example.com/told"
+"#;
+    let told = plan(&nothing(), &wanted(text)).tells.changes;
+    let fields: Vec<_> = told[0].changes.iter().map(|one| &*one.field).collect();
+    let mut expected: Vec<_> = text
+        .lines()
+        .filter_map(|line| line.split_once(" = "))
+        .collect();
+    assert_eq!(expected.len(), 9);
+    for (name, is) in &mut expected {
+        *is = is.trim_matches(['[', ']', '"']);
+        let one = told[0].changes.iter().find(|one| one.field == *name);
+        assert_eq!(one.map(|one| &*one.to), Some(*is), "{name}: {fields:?}");
+    }
+    assert_eq!(fields.len(), 9);
+    // All that is wrong with one is told at once.
+    let text = "[apps.new]\naccess = [\"stuff\"]";
+    let whys = faults(&nothing(), &wanted(text));
+    let whys: Vec<_> = whys.into_iter().map(|(_, _, why)| why).collect();
+    assert_eq!(whys, [Misfit::NoAddress, Misfit::NoGroup(Vec::new())]);
+}
+
 /// What was forgotten is told, and only where it matters.
 #[test]
 fn a_new_app_without_access_or_a_secret_is_told() {
@@ -578,6 +613,20 @@ fn an_owner_is_left_in_the_end() {
         ["Add Role roles.owner: bo", "Remove Role roles.owner: ada"]
     );
     apply(&small(), &other);
+}
+
+/// Of several groups, the one that has the outside id is named.
+#[test]
+fn the_group_with_the_outside_id_is_named() {
+    let was = applied(&small(), "[groups.ops]\nexternal_id = \"crm-2\"");
+    for (outside, has_it) in [("crm-1", "staff"), ("crm-2", "ops")] {
+        let text = wanted(&format!("[groups.new]\nexternal_id = \"{outside}\""));
+        let why = Misfit::OutsideIdTaken(has_it.into());
+        assert_eq!(
+            faults(&was, &text),
+            [(2, "groups.new.external_id".into(), why)]
+        );
+    }
 }
 
 /// Only an owner does these, and an admin hears it when planning.
