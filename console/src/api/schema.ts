@@ -362,7 +362,7 @@ export interface paths {
         };
         /**
          * Gives the whole log, or all of it that the filters leave, with one entry on each line.
-         * @description The newest first, as in the list, and to the end without pages. Each line is JSON. When something goes wrong in the middle, the connection is cut, so an answer that ends well is whole. Needs the permission `read_audit_log`.
+         * @description The newest first, as in the list, and to the end without pages. Each line is JSON. When something goes wrong in the middle, or the caller may not read the log any more, the connection is cut, so an answer that ends well is whole. A person or an agent can have two at once, and one that nobody reads for two minutes makes room for another. Needs the permission `read_audit_log`.
          */
         get: operations["export_audit_log"];
         put?: never;
@@ -484,7 +484,7 @@ export interface paths {
         put?: never;
         /**
          * Makes a key for an agent, and the agent too when it is not there yet.
-         * @description The key itself is only in this answer. Nobody can make one with a role above their own, and a key cannot make one that works longer than itself. Needs the permission `manage_agents`.
+         * @description The key itself is only in this answer. Nobody can make one with a role above their own, and a key cannot make one that works longer than itself. It never does more than whoever made it may do then: when they lose a role it does less, and when they leave it is refused with `key_maker_gone`, so someone else has to make a new one. Needs the permission `manage_agents`.
          */
         post: operations["add_key"];
         delete?: never;
@@ -1232,7 +1232,7 @@ export interface components {
          * @description Every code there is. A code never changes, so programs decide by it and not by the words.
          * @enum {string}
          */
-        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "external_id_taken" | "already_has_role" | "role_not_held" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps";
+        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps";
         /** @description One thing that is wrong with what was sent. */
         Fault: {
             code: components["schemas"]["Code"];
@@ -2010,6 +2010,7 @@ export interface components {
          *     | `external_id_taken` | 409 | The outside id is in use |
          *     | `already_has_role` | 409 | The person has the role already |
          *     | `role_not_held` | 404 | The person does not have the role |
+         *     | `too_many_exports` | 429 | Too many exports of the audit log at once |
          *     | `log_shortened_by_owner` | 403 | Only an owner shortens the audit log |
          *     | `rules_nobody_meets` | 422 | Nobody could sign in by these rules |
          *     | `rules_unreadable` | 409 | The stored rules cannot be read |

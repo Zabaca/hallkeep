@@ -9,8 +9,8 @@ use std::path::Path;
 
 use hallkeep_api::{Code, Route, description, routes, table};
 use hallkeep_core::{
-    Acting, Event, GroupId, KeyId, Management, NewKey, OrganizationId, PersonId, Role, Sessions,
-    SignedInBy,
+    Acting, Event, GroupId, KeyId, Management, NewKey, OrganizationId, Organizations, PersonId,
+    Role, Sessions, SignedInBy,
 };
 use hallkeep_keys::{KeyRing, RandomToken, TokenKind};
 use hallkeep_store::Store;
@@ -2156,6 +2156,18 @@ impl Api {
         self.fixture.database.run(sql).await;
     }
 
+    /// So many entries more in the log of one side, longer than most are.
+    async fn fill_log(&self, side: &Side, count: u32) {
+        let sql = format!(
+            "INSERT INTO audit_log (id, organization_id, kind, actor, details)
+            SELECT gen_random_uuid(), '{}', 'group_added', 'system', jsonb_build_object('group',
+                jsonb_build_object('id', gen_random_uuid(), 'name', 'g', 'title', repeat('x', 180)))
+            FROM generate_series(1, {count})",
+            side.organization
+        );
+        self.fixture.database.run(sql).await;
+    }
+
     /// The newest sentence in the log of side A.
     async fn newest(&self, by: &As) -> String {
         let log = self.get(&format!("{HERE}/audit-log?limit=1"), by).await;
@@ -2999,4 +3011,119 @@ async fn the_log_is_exported_whole_with_an_entry_on_each_line() {
     assert_eq!((none.status, none.text.as_str()), (200, ""));
     let wrong = api.get(&format!("{export}?kind=nothing"), &agent).await;
     assert_eq!(wrong.problem(), "request_wrong");
+}
+
+/// Nobody reads on in the log who may not any more, though the answer had begun (refusal R19).
+#[tokio::test]
+async fn an_export_is_cut_when_the_caller_may_not_read_on() {
+    let api = Api::start().await;
+    let (store, database, a) = (&api.fixture.store, &api.fixture.database, &api.fixture.a);
+    api.fill_log(a, 60_000).await;
+    let export = format!("{HERE}/audit-log/export");
+    let operator = Acting::operator(a.organization);
+    // Reads the beginning, waits until that is done, and reads on.
+    let read = async |by: &As, end: std::pin::Pin<Box<dyn Future<Output = ()> + '_>>| {
+        let mut answer = api.request(&Method::GET, &export, by).send().await.unwrap();
+        assert_eq!(answer.status(), 200);
+        let mut lines = 0;
+        let mut count = |chunk: &[u8]| lines += chunk.iter().filter(|one| **one == b'\n').count();
+        count(&answer.chunk().await.unwrap().unwrap());
+        end.await;
+        let ended_well = loop {
+            match answer.chunk().await {
+                Ok(Some(chunk)) => count(&chunk),
+                Ok(None) => break true,
+                Err(_) => break false,
+            }
+        };
+        (ended_well, lines)
+    };
+    let cut = |(ended_well, lines): (bool, usize), what: &str| {
+        assert!(!ended_well && lines < 60_000, "{what}: {lines}");
+    };
+
+    let (id, key) = api.key(a.organization, Role::Auditor).await;
+    let (whole, lines) = read(&key, Box::pin(async {})).await;
+    assert!(whole && lines > 60_000, "{lines}");
+    let end = Box::pin(async {
+        let ended = store.end_key(&operator, id, OffsetDateTime::now_utc());
+        ended.await.unwrap();
+    });
+    cut(read(&key, end).await, "the key ended");
+
+    // Of a person, and of a key that they made.
+    let person = api.console(a.admin.person).await;
+    let body = json!({ "agent": "reader", "role": "auditor" });
+    let made = api
+        .post(&format!("{HERE}/keys"), body, &person)
+        .await
+        .good();
+    let made = As::Key(made["secret"].as_str().unwrap().to_owned());
+    for by in [&person, &made] {
+        let end = Box::pin(async {
+            let taken = store.take_role(&operator, a.admin.membership, Role::Admin);
+            taken.await.unwrap();
+        });
+        cut(read(by, end).await, "the role was taken");
+        let given = store.give_role(&operator, a.admin.membership, Role::Admin);
+        given.await.unwrap();
+    }
+    let end = Box::pin(async {
+        let rules = json!({ "methods": ["password"], "second_step": true });
+        let sql = format!(
+            "UPDATE organizations SET rules = '{rules}' WHERE id = '{}'",
+            a.organization
+        );
+        database.run(sql).await;
+    });
+    cut(read(&person, end).await, "the rules ask for more");
+    let sql = "UPDATE organizations SET rules = '{}'";
+    database.run(sql).await;
+    let end = Box::pin(async {
+        keys_after_ending(store, &operator, a.admin.membership)
+            .await
+            .unwrap();
+    });
+    cut(read(&person, end).await, "the membership ended");
+}
+
+/// Refusal R20: an export that nobody reads holds what was sent in memory.
+#[tokio::test]
+async fn only_so_many_exports_run_at_once() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    api.fill_log(a, 40_000).await;
+    let export = format!("{HERE}/audit-log/export");
+    let mut unread = Vec::new();
+    let begin = async |by: &As| api.request(&Method::GET, &export, by).send().await.unwrap();
+    let (_, auditor) = api.key(a.organization, Role::Auditor).await;
+    let (_, admin) = api.key(a.organization, Role::Admin).await;
+    let (_, owner) = api.key(a.organization, Role::Owner).await;
+    for by in [&auditor, &auditor, &admin, &admin] {
+        let one = begin(by).await;
+        assert_eq!(one.status(), 200);
+        unread.push(one);
+    }
+    // Of one, and of the organization.
+    for by in [&auditor, &owner] {
+        let said = api.get(&export, by).await;
+        assert_eq!(
+            (said.status, said.problem().as_str()),
+            (429, "too_many_exports")
+        );
+        assert_eq!(said.header("retry-after"), "30");
+    }
+    // Others are not kept waiting, nor anything else here.
+    let (_, other) = api.key(api.fixture.b.organization, Role::Auditor).await;
+    let there = export.replace("org-a", "org-b");
+    api.get(&there, &other).await.good();
+    api.get(APPS, &auditor).await.good();
+    // Whoever hangs up makes room.
+    unread.remove(0);
+    let mut tries = 0;
+    while begin(&owner).await.status() != 200 {
+        tries += 1;
+        assert!(tries < 300, "there is no room");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
 }

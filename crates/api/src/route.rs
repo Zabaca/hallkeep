@@ -28,6 +28,7 @@ use uuid::Uuid;
 use crate::caller::{self, Caller};
 use crate::description::Shape;
 use crate::fields::{Fields, Read, shortened, unknown_field, wrong};
+use crate::log::Exports;
 use crate::problem::{Code, Fault, MOST_FAULTS, Problem};
 use crate::{App, Storage, approvals, json, me, plans, rules};
 
@@ -289,6 +290,7 @@ impl<S: Storage> Route<S> {
             storage: app.storage.clone(),
             ring: app.ring.clone(),
             by,
+            exports: app.exports.clone(),
             issuer,
             names: names.clone(),
             query: Fields::of(query),
@@ -492,6 +494,7 @@ pub struct Call<S> {
     #[allow(dead_code, reason = "ticket 13 seals with it")]
     pub ring: Arc<KeyRing>,
     pub by: Acting,
+    pub exports: Arc<Exports>,
     pub issuer: Arc<str>,
     names: BTreeMap<String, String>,
     pub query: Fields,

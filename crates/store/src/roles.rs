@@ -188,12 +188,11 @@ impl Tx<InOrganization> {
                 }
                 (Actor::Agent(_), Through::Key(key)) => {
                     self.word.key = Some(key);
-                    let role = self.role_by_key(key).await?;
-                    let (makers, person) = self.makers_of(key).await?;
+                    let (role, person) = self.role_of_key(key).await?;
                     if let Some(person) = person {
                         self.is_by(person, None);
                     }
-                    role.and_then(|role| within_makers(role, &makers))
+                    role
                 }
                 (Actor::Operator, Through::Machine) => Some(by.role()),
                 _ => None,
@@ -201,6 +200,18 @@ impl Tx<InOrganization> {
         };
         role.filter(|role| role.may(permission))
             .ok_or_else(|| NotAllowed::Permission.into())
+    }
+
+    /// What a key does now, with its agent's role and its makers' looked at, and the person it goes back
+    /// to.
+    pub(crate) async fn role_of_key(
+        &mut self,
+        key: KeyId,
+    ) -> Result<(Option<Role>, Option<PersonId>)> {
+        let role = self.role_by_key(key).await?;
+        let (makers, person) = self.makers_of(key).await?;
+        let role = role.and_then(|role| within_makers(role, &makers));
+        Ok((role, person))
     }
 
     /// Whom a key goes back to, with the highest role that each of them has now, as in

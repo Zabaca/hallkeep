@@ -613,6 +613,13 @@ pub trait Management: Storage<Error: Into<Failure>> {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Key, Self::Error>> + Send;
 
+    /// What the caller's key does at this moment, for an answer that goes on after it began. None when it
+    /// does nothing any more, and for whoever has no key.
+    fn key_role(
+        &self,
+        by: &Acting,
+    ) -> impl Future<Output = Result<Option<Role>, Self::Error>> + Send;
+
     /// The audit log, the newest first.
     fn entries(
         &self,

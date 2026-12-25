@@ -125,6 +125,7 @@ codes! {
     ExternalIdTaken "external_id_taken" CONFLICT "The outside id is in use",
     AlreadyHasRole "already_has_role" CONFLICT "The person has the role already",
     RoleNotHeld "role_not_held" NOT_FOUND "The person does not have the role",
+    TooManyExports "too_many_exports" TOO_MANY_REQUESTS "Too many exports of the audit log at once",
     LogShortenedByOwner "log_shortened_by_owner" FORBIDDEN "Only an owner shortens the audit log",
     RulesNobodyMeets "rules_nobody_meets" UNPROCESSABLE_ENTITY "Nobody could sign in by these rules",
     RulesUnreadable "rules_unreadable" CONFLICT "The stored rules cannot be read",

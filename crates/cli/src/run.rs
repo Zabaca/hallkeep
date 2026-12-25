@@ -1045,3 +1045,31 @@ async fn profile(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whoever_takes_a_role_is_told_which_keys_do_less() {
+        let key = |name: &str, role: Value| json!({ "id": format!("id-of-{name}"), "agent": { "name": name }, "role": role });
+        let keys = [
+            key("deploy", json!("auditor")),
+            key("report", json!("member")),
+            key("backup", json!(null)),
+        ];
+        let said = keys_that_do_less(&json!({ "keys": keys }));
+        for line in [
+            ["deploy", "auditor", "id-of-deploy"],
+            ["report", "nothing", "id-of-report"],
+            ["backup", "nothing", "id-of-backup"],
+        ] {
+            let told = said
+                .lines()
+                .any(|told| told.split_whitespace().eq(line.iter().copied()));
+            assert!(told, "{line:?}: {said}");
+        }
+        assert!(said.contains("hallkeep key create"), "{said}");
+        assert_eq!(keys_that_do_less(&json!({ "keys": [] })), "");
+    }
+}

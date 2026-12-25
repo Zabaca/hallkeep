@@ -748,6 +748,17 @@ impl Management for Store {
         .await
     }
 
+    async fn key_role(&self, by: &Acting) -> Result<Option<Role>> {
+        let Through::Key(key) = by.through() else {
+            return Ok(None);
+        };
+        self.about_caller(by, |mut tx| async move {
+            let (role, _) = tx.role_of_key(key).await?;
+            Ok((tx, role))
+        })
+        .await
+    }
+
     async fn entries(
         &self,
         by: &Acting,

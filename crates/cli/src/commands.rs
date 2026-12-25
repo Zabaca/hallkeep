@@ -479,7 +479,8 @@ pub enum PersonCommand {
         /// owner, admin, helper, auditor or member
         role: String,
     },
-    /// Take a role inside Hallkeep from a person. They stay in the organization, with their apps.
+    /// Take a role inside Hallkeep from a person. They stay in the organization, with their apps. The keys
+    /// they made do no more than they may, and it says which do less.
     TakeRole {
         /// Their email address or id
         person: String,
@@ -490,7 +491,8 @@ pub enum PersonCommand {
 
 #[derive(Subcommand)]
 pub enum KeyCommand<M: Args> {
-    /// Make a key for an agent, and the agent too when it is not there yet. Prints the key, once.
+    /// Make a key for an agent, and the agent too when it is not there yet. Prints the key, once. It never
+    /// does more than you may, also later.
     Create(KeyToCreate<M>),
     /// List the keys, also those that have ended.
     List,
