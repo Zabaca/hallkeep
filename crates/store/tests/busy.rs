@@ -709,7 +709,9 @@ async fn ends_without_a_pause(count: usize) -> bool {
     let agent = agent.unwrap().unwrap();
     let admin = inside(&copies[0], a, a.admin.person, a.admin.session).await;
     let ids = copies[0].keys(&admin, first(200)).await.unwrap().items;
-    let ids: Vec<_> = ids.iter().filter(|key| key.role == Role::Admin).collect();
+    // The agent's own is not to be ended before it ends another.
+    let ends = |key: &&Key| key.role == Role::Admin && agent.through() != Through::Key(key.id);
+    let ids: Vec<_> = ids.iter().filter(ends).collect();
     let mut thieves = Vec::new();
     for hash in hashes {
         thieves.push(decide_key(&copies[0], hash, now).await.unwrap().unwrap());
