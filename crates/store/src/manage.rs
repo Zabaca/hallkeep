@@ -7,7 +7,7 @@ use hallkeep_core::{
     Failure, Grant, GrantFilter, Group, GroupId, Holder, Key, KeyId, Listed, MOST_KEYS,
     MOST_KEYS_OF_AGENT, Made, Management, Member, MemberFilter, MembershipId, Mention, Named,
     NewApp, NewGroup, NewKey, NotAllowed, ONCE_LASTS, Once, OrganizationFailure, OrganizationId,
-    Page, Permission, Ref, Role, RoleId, Session, Thing, Through, Whoami, Words,
+    Page, Permission, PlanFailure, Ref, Role, RoleId, Session, Thing, Through, Whoami, Words,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -27,6 +27,12 @@ impl From<Failure> for Error {
 impl From<OrganizationFailure> for Error {
     fn from(failure: OrganizationFailure) -> Self {
         Failure::Organization(failure).into()
+    }
+}
+
+impl From<PlanFailure> for Error {
+    fn from(failure: PlanFailure) -> Self {
+        Failure::Plan(failure).into()
     }
 }
 
@@ -87,6 +93,32 @@ pub struct Judged(Role);
 /// The same from [`Store::take_away`] and from nothing else. So what asks for one cannot be made to wait
 /// behind the changes of whoever is to be kept out, and the apps are told.
 pub struct TakingAway(Judged);
+
+/// The same for a plan, which takes something away or does not. It was said which when it was made.
+pub(crate) enum ByPlan {
+    Changing(Judged),
+    Taking(TakingAway),
+}
+
+impl std::ops::Deref for ByPlan {
+    type Target = Judged;
+
+    fn deref(&self) -> &Judged {
+        match self {
+            Self::Changing(judged) => judged,
+            Self::Taking(taking) => taking,
+        }
+    }
+}
+
+impl ByPlan {
+    pub(crate) fn taking(&self) -> Option<&TakingAway> {
+        match self {
+            Self::Changing(_) => None,
+            Self::Taking(taking) => Some(taking),
+        }
+    }
+}
 
 fn not_too_long<T>(found: Result<T>) -> Result<T> {
     match found {
@@ -160,7 +192,7 @@ impl Store {
     }
 
     /// What belongs to finding out who calls, which waits for no list.
-    async fn about_caller<'a, T, W, F>(&self, by: &'a Acting, work: W) -> Result<T>
+    pub(crate) async fn about_caller<'a, T, W, F>(&self, by: &'a Acting, work: W) -> Result<T>
     where
         W: Fn(Tx<InOrganization>) -> F + 'a,
         F: Future<Output = Result<(Tx<InOrganization>, T)>>,
@@ -212,6 +244,35 @@ impl Store {
         self.change_in(by.organization(), Some(by.into()), |mut tx| async move {
             let role = tx.still_may(by, permission).await?;
             let (mut tx, done) = work(tx, TakingAway(Judged(role))).await?;
+            tx.tell_apps_of_ends().await?;
+            Ok((tx, done))
+        })
+        .await
+    }
+}
+
+impl Store {
+    /// What a plan does, all at once. It goes behind whoever takes one thing away, and makes room for
+    /// them. `permission` is what everyone needs who applies one, and each thing that it does is judged
+    /// beside that.
+    pub(crate) async fn do_plan<T, W, F>(
+        &self,
+        by: &Acting,
+        permission: Permission,
+        takes_away: bool,
+        work: W,
+    ) -> Result<T>
+    where
+        W: Fn(Tx<InOrganization>, ByPlan) -> F,
+        F: Future<Output = Result<(Tx<InOrganization>, T)>>,
+    {
+        let work = &work;
+        self.plan_in(by, takes_away, |mut tx| async move {
+            let judged = Judged(tx.still_may(by, permission).await?);
+            if !takes_away {
+                return work(tx, ByPlan::Changing(judged)).await;
+            }
+            let (mut tx, done) = work(tx, ByPlan::Taking(TakingAway(judged))).await?;
             tx.tell_apps_of_ends().await?;
             Ok((tx, done))
         })
@@ -279,6 +340,106 @@ impl Tx<InOrganization> {
         } else {
             Err(Failure::OnceReused.into())
         }
+    }
+}
+
+/// Changes of an app, for a request about that app and for a plan about many things. Each is judged and
+/// written down here, so that neither way in can do what the other may not.
+impl Tx<InOrganization> {
+    pub(crate) async fn add_app(&mut self, by: &Acting, id: AppId, new: &NewApp) -> Result<App> {
+        self.create_app(id, new).await?;
+        let app = self.app(&Ref::Id(id)).await?;
+        let event = Event::AppAdded {
+            app: app_named(&app),
+        };
+        self.record(by.actor(), &event).await?;
+        Ok(app)
+    }
+
+    /// Turning it off is taking something away, and needs `taking`.
+    pub(crate) async fn change_app(
+        &mut self,
+        taking: Option<&TakingAway>,
+        by: &Acting,
+        app: &Ref<AppId>,
+        version: Option<i64>,
+        change: &AppChange,
+        now: OffsetDateTime,
+    ) -> Result<App> {
+        let was = self.app_to_change(app, version).await?;
+        let (becomes, changes) = was.changed(change);
+        if changes.is_empty() {
+            return Ok(was);
+        }
+        if becomes.oidc.public && !becomes.oidc.pkce_required {
+            return Err(Failure::PublicNeedsPkce.into());
+        }
+        let off = was.enabled && !becomes.enabled;
+        if off && taking.is_none() {
+            return Err(Error::NotAllowed(NotAllowed::Permission));
+        }
+        self.save_app(&becomes, now).await?;
+        if off {
+            // Whoever was given access elsewhere loses it as well. What else was changed is not told
+            // there.
+            let off = changes.iter().filter(|change| change.field == "enabled");
+            let event = Event::AppChanged {
+                app: app_named(&becomes),
+                changes: off.cloned().collect(),
+            };
+            let others = self.others_with_access(was.id, None).await?;
+            let what: Vec<_> = others.map(|there| (there, event.clone())).collect();
+            self.record_there(&what).await?;
+        }
+        let event = Event::AppChanged {
+            app: app_named(&becomes),
+            changes,
+        };
+        self.record(by.actor(), &event).await?;
+        self.app(&Ref::Id(was.id)).await
+    }
+
+    pub(crate) async fn remove_app(
+        &mut self,
+        _: &TakingAway,
+        by: &Acting,
+        app: &Ref<AppId>,
+        version: Option<i64>,
+    ) -> Result<App> {
+        let app = self.app_to_change(app, version).await?;
+        // Its people there lose it as well.
+        let others = self.others_served(app.id).await?.into_iter();
+        let closed = others.map(|(there, organization)| {
+            let app = app_named(&app);
+            (there, Event::AppClosedTo { app, organization })
+        });
+        self.record_there(&closed.collect::<Vec<_>>()).await?;
+        self.delete_app(app.id).await?;
+        let event = Event::AppRemoved {
+            app: app_named(&app),
+        };
+        self.record(by.actor(), &event).await?;
+        Ok(app)
+    }
+
+    pub(crate) async fn new_app_secret(
+        &mut self,
+        _: &TakingAway,
+        by: &Acting,
+        app: &Ref<AppId>,
+        version: Option<i64>,
+        secret: &[u8; 32],
+    ) -> Result<App> {
+        let app = self.app_to_change(app, version).await?;
+        if app.oidc.public {
+            return Err(Failure::AppIsPublic.into());
+        }
+        self.set_app_secret(app.id, secret).await?;
+        let event = Event::AppSecretMade {
+            app: app_named(&app),
+        };
+        self.record(by.actor(), &event).await?;
+        self.app(&Ref::Id(app.id)).await
     }
 }
 
@@ -477,12 +638,7 @@ impl Management for Store {
                 let app = tx.app(&Ref::Id(AppId::from_uuid(id))).await;
                 return Ok((tx, before(app)?));
             }
-            tx.create_app(id, new).await?;
-            let app = tx.app(&Ref::Id(id)).await?;
-            let event = Event::AppAdded {
-                app: app_named(&app),
-            };
-            tx.record(by.actor(), &event).await?;
+            let app = tx.add_app(by, id, new).await?;
             Ok((tx, Made::Now(app)))
         })
         .await
@@ -496,59 +652,23 @@ impl Management for Store {
         change: &AppChange,
         now: OffsetDateTime,
     ) -> Result<App> {
-        let work = |mut tx: Tx<InOrganization>| async move {
-            let was = tx.app_to_change(app, version).await?;
-            let (becomes, changes) = was.changed(change);
-            if changes.is_empty() {
-                return Ok((tx, was));
-            }
-            if becomes.oidc.public && !becomes.oidc.pkce_required {
-                return Err(Failure::PublicNeedsPkce.into());
-            }
-            tx.save_app(&becomes, now).await?;
-            if was.enabled && !becomes.enabled {
-                // Whoever was given access elsewhere loses it as well. What else was changed is not
-                // told there.
-                let off = changes.iter().filter(|change| change.field == "enabled");
-                let event = Event::AppChanged {
-                    app: app_named(&becomes),
-                    changes: off.cloned().collect(),
-                };
-                let others = tx.others_with_access(was.id, None).await?;
-                let what: Vec<_> = others.map(|there| (there, event.clone())).collect();
-                tx.record_there(&what).await?;
-            }
-            let event = Event::AppChanged {
-                app: app_named(&becomes),
-                changes,
-            };
-            tx.record(by.actor(), &event).await?;
-            let app = tx.app(&Ref::Id(was.id)).await?;
-            Ok((tx, app))
+        let work = |mut tx: Tx<InOrganization>, taking: Option<TakingAway>| async move {
+            let is = tx.change_app(taking.as_ref(), by, app, version, change, now);
+            let is = is.await?;
+            Ok((tx, is))
         };
         let permission = Permission::ManageApps;
         if change.enabled == Some(false) {
-            self.take_away(by, permission, |tx, _| work(tx)).await
+            self.take_away(by, permission, |tx, taking| work(tx, Some(taking)))
+                .await
         } else {
-            self.change(by, permission, |tx, _| work(tx)).await
+            self.change(by, permission, |tx, _| work(tx, None)).await
         }
     }
 
     async fn remove_app(&self, by: &Acting, app: &Ref<AppId>, version: Option<i64>) -> Result<App> {
-        self.take_away(by, Permission::ManageApps, |mut tx, _| async move {
-            let app = tx.app_to_change(app, version).await?;
-            // Its people there lose it as well.
-            let others = tx.others_served(app.id).await?.into_iter();
-            let closed = others.map(|(there, organization)| {
-                let app = app_named(&app);
-                (there, Event::AppClosedTo { app, organization })
-            });
-            tx.record_there(&closed.collect::<Vec<_>>()).await?;
-            tx.delete_app(app.id).await?;
-            let event = Event::AppRemoved {
-                app: app_named(&app),
-            };
-            tx.record(by.actor(), &event).await?;
+        self.take_away(by, Permission::ManageApps, |mut tx, taking| async move {
+            let app = tx.remove_app(&taking, by, app, version).await?;
             Ok((tx, app))
         })
         .await
@@ -561,17 +681,9 @@ impl Management for Store {
         version: Option<i64>,
         secret: [u8; 32],
     ) -> Result<App> {
-        self.take_away(by, Permission::ManageApps, |mut tx, _| async move {
-            let app = tx.app_to_change(app, version).await?;
-            if app.oidc.public {
-                return Err(Failure::AppIsPublic.into());
-            }
-            tx.set_app_secret(app.id, &secret).await?;
-            let event = Event::AppSecretMade {
-                app: app_named(&app),
-            };
-            tx.record(by.actor(), &event).await?;
-            let app = tx.app(&Ref::Id(app.id)).await?;
+        self.take_away(by, Permission::ManageApps, |mut tx, taking| async move {
+            let app = tx.new_app_secret(&taking, by, app, version, &secret);
+            let app = app.await?;
             Ok((tx, app))
         })
         .await

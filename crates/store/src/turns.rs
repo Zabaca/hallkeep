@@ -66,6 +66,9 @@ struct Waiting {
 pub(crate) struct Caller {
     through: Through,
     role: Role,
+    /// Whoever applies a plan that takes something away waits for each who takes one thing away. A plan
+    /// takes many times as long, and could be made for that.
+    plan: bool,
 }
 
 impl From<&Acting> for Caller {
@@ -73,6 +76,7 @@ impl From<&Acting> for Caller {
         Self {
             through: by.through(),
             role: by.role(),
+            plan: false,
         }
     }
 }
@@ -82,11 +86,20 @@ impl Caller {
         Self {
             through: Through::Key(id),
             role,
+            plan: false,
         }
     }
 
-    fn rank(self) -> (Role, bool) {
-        (self.role, !matches!(self.through, Through::Key(_)))
+    pub fn of_plan(by: &Acting) -> Self {
+        Self {
+            plan: true,
+            ..by.into()
+        }
+    }
+
+    fn rank(self) -> (bool, Role, bool) {
+        let by_key = matches!(self.through, Through::Key(_));
+        (!self.plan, self.role, !by_key)
     }
 }
 
@@ -241,6 +254,14 @@ impl Turns {
         }
     }
 
+    /// How many who apply a plan that takes something away wait in an organization.
+    #[cfg(test)]
+    pub fn plans_waiting(&self, id: Uuid) -> usize {
+        let lines = self.lines();
+        let callers = lines.of.get(&id).into_iter().flat_map(|line| &line.callers);
+        callers.filter(|(caller, _)| caller.plan).count()
+    }
+
     fn lines(&self) -> MutexGuard<'_, Lines> {
         self.lines.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -266,6 +287,13 @@ impl Turn {
         let lines = self.turns.lines();
         let line = lines.of.get(&self.of);
         line.is_some_and(|line| !line.callers.is_empty())
+    }
+
+    /// Whether someone waits for this who takes one thing away.
+    pub fn holds_up_a_single_end(&self) -> bool {
+        let lines = self.turns.lines();
+        let line = lines.of.get(&self.of);
+        line.is_some_and(|line| line.callers.iter().any(|(caller, _)| !caller.plan))
     }
 
     /// The change has ended, well or not, and its connection is free.
@@ -443,6 +471,7 @@ mod tests {
         let agent = |role| Caller {
             through: Through::Key(KeyId::new()),
             role,
+            plan: false,
         };
         let (thief, admin, owner) = (agent(Role::Admin), agent(Role::Admin), agent(Role::Owner));
         let signed_in = Caller {
@@ -451,12 +480,18 @@ mod tests {
                 session: SessionId::new(),
             },
             role: Role::Admin,
+            plan: false,
         };
         let first = turns.wait(id, None, far).await.unwrap();
         let order = Arc::new(Mutex::new(Vec::new()));
         let mut all = JoinSet::new();
+        let plan = Caller {
+            plan: true,
+            ..owner
+        };
         for (there, (name, end)) in [
             ("change", None),
+            ("plan", Some(plan)),
             ("thief", Some(thief)),
             ("thief", Some(thief)),
             ("thief", Some(thief)),
@@ -496,7 +531,7 @@ mod tests {
                 .iter()
                 .all(|(_, ends)| !ends.is_empty())
         );
-        assert_eq!(turns.lines().of[&id].callers.len(), 4);
+        assert_eq!(turns.lines().of[&id].callers.len(), 5);
         // Nor one who goes away at the moment that their turn comes.
         let (go, _) = oneshot::channel();
         let gone = Waiting { number: 0, go };
@@ -507,7 +542,7 @@ mod tests {
         let order = order.lock().unwrap().join(" ");
         assert_eq!(
             order,
-            "owner person thief admin thief admin thief change change"
+            "owner person thief admin thief admin thief plan change change"
         );
         assert!(turns.lines().of.is_empty());
     }
@@ -521,6 +556,7 @@ mod tests {
             Some(Caller {
                 through: Through::Key(KeyId::new()),
                 role: Role::Admin,
+                plan: false,
             })
         });
         let first = turns.wait(id, None, far).await.unwrap();
@@ -741,6 +777,7 @@ mod tests {
         let thief = Caller {
             through: Through::Key(KeyId::new()),
             role: Role::Admin,
+            plan: false,
         };
         let begun = Instant::now();
         let first = turns.wait(id, Some(thief), far).await.unwrap();

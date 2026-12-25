@@ -21,7 +21,9 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::error::{Error, Result, Taken};
-use crate::manage::{before, group_named, id_and_name, listed, mention, missing, rows_of};
+use crate::manage::{
+    Judged, TakingAway, before, group_named, id_and_name, listed, mention, missing, rows_of,
+};
 use crate::scope::{InOrganization, Tx};
 
 /// How many people or apps are read at once to look who can open what. Those who cannot are passed
@@ -45,19 +47,7 @@ impl Organizations for Store {
     ) -> Result<Settings> {
         let permission = Permission::ChangeOrganization;
         self.change(by, permission, |mut tx, own| async move {
-            let was = tx.settings(version).await?;
-            let (becomes, changes) = was.changed(change);
-            if changes.is_empty() {
-                return Ok((tx, was));
-            }
-            // To shorten it and lengthen it again takes away what is older for good.
-            if becomes.audit_kept_days < was.audit_kept_days && own.role() != Role::Owner {
-                return Err(OrganizationFailure::LogShortenedByOwner.into());
-            }
-            tx.save_settings(&becomes).await?;
-            tx.record(by.actor(), &Event::OrganizationChanged { changes })
-                .await?;
-            let settings = tx.settings(None).await?;
+            let settings = tx.change_settings(&own, by, version, change).await?;
             Ok((tx, settings))
         })
         .await
@@ -79,18 +69,8 @@ impl Organizations for Store {
         now: OffsetDateTime,
     ) -> Result<RulesNow> {
         let permission = Permission::ChangeOrganization;
-        self.take_away(by, permission, |mut tx, own| async move {
-            let was = tx.rules(version).await?;
-            let (rules, changes) = was.rules.changed(change)?;
-            if changes.is_empty() {
-                return Ok((tx, was));
-            }
-            let mut tx = tx.leaves_someone_in(by, own.role(), &rules, now).await?;
-            tx.save_rules(&rules).await?;
-            tx.record(by.actor(), &Event::SignInRulesChanged { changes })
-                .await?;
-            let rules = tx.rules(None).await?;
-            Ok((tx, rules))
+        self.take_away(by, permission, |tx, taking| async move {
+            tx.change_rules(&taking, by, version, change, now).await
         })
         .await
     }
@@ -105,14 +85,7 @@ impl Organizations for Store {
         self.change(by, Permission::ManageGroups, |mut tx, _| async move {
             let was = tx.group(group).await?;
             expected(version, was.version)?;
-            let (becomes, changes) = was.changed(change);
-            if changes.is_empty() {
-                return Ok((tx, was));
-            }
-            tx.save_group(&becomes).await?;
-            let group = group_named(&becomes);
-            tx.record(by.actor(), &Event::GroupChanged { group, changes })
-                .await?;
+            tx.change_group(by, &was, change).await?;
             let group = tx.group(&Ref::Id(was.id)).await?;
             Ok((tx, group))
         })
@@ -182,13 +155,8 @@ impl Organizations for Store {
                 let role = tx.app_role(app.id, &Ref::Id(RoleId::from_uuid(id))).await;
                 return Ok((tx, before(role)?));
             }
-            tx.create_app_role(app.id, id, new).await?;
+            tx.add_app_role(by, app.clone(), id, new).await?;
             let role = tx.app_role(app.id, &Ref::Id(id)).await?;
-            let event = Event::AppRoleAdded {
-                app,
-                role: role.name.clone(),
-            };
-            tx.record(by.actor(), &event).await?;
             Ok((tx, Made::Now(role)))
         })
         .await
@@ -206,19 +174,8 @@ impl Organizations for Store {
             let app = tx.own_app(app).await?;
             let was = tx.app_role(app.id, role).await?;
             expected(version, was.version)?;
-            let (becomes, changes) = was.changed(change);
-            if changes.is_empty() {
-                return Ok((tx, was));
-            }
-            tx.save_app_role(&becomes).await?;
-            let id = app.id;
-            let event = Event::AppRoleChanged {
-                app,
-                role: becomes.name,
-                changes,
-            };
-            tx.record(by.actor(), &event).await?;
-            let role = tx.app_role(id, &Ref::Id(was.id)).await?;
+            tx.change_app_role(by, app.clone(), &was, change).await?;
+            let role = tx.app_role(app.id, &Ref::Id(was.id)).await?;
             Ok((tx, role))
         })
         .await
@@ -231,22 +188,11 @@ impl Organizations for Store {
         role: &Ref<RoleId>,
         version: Option<i64>,
     ) -> Result<AppRole> {
-        self.take_away(by, Permission::ManageApps, |mut tx, _| async move {
+        self.take_away(by, Permission::ManageApps, |mut tx, taking| async move {
             let app = tx.own_app(app).await?;
             let role = tx.app_role(app.id, role).await?;
             expected(version, role.version)?;
-            let id = app.id;
-            tx.hold_app_role(id, role.id).await?;
-            let others = tx.others_with_access(id, Some(role.id)).await?;
-            let event = Event::AppRoleRemoved {
-                app,
-                role: role.name.clone(),
-            };
-            tx.record(by.actor(), &event).await?;
-            tx.delete_app_role(id, role.id).await?;
-            // The access that was given with it there went as well.
-            let what: Vec<_> = others.map(|there| (there, event.clone())).collect();
-            tx.record_there(&what).await?;
+            tx.remove_app_role(&taking, by, app, &role).await?;
             Ok((tx, role))
         })
         .await
@@ -832,6 +778,123 @@ impl Tx<InOrganization> {
     }
 }
 
+/// Changes of an organization, for a request about one thing and for a plan about many. Each is judged
+/// and written down here, so that neither way in can do what the other may not.
+impl Tx<InOrganization> {
+    pub(crate) async fn change_settings(
+        &mut self,
+        own: &Judged,
+        by: &Acting,
+        version: Option<i64>,
+        change: &SettingsChange,
+    ) -> Result<Settings> {
+        let was = self.settings(version).await?;
+        let (becomes, changes) = was.changed(change);
+        if changes.is_empty() {
+            return Ok(was);
+        }
+        // To shorten it and lengthen it again takes away what is older for good.
+        if becomes.audit_kept_days < was.audit_kept_days && own.role() != Role::Owner {
+            return Err(OrganizationFailure::LogShortenedByOwner.into());
+        }
+        self.save_settings(&becomes).await?;
+        self.record(by.actor(), &Event::OrganizationChanged { changes })
+            .await?;
+        self.settings(None).await
+    }
+
+    pub(crate) async fn change_rules(
+        mut self,
+        own: &TakingAway,
+        by: &Acting,
+        version: Option<i64>,
+        change: &RulesChange,
+        now: OffsetDateTime,
+    ) -> Result<(Self, RulesNow)> {
+        let was = self.rules(version).await?;
+        let (rules, changes) = was.rules.changed(change)?;
+        if changes.is_empty() {
+            return Ok((self, was));
+        }
+        let mut tx = self.leaves_someone_in(by, own.role(), &rules, now).await?;
+        tx.save_rules(&rules).await?;
+        tx.record(by.actor(), &Event::SignInRulesChanged { changes })
+            .await?;
+        let rules = tx.rules(None).await?;
+        Ok((tx, rules))
+    }
+
+    pub(crate) async fn change_group(
+        &mut self,
+        by: &Acting,
+        was: &Group,
+        change: &GroupChange,
+    ) -> Result<()> {
+        let (becomes, changes) = was.changed(change);
+        if changes.is_empty() {
+            return Ok(());
+        }
+        self.save_group(&becomes).await?;
+        let group = group_named(&becomes);
+        self.record(by.actor(), &Event::GroupChanged { group, changes })
+            .await
+    }
+
+    pub(crate) async fn add_app_role(
+        &mut self,
+        by: &Acting,
+        app: Mention<AppId>,
+        id: RoleId,
+        new: &NewAppRole,
+    ) -> Result<()> {
+        self.create_app_role(app.id, id, new).await?;
+        let role = new.name.clone();
+        self.record(by.actor(), &Event::AppRoleAdded { app, role })
+            .await
+    }
+
+    pub(crate) async fn change_app_role(
+        &mut self,
+        by: &Acting,
+        app: Mention<AppId>,
+        was: &AppRole,
+        change: &AppRoleChange,
+    ) -> Result<()> {
+        let (becomes, changes) = was.changed(change);
+        if changes.is_empty() {
+            return Ok(());
+        }
+        self.save_app_role(&becomes).await?;
+        let event = Event::AppRoleChanged {
+            app,
+            role: becomes.name,
+            changes,
+        };
+        self.record(by.actor(), &event).await
+    }
+
+    pub(crate) async fn remove_app_role(
+        &mut self,
+        _: &TakingAway,
+        by: &Acting,
+        app: Mention<AppId>,
+        role: &AppRole,
+    ) -> Result<()> {
+        let id = app.id;
+        self.hold_app_role(id, role.id).await?;
+        let others = self.others_with_access(id, Some(role.id)).await?;
+        let event = Event::AppRoleRemoved {
+            app,
+            role: role.name.clone(),
+        };
+        self.record(by.actor(), &event).await?;
+        self.delete_app_role(id, role.id).await?;
+        // The access that was given with it there went as well.
+        let what: Vec<_> = others.map(|there| (there, event.clone())).collect();
+        self.record_there(&what).await
+    }
+}
+
 /// What can go wrong when an organization itself is changed.
 fn of_organization(error: sqlx::Error) -> Error {
     match error.into() {
@@ -846,7 +909,7 @@ fn of_organization(error: sqlx::Error) -> Error {
 /// The roles in an app.
 impl Tx<InOrganization> {
     /// An app that belongs to the organization, as others mention it.
-    async fn own_app(&mut self, app: &Ref<AppId>) -> Result<Mention<AppId>> {
+    pub(crate) async fn own_app(&mut self, app: &Ref<AppId>) -> Result<Mention<AppId>> {
         let (id, name) = id_and_name(app, AppId::as_uuid);
         let row = sqlx::query(
             "SELECT id, name::text, title::text FROM apps

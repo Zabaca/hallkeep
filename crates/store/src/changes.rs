@@ -220,9 +220,14 @@ async fn every_change_is_in_the_log_of_its_organization() {
     let done = every_change(When::Usual).await;
     assert!(done.len() > 20);
     for change in done {
-        let two = change.name == "add_key";
         let kinds = change.noted.own.split_whitespace().count();
-        assert_eq!(kinds, if two { 2 } else { 1 }, "{change:?}");
+        let expected = match change.name {
+            "add_key" => 2,
+            // One for each thing that it does, and one for the plan.
+            name if name.starts_with("apply_plan") => 2,
+            _ => 1,
+        };
+        assert_eq!(kinds, expected, "{change:?}");
     }
 }
 
@@ -263,7 +268,7 @@ fn changes_in(text: &str) -> Vec<String> {
             let end = rest.find(|c: char| !c.is_alphanumeric() && c != '_');
             function = rest.split_at(end.unwrap_or(rest.len())).0;
         }
-        let changes = [".change(", ".take_away(", ".change_in("];
+        let changes = [".change(", ".take_away(", ".change_in(", ".do_plan("];
         let changes = changes.iter().any(|call| code.contains(call));
         // These two are what the others are made with.
         if changes && !["change", "take_away"].contains(&function) {

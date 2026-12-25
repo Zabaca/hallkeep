@@ -7,10 +7,10 @@
 
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
-use hallkeep_core::{Acting, NotAllowed, OrganizationId, PersonId, SessionId, Word};
+use hallkeep_core::{Acting, NotAllowed, OrganizationId, PersonId, PlanFailure, SessionId, Word};
 use sqlx::postgres::PgArguments;
 use sqlx::query::QueryScalar;
 use sqlx::{AssertSqlSafe, Executor, PgConnection, Postgres, Transaction};
@@ -52,6 +52,13 @@ impl Limits {
         statement: Duration::from_secs(1),
     };
 }
+
+/// How long a plan goes on while someone waits for it who takes something away...
+const PLAN_ALONE: Duration = Duration::from_millis(500);
+/// ...and how long at most. In another copy of the program nobody sees who waits here, and whoever does
+/// there has this and a little more.
+const PLAN_LONGEST: Duration = Duration::from_secs(8);
+const LOOKS_WHO_WAITS: Duration = Duration::from_millis(20);
 
 /// The rows of one organization.
 #[derive(Clone, Copy, Debug)]
@@ -461,6 +468,59 @@ impl Store {
         let scope = InOrganization(id);
         let done = store.run_until(deadline, goes_on, Mode::Changes, scope, work);
         let done = done.await;
+        turn.done();
+        done
+    }
+
+    /// A plan. It does many things, so it is given up when someone waits for it who takes one thing away,
+    /// such as the key that it is applied with. Nothing of it is done then, and it can be applied again.
+    pub(crate) async fn plan_in<T, W, F>(&self, by: &Acting, takes_away: bool, work: W) -> Result<T>
+    where
+        W: Fn(Tx<InOrganization>) -> F,
+        F: Future<Output = Result<(Tx<InOrganization>, T)>>,
+    {
+        let now = Instant::now();
+        let (id, caller) = (by.organization(), takes_away.then(|| Caller::of_plan(by)));
+        let turns = &self.turns;
+        let mut turn = turns
+            .wait(id.as_uuid(), caller, now + self.patience / 2)
+            .await?;
+        turn.begin(&self.changing);
+        let store = self.over(&self.changing, Limits::CHANGE);
+        let (deadline, goes_on) = (now + self.patience, || !turn.holds_up_an_end());
+        // Once it is being saved, nobody could say any more whether it was.
+        let is_saved = AtomicBool::new(false);
+        let work = |tx| {
+            is_saved.store(false, Ordering::Relaxed);
+            let working = work(tx);
+            let is_saved = &is_saved;
+            async move {
+                let done = working.await?;
+                is_saved.store(true, Ordering::Relaxed);
+                Ok(done)
+            }
+        };
+        let done = store.run_until(deadline, goes_on, Mode::Changes, InOrganization(id), work);
+        let makes_room = async {
+            let began = Instant::now();
+            loop {
+                sleep(LOOKS_WHO_WAITS).await;
+                if is_saved.load(Ordering::Relaxed) {
+                    continue;
+                }
+                if began.elapsed() >= PLAN_LONGEST {
+                    return PlanFailure::TooLong.into();
+                }
+                if began.elapsed() >= PLAN_ALONE && turn.holds_up_a_single_end() {
+                    return Error::Busy;
+                }
+            }
+        };
+        let done = tokio::select! {
+            done = done => done,
+            // Without `done`, whoever is next waits until the connection of this one is let go of.
+            why = makes_room => return Err(why),
+        };
         turn.done();
         done
     }

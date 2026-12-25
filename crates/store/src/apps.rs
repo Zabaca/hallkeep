@@ -76,6 +76,14 @@ impl Tx<InOrganization> {
         listed(rows, page.limit, read)
     }
 
+    pub(crate) async fn every_app(&mut self) -> Result<Vec<App>> {
+        let rows = sqlx::query(select_apps!("ORDER BY a.id"))
+            .bind(self.organization())
+            .fetch_all(self.connection())
+            .await?;
+        rows.iter().map(read).collect()
+    }
+
     pub(crate) async fn app(&mut self, app: &Ref<AppId>) -> Result<App> {
         let (id, name) = id_and_name(app, AppId::as_uuid);
         let row = sqlx::query(select_apps!("AND (a.id = $2 OR a.name = $3)"))

@@ -140,6 +140,18 @@ impl TestDatabase {
         }
     }
 
+    /// Waits until a statement in this database sleeps, which a test has put into a trigger.
+    #[cfg(test)]
+    pub(crate) async fn until_one_sleeps(&self) {
+        let sleeping = "SELECT count(*) FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event = 'PgSleep'";
+        let begun = std::time::Instant::now();
+        while self.value(sleeping).await == "0" {
+            assert!(begun.elapsed().as_secs() < 60, "nothing sleeps");
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+
     /// The address of this database, for a program that connects by itself.
     pub fn url(&self) -> String {
         let options = self.server.clone().database(&self.name);

@@ -25,6 +25,40 @@ impl Tx<InOrganization> {
         entry.write(self.connection()).await
     }
 
+    /// The same for many at once, in one statement.
+    pub(crate) async fn record_all(&mut self, actor: Actor, events: &[Event]) -> Result<()> {
+        let Some(first) = events.first() else {
+            return Ok(());
+        };
+        let of = Entry::by(actor, first);
+        let ids: Vec<Uuid> = events.iter().map(|_| Uuid::now_v7()).collect();
+        let entries = events.iter().map(stored).collect::<Result<Vec<_>>>()?;
+        let (kinds, details): (Vec<String>, Vec<Value>) = entries.into_iter().unzip();
+        let word = self.word;
+        sqlx::query(
+            "INSERT INTO audit_log
+                (id, organization_id, actor, actor_id, actor_name, kind, details,
+                    key_id, plan_id, approval_id)
+            SELECT e.id, $1, $2, $3, coalesce(
+                (SELECT name FROM memberships WHERE organization_id = $1 AND id = $3),
+                (SELECT name FROM agents WHERE organization_id = $1 AND id = $3)
+            ), e.kind, e.details, $7, $8, $9
+            FROM unnest($4::uuid[], $5::text[], $6::jsonb[]) AS e (id, kind, details)",
+        )
+        .bind(self.organization())
+        .bind(of.actor)
+        .bind(of.actor_id)
+        .bind(ids)
+        .bind(kinds)
+        .bind(details)
+        .bind(word.key.map(KeyId::as_uuid))
+        .bind(word.plan.map(PlanId::as_uuid))
+        .bind(word.approval.map(ApprovalId::as_uuid))
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
     /// Writes in the logs of other organizations what this one did to each, such as closing an app that
     /// its people use, so it comes after what ends something there. However many there are, it is one
     /// statement, or an app that was broken into could not be turned off for all that use it. They are

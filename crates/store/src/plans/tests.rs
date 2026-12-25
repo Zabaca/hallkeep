@@ -1,0 +1,1011 @@
+//! What is asked here is what the database has to hold: that a plan does what it said, once, by someone
+//! who may, and is in nobody's way. What a file means is tested in `config`, and what someone sees of
+//! all this in `hallkeep`.
+
+use hallkeep_core::{
+    AppChange, At, EntryFilter, Failure, GroupChange, Management, Method, NewKey,
+    OrganizationFailure, Organizations, Page, RulesChange, Spot, WantedAccess, WantedApp,
+    WantedAppRole, WantedFrontCheck, WantedGroup, WantedOrganization, WantedRole, WantedRules, Who,
+    decide_key,
+};
+use tokio::task::JoinSet;
+
+use super::*;
+use crate::changes::Walk;
+use crate::manage::tests::{agent, inside};
+use crate::testing::{Fixture, Side};
+use hallkeep_core::Role::{Admin, Auditor, Helper, Owner};
+
+const PAGE: Page<hallkeep_core::EntryId> = Page {
+    after: None,
+    limit: 100,
+};
+
+fn at<T>(is: T) -> At<T> {
+    let spot = Spot::default();
+    At { spot, is }
+}
+
+fn some(text: &str) -> Option<String> {
+    Some(text.to_owned())
+}
+
+fn file(name: &str) -> Wanted {
+    Wanted {
+        file: name.to_owned(),
+        allow_remove: true,
+        ..Wanted::default()
+    }
+}
+
+fn group(name: &str) -> WantedGroup {
+    WantedGroup {
+        name: name.to_owned(),
+        ..WantedGroup::default()
+    }
+}
+
+fn app(name: &str) -> WantedApp {
+    WantedApp {
+        name: name.to_owned(),
+        ..WantedApp::default()
+    }
+}
+
+fn of_group(group: WantedGroup) -> Wanted {
+    Wanted {
+        groups: vec![group],
+        ..file("a.toml")
+    }
+}
+
+fn of_app(app: WantedApp) -> Wanted {
+    Wanted {
+        apps: vec![app],
+        ..file("a.toml")
+    }
+}
+
+fn checked(front_check: WantedFrontCheck) -> Wanted {
+    of_app(WantedApp {
+        front_check: Some(front_check),
+        ..app("wiki")
+    })
+}
+
+fn titled(title: &str) -> Wanted {
+    of_group(WantedGroup {
+        title: some(title),
+        ..group("staff")
+    })
+}
+
+fn roles(lists: &[(Role, &[MembershipId])]) -> Wanted {
+    let role = |(role, people): &(Role, &[MembershipId])| WantedRole {
+        spot: Spot::default(),
+        role: *role,
+        people: people.iter().map(|id| at(Who::Id(*id))).collect(),
+    };
+    Wanted {
+        roles: lists.iter().map(role).collect(),
+        ..file("a.toml")
+    }
+}
+
+fn rules(change: RulesChange) -> WantedRules {
+    let spot = Spot::default();
+    WantedRules { spot, change }
+}
+
+fn access(to: &str, role: Option<&str>) -> WantedAccess {
+    WantedAccess {
+        spot: Spot::default(),
+        to: Holder::Group(to.to_owned()),
+        role: role.map(str::to_owned),
+    }
+}
+
+use hallkeep_core::Role;
+
+fn now() -> OffsetDateTime {
+    OffsetDateTime::now_utc()
+}
+
+/// Each thing that a plan can do, in a plan of its own.
+pub(crate) async fn every_change(walk: &mut Walk<'_>) {
+    let (fixture, side) = (walk.fixture, walk.side);
+    let person = Holder::Person(Who::Id(side.admin.membership));
+    let own = WantedAccess {
+        to: person,
+        ..access("", Some("editor"))
+    };
+    let role = |name: &str, title: &str| WantedAppRole {
+        spot: Spot::default(),
+        name: name.to_owned(),
+        renamed_from: None,
+        title: title.to_owned(),
+    };
+    let host = |host: &str| WantedFrontCheck {
+        host: Some(at(host.to_owned())),
+        ..WantedFrontCheck::default()
+    };
+    let (member, shared) = (side.member.membership, side.shared.membership);
+    let new_app = WantedApp {
+        redirect_addresses: Some(at(vec!["https://new.example.com/".to_owned()])),
+        ..app("new")
+    };
+    // None of them needs one before it, since not all are made in every one of these walks.
+    let plans: [(&'static str, Wanted); 21] = [
+        (
+            "apply_plan settings",
+            Wanted {
+                organization: Some(WantedOrganization {
+                    title: some("New"),
+                    ..WantedOrganization::default()
+                }),
+                ..file("a.toml")
+            },
+        ),
+        ("apply_plan adds a group", of_group(group("new"))),
+        ("apply_plan changes a group", titled("New")),
+        ("apply_plan adds an app", of_app(new_app)),
+        (
+            "apply_plan changes an app",
+            of_app(WantedApp {
+                title: some("New"),
+                ..app("wiki")
+            }),
+        ),
+        (
+            "apply_plan adds a role in an app",
+            of_app(WantedApp {
+                roles: Some(vec![role("editor", "editor"), role("reader", "Reader")]),
+                ..app("wiki")
+            }),
+        ),
+        (
+            "apply_plan changes a role in an app",
+            Wanted {
+                allow_remove: false,
+                ..of_app(WantedApp {
+                    roles: Some(vec![role("editor", "Editor")]),
+                    ..app("wiki")
+                })
+            },
+        ),
+        (
+            "apply_plan gives access",
+            of_app(WantedApp {
+                access: Some(vec![
+                    access("staff", Some("editor")),
+                    access("staff", None),
+                    own.clone(),
+                ]),
+                ..app("wiki")
+            }),
+        ),
+        (
+            "apply_plan gives a role",
+            roles(&[(Role::Auditor, &[member])]),
+        ),
+        (
+            "apply_plan adds a member",
+            of_group(WantedGroup {
+                members: Some(
+                    [member, shared, side.admin.membership]
+                        .map(|id| at(Who::Id(id)))
+                        .into(),
+                ),
+                ..group("staff")
+            }),
+        ),
+        (
+            "apply_plan changes who is trusted",
+            checked(WantedFrontCheck {
+                refuse_sent_headers: Some(false),
+                ..WantedFrontCheck::default()
+            }),
+        ),
+        (
+            "apply_plan another host",
+            checked(host("another.example.com")),
+        ),
+        (
+            "apply_plan another proxy key",
+            checked(WantedFrontCheck {
+                proxy_key: Some(at([7; 32])),
+                ..WantedFrontCheck::default()
+            }),
+        ),
+        (
+            "apply_plan another secret",
+            of_app(WantedApp {
+                secret: Some(at([8; 32])),
+                ..app("wiki")
+            }),
+        ),
+        (
+            "apply_plan rules",
+            Wanted {
+                rules: Some(rules(RulesChange {
+                    idle_minutes: Some(9),
+                    ..RulesChange::default()
+                })),
+                ..file("a.toml")
+            },
+        ),
+        (
+            "apply_plan takes access",
+            of_app(WantedApp {
+                access: Some(vec![access("staff", Some("editor"))]),
+                ..app("wiki")
+            }),
+        ),
+        (
+            "apply_plan takes a member",
+            of_group(WantedGroup {
+                members: Some(vec![at(Who::Id(member))]),
+                ..group("staff")
+            }),
+        ),
+        (
+            "apply_plan takes a role",
+            // That of whoever does it, last of all.
+            roles(&[(Admin, &[side.admin.membership]), (Helper, &[])]),
+        ),
+        (
+            "apply_plan turns an app off",
+            of_app(WantedApp {
+                enabled: Some(false),
+                ..app("wiki")
+            }),
+        ),
+        ("apply_plan ends a front check", of_app(app("wiki"))),
+        ("apply_plan removes a group", file("a.toml")),
+    ];
+    for (name, wanted) in plans {
+        let mark = |kind: &str, id: Uuid| {
+            format!(
+                "INSERT INTO managed (organization_id, kind, object_id, file)
+                VALUES ('{}', '{kind}', '{id}', 'a.toml')",
+                side.organization
+            )
+        };
+        fixture.database.run("TRUNCATE managed").await;
+        match name {
+            "apply_plan ends a front check" => {
+                let mark = mark("front_check", side.app.as_uuid());
+                fixture.database.run(mark).await;
+            }
+            "apply_plan removes a group" => {
+                let mark = mark("group", side.group.as_uuid());
+                fixture.database.run(mark).await;
+            }
+            // What was given above, if it was.
+            "apply_plan takes access" => {
+                let given = "DELETE FROM access WHERE role_id IS NULL";
+                fixture.database.run(given).await;
+            }
+            "apply_plan takes a member" => {
+                let admin = side.admin.membership;
+                let added = format!("DELETE FROM group_members WHERE membership_id = '{admin}'");
+                fixture.database.run(added).await;
+            }
+            "apply_plan takes a role" => {
+                let give = format!(
+                    "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+                    VALUES ('{}', '{member}', '{}') ON CONFLICT DO NOTHING",
+                    side.organization,
+                    side.roles.helper.as_uuid()
+                );
+                fixture.database.run(give).await;
+            }
+            _ => {}
+        }
+        // Whoever has ended makes none, and applies one that someone else made.
+        let operator = Acting::operator(side.organization);
+        let plan = walk.store.make_plan(&operator, &wanted, now()).await;
+        let plan = plan.unwrap_or_else(|why| panic!("{name}: {why:?}"));
+        assert_eq!(plan.tells.changes.len(), 1, "{name}: {:?}", plan.tells);
+        let applied = walk.store.apply_plan(walk.by, plan.id, now()).await;
+        walk.did(name, applied).await;
+    }
+}
+
+/// The fixture without its mark, by which another file sets the app.
+async fn unmanaged() -> Fixture {
+    let fixture = Fixture::create().await;
+    fixture.database.run("TRUNCATE managed").await;
+    fixture
+}
+
+async fn plan(fixture: &Fixture, wanted: &Wanted) -> Plan {
+    let by = Acting::operator(fixture.a.organization);
+    let plan = fixture.store.make_plan(&by, wanted, now()).await;
+    plan.unwrap_or_else(|why| panic!("{why:?}"))
+}
+
+fn is_changed<T: std::fmt::Debug>(result: &Result<T>) -> Option<&[String]> {
+    match result {
+        Err(Error::Management(Failure::Plan(PlanFailure::Changed(names)))) => Some(names),
+        _ => None,
+    }
+}
+
+fn is_applied_before<T>(result: &Result<T>) -> bool {
+    let failure = match result {
+        Err(Error::Management(Failure::Plan(failure))) => failure,
+        _ => return false,
+    };
+    matches!(failure, PlanFailure::AlreadyApplied(_))
+}
+
+async fn title(fixture: &Fixture) -> String {
+    let sql = format!(
+        "SELECT title FROM groups WHERE id = '{}'",
+        fixture.a.group.as_uuid()
+    );
+    fixture.database.value(sql).await
+}
+
+/// Refusal (R27): a plan is applied once, however many do it at the same moment.
+#[tokio::test]
+async fn of_50_who_apply_one_plan_at_once_one_does() {
+    let fixture = unmanaged().await;
+    let plan = plan(&fixture, &titled("New")).await;
+    let mut all = JoinSet::new();
+    for _ in 0..50 {
+        let store = fixture.store.clone();
+        let by = Acting::operator(fixture.a.organization);
+        all.spawn(async move { store.apply_plan(&by, plan.id, now()).await });
+    }
+    let results = all.join_all().await;
+    assert_eq!(results.iter().filter(|one| one.is_ok()).count(), 1);
+    assert_eq!(
+        results.iter().filter(|one| is_applied_before(one)).count(),
+        49
+    );
+    let written = "SELECT count(*) FROM audit_log WHERE kind IN ('group_changed', 'plan_applied')";
+    assert_eq!(fixture.database.value(written).await, "2");
+    // What the file asked for is not kept once it is done.
+    let kept = "SELECT count(*) FROM plans WHERE wanted IS NOT NULL AND file = 'a.toml'";
+    assert_eq!(fixture.database.value(kept).await, "0");
+}
+
+/// Refusal (R27): of plans that were made from the same, one is applied, and each of the others was made
+/// for an organization that is not there any more.
+#[tokio::test]
+async fn of_plans_made_from_the_same_one_is_applied() {
+    let fixture = unmanaged().await;
+    let mut plans = Vec::new();
+    for number in 0..20 {
+        plans.push(plan(&fixture, &titled(&format!("Title {number}"))).await.id);
+    }
+    let mut all = JoinSet::new();
+    for id in plans {
+        let store = fixture.store.clone();
+        let by = Acting::operator(fixture.a.organization);
+        all.spawn(async move { store.apply_plan(&by, id, now()).await });
+    }
+    let results = all.join_all().await;
+    let done: Vec<_> = results.iter().filter_map(|one| one.as_ref().ok()).collect();
+    assert_eq!(done.len(), 1);
+    let changed = results.iter().filter_map(is_changed);
+    assert_eq!(
+        changed.filter(|names| *names == ["groups.staff"]).count(),
+        19
+    );
+    let [entry] = done[0].plan.tells.changes.as_slice() else {
+        panic!("{done:?}");
+    };
+    assert_eq!(title(&fixture).await, entry.title);
+}
+
+/// Refusal (R27): a change by someone else at the same moment comes before the plan, which is refused
+/// then, or after it. It is never lost under the plan.
+#[tokio::test]
+async fn a_single_change_beside_a_plan_is_never_lost() {
+    let fixture = unmanaged().await;
+    let by = Acting::operator(fixture.a.organization);
+    let (mut before, mut after) = (0, 0);
+    for round in 0..30 {
+        let made = plan(&fixture, &titled(&format!("Plan {round}"))).await;
+        let change = GroupChange {
+            title: Some(format!("Single {round}")),
+            ..GroupChange::default()
+        };
+        let staff = Ref::Id(fixture.a.group);
+        let single = fixture.store.change_group(&by, &staff, None, &change);
+        let applied = fixture.store.apply_plan(&by, made.id, now());
+        // Whoever is first in line goes first.
+        let (single, applied) = if round % 2 == 0 {
+            tokio::join!(single, applied)
+        } else {
+            let (applied, single) = tokio::join!(applied, single);
+            (single, applied)
+        };
+        assert!(single.is_ok());
+        if applied.is_ok() {
+            after += 1;
+        } else {
+            assert_eq!(is_changed(&applied).unwrap(), ["groups.staff"]);
+            before += 1;
+        }
+        assert_eq!(title(&fixture).await, format!("Single {round}"));
+    }
+    assert_eq!(before + after, 30);
+    assert!(before > 0, "none of the changes came first");
+}
+
+/// Refusal (R27): anything that the plan looked at counts, also what it would not have changed.
+#[tokio::test]
+async fn whatever_a_plan_looked_at_has_to_be_the_same() {
+    let fixture = unmanaged().await;
+    let a = &fixture.a;
+    let gives = of_app(WantedApp {
+        access: Some(vec![access("staff", Some("editor")), access("staff", None)]),
+        ..app("wiki")
+    });
+    let gives = Wanted {
+        allow_remove: false,
+        ..gives
+    };
+    for (change, names) in [
+        // Another member of the group would get it as well.
+        (
+            format!(
+                "INSERT INTO group_members (organization_id, group_id, membership_id)
+                VALUES ('{}', '{}', '{}')",
+                a.organization, a.group, a.admin.membership
+            ),
+            &["groups.staff"][..],
+        ),
+        (
+            format!("UPDATE apps SET disabled_at = now() WHERE id = '{}'", a.app),
+            &["apps.wiki"],
+        ),
+        (
+            format!(
+                "UPDATE oidc_connections SET client_secret_hash = pg_catalog.sha256('x'::bytea) WHERE app_id = '{}'",
+                a.app
+            ),
+            &["apps.wiki"],
+        ),
+        (
+            format!(
+                "UPDATE managed SET file = 'other.toml' WHERE organization_id = '{}'",
+                a.organization
+            ),
+            &["apps.wiki"],
+        ),
+    ] {
+        fixture.database.run("TRUNCATE managed").await;
+        fixture
+            .database
+            .run(format!(
+                "INSERT INTO managed (organization_id, kind, object_id, file)
+                VALUES ('{}', 'app', '{}', 'a.toml')",
+                a.organization, a.app
+            ))
+            .await;
+        let made = plan(&fixture, &gives).await;
+        fixture.database.run(change.clone()).await;
+        let by = Acting::operator(a.organization);
+        let applied = fixture.store.apply_plan(&by, made.id, now()).await;
+        let told: Vec<_> = is_changed(&applied).unwrap().to_vec();
+        assert!(
+            names.iter().all(|name| told.contains(&(*name).to_owned())),
+            "{change}: {told:?}"
+        );
+    }
+    // Someone's name is in what the plan says, and nothing else rests on it.
+    let made = plan(&fixture, &roles(&[(Auditor, &[a.member.membership])])).await;
+    let rename = format!(
+        "UPDATE memberships SET name = 'Other' WHERE id = '{}'",
+        a.member.membership
+    );
+    fixture.database.run(rename).await;
+    let by = Acting::operator(a.organization);
+    let applied = fixture.store.apply_plan(&by, made.id, now()).await;
+    assert_eq!(is_changed(&applied), Some(&[][..]));
+}
+
+/// Refusal (R27): another organization's plan is not found, and nor is one whose hour is over.
+#[tokio::test]
+async fn a_plan_is_there_for_its_organization_and_for_an_hour() {
+    let fixture = unmanaged().await;
+    let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+    let made = plan(&fixture, &titled("New")).await;
+    let not_found = Error::Management(Failure::NotFound(Thing::Plan));
+    let there = inside(store, b, &b.admin).await;
+    let theirs = Acting::operator(b.organization);
+    for by in [&there, &theirs] {
+        let read = store.plan(by, made.id, now()).await;
+        assert_eq!(read.unwrap_err(), not_found);
+        let applied = store.apply_plan(by, made.id, now()).await;
+        assert_eq!(applied.unwrap_err(), not_found);
+    }
+    let by = Acting::operator(a.organization);
+    assert_eq!(made.expires_at - made.created_at, PLAN_LASTS);
+    let later = made.expires_at;
+    let read = store.plan(&by, made.id, later).await;
+    assert_eq!(read.unwrap_err(), not_found);
+    let applied = store.apply_plan(&by, made.id, later).await;
+    assert_eq!(applied.unwrap_err(), not_found);
+    let just = later - time::Duration::SECOND;
+    let read = store.plan(&by, made.id, just).await.unwrap();
+    assert_eq!((&read.tells, read.applied_at), (&made.tells, None));
+    assert!(store.apply_plan(&by, made.id, just).await.is_ok());
+    let read = store.plan(&by, made.id, just).await.unwrap();
+    assert!(read.applied_at.is_some());
+}
+
+/// Refusal (R27): a plan is worth what whoever applies it may do, and not what whoever made it may.
+#[tokio::test]
+async fn a_plan_does_what_the_one_who_applies_it_may() {
+    let fixture = unmanaged().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let admin = inside(store, a, &a.admin).await;
+    set_roles(&fixture, a, a.member.membership, &["helper"]).await;
+    let helper = inside(store, a, &a.member).await;
+    assert_eq!(helper.role(), Helper);
+    let refused = Error::NotAllowed(NotAllowed::Permission);
+
+    let made = store
+        .make_plan(&admin, &titled("New"), now())
+        .await
+        .unwrap();
+    let applied = store.apply_plan(&helper, made.id, now()).await;
+    assert_eq!(applied.unwrap_err(), refused);
+    // Whoever may read makes one, and someone who may applies it.
+    let made = store
+        .make_plan(&helper, &titled("New"), now())
+        .await
+        .unwrap();
+    assert!(store.apply_plan(&admin, made.id, now()).await.is_ok());
+
+    // An admin makes nobody an owner by a plan either, and takes it from nobody.
+    let owner = roles(&[(Owner, &[a.member.membership])]);
+    let made = store.make_plan(&admin, &owner, now()).await.unwrap();
+    assert!(made.tells.needs_owner);
+    let applied = store.apply_plan(&admin, made.id, now()).await;
+    assert_eq!(
+        applied.unwrap_err(),
+        Error::NotAllowed(NotAllowed::AboveOwnRole)
+    );
+    let shorter = Wanted {
+        organization: Some(WantedOrganization {
+            audit_kept_days: Some(30),
+            ..WantedOrganization::default()
+        }),
+        ..file("a.toml")
+    };
+    let made = store.make_plan(&admin, &shorter, now()).await.unwrap();
+    assert!(made.tells.needs_owner);
+    let applied = store.apply_plan(&admin, made.id, now()).await;
+    let by_owner = OrganizationFailure::LogShortenedByOwner;
+    assert_eq!(applied.unwrap_err(), by_owner.into());
+
+    // A role that was taken in between counts, though they are still let in with it.
+    let made = store
+        .make_plan(&admin, &titled("Newer"), now())
+        .await
+        .unwrap();
+    set_roles(&fixture, a, a.admin.membership, &["helper"]).await;
+    let applied = store.apply_plan(&admin, made.id, now()).await;
+    assert_eq!(applied.unwrap_err(), refused);
+    assert_eq!(title(&fixture).await, "New");
+}
+
+/// Gives someone these roles and no others, without asking anybody.
+async fn set_roles(fixture: &Fixture, side: &Side, who: MembershipId, roles: &[&str]) {
+    let roles = roles.join("', '");
+    let sql = format!(
+        "DELETE FROM membership_roles WHERE membership_id = '{who}';
+        INSERT INTO membership_roles (organization_id, membership_id, role_id)
+        SELECT organization_id, '{who}', id FROM roles
+        WHERE organization_id = '{}' AND app_id IS NULL AND key IN ('{roles}')",
+        side.organization
+    );
+    fixture.database.run(sql).await;
+}
+
+/// Refusal: nobody is shut out by a plan who would not be by the same changes one by one, and what is
+/// good only in the end is not refused for its middle.
+#[tokio::test]
+async fn the_last_owner_and_the_rules_are_judged_by_the_end() {
+    let fixture = unmanaged().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let (admin, member) = (a.admin.membership, a.member.membership);
+    set_roles(&fixture, a, admin, &["owner"]).await;
+    // The member signs in with a password alone.
+    let password = format!(
+        "DELETE FROM passkeys WHERE person_id = '{0}'; DELETE FROM second_steps WHERE person_id = '{0}'",
+        a.member.person.as_uuid()
+    );
+    fixture.database.run(password).await;
+    let owner = inside(store, a, &a.admin).await;
+    let by_key = agent(store, a, "pipeline", [9; 32]).await.0;
+    let operator = Acting::operator(a.organization);
+    let other = |change: RulesChange| Wanted {
+        rules: Some(rules(change)),
+        ..roles(&[(Owner, &[member])])
+    };
+    let refused = |by: &Acting, wanted: Wanted| {
+        let (store, by) = (store.clone(), by.clone());
+        async move {
+            let made = store.make_plan(&by, &wanted, now()).await.unwrap();
+            store.apply_plan(&by, made.id, now()).await.unwrap_err()
+        }
+    };
+    // By the rules that stay, the only owner who would be left has no way in.
+    let stays = RulesChange::default();
+    let last = Error::from(NotAllowed::LastOwner);
+    assert_eq!(refused(&owner, other(stays.clone())).await, last);
+    assert_eq!(refused(&operator, other(stays)).await, last);
+    // Nor by rules that only the one who goes can meet.
+    let passkey = RulesChange {
+        methods: Some([Method::Passkey].into()),
+        ..RulesChange::default()
+    };
+    assert_eq!(refused(&owner, other(passkey)).await, last);
+    assert_ne!(by_key.role(), Owner);
+    let held = store.settings(&operator).await.unwrap();
+    assert_eq!(held.version, 1, "nothing of these was done");
+
+    // Rules that let the new owner in come with them, though under the old ones they would be refused.
+    let password = RulesChange {
+        second_step: Some(false),
+        ..RulesChange::default()
+    };
+    let made = store.make_plan(&owner, &other(password), now()).await;
+    let made = made.unwrap();
+    store.apply_plan(&owner, made.id, now()).await.unwrap();
+    let owners = format!(
+        "SELECT string_agg(h.membership_id::text, ' ') FROM membership_roles h
+        WHERE h.role_id = '{}'",
+        a.roles.owner.as_uuid()
+    );
+    assert_eq!(fixture.database.value(owners).await, member.to_string());
+}
+
+/// A key goes back to whoever made it, and does no more than they may. When a plan takes their role, all
+/// else that it does is done first.
+#[tokio::test]
+async fn a_plan_takes_the_role_of_the_one_who_applies_it_last() {
+    let fixture = unmanaged().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let admin = inside(store, a, &a.admin).await;
+    let new = NewKey {
+        agent: "pipeline".to_owned(),
+        role: Some(Admin),
+        expires_at: now() + time::Duration::DAY,
+        may_end_sooner: true,
+        hash: [9; 32],
+    };
+    let made = store.add_key(&admin, &new, None, now()).await.unwrap();
+    assert!(matches!(made, hallkeep_core::Made::Now(_)));
+    let by = decide_key(store, [9; 32], now()).await.unwrap().unwrap();
+    let (own, member) = (a.admin.membership, a.member.membership);
+    set_roles(&fixture, a, member, &["admin", "auditor"]).await;
+    let takes = roles(&[(Admin, &[]), (Auditor, &[own])]);
+    let made = store.make_plan(&by, &takes, now()).await.unwrap();
+    let applied = store.apply_plan(&by, made.id, now()).await.unwrap();
+    let keys: Vec<_> = applied.keys.iter().map(|key| key.role).collect();
+    assert_eq!(
+        keys,
+        [Some(Auditor)],
+        "the key does less, and is told of once"
+    );
+    let again = store.apply_plan(&by, made.id, now()).await;
+    assert!(again.is_err());
+}
+
+fn event(entry: &hallkeep_core::Entry) -> Event {
+    let mut whole: serde_json::Value = serde_json::from_str(&entry.details).unwrap();
+    whole["kind"] = entry.kind.clone().into();
+    serde_json::from_value(whole).unwrap()
+}
+
+/// The log has an entry for each thing that a plan did, by whom, with which key, and in which plan.
+#[tokio::test]
+async fn each_thing_that_a_plan_does_is_in_the_log_under_the_plan() {
+    let fixture = unmanaged().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let (by, key) = agent(store, a, "pipeline", [9; 32]).await;
+    let people = [a.admin.membership, a.member.membership];
+    let wanted = Wanted {
+        groups: vec![
+            WantedGroup {
+                external_id: Some(at("staff-1".to_owned())),
+                members: Some(people.map(|id| at(Who::Id(id))).into()),
+                ..group("new")
+            },
+            WantedGroup {
+                external_id: Some(at(String::new())),
+                ..group("staff")
+            },
+        ],
+        apps: vec![WantedApp {
+            access: Some(vec![access("new", None), access("new", Some("editor"))]),
+            ..app("wiki")
+        }],
+        ..file("a.toml")
+    };
+    let made = store.make_plan(&by, &wanted, now()).await.unwrap();
+    store.apply_plan(&by, made.id, now()).await.unwrap();
+    let operator = Acting::operator(a.organization);
+    let entries = store
+        .entries(&operator, &EntryFilter::default(), PAGE)
+        .await
+        .unwrap()
+        .items;
+    let of_plan: Vec<_> = entries
+        .iter()
+        .filter(|entry| entry.word.plan == Some(made.id))
+        .collect();
+    assert!(of_plan.iter().all(|entry| entry.word.key == Some(key)));
+    let mut told: Vec<_> = of_plan
+        .iter()
+        .map(|entry| match event(entry) {
+            Event::GroupAdded { group } => format!("added {}", group.name),
+            // As it was before the plan took it for the other group.
+            Event::GroupChanged { group, changes } => {
+                format!("{} {:?}", group.name, changes[0].from)
+            }
+            Event::GroupMemberAdded { group, member } => {
+                format!("{} in {}", member.name, group.name)
+            }
+            Event::AccessGiven { app, to, role } => match to {
+                Holder::Group(group) => format!("{} to {} as {role:?}", app.name, group.name),
+                Holder::Person(person) => person.name.clone(),
+            },
+            Event::AccessTaken { from, role, .. } => match from {
+                Holder::Group(group) => format!("taken from {} as {role:?}", group.name),
+                Holder::Person(person) => format!("taken from {} as {role:?}", person.name),
+            },
+            Event::PlanApplied { plan, file } => format!("{file} {}", plan == made.id),
+            other => format!("{other:?}"),
+        })
+        .collect();
+    told.sort();
+    assert_eq!(
+        told,
+        [
+            "a.toml true",
+            "added new",
+            "admin in new",
+            "member in new",
+            "staff \"staff-1\"",
+            "taken from admin as Some(\"editor\")",
+            "taken from staff as Some(\"editor\")",
+            "wiki to new as None",
+            "wiki to new as Some(\"editor\")",
+        ]
+    );
+}
+
+/// What a file sets is marked, and whoever changes it elsewhere hears of it.
+#[tokio::test]
+async fn what_a_file_sets_is_known() {
+    let fixture = unmanaged().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let by = Acting::operator(a.organization);
+    let grant = store
+        .grants(
+            &by,
+            &hallkeep_core::GrantFilter::default(),
+            Page {
+                after: None,
+                limit: 1,
+            },
+        )
+        .await
+        .unwrap()
+        .items[0]
+        .id;
+    let points = [
+        Pointed::Organization,
+        Pointed::Rules,
+        Pointed::Role(Admin),
+        Pointed::Role(Owner),
+        Pointed::Group(Ref::Id(a.group)),
+        Pointed::Group(Ref::Name("staff".to_owned())),
+        Pointed::App(Ref::Id(a.app)),
+        Pointed::App(Ref::Name("wiki".to_owned())),
+        Pointed::FrontCheck(Ref::Id(a.app)),
+        Pointed::AppOfAccess(grant),
+    ];
+    let asked = |store: &Store| {
+        let store = store.clone();
+        async move {
+            let mut files = Vec::new();
+            for point in &points {
+                files.push(store.set_by(&by, point).await.unwrap());
+            }
+            files
+        }
+    };
+    assert!(asked(store).await.iter().all(Option::is_none));
+}
+
+/// A stolen key can apply plans without a pause, each of them a long one, and as many keys as there may
+/// be can do that at once. Whoever ends one of them waits for the plan that is under way and for no
+/// other.
+#[tokio::test]
+async fn plans_do_not_keep_an_admin_from_ending_a_stolen_key() {
+    let fixture = unmanaged().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let operator = Acting::operator(a.organization);
+    let (admin, _) = agent(store, a, "admin", [1; 32]).await;
+    let (_, stolen) = agent(store, a, "stolen", [2; 32]).await;
+    // Each has an app of its own, so that none is refused for what another did, and takes a secret away
+    // from it over and over.
+    let its_app = |number: u8, secret: [u8; 32]| WantedApp {
+        redirect_addresses: Some(at(vec!["https://app.example.com/".to_owned()])),
+        secret: Some(at(secret)),
+        ..app(&format!("app-{number}"))
+    };
+    let apps = Wanted {
+        apps: (0..60).map(|number| its_app(number, [0; 32])).collect(),
+        ..file("all.toml")
+    };
+    let apps = plan(&fixture, &apps).await;
+    store.apply_plan(&operator, apps.id, now()).await.unwrap();
+    fixture.database.run("TRUNCATE managed").await;
+    slow(&fixture, 0.3).await;
+    let mut all = JoinSet::new();
+    for number in 0..60_u8 {
+        let name = format!("k{number}");
+        let (by, _) = agent(store, a, &name, [100 + number; 32]).await;
+        let store = store.clone();
+        all.spawn(async move {
+            for on in 1_u32.. {
+                let mut secret = [0; 32];
+                secret[..4].copy_from_slice(&on.to_be_bytes());
+                let wanted = Wanted {
+                    apps: vec![its_app(number, secret)],
+                    ..file(&format!("{number}.toml"))
+                };
+                let made = store.make_plan(&by, &wanted, now()).await.unwrap();
+                let _ = store.apply_plan(&by, made.id, now()).await;
+            }
+        });
+    }
+    // The line is full of them.
+    let turns = store.turns.clone();
+    let here = a.organization.as_uuid();
+    let begun = std::time::Instant::now();
+    while turns.plans_waiting(here) < 20 {
+        assert!(begun.elapsed().as_secs() < 60, "no line forms");
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    let applied = "SELECT count(*) FROM audit_log WHERE kind = 'plan_applied'";
+    let before: u32 = fixture.database.value(applied).await.parse().unwrap();
+    let ended = store.end_key(&admin, stolen, now()).await;
+    let after: u32 = fixture.database.value(applied).await.parse().unwrap();
+    assert!(ended.is_ok(), "{ended:?}");
+    // The one under way, one more that began while the end was let in, and one while this was counted.
+    assert!(after - before <= 3, "{} plans went first", after - before);
+    all.shutdown().await;
+}
+
+/// Whatever is written about a plan takes this many seconds.
+async fn slow(fixture: &Fixture, seconds: f64) {
+    let sql = format!(
+        "CREATE OR REPLACE FUNCTION public.slow() RETURNS trigger LANGUAGE plpgsql AS
+            $$ BEGIN PERFORM pg_sleep({seconds}); RETURN NULL; END $$;
+        CREATE OR REPLACE TRIGGER slow AFTER INSERT ON managed
+            FOR EACH STATEMENT EXECUTE FUNCTION public.slow()"
+    );
+    fixture.database.run(sql).await;
+}
+
+/// One plan alone can be longer than an end may wait. It makes room then, does nothing of what it began,
+/// and can be applied again. One that nobody waits for ends by itself before another copy of the program
+/// has given up on it.
+#[tokio::test]
+async fn a_long_plan_makes_room_for_an_end() {
+    let fixture = unmanaged().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let operator = Acting::operator(a.organization);
+    let (_, stolen) = agent(store, a, "stolen", [2; 32]).await;
+    let made = plan(&fixture, &titled("New")).await;
+    // Longer than an end waits for its turn, and no statement is that long.
+    fixture
+        .database
+        .run(
+            "CREATE FUNCTION public.slow() RETURNS trigger LANGUAGE plpgsql AS
+                $$ BEGIN PERFORM pg_sleep(3.5); RETURN NULL; END $$;
+            CREATE TRIGGER slow_groups AFTER UPDATE ON groups
+                FOR EACH STATEMENT EXECUTE FUNCTION public.slow();
+            CREATE TRIGGER slow_marks AFTER INSERT ON managed
+                FOR EACH STATEMENT EXECUTE FUNCTION public.slow();
+            CREATE TRIGGER slow_log AFTER INSERT ON audit_log
+                FOR EACH STATEMENT WHEN (pg_trigger_depth() = 0)
+                EXECUTE FUNCTION public.slow()",
+        )
+        .await;
+    let alone = store.apply_plan(&operator, made.id, now()).await;
+    let too_long = Error::from(PlanFailure::TooLong);
+    assert_eq!(alone.unwrap_err(), too_long);
+    fixture
+        .database
+        .run("DROP TRIGGER slow_log ON audit_log")
+        .await;
+
+    let applies = {
+        let (store, by) = (store.clone(), operator.clone());
+        tokio::spawn(async move { store.apply_plan(&by, made.id, now()).await })
+    };
+    fixture.database.until_one_sleeps().await;
+    let ended = store.end_key(&operator, stolen, now()).await;
+    assert!(ended.is_ok(), "{ended:?}");
+    assert_eq!(applies.await.unwrap().unwrap_err(), Error::Busy);
+    assert_eq!(title(&fixture).await, "Staff");
+
+    let quick = "DROP TRIGGER slow_groups ON groups; DROP TRIGGER slow_marks ON managed";
+    fixture.database.run(quick).await;
+    assert!(store.apply_plan(&operator, made.id, now()).await.is_ok());
+    assert_eq!(title(&fixture).await, "New");
+}
+
+/// One who plans without a pause keeps no more than so many.
+#[tokio::test]
+async fn only_so_many_plans_of_one_wait() {
+    let fixture = unmanaged().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let other = agent(store, a, "other", [1; 32]).await.0;
+    let others = store
+        .make_plan(&other, &titled("New"), now())
+        .await
+        .unwrap();
+    let mut plans = Vec::new();
+    for _ in 0..MOST_PLANS + 2 {
+        plans.push(plan(&fixture, &titled("New")).await.id);
+    }
+    let by = Acting::operator(a.organization);
+    let mut there = Vec::new();
+    for id in &plans {
+        there.push(store.plan(&by, *id, now()).await.is_ok());
+    }
+    assert_eq!(there.iter().filter(|there| **there).count(), 20);
+    assert!(!there[0] && !there[1] && there[2]);
+    assert!(store.plan(&by, others.id, now()).await.is_ok());
+}
+
+/// An app that is turned off by a plan is off for the other organizations that it is open to, and their
+/// logs say so, as when it is done alone.
+#[tokio::test]
+async fn other_organizations_are_told_what_a_plan_takes_from_them() {
+    let fixture = unmanaged().await;
+    let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+    fixture
+        .open_app(a.app, a.organization, b.organization)
+        .await;
+    let there = Acting::operator(b.organization);
+    let to = Holder::Person(b.member.membership);
+    store
+        .grant(&there, &Ref::Id(a.app), &to, None, None, now())
+        .await
+        .unwrap();
+    let off = of_app(WantedApp {
+        enabled: Some(false),
+        ..app("wiki")
+    });
+    let made = plan(&fixture, &off).await;
+    let by = Acting::operator(a.organization);
+    store.apply_plan(&by, made.id, now()).await.unwrap();
+    let there = store.entries(&there, &EntryFilter::default(), PAGE).await;
+    let last = &there.unwrap().items[0];
+    assert!(matches!(event(last), Event::AppChanged { app, .. } if app.id == a.app));
+    assert_eq!(last.word.plan, None, "a plan is of the one that made it");
+    // As for one that is changed alone.
+    let on = AppChange {
+        enabled: Some(true),
+        ..AppChange::default()
+    };
+    let wiki = Ref::Id(a.app);
+    let on = store.change_app(&by, &wiki, None, &on, now()).await;
+    assert!(on.unwrap().enabled);
+}

@@ -76,7 +76,7 @@ pub struct Wanted {
     pub opened_apps: Vec<WantedOpenedApp>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WantedOrganization {
     pub spot: Spot,
     /// Which organization the file is for. It renames nothing.
@@ -85,7 +85,7 @@ pub struct WantedOrganization {
     pub audit_kept_days: Option<u16>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WantedRules {
     pub spot: Spot,
     pub change: RulesChange,
@@ -98,7 +98,7 @@ pub struct WantedRole {
     pub people: Vec<At<Who>>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WantedGroup {
     pub spot: Spot,
     pub name: String,
@@ -108,7 +108,7 @@ pub struct WantedGroup {
     pub members: Option<Vec<At<Who>>>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WantedApp {
     pub spot: Spot,
     pub name: String,
@@ -151,7 +151,7 @@ pub struct WantedAccess {
     pub role: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WantedFrontCheck {
     pub spot: Spot,
     pub host: Option<At<String>>,
@@ -304,9 +304,10 @@ pub enum Step {
     TakeMembers(GroupId, Vec<MembershipId>),
     RemoveAppRole(AppId, RoleId),
     RemoveGroup(GroupId),
-    TakeRole(MembershipId, Role),
-    /// Last, so that who can still come in is judged by who is an owner then.
+    /// Before a role is taken from anyone, and after it is given. So both are judged by the rules and the
+    /// owners that there are in the end.
     ChangeRules(RulesChange),
+    TakeRole(MembershipId, Role),
 }
 
 impl Step {
@@ -394,8 +395,8 @@ impl Step {
             Self::TakeMembers(..) => 18,
             Self::RemoveAppRole(..) => 19,
             Self::RemoveGroup(_) => 20,
-            Self::TakeRole(..) => 21,
-            Self::ChangeRules(_) => 22,
+            Self::ChangeRules(_) => 21,
+            Self::TakeRole(..) => 22,
         }
     }
 }
@@ -611,6 +612,8 @@ pub enum PlanFailure {
     /// These were changed since the plan was made. Empty when it is only that this version of Hallkeep
     /// makes something else of the same file.
     Changed(Vec<String>),
+    /// It was not done after a time that an organization can be held for.
+    TooLong,
 }
 
 /// What the API needs of the database for them.
