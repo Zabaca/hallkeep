@@ -62,7 +62,7 @@ Nine login servers published 309 security advisories in three years. The largest
 
 ## Amended 2026-12-25: how an app is told
 
-- **An app that answers is there, whatever it says.** What it refuses is asked about once more after an hour and then given up, and holds up nothing else. Only silence (no connection, no answer in time, or an answer that says that something is wrong with the app or that it is asked too much) has all that goes there wait, a quarter of an hour at most.
+- **An app that answers is there, whatever it says.** What it refuses is asked again about a minute, an hour, six hours and a day later and then given up, and holds up nothing else: what refuses can be a proxy in front of an app that is away. Only silence (no connection, no answer in time, or an answer that says that something is wrong with the app or that it is asked too much) has all that goes there wait, a quarter of an hour at most. What was never tried goes first, and waits a minute at most.
 - **Nothing is given up before it was tried.** What an app was silent about is given up after a day.
-- **An app is told where it wants to be told by then,** and not where it was when the sign-in ended. What was known at that time counts only when the app is gone.
+- **An app is told where it wants to be told by then,** and not where it was when the sign-in ended. When the app is gone, it is told at the last address it had.
 - **What nobody ended is removed too:** once a sign-in can lead to nothing any more, upkeep takes it away, in portions.

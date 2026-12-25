@@ -54,10 +54,11 @@ Built 2026-12-24. An app that is set to have refresh tokens keeps someone signed
 | Grafana | It asks again when its token is over. With the membership ended, the next request to it after that was refused |
 | Two copies of the program, 20 sign-ins to one app and 12 to one that never answers, all ended by one sign-out | the first app heard of each of its 20 once, and the other's 12 were still waiting |
 | A code given just before signing out | refused |
-| Taking access away among 10,000 and among 100,000 people | the table below |
-| 60 times an app removed while someone opens it, each a little later | they are told that something changed. Before, some were answered as a fault of Hallkeep's (500) |
+| Taking access away among 2,000 to 100,000 people, and in 3000 organizations | below |
+| An app removed while someone opens it, stopped at each place where the two can meet | they are told that something changed. After the second round 30 of 1,896 openings were still answered as a fault of Hallkeep's (500), though this Result said otherwise: the database refused the row with the id that an app knows a person by, and the row with the sign-in behind a front check could be refused the same way. Two tests hold them now |
 | The upgrade over a filled database, with a login that is no superuser | 0009 changes no row that is there. Whoever was signed in to an app before it signs in once more |
 | 20 ends that an app refuses, and one that it takes | the good one was taken in under a minute of the test's clock. Before, never |
+| An end that an app can take, behind 20 and behind 60 that it answers with 500 | told within 20 minutes and within an hour of the test's clock, and within a minute when those had been tried before. Before, 3.3 hours behind 20 and 23 behind 100 |
 | 20 ends at an address where nobody listens, and then the right address | all told in 6 seconds, and at the new one |
 | An app that was silent for 3, 4 and 9 hours | told at most 15 minutes after it was well, and everything that waited within a minute of that |
 | 20 organizations with 20 silent apps each, and 20 with one app that takes 9.5 seconds | another organization's app was told after 10 seconds. Before, not in 200 and in 300 |
@@ -65,19 +66,23 @@ Built 2026-12-24. An app that is set to have refresh tokens keeps someone signed
 | Asking for work with 500,000 jobs waiting | about 20 ms, and 0.84 s before the review |
 | Mutants, in CI | 237 on this ticket's lines: 183 caught, 54 did not compile. In the first run four survived (whose a refused token is said to be, when scopes are compared, and the last moment of the 30 seconds), and at least six ran into the time limit, because a test waited without end for someone who never came. Each is noticed now |
 
-**What it costs to take access away,** on a Mac, until the change is done but for its entry in the log. 100 groups with 10 for each person, 40 apps, an admission for each person and app. Somebody else opened an app meanwhile and waited for no lock, and the refresh token was refused after each. Before, each of these took 15 seconds with 10,000 people and was then given up.
+**What it costs to take a grant away,** on a Mac, the first call on a fresh connection, in an organization with 40 apps, 50 groups, 5 of them for each person, and one group that everybody is in. Measured once, with 5, 10 and 40 apps opened by each person, each with fresh statistics and with none at all: the lowest and the highest of the six.
 
-| Change | 10,000 people | 100,000 people, measured once |
-|---|---|---|
-| One person's grant | 34 ms | 95 ms |
-| One member out of a group | 19 ms | 18 ms |
-| The grant of a group that everybody is in | 152 ms | 2.96 s |
-| A group of a tenth of them, with four apps | 251 ms | 3.38 s |
-| An app turned off | 20 ms | 36 ms |
-| An app removed | 22 ms | 40 ms |
-| A membership ended | 19 ms | 20 ms |
+| People | The grant of the group of all | Of a group of a tenth | Of one person |
+|---|---|---|---|
+| 2,000 | 63 to 99 ms | 36 to 62 ms | 9 to 16 ms |
+| 5,000 | 136 to 176 ms | 68 to 84 ms | 8 to 12 ms |
+| 10,000 | 265 to 473 ms | 150 to 249 ms | 6 to 12 ms |
+| 100,000, 5 and 10 apps opened | 3.3 to 4.3 s | 1.5 to 2.0 s | 8 to 10 ms |
+| 100,000, 40 apps opened (4 million admissions) | 7.1 to 7.9 s | 1.5 to 2.0 s | 8 to 10 ms |
+
+Until the third look this held only where everybody had opened every app, which was the one shape that was measured. With 5,000 people who had opened 10 of the 40 apps, Postgres took another plan, compared every admission with every member and was given up after 15 s, with nothing saved. Now the function goes from the members to each one's admission by its index, written so that Postgres has no other way to choose, and the other functions of 0009 the same. The test counts the rows that are read, in two shapes, with and without statistics, on fresh connections; the function from before reads 1,001,000 admissions there.
 
 A group's grant has a row to change for each member who loses the app. A mark that covers them all, as for an app, would have to know who has another way in.
+
+The other changes, measured in the second round with 10,000 and with 100,000 people: one member out of a group 19 and 18 ms, a membership ended 19 and 20 ms, an app turned off 20 and 36 ms, an app removed 22 and 40 ms. They were not measured again. Somebody else opened an app meanwhile and waited for no lock.
+
+**An app that 3000 other organizations have,** one person signed in to it in each, measured once: its role removed 0.94 s, the app turned off 0.82 s. Everybody was out when that was answered, and each of the 3000 was then told of once.
 
 **An answer that was lost.** The next refresh token is not drawn at random: it is an HMAC of the last one, with a salt that is stored beside the hash of the last one. When the same token comes again within 30 seconds, and the next one has not been used, the app gets the next one once more. Nothing that could be used is stored for that: the salt is worth nothing without the token, and the token alone nothing without the salt. Later than that, or when the next one was used, it counts as replayed, and the sign-in to the app ends.
 
@@ -95,8 +100,8 @@ A group's grant has a row to change for each member who loses the app. A mark th
 - *Signing out after days away* ends the sign-ins that this browser's session began, also when that session is over by its time. The page then asks without saying who it was, since whoever sits there now has shown nothing. The session is kept for that for as long as such a sign-in is there.
 - *The public half of a signing key stays for good,* so that an ID token is known however old it is. The private half goes when it always did.
 - *Redirects are not followed* when an app is told something, so there is none to check. The address is checked after the name is looked up, in every way that an address can be written, and no proxy is used. `HALLKEEP_OUTGOING_NETWORKS` names what else may be reached.
-- *A job is done at least once.* A copy has it for two minutes. If it stops after telling the app and before saying so, the app is told twice. What goes to one app is one line, and a silence has all of it wait, for 10 seconds at first and a quarter of an hour at most. An answer that refuses is that job's own: it is tried once more after an hour and then given up, and the others go on. No connection, no answer in time, 5xx and 429 are a silence; every other answer is a refusal, a redirect too. Nothing is given up without a try, and an app is told at the address it has by then. Of a copy's 32 places one kind of work has at most 16, one organization's apps 8 and one line 4, whoever has the least goes first, then the organization whose last turn is the longest ago, and lines that failed the last time go last, one job at a time and 8 at most. So neither an app that never answers nor an organization with a hundred of them holds up anyone else, nor a letter.
-- *An app that cannot be told is named,* with what is wrong in plain words and since when: in the program's log each time, in the audit log of the organization it belongs to from the second silence in a row, and when it is given up also in that of each organization whose people they were. Nothing more is said of the network than that an address is not public.
+- *A job is done at least once.* A copy has it for two minutes. If it stops after telling the app and before saying so, the app is told twice. What goes to one app is one line, and a silence has all of it wait, for 10 seconds at first and a quarter of an hour at most. What was never tried goes before what was, and waits a minute at most in a line that was silent, since that is the best sign of whether the app is there. An answer that refuses is that job's own: it is tried again about a minute, an hour, six hours and a day after the first and then given up, and the others go on. So an app that is away behind a proxy that answers 404 or sends to a sign-in page is told when it is back. No connection, no answer in time, 5xx, 408, 425 and 429 are a silence; every other answer is a refusal, a redirect too. Nothing is given up without a try. An app is told at the address it has by then, and one that was removed at the last one it had. Of a copy's 32 places one kind of work has at most 16, one organization's apps 8 and one line 4, whoever has the least goes first, then the organization whose last turn is the longest ago, and lines that failed the last time go last, one job at a time and 8 at most. So neither an app that never answers nor an organization with a hundred of them holds up anyone else, nor a letter.
+- *An app that cannot be told is named,* with what is wrong in plain words and since when: in the audit log of the organization it belongs to from the second silence in a row, and when it is given up also in that of each organization whose people they were. What is given up is counted for an hour and is one entry for an app, with how many it were and the number of the first. The program's log has one line at once and one with the count when the hour is over. Before, an app that refused 100,000 ends made as many entries. Nothing more is said of the network than that an address is not public.
 - *No more than 256 KiB is read* of what an app answers, certificates and any number of answers like `103` included. The library that was used has no such limit, so `outgoing.rs` makes the connection itself, with hyper and rustls.
 - *A salt goes when the 30 seconds are over,* within ten seconds of it, and the one before as soon as the next token is used.
 - *A code or refresh token that belongs to nobody is not written down* and gets no number, since anybody can make them up without end. When 10b's counted refusals are in, it can be one entry with a count. A wrong `grant_type`, a refresh token that ran out and another app's token still write one each, which anybody can cause with the id of an app that has no secret: that is left to 10b's counting too.
@@ -121,6 +126,7 @@ A group's grant has a row to change for each member who loses the app. A mark th
 
 **Left**
 
+- Upkeep removes at most 100 portions of a kind in one go. What is left goes with the next, ten minutes later.
 - To ask for work with 50,000 lines waiting takes 0.7 s, since it looks at the first of each.
 - With very many organizations whose apps are slow the wait of another grows with their number. 13's spec has it, because 13 makes a second organization possible.
 - An app that got no answer for longer than 30 seconds, because Hallkeep or its database was away after the token was used up, is taken for a replay and has to send the person to sign in again.
