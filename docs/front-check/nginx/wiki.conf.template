@@ -77,13 +77,8 @@ server {
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Original-URL https://$server_name$request_uri;
         proxy_set_header X-Original-Method $request_method;
+        # The other headers of the visitor go along. When one of them says who they are, Hallkeep refuses.
         proxy_set_header Hallkeep-Proxy-Key "${HALLKEEP_PROXY_KEY}";
-        proxy_set_header Hallkeep-Person "";
-        proxy_set_header Hallkeep-Name "";
-        proxy_set_header Hallkeep-Email "";
-        proxy_set_header Hallkeep-Groups "";
-        proxy_set_header Hallkeep-Roles "";
-        proxy_set_header Hallkeep-Token "";
     }
 
     # Whoever opens a page is sent to sign in, and a program is told that it is not signed in.

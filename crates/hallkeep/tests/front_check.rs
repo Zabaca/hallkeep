@@ -839,7 +839,7 @@ async fn nobody_is_sent_anywhere_but_to_the_app() {
         // `onward` holds it against the app's own origin with the path right behind it.
         let there = Url::parse(page.header("location")).unwrap();
         assert_eq!(there.host_str(), Some("wiki.example.com"), "{to}");
-        assert_eq!(page.header("set-cookie").contains("evil"), false);
+        assert!(!page.header("set-cookie").contains("evil"));
         assert!(wiki.onward(&page).starts_with('/'), "{to}");
         if !to.contains('\\') {
             assert_eq!(wiki.onward(&page), ends_at, "{to}");
@@ -983,7 +983,7 @@ async fn when_something_of_ours_breaks_nobody_is_let_through() {
     struct NoPages;
     impl hallkeep_front_check::Pages for NoPages {
         fn over(&self, _: &axum::http::HeaderMap) -> axum::response::Response {
-            unreachable!()
+            panic!("no page is asked for")
         }
     }
     let (_none, keys) = tokio::sync::watch::channel(None);

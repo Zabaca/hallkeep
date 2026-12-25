@@ -1,5 +1,5 @@
-# The image for both kinds of processor, started with compose.yaml, and a real Grafana behind it
-# (scripts/test-containers). It is published nowhere. Unlike ci.yml it also runs when only console/
+# The image for both kinds of processor, started with compose.yaml, with a real Grafana behind it, and
+# the front check behind four real proxies (scripts/test-containers). It is published nowhere. Unlike ci.yml it also runs when only console/
 # changed, because the console is in the image. Actions are pinned by commit, because a tag can be
 # moved to other code.
 name: containers

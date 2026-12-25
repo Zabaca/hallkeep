@@ -222,7 +222,9 @@ fn command_for(request: &str) -> Option<String> {
         ("GET", ["keys"]) => "hallkeep key list".to_owned(),
         ("POST", ["access"]) => "hallkeep access grant".to_owned(),
         ("POST", ["apps", app, "secret"]) => format!("hallkeep app new-secret {app}"),
-        ("POST", ["apps", app, "front-check"]) => format!("hallkeep front-check add {app}"),
+        ("POST", ["apps", app, "front-check"]) => {
+            format!("hallkeep front-check add {app} --host HOST")
+        }
         ("POST", ["apps", app, "front-check", "proxy-key"]) => {
             format!("hallkeep front-check new-key {app}")
         }
