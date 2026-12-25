@@ -31,7 +31,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 15b | The front check keeps the idle limit; whose host it is | 15, 10b, 14 | todo |
 | 16 | Configuration files: export, plan, apply | 14 | review |
 | 17 | Agent keys, approval, MCP | 14 | todo |
-| 18 | Sign-in explainer and test sign-in | 11, 14 | todo |
+| 18 | Sign-in explainer and test sign-in | 11, 14 | doing |
 | | **3. Console** | | |
 | 20 | Three design directions, one chosen | 00 | merged |
 | 21a | The console's kit: tokens, frame, parts | 20 | merged |
