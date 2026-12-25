@@ -288,9 +288,9 @@ impl SessionRow {
 
     /// Whether what the person proved by means of their own is enough for each of these rules, and
     /// since when. An organization that takes nothing but its own outside login is not asked, since
-    /// no means of theirs opens it. When none is left, the usual rules are. They also stand in for
-    /// rules that nobody can meet, or one organization's mistake would keep a person from taking a
-    /// stolen passkey away.
+    /// no means of theirs opens it. When none is left, the usual rules are. The usual also stands in
+    /// for a single rule that nobody can meet, or one organization's mistake would keep a person from
+    /// taking a stolen passkey away.
     pub(crate) fn fully_signed_in(
         &self,
         rules: &[Rules],
@@ -390,13 +390,14 @@ fn counted(
         .filter(|proof| !proof.is_sign_in())
         .map(|proof| proof.at)
         .max();
+    let methods = rules.opened_by();
     let allowed: Vec<_> = proofs
         .iter()
         .filter_map(|proof| Some((proof.proven.signed_in_by()?, proof.at)))
-        .filter(|(method, _)| rules.methods.contains(method))
+        .filter(|(method, _)| methods.contains(method))
         .collect();
     if allowed.is_empty() {
-        return Err(Missing::Method(rules.methods.clone()));
+        return Err(Missing::Method(methods));
     }
     let since = allowed
         .into_iter()
@@ -816,10 +817,11 @@ mod tests {
         let ask = |methods: &[Method]| Some(Missing::Method(methods.iter().copied().collect()));
         let alone = || rules(&[Password], false);
         let only_outside = || rules(&[OutsideLogin], false);
-        let no_idle = || Rules {
+        let no_idle = |rules| Rules {
             idle_minutes: 0,
-            ..usual()
+            ..rules
         };
+        let no_method = || rules(&[], false);
         for (proven, rules, expected) in [
             (vec![PASSKEY], vec![], None),
             (vec![PASSWORD, TOTP], vec![], None),
@@ -845,13 +847,29 @@ mod tests {
             ),
             (vec![PASSWORD], vec![only_outside(), alone()], None),
             (vec![PASSKEY], vec![only_outside()], None),
-            // Rules that nobody can meet keep nobody from their own means: the usual stand in.
-            (vec![PASSKEY], vec![Rules::unreadable()], None),
-            (vec![PASSKEY], vec![no_idle()], None),
+            // A rule that nobody can meet keeps nobody from their own means: the usual stands in.
+            (vec![PASSKEY], vec![no_method()], None),
+            (vec![PASSWORD, TOTP], vec![usual(), no_method()], None),
             (
                 vec![PASSWORD],
-                vec![alone(), Rules::unreadable()],
+                vec![alone(), no_method()],
                 Some(Missing::SecondStep),
+            ),
+            (vec![PASSWORD, TOTP], vec![no_idle(usual())], None),
+            (vec![PASSWORD], vec![no_idle(alone())], None),
+            // It does not undo the others.
+            (
+                vec![PASSWORD, TOTP],
+                vec![no_idle(rules(&[Passkey], true))],
+                ask(&[Passkey]),
+            ),
+            (vec![PASSKEY], vec![no_idle(rules(&[Passkey], true))], None),
+            // Nobody knows what these asked for, so it takes the strongest.
+            (vec![PASSKEY], vec![Rules::unreadable()], None),
+            (
+                vec![PASSWORD, TOTP],
+                vec![usual(), Rules::unreadable()],
+                ask(&[Passkey]),
             ),
             // An organization's word is no means of the person's own.
             (vec![outside], vec![], Some(Missing::AnotherWay)),

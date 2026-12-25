@@ -194,18 +194,20 @@ pub enum AppCommand {
         /// there
         #[arg(long)]
         groups_in_id_token: bool,
-        /// Where the page with a person's apps leads. Without it the app is not on that page
+        /// Where the page with a person's apps leads. Without it the app is not on that page. Not
+        /// yet: it is saved, and nothing comes of it
         #[arg(long = "launch", value_name = "ADDRESS")]
         launch_address: Option<String>,
         /// Give the app a refresh token when it asks for one, for what it does while nobody is
-        /// there
+        /// there. Not yet: it is saved, and nothing comes of it
         #[arg(long)]
         offline_access: bool,
-        /// Let that token go on working when the person signs out of Hallkeep
+        /// Let that token go on working when the person signs out of Hallkeep. Not yet: it is saved,
+        /// and nothing comes of it
         #[arg(long, requires = "offline_access")]
         outlasts_sign_out: bool,
         /// Where to tell the app that someone signed out. Its documentation calls it back-channel
-        /// logout
+        /// logout. Not yet: it is saved, and nothing comes of it
         #[arg(long = "tell-sign-out", value_name = "ADDRESS")]
         tell_sign_out_address: Option<String>,
         #[command(flatten)]
@@ -260,16 +262,20 @@ pub struct AppToChange {
     /// Whether the ID token names the person's groups and roles too
     #[arg(long, value_name = "true|false")]
     pub groups_in_id_token: Option<bool>,
-    /// Where the page with a person's apps leads. Empty text takes the app off that page
+    /// Where the page with a person's apps leads. Empty text takes the app off that page. Not yet:
+    /// it is saved, and nothing comes of it
     #[arg(long = "launch", value_name = "ADDRESS")]
     pub launch_address: Option<String>,
-    /// Whether the app gets a refresh token when it asks for one
+    /// Whether the app gets a refresh token when it asks for one. Not yet: it is saved, and nothing
+    /// comes of it
     #[arg(long, value_name = "true|false")]
     pub offline_access: Option<bool>,
-    /// Whether that token goes on working when the person signs out of Hallkeep
+    /// Whether that token goes on working when the person signs out of Hallkeep. Not yet: it is
+    /// saved, and nothing comes of it
     #[arg(long, value_name = "true|false")]
     pub outlasts_sign_out: Option<bool>,
-    /// Where to tell the app that someone signed out. With empty text it is no longer told
+    /// Where to tell the app that someone signed out. With empty text it is no longer told. Not yet:
+    /// it is saved, and nothing comes of it
     #[arg(long = "tell-sign-out", value_name = "ADDRESS")]
     pub tell_sign_out_address: Option<String>,
     #[command(flatten)]

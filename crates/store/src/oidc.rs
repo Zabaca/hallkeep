@@ -700,11 +700,7 @@ mod tests {
                     Ok(())
                 }
                 Self::Membership => {
-                    let end = store.in_organization(a.organization, |tx| async {
-                        let tx = tx.end_membership(&operator, me.membership, now()).await?;
-                        Ok((tx, ()))
-                    });
-                    end.await
+                    crate::testing::end_membership(store, &operator, me.membership).await
                 }
                 Self::Access => {
                     let id = format!("SELECT id FROM access WHERE group_id = '{}'", a.group);

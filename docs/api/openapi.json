@@ -223,7 +223,7 @@
             "type": "string"
           },
           "launch_address": {
-            "description": "Where the page with a person's apps leads. Without one the app is not on that page.",
+            "description": "Where the page with a person's apps leads. Without one the app is not on that page.\nNot yet: it is saved, and nothing comes of it.",
             "example": "https://grafana.example.com/",
             "type": [
               "string",
@@ -325,7 +325,7 @@
         },
         "properties": {
           "launch_address": {
-            "description": "Where the page with a person's apps leads. Without one the app is not on that page.",
+            "description": "Where the page with a person's apps leads. Without one the app is not on that page.\nNot yet: it is saved, and nothing comes of it.",
             "maxLength": 2000,
             "type": "string"
           },
@@ -364,7 +364,7 @@
             "type": "boolean"
           },
           "launch_address": {
-            "description": "Null takes the app off the page with a person's apps.",
+            "description": "Null takes the app off the page with a person's apps.\nNot yet: it is saved, and nothing comes of it.",
             "maxLength": 2000,
             "type": [
               "string",
@@ -1303,12 +1303,12 @@
             "type": "array"
           },
           "offline_access": {
-            "description": "Whether the app gets a refresh token when it asks for one (`offline_access`).",
+            "description": "Whether the app gets a refresh token when it asks for one (`offline_access`).\nNot yet: it is saved, and nothing comes of it.",
             "example": false,
             "type": "boolean"
           },
           "outlasts_sign_out": {
-            "description": "Whether that token goes on working when the person signs out of Hallkeep.",
+            "description": "Whether that token goes on working when the person signs out of Hallkeep.\nNot yet: it is saved, and nothing comes of it.",
             "example": false,
             "type": "boolean"
           },
@@ -1332,7 +1332,7 @@
             "type": "array"
           },
           "tell_sign_out_address": {
-            "description": "Where the app is told that someone signed out, without their browser (back-channel logout).",
+            "description": "Where the app is told that someone signed out, without their browser (back-channel logout).\nNot yet: it is saved, and nothing comes of it.",
             "example": null,
             "type": [
               "string",
@@ -1369,11 +1369,11 @@
             "type": "array"
           },
           "offline_access": {
-            "description": "Whether it gets a refresh token when it asks for one. Without this, false.",
+            "description": "Whether it gets a refresh token when it asks for one. Without this, false.\nNot yet: it is saved, and nothing comes of it.",
             "type": "boolean"
           },
           "outlasts_sign_out": {
-            "description": "Whether that token goes on working when the person signs out of Hallkeep. Without this,\nfalse.",
+            "description": "Whether that token goes on working when the person signs out of Hallkeep. Without this,\nfalse.\nNot yet: it is saved, and nothing comes of it.",
             "type": "boolean"
           },
           "pkce_required": {
@@ -1394,7 +1394,7 @@
             "type": "array"
           },
           "tell_sign_out_address": {
-            "description": "Where it is told that someone signed out, which its documentation calls back-channel logout.",
+            "description": "Where it is told that someone signed out, which its documentation calls back-channel logout.\nNot yet: it is saved, and nothing comes of it.",
             "maxLength": 2000,
             "type": "string"
           }
@@ -1419,9 +1419,11 @@
             "type": "array"
           },
           "offline_access": {
+            "description": "Not yet: it is saved, and nothing comes of it.",
             "type": "boolean"
           },
           "outlasts_sign_out": {
+            "description": "Not yet: it is saved, and nothing comes of it.",
             "type": "boolean"
           },
           "pkce_required": {
@@ -1437,7 +1439,7 @@
             "type": "array"
           },
           "tell_sign_out_address": {
-            "description": "With null it is no longer told.",
+            "description": "With null it is no longer told.\nNot yet: it is saved, and nothing comes of it.",
             "maxLength": 2000,
             "type": [
               "string",

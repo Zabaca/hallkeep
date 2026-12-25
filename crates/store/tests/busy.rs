@@ -14,7 +14,7 @@ use hallkeep_core::{
     PendingRequest, PersonId, Ref, Role, SessionId, Sessions, SignedInBy, Through, Waiting,
     decide_access, decide_again, decide_inside, decide_key,
 };
-use hallkeep_store::testing::{Fixture, Side};
+use hallkeep_store::testing::{Fixture, Side, end_membership};
 use hallkeep_store::{Error, Result, Store};
 use sqlx::{AssertSqlSafe, Executor};
 use time::OffsetDateTime;
@@ -504,14 +504,7 @@ async fn used_session_is_over(how: &str) -> bool {
     let ended = if how == "signing out" {
         store.end_session(thief.person, thief.session, now).await
     } else {
-        let ended = store.in_organization(a.organization, |tx| {
-            let by = &by;
-            async move {
-                let tx = tx.end_membership(by, a.member.membership, now).await?;
-                Ok((tx, ()))
-            }
-        });
-        ended.await
+        end_membership(&store, &by, a.member.membership).await
     };
     let took = started.elapsed();
     println!("{how} while the session opens apps without a pause: {took:?}");

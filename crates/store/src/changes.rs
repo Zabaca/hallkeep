@@ -28,39 +28,48 @@ struct Done {
     result: Result<()>,
     /// Whether the audit log says that it took something away.
     took_away: bool,
+    /// Whether the apps were told of what it ended.
+    told: bool,
 }
 
 impl Walk<'_> {
     /// Notes a change that was just made: `walk.did("add_group", store.add_group(..).await).await`.
     pub async fn did<T>(&mut self, name: &'static str, result: Result<T>) {
-        let took_away = self.new_events().await.iter().any(Event::takes_away);
+        let (events, told) = self.new_events().await;
         self.done.push(Done {
             name,
             result: result.map(drop),
-            took_away,
+            took_away: events.iter().any(Event::takes_away),
+            told,
         });
     }
 
-    /// What was written in the audit log since this was last asked.
-    async fn new_events(&self) -> Vec<Event> {
+    /// What was written in the audit log since this was last asked, and whether the apps were told.
+    async fn new_events(&self) -> (Vec<Event>, bool) {
         let database = &self.fixture.database;
+        let told = "SELECT coalesce(bool_or(told), false) FROM public.walked";
+        let told = database.value(told).await == "true";
         let sql = "SELECT coalesce(json_agg(entry), '[]') FROM public.walked";
         let events = database.value(sql).await;
         database.run("TRUNCATE public.walked").await;
-        serde_json::from_str(&events).unwrap()
+        (serde_json::from_str(&events).unwrap(), told)
     }
 }
 
 async fn every_change(store: &Store, fixture: &Fixture, by: &Acting, side: &Side) -> Vec<Done> {
-    // The log itself is never changed, so what was seen of it is kept beside it.
-    let beside = "CREATE TABLE IF NOT EXISTS public.walked (entry jsonb);
+    // The log itself is never changed, so what was seen of it is kept beside it, when all of the change
+    // is done.
+    let beside = "CREATE TABLE IF NOT EXISTS public.walked (entry jsonb, told boolean);
         CREATE OR REPLACE FUNCTION public.walk() RETURNS trigger LANGUAGE plpgsql
             SECURITY DEFINER AS $$ BEGIN
                 INSERT INTO public.walked
-                VALUES (NEW.details || jsonb_build_object('kind', NEW.kind));
+                VALUES (NEW.details || jsonb_build_object('kind', NEW.kind),
+                    current_setting('hallkeep.told', true) = 'true');
                 RETURN NULL;
             END $$;
-        CREATE OR REPLACE TRIGGER walk AFTER INSERT ON audit_log
+        DROP TRIGGER IF EXISTS walk ON audit_log;
+        CREATE CONSTRAINT TRIGGER walk AFTER INSERT ON audit_log
+            DEFERRABLE INITIALLY DEFERRED
             FOR EACH ROW EXECUTE FUNCTION public.walk()";
     fixture.database.run(beside).await;
     let mut walk = Walk {
@@ -91,6 +100,7 @@ async fn what_takes_something_away_goes_past_a_full_line() {
     let known = every_change(&fixture.store, &fixture, &by, &fixture.a).await;
     for change in &known {
         assert_eq!(change.result, Ok(()), "{}", change.name);
+        assert_eq!(change.told, change.took_away, "{}: told", change.name);
     }
 
     let fixture = Fixture::create().await;
@@ -142,7 +152,7 @@ fn changes_in(text: &str) -> Vec<String> {
             let end = rest.find(|c: char| !c.is_alphanumeric() && c != '_');
             function = rest.split_at(end.unwrap_or(rest.len())).0;
         }
-        let changes = ["change(", "take_away(", "change_as("].iter().any(|call| {
+        let changes = ["change(", "take_away("].iter().any(|call| {
             // A long one goes on in the next line.
             let after = line.split_once("self.").map(|(_, after)| after);
             let after = after.or_else(|| line.trim_start().strip_prefix('.'));
@@ -165,7 +175,10 @@ async fn every_change_there_is_is_among_them() {
             let path = file.unwrap().path();
             if path.is_dir() {
                 folders.push(path);
-            } else if !path.ends_with("changes.rs") {
+            } else if !["changes.rs", "testing.rs"]
+                .iter()
+                .any(|own| path.ends_with(own))
+            {
                 there.extend(changes_in(&std::fs::read_to_string(path).unwrap()));
             }
         }

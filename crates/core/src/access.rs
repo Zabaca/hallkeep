@@ -329,6 +329,12 @@ impl FullySignedIn {
 /// themselves a whole one. So the person's own proofs have to be enough to enter each of their
 /// organizations that takes any, by its rules, and by the usual rules when none does.
 ///
+/// Where nobody can meet a rule, the usual one is asked for in its place, so that someone who belongs to
+/// several organizations can still take a stolen passkey away when one of them made a mistake. Where it
+/// cannot be known which sign-in an organization wants, it takes a passkey: whoever has none has to
+/// wait until the rules can be read again, or be let in anew by whoever runs the machine. The other
+/// way round, a sign-in that this organization would refuse could add a passkey that opens it later.
+///
 /// Someone who cannot do that yet, such as one who was just invited or is recovering, has to show
 /// something else, which is for that flow to check.
 pub async fn decide_fully_signed_in<S: AccessStorage>(
@@ -619,8 +625,10 @@ mod tests {
             second_step in any::<bool>(),
             idle_minutes in 0_u16..2000,
             longest_hours in 0_u16..40,
+            unread in weighted(0.1, Just(())),
         ) -> Rules {
-            Rules { methods, second_step, idle_minutes, longest_hours }
+            let unread = unread.is_some();
+            Rules { methods, second_step, idle_minutes, longest_hours, unread }
         }
     }
 
@@ -703,12 +711,13 @@ mod tests {
         let fresh: Vec<_> = session.proofs.iter().filter(is_fresh).collect();
         let has = |proven| fresh.iter().any(|proof| proof.proven == proven);
         let stepped = !rules.second_step || has(Proven::SecondStep(SecondStep::Totp));
-        rules.methods.iter().any(|method| match method {
-            Method::Passkey => has(Proven::SignIn(SignedInBy::Passkey)),
-            Method::OutsideLogin => has(Proven::SignIn(SignedInBy::OutsideLogin(organization))),
-            Method::Password => stepped && has(Proven::SignIn(SignedInBy::Password)),
-            Method::EmailCode => stepped && has(Proven::SignIn(SignedInBy::EmailCode)),
-        })
+        !rules.unread
+            && rules.methods.iter().any(|method| match method {
+                Method::Passkey => has(Proven::SignIn(SignedInBy::Passkey)),
+                Method::OutsideLogin => has(Proven::SignIn(SignedInBy::OutsideLogin(organization))),
+                Method::Password => stepped && has(Proven::SignIn(SignedInBy::Password)),
+                Method::EmailCode => stepped && has(Proven::SignIn(SignedInBy::EmailCode)),
+            })
     }
 
     fn signed_in_for(session: &SessionRow, organization: OrganizationId) -> bool {

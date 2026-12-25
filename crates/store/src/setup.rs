@@ -1024,17 +1024,13 @@ mod tests {
         assert_eq!(works_as(&store).await, "hallkeep_app");
     }
 
-    /// Whoever sets up may own the tables without being let past their walls.
-    #[tokio::test]
-    async fn a_log_from_before_can_be_asked_for_what_it_is_about() {
-        let login = TestLogin::create("").await;
-        let database = TestDatabase::create_for(&login).await;
-        let url = database.url_as(&login);
-        let mut connection = connect(&options(&url).unwrap(), PATIENCE).await.unwrap();
+    /// Brings an empty database to where it was before one of the migrations.
+    async fn migrate_before(version: i64, url: &str) {
+        let mut connection = connect(&options(url).unwrap(), PATIENCE).await.unwrap();
         let mut before = migrations();
         before.migrations = before
             .iter()
-            .filter(|one| one.version < 5)
+            .filter(|one| one.version < version)
             .cloned()
             .collect();
         connection
@@ -1042,6 +1038,41 @@ mod tests {
             .await
             .unwrap();
         before.run(&mut connection).await.unwrap();
+    }
+
+    /// One organization's mistake from before it was refused holds nobody up.
+    #[tokio::test]
+    async fn rules_from_before_that_nobody_can_meet_do_not_keep_hallkeep_from_starting() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        migrate_before(7, &url).await;
+        let rows = r#"SET search_path = hallkeep;
+            INSERT INTO organizations (id, name, title, rules) VALUES
+                (gen_random_uuid(), 'a', 'A', '{"methods": []}'),
+                (gen_random_uuid(), 'b', 'B', '{"idle_minutes": 0}'),
+                (gen_random_uuid(), 'c', 'C', '{"longest_hours": 0}'),
+                (gen_random_uuid(), 'd', 'D', '{}')"#;
+        superuser(&database, rows.to_owned()).await;
+        assert!(open(&url).await.is_ok());
+        let kept = "SELECT string_agg(name || rules, ' ' ORDER BY name) FROM organizations";
+        let expected = r#"a{"methods": []} b{"idle_minutes": 0} c{"longest_hours": 0} d{}"#;
+        assert_eq!(database.value(kept).await, expected);
+        // Each has the new role, and can be given rules that somebody meets.
+        let roles = "SELECT count(*) FROM roles WHERE key = 'helper'";
+        assert_eq!(database.value(roles).await, "4");
+        database
+            .run("UPDATE organizations SET rules = '{}' WHERE name <> 'd'")
+            .await;
+    }
+
+    /// Whoever sets up may own the tables without being let past their walls.
+    #[tokio::test]
+    async fn a_log_from_before_can_be_asked_for_what_it_is_about() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        migrate_before(5, &url).await;
         let [organization, entry, app, agent] = [(); 4].map(|()| uuid::Uuid::now_v7());
         let rows = format!(
             r#"SET session_replication_role = replica; SET search_path = hallkeep;

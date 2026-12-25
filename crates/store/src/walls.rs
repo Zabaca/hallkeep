@@ -1,7 +1,7 @@
 //! Tests that the walls hold, for every table the database has. They read the list of tables from the
 //! database, so a new one is tested, or fails here, without anybody thinking of it.
 
-use hallkeep_core::{OrganizationId, PersonId};
+use hallkeep_core::{MembershipId, OrganizationId, PersonId};
 use sqlx::{AssertSqlSafe, Executor, PgConnection, Row};
 use uuid::Uuid;
 
@@ -727,7 +727,11 @@ async fn an_ended_membership_holds_nothing_and_begins_again_only_by_joining() {
     }
     let own = person(a.admin.person);
     let wall = Err(WALL.to_owned());
-    let old = [add_code(&a.admin), add_token(&a.admin)];
+    let old = [
+        add_code(&a.admin),
+        add_token(&a.admin),
+        add_front_session(&a.admin),
+    ];
     for sql in [sign_in_to_app(&a.admin)].iter().chain(&old) {
         assert_eq!(attempt(store, own, sql.clone()).await, wall, "{sql}");
     }
@@ -787,6 +791,17 @@ fn add_code(member: &Member) -> String {
     )
 }
 
+fn add_front_session(member: &Member) -> String {
+    format!(
+        "INSERT INTO front_sessions (cookie_hash, organization_id, person_id, app_id,
+            app_session_id, host, expires_at)
+        SELECT pg_catalog.sha256('new'), organization_id, person_id, app_id, id, 'app.example.com',
+            now() + interval '1 day'
+        FROM app_sessions WHERE id = '{}'",
+        member.app_session
+    )
+}
+
 fn add_token(member: &Member) -> String {
     format!(
         "INSERT INTO refresh_tokens (hash, organization_id, person_id, app_id, app_session_id,
@@ -824,8 +839,10 @@ async fn what_is_being_ended_is_given_nothing_meanwhile() {
         (&membership, me, sign_in_to_app(&a.member)),
         (&membership, me, add_code(&a.member)),
         (&membership, me, add_token(&a.member)),
+        (&membership, me, add_front_session(&a.member)),
         (&app_session, me, add_code(&a.member)),
         (&app_session, me, add_token(&a.member)),
+        (&app_session, me, add_front_session(&a.member)),
         (&agent, org, add_key(a)),
     ] {
         assert_eq!(attempt(store, scope, add.clone()).await, Ok(1), "{add}");
@@ -1151,6 +1168,52 @@ async fn an_app_is_opened_to_another_organization_only_by_an_offer_it_takes() {
     );
     // The owner can take it back.
     assert_eq!(attempt(store, in_a, format!("DELETE {of_a}")).await, Ok(2));
+}
+
+/// A step names someone as the organization that it belongs to knows them. Otherwise one of them
+/// could read that they have a membership elsewhere.
+#[tokio::test]
+async fn a_step_of_a_sign_in_names_a_membership_of_its_own_organization() {
+    let fixture = Fixture::create().await;
+    let (a, b, store) = (&fixture.a, &fixture.b, &fixture.store);
+    let step = |of: &Side, membership: MembershipId| {
+        format!(
+            "INSERT INTO sign_in_steps (id, organization_id, app_id, sign_in_id, membership_id,
+                kind, expires_at)
+            VALUES (gen_random_uuid(), '{}', '{}', gen_random_uuid(), '{membership}', 'opened',
+                now() + interval '1 day')",
+            of.organization, of.app
+        )
+    };
+    let shared = person(fixture.shared);
+    let (here, there) = (a.shared.membership, b.shared.membership);
+    let not_there = || Err(FOREIGN_KEY.to_owned());
+    for (scope, sql, expected) in [
+        (shared, step(a, here), Ok(1)),
+        (shared, step(b, there), Ok(1)),
+        (shared, step(a, there), not_there()),
+        (shared, step(b, here), not_there()),
+        (organization(a.organization), step(a, here), Ok(1)),
+        (organization(a.organization), step(a, there), not_there()),
+        // Nor does someone write for an organization they do not belong to, or for a colleague.
+        (
+            person(a.member.person),
+            step(b, a.member.membership),
+            not_there(),
+        ),
+        (
+            person(a.member.person),
+            step(a, a.admin.membership),
+            Err(WALL.to_owned()),
+        ),
+        (
+            person(a.ended.person),
+            step(a, a.ended.membership),
+            Err(WALL.to_owned()),
+        ),
+    ] {
+        assert_eq!(attempt(store, scope, sql.clone()).await, expected, "{sql}");
+    }
 }
 
 /// An admin who could do this would read, through the walls, what follows from the membership.

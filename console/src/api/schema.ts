@@ -456,6 +456,7 @@ export interface components {
             id: string;
             /**
              * @description Where the page with a person's apps leads. Without one the app is not on that page.
+             *     Not yet: it is saved, and nothing comes of it.
              * @example https://grafana.example.com/
              */
             launch_address: string | null;
@@ -499,7 +500,10 @@ export interface components {
          *     }
          */
         AppToAdd: {
-            /** @description Where the page with a person's apps leads. Without one the app is not on that page. */
+            /**
+             * @description Where the page with a person's apps leads. Without one the app is not on that page.
+             *     Not yet: it is saved, and nothing comes of it.
+             */
             launch_address?: string;
             /** @description Unique among the apps, for addresses, files and commands: small letters, digits and hyphens. */
             name: string;
@@ -519,7 +523,10 @@ export interface components {
         AppToChange: {
             /** @description With false, nobody can sign in to it, and nothing else about it is lost. */
             enabled?: boolean;
-            /** @description Null takes the app off the page with a person's apps. */
+            /**
+             * @description Null takes the app off the page with a person's apps.
+             *     Not yet: it is saved, and nothing comes of it.
+             */
             launch_address?: string | null;
             /** @description Files and commands that use the old name no longer find it. */
             name?: string;
@@ -942,11 +949,13 @@ export interface components {
             logout_addresses: string[];
             /**
              * @description Whether the app gets a refresh token when it asks for one (`offline_access`).
+             *     Not yet: it is saved, and nothing comes of it.
              * @example false
              */
             offline_access: boolean;
             /**
              * @description Whether that token goes on working when the person signs out of Hallkeep.
+             *     Not yet: it is saved, and nothing comes of it.
              * @example false
              */
             outlasts_sign_out: boolean;
@@ -966,6 +975,7 @@ export interface components {
             redirect_addresses: string[];
             /**
              * @description Where the app is told that someone signed out, without their browser (back-channel logout).
+             *     Not yet: it is saved, and nothing comes of it.
              * @example null
              */
             tell_sign_out_address: string | null;
@@ -979,11 +989,15 @@ export interface components {
             groups_in_id_token?: boolean;
             /** @description Where people may be sent after they signed out. */
             logout_addresses?: string[];
-            /** @description Whether it gets a refresh token when it asks for one. Without this, false. */
+            /**
+             * @description Whether it gets a refresh token when it asks for one. Without this, false.
+             *     Not yet: it is saved, and nothing comes of it.
+             */
             offline_access?: boolean;
             /**
              * @description Whether that token goes on working when the person signs out of Hallkeep. Without this,
              *     false.
+             *     Not yet: it is saved, and nothing comes of it.
              */
             outlasts_sign_out?: boolean;
             /** @description Turn it off only for an app that cannot do PKCE. Without this, true. */
@@ -998,7 +1012,10 @@ export interface components {
              *     redirect URI or callback URL. Compared exactly. `https`, or `http` on the same machine.
              */
             redirect_addresses: string[];
-            /** @description Where it is told that someone signed out, which its documentation calls back-channel logout. */
+            /**
+             * @description Where it is told that someone signed out, which its documentation calls back-channel logout.
+             *     Not yet: it is saved, and nothing comes of it.
+             */
             tell_sign_out_address?: string;
         };
         /** @description What to change of its connection. */
@@ -1006,12 +1023,17 @@ export interface components {
             groups_in_id_token?: boolean;
             /** @description All of them. */
             logout_addresses?: string[];
+            /** @description Not yet: it is saved, and nothing comes of it. */
             offline_access?: boolean;
+            /** @description Not yet: it is saved, and nothing comes of it. */
             outlasts_sign_out?: boolean;
             pkce_required?: boolean;
             /** @description All of them: those that are left out stop working. */
             redirect_addresses?: string[];
-            /** @description With null it is no longer told. */
+            /**
+             * @description With null it is no longer told.
+             *     Not yet: it is saved, and nothing comes of it.
+             */
             tell_sign_out_address?: string | null;
         };
         /** @description A person, as this organization knows them. */

@@ -169,12 +169,13 @@ CREATE POLICY operator_changes ON person_emails FOR UPDATE USING (scope_purpose(
 -- 14, groups, roles, access and the audit log -----------------------------------------------------
 
 -- Rules that nobody can meet are refused whoever saves them (`Rules::fault` in `core` says which).
--- They would shut the organization, its owners included.
+-- They would shut the organization, its owners included. One that has such rules already keeps them,
+-- shut as it is, and holds up nobody else: NOT VALID asks only about what is written from here on.
 ALTER TABLE organizations ADD CONSTRAINT rules_can_be_met CHECK (
     (rules -> 'methods') IS DISTINCT FROM '[]'::jsonb
     AND (rules -> 'idle_minutes') IS DISTINCT FROM '0'::jsonb
     AND (rules -> 'longest_hours') IS DISTINCT FROM '0'::jsonb
-);
+) NOT VALID;
 
 -- Where the page with a person's apps leads.
 ALTER TABLE apps ADD COLUMN launch_address text
@@ -353,7 +354,9 @@ CREATE TABLE sign_in_steps (
     -- What a person quotes from an error page.
     reference text,
     created_at timestamptz NOT NULL DEFAULT now(),
-    expires_at timestamptz NOT NULL
+    expires_at timestamptz NOT NULL,
+    -- Someone can belong to several organizations, and each has a membership of its own for them.
+    FOREIGN KEY (organization_id, membership_id) REFERENCES memberships (organization_id, id)
 );
 
 CREATE INDEX sign_in_steps_of_sign_in ON sign_in_steps (organization_id, sign_in_id, id);
@@ -446,11 +449,11 @@ CREATE POLICY person_creates ON front_sessions FOR INSERT WITH CHECK (
     AND app_session_id IN (SELECT person_app_sessions()));
 CREATE POLICY find_token ON front_sessions FOR SELECT USING (scope_purpose() = 'find_token');
 
--- Steps are added and not changed. A person's own sign-in writes them where they belong.
+-- Steps are added and not changed. A person's own sign-in writes them where they belong: under a
+-- membership of theirs, which is of the same organization as the step.
 CREATE POLICY organization_reads ON sign_in_steps FOR SELECT
     USING (organization_id = scope_organization());
 CREATE POLICY organization_creates ON sign_in_steps FOR INSERT
     WITH CHECK (organization_id = scope_organization());
-CREATE POLICY person_creates ON sign_in_steps FOR INSERT WITH CHECK (
-    organization_id IN (SELECT person_organizations())
-    AND membership_id IN (SELECT person_memberships()));
+CREATE POLICY person_creates ON sign_in_steps FOR INSERT
+    WITH CHECK (membership_id IN (SELECT person_memberships()));

@@ -361,8 +361,9 @@ impl Store {
                 // 12
                 "DELETE FROM email_codes WHERE expires_at < now()",
                 "DELETE FROM first_steps WHERE expires_at < now()",
-                // Its policy names those that were begun and never shown to work.
-                "DELETE FROM second_steps",
+                // Begun, and never shown to work.
+                "DELETE FROM second_steps WHERE kind = 'totp' AND confirmed_at IS NULL
+                    AND created_at < now() - interval '1 day'",
                 // 15
                 "DELETE FROM front_sessions WHERE expires_at < now()",
                 // 16

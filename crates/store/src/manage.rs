@@ -16,7 +16,6 @@ use uuid::Uuid;
 
 use crate::error::{Error, Result, Taken};
 use crate::scope::{InOrganization, System, Tx};
-use crate::turns::Caller;
 use crate::{Store, access};
 
 impl From<Failure> for Error {
@@ -75,6 +74,37 @@ pub(crate) fn listed<T>(
     Ok(Listed { items, more })
 }
 
+/// Says that whoever asks for a change may make it, judged in its own transaction, and that their
+/// organization makes no other meanwhile. Only [`Store::change`] and [`Store::take_away`] give one.
+pub struct Judged(Role);
+
+/// The same from [`Store::take_away`] and from nothing else. So what asks for one cannot be made to wait
+/// behind the changes of whoever is to be kept out, and the apps are told.
+pub struct TakingAway(Judged);
+
+impl Judged {
+    /// Whether the role they have now reaches as far as another.
+    pub(crate) fn reaches(&self, role: Role) -> bool {
+        self.0.reaches(role)
+    }
+}
+
+impl std::ops::Deref for TakingAway {
+    type Target = Judged;
+
+    fn deref(&self) -> &Judged {
+        &self.0
+    }
+}
+
+#[cfg(test)]
+impl TakingAway {
+    /// For a test of what is done with one, without what comes before and after it.
+    pub(crate) fn untold(role: Role) -> Self {
+        Self(Judged(role))
+    }
+}
+
 impl Store {
     /// Every organization of the installation, for whoever is at the machine itself.
     pub async fn organizations(&self) -> Result<Vec<Mention<OrganizationId>>> {
@@ -118,8 +148,8 @@ impl Store {
         found
     }
 
-    /// A change by someone who may make it when it is made. `work` is given the role they have then.
-    /// For what takes something away from someone there is [`Store::take_away`].
+    /// A change by someone who may make it when it is made. For what takes something away from someone
+    /// there is [`Store::take_away`].
     pub(crate) async fn change<T, W, F>(
         &self,
         by: &Acting,
@@ -127,10 +157,15 @@ impl Store {
         work: W,
     ) -> Result<T>
     where
-        W: Fn(Tx<InOrganization>, Role) -> F,
+        W: Fn(Tx<InOrganization>, Judged) -> F,
         F: Future<Output = Result<(Tx<InOrganization>, T)>>,
     {
-        self.change_as(by, None, permission, work).await
+        let work = &work;
+        self.change_in(by.organization(), None, |mut tx| async move {
+            let role = tx.still_may(by, permission).await?;
+            work(tx, Judged(role)).await
+        })
+        .await
     }
 
     /// The same for ending a key, an agent, a membership or a role, for taking access, for turning an
@@ -143,33 +178,15 @@ impl Store {
         work: W,
     ) -> Result<T>
     where
-        W: Fn(Tx<InOrganization>, Role) -> F,
+        W: Fn(Tx<InOrganization>, TakingAway) -> F,
         F: Future<Output = Result<(Tx<InOrganization>, T)>>,
     {
         let work = &work;
-        self.change_as(by, Some(by.into()), permission, |tx, role| async move {
-            let (mut tx, done) = work(tx, role).await?;
+        self.change_in(by.organization(), Some(by.into()), |mut tx| async move {
+            let role = tx.still_may(by, permission).await?;
+            let (mut tx, done) = work(tx, TakingAway(Judged(role))).await?;
             tx.tell_apps_of_ends().await?;
             Ok((tx, done))
-        })
-        .await
-    }
-
-    pub(crate) async fn change_as<T, W, F>(
-        &self,
-        by: &Acting,
-        end: Option<Caller>,
-        permission: Permission,
-        work: W,
-    ) -> Result<T>
-    where
-        W: Fn(Tx<InOrganization>, Role) -> F,
-        F: Future<Output = Result<(Tx<InOrganization>, T)>>,
-    {
-        let work = &work;
-        self.change_in(by.organization(), end, |mut tx| async move {
-            let role = tx.still_may(by, permission).await?;
-            work(tx, role).await
         })
         .await
     }
@@ -452,8 +469,7 @@ impl Management for Store {
         change: &AppChange,
         now: OffsetDateTime,
     ) -> Result<App> {
-        let end = (change.enabled == Some(false)).then(|| by.into());
-        self.change_as(by, end, Permission::ManageApps, |mut tx, _| async move {
+        let work = |mut tx: Tx<InOrganization>| async move {
             let was = tx.app_to_change(app, version).await?;
             let (becomes, changes) = was.changed(change);
             if changes.is_empty() {
@@ -470,8 +486,13 @@ impl Management for Store {
             tx.record(by.actor(), &event).await?;
             let app = tx.app(&Ref::Id(was.id)).await?;
             Ok((tx, app))
-        })
-        .await
+        };
+        let permission = Permission::ManageApps;
+        if change.enabled == Some(false) {
+            self.take_away(by, permission, |tx, _| work(tx)).await
+        } else {
+            self.change(by, permission, |tx, _| work(tx)).await
+        }
     }
 
     async fn remove_app(&self, by: &Acting, app: &Ref<AppId>, version: Option<i64>) -> Result<App> {
@@ -727,7 +748,7 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::changes::Walk;
-    use crate::testing::{Fixture, Member as Person, Side};
+    use crate::testing::{Fixture, Member as Person, Side, end_membership};
 
     const HASH: [u8; 32] = [0xcd; 32];
     const PAGE: Page<KeyId> = Page {
@@ -932,7 +953,7 @@ pub(crate) mod tests {
         let change = other.change_app(&by, &app, None, &change, now);
         let ending = async {
             database.until_one_waits().await;
-            let organization = a.organization;
+            let by_operator = &operator;
             match end {
                 End::Key => store.end_key(&operator, key, now).await.map(drop),
                 End::Agent => {
@@ -941,20 +962,15 @@ pub(crate) mod tests {
                     Ok(())
                 }
                 End::Role => {
-                    let take = store.in_organization(organization, |mut tx| async {
-                        tx.take_role(&operator, admin.membership, Role::Admin)
+                    let may = Permission::ManagePeople;
+                    let take = store.take_away(&operator, may, |mut tx, taking| async move {
+                        tx.take_role(&taking, by_operator, admin.membership, Role::Admin)
                             .await?;
                         Ok((tx, ()))
                     });
                     take.await
                 }
-                End::Membership => {
-                    let leave = store.in_organization(organization, |tx| async {
-                        let tx = tx.end_membership(&operator, admin.membership, now).await?;
-                        Ok((tx, ()))
-                    });
-                    leave.await
-                }
+                End::Membership => end_membership(store, &operator, admin.membership).await,
                 End::Disabled => {
                     let id = admin.person.as_uuid();
                     let sql = format!("UPDATE people SET disabled_at = now() WHERE id = '{id}'");
@@ -1074,11 +1090,7 @@ pub(crate) mod tests {
             let store = store.clone();
             tasks.spawn(async move {
                 let operator = Acting::operator(organization);
-                let leave = store.in_organization(organization, |tx| async {
-                    let tx = tx.end_membership(&operator, membership, now).await?;
-                    Ok((tx, ()))
-                });
-                leave.await
+                end_membership(&store, &operator, membership).await
             });
         }
         assert_eq!(tasks.len(), 24);

@@ -14,6 +14,11 @@ impl Tx<InOrganization> {
     ///
     /// NO APP IS TOLD until ticket 11 queues a job here for each sign-in to an app that ended.
     pub(crate) async fn tell_apps_of_ends(&mut self) -> Result<()> {
+        // The walk through the changes looks whether each of them came here.
+        #[cfg(test)]
+        sqlx::query("SELECT set_config('hallkeep.told', 'true', true)")
+            .execute(self.connection())
+            .await?;
         Ok(())
     }
 }

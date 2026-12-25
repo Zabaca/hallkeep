@@ -16,6 +16,9 @@
 - **Signing out, sent to the apps** (back-channel): a job for each app session, tried again with growing delays, given up after a day and written down. The address is the app's registered one, never a private network address unless the operator allows it. Offboarding, disabling someone and ending access use the same jobs.
 - The jobs' runner itself (one table, several copies of the program, a crash in the middle), which ticket 33 uses again.
 
+- **Take out "Not yet: it is saved, and nothing comes of it"** wherever `offline_access`, `outlasts_sign_out` and `tell_sign_out_address` are described (`api/src/apps.rs`, `cli/src/commands.rs`; 14 owns both files, so tell it, or take the lines after it), and make the API's description again.
+- `tell_apps_of_ends` says under `#[cfg(test)]` that it was called, for the walk through the changes. Keep that line, or have the walk look for the job.
+
 - **Left by the review of 06:**
   - A request that says something it cannot mean is refused, not passed over: `"essential": "true"` as text, `claims` whose `id_token` is a list or text, an unknown `prompt` (`wanted.rs`).
   - A browser with very many request cookies is told to drop a few at a time, not all in one answer (`authorize.rs`).
