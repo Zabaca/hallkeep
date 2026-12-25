@@ -717,7 +717,7 @@ async fn no_stranger_takes_a_connection_with_each_request() {
 /// Whoever stole a secret still has it after it was ended or its app was turned off, and can send it as
 /// often as they like. A secret that was replaced, and a front check that ended, are made-up ones above.
 #[tokio::test]
-async fn nor_does_what_was_right_once() {
+async fn a_secret_that_works_no_more_is_no_way_to_be_slow() {
     let all = Everything::start().await;
     all.note_all_there_is_room_for().await;
     let (right, a) = (&all.right, all.fixture.a.organization);

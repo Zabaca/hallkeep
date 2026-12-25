@@ -26,14 +26,15 @@ R25 has its tests: 50 tries at once over two copies of the program, and one mach
 - *A browser in which someone signed in before is counted apart,* by its session's cookie, whether that session is still open or not. So nobody at the same address takes that person's tries.
 - *A flood is cheap.* What has to wait is refused from memory for up to ten seconds (ADR 0007, amended). What comes at the same moment for the same count is one statement, and so are the look-ups that every page makes: the installation, an app by its client id, whose a cookie is. Counting has half of the connections for signing in, and each network goes in turn.
 - *Places for those who wait to sign in:* 3000 for a network, 100 for a person who is signed in, 20,000 in all. Nobody is turned away. The oldest of the same share goes, and when all are taken, 100 of whoever has the most.
-- *Made-up keys* are counted by network, and all that are sent at one moment are looked for with one question. A key that there is then goes on in a line of its own. So all 200 agents of an organization can come back at once to a copy that was just started.
+- *Keys that do not work* are counted by network, and all that are sent at one moment are looked for with one question, whether they were made up, ended, expired, or their maker is gone. The question brings all that says why, so each is still told its reason. Only a key that this copy has seen work waits in the line of its organization, and it is out of it with the first look that finds it ended. So all 200 agents of an organization can come back at once to a copy that was just started, and a thousand stolen keys are worth nothing after they were ended.
+- *Secrets of apps and proxies* that were replaced, or whose app is off or front check has ended, were one question already. A code that was used waits in the line of its person.
 - *A secret that we made is looked at first,* and only a wrong one is counted: a key, an app's secret, a proxy's key. So a right one is never held back, whatever a stranger does at the same address. What people choose or read off a screen is still counted first.
 - *What a stranger asks is counted, or is one question with all others of that moment.* Two tests walk through it and fail for what is new: `strangers` in `store` finds every function that asks as the program itself, and `strangers` in `hallkeep` finds every address in the source, sends 100 made-up requests at once to each, and counts the transactions that begin. It is 0 to 3 for each of them.
 - *What holds someone who is signed in:* a line for each person (`Store::for_person`), over half of the connections for signing in at most, with their browsers and apps in turn, and 100 waiting for each of these. Whoever is known, there and when a try is counted, waits for a turn as long as for a connection, and not half as long as strangers do. With half, a slow server turned away people whom it would have let in. That is for the look-ups of their session, their access to an app, a code, and the front check. In the API it is 100 requests at once and ten more each second (`ASKS`). Several people who do it together have a line each.
 - *Every key of an organization, or of a person, ends in one step:* `Approvals::end_keys`. A person's are those they made, those made with one of these, and so on. It has no way in yet; 17 gives it one.
 - *Refusals are one entry* for each kind, app and copy, `tries_refused`, written every ten minutes and when the program stops. What was about an app is in the log of its organization, with the app's name. What apps send wrong makes 300 entries at once and one more each 10 s, for each organization and for each person who is signed in; the rest is counted into that entry.
 - *Connections:* 4000 at most, or what the system allows less 256. When there are more, whoever has the most gives way, one that asks for nothing first. A connection of a believed proxy counts as the visitor's while it works for them, so one visitor does not use up a proxy's. 15 s to say something, 60 s to read an answer.
-- *`HALLKEEP_PROXIES`* names the proxies whose `X-Forwarded-For` is believed, read from its end. Without it nobody is. IPv6 counts by its /64. The header is read as bytes, so nothing that a visitor writes spoils what the proxy adds. A network written as IPv4 inside IPv6 is taken as the IPv4 one, and a very wide one is warned of (`proxies_wide`).
+- *`HALLKEEP_PROXIES`* names the proxies whose `X-Forwarded-For` is believed, read from its end. Without it nobody is. IPv6 counts by its /64. The header is read as bytes, so nothing that a visitor writes spoils what the proxy adds. A network written as IPv4 inside IPv6 is taken as the IPv4 one, and a very wide one is warned of (`proxies_wide`). The reviewer found that it holds behind nginx, Caddy, Traefik and Envoy, also when the visitor names the header in `Connection`.
 
 **Measured**
 
@@ -64,6 +65,16 @@ On a Mac that other builds kept busy (load 16 to 21), against the tests' Postgre
 | `GET /apps` with a session, by the same person | 159 ms | 183 ms | not measured |
 | `GET /oauth/authorize` with a session, by the same person | 97 ms | 121 ms | not measured |
 
+- *A flood of keys that ended* (after the second review; the real program, release build, one address repeating `GET /api/v1/me` with 1000 ended keys, 20 ends by an admin and 16 sign-ins each time; the flood runs on the same machine):
+
+| | An admin's end, the longest | A good key, the longest | A sign-in, the longest | The reviewer saw before, an admin's end |
+|---|---|---|---|---|
+| Quiet | 49 to 55 ms | 11 to 13 ms | 39 to 52 ms | |
+| 1200 connections, one copy | 28 ms | 23 ms | 41 ms | 1.1 s |
+| 3500 connections, one copy, twice | 64 and 142 ms | 36 and 68 ms | 63 and 128 ms | 0.5 to 4.5 s |
+| 3500 connections, two copies | 130 ms | 37 ms | 212 ms | not measured |
+| 3500 connections with made-up keys, one copy, twice | 299 and 301 ms | 103 and 107 ms | 505 and 536 ms | not measured |
+
 - *Someone signed in who never stops,* 1000 tasks over two copies, in the store: 78 sign-ins of others took 227 to 337 ms at the longest (235 to 316 ms quiet), and an app in another browser of theirs opened in 71 ms at most. Without the line for each person the others waited 12 s.
 - *A slow server:* Postgres held to 0.7 of a processor, 78 sign-ins of three people while one machine tries everything: nobody turned away in 25 of 26 runs, 6 to 7 s for the longest, with or without the flood. In the other run everything on the machine took twice as long. At half a processor people begin to be told that Hallkeep is busy, as before the fixes. 78 different people at once at 0.7 are too many for it, before the fixes as well as after: some are told to come back in a second.
 - *An office:* **500 people behind one address, all at the same moment,** 6 tries each over two copies: nobody was refused, and all were done in 247 to 285 ms. That is counting alone, in the store. 500 real browsers were not tried. With more than 500 at the same moment, some are told to wait, for 20 seconds at most.
@@ -79,13 +90,15 @@ On a Mac that other builds kept busy (load 16 to 21), against the tests' Postgre
 - *Counts do not wait for the disk.* If Postgres itself crashes, those of the last moment are forgotten.
 - *The tests ask for an end in under a second, or as soon as on a quiet server at the same moment.* On CI's machines a sign-in takes 6 s while 78 others do the same, with nobody trying anything.
 - *Whoever tries is told something within 20 seconds.* That is twice as long as a lost database is waited for: once for the round of counting under way, and once for their own. Then the database counts as away.
-- *A good try does not wait for its count.* Whoever was right is let in even if there is no turn to put the count right. They wait for it for half their patience (1.5 s for a page), and then it goes on behind them, tried again for a minute. A shorter wait was worse on a slow server, which then had their next step to do as well.
+- *A good try is let in without its count.* Whoever was right is let in even if there is no turn to put the count right. They wait for one for half their patience (1.5 s for a page), and then the count goes on behind them, tried again for a minute. A shorter wait was worse on a slow server, which then had their next step to do as well.
+- *The tests that compare times are not among the mutants.* `cargo test` leaves out `tests/busy.rs`, and `scripts/check` runs it alone, after all others. What only it noticed has a test that counts.
+- *Nobody waits to make room.* Whoever finds a row held passes over it, since its holder removes it. Two who took the same rows in another order could wait for each other for ever. For that the sign-in may hold rows of the two tables (migration 0008), and still change none.
 - *`Error::TooManyWaiting` is gone,* since nobody is turned away for want of a place.
 
 **Changed outside this ticket's files**
 
 - `store`: migration 0008; `together.rs` is new; `oidc.rs`, `signin.rs` and `sessions.rs` look up with it; `scope.rs`, `setup.rs`, `error.rs`, `manage.rs`, `lib.rs`, `Cargo.toml`.
-- `hallkeep`: `connections.rs` is new; `config.rs`, `serve.rs`, `main.rs`, `Cargo.toml`, and tests. `api`: `lib.rs`. `oidc`: the session in the tries of `authorize.rs`, `token.rs` and `tries.rs`. `signin`: `site.rs`. `console`: `signing_in.rs`. `front-check`: whose app a wrong key was for. `core` `audit.rs` and `api` `log.rs`: the app in `tries_refused`. `store` `strangers.rs` and `hallkeep` `strangers.rs` are new, `store` `changes.rs` shares how functions are found, and `access.rs` and `front_check.rs` look up in a person's line. The README, ADR 0007, and `rustix` in the workspace, for the limit on open files.
+- `hallkeep`: `connections.rs` is new; `config.rs`, `serve.rs`, `main.rs`, `Cargo.toml`, and tests. `api`: `lib.rs`. `oidc`: the session in the tries of `authorize.rs`, `token.rs` and `tries.rs`. `signin`: `site.rs`. `console`: `signing_in.rs`. `front-check`: whose app a wrong key was for. `core` `audit.rs` and `api` `log.rs`: the app in `tries_refused`. `store` `strangers.rs` and `hallkeep` `strangers.rs` are new, `store` `changes.rs` shares how functions are found, and `access.rs`, `front_check.rs` and `oidc.rs` look up in a person's line. `store` `roles.rs`: what a key's makers let it do is read in `keys.rs` now, in one trip. `scripts/check`. The README, ADR 0007, and `rustix` in the workspace, for the limit on open files.
 
 **Left**
 
@@ -94,6 +107,7 @@ On a Mac that other builds kept busy (load 16 to 21), against the tests' Postgre
 - Behind a proxy that was not named, everyone is one address, and a stranger is in the way of all who are new to their browser. The log says so once.
 - One machine with many /64 networks counts as many.
 - With made-up keys from thousands of networks at once, a good key that is new to that copy can be told to come back in a second.
-- A proxy that takes `X-Forwarded-For` out because the visitor named it in `Connection` makes that visitor count as the proxy itself. Not tried with real proxies. It holds back no right key or secret.
+- Many people who are signed in and act together without a pause still hold up others, since each has a line. The reviewer measured how long others wait: 1 s with 5 people, 10 s with 50, 17 s with 300, and nobody failed. With two processors each for Hallkeep and Postgres, 50 of them make a sign-in take up to 4.3 s, and nobody is refused.
+- The walk through what a stranger can ask does not see a question in the scope of a person or an organization whose id was made up. There is none today.
 - When an app's wrong requests are over the limit of the log, the reference that the visitor is shown has no entry.
 - Whoever can read the database can find out by trying which IPv4 address a count is for: the hash has no secret in it. Counts go with the upkeep once they are over.
