@@ -12,7 +12,8 @@
 - **What if:** the same for someone who has not tried, through the decision itself and without making anything.
 - **Try it:** an admin signs in to an app as themselves, up to the moment the app would be told, and sees the claims it would get. Nothing is issued. It works before anyone was given access, and says what others would see.
 - **The faults an app reports** (a wrong secret, a code sent twice, a wrong address to return to) are kept with the sign-in they belong to. Secrets, codes and tokens are never kept.
-- An organization sees its own people's sign-ins and nothing of what they do elsewhere.
+- An organization sees its own people's sign-ins and nothing of what they do elsewhere. The reference of a sign-in through another organization, or of nobody's, is answered like one that does not exist. The owner of an app sees what its app sent, also when it was opened through another organization, but not who that was beyond what the app is told.
+- **What a stranger can cause** (an address made up, a million wrong requests) fills neither the table nor the log, is bounded for each network and app, and goes with the other old rows.
 
 ## Done when
 

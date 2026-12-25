@@ -426,7 +426,7 @@ impl Store {
                 });
                 let portion = portion.await?;
                 removed += portion;
-                if portion < 1000 {
+                if portion != 1000 {
                     break;
                 }
             }
