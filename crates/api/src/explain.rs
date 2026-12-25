@@ -685,7 +685,9 @@ impl Teller<'_> {
                     }
                 ),
                 RequestFault::RedirectAddress => match sent {
-                    None => format!("{the_app} did not say where to send people back to."),
+                    None => format!(
+                        "{the_app} did not say where to send people back to, or not in a way that can be read: once, and in UTF-8."
+                    ),
                     Some(_) => format!(
                         "{the_app} asked to have people sent back to an address that it does not have here."
                     ),

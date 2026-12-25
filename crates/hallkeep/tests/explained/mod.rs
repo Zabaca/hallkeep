@@ -864,3 +864,234 @@ async fn rules_that_nobody_can_meet_are_the_organizations_to_mend() {
     world.helper.mends(&told);
     world.does_it_right(RequestFault::Scope, &Value::Null).await;
 }
+
+/// Who may ask, and who is told to ask someone else for the fix.
+#[tokio::test]
+async fn whoever_may_not_mend_it_is_told_who_may() {
+    let mut world = World::new().await;
+    let page = world.is_refused(&Reason::NoAccess).await;
+    let reference = reference_in(&page).unwrap();
+    for (role, may) in [("helper", false), ("auditor", false), ("admin", true)] {
+        let helper = world.helper.makes(&world.server, role);
+        let told = helper.explain(&reference);
+        assert_eq!(told.json["fix"]["yours"], may);
+        assert_eq!((told.code(), told.who_mends()), ("no_access", "admin"));
+        let asks = format!(
+            "Your role here is {role}, which may not do this. Ask someone who is admin or owner."
+        );
+        assert_eq!(told.said.contains(&asks), !may, "{}", told.said);
+        if !may {
+            // What is there to be passed on is refused to them.
+            for line in told.commands() {
+                let (good, said) = helper.types(line);
+                assert!(!good && said.contains("[not_permitted]"), "{said}");
+            }
+        }
+    }
+}
+
+/// The walls: whose sign-in it was is told in the organization they came through. The one that the app
+/// belongs to is told what its app sent, and not who came or from where.
+#[tokio::test]
+async fn an_organization_is_told_of_its_own_people_alone() {
+    let mut world = World::new().await;
+    // Sam is in the second organization alone, and was given nothing there.
+    let session = RandomToken::new(TokenKind::Session).unwrap();
+    let sql = include_str!("../../../../tests/front-check/another-organization.sql");
+    let sql = sql.replace("{session}", session.expose());
+    world
+        .run(&format!(
+            "{sql}; INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+            SELECT a.organization_id, a.id, o.id FROM apps a, organizations o
+            WHERE a.name = 'wiki' AND o.name = 'southwind'"
+        ))
+        .await;
+    let mut sam = world.server.browser();
+    let cookie = session.expose().to_owned();
+    sam.cookies.insert(SESSION.to_owned(), cookie);
+    let south = "SELECT id FROM organizations WHERE name = 'southwind'";
+    let south = world.server.database.value(south).await;
+    let made = [
+        "key",
+        "create",
+        "--owner",
+        "--organization",
+        "southwind",
+        "--json",
+    ];
+    let (good, made) = support::run(&world.server.database, &made);
+    assert!(good, "{made}");
+    let theirs = Helper::with(&world.server, &serde_json::from_str(&made).unwrap());
+    let not_told = |said: &str| {
+        for part in ["Sam", "sam@", "outhwind", south.as_str()] {
+            assert!(!said.contains(part), "{part}: {said}");
+        }
+    };
+
+    // Refused for what is wrong there: nothing of it is seen here, as if it had never been.
+    let page = world.sees_no(&mut sam).await;
+    let refused = reference_in(&page).unwrap();
+    let there = theirs.explain(&refused);
+    assert_eq!(
+        (there.code(), &there.json["person"]["name"]),
+        ("no_access", &json!("Sam Ito"))
+    );
+    let (good, here) = world
+        .helper
+        .types(&format!("hallkeep explain {refused} --json"));
+    let (_, never) = world.helper.types("hallkeep explain 7F3K-20QX --json");
+    assert!(!good);
+    let without = |said: &str| {
+        let mut said: Value = serde_json::from_str(said).unwrap();
+        said["reference"] = Value::Null;
+        said
+    };
+    assert_eq!(without(&here), without(&never));
+    not_told(&here);
+    for person in ["sam@example.com", "nobody@example.com"] {
+        let line = format!("hallkeep explain --person {person} --app wiki");
+        let (good, said) = world.helper.types(&line);
+        assert!(!good && said.contains("[person_not_found]"), "{said}");
+    }
+
+    // The fix there opens it, though the app is another organization's.
+    theirs.mends(&there);
+    let code = world.wiki.code(&sam.get(&world.wiki.asking(&[])).await);
+    let page = world
+        .exchange(&code, &[("code_verifier", "x".repeat(43).as_str())])
+        .await;
+    let reference = reference_in(&page).unwrap();
+    let there = theirs.explain(&reference);
+    assert_eq!(
+        (there.code(), there.who_mends()),
+        ("verifier_wrong", "other_organization")
+    );
+    there.has(&[
+        "Sam Ito did not get into Wiki",
+        "Under the same reference it sees what the app sent",
+    ]);
+    let here = world.helper.explain(&reference);
+    assert_eq!(
+        (here.code(), here.who_mends()),
+        ("verifier_wrong", "app_keeper")
+    );
+    assert_eq!(
+        (&here.json["person"], &here.json["now"]),
+        (&Value::Null, &Value::Null)
+    );
+    here.has(&[
+        "Someone did not get into Wiki",
+        "They came through another organization",
+    ]);
+    not_told(&here.said);
+    not_told(&here.json.to_string());
+
+    // Turned off here: who came is told nowhere, and by the person it is explained there.
+    world
+        .helper
+        .good("hallkeep app change wiki --enabled false");
+    let page = world.sees_no(&mut sam).await;
+    let here = world.helper.explain(&reference_in(&page).unwrap());
+    assert_eq!(here.code(), "app_off");
+    not_told(&here.json.to_string());
+    let app = &world.wiki.id;
+    let there = theirs.explain(&format!("--person sam@example.com --app {app}"));
+    assert_eq!(
+        (there.code(), there.who_mends()),
+        ("app_off", "other_organization")
+    );
+}
+
+/// What an app has wrong most often: its own address, by a little.
+#[tokio::test]
+async fn an_address_that_is_nearly_right_is_put_beside_the_right_one() {
+    let mut world = World::new().await;
+    let right = world.wiki.redirect.clone();
+    let path = |to: &str| format!("https://wiki.example.com{to}");
+    assert_eq!(right, path("/callback"));
+    for (sent, differs, can_be_added) in [
+        (path("/callback/"), "slash_at_end", true),
+        (path("/Callback"), "upper_case", true),
+        (path("/oauth/callback"), "path", true),
+        (
+            "http://wiki.example.com/callback".to_owned(),
+            "scheme",
+            false,
+        ),
+        (
+            "https://wiki.example.com:8443/callback".to_owned(),
+            "port",
+            false,
+        ),
+        (
+            "https://wiki2.example.com/callback".to_owned(),
+            "host",
+            false,
+        ),
+        (
+            "https%3A%2F%2Fwiki.example.com%2Fcallback".to_owned(),
+            "encoded_twice",
+            false,
+        ),
+        (path("/callback?key=hush"), "query", false),
+        // What someone else wrote is cut, and what cannot be seen is told.
+        (path("/callback\u{200b}"), "hidden", false),
+        (path(&format!("/{}", "a".repeat(5000))), "path", false),
+    ] {
+        let page = world.asks(&[("redirect_uri", &sent)]).await;
+        let told = world.helper.explain(&reference_in(&page).unwrap());
+        assert_eq!(
+            (told.code(), told.who_mends() == "admin"),
+            ("redirect_address", can_be_added),
+            "{}",
+            told.said
+        );
+        let compared = &told.json["compared"];
+        assert_eq!(compared["registered"], right, "{sent}");
+        assert_eq!(compared["differences"][0]["what"], differs, "{compared}");
+        told.has(&[&right]);
+        assert!(!told.said.contains("hush") && !told.said.contains('\u{1b}'));
+        assert!(told.said.len() < 4000, "{}", told.said.len());
+        if can_be_added {
+            world.helper.mends(&told);
+            let page = world.asks(&[("redirect_uri", &sent)]).await;
+            assert!(page.header("location").starts_with(&sent), "{}", page.body);
+        } else {
+            assert_eq!(told.commands(), [""; 0]);
+        }
+    }
+    for twice in ["\u{1b}[31m", "\0"] {
+        let sent = path(&format!("/callback{twice}"));
+        let page = world.asks(&[("redirect_uri", &sent)]).await;
+        let told = world.helper.explain(&reference_in(&page).unwrap());
+        assert_eq!(told.json["compared"], Value::Null);
+        told.has(&["not in a way that can be read", &right]);
+    }
+}
+
+/// Nobody is kept from an answer because it could not be written down.
+#[tokio::test]
+async fn what_cannot_be_written_down_is_answered_all_the_same() {
+    let mut world = World::new().await;
+    let code = world.code().await;
+    world
+        .run("ALTER TABLE audit_log ADD CONSTRAINT full_up CHECK (kind NOT LIKE '%refused') NOT VALID")
+        .await;
+    let page = world.does(RequestFault::RedirectAddress).await;
+    assert_eq!(page.status, 400);
+    assert!(reference_in(&page).is_some());
+    let page = world
+        .exchange(&code, &[("redirect_uri", "https://wiki.example.com/other")])
+        .await;
+    assert_eq!(
+        (page.status, &page.json()["error"]),
+        (400, &json!("invalid_grant"))
+    );
+    world
+        .helper
+        .good("hallkeep app change wiki --enabled false");
+    let mut browser = world.browser.clone();
+    assert!(reference_in(&world.sees_no(&mut browser).await).is_some());
+    world.helper.good("hallkeep app change wiki --enabled true");
+    world.tokens().await;
+}
