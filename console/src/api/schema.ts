@@ -164,7 +164,7 @@ export interface paths {
         head?: never;
         /**
          * Changes what is sent of a front check, and leaves the rest as it is.
-         * @description A list that is sent takes the place of the whole list that is there. With another host, everyone signs in anew. Needs the permission `manage_apps`.
+         * @description A list that is sent takes the place of the whole list that is there. With another host, everyone signs in anew, also when it is one that the app had before. Needs the permission `manage_apps`.
          */
         patch: operations["change_front_check"];
         trace?: never;
@@ -803,11 +803,6 @@ export interface components {
              */
             created_at: string;
             /**
-             * @description Whether the proxy has to show a key.
-             * @example true
-             */
-            has_proxy_key: boolean;
-            /**
              * @description Where people open the app. Its proxy asks for this host and no other.
              * @example wiki.example.com
              */
@@ -827,7 +822,7 @@ export interface components {
              */
             proxy_key: string | null;
             /**
-             * @description From where the proxy has to ask. Empty when that does not matter.
+             * @description From where the proxy has to ask, beside showing its key. Empty when that does not matter.
              * @example [
              *       "192.0.2.0/24"
              *     ]
@@ -859,11 +854,9 @@ export interface components {
              *     one. Give each app a name of its own: a browser sends cookies to every port of a name.
              */
             host: string;
-            /** @description Whether the proxy has to show a key, which the answer has. Without this, true. */
-            proxy_key?: boolean;
             /**
-             * @description From where the proxy has to ask, such as `192.0.2.0/24`. Next to a key it is one more thing that
-             *     has to be right. Alone it trusts everything that can connect from there.
+             * @description From where the proxy has to ask, such as `192.0.2.0/24`. It is one more thing that has to be
+             *     right, and never stands for the key.
              */
             proxy_networks?: string[];
             /**
@@ -2305,7 +2298,6 @@ export interface operations {
                      *         "traefik": "/front-check/traefik"
                      *       },
                      *       "created_at": "2027-01-10T09:30:00Z",
-                     *       "has_proxy_key": true,
                      *       "host": "wiki.example.com",
                      *       "notes": [
                      *         {
@@ -2393,7 +2385,6 @@ export interface operations {
                      *         "traefik": "/front-check/traefik"
                      *       },
                      *       "created_at": "2027-01-10T09:30:00Z",
-                     *       "has_proxy_key": true,
                      *       "host": "wiki.example.com",
                      *       "notes": [
                      *         {
@@ -2439,7 +2430,6 @@ export interface operations {
                      *         "traefik": "/front-check/traefik"
                      *       },
                      *       "created_at": "2027-01-10T09:30:00Z",
-                     *       "has_proxy_key": true,
                      *       "host": "wiki.example.com",
                      *       "notes": [
                      *         {
@@ -2503,7 +2493,6 @@ export interface operations {
                      *         "traefik": "/front-check/traefik"
                      *       },
                      *       "created_at": "2027-01-10T09:30:00Z",
-                     *       "has_proxy_key": true,
                      *       "host": "wiki.example.com",
                      *       "notes": [
                      *         {
@@ -2583,7 +2572,6 @@ export interface operations {
                      *         "traefik": "/front-check/traefik"
                      *       },
                      *       "created_at": "2027-01-10T09:30:00Z",
-                     *       "has_proxy_key": true,
                      *       "host": "wiki.example.com",
                      *       "notes": [
                      *         {
@@ -2652,7 +2640,6 @@ export interface operations {
                      *         "traefik": "/front-check/traefik"
                      *       },
                      *       "created_at": "2027-01-10T09:30:00Z",
-                     *       "has_proxy_key": true,
                      *       "host": "wiki.example.com",
                      *       "notes": [
                      *         {

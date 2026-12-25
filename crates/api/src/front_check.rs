@@ -67,7 +67,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<FrontCheckShown>(),
             change,
         )
-        .more("A list that is sent takes the place of the whole list that is there. With another host, everyone signs in anew.")
+        .more("A list that is sent takes the place of the whole list that is there. With another host, everyone signs in anew, also when it is one that the app had before.")
         .takes::<FrontCheckToChange>()
         .versioned()
         .tells_version(),
@@ -105,14 +105,11 @@ pub struct FrontCheckShown {
     /// Where people open the app. Its proxy asks for this host and no other.
     #[schema(example = "wiki.example.com")]
     host: String,
-    /// Whether the proxy has to show a key.
-    #[schema(example = true)]
-    has_proxy_key: bool,
     /// What the proxy shows as `Hallkeep-Proxy-Key`. Only in the answer that made it. After that it is
     /// null, and `notes` says how to get another.
     #[schema(required = true, example = "hk_proxy_...")]
     proxy_key: Option<String>,
-    /// From where the proxy has to ask. Empty when that does not matter.
+    /// From where the proxy has to ask, beside showing its key. Empty when that does not matter.
     #[schema(example = json!(["192.0.2.0/24"]))]
     proxy_networks: Vec<String>,
     /// Whether a request is refused that arrives with one of the headers in which Hallkeep says who
@@ -158,11 +155,8 @@ pub struct FrontCheckToAdd {
     /// one. Give each app a name of its own: a browser sends cookies to every port of a name.
     #[schema(max_length = 259)]
     host: String,
-    /// Whether the proxy has to show a key, which the answer has. Without this, true.
-    #[schema(nullable = false)]
-    proxy_key: Option<bool>,
-    /// From where the proxy has to ask, such as `192.0.2.0/24`. Next to a key it is one more thing that
-    /// has to be right. Alone it trusts everything that can connect from there.
+    /// From where the proxy has to ask, such as `192.0.2.0/24`. It is one more thing that has to be
+    /// right, and never stands for the key.
     #[schema(max_items = 50, nullable = false)]
     proxy_networks: Option<Vec<String>>,
     /// Whether a request is refused that arrives with one of Hallkeep's own headers. Without this,
@@ -196,20 +190,12 @@ impl FrontCheckShown {
                 "The key for the proxy is in this answer and is never shown again.",
                 "Put it in the proxy's configuration now, and nowhere that others can read.",
             ));
-        } else if front_check.has_proxy_key {
+        } else {
             notes.push(Note::new(
                 "secret_not_shown",
                 "The proxy has a key. It was shown once, when it was made.",
                 format!(
                     "If it is lost, make another: \"POST /api/v1/organizations/{organization}/apps/{app}/front-check/proxy-key\". The one before then stops working."
-                ),
-            ));
-        } else {
-            notes.push(Note::new(
-                "known_by_network_only",
-                "The proxy is known only by where it asks from, so whatever else can connect from there can ask in its place.",
-                format!(
-                    "Give it a key too: \"POST /api/v1/organizations/{organization}/apps/{app}/front-check/proxy-key\"."
                 ),
             ));
         }
@@ -223,7 +209,6 @@ impl FrontCheckShown {
         Self {
             app: Short::of(front_check.app, AppId::as_uuid),
             host: front_check.host,
-            has_proxy_key: front_check.has_proxy_key,
             proxy_key: key.map(|key| key.expose().to_owned()),
             proxy_networks: front_check.proxy_networks,
             refuse_sent_headers: front_check.refuse_sent_headers,
@@ -367,13 +352,12 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let issuer = call.issuer.to_string();
     let mut body = std::mem::take(&mut call.body);
     let host = body.need("host", "\"wiki.example.com\"", |value| host(value, &issuer));
-    let with_key = body.may("proxy_key", flag).unwrap_or(true);
     let proxy_networks = body.may("proxy_networks", networks).unwrap_or_default();
     let refuse_sent_headers = body.may("refuse_sent_headers", flag).unwrap_or(true);
     let key = RandomToken::new(TokenKind::ProxyKey).map_err(Problem::failed)?;
     let new = body.done(host.map(|host| NewFrontCheck {
         host,
-        proxy_key: with_key.then(|| *key.hash().as_bytes()),
+        proxy_key: *key.hash().as_bytes(),
         proxy_networks,
         refuse_sent_headers,
     }))?;
@@ -387,7 +371,7 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let made = made.into_inner();
     let version = made.version;
     // The key made just now is nobody's when the front check was there before.
-    let key = Some(&key).filter(|_| !before && with_key);
+    let key = Some(&key).filter(|_| !before);
     let shown = FrontCheckShown::of(made, &call, key);
     Ok(Answer::made(&shown, before).at_version(version))
 }
@@ -454,13 +438,6 @@ impl From<FrontCheckFailure> for Problem {
                 "Another app has a front check at this host, here or in another organization.",
                 "Give another host, or end the other front check first.",
             ),
-            FrontCheckFailure::NoProxy => Fault::new(
-                "proxy_networks",
-                Code::ValueWrong,
-                "Without a key and without a network, no proxy could ask, and nobody could reach the app.",
-                "Give the proxy a key, or say from where it asks.",
-            )
-            .into(),
         }
     }
 }

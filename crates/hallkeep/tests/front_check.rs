@@ -6,6 +6,7 @@
 
 mod support;
 
+use hallkeep_keys::{RandomToken, TokenKind};
 use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
@@ -83,25 +84,32 @@ struct Guarded {
 /// The owner's key and the server: what someone sets this up with.
 struct Api<'a> {
     server: &'a Server,
+    organization: &'static str,
     key: String,
 }
 
 impl<'a> Api<'a> {
     fn of(server: &'a Server) -> Self {
-        let mut made = command(&server.database, &["key", "create", "--owner"]);
+        Self::of_organization(server, "northwind-dental")
+    }
+
+    fn of_organization(server: &'a Server, organization: &'static str) -> Self {
+        let create = ["key", "create", "--owner", "--organization", organization];
+        let mut made = command(&server.database, &create);
         let said = String::from_utf8(made.output().unwrap().stdout).unwrap();
         let mut lines = said.lines().map(str::trim);
         let key = lines.find(|line| line.starts_with("hk_key_")).unwrap();
         Self {
             server,
+            organization,
             key: key.to_owned(),
         }
     }
 
     async fn ask(&self, method: Method, path: &str, body: Value) -> Value {
         let address = format!(
-            "{}/api/v1/organizations/northwind-dental{path}",
-            self.server.base
+            "{}/api/v1/organizations/{}{path}",
+            self.server.base, self.organization
         );
         let request = reqwest::Client::new().request(method, address);
         let mut request = request.bearer_auth(&self.key);
@@ -117,7 +125,10 @@ impl<'a> Api<'a> {
 
     /// Everything someone does to close an app with one, and access to it for everyone.
     async fn guard(&self, name: &str) -> Guarded {
-        let host = format!("{name}.example.com");
+        self.guard_at(name, &format!("{name}.example.com")).await
+    }
+
+    async fn guard_at(&self, name: &str, host: &str) -> Guarded {
         let back = format!("https://{host}/_hallkeep/back");
         let app = json!({ "name": name, "oidc": { "redirect_addresses": [back], "public": true } });
         let app = self.ask(Method::POST, "/apps", app).await;
@@ -134,7 +145,7 @@ impl<'a> Api<'a> {
         }
         Guarded {
             name: name.to_owned(),
-            host,
+            host: host.to_owned(),
             client_id: app["id"].as_str().unwrap().to_owned(),
             key: made["proxy_key"].as_str().unwrap().to_owned(),
         }
@@ -257,6 +268,24 @@ impl Guarded {
         assert_eq!(self.onward(&done), "/a?b=c");
         assert_eq!(there.cookies.len(), 1, "{:?}", there.cookies);
         format!("{FRONT}={}", there.cookies[FRONT])
+    }
+
+    /// By its own proxy, and never by the one that has `key`, whichever kind that is.
+    async fn is_opened_only_by(&self, server: &Server, cookie: &str, key: &str) {
+        let sent = [JSON, ("cookie", cookie)];
+        for way in WAYS {
+            let good = self.asked(server, way, "/", &sent).await;
+            assert_eq!(good.status, 200, "{way:?}: {}", good.body);
+            for key in [key, ""] {
+                let page = self.asked_with(server, way, "/", key, &sent).await;
+                let answer = (page.status, page.code());
+                assert_eq!(answer, (403, "proxy_unknown".to_owned()), "{way:?}");
+            }
+        }
+        for path in ["/_hallkeep/sign-in", "/_hallkeep/back"] {
+            let mut there = self.browser(server).with("hallkeep-proxy-key", key);
+            assert_eq!(there.get(path).await.status, 403);
+        }
     }
 
     async fn status(&self, server: &Server, cookie: &str) -> u16 {
@@ -584,6 +613,21 @@ async fn only_a_proxy_of_the_app_is_answered() {
     let refused = with("", &[]).await;
     assert_eq!(refused.0, 403);
     assert!(refused.1.contains("proxy_unknown"));
+    // One that is empty, there twice or in other letters is refused, and is not as if there were none.
+    let name = "hallkeep-proxy-key";
+    let right = (name, wiki.key.as_str());
+    let spaced = wiki.key.replace("hk_proxy_", "hk_proxy_ ");
+    for sent in [
+        &[(name, "")][..],
+        &[right, right],
+        &[right, (name, "")],
+        &[(name, ""), right],
+        &[right, (name, notes.key.as_str())],
+        &[(name, spaced.as_str())],
+        &[(name, "schl\u{fc}ssel")],
+    ] {
+        assert_eq!(with("", sent).await, refused, "{sent:?}");
+    }
     for key in [
         notes.key.as_str(),
         "hk_proxy_",
@@ -626,7 +670,9 @@ async fn only_a_proxy_of_the_app_is_answered() {
     };
     from(json!(["127.0.0.0/8"])).await;
     assert_eq!(with(&wiki.key, &[]).await.0, 200);
-    assert_eq!(with("", &[]).await, refused);
+    for key in ["", "hk_proxy_", notes.key.as_str()] {
+        assert_eq!(with(key, &[]).await, refused);
+    }
     from(json!(["192.0.2.0/24"])).await;
     assert_eq!(with(&wiki.key, &[]).await, refused);
     for name in [
@@ -726,11 +772,79 @@ async fn the_cookie_is_worth_nothing_anywhere_else() {
     assert_eq!(wiki.status(&server, &cookie).await, 403);
     let at_docs = docs.signed_in(&server, &mut here).await;
     assert_eq!(docs.status(&server, &at_docs).await, 200);
+    // Back at the first host, those from then are over as well.
+    api.ask(Method::PATCH, path, host(&wiki.host)).await;
+    assert_eq!(wiki.status(&server, &cookie).await, 401);
+    let again = wiki.signed_in(&server, &mut here).await;
+    assert_eq!(wiki.status(&server, &again).await, 200);
+    api.ask(Method::PATCH, path, host("docs.example.com")).await;
+    assert_eq!(docs.status(&server, &at_docs).await, 401);
+    let at_docs = docs.signed_in(&server, &mut here).await;
+    assert_eq!(docs.status(&server, &at_docs).await, 200);
     api.ask(Method::DELETE, path, Value::Null).await;
     let made = api.ask(Method::POST, path, host("docs.example.com")).await;
     let key = made["proxy_key"].as_str().unwrap().to_owned();
     let docs = Guarded { key, ..docs };
     assert_eq!(docs.status(&server, &at_docs).await, 401);
+}
+
+/// A second organization, and someone who is signed in and a member of that one alone.
+async fn another_organization(server: &Server) -> Browser {
+    let session = RandomToken::new(TokenKind::Session).unwrap();
+    let sql = include_str!("../../../tests/front-check/another-organization.sql");
+    let sql = sql.replace("{session}", session.expose());
+    server.database.run(sql).await;
+    let mut sam = server.browser();
+    sam.cookies
+        .insert(SESSION.to_owned(), session.expose().to_owned());
+    sam
+}
+
+/// Refusals R15 and R17. A proxy can ask about a host that a visitor wrote, so the host never says
+/// whose proxy it is that asks.
+#[tokio::test]
+async fn another_organizations_front_check_opens_nothing_behind_this_proxy() {
+    let server = Server::start().await;
+    let (mut here, _) = server.set_up().await;
+    let api = Api::of(&server);
+    let wiki = api.guard("wiki").await;
+    let mine = wiki.signed_in(&server, &mut here).await;
+    let mut sam = another_organization(&server).await;
+    let other = Api::of_organization(&server, "southwind");
+
+    // Caddy and Traefik find their site without the port, and one with a * takes any name.
+    let hosts = ["wiki.example.com:8443", "docs.example.com"];
+    for (name, host) in ["port", "wildcard"].into_iter().zip(hosts) {
+        let theirs = other.guard_at(name, host).await;
+        let cookie = theirs.signed_in(&server, &mut sam).await;
+        let path = format!("/apps/{name}/front-check");
+        for networks in [json!([]), json!(["127.0.0.0/8"])] {
+            let change = json!({ "proxy_networks": networks });
+            other.ask(Method::PATCH, &path, change).await;
+            theirs.is_opened_only_by(&server, &cookie, &wiki.key).await;
+        }
+    }
+    assert_eq!(wiki.status(&server, &mine).await, 200);
+
+    // The host of a front check that ended, whose proxy still runs.
+    let path = "/apps/wiki/front-check";
+    api.ask(Method::DELETE, path, Value::Null).await;
+    let theirs = other.guard_at("ended", &wiki.host).await;
+    let cookie = theirs.signed_in(&server, &mut sam).await;
+    theirs.is_opened_only_by(&server, &cookie, &wiki.key).await;
+    assert_eq!(theirs.status(&server, &mine).await, 401);
+
+    // There is no front check without a key.
+    let address = format!(
+        "{}/api/v1/organizations/southwind/apps/ended/front-check",
+        server.base
+    );
+    let without = json!({ "host": "a.example.com", "proxy_key": false,
+        "proxy_networks": ["127.0.0.0/8"] });
+    let asked = reqwest::Client::new().post(address).bearer_auth(&other.key);
+    let refused = asked.json(&without).send().await.unwrap();
+    assert_eq!(refused.status(), 422);
+    assert!(refused.text().await.unwrap().contains("proxy_key"));
 }
 
 /// Refusal R16, on the way in: nobody is signed in by a link that someone else made.
@@ -791,6 +905,22 @@ async fn a_sign_in_ends_only_in_the_browser_that_began_it() {
     assert_eq!(wiki.status(&server, &cookie).await, 401);
     let now: u32 = server.database.value(open).await.parse().unwrap();
     assert_eq!(now, left);
+
+    // Of 50 at once at most one wins, and the rest are told that it is over.
+    let mut mine = wiki.browser(&server);
+    let back = wiki.begun(&server, &mut here, &mut mine, "/").await;
+    let mut tries = tokio::task::JoinSet::new();
+    for _ in 0..50 {
+        let (mut browser, back) = (mine.clone(), back.clone());
+        tries.spawn(async move { browser.get(&back).await });
+    }
+    let pages = tries.join_all().await;
+    let (lost, won): (Vec<_>, Vec<_>) = pages.into_iter().partition(|page| {
+        assert_eq!(page.status, 303, "{}", page.body);
+        page.header("location").ends_with("/sign-in-over")
+    });
+    assert!(won.len() <= 1 && lost.len() >= 49);
+    assert!(lost.iter().all(|page| page.header("set-cookie").is_empty()));
 
     // At another app's host, without a part of it, or with one of them twice or altered.
     let mut mine = wiki.browser(&server);

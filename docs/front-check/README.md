@@ -58,7 +58,7 @@ An app that can check a token should go by that one alone, because no mistake in
 | nginx: `$server_name` in the question | With `$http_host` the visitor says which app is asked about |
 | Traefik: `trustForwardHeader: false` | The visitor says which address is asked about |
 | Envoy: `failure_mode_allow: false` | When Hallkeep is away, everyone gets in |
-| The key | Whoever reaches Hallkeep's port can ask in the proxy's place |
+| The key | Nobody is let through. Every proxy shows one, because the host alone does not say whose proxy asks: Caddy and Traefik pass on what the visitor wrote, and that can be the host of another organization's app |
 
 `refuse_sent_headers` is the setting by which Hallkeep refuses what a proxy ought to have removed. It is on unless you turn it off, and there is no good reason to.
 
@@ -70,19 +70,30 @@ No path is left out by Hallkeep. What must be open to everyone, such as a health
 
 Name whole paths, one by one. With a beginning (`/public/`) or a pattern, `/public/..%2fadmin` is open to the proxy and `/admin` to the app. Where the configuration writes the path to the app itself, leave it so.
 
-## A key, or where the proxy asks from
+## The key, and where the proxy asks from
 
-The proxy is known by its key. You can also say from where it asks, and then both have to be right:
+Each app has a key of its own for its proxy, and a proxy that does not show it is refused. You can also say from where it has to ask, and then both have to be right:
 
 ```sh
 hallkeep front-check change wiki --network 192.0.2.7
 ```
 
-With `--no-key` the network alone counts. Whatever else runs there, another container for one, can then ask in the proxy's place. Hallkeep holds the network against the address that connects to it, and never against a header.
+Hallkeep holds the network against the address that connects to it, and never against a header.
 
 A new key ends the one before at once, and the app is closed until the proxy has the new one: `hallkeep front-check new-key wiki`.
 
 Proxies need `/front-check/` and nobody else does. On the proxy in front of Hallkeep's own address, do not pass it on.
+
+## Another host, and the end
+
+With another host, `hallkeep front-check change wiki --host docs.example.com`, the old one is closed at once, and everyone signs in anew. That is so too when the app comes back to a host that it had before.
+
+To take an app off Hallkeep, do it in this order:
+
+1. Stop the app's site in the proxy, or put the app's own sign-in before it. Look at it from outside.
+2. Only then `hallkeep front-check end wiki`.
+
+The other way round nobody gets in either, because the proxy is refused. But a proxy that goes on asking for an app that is not there leads to a hurried change, and the change that brings the site back quickest is to take out the check, which opens the app to everyone. A host whose front check has ended can also be registered by someone else. Their front check has another key, so your proxy lets none of their people in.
 
 ## What it costs
 

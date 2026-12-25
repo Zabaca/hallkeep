@@ -195,7 +195,10 @@ impl<S: Storage, P: Pages> App<S, P> {
             expires_at: now + FRONT_SESSION_LASTS,
         };
         let made = self.storage.start_front_session(&new).await;
-        made.map_err(Refusal::stored::<S>)?;
+        // The same code came a second time meanwhile, which ends all that came of it.
+        if !made.map_err(Refusal::stored::<S>)? {
+            return over();
+        }
         let to = if can_go_back_to(to) { to } else { "/" };
         let set = [cookies.clear_for(KIND, id), cookies.set(KIND, &token)];
         redirect(&format!("{}{to}", origin_of(&guarded.host)), &set)

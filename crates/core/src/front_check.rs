@@ -49,9 +49,7 @@ pub struct FrontCheck {
     pub app: Mention<AppId>,
     /// In small letters, and with its port when that is not the usual one.
     pub host: String,
-    /// Whether a proxy has to show a key.
-    pub has_proxy_key: bool,
-    /// From where a proxy has to ask. Empty when that does not matter, and then there is a key.
+    /// From where a proxy has to ask, beside showing its key. Empty when that does not matter.
     pub proxy_networks: Vec<String>,
     /// Whether a request is refused that arrives with one of our own headers.
     pub refuse_sent_headers: bool,
@@ -64,7 +62,7 @@ pub struct FrontCheck {
 pub struct NewFrontCheck {
     pub host: String,
     /// The hash of the key that the proxy will show.
-    pub proxy_key: Option<[u8; 32]>,
+    pub proxy_key: [u8; 32],
     pub proxy_networks: Vec<String>,
     pub refuse_sent_headers: bool,
 }
@@ -90,11 +88,6 @@ impl FrontCheck {
         set.switch("refuse_sent_headers", refuse, change.refuse_sent_headers);
         (becomes, changes)
     }
-
-    /// Whether there is anything that a proxy is known by. Without, nobody could ask.
-    pub fn knows_a_proxy(&self) -> bool {
-        self.has_proxy_key || !self.proxy_networks.is_empty()
-    }
 }
 
 /// An app behind a front check, as a proxy's question finds it.
@@ -105,12 +98,14 @@ pub struct Guarded {
     pub owner: OrganizationId,
     pub client_id: String,
     pub host: String,
-    /// The hash of the key that a proxy has to show, if it has to.
-    pub proxy_key: Option<[u8; 32]>,
-    /// Where a proxy has to ask from, if that matters.
+    /// The hash of the key that a proxy has to show. There always is one: a visitor can choose the host
+    /// by which this was found, and only the key says that the proxy means this app.
+    pub proxy_key: [u8; 32],
+    /// Where a proxy has to ask from as well, if that matters.
     pub proxy_networks: Vec<String>,
     pub refuse_sent_headers: bool,
-    pub created_at: OffsetDateTime,
+    /// Since when the front check is there with this host.
+    pub host_since: OffsetDateTime,
 }
 
 /// What a cookie on an app's own host stands for. It says who it was made for, and not that they may
@@ -132,12 +127,12 @@ pub struct FrontSession {
 }
 
 impl FrontSession {
-    /// Whether it was made for this app at this host, by the front check that there is now, and is not
+    /// Whether it was made for this app at this host, since the app is there, and is not
     /// over (refusal R16). Signing out of Hallkeep ends it: nobody else would tell the app.
     pub fn is_for(&self, guarded: &Guarded, now: OffsetDateTime) -> bool {
         self.app == guarded.app
             && self.host == guarded.host
-            && self.created_at >= guarded.created_at
+            && self.created_at >= guarded.host_since
             && self.expires_at > now
             && self.signed_in
     }
@@ -209,11 +204,11 @@ pub trait FrontChecks: Storage {
         cookie_hash: Option<[u8; 32]>,
     ) -> impl Future<Output = Result<Option<(Guarded, Option<FrontSession>)>, Self::Error>> + Send;
 
-    /// Refused when the sign-in to the app has ended since.
+    /// Whether it was made. It is not when the sign-in to the app has ended since.
     fn start_front_session(
         &self,
         new: &NewFrontSession<'_>,
-    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
 }
 
 /// Why something of it was not done. Its words are in `api`'s module of the same name.
@@ -225,8 +220,6 @@ pub enum FrontCheckFailure {
     AlreadyThere,
     /// Another app is asked for at this host, which can be another organization's.
     HostTaken,
-    /// It would have neither a key nor a network, so no proxy could ask.
-    NoProxy,
 }
 
 #[cfg(test)]
@@ -267,10 +260,10 @@ mod tests {
             owner: OrganizationId::new(),
             client_id: "wiki".to_owned(),
             host: "wiki.example.com".to_owned(),
-            proxy_key: Some([1; 32]),
+            proxy_key: [1; 32],
             proxy_networks: Vec::new(),
             refuse_sent_headers: true,
-            created_at: NOW - Duration::HOUR,
+            host_since: NOW - Duration::HOUR,
         };
         let session = FrontSession {
             person: PersonId::new(),
@@ -293,7 +286,7 @@ mod tests {
             ("host", |session| {
                 session.host = "notes.example.com".to_owned();
             }),
-            ("an earlier front check", |session| {
+            ("before the app was at this host", |session| {
                 session.created_at -= Duration::SECOND;
             }),
             ("over", |session| session.expires_at = NOW),

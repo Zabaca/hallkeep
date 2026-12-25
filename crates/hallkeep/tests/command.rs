@@ -247,12 +247,10 @@ async fn a_front_check_is_set_up_and_ended_with_the_command() {
     );
     owner.types("front-check end wiki").good();
 
-    let without = "front-check add wiki --host wiki.example.com --no-key";
-    assert_eq!(owner.types(without).exit, 2);
-    let said = owner
-        .types(&format!("{without} --network 192.0.2.7"))
-        .good();
-    assert!(!said.contains("hk_proxy_") && said.contains("none"));
+    // Where the proxy asks from is never enough.
+    let with = "front-check add wiki --host wiki.example.com --network 192.0.2.7";
+    assert_eq!(owner.types(&format!("{with} --no-key")).exit, 2);
+    assert!(owner.types(with).good().contains("hk_proxy_"));
     let log = owner.types("audit").good();
     assert!(!log.contains("hk_proxy_"), "{log}");
 }

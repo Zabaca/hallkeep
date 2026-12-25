@@ -49,9 +49,6 @@ impl FrontChecks for Store {
                 return Ok((tx, before_or_gone(found)?));
             }
             let id = tx.app_to_change(&Ref::Id(app), version).await?.id;
-            if new.proxy_key.is_none() && new.proxy_networks.is_empty() {
-                return Err(FrontCheckFailure::NoProxy.into());
-            }
             tx.create_front_check(id, new).await?;
             tx.send_back_to(id, None, Some(&new.host)).await?;
             let made = tx.front_check(id).await?;
@@ -78,9 +75,6 @@ impl FrontChecks for Store {
             if changes.is_empty() {
                 return Ok((tx, was));
             }
-            if !becomes.knows_a_proxy() {
-                return Err(FrontCheckFailure::NoProxy.into());
-            }
             tx.save_front_check(&becomes).await?;
             if becomes.host != was.host {
                 tx.send_back_to(id, Some(&was.host), Some(&becomes.host))
@@ -94,8 +88,8 @@ impl FrontChecks for Store {
             let is = tx.front_check(id).await?;
             Ok((tx, is))
         };
-        // A proxy that is left out may not ask any more.
-        if change.proxy_networks.is_some() {
+        // A proxy that is left out may not ask any more, and nor may any at the old host.
+        if change.proxy_networks.is_some() || change.host.is_some() {
             self.take_away(by, Permission::ManageApps, |tx, _| work(tx))
                 .await
         } else {
@@ -173,8 +167,20 @@ impl FrontChecks for Store {
         .await
     }
 
-    async fn start_front_session(&self, new: &NewFrontSession<'_>) -> Result<()> {
+    async fn start_front_session(&self, new: &NewFrontSession<'_>) -> Result<bool> {
         self.as_person(new.person, |mut tx| async move {
+            // It is held, so that it does not end before this is saved.
+            let open = sqlx::query(
+                "SELECT FROM app_sessions WHERE person_id = $1 AND id = $2 AND ended_at IS NULL
+                FOR SHARE",
+            )
+            .bind(tx.person())
+            .bind(new.app_session.as_uuid())
+            .fetch_optional(tx.connection())
+            .await?;
+            if open.is_none() {
+                return Ok((tx, false));
+            }
             sqlx::query(
                 "INSERT INTO front_sessions (cookie_hash, organization_id, person_id, app_id,
                     app_session_id, host, expires_at)
@@ -189,7 +195,7 @@ impl FrontChecks for Store {
             .bind(new.expires_at)
             .execute(tx.connection())
             .await?;
-            Ok((tx, ()))
+            Ok((tx, true))
         })
         .await
     }
@@ -225,8 +231,7 @@ impl Tx<InOrganization> {
     async fn front_check(&mut self, app: AppId) -> Result<FrontCheck> {
         let row = sqlx::query(
             "SELECT a.id, a.name::text, a.title::text, a.version, f.host,
-                f.proxy_key_hash IS NOT NULL AS has_proxy_key, f.proxy_networks,
-                f.refuse_sent_headers, f.created_at
+                f.proxy_networks, f.refuse_sent_headers, f.created_at
             FROM front_checks f
             JOIN apps a ON a.organization_id = f.organization_id AND a.id = f.app_id
             WHERE f.organization_id = $1 AND f.app_id = $2",
@@ -239,7 +244,6 @@ impl Tx<InOrganization> {
         Ok(FrontCheck {
             app: crate::manage::mention(&row, ["id", "name", "title"], AppId::from_uuid)?,
             host: row.try_get("host")?,
-            has_proxy_key: row.try_get("has_proxy_key")?,
             proxy_networks: row.try_get("proxy_networks")?,
             refuse_sent_headers: row.try_get("refuse_sent_headers")?,
             version: row.try_get("version")?,
@@ -256,7 +260,7 @@ impl Tx<InOrganization> {
         .bind(self.organization())
         .bind(app.as_uuid())
         .bind(&new.host)
-        .bind(new.proxy_key.as_ref().map(<[u8; 32]>::as_slice))
+        .bind(new.proxy_key.as_slice())
         .bind(&new.proxy_networks)
         .bind(new.refuse_sent_headers)
         .execute(self.connection())
@@ -267,7 +271,8 @@ impl Tx<InOrganization> {
 
     async fn save_front_check(&mut self, front_check: &FrontCheck) -> Result<()> {
         sqlx::query(
-            "UPDATE front_checks SET host = $3, proxy_networks = $4, refuse_sent_headers = $5
+            "UPDATE front_checks SET host = $3, proxy_networks = $4, refuse_sent_headers = $5,
+                host_since = CASE WHEN host = $3 THEN host_since ELSE clock_timestamp() END
             WHERE organization_id = $1 AND app_id = $2",
         )
         .bind(self.organization())
@@ -341,7 +346,7 @@ impl Tx<System> {
     async fn guarded(&mut self, host: &str) -> Result<Option<Guarded>> {
         let row = sqlx::query(
             "SELECT f.app_id, f.organization_id, c.client_id, f.host, f.proxy_key_hash,
-                f.proxy_networks, f.refuse_sent_headers, f.created_at
+                f.proxy_networks, f.refuse_sent_headers, f.host_since
             FROM front_checks f
             JOIN oidc_connections c ON c.organization_id = f.organization_id AND c.app_id = f.app_id
             WHERE f.host = $1",
@@ -365,8 +370,8 @@ impl Tx<System> {
 }
 
 fn guarded(row: &PgRow) -> Result<Guarded, sqlx::Error> {
-    let key: Option<Vec<u8>> = row.try_get("proxy_key_hash")?;
-    let key = key.map(<[u8; 32]>::try_from).transpose();
+    let key: Vec<u8> = row.try_get("proxy_key_hash")?;
+    let key = <[u8; 32]>::try_from(key);
     Ok(Guarded {
         app: AppId::from_uuid(row.try_get("app_id")?),
         owner: OrganizationId::from_uuid(row.try_get("organization_id")?),
@@ -375,7 +380,7 @@ fn guarded(row: &PgRow) -> Result<Guarded, sqlx::Error> {
         proxy_key: key.map_err(|_| sqlx::Error::Decode("a hash of another length".into()))?,
         proxy_networks: row.try_get("proxy_networks")?,
         refuse_sent_headers: row.try_get("refuse_sent_headers")?,
-        created_at: row.try_get("created_at")?,
+        host_since: row.try_get("host_since")?,
     })
 }
 
@@ -455,7 +460,7 @@ mod tests {
     pub(super) fn behind(host: &str) -> NewFrontCheck {
         NewFrontCheck {
             host: host.to_owned(),
-            proxy_key: Some([4; 32]),
+            proxy_key: [4; 32],
             proxy_networks: Vec::new(),
             refuse_sent_headers: true,
         }
@@ -505,7 +510,7 @@ mod tests {
         assert!(find("other.example.com", COOKIE).await.is_none());
         let (guarded, none) = find(HOST, COOKIE).await.unwrap();
         assert_eq!((guarded.app, guarded.owner), (a.app, a.organization));
-        assert_eq!(guarded.proxy_key, Some([4; 32]));
+        assert_eq!(guarded.proxy_key, [4; 32]);
         assert_eq!(none, None);
         assert!(
             store
@@ -535,6 +540,32 @@ mod tests {
         put(&fixture, a, HOST).await.unwrap();
         let (again, session) = find(HOST, COOKIE).await.unwrap();
         assert!(!session.unwrap().is_for(&again, now));
+
+        // One from before the app was elsewhere for a while.
+        let (by, app) = (Acting::operator(a.organization), Ref::Id(a.app));
+        let new = NewFrontSession {
+            cookie_hash: [6; 32],
+            ..new
+        };
+        assert_eq!(store.start_front_session(&new).await, Ok(true));
+        let is_good = async || {
+            let (guarded, session) = find(HOST, [6; 32]).await.unwrap();
+            session.unwrap().is_for(&guarded, now)
+        };
+        let to = async |host: Option<&str>, networks| {
+            let change = FrontCheckChange {
+                host: host.map(str::to_owned),
+                proxy_networks: networks,
+                ..FrontCheckChange::default()
+            };
+            let done = store.change_front_check(&by, &app, None, &change).await;
+            done.unwrap();
+        };
+        to(Some(HOST), Some(vec!["192.0.2.0/24".to_owned()])).await;
+        assert!(is_good().await);
+        to(Some("docs.example.com"), None).await;
+        to(Some(HOST), None).await;
+        assert!(!is_good().await);
 
         let hash = [8; 32];
         let new = NewFrontSession {
@@ -575,14 +606,13 @@ mod tests {
             },
         ];
         for other in of_another {
-            assert!(store.start_front_session(&other).await.is_err());
+            assert_ne!(store.start_front_session(&other).await, Ok(true));
         }
         let by = Acting::operator(a.organization);
         end_membership(store, &by, a.member.membership)
             .await
             .unwrap();
-        let ended = store.start_front_session(&new).await;
-        assert!(ended.is_err());
+        assert_eq!(store.start_front_session(&new).await, Ok(false));
         let count = "SELECT count(*) FROM front_sessions WHERE host = 'wiki.example.com'
             AND expires_at < now() + interval '2 hours'";
         assert_eq!(fixture.database.value(count).await, "0");
@@ -596,7 +626,6 @@ mod tests {
         let now = OffsetDateTime::now_utc();
         let failed = |why: FrontCheckFailure| Error::from(why);
         let made = put(&fixture, a, "wiki.example.com").await.unwrap();
-        assert!(made.has_proxy_key);
         let back = "https://wiki.example.com/_hallkeep/back";
         let first = "https://wiki.example.com/callback";
         assert_eq!(redirects(&fixture, a).await, format!("{{{first},{back}}}"));
@@ -630,27 +659,9 @@ mod tests {
         let none = store.front_check(&by, &app).await;
         assert_eq!(none, Err(failed(FrontCheckFailure::NotThere)));
 
-        // Nobody could ask.
-        let nobody = NewFrontCheck {
-            proxy_key: None,
-            ..new
-        };
-        let nobody = store
-            .add_front_check(&by, &app, None, &nobody, None, now)
-            .await;
-        assert_eq!(nobody, Err(failed(FrontCheckFailure::NoProxy)));
-        let by_network = NewFrontCheck {
-            proxy_key: None,
-            proxy_networks: vec!["192.0.2.0/24".to_owned()],
-            ..behind("notes.example.com")
-        };
-        let made = store.add_front_check(&by, &app, None, &by_network, None, now);
-        assert!(!made.await.unwrap().into_inner().has_proxy_key);
-        let change = FrontCheckChange {
-            proxy_networks: Some(Vec::new()),
-            ..FrontCheckChange::default()
-        };
-        let nobody = store.change_front_check(&by, &app, None, &change).await;
-        assert_eq!(nobody, Err(failed(FrontCheckFailure::NoProxy)));
+        // The database keeps to it as well that a proxy always has a key.
+        let sql = "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'hallkeep'
+            AND table_name = 'front_checks' AND column_name = 'proxy_key_hash' AND is_nullable = 'NO'";
+        assert_eq!(fixture.database.value(sql).await, "1");
     }
 }

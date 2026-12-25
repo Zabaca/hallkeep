@@ -3,7 +3,8 @@
 // scripts/test-containers runs it, on a copy of those files.
 
 import { execFileSync } from "node:child_process";
-import { createPublicKey, verify } from "node:crypto";
+import { createPublicKey, randomBytes, verify } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { connect as connectPlain } from "node:net";
 import { connect } from "node:tls";
 import { type Browser, chromium, expect, test } from "@playwright/test";
@@ -471,6 +472,53 @@ test("access that is taken away ends at the next request, behind each", async ()
   expect(await statuses()).toEqual(all(403));
   command("app change wiki --enabled true");
   expect(await statuses()).toEqual(all(200));
+});
+
+test("another organization's front check opens nothing behind this one's proxy", async () => {
+  // Sam is in that organization alone, and has the cookie of its app at the same name with a port.
+  const session = `hk_session_${randomBytes(32).toString("base64url")}`;
+  sql(readFileSync(`${folder}/another-organization.sql`, "utf8").replaceAll("{session}", session));
+  const made = "exec -T hallkeep hallkeep key create --owner --organization southwind --json";
+  const ours = key;
+  key = JSON.parse(compose(...made.split(" "))).secret;
+  const theirs = `${host}:8443`;
+  command(`app add wiki --public --redirect https://${theirs}/callback`);
+  command("access grant --app wiki --person sam@example.com");
+  const proxyKey = JSON.parse(command(`front-check add wiki --host ${theirs} --json`)).proxy_key;
+  key = ours;
+  const said = { "x-forwarded-host": theirs, "x-forwarded-proto": "https", "hallkeep-proxy-key": proxyKey };
+  const get = (path: string, headers: Record<string, string>) =>
+    fetch(new URL(path, hallkeep), { headers, redirect: "manual" });
+  const onward = (answer: Response) => {
+    expect(answer.status).toBe(303);
+    return (answer.headers.get("location") ?? "").replace(`https://${theirs}`, "");
+  };
+  const set = (answer: Response) => (answer.headers.getSetCookie().at(-1) ?? "").split(";")[0] ?? "";
+  const begun = await get("/_hallkeep/sign-in", said);
+  const back = onward(await get(onward(begun), { cookie: `hk_session=${session}` }));
+  const cookie = set(await get(back, { ...said, cookie: set(begun) }));
+  expect(cookie).toContain(`${cookieName}=hk_front_`);
+  // It is good, for whoever shows the key of that front check.
+  const question = { ...said, cookie, "x-forwarded-method": "GET", "x-forwarded-uri": "/" };
+  const good = await get("/front-check/caddy", question);
+  expect([good.status, good.headers.get("hallkeep-email")]).toEqual([200, null]);
+  expect(good.headers.get("hallkeep-name")).toBe("Sam Ito");
+
+  const refused = { nginx: 401, caddy: 403, traefik: 403, envoy: 404 };
+  for (const proxy of each) {
+    const hosts = [`Host: ${theirs}`];
+    const { app, status } = await ask(proxy, "/", [json, `Cookie: ${cookie}`], { hosts });
+    expect([proxy, status, app]).toEqual([proxy, refused[proxy], undefined]);
+    for (const [target, lines] of [
+      ["/", [opens]],
+      ["/_hallkeep/sign-in", [opens]],
+      ["/_hallkeep/back?code=a&state=b.c", [opens]],
+    ] as const) {
+      const page = await ask(proxy, target, [...lines, `Cookie: ${cookie}`], { hosts });
+      expect(page.app, `${proxy} ${target}`).toBeUndefined();
+      expect(page.head, `${proxy} ${target}`).not.toContain(":8443");
+    }
+  }
 });
 
 test("what it costs to ask about each request", async () => {

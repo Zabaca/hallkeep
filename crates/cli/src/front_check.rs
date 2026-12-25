@@ -32,14 +32,10 @@ pub enum FrontCheckCommand {
         /// usual one
         #[arg(long)]
         host: String,
-        /// From where the proxy asks, such as 192.0.2.7 or 192.0.2.0/24. Repeat it for more. Without
-        /// it that does not matter
+        /// From where the proxy has to ask, beside showing its key, such as 192.0.2.7 or 192.0.2.0/24.
+        /// Repeat it for more. Without it that does not matter
         #[arg(long = "network", value_name = "NETWORK")]
         networks: Vec<String>,
-        /// Make no key, and know the proxy only by where it asks from. Whatever else can connect from
-        /// there can then ask in its place
-        #[arg(long, requires = "networks")]
-        no_key: bool,
         /// Do not refuse a request that arrives with one of Hallkeep's own headers, which the proxy
         /// ought to have removed
         #[arg(long)]
@@ -64,7 +60,7 @@ pub enum FrontCheckCommand {
         /// From where the proxy asks. These take the place of all that are there
         #[arg(long = "network", value_name = "NETWORK")]
         networks: Vec<String>,
-        /// It no longer matters from where the proxy asks. Only when it has a key
+        /// It no longer matters from where the proxy asks
         #[arg(long, conflicts_with = "networks")]
         any_network: bool,
         /// Whether a request is refused that arrives with one of Hallkeep's own headers
@@ -103,14 +99,12 @@ pub async fn run(server: &Server, command: &FrontCheck) -> Done {
             app,
             host,
             networks,
-            no_key,
             allow_sent_headers,
             once,
             version,
         } => {
             let body = json!({
                 "host": host,
-                "proxy_key": !no_key,
                 "proxy_networks": networks,
                 "refuse_sent_headers": !allow_sent_headers,
             });
@@ -189,10 +183,7 @@ pub async fn run(server: &Server, command: &FrontCheck) -> Done {
 
 fn shown(said: &Value, begins: &str) -> String {
     let key = Some(text(said, "/proxy_key")).filter(|key| !key.is_empty());
-    let key = key.unwrap_or_else(|| {
-        let has = flag(said, "/has_proxy_key");
-        if has { "not shown again" } else { "none" }.to_owned()
-    });
+    let key = key.unwrap_or_else(|| "not shown again".to_owned());
     let refuses = flag(said, "/refuse_sent_headers");
     let about = pairs(&[
         ("App", text(said, "/app/name")),
