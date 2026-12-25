@@ -222,8 +222,7 @@ pub enum KeyRefused {
     Ended,
     #[error("This key has expired. Ask an admin for a new one.")]
     Expired,
-    /// Which of the two it is, an organization is not told: that someone is disabled is for the operator
-    /// to know.
+    /// They left, are disabled, or are an agent that ended. Which of these is not said.
     #[error(
         "Whoever made this key may do nothing here any more, so the key does nothing either. Ask someone else, who is an admin, to make a new one."
     )]

@@ -887,3 +887,61 @@ async fn an_app_is_opened_to_another_organization_with_the_command_alone() {
     let said = ours.types(&make).bad(6, "offer_refused_lately");
     has(&said, "It can be offered again from ");
 }
+
+/// Whoever takes a role is told which keys rest on it, and the key says why it is refused.
+#[tokio::test]
+async fn a_key_follows_its_maker_and_the_command_says_so() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server));
+    let secret = RandomToken::new(TokenKind::Key).unwrap();
+    let hash: String = secret
+        .hash()
+        .as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    // An admin who made a key. Nobody can be invited yet (ticket 13).
+    let (person, member) = (
+        "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d01",
+        "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d02",
+    );
+    for sql in [
+        format!("INSERT INTO people (id, name) VALUES ('{person}', 'Sam Reyes')"),
+        format!(
+            "INSERT INTO memberships (id, organization_id, person_id, name, address)
+            SELECT '{member}', id, '{person}', 'Sam Reyes', 'sam@example.com' FROM organizations"
+        ),
+        format!(
+            "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+            SELECT organization_id, '{member}', id FROM roles WHERE key = 'admin' AND app_id IS NULL"
+        ),
+        "INSERT INTO agents (id, organization_id, name, role_id)
+        SELECT gen_random_uuid(), organization_id, 'nightly', id FROM roles
+        WHERE key = 'admin' AND app_id IS NULL"
+            .to_owned(),
+        format!(
+            "INSERT INTO keys (id, organization_id, agent_id, hash, expires_at, made_by_membership)
+            SELECT gen_random_uuid(), organization_id, id, '\\x{hash}', now() + interval '1 day', '{member}'
+            FROM agents WHERE name = 'nightly'"
+        ),
+    ] {
+        server.database.run(sql).await;
+    }
+    let nightly = Someone::with(&server.base, secret.expose());
+    nightly.types("group add staff").good();
+    let said = owner.types("person take-role sam@example.com admin").good();
+    assert!(
+        said.contains("nightly") && said.contains("nothing"),
+        "{said}"
+    );
+    let refused = nightly.types("group list").bad(4, "not_permitted");
+    assert!(
+        refused.contains("no more than whoever made it"),
+        "{refused}"
+    );
+    let gone = format!("UPDATE people SET disabled_at = now() WHERE id = '{person}'");
+    server.database.run(gone).await;
+    let refused = nightly.types("group list").bad(3, "key_maker_gone");
+    assert!(refused.contains("Someone else"), "{refused}");
+}

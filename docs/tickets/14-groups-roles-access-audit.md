@@ -72,5 +72,5 @@ A property test holds "who can open this app" against `decide_access` for random
 - The list of keys shows the role of the agent, and not that a key does less because of its maker. 17 shows it.
 - Ending a membership gives the keys that do nothing any more, and no route ends one yet (13).
 - A step-up in the middle of an export replaces the session, so the export is cut.
-- `last_owner` and `rules_shut_out_owners` let an admin learn a little about the owners: whether another one can act, and whether one has what the rules ask for.
+- `last_owner` and `rules_shut_out_owners` let an admin learn a little about the owners: whether another one can act, and whether one has what the rules ask for. In the same way `key_maker_gone` for a key of someone who still belongs here shows whoever holds the key that they are disabled.
 - The command that makes a second organization is 13's, so the test of the command makes one in the database.
