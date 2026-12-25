@@ -34,12 +34,14 @@ mod sign_in;
 mod sign_out;
 mod site;
 mod steps;
+mod trial;
 mod tries;
 
 pub use address::{BadAddress, PublicAddress};
 pub use pages::ChoosePage;
 pub use problem::Problem;
 pub use sign_out::SignedOutPage;
+pub use trial::{TrialFault, TrialPage};
 
 /// More than any of these pages sends: the largest is a new passkey.
 const LONGEST_BODY: usize = 64 * 1024;

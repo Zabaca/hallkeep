@@ -106,6 +106,13 @@ impl Wrong {
     }
 }
 
+impl Wrong {
+    /// What was sent, as it may be shown, and what would have been right.
+    pub fn beside(&self) -> (Option<&str>, &[String]) {
+        (self.sent.as_deref(), &self.allowed)
+    }
+}
+
 /// What a person has to be told on a page, because they cannot be sent back to the app.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PageProblem {
@@ -128,6 +135,9 @@ pub enum PageProblem {
     },
     /// The request was answered, is too old, or was begun in another browser.
     RequestOver,
+    /// Someone tries an app that is not theirs to look after, or that does not exist. Which of the two is
+    /// not said.
+    NotToTry,
     /// Too many sign-ins were begun from one place.
     TooManyTries {
         wait: Duration,

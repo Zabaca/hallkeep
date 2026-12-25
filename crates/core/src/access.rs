@@ -11,8 +11,8 @@ use uuid::Uuid;
 use crate::session::Counted;
 use crate::{
     Acting, AppId, AppSessionId, AppSessionRow, MembershipId, Mention, Method, Named,
-    OrganizationId, PersonId, ProofRow, Proven, Role, Rules, SecondStep, SessionId, SessionRow,
-    SignedInBy, Storage, Through,
+    OrganizationId, Permission, PersonId, ProofRow, Proven, Role, Rules, SecondStep, SessionId,
+    SessionRow, SignedInBy, Storage, Through,
 };
 
 /// Where the decision reads. Only the `store` crate implements this.
@@ -111,11 +111,35 @@ pub struct Granted {
     person: PersonId,
     session: Option<SessionId>,
     place: Place,
-    organization: Named<OrganizationId>,
-    roles: BTreeSet<String>,
-    groups: BTreeSet<String>,
-    auth_time: OffsetDateTime,
-    proofs: Vec<ProofRow>,
+    tells: Tells,
+}
+
+/// What the decision has for an app to be told. Nobody gets in with it: that takes a [`Granted`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tells {
+    /// The organization the access was given in, as its name is now. What the person belongs to
+    /// besides is not told.
+    pub organization: Named<OrganizationId>,
+    /// The person's roles in the app.
+    pub roles: BTreeSet<String>,
+    /// The names of the person's groups. None when they came through another organization than the
+    /// app's own: a group there can have the same name as one here, and its admins would decide who is
+    /// in it.
+    pub groups: Option<BTreeSet<String>>,
+    /// When the person signed in, as far as it counts for the organization.
+    pub auth_time: OffsetDateTime,
+    /// What was proven, as far as it counts for the organization.
+    pub proofs: Vec<ProofRow>,
+}
+
+/// An admin tries an app as themselves. Nothing is granted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tried {
+    /// Why they would not get in as things are.
+    pub now: Result<(), Reason>,
+    /// What the app would be told of them, if it were turned on and open to its own organization, and
+    /// they had access to it.
+    pub tells: Tells,
 }
 
 /// One of a person's places: an organization, and their membership there.
@@ -234,35 +258,34 @@ impl Granted {
         self.place
     }
 
-    /// The organization the access was given in, as its name is now, for the app to be told. What the
-    /// person belongs to besides is not told.
+    /// All that there is for the app to be told.
+    pub fn tells(&self) -> &Tells {
+        &self.tells
+    }
+
     pub fn organization(&self) -> &Named<OrganizationId> {
-        &self.organization
+        &self.tells.organization
     }
 
-    /// The person's roles in the app.
     pub fn roles(&self) -> &BTreeSet<String> {
-        &self.roles
+        &self.tells.roles
     }
 
-    /// The names of the person's groups, for the app to be told. None when they came through another
-    /// organization than the app's own: a group there can have the same name as one here, and its
-    /// admins would decide who is in it.
     pub fn groups(&self) -> Option<&BTreeSet<String>> {
-        (self.place.organization == self.app_owner).then_some(&self.groups)
+        self.tells.groups.as_ref()
     }
 
     /// When the person signed in, as far as it counts for the organization: none of
     /// [`Granted::proofs`] is older. A sign-in to an app keeps this and the methods of the proofs, and
     /// [`decide_again`] holds them against the rules later.
     pub fn auth_time(&self) -> OffsetDateTime {
-        self.auth_time
+        self.tells.auth_time
     }
 
     /// What was proven, as far as it counts for the organization. An outside login of another one is
     /// not in it, so the app does not learn of that.
     pub fn proofs(&self) -> &[ProofRow] {
-        &self.proofs
+        &self.tells.proofs
     }
 }
 
@@ -322,11 +345,25 @@ pub fn judge_opening(
         SessionId::from_uuid(Uuid::nil()),
     );
     match judge_app(person, Some(organization), id, rows, now) {
-        Ok(Decision::Granted(granted)) => Ok(granted.roles),
+        Ok(Decision::Granted(granted)) => Ok(granted.tells.roles),
         // One membership leaves nothing to choose.
         Ok(Decision::Choose(_)) => Err(Reason::NoAccess),
         Ok(Decision::Refused(refused)) | Err(refused) => Err(refused.reason),
     }
+}
+
+/// What would come of it if someone who looks after an app opened it now, and what the app would be told.
+/// None for everyone else, and for an app that does not exist. This is [`decide_access`] itself, asked
+/// once with what there is and once with what somebody could still have to set.
+pub async fn decide_trying<S: AccessStorage>(
+    storage: &S,
+    person: PersonId,
+    app: AppId,
+    session: SessionId,
+    now: OffsetDateTime,
+) -> Result<Option<Tried>, S::Error> {
+    let rows = storage.access_rows(person, session, Some(app)).await?;
+    Ok(judge_trying(person, session, rows, now))
 }
 
 /// Whether a sign-in to an app still holds: for a code, a token or a refresh token that rests on it.
@@ -432,20 +469,24 @@ impl Live {
         session: Option<SessionId>,
         proofs: Counted,
     ) -> Granted {
+        let place = self.row.place();
+        let tells = Tells {
+            organization: Named {
+                id: place.organization,
+                name: self.organization.name,
+            },
+            roles: self.row.access.into_iter().flatten().collect(),
+            groups: (place.organization == app.owner).then_some(self.row.groups),
+            auth_time: proofs.since,
+            proofs: proofs.proofs,
+        };
         Granted {
             app: app.name,
             app_owner: app.owner,
             person,
             session,
-            place: self.row.place(),
-            organization: Named {
-                id: self.row.organization,
-                name: self.organization.name,
-            },
-            roles: self.row.access.into_iter().flatten().collect(),
-            groups: self.row.groups,
-            auth_time: proofs.since,
-            proofs: proofs.proofs,
+            place,
+            tells,
         }
     }
 }
@@ -572,6 +613,42 @@ fn judge_app(
     let proofs = member.proofs(&session, now)?;
     let granted = member.granted(app, person, Some(session_id), proofs);
     Ok(Decision::Granted(granted))
+}
+
+fn judge_trying(
+    person: PersonId,
+    session: SessionId,
+    rows: AccessRows,
+    now: OffsetDateTime,
+) -> Option<Tried> {
+    let owner = rows.app.as_ref()?.owner;
+    let through = Through::Session { person, session };
+    let acting = judge_inside(owner, through, rows.clone(), now).ok()?;
+    if !acting.may(Permission::ReadAuditLog) {
+        return None;
+    }
+    let mut mended = rows.clone();
+    let as_it_is = match judge_app(person, None, session, rows, now) {
+        Ok(Decision::Granted(_) | Decision::Choose(_)) => Ok(()),
+        Ok(Decision::Refused(refused)) | Err(refused) => Err(refused.reason),
+    };
+    if let Some(app) = &mut mended.app {
+        app.disabled_at = None;
+        app.serves.insert(owner);
+    }
+    for member in &mut mended.memberships {
+        if member.organization == owner && member.access.is_empty() {
+            member.access.push(None);
+        }
+    }
+    match judge_app(person, Some(owner), session, mended, now) {
+        Ok(Decision::Granted(granted)) => Some(Tried {
+            now: as_it_is,
+            tells: granted.tells,
+        }),
+        // They may act there, so nothing else is in the way.
+        Ok(Decision::Choose(_) | Decision::Refused(_)) | Err(_) => None,
+    }
 }
 
 fn judge_again(
@@ -836,6 +913,30 @@ mod tests {
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(20_000))]
 
+        /// Only someone who may read the log of the organization that an app belongs to tries it, and
+        /// what they are shown is what the decision gives them there.
+        #[test]
+        fn only_who_looks_after_an_app_tries_it(rows in rows()) {
+            let (person, session) = (PersonId::new(), SessionId::new());
+            let owner = rows.app.as_ref().map(|app| app.owner);
+            let through = Through::Session { person, session };
+            let inside = |owner| judge_inside(owner, through, rows.clone(), NOW).ok();
+            let may = owner.and_then(inside).is_some_and(|it| it.may(Permission::ReadAuditLog));
+            let tried = judge_trying(person, session, rows.clone(), NOW);
+            prop_assert_eq!(tried.is_some(), may);
+            let Some(tried) = tried else { return Ok(()) };
+            let judged = |through| judge_app(person, through, session, rows.clone(), NOW);
+            let now = match judged(None) {
+                Ok(Decision::Refused(refused)) | Err(refused) => Err(refused.reason),
+                Ok(_) => Ok(()),
+            };
+            prop_assert_eq!(&tried.now, &now);
+            prop_assert_eq!(Some(tried.tells.organization.id), owner);
+            if let Ok(Decision::Granted(granted)) = judged(owner) {
+                prop_assert_eq!(&tried.tells, granted.tells());
+            }
+        }
+
         /// No mix of rows lets in someone who is ended, disabled or without access, and whoever is
         /// refused is refused for something that is true.
         #[test]
@@ -947,7 +1048,7 @@ mod tests {
                 });
                 let (person, session) = (PersonId::new(), SessionId::new());
                 let decided = match judge_app(person, Some(of), session, rows.clone(), NOW) {
-                    Ok(Decision::Granted(granted)) => Ok(granted.roles),
+                    Ok(Decision::Granted(granted)) => Ok(granted.tells.roles),
                     Ok(Decision::Choose(_)) => panic!("they chose"),
                     Ok(Decision::Refused(refused)) | Err(refused) => Err(refused.reason),
                 };

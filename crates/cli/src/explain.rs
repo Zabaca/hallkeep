@@ -2,10 +2,11 @@
 //! the others: `Command` in `commands` flattens this one.
 
 use clap::Subcommand;
-use serde_json::Value;
+use reqwest::Url;
+use serde_json::{Value, json};
 
 use crate::place::Place;
-use crate::problem::with_commands;
+use crate::problem::{Problem, with_commands};
 use crate::run::{Done, Said, named, person_among};
 use crate::server::{Ask, Server};
 use crate::shown::{clean, flag, items, text, time};
@@ -33,22 +34,47 @@ Examples:
         #[command(flatten)]
         place: Place,
     },
+    /// Print the link of a test sign-in: open it to see what an app asks for and what it would be told of
+    /// you.
+    ///
+    /// It works before anyone was given access. No code or token is made, and the app is told nothing.
+    #[command(after_help = "\
+Examples:
+  hallkeep try wiki
+  hallkeep try wiki --sent 'https://login.example.com/oauth/authorize?client_id=...&redirect_uri=...'")]
+    Try {
+        /// The app's short name or its id
+        app: String,
+        /// The address that the app sends a browser to when somebody signs in, to try that very request.
+        /// Without it, the request is made from how the app is set here
+        #[arg(long, value_name = "ADDRESS")]
+        sent: Option<String>,
+        #[command(flatten)]
+        place: Place,
+    },
 }
 
 impl Explain {
     pub(crate) fn place(&self) -> &Place {
-        let Self::Explain { place, .. } = self;
-        place
+        match self {
+            Self::Explain { place, .. } | Self::Try { place, .. } => place,
+        }
     }
 }
 
 pub async fn run(server: &Server, command: &Explain) -> Done {
-    let Explain::Explain {
-        reference,
-        person,
-        app,
-        ..
-    } = command;
+    let (reference, person, app) = match command {
+        Explain::Explain {
+            reference,
+            person,
+            app,
+            ..
+        } => (reference, person, app),
+        Explain::Try { app, sent, .. } => {
+            let app = server.ask(Ask::get(&["apps", named(app)?])).await?;
+            return Ok(Said::new(trial(&app, sent.as_deref())?, tried));
+        }
+    };
     let person = match person {
         // Whoever has left is one of those who cannot get in.
         Some(person) => Some(person_among(server, person, true).await?),
@@ -60,6 +86,78 @@ pub async fn run(server: &Server, command: &Explain) -> Done {
         .with("person", person.as_ref())
         .with("app", app);
     Ok(Said::new(server.ask(ask).await?, explained))
+}
+
+/// What of a request is tried. The rest is the app's own business, or says who somebody is.
+const TRIED: [&str; 12] = [
+    "redirect_uri",
+    "response_type",
+    "response_mode",
+    "scope",
+    "code_challenge",
+    "code_challenge_method",
+    "prompt",
+    "max_age",
+    "claims",
+    "request",
+    "request_uri",
+    "registration",
+];
+
+/// The link that tries an app, and what can be seen from here to be wrong with what it sent.
+fn trial(app: &Value, sent: Option<&str>) -> Result<Value, Problem> {
+    let broken = |detail: &str| {
+        let fix = "Copy the whole address that the browser is at when the app sends it to Hallkeep, from https:// to the end, and put it in single quotes.";
+        Problem::usage("value_wrong", detail.to_owned(), fix)
+    };
+    let (title, client_id) = (text(app, "/title"), text(app, "/settings/client_id"));
+    let mut link = Url::parse(&text(app, "/settings/issuer"))
+        .map_err(|_| broken("The server gave no address of its own."))?;
+    link.set_path("/oauth/try");
+    link.query_pairs_mut().append_pair("client_id", &client_id);
+    let mut notes = Vec::new();
+    if let Some(sent) = sent {
+        let sent = Url::parse(sent.trim()).map_err(|_| broken("This is no whole address."))?;
+        if sent.query().is_none() {
+            return Err(broken("There is nothing after a ? in this address."));
+        }
+        let right = text(app, "/settings/authorization_address");
+        let mut at = sent.clone();
+        at.set_query(None);
+        at.set_fragment(None);
+        if at.as_str() != right {
+            notes.push(format!(
+                "{title} sends people to {}, and should to {right}. Set that in {title}.",
+                clean(at.as_str())
+            ));
+        }
+        let its = sent.query_pairs().find(|(name, _)| name == "client_id");
+        let its = its.map(|(_, id)| clean(&id)).unwrap_or_default();
+        if its != client_id {
+            let its = if its.is_empty() { "none" } else { &its };
+            notes.push(format!(
+                "The client_id of {title} is {client_id}, and it sent {its}. Set that in {title}. The link goes on as if it were right."
+            ));
+        }
+        for (name, value) in sent.query_pairs() {
+            if TRIED.contains(&name.as_ref()) {
+                link.query_pairs_mut().append_pair(&name, &value);
+            }
+        }
+    }
+    Ok(json!({ "app": title, "address": link.as_str(), "notes": notes }))
+}
+
+fn tried(said: &Value) -> String {
+    let app = text(said, "/app");
+    let notes = items(said, "/notes").iter();
+    let notes: String = notes
+        .map(|note| format!("{}\n\n", text(note, "")))
+        .collect();
+    format!(
+        "{notes}Open this in a browser, and sign in as yourself when you are asked to:\n\n  {}\n\nIt shows whether anything is wrong with what {app} asks for, whether {app} opens for you, and what it would be told of you. Nothing comes of it: no code, no token, and {app} hears nothing.",
+        text(said, "/address")
+    )
 }
 
 /// How far the words of a step stand from the left.
@@ -317,6 +415,32 @@ mod tests {
     fn request(method: &str, path: &str, body: Value) -> String {
         let path = format!("/api/v1/organizations/northwind{path}");
         command(&json!({ "method": method, "path": path, "body": body }))
+    }
+
+    #[test]
+    fn the_link_tries_what_the_app_sent() {
+        let app = json!({ "title": "Wiki", "settings": {
+            "issuer": "https://login.example.com", "client_id": "0193",
+            "authorization_address": "https://login.example.com/oauth/authorize",
+        } });
+        const LINK: &str = "https://login.example.com/oauth/try?client_id=0193";
+        let of = |sent: Option<&str>| {
+            let made = trial(&app, sent).ok()?;
+            let words = tried(&made);
+            assert!(words.contains(&text(&made, "/address")));
+            Some((text(&made, "/address"), items(&made, "/notes").len()))
+        };
+        assert_eq!(of(None), Some((LINK.to_owned(), 0)));
+        let sent = "https://login.example.com/oauth/authorize?client_id=0193&scope=openid%20email&state=hush&nonce=hush&redirect_uri=https%3A%2F%2Fa.example.com%2F&scope=roles#x";
+        let link = format!(
+            "{LINK}&scope=openid+email&redirect_uri=https%3A%2F%2Fa.example.com%2F&scope=roles"
+        );
+        assert_eq!(of(Some(sent)), Some((link, 0)));
+        let elsewhere = "http://login.example.com/oauth/authorize?client_id=wiki";
+        assert_eq!(of(Some(elsewhere)), Some((LINK.to_owned(), 2)));
+        for broken in ["", "wiki", "https://login.example.com/oauth/authorize"] {
+            assert_eq!(of(Some(broken)), None);
+        }
     }
 
     #[test]

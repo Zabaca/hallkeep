@@ -1095,3 +1095,228 @@ async fn what_cannot_be_written_down_is_answered_all_the_same() {
     world.helper.good("hallkeep app change wiki --enabled true");
     world.tokens().await;
 }
+
+/// How much there is in each table.
+async fn everything(server: &Server) -> String {
+    let count = "SELECT string_agg(table_name || ' ' || (xpath('/row/n/text()', query_to_xml(
+            format('SELECT count(*) AS n FROM hallkeep.%I', table_name), false, true, '')))[1]::text,
+            ', ' ORDER BY table_name)
+        FROM information_schema.tables
+        WHERE table_schema = 'hallkeep' AND table_type = 'BASE TABLE'";
+    server.database.value(count).await
+}
+
+impl World {
+    /// The link that the command prints, as a path.
+    fn try_link(&self, more: &str) -> String {
+        let said = self.helper.good(&format!("hallkeep try wiki {more}"));
+        let link = said.lines().map(str::trim);
+        let link = link.filter_map(|line| line.strip_prefix(ISSUER)).next();
+        link.unwrap().to_owned()
+    }
+
+    async fn tries(&self, browser: &mut Browser, link: &str) -> Page {
+        let page = browser.get(link).await;
+        println!("{}\n", page.body);
+        assert!(!page.body.contains('\u{2014}'));
+        page
+    }
+}
+
+/// "Try it": all of a sign-in but what comes of it.
+#[tokio::test]
+async fn a_test_sign_in_shows_what_the_app_would_be_told_and_makes_nothing() {
+    let mut world = World::new().await;
+    world.run("DELETE FROM access").await;
+    let link = world.try_link("");
+    let mut browser = world.browser.clone();
+    let before = everything(&world.server).await;
+    let page = world.tries(&mut browser, &link).await;
+    assert_eq!(page.status, 200);
+    for part in [
+        "Wiki does not open for you yet",
+        "you were not given access to it",
+        "<dt>name</dt><dd><code>Robin Vega</code>",
+        "<code>https://wiki.example.com/callback</code>",
+        "Whoever was given access gets in",
+        "is made when you first sign in",
+    ] {
+        assert!(page.body.contains(part), "{part}: {}", page.body);
+    }
+    assert!(!page.body.contains("href=\"https://wiki"));
+    assert_eq!(everything(&world.server).await, before);
+
+    // What it shows is what the app gets once they come.
+    let told = world.helper.explain(ROBIN);
+    world.helper.mends(&told);
+    let tokens = world.tokens().await;
+    let id_token = claims(&world.server, &world.wiki, &tokens["id_token"], "JWT").await;
+    let before = everything(&world.server).await;
+    let page = world.tries(&mut browser, &link).await;
+    assert!(page.body.contains("Wiki opens for you"));
+    for name in ["sub", "auth_time", "acr", "amr", "organization"] {
+        let value = match &id_token[name] {
+            Value::String(text) => text.clone(),
+            other => other.to_string(),
+        };
+        let value = value.replace('"', "&#34;");
+        let shown = format!("<dt>{name}</dt><dd><code>{value}</code>");
+        assert!(page.body.contains(&shown), "{shown}: {}", page.body);
+    }
+    for (change, title, others) in [
+        (
+            "--enabled false",
+            "Wiki does not open for you yet",
+            "They read that Wiki is turned off",
+        ),
+        (
+            "--enabled true",
+            "Wiki opens for you",
+            "Whoever was given access gets in",
+        ),
+    ] {
+        world
+            .helper
+            .good(&format!("hallkeep app change wiki {change}"));
+        let page = world.tries(&mut browser, &link).await;
+        assert!(page.body.contains(title) && page.body.contains(others));
+    }
+    let own = world.own_organization().await;
+    world
+        .helper
+        .good(&format!("hallkeep app close wiki --to {own}"));
+    let page = world.tries(&mut browser, &link).await;
+    assert!(page.body.contains("Wiki is not open to your organization"));
+    assert!(page.body.contains("<dt>name</dt>"));
+    let head = browser.head(&link).await;
+    assert_eq!(head.status, 405);
+    let changed = everything(&world.server).await;
+    let of = |all: &str, table: &str| {
+        let mut all = all.split(", ");
+        all.find(|one| one.starts_with(&format!("{table} ")))
+            .unwrap()
+            .to_owned()
+    };
+    for table in [
+        "auth_codes",
+        "app_sessions",
+        "refresh_tokens",
+        "subjects",
+        "pending_requests",
+    ] {
+        assert_eq!(of(&changed, table), of(&before, table));
+    }
+}
+
+/// It finds the same fault in the same request as when the app sends it.
+#[tokio::test]
+async fn a_test_sign_in_finds_what_the_app_asks_for_wrongly() {
+    let mut world = World::new().await;
+    let slash = format!("{}/", world.wiki.redirect);
+    let mut browser = world.browser.clone();
+    for (why, changes) in [
+        (
+            RequestFault::RedirectAddress,
+            vec![("redirect_uri", slash.as_str())],
+        ),
+        (RequestFault::RedirectAddress, vec![("redirect_uri", "")]),
+        (RequestFault::Unreadable, vec![("response_type", "")]),
+        (RequestFault::Unreadable, vec![("claims", "<b>")]),
+        (RequestFault::NotSupported, vec![("response_type", "token")]),
+        (RequestFault::Scope, vec![("scope", "profile email")]),
+        (
+            RequestFault::PkceMissing,
+            vec![("code_challenge", ""), ("code_challenge_method", "")],
+        ),
+        (
+            RequestFault::PkceMethod,
+            vec![("code_challenge_method", "plain")],
+        ),
+        (
+            RequestFault::WayOfSignIn,
+            vec![(
+                "claims",
+                r#"{"id_token":{"acr":{"essential":true,"value":"mfa"}}}"#,
+            )],
+        ),
+    ] {
+        let sent = world.wiki.asking(&changes);
+        let real = world.asks(&changes).await;
+        let told = world.helper.explain(&reference_in(&real).unwrap());
+        assert_eq!(told.code(), why.code());
+        let before = everything(&world.server).await;
+        let link = world.try_link(&format!("--sent '{ISSUER}{sent}'"));
+        let page = world.tries(&mut browser, &link).await;
+        assert_eq!(page.status, 200);
+        for part in [
+            "Wiki is not set up right yet",
+            why.code(),
+            "Nobody gets in before it is mended",
+        ] {
+            assert!(page.body.contains(part), "{part}: {}", page.body);
+        }
+        assert!(!page.body.contains("would be told of you"));
+        assert_eq!(everything(&world.server).await, before);
+    }
+    let sent = world.wiki.asking(&[]);
+    let link = world.try_link(&format!("--sent '{ISSUER}{sent}'"));
+    let page = world.tries(&mut browser, &link).await;
+    assert!(
+        page.body.contains("Wiki opens for you") && page.body.contains("Nothing is wrong with it")
+    );
+}
+
+/// Everyone else gets one answer, and learns nothing of whether there is such an app.
+#[tokio::test]
+async fn an_app_is_tried_by_those_who_look_after_it() {
+    let mut world = World::new().await;
+    let link = world.try_link("");
+    let nowhere = format!("/oauth/try?client_id={}", uuid::Uuid::now_v7());
+    // A member, and an owner of another organization that the app is open to.
+    let session = RandomToken::new(TokenKind::Session).unwrap();
+    let sql = include_str!("../../../../tests/front-check/another-organization.sql");
+    let sql = sql.replace("{session}", session.expose());
+    world
+        .run(&format!(
+            "{sql}; INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+            SELECT a.organization_id, a.id, o.id FROM apps a, organizations o
+            WHERE a.name = 'wiki' AND o.name = 'southwind';
+            INSERT INTO membership_roles (organization_id, membership_id, role_id)
+            SELECT m.organization_id, m.id, r.id FROM memberships m
+            JOIN roles r ON r.organization_id = m.organization_id AND r.key = 'owner'
+            WHERE m.name = 'Sam Ito' AND r.app_id IS NULL"
+        ))
+        .await;
+    let mut sam = world.server.browser();
+    let cookie = session.expose().to_owned();
+    sam.cookies.insert(SESSION.to_owned(), cookie);
+    let own = &world.browser;
+    let mut answers = Vec::new();
+    let before = everything(&world.server).await;
+    for (browser, link) in [
+        (&mut world.colleague.clone(), &link),
+        (&mut sam, &link),
+        (&mut own.clone(), &nowhere),
+        (&mut own.clone(), &"/oauth/try".to_owned()),
+    ] {
+        let page = world.tries(browser, link).await;
+        assert_eq!(page.status, 404);
+        answers.push(page.body);
+    }
+    answers.dedup();
+    assert_eq!(answers.len(), 1);
+    assert_eq!(everything(&world.server).await, before);
+
+    // Someone who is not signed in signs in first, and is told nothing before that.
+    for (link, status) in [(&link, 200), (&nowhere, 404)] {
+        let mut new = world.server.browser();
+        let sign_in = new.get(link).await.onward();
+        assert!(sign_in.starts_with("/sign-in?request="), "{sign_in}");
+        assert!(!new.get(&sign_in).await.body.contains("Wiki"));
+        let done = new.sign_in(&sign_in, &mut world.passkey).await.onward();
+        assert!(done.starts_with("/oauth/tried?request="), "{done}");
+        let page = new.get(&done).await;
+        assert_eq!(page.status, status, "{}", page.body);
+        assert_eq!(page.body.contains("Wiki opens for you"), status == 200);
+    }
+}

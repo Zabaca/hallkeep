@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use time::{Duration, OffsetDateTime};
 
-use crate::claims::{self, OFFLINE, SCOPES};
+use crate::claims::{self, ACR_VALUES, OFFLINE, SCOPES, with_groups};
 use crate::parameters::Parameters;
 use crate::problem::Wrong;
 
@@ -173,6 +173,24 @@ impl Wanted {
             return Err(pkce_missing());
         }
         Ok(())
+    }
+
+    /// The claims for each place, as the app is set to read them.
+    pub fn claims_for(&self, app: &ConnectedApp) -> ClaimsAsked {
+        let mut claims = self.claims.clone();
+        if app.groups_in_id_token {
+            claims.id_token = with_groups(claims.id_token, &self.scopes);
+        }
+        claims
+    }
+
+    /// What is wrong when the person signed in in another way than the app insists on.
+    pub fn another_way(&self) -> Wrong {
+        let detail = "The parameter claims insists on an acr that this sign-in does not have. Hallkeep gives phr for a passkey, mfa for two steps and sfa for one.";
+        let error = "unmet_authentication_requirements";
+        Wrong::new(RequestFault::WayOfSignIn, error, detail)
+            .sent(&self.ways.join(" "))
+            .allowed(ACR_VALUES)
     }
 
     /// Whether the app takes this way of signing in, by its name in `acr`.

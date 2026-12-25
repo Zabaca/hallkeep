@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use hallkeep_core::{ClaimsAsked, Granted, Profile, ProofRow, Proven, SignedInBy};
+use hallkeep_core::{ClaimsAsked, Profile, ProofRow, Proven, SignedInBy, Tells};
 use serde_json::{Map, Value, json};
 
 /// The scopes there are. Any other that an app asks for is passed over.
@@ -96,25 +96,43 @@ pub fn within(names: &[String], given: &[String], asked: &[String]) -> Vec<Strin
 }
 
 /// The organization, and those of the claims that there is something to say about. Without an address
-/// that the person showed to be theirs, there is none, and [`Granted::groups`] says when there are no
+/// that the person showed to be theirs, there is none, and [`Tells::groups`] says when there are no
 /// groups.
-pub fn tell(names: &[String], granted: &Granted, profile: &Profile) -> Map<String, Value> {
+pub fn tell(names: &[String], tells: &Tells, profile: &Profile) -> Map<String, Value> {
     let list = |set: &BTreeSet<String>| Value::from_iter(set.iter().cloned());
     let value = |name: &str| match name {
         "name" => Some(profile.name.clone().into()),
         "email" => profile.address.clone().map(Value::from),
         "email_verified" => profile.address.as_ref().map(|_| true.into()),
-        "groups" => granted.groups().map(list),
-        "roles" => Some(list(granted.roles())),
+        "groups" => tells.groups.as_ref().map(list),
+        "roles" => Some(list(&tells.roles)),
         _ => None,
     };
     let told = names.iter();
     let mut told: Map<_, _> = told
         .filter_map(|name| Some((name.clone(), value(name)?)))
         .collect();
-    let through = granted.organization();
+    let through = &tells.organization;
     let through = json!({"id": through.id, "name": through.name});
     told.insert(ORGANIZATION.to_owned(), through);
+    told
+}
+
+/// What an ID token says of someone, without what is of this one token and of the sign-in it came with.
+pub fn tell_in_id_token(names: &[String], tells: &Tells, profile: &Profile) -> Map<String, Value> {
+    let mut told = tell(names, tells, profile);
+    if let Some(subject) = profile.subject {
+        told.insert("sub".to_owned(), json!(subject));
+    }
+    let auth_time = tells.auth_time.unix_timestamp();
+    told.insert("auth_time".to_owned(), auth_time.into());
+    let (amr, acr) = how(&tells.proofs);
+    if !amr.is_empty() {
+        told.insert("amr".to_owned(), json!(amr));
+    }
+    if let Some(acr) = acr {
+        told.insert("acr".to_owned(), acr.into());
+    }
     told
 }
 

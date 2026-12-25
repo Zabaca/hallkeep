@@ -1490,64 +1490,12 @@ impl From<Compared> for ComparedShown {
             registered: compared.registered,
             differences: differences
                 .map(|one| DifferenceShown {
-                    detail: difference(&one),
+                    detail: one.detail(),
                     what: one.what,
                     sent: one.sent,
                     registered: one.registered,
                 })
                 .collect(),
-        }
-    }
-}
-
-fn difference(one: &Difference) -> String {
-    let (sent, registered) = (&one.sent, &one.registered);
-    let or_none = |part: &str, what: &str| {
-        if part.is_empty() {
-            format!("no {what}")
-        } else {
-            format!("the {what} {}", part.trim_start_matches([':', '?']))
-        }
-    };
-    let both = |what: &str| {
-        format!(
-            "What was sent has {}, and the registered address has {}.",
-            or_none(sent, what),
-            or_none(registered, what)
-        )
-    };
-    match one.what {
-        Differs::EncodedTwice => {
-            "What was sent was encoded twice: the app encodes it, and then its library does so again.".to_owned()
-        }
-        Differs::Incomplete => {
-            format!("What was sent is no whole address. It has to begin as the registered one does: {registered}")
-        }
-        Differs::Scheme => format!(
-            "What was sent begins with {sent}, and the registered address with {registered}. An app behind a proxy often does not know that it is reached by https."
-        ),
-        Differs::BeforeHost => "Something stands before the host in what was sent, up to an @.".to_owned(),
-        Differs::Host => both("host"),
-        Differs::Port => both("port"),
-        Differs::Path => both("path"),
-        Differs::SlashAtEnd if sent.len() > registered.len() => {
-            "What was sent has a slash at the end, and the registered address has none.".to_owned()
-        }
-        Differs::SlashAtEnd => {
-            "What was sent has no slash at the end, and the registered address has one.".to_owned()
-        }
-        Differs::UpperCase => format!(
-            "Capital and small letters differ: {sent} was sent, and {registered} is registered."
-        ),
-        Differs::Encoded => format!(
-            "The same letters are written in another way: {sent} was sent, and {registered} is registered."
-        ),
-        Differs::Query => both("query"),
-        Differs::Fragment => {
-            "What was sent has something after a #, which no address to return to may have.".to_owned()
-        }
-        Differs::Hidden => {
-            "They look the same, and what was sent has something in it that cannot be seen, such as a space at the end.".to_owned()
         }
     }
 }

@@ -15,13 +15,13 @@ use hallkeep_keys::{
     Binding, Keys, RandomToken, TokenHash, TokenKind, TokenType, code_challenge, new_reference,
     token_half_hash,
 };
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use time::OffsetDateTime;
 use tokio::time::{Instant, sleep_until};
 use url::form_urlencoded;
 use uuid::Uuid;
 
-use crate::claims::{OFFLINE, how, tell};
+use crate::claims::{OFFLINE, tell_in_id_token};
 use crate::parameters::Parameters;
 use crate::problem::{AppProblem, Failed, Wrong};
 use crate::{App, Pages, Storage, TOKEN_LASTS};
@@ -269,19 +269,10 @@ pub fn tokens(
     });
     let access = sign(TokenType::Access, &access)?;
 
-    let (amr, acr) = how(granted.proofs());
-    let mut id: Map<String, Value> = tell(&sign_in.claims.id_token, granted, &sign_in.profile);
-    id.insert("sub".to_owned(), json!(subject));
+    let names = &sign_in.claims.id_token;
+    let mut id = tell_in_id_token(names, granted.tells(), &sign_in.profile);
     id.insert("sid".to_owned(), json!(sign_in.of.sid));
-    let auth_time = granted.auth_time().unix_timestamp();
-    id.insert("auth_time".to_owned(), auth_time.into());
     id.insert("at_hash".to_owned(), token_half_hash(&access).into());
-    if !amr.is_empty() {
-        id.insert("amr".to_owned(), json!(amr));
-    }
-    if let Some(acr) = acr {
-        id.insert("acr".to_owned(), acr.into());
-    }
     if let Some(nonce) = given.nonce {
         id.insert("nonce".to_owned(), nonce.into());
     }

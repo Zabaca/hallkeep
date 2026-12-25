@@ -15,7 +15,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
-use crate::claims::{ACR_VALUES, BY_PASSKEY, how, with_groups};
+use crate::claims::{BY_PASSKEY, how};
 use crate::parameters::Parameters;
 use crate::problem::{Failed, PageProblem, Wrong};
 use crate::redirect::{Back, is_allowed};
@@ -189,6 +189,12 @@ fn quiet_error(reason: &Reason) -> &'static str {
     }
 }
 
+pub fn another_address(app: &ConnectedApp, address: &str) -> Wrong {
+    let detail = "This redirect_uri is not one of the app's.";
+    Wrong::new(RequestFault::RedirectAddress, "invalid_request", detail)
+        .instead_of(address, &app.redirect_addresses)
+}
+
 impl<S: Storage, P: Pages> App<S, P> {
     pub fn show(&self, answer: Result<Response, PageProblem>, asked: &HeaderMap) -> Response {
         answer.unwrap_or_else(|problem| self.pages.problem(problem, asked))
@@ -209,9 +215,7 @@ impl<S: Storage, P: Pages> App<S, P> {
             return Err(PageProblem::AppUnknown { reference });
         };
         if !is_allowed(&app, address) {
-            let detail = "This redirect_uri is not one of the app's.";
-            let wrong = Wrong::new(RequestFault::RedirectAddress, "invalid_request", detail)
-                .instead_of(address, &app.redirect_addresses);
+            let wrong = another_address(&app, address);
             let reference = self.note(Some(&app), &wrong).await?;
             let app = app.app.title;
             return Err(PageProblem::RedirectAddress { app, reference });
@@ -363,17 +367,24 @@ impl<S: Storage, P: Pages> App<S, P> {
         Ok((kept, returned))
     }
 
+    /// Who is signed in at this browser.
+    pub async fn session(
+        &self,
+        headers: &HeaderMap,
+        issuer: &str,
+        now: OffsetDateTime,
+    ) -> Result<Option<Session>, Failed> {
+        let cookie = Cookies::of(issuer).read(cookies(headers), TokenKind::Session);
+        let Some(cookie) = cookie else {
+            return Ok(None);
+        };
+        let found = self.storage.session(*cookie.hash().as_bytes(), now).await;
+        found.map_err(Failed::stored::<S>)
+    }
+
     /// Lets the person in to the app, or sends them to what is missing.
     async fn answer(&self, headers: &HeaderMap, mut turn: Turn) -> Result<Response, PageProblem> {
-        let cookie = Cookies::of(&turn.issuer).read(cookies(headers), TokenKind::Session);
-        let session = match cookie {
-            Some(cookie) => {
-                let found = self.storage.session(*cookie.hash().as_bytes(), turn.now);
-                found.await.map_err(Failed::stored::<S>)?
-            }
-            None => None,
-        };
-        let Some(session) = session else {
+        let Some(session) = self.session(headers, &turn.issuer, turn.now).await? else {
             return self.sign_in(headers, &turn).await;
         };
         turn.person = Some(session.person);
@@ -414,12 +425,8 @@ impl<S: Storage, P: Pages> App<S, P> {
                 if !just_now && !wanted.quietly && wanted.takes_way(Some(BY_PASSKEY)) {
                     return self.sign_in(headers, &turn).await;
                 }
-                let detail = "The parameter claims insists on an acr that this sign-in does not have. Hallkeep gives phr for a passkey, mfa for two steps and sfa for one.";
-                let error = "unmet_authentication_requirements";
-                let wrong = Wrong::new(RequestFault::WayOfSignIn, error, detail)
-                    .sent(&wanted.ways.join(" "))
-                    .allowed(ACR_VALUES)
-                    .by(session.person, Some(granted.place().organization));
+                let through = granted.place().organization;
+                let wrong = wanted.another_way().by(session.person, Some(through));
                 self.tell_app(&turn.app, &turn.back, &wrong).await
             }
             Decision::Refused(refused) => self.refuse(headers, &turn, &session, &refused).await,
@@ -508,10 +515,6 @@ impl<S: Storage, P: Pages> App<S, P> {
     ) -> Result<Response, PageProblem> {
         let token = RandomToken::new(TokenKind::Code).map_err(Failed::new)?;
         let wanted = &turn.asked.wanted;
-        let mut claims = wanted.claims.clone();
-        if turn.app.groups_in_id_token {
-            claims.id_token = with_groups(claims.id_token, &wanted.scopes);
-        }
         let code = NewCode {
             hash: *token.hash().as_bytes(),
             expires_at: turn.now + CODE_LASTS,
@@ -519,7 +522,7 @@ impl<S: Storage, P: Pages> App<S, P> {
             code_challenge: wanted.challenge.clone(),
             nonce: wanted.nonce.clone(),
             scopes: wanted.scopes.clone(),
-            claims,
+            claims: wanted.claims_for(&turn.app),
             answers: turn
                 .returned
                 .map(|returned| (returned.request, returned.browser)),

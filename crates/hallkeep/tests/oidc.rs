@@ -1145,6 +1145,10 @@ impl hallkeep_oidc::Pages for NoPages {
     fn signed_out(&self, _: hallkeep_oidc::SignedOut) -> Response {
         StatusCode::IM_A_TEAPOT.into_response()
     }
+
+    fn tried(&self, _: hallkeep_oidc::Trial) -> Response {
+        StatusCode::IM_A_TEAPOT.into_response()
+    }
 }
 
 /// Another server over the same database, which has not read the keys yet.

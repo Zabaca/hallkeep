@@ -52,6 +52,19 @@ impl Parameters {
         self.values.get(name).map(String::as_str)
     }
 
+    /// With this in the place of what was not sent.
+    pub fn or(mut self, name: &'static str, value: &str) -> Self {
+        if !self.faulty.contains(&name) {
+            self.values.entry(name).or_insert_with(|| value.to_owned());
+        }
+        self
+    }
+
+    /// Whether this is all that was sent.
+    pub fn is_only(&self, name: &str) -> bool {
+        self.faulty.is_empty() && self.values.keys().all(|sent| *sent == name)
+    }
+
     /// How many bytes each has.
     pub fn lengths(&self) -> impl Iterator<Item = (&'static str, usize)> {
         self.values.iter().map(|(name, value)| (*name, value.len()))

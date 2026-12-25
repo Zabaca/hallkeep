@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+{% let assets = self.assets() %}
+{% include "head.html" %}
+<title>{{ self.title() }}</title>
+</head>
+<body>
+<main class="leaves whole">
+<section class="leaf">
+<h1>{{ self.title() }}</h1>
+<p class="lede">This was a test sign-in, as you. {{ app }} was told nothing, and nothing was made or written down.</p>
+</section>
+<section class="leaf sheet trial" aria-label="What came of it">
+<h2>What {{ app }} asks for</h2>
+{% if let Some(fault) = fault %}<p>{{ fault.detail }}</p>
+{% if let Some(compared) = &fault.compared %}<dl><dt>Sent</dt><dd><code>{{ compared.sent }}</code></dd><dt>Registered</dt><dd><code>{{ compared.registered }}</code></dd></dl>
+{% for one in &compared.differences %}<p>{{ one.detail() }}</p>
+{% endfor %}{% else if let Some(sent) = &fault.sent %}<dl><dt>Sent</dt><dd><code>{{ sent }}</code></dd>{% if !fault.allowed.is_empty() %}<dt>Right</dt><dd>{% for one in &fault.allowed %}<code>{{ one }}</code>{% if !loop.last %} or {% endif %}{% endfor %}</dd>{% endif %}</dl>
+{% else if !fault.allowed.is_empty() %}<dl><dt>Right</dt><dd>{% for one in &fault.allowed %}<code>{{ one }}</code>{% if !loop.last %} or {% endif %}{% endfor %}</dd></dl>
+{% endif %}<p>Everything that {{ app }} has to be set to: <code>hallkeep app show {{ name }}</code>. Its code is <code>{{ fault.code }}</code>.</p>
+{% else if is_its_own %}<p>Nothing is wrong with it.</p>
+{% else %}<p>Nothing is wrong with how {{ app }} is set here. To try what {{ app }} itself sends, copy the address that it sends a browser to: <code>hallkeep try {{ name }} --sent ADDRESS</code></p>
+{% endif %}<h2>You</h2>
+<p>{{ self.you() }}{% if refused.is_some() %} What mends it: <code>hallkeep explain --person YOUR-ADDRESS --app {{ name }}</code>{% endif %}</p>
+{% if let Some(address) = address %}<h2>What {{ app }} would be told of you{% if refused.is_some() %}, once you get in{% endif %}</h2>
+<p>At <code>{{ address }}</code>, with a code. For that it gets this.</p>
+<h3>In the ID token</h3>
+<dl>{% for (name, value) in id_token %}<dt>{{ name }}</dt><dd><code>{{ value }}</code></dd>{% endfor %}</dl>
+{% if !self.has_an_id() %}<p>It also gets a <code>sub</code>, which is made when you first sign in to an app of your organization.</p>
+{% endif %}<h3>When it asks userinfo</h3>
+<dl>{% for (name, value) in userinfo %}<dt>{{ name }}</dt><dd><code>{{ value }}</code></dd>{% endfor %}</dl>
+{% endif %}<h2>Others</h2>
+<p>{{ self.others() }} Who does: <code>hallkeep access who {{ name }}</code></p>
+</section>
+</main>
+</body>
+</html>
