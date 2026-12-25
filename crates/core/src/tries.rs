@@ -100,3 +100,31 @@ pub trait Tries: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A failure at one would hold back another that is counted under the same name.
+    #[test]
+    fn each_try_is_counted_under_a_name_of_its_own() {
+        let all = [
+            Try::PasskeyAsked,
+            Try::PasskeyAnswered,
+            Try::Link,
+            Try::SignInBegun,
+            Try::NoAccessPage,
+            Try::UnknownKey,
+            Try::AppSecret,
+            Try::Password,
+            Try::EmailCodeSent,
+            Try::EmailCode,
+            Try::SecondStep,
+            Try::RecoveryCode,
+            Try::ProxyKey,
+        ];
+        let mut names = all.map(Try::as_str);
+        names.sort_unstable();
+        assert!(names.is_sorted_by(|one, next| one < next), "{names:?}");
+    }
+}

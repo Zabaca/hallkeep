@@ -38,6 +38,7 @@
 - *One call where several tickets would have met:* `may_try` wherever a stranger tries something, `keep_request` with where they come from and who is signed in, `tell_apps_of_ends` at the end of every change that takes something away, `waits` and `warning` before every change through the API.
 - *The walk through the store's changes* (`store/src/changes.rs`): it makes each one, and fails when one that writes a taking away did not go through `take_away`, or when a change in the source is not among them. Broken by hand once (`remove_grant` through `change`): it failed.
 - *From the review of 03:* rules that nobody can meet are refused by the database, and where they are there already they close their own organization only, with the usual rules in their place for everything else. The scan for `Acting::operator` reads all of each file but the bodies of test modules. A session begun with the outside login of an organization that the person left is refused as `NotAMember`.
+- *The time limit for a broken line in CI* is ten minutes. The tests had grown to the four that it was, so lines that no test looks at counted as noticed.
 
 **Lets everything through, or does nothing, until its ticket.** Each is marked in capitals where it is.
 
