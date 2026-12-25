@@ -72,7 +72,7 @@ pub fn router(
     );
     let apps = hallkeep_oidc::routes(store.with_patience(PAGE_PATIENCE), Drawn, keys.clone());
     let front_check =
-        hallkeep_front_check::routes(store.with_patience(PAGE_PATIENCE), keys.clone());
+        hallkeep_front_check::routes(store.with_patience(PAGE_PATIENCE), keys.clone(), Drawn);
     let mcp = hallkeep_mcp::routes(store.clone(), keys);
     let console = hallkeep_console::routes(store.with_patience(PAGE_PATIENCE));
     let api = hallkeep_api::routes(store.clone(), ring);

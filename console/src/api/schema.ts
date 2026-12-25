@@ -137,6 +137,58 @@ export interface paths {
         patch: operations["change_app"];
         trace?: never;
     };
+    "/api/v1/organizations/{organization}/apps/{app}/front-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Shows the front check of an app, with what the proxy has to be told, but for its key.
+         * @description Needs the permission `read`.
+         */
+        get: operations["get_front_check"];
+        put?: never;
+        /**
+         * Puts a front check before an app that knows nothing of sign-in: its proxy then asks Hallkeep about each request.
+         * @description The answer has the key that the proxy shows, which is never shown again. The app is closed only once its proxy asks and nobody can reach it around the proxy: docs/front-check has a configuration for nginx, Caddy, Traefik and Envoy. People can be sent back to the host from signing in as soon as this is done. Needs the permission `manage_apps`.
+         */
+        post: operations["add_front_check"];
+        /**
+         * Ends the front check of an app.
+         * @description Its proxy is refused from then on, so nobody reaches the app through it. The answer is the front check as it was. Needs the permission `manage_apps`.
+         */
+        delete: operations["end_front_check"];
+        options?: never;
+        head?: never;
+        /**
+         * Changes what is sent of a front check, and leaves the rest as it is.
+         * @description A list that is sent takes the place of the whole list that is there. With another host, everyone signs in anew. Needs the permission `manage_apps`.
+         */
+        patch: operations["change_front_check"];
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/apps/{app}/front-check/proxy-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Makes a new key for the proxy of an app, in place of the one it has.
+         * @description The one before stops working at once, so nobody reaches the app until the proxy has the new one. Needs the permission `manage_apps`.
+         */
+        post: operations["new_proxy_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{organization}/apps/{app}/secret": {
         parameters: {
             query?: never;
@@ -533,6 +585,20 @@ export interface components {
             oidc?: components["schemas"]["OidcToChange"];
             title?: string;
         };
+        /** @description Where each kind of proxy asks, at the address by which it reaches Hallkeep. */
+        AsksAt: {
+            /** @example /front-check/caddy */
+            caddy: string;
+            /**
+             * @description Envoy puts the visitor's path after it.
+             * @example /front-check/envoy
+             */
+            envoy: string;
+            /** @example /front-check/nginx */
+            nginx: string;
+            /** @example /front-check/traefik */
+            traefik: string;
+        };
         /** @description What the entry is about, with the names of that time. Which of these are there depends on the kind. */
         AuditDetails: {
             accepted?: boolean;
@@ -712,7 +778,7 @@ export interface components {
          * @description Every code there is. A code never changes, so programs decide by it and not by the words.
          * @enum {string}
          */
-        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed";
+        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "front_check_not_found" | "front_check_exists" | "host_taken";
         /** @description One thing that is wrong with what was sent. */
         Fault: {
             code: components["schemas"]["Code"];
@@ -726,6 +792,99 @@ export interface components {
             field: string;
             /** @description What to do about it. */
             fix: string;
+        };
+        /** @description The front check of an app. */
+        FrontCheck: {
+            app: components["schemas"]["Short"];
+            asks_at: components["schemas"]["AsksAt"];
+            /**
+             * Format: date-time
+             * @example 2027-01-10T09:30:00Z
+             */
+            created_at: string;
+            /**
+             * @description Whether the proxy has to show a key.
+             * @example true
+             */
+            has_proxy_key: boolean;
+            /**
+             * @description Where people open the app. Its proxy asks for this host and no other.
+             * @example wiki.example.com
+             */
+            host: string;
+            /** @description What is still to be done, or to be known. */
+            notes: components["schemas"]["Note"][];
+            /**
+             * @description The proxy sends everything under this path to Hallkeep, without asking, and nothing of it to the
+             *     app.
+             * @example /_hallkeep/
+             */
+            own_path: string;
+            /**
+             * @description What the proxy shows as `Hallkeep-Proxy-Key`. Only in the answer that made it. After that it is
+             *     null, and `notes` says how to get another.
+             * @example hk_proxy_...
+             */
+            proxy_key: string | null;
+            /**
+             * @description From where the proxy has to ask. Empty when that does not matter.
+             * @example [
+             *       "192.0.2.0/24"
+             *     ]
+             */
+            proxy_networks: string[];
+            /**
+             * @description Whether a request is refused that arrives with one of the headers in which Hallkeep says who
+             *     someone is. The proxy ought to have removed it.
+             * @example true
+             */
+            refuse_sent_headers: boolean;
+            /**
+             * Format: int64
+             * @description The app's: it goes up with each change of either. Send it as `If-Match` with a change that rests
+             *     on what you read.
+             * @example 2
+             */
+            version: number;
+        };
+        /**
+         * @description A front check to add.
+         * @example {
+         *       "host": "wiki.example.com"
+         *     }
+         */
+        FrontCheckToAdd: {
+            /**
+             * @description Where people open the app, without `https://`, and with its port when that is not the usual
+             *     one. Give each app a name of its own: a browser sends cookies to every port of a name.
+             */
+            host: string;
+            /** @description Whether the proxy has to show a key, which the answer has. Without this, true. */
+            proxy_key?: boolean;
+            /**
+             * @description From where the proxy has to ask, such as `192.0.2.0/24`. Next to a key it is one more thing that
+             *     has to be right. Alone it trusts everything that can connect from there.
+             */
+            proxy_networks?: string[];
+            /**
+             * @description Whether a request is refused that arrives with one of Hallkeep's own headers. Without this,
+             *     true.
+             */
+            refuse_sent_headers?: boolean;
+        };
+        /**
+         * @description What to change of a front check.
+         * @example {
+         *       "proxy_networks": [
+         *         "192.0.2.0/24"
+         *       ]
+         *     }
+         */
+        FrontCheckToChange: {
+            host?: string;
+            /** @description All of them: a proxy that asks from elsewhere is refused at once. */
+            proxy_networks?: string[];
+            refuse_sent_headers?: boolean;
         };
         /** @description A group. */
         Group: {
@@ -1266,6 +1425,9 @@ export interface components {
          *     | `database_busy` | 503 | Hallkeep is doing as much as it can |
          *     | `database_interrupted` | 503 | The database went away in the middle |
          *     | `failed` | 500 | Something went wrong in Hallkeep |
+         *     | `front_check_not_found` | 404 | The app has no front check |
+         *     | `front_check_exists` | 409 | The app has a front check |
+         *     | `host_taken` | 409 | The host is in use |
          */
         Problem: {
             headers: {
@@ -2099,6 +2261,416 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["AppInFull"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    get_front_check: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    /**
+                     * @description The `version` in the answer, in quotes, for `If-Match`.
+                     * @example "3"
+                     */
+                    ETag: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "app": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "name": "staff",
+                     *         "title": "Staff"
+                     *       },
+                     *       "asks_at": {
+                     *         "caddy": "/front-check/caddy",
+                     *         "envoy": "/front-check/envoy",
+                     *         "nginx": "/front-check/nginx",
+                     *         "traefik": "/front-check/traefik"
+                     *       },
+                     *       "created_at": "2027-01-10T09:30:00Z",
+                     *       "has_proxy_key": true,
+                     *       "host": "wiki.example.com",
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
+                     *       "own_path": "/_hallkeep/",
+                     *       "proxy_key": "hk_proxy_...",
+                     *       "proxy_networks": [
+                     *         "192.0.2.0/24"
+                     *       ],
+                     *       "refuse_sent_headers": true,
+                     *       "version": 2
+                     *     }
+                     */
+                    "application/json": components["schemas"]["FrontCheck"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    add_front_check: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Up to 200 letters, digits or signs, new for each new thing. Sending the same request again with the same key within a day creates nothing more, and answers with what was created, the header `Idempotent-Replay: true`, and no secret.
+                 * @example 6f1c1f9e-2f0b-4a53-9a52-0a4c8f3b7a11
+                 */
+                "Idempotency-Key"?: string;
+                /**
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @example "3"
+                 */
+                "If-Match"?: string;
+            };
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "host": "wiki.example.com"
+                 *     }
+                 */
+                "application/json": components["schemas"]["FrontCheckToAdd"];
+            };
+        };
+        responses: {
+            /** @description The same request created it before. Nothing was done this time. */
+            200: {
+                headers: {
+                    /**
+                     * @description The `version` in the answer, in quotes, for `If-Match`.
+                     * @example "3"
+                     */
+                    ETag: string;
+                    /**
+                     * @description Says that this was done before.
+                     * @example true
+                     */
+                    "Idempotent-Replay": "true";
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "app": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "name": "staff",
+                     *         "title": "Staff"
+                     *       },
+                     *       "asks_at": {
+                     *         "caddy": "/front-check/caddy",
+                     *         "envoy": "/front-check/envoy",
+                     *         "nginx": "/front-check/nginx",
+                     *         "traefik": "/front-check/traefik"
+                     *       },
+                     *       "created_at": "2027-01-10T09:30:00Z",
+                     *       "has_proxy_key": true,
+                     *       "host": "wiki.example.com",
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
+                     *       "own_path": "/_hallkeep/",
+                     *       "proxy_key": "hk_proxy_...",
+                     *       "proxy_networks": [
+                     *         "192.0.2.0/24"
+                     *       ],
+                     *       "refuse_sent_headers": true,
+                     *       "version": 2
+                     *     }
+                     */
+                    "application/json": components["schemas"]["FrontCheck"];
+                };
+            };
+            /** @description It was created. */
+            201: {
+                headers: {
+                    /**
+                     * @description The `version` in the answer, in quotes, for `If-Match`.
+                     * @example "3"
+                     */
+                    ETag: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "app": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "name": "staff",
+                     *         "title": "Staff"
+                     *       },
+                     *       "asks_at": {
+                     *         "caddy": "/front-check/caddy",
+                     *         "envoy": "/front-check/envoy",
+                     *         "nginx": "/front-check/nginx",
+                     *         "traefik": "/front-check/traefik"
+                     *       },
+                     *       "created_at": "2027-01-10T09:30:00Z",
+                     *       "has_proxy_key": true,
+                     *       "host": "wiki.example.com",
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
+                     *       "own_path": "/_hallkeep/",
+                     *       "proxy_key": "hk_proxy_...",
+                     *       "proxy_networks": [
+                     *         "192.0.2.0/24"
+                     *       ],
+                     *       "refuse_sent_headers": true,
+                     *       "version": 2
+                     *     }
+                     */
+                    "application/json": components["schemas"]["FrontCheck"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    end_front_check: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @example "3"
+                 */
+                "If-Match"?: string;
+            };
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "app": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "name": "staff",
+                     *         "title": "Staff"
+                     *       },
+                     *       "asks_at": {
+                     *         "caddy": "/front-check/caddy",
+                     *         "envoy": "/front-check/envoy",
+                     *         "nginx": "/front-check/nginx",
+                     *         "traefik": "/front-check/traefik"
+                     *       },
+                     *       "created_at": "2027-01-10T09:30:00Z",
+                     *       "has_proxy_key": true,
+                     *       "host": "wiki.example.com",
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
+                     *       "own_path": "/_hallkeep/",
+                     *       "proxy_key": "hk_proxy_...",
+                     *       "proxy_networks": [
+                     *         "192.0.2.0/24"
+                     *       ],
+                     *       "refuse_sent_headers": true,
+                     *       "version": 2
+                     *     }
+                     */
+                    "application/json": components["schemas"]["FrontCheck"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    change_front_check: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @example "3"
+                 */
+                "If-Match"?: string;
+            };
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "proxy_networks": [
+                 *         "192.0.2.0/24"
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["FrontCheckToChange"];
+            };
+        };
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    /**
+                     * @description The `version` in the answer, in quotes, for `If-Match`.
+                     * @example "3"
+                     */
+                    ETag: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "app": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "name": "staff",
+                     *         "title": "Staff"
+                     *       },
+                     *       "asks_at": {
+                     *         "caddy": "/front-check/caddy",
+                     *         "envoy": "/front-check/envoy",
+                     *         "nginx": "/front-check/nginx",
+                     *         "traefik": "/front-check/traefik"
+                     *       },
+                     *       "created_at": "2027-01-10T09:30:00Z",
+                     *       "has_proxy_key": true,
+                     *       "host": "wiki.example.com",
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
+                     *       "own_path": "/_hallkeep/",
+                     *       "proxy_key": "hk_proxy_...",
+                     *       "proxy_networks": [
+                     *         "192.0.2.0/24"
+                     *       ],
+                     *       "refuse_sent_headers": true,
+                     *       "version": 2
+                     *     }
+                     */
+                    "application/json": components["schemas"]["FrontCheck"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    new_proxy_key: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
+                 * @example "3"
+                 */
+                "If-Match"?: string;
+            };
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The app's id or its short name. */
+                app: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    /**
+                     * @description The `version` in the answer, in quotes, for `If-Match`.
+                     * @example "3"
+                     */
+                    ETag: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "app": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "name": "staff",
+                     *         "title": "Staff"
+                     *       },
+                     *       "asks_at": {
+                     *         "caddy": "/front-check/caddy",
+                     *         "envoy": "/front-check/envoy",
+                     *         "nginx": "/front-check/nginx",
+                     *         "traefik": "/front-check/traefik"
+                     *       },
+                     *       "created_at": "2027-01-10T09:30:00Z",
+                     *       "has_proxy_key": true,
+                     *       "host": "wiki.example.com",
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
+                     *       "own_path": "/_hallkeep/",
+                     *       "proxy_key": "hk_proxy_...",
+                     *       "proxy_networks": [
+                     *         "192.0.2.0/24"
+                     *       ],
+                     *       "refuse_sent_headers": true,
+                     *       "version": 2
+                     *     }
+                     */
+                    "application/json": components["schemas"]["FrontCheck"];
                 };
             };
             default: components["responses"]["Problem"];
