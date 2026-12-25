@@ -17,8 +17,11 @@ examine_globs = [
 # What the fuzz targets call is itself a test, so nothing tests it.
 exclude_globs = ["crates/oidc/src/fuzz.rs"]
 
-# To skip something, add it here with the reason above it:
-# exclude_re = ["impl Debug for"]
+# To skip something, add it here with the reason above it.
+exclude_re = [
+    # What removes old entries of the audit log goes on until there are none, so it never ends.
+    'replace purge -> Result<u64> with Ok\(1\)',
+]
 
 # `core` and the ways in may not use the store, so much of what tests them is in other crates.
 test_workspace = true

@@ -33,13 +33,14 @@ A property test holds "who can open this app" against `decide_access` for random
 - *The command* has all of it: `organization`, `rules`, `app-role`, `offer`, `app opened-to|close|from-others|give-up`, `access who|what`, `access grant --role`, `group change`, `person give-role|take-role`, `audit --reference|--export`.
 - *Migration 0010:* an id for an offer, what the two sides of an opened app are called, the right to give one up, and the log's time.
 
-**Measured** with 5000 people, 200 groups and 300 apps, in a debug build on a busy machine, each once: a page of who can open an app 44 ms, only those who can 39 ms, the three who cannot, at the very end, 133 ms, one person by name 15 ms; the apps of one person 13 ms.
+**Measured** with 5000 people, 200 groups and 300 apps, in a debug build on a busy machine, each once: a page of who can open an app 44 ms, only those who can 39 ms, the three who cannot, at the very end, 133 ms, one person by name 15 ms; the apps of one person 13 ms. At a load of 44 the first of these took 1.7 s, so the test does not look at the clock: Postgres gives up on a list whose query takes a second, and with the query made slow by hand the test failed.
 
 **Tested**
 
 - `core`: for random rows, what `judge_opening` says is what the decision says. `store`: the same through the database, from both sides, for four random installations, with every reason but `disabled` among the answers.
 - Every pair of roles, for giving, taking, ending a membership and making a key, about others and oneself. Twelve rounds of twelve changes at once from two stores: one owner was always left.
 - An offer taken back while it is accepted, 25 times: it always ended closed.
+- `.cargo/mutants.toml` skips one broken line, with which removing old entries of the log would never end.
 - Every route as organization B on the ids of A, and every change in the walk through the changes.
 
 **Decided here**

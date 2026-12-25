@@ -268,14 +268,10 @@ impl Organizations for Store {
                 let rows = tx.people_and_grants(app.name.id, filter, after).await?;
                 let Some(last) = rows.last() else { break };
                 after = Some(last.0.id);
-                let ended = rows.len() < usize::try_from(LOOKED_AT).unwrap_or_default();
                 for (who, ended_at, grants) in rows {
                     let member = shown.member(who.id, ended_at, &grants);
                     let opens = judge_opening(app.clone(), member, now);
                     found.look_at(who, opens, grants);
-                }
-                if ended {
-                    break;
                 }
             }
             Ok((tx, found.listed()))
@@ -300,15 +296,11 @@ impl Organizations for Store {
                 let rows = tx.apps_and_grants(person, filter, after).await?;
                 let Some(last) = rows.last() else { break };
                 after = Some(last.0.name.id);
-                let ended = rows.len() < usize::try_from(LOOKED_AT).unwrap_or_default();
                 for (app, grants) in rows {
                     let member = shown.member(person, ended_at, &grants);
                     let name = app.name.clone();
                     let opens = judge_opening(app, member, now);
                     found.look_at(name, opens, grants);
-                }
-                if ended {
-                    break;
                 }
             }
             Ok((tx, found.listed()))
@@ -1249,7 +1241,7 @@ pub(crate) use tests::every_change;
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::time::{Duration as Time, Instant};
+    use std::time::Instant;
 
     use hallkeep_core::{
         Decision, EntryFilter, GrantFilter, Holder, Management, Missing, NewKey, NotAllowed,
@@ -2130,6 +2122,26 @@ pub(crate) mod tests {
         fixture.database.run(sql).await;
     }
 
+    /// With one too few, just enough and one too many for the page.
+    #[test]
+    fn a_page_says_whether_there_is_more_after_it() {
+        let filter = OpeningFilter {
+            opens: Some(true),
+            ..OpeningFilter::default()
+        };
+        for there in 0..5 {
+            let mut found = Found::new(&filter, 2);
+            for one in 0..there {
+                found.look_at(one, Ok(BTreeSet::new()), Vec::new());
+                found.look_at(one, Err(Reason::NoAccess), Vec::new());
+            }
+            let page = found.listed();
+            let items: Vec<_> = page.items.iter().map(|one| one.what).collect();
+            let expected: Vec<_> = (0..there.min(2)).collect();
+            assert_eq!((items, page.more), (expected, there > 2), "{there}");
+        }
+    }
+
     /// The whole of a list, a few at a time.
     async fn all<T, F>(
         limit: u16,
@@ -2245,7 +2257,8 @@ pub(crate) mod tests {
     }
 
     /// An organization with 5000 people, 200 groups and 300 apps, some of them given to thousands one by
-    /// one. Each list has a second to be found, see `Limits` in `scope`.
+    /// one. Postgres gives up on a list that takes a second (`Limits` in `scope`), so nothing here looks
+    /// at the clock, which on a busy machine tells of the machine.
     #[tokio::test]
     async fn who_can_open_what_is_quick_with_thousands_of_people() {
         let fixture = Fixture::create().await;
@@ -2286,7 +2299,6 @@ pub(crate) mod tests {
             ended: false,
         };
         let named = |name: &str| Ref::Name(name.to_owned());
-        let slow = Time::from_secs(1);
         for (what, app, filter, expected) in [
             ("a page of everyone", "many-1", filter(None, None), 200),
             (
@@ -2327,7 +2339,6 @@ pub(crate) mod tests {
             let took = begun.elapsed();
             println!("{what}: {took:?}");
             assert_eq!(who.len(), expected, "{what}");
-            assert!(took < slow, "{what}: {took:?}");
         }
         let (app, only) = (named("many-1"), filter(None, Some("many-4321")));
         let one = store.who_can_open(&by, &app, &only, page(), now()).await;
@@ -2342,7 +2353,6 @@ pub(crate) mod tests {
             let took = begun.elapsed();
             println!("{what}: {} in {took:?}", apps.len());
             assert!(apps.len() >= at_least, "{what}: {}", apps.len());
-            assert!(took < slow, "{what}: {took:?}");
         }
     }
 
