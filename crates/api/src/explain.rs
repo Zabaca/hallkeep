@@ -404,16 +404,21 @@ impl Teller<'_> {
         };
         if let Some(later) = &later {
             let fix_now = self.fix(later, None);
+            let is_it = matches!(cause, Cause::Refused(_));
             notes.push(Note::new(
                 later.code(),
                 format!(
                     "As things are now it would stop at something else. {}",
                     self.why(later, None)
                 ),
-                fix_now.as_ref().map_or("", |fix| &fix.detail),
+                match &fix_now {
+                    // The other is what stands in the way now.
+                    _ if is_it => "What is said to do is for that.",
+                    Some(fix) => &fix.detail,
+                    None => "",
+                },
             ));
-            // The other is what stands in the way now.
-            if matches!(cause, Cause::Refused(_)) {
+            if is_it {
                 fix = fix_now;
             }
         } else if mended {
@@ -774,9 +779,7 @@ impl Teller<'_> {
                 Some(Attempted {
                     fetched: Fetched::Yes,
                     ..
-                }) => format!(
-                    "Hallkeep let {them} in, and {app} came for its tokens. If it still says no, that is for a reason of its own."
-                ),
+                }) => format!("Hallkeep let {them} in, and {app} came for its tokens."),
                 Some(_) => format!("Hallkeep let {them} in and sent them back to {app}."),
             },
             Cause::NotFetched => format!(
@@ -1338,25 +1341,30 @@ impl Teller<'_> {
             ),
             None => String::new(),
         };
-        if self.found.person.is_none() && attempt.is_some() {
-            let is_someones = attempt.is_some_and(|attempt| {
-                matches!(
-                    attempt.event,
-                    Event::AppRefused { .. }
-                        | Event::RefreshReplayed { .. }
-                        | Event::AppRequestRefused {
-                            sign_in: Some(_),
-                            ..
-                        }
-                )
-            });
-            if is_someones {
-                notes.push(Note::new(
-                    "person_not_told",
-                    "They did not come through this organization, so it is not told who they are.",
-                    "Ask them which organization they belong to. Its admins find them under the same reference.",
-                ));
-            }
+        if self.found.person.is_none()
+            && let Some(attempt) = attempt
+        {
+            // The owner of an app is told that it turned someone away, and neither whom nor through which
+            // organization they would have come.
+            let untold = match &attempt.event {
+                Event::AppRefused { .. } => Some((
+                    "Who it was is not told, because they were turned away before it was looked at where they belong.",
+                    format!(
+                        "If you know who it was, ask about them: \"GET {}/explanation?person=PERSON&app={}\".",
+                        self.at(),
+                        self.app_name()
+                    ),
+                )),
+                Event::RefreshReplayed { .. }
+                | Event::AppRequestRefused {
+                    sign_in: Some(_), ..
+                } => Some((
+                    "They came through another organization, so it is not told who they are.",
+                    "Its admins find them under the same reference.".to_owned(),
+                )),
+                _ => None,
+            };
+            notes.extend(untold.map(|(detail, fix)| Note::new("person_not_told", detail, fix)));
         }
         if by_reference {
             return notes;

@@ -75,16 +75,20 @@ fn explained(said: &Value) -> String {
     if !when.is_empty() {
         let reference = text(said, "/reference");
         lines.push(match reference.as_str() {
-            "" => when,
+            "" => when.clone(),
             reference => format!("{when}, reference {reference}"),
         });
     }
     lines.push(String::new());
     let steps = items(said, "/steps");
     let is_unknown = |step: &Value| text(step, "/state") == "unknown";
+    let was_tried = !when.is_empty();
     let is_said_once = steps.iter().filter(|step| is_unknown(step)).count() > 2;
     let mut unknown = 0;
     for step in steps {
+        if is_unknown(step) && !was_tried {
+            continue;
+        }
         if is_unknown(step) && is_said_once {
             unknown += 1;
             if unknown == 1 {

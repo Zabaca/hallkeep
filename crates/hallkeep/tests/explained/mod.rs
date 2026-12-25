@@ -734,7 +734,7 @@ async fn each_reason_of_the_decision_is_explained_and_the_fix_mends_it() {
                 told(
                     &of_someone,
                     "admin",
-                    &["offer make wiki --to TO", "not told who they are"],
+                    &["offer make wiki --to TO", "Who it was is not told"],
                 );
                 assert_eq!(of_someone.json["person"], Value::Null);
                 let asked = world.helper.explain(ROBIN);
