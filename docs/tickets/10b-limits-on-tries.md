@@ -45,12 +45,12 @@ On a Mac that other builds kept busy (load 16 to 21), against the tests' Postgre
 | An admin ends a key | 29 and 37 ms | 9 ms |
 | Memory of each copy | 99 to 103 MB | 18 to 22 MB |
 | 6000 connections that say nothing: a sign-in in a new browser, 5 times | 227 ms, the longest 238 ms | as above |
-| The store alone, two copies, debug build. 78 sign-ins while one machine tries everything from 600 tasks | none failed, the longest 304 ms | 233 ms |
-| An admin's end meanwhile | 51 ms | |
-| 30,000 made-up keys at once from one network: an admin's end | 48 ms (300 keys were looked up) | |
-| The same from 3000 networks | 64 ms (2613 were looked up) | |
+| The store alone, two copies, debug build. 78 sign-ins while one machine tries everything from 600 tasks | none failed, the longest 264 to 300 ms | 272 to 685 ms |
+| An admin's end meanwhile | 72 to 86 ms | 70 to 83 ms |
+| 30,000 made-up keys at once from one network: the longest of 5 ends | 48 to 54 ms (300 keys were looked up) | 38 to 145 ms |
+| The same from 3000 networks | 59 to 67 ms (7457 to 9186 were looked up) | 47 to 142 ms |
 
-- *An office:* **500 people behind one address, all at the same moment,** 6 tries each over two copies: nobody was refused, and all were done in 285 ms. That is counting alone, in the store. 500 real browsers were not tried. With more than 500 at the same moment, some are told to wait, for 20 seconds at most.
+- *An office:* **500 people behind one address, all at the same moment,** 6 tries each over two copies: nobody was refused, and all were done in 247 to 285 ms. That is counting alone, in the store. 500 real browsers were not tried. With more than 500 at the same moment, some are told to wait, for 20 seconds at most.
 - *The log:* 545,000 wrong requests of apps made 1208 entries.
 - *Before the look-ups were put together,* the same kind of flood made a new sign-in take 2.6 to 4.7 s. The limits were right by then; what a page asks before it gets to them was not cheap.
 
@@ -61,6 +61,7 @@ On a Mac that other builds kept busy (load 16 to 21), against the tests' Postgre
 - *A letter with a code has one too,* 40 and one more each 14 minutes, since letters go to someone who did not ask. See Left.
 - *Ending all keys ends nothing when one is above the asker's role.* An admin who ends half of them would think it was done.
 - *Counts do not wait for the disk.* If Postgres itself crashes, those of the last moment are forgotten.
+- *The tests ask for an end in under a second, or as soon as on a quiet server at the same moment.* On CI's machines a sign-in takes 6 s while 78 others do the same, with nobody trying anything.
 - *`Error::TooManyWaiting` is gone,* since nobody is turned away for want of a place.
 
 **Changed outside this ticket's files**
