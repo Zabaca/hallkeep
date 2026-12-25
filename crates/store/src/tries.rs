@@ -17,8 +17,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use aws_lc_rs::digest::{SHA256, digest};
 use hallkeep_core::{
-    ASKS, Actor, Asking, Attempt, CameFrom, Event, Growing, MayTry, OWN_TRIES, PersonId, Rate,
-    Tries, Try,
+    ASKS, Actor, Asking, Attempt, CameFrom, Event, Growing, MayTry, OWN_TRIES, OrganizationId,
+    PersonId, Rate, Tries, Try,
 };
 use time::{Duration, OffsetDateTime};
 use tokio::sync::oneshot;
@@ -41,6 +41,14 @@ const GOOD_FOR: Duration = Duration::minutes(5);
 const NO_ROOM: Duration = Duration::SECOND;
 /// How many of each are remembered. With more, all are forgotten, and the database is asked again.
 const MOST: usize = 10_000;
+
+/// How many entries what apps send wrong can make in one organization's log, or in that of none, in
+/// each copy of the program. Anyone can name an app and send nonsense, and an entry is kept for
+/// long. What there is more of is counted into one.
+const NOTED: Rate = Rate {
+    at_once: 300,
+    every: Duration::seconds(10),
+};
 
 /// What something is counted under: its kind, and the hash of what it is.
 type Count = (&'static str, [u8; 32]);
@@ -158,6 +166,8 @@ struct Remembered {
     /// How many tries of a secret were counted of which nobody has said how they went.
     open: HashMap<Count, u32>,
     refused: HashMap<&'static str, u32>,
+    /// Until when what is noted of requests that were refused is used up, by whose app it was.
+    noted: HashMap<Option<OrganizationId>, OffsetDateTime>,
     /// What waits to be counted together. It is there for as long as someone sees to it.
     together: HashMap<Count, Waiting>,
 }
@@ -171,6 +181,13 @@ struct Waiting {
     )>,
     /// Those that worked, which do not count.
     returns: Vec<oneshot::Sender<Result<()>>>,
+}
+
+impl Remembered {
+    fn count_refused(&mut self, what: &'static str) {
+        let count = self.refused.entry(what).or_default();
+        *count = count.saturating_add(1);
+    }
 }
 
 impl Memory {
@@ -209,10 +226,21 @@ impl Memory {
     }
 
     fn refuse(&self, what: Try, wait: Duration) -> MayTry {
-        let refused = &mut self.lock().refused;
-        let count = refused.entry(what.as_str()).or_default();
-        *count = count.saturating_add(1);
+        self.lock().count_refused(what.as_str());
         after(wait)
+    }
+
+    /// Whether a request of an app that was refused gets an entry of its own. If not, it is counted.
+    pub fn is_noted(&self, owner: Option<OrganizationId>, now: OffsetDateTime) -> bool {
+        let remembered = &mut *self.lock();
+        let at_first = now - NOTED.every * NOTED.at_once.saturating_sub(1);
+        let until = remembered.noted.entry(owner).or_insert(at_first);
+        if now < *until {
+            remembered.count_refused("app_request");
+            return false;
+        }
+        *until = at_first.max(*until) + NOTED.every;
+        true
     }
 
     /// Adds something to what is counted together. Whether nobody sees to it yet.
@@ -686,8 +714,7 @@ impl Asking for Store {
 mod tests {
     use std::net::IpAddr;
 
-    use hallkeep_core::Sessions;
-    use hallkeep_core::SignedInBy;
+    use hallkeep_core::{Connections, Sessions, SignedInBy};
     use tokio::task::JoinSet;
 
     use super::*;
@@ -1037,6 +1064,37 @@ mod tests {
         assert_eq!(burst(at + ASKS.every * 7).await, 7);
         assert_eq!(one.may_ask(caller, at + ASKS.every * 7).await, Ok(after(0)));
         assert_eq!(burst(at + Duration::DAY).await, 100);
+    }
+
+    /// Refusals R20 and R25: anyone can send nonsense in the name of an app.
+    #[tokio::test]
+    async fn what_apps_send_wrong_does_not_fill_the_log() {
+        let fixture = Fixture::create().await;
+        let (store, start) = (&fixture.store, now());
+        let owner = Some(fixture.a.organization);
+        let noted = |owner, at| {
+            (0..1000)
+                .filter(|_| store.memory.is_noted(owner, at))
+                .count()
+        };
+        assert_eq!(noted(None, start), 300);
+        assert_eq!(noted(owner, start), 300);
+        assert_eq!(noted(None, start + NOTED.every * 2), 2);
+        assert_eq!(noted(None, start + Duration::DAY), 300);
+        let event = Event::SessionEnded;
+        let count = async || {
+            let count = "SELECT count(*) FROM audit_log WHERE reference = 'one'";
+            fixture.database.value(count).await
+        };
+        store.memory.lock().noted.clear();
+        for _ in 0..302 {
+            let noted = store.app_request_refused(None, None, &event, "one").await;
+            assert_eq!(noted, Ok(()));
+        }
+        assert_eq!(count().await, "300");
+        store.remove_expired().await.unwrap();
+        let entry = "SELECT details->>'count' FROM audit_log WHERE kind = 'tries_refused'";
+        assert_eq!(fixture.database.value(entry).await, "3100");
     }
 
     /// Those that come at once are one statement, and not one each.

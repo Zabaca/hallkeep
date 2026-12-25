@@ -203,6 +203,9 @@ impl Connections for Store {
         event: &Event,
         reference: &str,
     ) -> Result<()> {
+        if !self.memory.is_noted(owner, OffsetDateTime::now_utc()) {
+            return Ok(());
+        }
         let Some(owner) = owner else {
             return self
                 .system(System::FindApp, |mut tx| async move {
