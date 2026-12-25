@@ -582,6 +582,8 @@ mod tests {
 
         let endless = async {
             let (mut stream, _) = listener.accept().await.unwrap();
+            // What comes before anything was asked is no answer.
+            assert_ne!(stream.read(&mut [0; 1000]).await.unwrap(), 0);
             let hints = HINT.repeat(100);
             let mut written = 0;
             // Until nobody reads it any more.
@@ -595,6 +597,34 @@ mod tests {
         assert_eq!(sent, Err(NotTaken::TooMuch));
         // What the machine itself takes in before anybody reads is a few megabytes at most.
         assert!(written < 20 * 1024 * 1024, "{written}");
+    }
+
+    /// All that is read counts, in however many pieces it comes.
+    #[tokio::test]
+    async fn what_is_read_in_pieces_is_counted_together() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (stream, accepted) = tokio::join!(TcpStream::connect(address), listener.accept());
+        let mut sending = accepted.unwrap().0;
+        let sends = async move { sending.write_all(&[0; 5000]).await };
+        let reads = async move {
+            let left = 4500;
+            let mut stream = Counted {
+                stream: stream.unwrap(),
+                left,
+            };
+            let mut read = 0;
+            loop {
+                match stream.read(&mut [0; 100]).await {
+                    Ok(0) => return (read, None),
+                    Ok(more) => read += more,
+                    Err(error) => return (read, Some(why(&error))),
+                }
+            }
+        };
+        let (sent, read) = tokio::join!(sends, reads);
+        sent.unwrap();
+        assert_eq!(read, (4500, Some(NotTaken::TooMuch)));
     }
 
     /// An app that keeps no secret from whoever listens is one with a certificate nobody vouches for.

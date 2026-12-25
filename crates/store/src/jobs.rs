@@ -682,6 +682,27 @@ mod tests {
         assert_eq!(fixture.database.value(silent).await, "0");
     }
 
+    /// Those whose time has not come take no place from one whose time has.
+    #[tokio::test]
+    async fn places_that_wait_after_a_failure_are_passed_over() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        queue_many(&fixture, a.organization, 9, 1).await;
+        let own = (a.app, a.organization);
+        let last = queue_telling(&fixture, a.organization, own, "last").await;
+        let sql = format!(
+            "INSERT INTO silent_lines (line, since, next_at)
+                SELECT line, now(), CASE WHEN id = '{0}' THEN now() ELSE now() + interval '1 hour' END
+                FROM jobs WHERE kind = 'tell_signed_out';
+            UPDATE jobs SET next_at = now() - interval '1 hour' WHERE id <> '{0}'",
+            last.as_uuid()
+        );
+        fixture.database.run(sql).await;
+        let taken = store.take_jobs(&[], now()).await.unwrap();
+        let taken: Vec<_> = taken.iter().map(|job| job.id).collect();
+        assert_eq!(taken, [last]);
+    }
+
     /// Two answers in one, which is all that a test needs of them.
     trait Both {
         fn concat_jobs(self) -> Vec<Job>;

@@ -1000,6 +1000,12 @@ mod tests {
                 fixture.database.run(begin).await;
                 let after = known(&fixture, a, &a.member, id).await;
                 assert!(is_open(&fixture, &after).await, "{end:?}");
+                // Nothing has been written down yet, and those from before are over all the same.
+                for sign_in in [&before, &during] {
+                    assert!(!is_open(&fixture, sign_in).await, "{end:?}");
+                }
+                let sent = send(store, a, FIRST, 31, now()).await;
+                assert_eq!(sent, Refreshed::Over(before.of), "{end:?}");
                 fixture.write_ends().await;
                 assert!(is_open(&fixture, &after).await, "{end:?}");
             }
@@ -1058,6 +1064,16 @@ mod tests {
         let fixture = Fixture::create().await;
         let (store, a, me) = (&fixture.store, &fixture.a, &fixture.a.member);
         let operator = Acting::operator(a.organization);
+        let other = AppId::new();
+        let another_app = format!(
+            "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                SELECT '{other}', organization_id, issuer_id, 'crm', 'Crm' FROM apps
+                WHERE id = '{0}';
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                VALUES ('{1}', '{other}', '{1}')",
+            a.app, a.organization
+        );
+        fixture.database.run(another_app).await;
         let mut groups = vec![a.group];
         for (name, is_in) in [("one", true), ("two", true), ("three", false)] {
             let group = GroupId::new();
@@ -1065,8 +1081,9 @@ mod tests {
                 "INSERT INTO groups (id, organization_id, name, title)
                     VALUES ('{group}', '{0}', '{name}', '{name}');
                 INSERT INTO access (id, organization_id, app_id, group_id)
-                    SELECT gen_random_uuid(), '{0}', '{1}', '{group}' WHERE '{name}' <> 'two';",
-                a.organization, a.app
+                    VALUES (gen_random_uuid(), '{0}', '{1}', '{group}');",
+                a.organization,
+                if name == "two" { other } else { a.app }
             );
             if is_in {
                 sql += &format!(
@@ -1080,15 +1097,24 @@ mod tests {
             fixture.database.run(sql).await;
         }
         let sign_in = signed_in(&fixture, a, me).await;
-        // The fixture's group and "one" give access, "two" gives none, and "three" is not theirs.
+        // The decision would refuse whoever has no access now. This asks what the sign-in rests on.
+        let rests = async |sign_in: &AppSignIn| {
+            let id = sign_in.app_session;
+            let sql =
+                format!("SELECT NOT sign_in_is_over(s) FROM app_sessions s WHERE id = '{id}'");
+            fixture.database.value(sql).await == "true"
+        };
+        // The fixture's group and "one" give access, "two" gives it to another app, and "three" is not
+        // theirs. The fixture's has other members, who stay.
         for (at, stays) in [(0, true), (1, false)] {
             let group = Ref::Id(groups[at]);
             let left = store.remove_from_group(&operator, &group, me.membership);
             left.await.unwrap();
+            assert_eq!(rests(&sign_in).await, stays, "{at}");
             assert_eq!(is_open(&fixture, &sign_in).await, stays, "{at}");
         }
         let others = signed_in(&fixture, a, &a.shared).await;
-        assert!(is_open(&fixture, &others).await);
+        assert!(rests(&others).await && is_open(&fixture, &others).await);
     }
 
     /// The oldest makes room, as it does for an honest browser that somehow opens an app so often.
