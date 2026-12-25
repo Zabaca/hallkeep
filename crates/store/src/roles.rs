@@ -5,15 +5,15 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{
-    Acting, Actor, Event, MembershipId, Named, NotAllowed, Permission, PersonId, Role, RoleChange,
-    Standing, Through,
+    Acting, Actor, AgentId, Event, KeyId, KeyLowered, MembershipId, Named, NotAllowed,
+    OrganizationFailure, Permission, PersonId, Role, RoleChange, Standing, Through, within_makers,
 };
 use sqlx::Row;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::access::role;
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, Taken};
 use crate::manage::{Judged, TakingAway};
 use crate::scope::{InOrganization, Tx};
 use crate::sessions::{hold, open_now};
@@ -23,6 +23,11 @@ struct Whom {
     name: Named<MembershipId>,
     person: PersonId,
     held: BTreeSet<Role>,
+}
+
+/// Everyone in an organization is at least a member.
+fn highest(held: &BTreeSet<Role>) -> Role {
+    held.last().copied().unwrap_or(Role::Member)
 }
 
 impl Tx<InOrganization> {
@@ -43,9 +48,16 @@ impl Tx<InOrganization> {
         .bind(to.as_uuid())
         .bind(role.as_str())
         .execute(self.connection())
-        .await?;
+        .await;
+        let given = given.map_err(|error| match error.into() {
+            Error::Taken(Taken::MemberRole) => OrganizationFailure::AlreadyHasRole.into(),
+            other => other,
+        })?;
+        if given.rows_affected() == 0 {
+            return Err(Error::Reference);
+        }
         let to = whom.name;
-        self.done(given.rows_affected(), by, &Event::RoleGiven { to, role })
+        self.record(by.actor(), &Event::RoleGiven { to, role })
             .await
     }
 
@@ -55,7 +67,7 @@ impl Tx<InOrganization> {
         by: &Acting,
         from: MembershipId,
         role: Role,
-    ) -> Result<()> {
+    ) -> Result<Vec<KeyLowered>> {
         let whom = self.may_change(by, from, RoleChange::Take(role)).await?;
         let taken = sqlx::query(
             "DELETE FROM membership_roles h USING roles r
@@ -67,9 +79,16 @@ impl Tx<InOrganization> {
         .bind(role.as_str())
         .execute(self.connection())
         .await?;
+        if taken.rows_affected() == 0 {
+            return Err(OrganizationFailure::RoleNotHeld.into());
+        }
+        let mut left = whom.held.clone();
+        left.remove(&role);
+        let keys = self.keys_lowered(&whom, Some(highest(&left))).await?;
         let from = whom.name;
-        self.done(taken.rows_affected(), by, &Event::RoleTaken { from, role })
-            .await
+        self.record(by.actor(), &Event::RoleTaken { from, role })
+            .await?;
+        Ok(keys)
     }
 
     /// Ends a membership with all that rests on it: the sign-ins to apps, their codes and refresh
@@ -78,15 +97,19 @@ impl Tx<InOrganization> {
     ///
     /// Roles, groups and access go too, so that someone who comes back begins with nothing. The
     /// database sees to all of this but the sessions.
+    ///
+    /// The keys they made do nothing from then on, and it says which of them did something until now.
     pub async fn end_membership(
         mut self,
         _: &TakingAway,
         by: &Acting,
         id: MembershipId,
         now: OffsetDateTime,
-    ) -> Result<Self> {
+    ) -> Result<(Self, Vec<KeyLowered>)> {
         let whom = self.may_change(by, id, RoleChange::End).await?;
         self.ask_as(whom.person, hold(whom.person)).await?;
+        // Before it ends, since nothing goes back to someone who left.
+        let keys = self.keys_lowered(&whom, None).await?;
         sqlx::query("UPDATE memberships SET ended_at = $3 WHERE organization_id = $1 AND id = $2")
             .bind(self.organization())
             .bind(id.as_uuid())
@@ -103,7 +126,7 @@ impl Tx<InOrganization> {
 
         let mut tx = self.as_person(whom.person).await?;
         tx.part_with(by.organization(), now).await?;
-        tx.in_organization(by.organization()).await
+        Ok((tx.in_organization(by.organization()).await?, keys))
     }
 
     /// Reads who stands where, while nobody else changes it, and lets `core` judge.
@@ -114,12 +137,15 @@ impl Tx<InOrganization> {
         change: RoleChange,
     ) -> Result<Whom> {
         // Whoever may not change anything learns nothing about who is here.
-        let by = self.still_may(by, Permission::ManagePeople).await?;
+        let own = self.still_may(by, Permission::ManagePeople).await?;
         let whom = self.member(id).await?.ok_or(Error::Reference)?;
+        // Another owner who is here right now has shown that they can get in.
+        let is_here =
+            own == Role::Owner && matches!(by.actor(), Actor::Person(person) if person != id);
         let standing = Standing {
-            by: Some(by),
+            by: Some(own),
             held: whom.held.clone(),
-            other_owner: self.has_other_owner(id).await?,
+            other_owner: is_here || self.has_other_owner(id).await?,
         };
         standing.allows(change)?;
         Ok(whom)
@@ -129,7 +155,8 @@ impl Tx<InOrganization> {
     /// which role they have at this moment. Every change that someone asks for begins with this.
     ///
     /// It refuses who was let in to another organization, and whose session or key has ended since,
-    /// whose membership has, or who was disabled.
+    /// whose membership has, or who was disabled. A key is asked about its makers as well, and does no
+    /// more than they may now.
     ///
     /// What it found holds until the change is saved, because the changes in an organization are made
     /// one at a time. So whoever has been told that a key, a role or a membership ended knows that
@@ -155,13 +182,17 @@ impl Tx<InOrganization> {
                     if self.is_enabled(person).await?
                         && self.ask_as(person, open_now(person, session)).await? =>
                 {
-                    self.is_by(person, session);
+                    self.is_by(person, Some(session));
                     let member = self.member(id).await?;
-                    member.map(|by| by.held.last().copied().unwrap_or(Role::Member))
+                    member.map(|by| highest(&by.held))
                 }
                 (Actor::Agent(_), Through::Key(key)) => {
                     self.word.key = Some(key);
-                    self.role_by_key(key).await?
+                    let (role, person) = self.role_of_key(key).await?;
+                    if let Some(person) = person {
+                        self.is_by(person, None);
+                    }
+                    role
                 }
                 (Actor::Operator, Through::Machine) => Some(by.role()),
                 _ => None,
@@ -171,25 +202,143 @@ impl Tx<InOrganization> {
             .ok_or_else(|| NotAllowed::Permission.into())
     }
 
-    /// Whether anyone but this member is an owner who can still act as one. That someone is disabled
-    /// is for the operator to know, so here it shows in nothing but this.
-    async fn has_other_owner(&mut self, id: MembershipId) -> Result<bool> {
-        let others: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT m.person_id FROM memberships m
-            JOIN membership_roles h ON h.organization_id = m.organization_id AND h.membership_id = m.id
-            JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
-            WHERE m.organization_id = $1 AND m.id <> $2 AND m.ended_at IS NULL AND r.key = 'owner'",
+    /// What a key does now, with its agent's role and its makers' looked at, and the person it goes back
+    /// to.
+    pub(crate) async fn role_of_key(
+        &mut self,
+        key: KeyId,
+    ) -> Result<(Option<Role>, Option<PersonId>)> {
+        let role = self.role_by_key(key).await?;
+        let (makers, person) = self.makers_of(key).await?;
+        let role = role.and_then(|role| within_makers(role, &makers));
+        Ok((role, person))
+    }
+
+    /// Whom a key goes back to, with the highest role that each of them has now, as in
+    /// [`hallkeep_core::KeyRow::makers`]. And the person among them, whom a change with the key is made on
+    /// the word of.
+    pub(crate) async fn makers_of(
+        &mut self,
+        key: KeyId,
+    ) -> Result<(Vec<Option<Role>>, Option<PersonId>)> {
+        let row = sqlx::query(
+            "SELECT k.made_by_agent IS NOT NULL AS by_agent, r.key::text AS agent_role,
+                coalesce(k.made_by_membership, k.goes_back_to) AS member,
+                m.last_ended_at IS NULL OR k.created_at > m.last_ended_at AS made_since
+            FROM keys k
+            LEFT JOIN agents a ON a.organization_id = k.organization_id AND a.id = k.made_by_agent
+                AND a.ended_at IS NULL
+            LEFT JOIN roles r ON r.organization_id = a.organization_id AND r.id = a.role_id
+            LEFT JOIN memberships m ON m.organization_id = k.organization_id
+                AND m.id = coalesce(k.made_by_membership, k.goes_back_to)
+            WHERE k.organization_id = $1 AND k.id = $2",
         )
         .bind(self.organization())
-        .bind(id.as_uuid())
+        .bind(key.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        let Some(row) = row else {
+            return Ok((vec![None], None));
+        };
+        let (mut makers, mut person) = (Vec::new(), None);
+        if row.try_get("by_agent")? {
+            let name: Option<&str> = row.try_get("agent_role")?;
+            makers.push(name.map(role).transpose()?);
+        }
+        if let Some(id) = row.try_get("member")? {
+            let made_since: bool = row.try_get("made_since")?;
+            let member = self.member(MembershipId::from_uuid(id)).await?;
+            let now = match member {
+                Some(member) if made_since && self.is_enabled(member.person).await? => {
+                    person = Some(member.person);
+                    Some(highest(&member.held))
+                }
+                _ => None,
+            };
+            makers.push(now);
+        }
+        Ok((makers, person))
+    }
+
+    /// The keys that work and go back to someone, and do less now that this is their highest role, or
+    /// that they left. Whether they are disabled is not said here, so it shows in nothing.
+    async fn keys_lowered(&mut self, whom: &Whom, now: Option<Role>) -> Result<Vec<KeyLowered>> {
+        let rows = sqlx::query(
+            "SELECT k.id, a.id AS agent_id, a.name::text AS agent_name, r.key::text AS role,
+                s.key::text AS agent_role
+            FROM keys k
+            JOIN agents a ON a.organization_id = k.organization_id AND a.id = k.agent_id
+            JOIN roles r ON r.organization_id = a.organization_id AND r.id = a.role_id
+            JOIN memberships m ON m.organization_id = k.organization_id AND m.id = $2
+            LEFT JOIN agents b ON b.organization_id = k.organization_id AND b.id = k.made_by_agent
+            LEFT JOIN roles s ON s.organization_id = b.organization_id AND s.id = b.role_id
+            WHERE k.organization_id = $1 AND coalesce(k.made_by_membership, k.goes_back_to) = $2
+                AND k.ended_at IS NULL AND k.expires_at > clock_timestamp() AND a.ended_at IS NULL
+                AND b.ended_at IS NULL AND k.created_at > coalesce(m.last_ended_at, '-infinity')
+            ORDER BY k.id",
+        )
+        .bind(self.organization())
+        .bind(whom.name.id.as_uuid())
         .fetch_all(self.connection())
         .await?;
-        for other in others {
-            if self.is_enabled(PersonId::from_uuid(other)).await? {
+        let mut lowered = Vec::new();
+        for row in rows {
+            let mut own = role(row.try_get("role")?)?;
+            if let Some(agent) = row.try_get("agent_role")? {
+                own = own.min(role(agent)?);
+            }
+            let role = within_makers(own, &[now]);
+            if role != within_makers(own, &[Some(highest(&whom.held))]) {
+                lowered.push(KeyLowered {
+                    id: KeyId::from_uuid(row.try_get("id")?),
+                    agent: Named {
+                        id: AgentId::from_uuid(row.try_get("agent_id")?),
+                        name: row.try_get("agent_name")?,
+                    },
+                    role,
+                });
+            }
+        }
+        Ok(lowered)
+    }
+
+    /// Whether anyone but this member is an owner who can still act as one: not disabled, and with what
+    /// the sign-in rules ask for. Either is not for the organization to know, so here it shows in
+    /// nothing but this. While nobody can meet the rules, no owner stands out by them.
+    async fn has_other_owner(&mut self, id: MembershipId) -> Result<bool> {
+        let owners = self.owners(Some(id)).await?;
+        let rules = self.rules(None).await?.rules;
+        if rules.fault().is_some() {
+            return Ok(!owners.is_empty());
+        }
+        for owner in owners {
+            if self.has_means(owner, &rules).await? {
                 return Ok(true);
             }
         }
         Ok(false)
+    }
+
+    /// The owners who are not disabled, but for one. Nobody is told who these are.
+    pub(crate) async fn owners(&mut self, but: Option<MembershipId>) -> Result<Vec<PersonId>> {
+        let owners: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT m.person_id FROM memberships m
+            JOIN membership_roles h ON h.organization_id = m.organization_id AND h.membership_id = m.id
+            JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
+            WHERE m.organization_id = $1 AND m.id IS DISTINCT FROM $2 AND m.ended_at IS NULL
+                AND r.key = 'owner'",
+        )
+        .bind(self.organization())
+        .bind(but.map(MembershipId::as_uuid))
+        .fetch_all(self.connection())
+        .await?;
+        let mut enabled = Vec::new();
+        for owner in owners.into_iter().map(PersonId::from_uuid) {
+            if self.is_enabled(owner).await? {
+                enabled.push(owner);
+            }
+        }
+        Ok(enabled)
     }
 
     async fn is_enabled(&mut self, person: PersonId) -> Result<bool> {
@@ -224,13 +373,6 @@ impl Tx<InOrganization> {
                 .map(|name| role(name))
                 .collect::<Result<_, _>>()?,
         }))
-    }
-
-    async fn done(&mut self, rows: u64, by: &Acting, event: &Event) -> Result<()> {
-        if rows == 0 {
-            return Err(Error::Reference);
-        }
-        self.record(by.actor(), event).await
     }
 }
 
@@ -267,8 +409,8 @@ mod tests {
                 let taking = TakingAway::untold(Role::Owner);
                 match what {
                     Give(role) => tx.give_role(&taking, by, to, role).await?,
-                    Take(role) => tx.take_role(&taking, by, to, role).await?,
-                    End => tx = tx.end_membership(&taking, by, to, now).await?,
+                    Take(role) => drop(tx.take_role(&taking, by, to, role).await?),
+                    End => tx = tx.end_membership(&taking, by, to, now).await?.0,
                 }
                 Ok((tx, ()))
             })
@@ -378,11 +520,15 @@ mod tests {
             (b.member.membership, End, Error::Reference),
             (a.ended.membership, Give(Role::Admin), Error::Reference),
             (a.ended.membership, End, Error::Reference),
-            (a.member.membership, Take(Role::Admin), Error::Reference),
+            (
+                a.member.membership,
+                Take(Role::Admin),
+                OrganizationFailure::RoleNotHeld.into(),
+            ),
             (
                 a.member.membership,
                 Give(Role::Member),
-                Error::Taken(crate::Taken::MemberRole),
+                OrganizationFailure::AlreadyHasRole.into(),
             ),
         ] {
             assert_eq!(change(store, org, &by, to, what).await, Err(refused));
@@ -544,7 +690,7 @@ mod tests {
             .begin(InOrganization::from(a.organization))
             .await
             .unwrap();
-        let first = first
+        let (first, _) = first
             .end_membership(
                 &TakingAway::untold(Role::Owner),
                 &by_a,

@@ -50,6 +50,7 @@ codes! {
     KeyUnknown "key_unknown" UNAUTHORIZED "There is no such key",
     KeyEnded "key_ended" UNAUTHORIZED "The key was ended",
     KeyExpired "key_expired" UNAUTHORIZED "The key has expired",
+    KeyMakerGone "key_maker_gone" UNAUTHORIZED "Whoever made the key may do nothing here any more",
     SignInMissing "sign_in_missing" UNAUTHORIZED "The session is over",
     SignInMethodMissing "sign_in_method_missing" FORBIDDEN "The organization asks for another way to sign in",
     SecondStepMissing "second_step_missing" FORBIDDEN "The organization asks for a second step",
@@ -121,6 +122,24 @@ codes! {
     // 13
 
     // 14
+    ExternalIdTaken "external_id_taken" CONFLICT "The outside id is in use",
+    AlreadyHasRole "already_has_role" CONFLICT "The person has the role already",
+    RoleNotHeld "role_not_held" NOT_FOUND "The person does not have the role",
+    TooManyExports "too_many_exports" TOO_MANY_REQUESTS "Too many exports of the audit log at once",
+    LogShortenedByOwner "log_shortened_by_owner" FORBIDDEN "Only an owner shortens the audit log",
+    RulesNobodyMeets "rules_nobody_meets" UNPROCESSABLE_ENTITY "Nobody could sign in by these rules",
+    RulesUnreadable "rules_unreadable" CONFLICT "The stored rules cannot be read",
+    RulesShutOutMaker "rules_shut_out_maker" CONFLICT "These rules would shut out whoever makes them",
+    RulesShutOutOwners "rules_shut_out_owners" CONFLICT "These rules would shut out every owner",
+    RulesFirst "rules_first" CONFLICT "The sign-in rules have to be mended first",
+    NobodyToOffer "nobody_to_offer" UNPROCESSABLE_ENTITY "There is no organization with this id",
+    AlreadyOffered "already_offered" CONFLICT "The app was offered before",
+    OfferRefusedLately "offer_refused_lately" CONFLICT "The organization refused an offer a short while ago",
+    TooManyOffers "too_many_offers" CONFLICT "Too many offers wait for an answer",
+    AlreadyOpen "already_open" CONFLICT "The app is open to the organization already",
+    NotOpenHere "not_open_here" CONFLICT "The app is closed to its own organization",
+    OpeningNotFound "opening_not_found" NOT_FOUND "The app is not open to that organization",
+    SeveralApps "several_apps" CONFLICT "Several apps have this short name",
 
     // 15
     FrontCheckNotFound "front_check_not_found" NOT_FOUND "The app has no front check",
@@ -229,7 +248,7 @@ impl From<Fault> for Problem {
     }
 }
 
-const NOT_PERMITTED_FIX: &str = "Ask for a key with a role that has it. \"GET /api/v1/me\" says what this caller may do and where.";
+const NOT_PERMITTED_FIX: &str = "Ask for a key with a role that has it, from someone who has that role: a key does no more than whoever made it may now. \"GET /api/v1/me\" says what this caller may do and where.";
 const TRY_AGAIN: &str = "Nothing was changed. Try again in a moment.";
 
 impl Problem {
@@ -406,6 +425,10 @@ impl From<KeyRefused> for Problem {
             KeyRefused::Unknown => (Code::KeyUnknown, "This server does not know the key."),
             KeyRefused::Ended => (Code::KeyEnded, "Someone ended this key, or its agent."),
             KeyRefused::Expired => (Code::KeyExpired, "The key was good until its end date."),
+            KeyRefused::MakerGone => (
+                Code::KeyMakerGone,
+                "A key does no more than whoever made it may, and they may do nothing in this organization any more.",
+            ),
         };
         let fix = match refused {
             KeyRefused::Unknown => {
@@ -413,6 +436,9 @@ impl From<KeyRefused> for Problem {
             }
             KeyRefused::Ended | KeyRefused::Expired => {
                 "Trying again does not help. Ask an admin of the organization for a new key."
+            }
+            KeyRefused::MakerGone => {
+                "Trying again does not help. Someone else, who is an admin of the organization, has to make a new key for the agent."
             }
         };
         Self::new(code, detail, fix)
@@ -434,8 +460,8 @@ impl From<NotAllowed> for Problem {
             ),
             NotAllowed::LastOwner => Self::new(
                 Code::LastOwner,
-                "This is the last owner, and an organization always has one.",
-                "Make someone else an owner first.",
+                "This is the last owner who can sign in by the organization's rules, and there is always one.",
+                "Make someone else an owner first, who has what the sign-in rules ask for. If there is another owner, they have to add it, such as a passkey.",
             ),
         }
     }

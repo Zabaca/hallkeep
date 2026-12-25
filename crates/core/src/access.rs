@@ -5,12 +5,14 @@ use std::collections::BTreeSet;
 use std::future::Future;
 
 use serde::{Deserialize, Serialize};
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
 
 use crate::session::Counted;
 use crate::{
     Acting, AppId, AppSessionId, AppSessionRow, MembershipId, Mention, Method, OrganizationId,
-    PersonId, ProofRow, Role, Rules, SessionId, SessionRow, Storage, Through,
+    PersonId, ProofRow, Proven, Role, Rules, SecondStep, SessionId, SessionRow, SignedInBy,
+    Storage, Through,
 };
 
 /// Where the decision reads. Only the `store` crate implements this.
@@ -265,6 +267,51 @@ pub async fn decide_access<S: AccessStorage>(
         Ok(decision) => decision,
         Err(refused) => Decision::Refused(refused),
     })
+}
+
+/// Whether a member of an organization could open an app through it, if they proved now all that it
+/// asks for. It gives their roles in the app. This is [`decide_access`] itself, asked with a session in
+/// which everything was just proven, so that nobody is told another answer than a sign-in gives.
+///
+/// It lets nobody in. What it does not say is what an organization may not know (ADR 0002): whether the
+/// person is disabled in the whole installation, how they sign in, and where else they belong.
+/// [`Reason::ProofMissing`] means that the organization's rules can be met by nobody.
+pub fn judge_opening(
+    app: AppRow,
+    member: MembershipRow,
+    now: OffsetDateTime,
+) -> Result<BTreeSet<String>, Reason> {
+    let organization = member.organization;
+    let proofs = [
+        Proven::SignIn(SignedInBy::Passkey),
+        Proven::SignIn(SignedInBy::Password),
+        Proven::SignIn(SignedInBy::EmailCode),
+        Proven::SignIn(SignedInBy::OutsideLogin(organization)),
+        Proven::SecondStep(SecondStep::Totp),
+    ];
+    let session = SessionRow {
+        person_disabled_at: None,
+        revoked_at: None,
+        expires_at: now + Duration::HOUR,
+        last_seen_at: now,
+        idle: Duration::ZERO,
+        proofs: proofs.map(|proven| ProofRow::new(proven, now)).to_vec(),
+    };
+    let rows = AccessRows {
+        session: Some(session),
+        memberships: vec![member],
+        app: Some(app),
+    };
+    let (person, id) = (
+        PersonId::from_uuid(Uuid::nil()),
+        SessionId::from_uuid(Uuid::nil()),
+    );
+    match judge_app(person, Some(organization), id, rows, now) {
+        Ok(Decision::Granted(granted)) => Ok(granted.roles),
+        // One membership leaves nothing to choose.
+        Ok(Decision::Choose(_)) => Err(Reason::NoAccess),
+        Ok(Decision::Refused(refused)) | Err(refused) => Err(refused.reason),
+    }
 }
 
 /// Whether a sign-in to an app still holds: for a code, a token or a refresh token that rests on it.
@@ -563,12 +610,9 @@ mod tests {
     use proptest::collection::{btree_set, vec};
     use proptest::option::{of, weighted};
     use proptest::prelude::*;
-    use time::Duration;
     use time::macros::datetime;
-    use uuid::Uuid;
 
     use super::*;
-    use crate::{Proven, SecondStep, SignedInBy};
 
     const NOW: OffsetDateTime = datetime!(2027-01-10 12:00 UTC);
 
@@ -822,6 +866,48 @@ mod tests {
                         prop_assert_eq!(could, []);
                     }
                 },
+            }
+        }
+
+        /// Who can open an app is what the decision says to whoever proved all that is asked for,
+        /// whatever else they have. A person who is disabled is the one difference, and a secret.
+        #[test]
+        fn who_can_open_an_app_is_what_the_decision_says(
+            mut rows in rows(), away in 0_i64..100, extra in vec(proof(), 0..3),
+        ) {
+            let Some(app) = rows.app.clone() else { return Ok(()) };
+            for row in rows.memberships.clone() {
+                let of = row.organization;
+                // Hidden from the person, as an organization is that they left, and not from itself.
+                if row.shown.is_none() && row.ended_at.is_none() {
+                    continue;
+                }
+                let said = judge_opening(app.clone(), row, NOW);
+                let mut proofs = extra.clone();
+                for proven in [
+                    Proven::SignIn(SignedInBy::Passkey),
+                    Proven::SignIn(SignedInBy::Password),
+                    Proven::SignIn(SignedInBy::EmailCode),
+                    Proven::SignIn(SignedInBy::OutsideLogin(of)),
+                    Proven::SecondStep(SecondStep::Totp),
+                ] {
+                    proofs.push(ProofRow::new(proven, NOW));
+                }
+                rows.session = Some(SessionRow {
+                    person_disabled_at: None,
+                    revoked_at: None,
+                    expires_at: NOW + Duration::minutes(away + 1),
+                    last_seen_at: NOW,
+                    idle: Duration::ZERO,
+                    proofs,
+                });
+                let (person, session) = (PersonId::new(), SessionId::new());
+                let decided = match judge_app(person, Some(of), session, rows.clone(), NOW) {
+                    Ok(Decision::Granted(granted)) => Ok(granted.roles),
+                    Ok(Decision::Choose(_)) => panic!("they chose"),
+                    Ok(Decision::Refused(refused)) | Err(refused) => Err(refused.reason),
+                };
+                prop_assert_eq!(said, decided);
             }
         }
 

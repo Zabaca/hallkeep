@@ -2,7 +2,7 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    Group, GroupId, Made, MemberFilter, MembershipId, NewGroup, Permission, Ref, Thing,
+    Group, GroupChange, GroupId, Made, MemberFilter, MembershipId, NewGroup, Permission, Ref, Thing,
 };
 use serde::Serialize;
 use time::OffsetDateTime;
@@ -39,7 +39,8 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             add,
         )
         .takes::<GroupToAdd>()
-        .creates(),
+        .creates()
+        .tells_version(),
         Route::inside(
             Method::GET,
             "/groups/{group}",
@@ -48,7 +49,21 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Permission::Read,
             Shape::of::<GroupShown>(),
             show,
-        ),
+        )
+        .tells_version(),
+        Route::inside(
+            Method::PATCH,
+            "/groups/{group}",
+            "change_group",
+            "Changes what is sent of a group, and leaves the rest as it is.",
+            Permission::ManageGroups,
+            Shape::of::<GroupShown>(),
+            change,
+        )
+        .more("Apps that read the groups of a person are told the short name, from the next sign-in on.")
+        .takes::<GroupToChange>()
+        .versioned()
+        .tells_version(),
         Route::inside(
             Method::DELETE,
             "/groups/{group}",
@@ -105,6 +120,9 @@ pub struct GroupShown {
     /// What another system calls it.
     #[schema(required = true, example = json!(null))]
     external_id: Option<String>,
+    /// Goes up with each change of these. Who is in the group does not count.
+    #[schema(example = 1)]
+    version: i64,
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
     created_at: OffsetDateTime,
@@ -117,6 +135,7 @@ impl From<Group> for GroupShown {
             name: group.name,
             title: group.title,
             external_id: group.external_id,
+            version: group.version,
             created_at: group.created_at,
         }
     }
@@ -134,6 +153,28 @@ pub struct GroupToAdd {
     /// What people read. Without it, the name.
     #[schema(max_length = 200, nullable = false)]
     title: Option<String>,
+    /// What another system calls it, if one keeps the groups. No two groups have the same.
+    #[schema(max_length = 200, nullable = false)]
+    external_id: Option<String>,
+}
+
+/// What to change of a group.
+#[derive(ToSchema)]
+#[schema(example = json!({ "title": "Everyone who works here" }))]
+#[allow(dead_code, reason = "it describes what `change` reads")]
+pub struct GroupToChange {
+    /// Files, commands and apps that use the old name no longer find it.
+    #[schema(
+        max_length = 63,
+        pattern = "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+        nullable = false
+    )]
+    name: Option<String>,
+    #[schema(max_length = 200, nullable = false)]
+    title: Option<String>,
+    /// Null takes it away.
+    #[schema(max_length = 200)]
+    external_id: Option<String>,
 }
 
 /// Someone to put in a group.
@@ -167,10 +208,11 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let mut body = call.body;
     let name = body.need("name", "\"staff\"", rules::name);
     let title = body.may("title", rules::title);
+    let external_id = body.may("external_id", rules::outside_id);
     let new = name.map(|name| NewGroup {
         title: title.unwrap_or_else(|| name.clone()),
         name,
-        external_id: None,
+        external_id,
     });
     let new = body.done(new)?;
     let once = call.once.take();
@@ -180,12 +222,30 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let made = made.await.map_err(failed)?;
     let before = matches!(made, Made::Before(_));
     let group = GroupShown::from(made.into_inner());
-    Ok(Answer::made(&group, before))
+    Ok(Answer::made(&group, before).at_version(group.version))
 }
 
 async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let group = call.storage.group(&call.by, &wanted(&call)?).await;
-    Ok(Answer::of(&GroupShown::from(group.map_err(failed)?)))
+    let group = GroupShown::from(group.map_err(failed)?);
+    Ok(Answer::of(&group).at_version(group.version))
+}
+
+async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let wanted = wanted(&call)?;
+    let mut body = std::mem::take(&mut call.body);
+    let change = GroupChange {
+        name: body.may("name", rules::name),
+        title: body.may("title", rules::title),
+        external_id: body.may_end("external_id", rules::outside_id),
+    };
+    body.done(Some(()))?;
+    let group = call
+        .storage
+        .change_group(&call.by, &wanted, call.version, &change)
+        .await;
+    let group = GroupShown::from(group.map_err(failed)?);
+    Ok(Answer::of(&group).at_version(group.version))
 }
 
 async fn remove<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {

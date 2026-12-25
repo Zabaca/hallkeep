@@ -121,6 +121,11 @@ pub fn title(value: &Value) -> Read<String> {
     Ok(sent.to_owned())
 }
 
+/// What another system calls something. It is compared exactly and shown to people.
+pub fn outside_id(value: &Value) -> Read<String> {
+    title(value)
+}
+
 /// Addresses at the app that Hallkeep may send people to. They are kept exactly as they are sent.
 pub fn addresses(value: &Value, public: bool) -> Read<Vec<String>> {
     const FEWER: &str = "Leave out those that are not used. Different installations of an app are best added as apps of their own.";

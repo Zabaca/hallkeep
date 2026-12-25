@@ -164,10 +164,17 @@ fn given(field: &str) -> String {
         "host" => "--host",
         "proxy_networks" => "--network",
         "expires_in_days" => "--days",
+        "to" => "--to",
+        "external_id" => "--external-id",
+        "methods" => "--method",
+        "second_step" => "--second-step",
+        "idle_minutes" => "--idle-minutes",
+        "longest_hours" => "--longest-hours",
+        "audit_kept_days" => "--audit-kept-days",
         "Idempotency-Key" => "--idempotency-key",
         "If-Match" => "--if-version",
         "app" | "group" | "person" | "role" | "kind" | "actor" | "about" | "from" | "until"
-        | "address" => return format!("--{name}"),
+        | "reference" | "search" | "address" => return format!("--{name}"),
         other => other,
     };
     match number {
@@ -209,6 +216,12 @@ fn command_for(request: &str) -> Option<String> {
     if matches!(request, "limit" | "from" | "until") {
         return Some(format!("--{request}"));
     }
+    if matches!(
+        request,
+        "methods" | "second_step" | "idle_minutes" | "longest_hours" | "external_id"
+    ) {
+        return Some(given(request));
+    }
     let (method, path) = request.split_once(' ')?;
     let inside = path.strip_prefix("/api/v1/organizations/")?;
     let (_, path) = inside.split_once('/')?;
@@ -219,6 +232,16 @@ fn command_for(request: &str) -> Option<String> {
         ("GET", ["groups", group, "members"]) => format!("hallkeep group show {group}"),
         ("GET", ["apps"]) => "hallkeep app list".to_owned(),
         ("GET", ["access"]) => "hallkeep access list".to_owned(),
+        ("GET", ["people", person]) => format!("hallkeep person show {person}"),
+        ("PATCH", ["apps", app]) => format!("hallkeep app change {app}"),
+        ("GET", ["rules"]) => "hallkeep rules show".to_owned(),
+        ("PATCH", ["rules"]) => "hallkeep rules change".to_owned(),
+        ("GET", ["apps", app, "roles"]) => format!("hallkeep app-role list {app}"),
+        ("GET", ["apps", app, "organizations"]) => format!("hallkeep app opened-to {app}"),
+        ("DELETE", ["apps", app, "organizations", ""]) => format!("hallkeep app close {app} --to"),
+        ("POST", ["apps", app, "offers"]) => format!("hallkeep offer make {app} --to"),
+        ("GET", ["apps-from-others"]) => "hallkeep app from-others".to_owned(),
+        ("GET", ["offers"]) => "hallkeep offer list".to_owned(),
         ("GET", ["keys"]) => "hallkeep key list".to_owned(),
         ("POST", ["access"]) => "hallkeep access grant".to_owned(),
         ("POST", ["apps", app, "secret"]) => format!("hallkeep app new-secret {app}"),
@@ -250,6 +273,14 @@ mod tests {
             (
                 "\"GET /api/v1/me\" says what",
                 "\"hallkeep whoami\" says what",
+            ),
+            (
+                "Use \"DELETE /api/v1/organizations/northwind/apps/wiki/organizations/\" with its id.",
+                "Use \"hallkeep app close wiki --to\" with its id.",
+            ),
+            (
+                "Send \"idle_minutes\" with a value that can be met.",
+                "Send \"--idle-minutes\" with a value that can be met.",
             ),
             ("\"GET /api/v1/unheard-of\"", "\"GET /api/v1/unheard-of\""),
             ("Leave it out.", "Leave it out."),

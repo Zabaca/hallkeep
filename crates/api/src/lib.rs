@@ -104,6 +104,7 @@ struct App<S> {
     /// Read once: it never changes after setup.
     issuer: OnceLock<Arc<str>>,
     limiter: limits::Limiter,
+    exports: Arc<log::Exports>,
 }
 
 impl<S: Storage> App<S> {
@@ -168,6 +169,7 @@ pub fn routes<S: Storage>(storage: S, ring: Arc<KeyRing>) -> Router {
         ring,
         issuer: OnceLock::new(),
         limiter: limits::Limiter::default(),
+        exports: Arc::default(),
     });
     let description: Arc<str> = description::description::<S>().to_string().into();
     let mut router = Router::new().route(

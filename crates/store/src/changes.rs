@@ -33,8 +33,11 @@ struct Done {
 /// What the database saw of one change.
 #[derive(Debug)]
 struct Noted {
-    /// What was written in the audit log.
+    /// What was written in the audit log, of whichever organization.
     events: Vec<Event>,
+    /// What of it stands in the log of the organization where the change was made, by whoever made it.
+    /// The kinds, with a space between them.
+    own: String,
     /// Whether the apps were told of what it ended.
     told: bool,
     /// Whether they were told before any sign-in was removed. None when none was.
@@ -52,13 +55,15 @@ impl<'a> Walk<'a> {
     async fn begin(fixture: &'a Fixture, by: &'a Acting) -> Self {
         // The log itself is never changed, so what was seen of it is kept beside it, when all of the
         // change is done.
-        let beside = "CREATE TABLE IF NOT EXISTS public.walked (entry jsonb, told boolean);
+        let beside = "CREATE TABLE IF NOT EXISTS public.walked (entry jsonb, told boolean,
+                organization uuid, actor text);
             CREATE TABLE IF NOT EXISTS public.removed (told boolean);
             CREATE OR REPLACE FUNCTION public.walk() RETURNS trigger LANGUAGE plpgsql
                 SECURITY DEFINER AS $$ BEGIN
                     INSERT INTO public.walked
                     VALUES (NEW.details || jsonb_build_object('kind', NEW.kind),
-                        coalesce(current_setting('hallkeep.told', true) = 'true', false));
+                        coalesce(current_setting('hallkeep.told', true) = 'true', false),
+                        NEW.organization_id, NEW.actor);
                     RETURN NULL;
                 END $$;
             CREATE OR REPLACE FUNCTION public.remove() RETURNS trigger LANGUAGE plpgsql
@@ -100,12 +105,19 @@ impl<'a> Walk<'a> {
         let database = &self.fixture.database;
         let value = async |sql: &str| database.value(sql).await;
         let events = value("SELECT coalesce(json_agg(entry), '[]') FROM public.walked").await;
+        let own = format!(
+            "SELECT coalesce(string_agg(entry ->> 'kind', ' ' ORDER BY entry ->> 'kind'), '')
+            FROM public.walked WHERE organization = '{}' AND actor <> 'system'",
+            self.side.organization
+        );
+        let own = value(&own).await;
         let told = value("SELECT coalesce(bool_or(told), false) FROM public.walked").await;
         let first = "SELECT coalesce(bool_and(told)::text, 'none') FROM public.removed";
         let first = value(first).await;
         database.run("TRUNCATE public.walked, public.removed").await;
         Noted {
             events: serde_json::from_str(&events).unwrap(),
+            own,
             told: told == "true",
             told_first: first.parse().ok(),
         }
@@ -199,6 +211,18 @@ async fn what_takes_something_away_goes_past_a_full_line() {
             "{}: what takes something away goes through `take_away`, and nothing else does",
             change.name
         );
+    }
+}
+
+/// Nothing is changed in an organization that its own log does not tell of, with who did it.
+#[tokio::test]
+async fn every_change_is_in_the_log_of_its_organization() {
+    let done = every_change(When::Usual).await;
+    assert!(done.len() > 20);
+    for change in done {
+        let two = change.name == "add_key";
+        let kinds = change.noted.own.split_whitespace().count();
+        assert_eq!(kinds, if two { 2 } else { 1 }, "{change:?}");
     }
 }
 

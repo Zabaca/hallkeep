@@ -28,6 +28,7 @@ use uuid::Uuid;
 use crate::caller::{self, Caller};
 use crate::description::Shape;
 use crate::fields::{Fields, Read, shortened, unknown_field, wrong};
+use crate::log::Exports;
 use crate::problem::{Code, Fault, MOST_FAULTS, Problem};
 use crate::{App, Storage, approvals, json, me, plans, rules};
 
@@ -69,6 +70,8 @@ pub struct Route<S> {
     pub versioned: bool,
     /// Whether the answer has the version of what it shows as its `ETag`.
     pub tells_version: bool,
+    /// Whether the answer is one of these on each line.
+    pub in_lines: bool,
     does: Does<S>,
 }
 
@@ -148,6 +151,7 @@ impl<S: Storage> Route<S> {
             creates: false,
             versioned: false,
             tells_version: false,
+            in_lines: false,
             does,
         }
     }
@@ -188,6 +192,22 @@ impl<S: Storage> Route<S> {
     pub fn lists(self, filters: &[Parameter]) -> Self {
         Self {
             parameters: [filters, &[LIMIT, AFTER]].concat(),
+            ..self
+        }
+    }
+
+    /// What else can be said in the address, for what is not a list of pages.
+    pub fn filtered(self, filters: &[Parameter]) -> Self {
+        Self {
+            parameters: filters.to_vec(),
+            ..self
+        }
+    }
+
+    /// It answers with a line of JSON for each of what it answers, and not with one of them.
+    pub fn in_lines(self) -> Self {
+        Self {
+            in_lines: true,
             ..self
         }
     }
@@ -270,6 +290,7 @@ impl<S: Storage> Route<S> {
             storage: app.storage.clone(),
             ring: app.ring.clone(),
             by,
+            exports: app.exports.clone(),
             issuer,
             names: names.clone(),
             query: Fields::of(query),
@@ -473,6 +494,7 @@ pub struct Call<S> {
     #[allow(dead_code, reason = "ticket 13 seals with it")]
     pub ring: Arc<KeyRing>,
     pub by: Acting,
+    pub exports: Arc<Exports>,
     pub issuer: Arc<str>,
     names: BTreeMap<String, String>,
     pub query: Fields,
@@ -599,10 +621,14 @@ pub fn a_reference<I>(value: &Value, id: fn(Uuid) -> I) -> Read<Ref<I>> {
     )
 }
 
+/// A line of JSON after the other.
+pub const LINES: &str = "application/x-ndjson";
+
 /// What a route answers when all went well.
 pub struct Answer {
     status: StatusCode,
-    body: Result<String, serde_json::Error>,
+    kind: &'static str,
+    body: Result<Body, serde_json::Error>,
     version: Option<i64>,
     /// Whether the same request had done it before.
     before: bool,
@@ -614,7 +640,21 @@ impl Answer {
     pub fn of(shown: &impl Serialize) -> Self {
         Self {
             status: StatusCode::OK,
-            body: serde_json::to_string(shown),
+            kind: "application/json",
+            body: serde_json::to_string(shown).map(Body::from),
+            version: None,
+            before: false,
+            warning: None,
+        }
+    }
+
+    /// Lines of JSON, as they come. When something goes wrong in the middle, the connection is cut:
+    /// whoever reads it has to see that it is not whole.
+    pub fn lines(lines: Body) -> Self {
+        Self {
+            status: StatusCode::OK,
+            kind: LINES,
+            body: Ok(lines),
             version: None,
             before: false,
             warning: None,
@@ -651,8 +691,7 @@ impl IntoResponse for Answer {
         };
         let mut response = (self.status, body).into_response();
         let headers = response.headers_mut();
-        let json = HeaderValue::from_static("application/json");
-        headers.insert(header::CONTENT_TYPE, json);
+        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(self.kind));
         if let Some(version) = self.version
             && let Ok(version) = HeaderValue::from_str(&format!("\"{version}\""))
         {

@@ -7,7 +7,7 @@ use utoipa::openapi::{RefOr, Schema};
 use utoipa::{PartialSchema, ToSchema};
 
 use crate::problem::{Code, ProblemShown, name_of};
-use crate::route::{Route, Takes};
+use crate::route::{LINES, Route, Takes};
 use crate::shown::List;
 use crate::{Storage, names, table};
 
@@ -180,7 +180,11 @@ fn operation<S: Storage>(route: &Route<S>) -> Value {
             });
             headers.insert("ETag".to_owned(), etag);
         }
-        json!({ "description": what, "headers": headers, "content": body(&route.answers) })
+        let mut content = body(&route.answers);
+        if route.in_lines {
+            content = json!({ LINES: content.get("application/json") });
+        }
+        json!({ "description": what, "headers": headers, "content": content })
     };
     if route.creates {
         answers.insert("201".to_owned(), good("It was created.", Map::new()));

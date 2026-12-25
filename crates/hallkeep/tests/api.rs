@@ -9,12 +9,12 @@ use std::path::Path;
 
 use hallkeep_api::{Code, Route, description, routes, table};
 use hallkeep_core::{
-    Acting, Event, GroupId, KeyId, Management, NewKey, OrganizationId, PersonId, Role, Sessions,
-    SignedInBy,
+    Acting, Event, GroupId, KeyId, Management, NewKey, OrganizationId, Organizations, PersonId,
+    Role, Sessions, SignedInBy,
 };
 use hallkeep_keys::{KeyRing, RandomToken, TokenKind};
 use hallkeep_store::Store;
-use hallkeep_store::testing::{Fixture, Side};
+use hallkeep_store::testing::{Fixture, Side, keys_after_ending};
 use reqwest::{Method, RequestBuilder};
 use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime};
@@ -24,6 +24,7 @@ use parts::PARTS;
 mod parts;
 
 const ISSUER: &str = "https://login.example.com";
+const LINES: &str = "application/x-ndjson";
 
 struct Api {
     fixture: Fixture,
@@ -47,7 +48,12 @@ struct Said {
 }
 
 impl Said {
+    /// Of an answer in lines, a list of them.
     fn json(&self) -> Value {
+        if self.header("content-type") == LINES {
+            let lines = self.text.lines().map(serde_json::from_str::<Value>);
+            return lines.map(Result::unwrap).collect();
+        }
         serde_json::from_str(&self.text).unwrap_or_else(|_| panic!("{}", self.text))
     }
 
@@ -73,6 +79,10 @@ impl Said {
             !said["fix"].as_str().unwrap().contains("{organization}"),
             "{said}"
         );
+        // What it says to do can be done as it stands.
+        for name in ["{organization}", "{app}", "{person}", "{group}"] {
+            assert!(!self.text.contains(name), "{said}");
+        }
         said["code"].as_str().unwrap().to_owned()
     }
 
@@ -220,6 +230,10 @@ impl Api {
             ("access", access.to_string()),
             ("key", key.to_string()),
         ]);
+        for sql in PARTS.iter().flat_map(|part| part.lacks) {
+            let sql = sql.replace("{organization}", &ids["organization"]);
+            self.fixture.database.run(sql).await;
+        }
         for (name, sql) in PARTS.iter().flat_map(|part| part.ids) {
             let sql = sql.replace("{organization}", &ids["organization"]);
             ids.insert(name, self.fixture.database.value(&sql).await);
@@ -277,12 +291,12 @@ fn asked(route: &Route<Store>, ids: &BTreeMap<&str, String>, organization: &str)
 /// the tickets of stage 2 are in `parts`.
 const NEEDS: &str = "
 GET    /api/v1/me                                                         -
-GET    /api/v1/organizations/{organization}                               read
 GET    /api/v1/organizations/{organization}/people                        read
 GET    /api/v1/organizations/{organization}/people/{person}               read
 GET    /api/v1/organizations/{organization}/groups                        read
 POST   /api/v1/organizations/{organization}/groups                        manage_groups
 GET    /api/v1/organizations/{organization}/groups/{group}                read
+PATCH  /api/v1/organizations/{organization}/groups/{group}                manage_groups
 DELETE /api/v1/organizations/{organization}/groups/{group}                manage_groups
 GET    /api/v1/organizations/{organization}/groups/{group}/members        read
 POST   /api/v1/organizations/{organization}/groups/{group}/members        manage_groups
@@ -300,6 +314,7 @@ GET    /api/v1/organizations/{organization}/keys                          read
 POST   /api/v1/organizations/{organization}/keys                          manage_agents
 DELETE /api/v1/organizations/{organization}/keys/{key}                    manage_agents
 GET    /api/v1/organizations/{organization}/audit-log                     read_audit_log
+GET    /api/v1/organizations/{organization}/audit-log/export              read_audit_log
 ";
 
 #[test]
@@ -389,7 +404,7 @@ async fn no_route_reaches_another_organization() {
         }
     }
     let others: usize = PARTS.iter().map(|part| part.held).sum();
-    assert_eq!(held, 2 * (13 + others));
+    assert_eq!(held, 2 * (14 + others));
     let admin_b = api.admin(b).await;
     let about = format!(
         "/api/v1/organizations/org-b/audit-log?about={}",
@@ -898,6 +913,7 @@ async fn a_header_is_taken_or_refused_and_never_ignored() {
         "add_group Idempotency-Key",
         "add_key Idempotency-Key",
         "change_app If-Match",
+        "change_group If-Match",
         "grant_access Idempotency-Key",
         "new_app_secret If-Match",
         "remove_app If-Match",
@@ -1125,20 +1141,20 @@ async fn the_description_is_true() {
     let mut routes = table::<Store>();
     // First what reads and adds, then what takes away: the smaller things before what holds them.
     routes.sort_by_key(|route| {
-        let mut last = PARTS.iter().flat_map(|part| part.last).chain(&[
-            "remove_access",
-            "remove_group_member",
-            "remove_group",
-            "remove_app",
-        ]);
-        last.position(|id| *id == route.id).map_or(0, |at| at + 1)
+        let first = ["remove_access", "remove_group_member", "remove_group"];
+        let of_parts = PARTS.iter().flat_map(|part| part.last.iter().copied());
+        let mut last = first.into_iter().chain(of_parts).chain(["remove_app"]);
+        last.position(|id| id == route.id).map_or(0, |at| at + 1)
     });
     for route in &routes {
         let place = &all["paths"][route.whole_path()][route.method.as_str().to_lowercase()];
-        let content = |of: &Value| of["content"]["application/json"].clone();
-        let mut examples = vec![content(&place["responses"]["200"])];
+        // An answer in lines is described by what each of them is.
+        let lines = route.in_lines;
+        let kind = if lines { LINES } else { "application/json" };
+        let content = |of: &Value, kind: &str| of["content"][kind].clone();
+        let mut examples = vec![content(&place["responses"]["200"], kind)];
         if route.takes.is_some() {
-            examples.push(content(&place["requestBody"]));
+            examples.push(content(&place["requestBody"], "application/json"));
         }
         for one in examples {
             assert!(one["example"].is_object(), "{}: {one}", route.id);
@@ -1152,6 +1168,17 @@ async fn the_description_is_true() {
         if route.id == "grant_access" {
             right.body = Some(json!({ "app": "grafana-prod", "group": "staff" }));
         }
+        // Accepting it used the one offer up.
+        if route.id == "refuse_offer" {
+            let again = format!(
+                "INSERT INTO app_offers (id, organization_id, app_id, served_organization_id, app_title, organization_title)
+                VALUES ('{}', '{org}', '{}', '{org}', 'Wiki', 'Organization')",
+                ids["offer"],
+                ids["app"],
+                org = ids["organization"],
+            );
+            api.fixture.database.run(again).await;
+        }
         let said = api.ask(&route.method, &right, &admin).await;
         assert_eq!(
             said.status,
@@ -1161,8 +1188,18 @@ async fn the_description_is_true() {
             said.text
         );
         let answer = &place["responses"]["200"];
-        let schema = &content(answer)["schema"];
-        assert_eq!(fits(&said.json(), schema, &all, route.id), Ok(()));
+        let schema = &content(answer, kind)["schema"];
+        let said_it = said.json();
+        let each = if lines {
+            let each = said_it.as_array().unwrap();
+            assert!(!each.is_empty());
+            each.clone()
+        } else {
+            vec![said_it]
+        };
+        for one in each {
+            assert_eq!(fits(&one, schema, &all, route.id), Ok(()));
+        }
         let etag = answer["headers"]["ETag"].is_object();
         assert_eq!(!said.header("etag").is_empty(), etag, "{}", route.id);
     }
@@ -2068,4 +2105,1025 @@ async fn an_outside_login_opens_nothing_of_other_organizations() {
     };
     assert_eq!(said("org-a").await["code"], "not_permitted");
     assert_eq!(said("org-b").await, said("org-c").await);
+}
+
+/// Where the organization of side A is.
+const HERE: &str = "/api/v1/organizations/org-a";
+
+impl Api {
+    async fn patch(&self, path: &str, body: Value, by: &As) -> Said {
+        self.send(self.request(&Method::PATCH, path, by).json(&body))
+            .await
+    }
+
+    async fn delete(&self, path: &str, by: &As) -> Said {
+        self.send(self.request(&Method::DELETE, path, by)).await
+    }
+
+    /// Someone signed in on the console, in this way and just now.
+    async fn signed_in(&self, person: PersonId, how: SignedInBy) -> As {
+        let token = RandomToken::new(TokenKind::Session).unwrap();
+        let hash = *token.hash().as_bytes();
+        let now = OffsetDateTime::now_utc();
+        let started = self.fixture.store.start_session(person, how, hash, now);
+        started.await.unwrap().unwrap();
+        As::Console(token.expose().to_owned(), Some(ISSUER))
+    }
+
+    async fn make_owner(&self, side: &Side, membership: &hallkeep_core::MembershipId) {
+        let sql = format!(
+            "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+            VALUES ('{}', '{membership}', '{}')",
+            side.organization,
+            side.roles.owner.as_uuid()
+        );
+        self.fixture.database.run(sql).await;
+    }
+
+    /// Rules that nobody can meet too, as an organization can have them from before they were
+    /// refused.
+    async fn break_rules(&self, side: &Side, rules: &str) {
+        let sql = format!(
+            "DO $$ DECLARE rule text; BEGIN
+                SELECT pg_get_constraintdef(oid) INTO rule FROM pg_constraint
+                    WHERE conname = 'rules_can_be_met';
+                ALTER TABLE organizations DROP CONSTRAINT rules_can_be_met;
+                UPDATE organizations SET rules = '{rules}' WHERE id = '{}';
+                EXECUTE 'ALTER TABLE organizations ADD CONSTRAINT rules_can_be_met ' || rule;
+            END $$",
+            side.organization
+        );
+        self.fixture.database.run(sql).await;
+    }
+
+    /// So many entries more in the log of one side, longer than most are.
+    async fn fill_log(&self, side: &Side, count: u32) {
+        let sql = format!(
+            "INSERT INTO audit_log (id, organization_id, kind, actor, details)
+            SELECT gen_random_uuid(), '{}', 'group_added', 'system', jsonb_build_object('group',
+                jsonb_build_object('id', gen_random_uuid(), 'name', 'g', 'title', repeat('x', 180)))
+            FROM generate_series(1, {count})",
+            side.organization
+        );
+        self.fixture.database.run(sql).await;
+    }
+
+    /// The newest sentence in the log of side A.
+    async fn newest(&self, by: &As) -> String {
+        let log = self.get(&format!("{HERE}/audit-log?limit=1"), by).await;
+        let log = log.good();
+        log["items"][0]["sentence"].as_str().unwrap().to_owned()
+    }
+}
+
+/// Refusal R19, for people. Every pair of roles is gone through in the store's own test.
+#[tokio::test]
+async fn nobody_gives_or_takes_a_role_above_their_own() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    api.make_owner(a, &a.shared.membership).await;
+    let admin = api.console(a.admin.person).await;
+    let owner = api.console(a.shared.person).await;
+    let roles = |of: &hallkeep_core::MembershipId| format!("{HERE}/people/{of}/roles");
+    let (own, member, chief) = (
+        roles(&a.admin.membership),
+        roles(&a.member.membership),
+        roles(&a.shared.membership),
+    );
+    let role = |role: &str| json!({ "role": role });
+    let refused = |said: &Said, status: u16, code: &str| {
+        assert_eq!((said.status, said.problem().as_str()), (status, code));
+    };
+    // To themselves, to another, and to and from someone above them.
+    for path in [&own, &member] {
+        let said = api.post(path, role("owner"), &admin).await;
+        refused(&said, 403, "role_above_own");
+    }
+    refused(
+        &api.post(&chief, role("helper"), &admin).await,
+        403,
+        "role_above_own",
+    );
+    refused(
+        &api.delete(&format!("{chief}/owner"), &admin).await,
+        403,
+        "role_above_own",
+    );
+    refused(
+        &api.delete(&format!("{chief}/owner"), &owner).await,
+        409,
+        "last_owner",
+    );
+
+    let given = api.post(&member, role("helper"), &admin).await.good();
+    assert_eq!(given["roles"], json!(["member", "helper"]));
+    assert_eq!(
+        api.newest(&admin).await,
+        "admin gave member the role helper."
+    );
+    refused(
+        &api.post(&member, role("helper"), &admin).await,
+        409,
+        "already_has_role",
+    );
+    let taken = api.delete(&format!("{member}/helper"), &admin).await.good();
+    assert_eq!(taken["roles"], json!(["member"]));
+    for none in ["helper", "boss", "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"] {
+        let said = api.delete(&format!("{member}/{none}"), &admin).await;
+        refused(&said, 404, "role_not_held");
+    }
+    let said = api.post(&member, role("boss"), &admin).await;
+    refused(&said, 422, "request_wrong");
+    let fix = said.json()["fix"].as_str().unwrap().to_owned();
+    assert!(
+        fix.contains("member, auditor, helper, admin, owner"),
+        "{fix}"
+    );
+}
+
+/// Refusal R19: a key does no more than whoever made it may do at that moment, so nobody keeps in a
+/// key what was taken from them.
+#[tokio::test]
+async fn a_key_never_does_more_than_its_maker_may_now() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    api.make_owner(a, &a.shared.membership).await;
+    api.make_owner(a, &a.admin.membership).await;
+    let (maker, other) = (
+        api.console(a.admin.person).await,
+        api.console(a.shared.person).await,
+    );
+    let (_, machine) = api.key(a.organization, Role::Owner).await;
+    let keys = format!("{HERE}/keys");
+    let make = async |agent: &str, role: &str, by: &As| {
+        let body = json!({ "agent": agent, "role": role });
+        let made = api.post(&keys, body, by).await.good();
+        let secret = As::Key(made["secret"].as_str().unwrap().to_owned());
+        (made["id"].clone(), secret)
+    };
+    let (mine_id, mine) = make("mine", "owner", &maker).await;
+    // A key that a key made stands on the same person's word.
+    let (next_id, next) = make("next", "owner", &mine).await;
+    let (_, reader) = make("reader", "auditor", &mine).await;
+    let (_, others) = make("others", "owner", &other).await;
+
+    let of = |one: &hallkeep_core::MembershipId| format!("{HERE}/people/{one}/roles");
+    let (own, member) = (of(&a.admin.membership), of(&a.member.membership));
+    let owner = json!({ "role": "owner" });
+    let lost = |said: &Value| {
+        let mut keys: Vec<_> = said["keys"].as_array().unwrap().clone();
+        keys.sort_by_key(|key| key["agent"]["name"].to_string());
+        keys
+    };
+
+    // An admin still, and their keys are no more than that.
+    let taken = api.delete(&format!("{own}/owner"), &other).await.good();
+    let less = lost(&taken);
+    assert_eq!(less.len(), 2, "{taken}");
+    for (key, (id, name)) in less.iter().zip([(&mine_id, "mine"), (&next_id, "next")]) {
+        assert_eq!((&key["id"], &key["agent"]["name"]), (id, &json!(name)));
+        assert_eq!(key["role"], "admin");
+    }
+    for key in [&mine, &next] {
+        for path in [&own, &member] {
+            let said = api.post(path, owner.clone(), key).await;
+            assert_eq!(
+                (said.status, said.problem().as_str()),
+                (403, "role_above_own")
+            );
+        }
+        let me = api.get("/api/v1/me", key).await.good();
+        assert_eq!(me["organizations"][0]["role"], "admin", "{me}");
+    }
+    let said = api.post(&member, json!({ "role": "helper" }), &mine).await;
+    said.good();
+
+    // No role is left, so the keys may nothing, not even read.
+    let taken = api.delete(&format!("{own}/admin"), &other).await.good();
+    let less = lost(&taken);
+    assert_eq!(less.len(), 3, "{taken}");
+    assert!(less.iter().all(|key| key["role"] == "member"), "{taken}");
+    for key in [&mine, &next, &reader] {
+        for path in [&own, &member] {
+            let said = api.post(path, owner.clone(), key).await;
+            assert_eq!(
+                (said.status, said.problem().as_str()),
+                (403, "not_permitted")
+            );
+        }
+        assert_eq!(api.get(APPS, key).await.problem(), "not_permitted");
+    }
+
+    // Their role is given again, and the keys do as much as before.
+    api.post(&own, json!({ "role": "auditor" }), &other)
+        .await
+        .good();
+    for key in [&mine, &next, &reader] {
+        api.get(APPS, key).await.good();
+    }
+
+    // Whoever is disabled, or has left, has no key that does anything.
+    let person = a.admin.person.as_uuid();
+    let disabled = |at: &str| format!("UPDATE people SET disabled_at = {at} WHERE id = '{person}'");
+    api.fixture.database.run(disabled("now()")).await;
+    let refused = async || {
+        let mut fixes = Vec::new();
+        for key in [&mine, &next, &reader] {
+            let asked = [
+                api.get(APPS, key).await,
+                api.get("/api/v1/me", key).await,
+                api.post(&member, owner.clone(), key).await,
+            ];
+            for said in asked {
+                assert_eq!(
+                    (said.status, said.problem().as_str()),
+                    (401, "key_maker_gone")
+                );
+                fixes.push(said.json()["fix"].as_str().unwrap().to_owned());
+            }
+        }
+        fixes
+    };
+    assert!(refused().await[0].contains("Someone else"));
+    api.fixture.database.run(disabled("NULL")).await;
+    api.get(APPS, &reader).await.good();
+    let by = Acting::operator(a.organization);
+    let ended = keys_after_ending(&api.fixture.store, &by, a.admin.membership).await;
+    assert_eq!(ended.unwrap().len(), 3);
+    refused().await;
+
+    // Nobody else's key lost anything: another owner's, and one that was made at the machine.
+    for key in [&others, &machine] {
+        let said = api.post(&member, owner.clone(), key).await.good();
+        assert!(said["roles"].as_array().unwrap().contains(&json!("owner")));
+        api.delete(&format!("{member}/owner"), key).await.good();
+    }
+}
+
+/// Rules that would leave nobody to mend them are refused, with what to do about it (refusal R21).
+#[tokio::test]
+async fn sign_in_rules_that_shut_people_out_are_refused_with_the_way_to_do_it() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    api.make_owner(a, &a.shared.membership).await;
+    let agent = api.admin(a).await;
+    let rules = format!("{HERE}/rules");
+    let before = api.get(&rules, &agent).await;
+    assert_eq!(before.header("etag"), "\"1\"");
+    let before = before.good();
+    assert_eq!(before["notes"], json!([]));
+    let by_password = api.signed_in(a.admin.person, SignedInBy::Password).await;
+    // What is there wants a second step beside a password.
+    let looser = json!({ "methods": ["passkey", "password"], "second_step": false });
+    let now = api.patch(&rules, looser, &agent).await;
+    assert_eq!(now.header("etag"), "\"2\"");
+    let now = now.good();
+    for (by, body, status, code, field) in [
+        (
+            &agent,
+            json!({ "methods": [] }),
+            422,
+            "rules_nobody_meets",
+            json!("methods"),
+        ),
+        (
+            &agent,
+            json!({ "idle_minutes": 0 }),
+            422,
+            "rules_nobody_meets",
+            json!("idle_minutes"),
+        ),
+        (
+            &agent,
+            json!({ "longest_hours": 0 }),
+            422,
+            "rules_nobody_meets",
+            json!("longest_hours"),
+        ),
+        (
+            &by_password,
+            json!({ "methods": ["passkey"] }),
+            409,
+            "rules_shut_out_maker",
+            Value::Null,
+        ),
+        (
+            &by_password,
+            json!({ "second_step": true }),
+            409,
+            "rules_shut_out_maker",
+            Value::Null,
+        ),
+        // No owner has one that counts.
+        (
+            &agent,
+            json!({ "methods": ["outside_login"] }),
+            409,
+            "rules_shut_out_owners",
+            Value::Null,
+        ),
+        (
+            &agent,
+            json!({ "methods": ["passkeys"] }),
+            422,
+            "request_wrong",
+            json!("methods[0]"),
+        ),
+        (
+            &agent,
+            json!({ "idle_minutes": 44641 }),
+            422,
+            "request_wrong",
+            json!("idle_minutes"),
+        ),
+        (
+            &agent,
+            json!({ "longest_hours": "24" }),
+            422,
+            "request_wrong",
+            json!("longest_hours"),
+        ),
+        (
+            &agent,
+            json!({ "second_step": null }),
+            422,
+            "request_wrong",
+            json!("second_step"),
+        ),
+    ] {
+        let said = api.patch(&rules, body.clone(), by).await;
+        assert_eq!(
+            (said.status, said.problem().as_str()),
+            (status, code),
+            "{body}: {}",
+            said.text
+        );
+        let said = said.json();
+        assert_eq!(said["field"], field, "{body}");
+        assert!(!said["fix"].as_str().unwrap().contains('{'), "{said}");
+    }
+    assert_eq!(api.get(&rules, &agent).await.good(), now);
+
+    // What the fix says to do works.
+    let by_passkey = api.console(a.admin.person).await;
+    let done = api
+        .patch(&rules, json!({ "methods": ["passkey"] }), &by_passkey)
+        .await;
+    assert_eq!(done.good()["methods"], json!(["passkey"]));
+    // It counts at once, for those who are signed in too.
+    let said = api.get(APPS, &by_password).await;
+    assert_eq!(said.status, 403);
+    assert!(
+        api.newest(&agent)
+            .await
+            .starts_with("admin changed methods of")
+    );
+}
+
+/// ADR 0007: rules that are broken already shut everyone out, and an agent's key still mends them.
+#[tokio::test]
+async fn broken_rules_are_told_and_come_before_any_other_setting() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let agent = api.admin(a).await;
+    let rules = format!("{HERE}/rules");
+    let whole = json!({
+        "methods": ["passkey"], "second_step": true, "idle_minutes": 60, "longest_hours": 12,
+    });
+    for (stored, note, part) in [
+        (
+            r#"{"idle_minutes": 0}"#,
+            "rules_nobody_meets",
+            Some(json!({ "idle_minutes": 60 })),
+        ),
+        (r#"{"methods": "all"}"#, "rules_unreadable", None),
+        (r#"{"later": 1}"#, "rules_unreadable", None),
+    ] {
+        api.break_rules(a, stored).await;
+        let shown = api.get(&rules, &agent).await.good();
+        assert_eq!(shown["notes"][0]["code"], note, "{shown}");
+        let title = json!({ "title": stored });
+        let mended = if let Some(part) = part {
+            // The database takes no change of a row that breaks what it asks of every row.
+            let said = api.patch(HERE, title.clone(), &agent).await;
+            assert_eq!((said.status, said.problem().as_str()), (409, "rules_first"));
+            api.patch(&rules, part, &agent).await
+        } else {
+            let part = api
+                .patch(&rules, json!({ "idle_minutes": 60 }), &agent)
+                .await;
+            assert_eq!(
+                (part.status, part.problem().as_str()),
+                (409, "rules_unreadable")
+            );
+            api.patch(&rules, whole.clone(), &agent).await
+        };
+        assert_eq!(mended.good()["notes"], json!([]));
+        api.patch(HERE, title, &agent).await.good();
+    }
+}
+
+#[tokio::test]
+async fn an_organization_is_changed_by_its_version_and_keeps_its_log_for_so_long() {
+    let api = Api::start().await;
+    let agent = api.admin(&api.fixture.a).await;
+    let before = api.get(HERE, &agent).await;
+    assert_eq!(before.header("etag"), "\"1\"");
+    assert_eq!(before.good()["audit_kept_days"], 365);
+    let change = json!({ "title": "Northwind", "audit_kept_days": 30 });
+    let old = api.request(&Method::PATCH, HERE, &agent).json(&change);
+    let old = api.send(old.header("if-match", "\"2\"")).await;
+    assert_eq!(old.problem(), "version_old");
+    // What is older would be gone for good, so it takes an owner. More days do not.
+    let shorter = api.patch(HERE, change.clone(), &agent).await;
+    assert_eq!(
+        (shorter.status, shorter.problem().as_str()),
+        (403, "log_shortened_by_owner")
+    );
+    let (_, owner) = api.key(api.fixture.a.organization, Role::Owner).await;
+    let done = api.patch(HERE, change, &owner).await;
+    assert_eq!(done.header("etag"), "\"2\"");
+    assert_eq!(done.good()["audit_kept_days"], 30);
+    let said = api.newest(&agent).await;
+    assert!(
+        said.contains("title") && said.contains("audit_kept_days"),
+        "{said}"
+    );
+    for (body, status, code, field) in [
+        (json!({ "name": "org-b" }), 409, "name_taken", "name"),
+        (
+            json!({ "audit_kept_days": 29 }),
+            422,
+            "request_wrong",
+            "audit_kept_days",
+        ),
+        (
+            json!({ "audit_kept_days": 3661 }),
+            422,
+            "request_wrong",
+            "audit_kept_days",
+        ),
+        (json!({ "title": "" }), 422, "request_wrong", "title"),
+        (json!({ "rules": {} }), 422, "request_wrong", "rules"),
+    ] {
+        let said = api.patch(HERE, body.clone(), &agent).await;
+        assert_eq!(
+            (said.status, said.problem().as_str(), &said.json()["field"]),
+            (status, code, &json!(field)),
+            "{body}"
+        );
+    }
+    let longer = api.patch(HERE, json!({ "audit_kept_days": 31 }), &agent);
+    assert_eq!(longer.await.good()["audit_kept_days"], 31);
+    // By its new name from then on, and the old one is nobody's.
+    let renamed = api.patch(HERE, json!({ "name": "north" }), &agent).await;
+    assert_eq!(renamed.good()["name"], "north");
+    api.get("/api/v1/organizations/north/apps", &agent)
+        .await
+        .good();
+    assert_eq!(
+        api.get(APPS, &agent).await.problem(),
+        "organization_not_found"
+    );
+}
+
+#[tokio::test]
+async fn a_group_is_changed_and_has_an_outside_id_of_its_own() {
+    let api = Api::start().await;
+    let agent = api.admin(&api.fixture.a).await;
+    let groups = format!("{HERE}/groups");
+    let new = json!({ "name": "sales", "external_id": "s-1" });
+    let sales = api.post(&groups, new, &agent).await;
+    assert_eq!(sales.header("etag"), "\"1\"");
+    assert_eq!(sales.good()["external_id"], "s-1");
+    let staff = format!("{groups}/staff");
+    for (body, code, field) in [
+        (
+            json!({ "external_id": "s-1" }),
+            "external_id_taken",
+            "external_id",
+        ),
+        (json!({ "name": "sales" }), "name_taken", "name"),
+    ] {
+        let said = api.patch(&staff, body, &agent).await;
+        assert_eq!((said.status, said.problem().as_str()), (409, code));
+        assert_eq!(said.json()["field"], field);
+    }
+    let again = json!({ "name": "more", "external_id": "s-1" });
+    let again = api.post(&groups, again, &agent).await;
+    assert_eq!(again.problem(), "external_id_taken");
+    let change = json!({ "name": "everyone", "external_id": null });
+    let old = api.request(&Method::PATCH, &staff, &agent).json(&change);
+    let old = api.send(old.header("if-match", "\"7\"")).await;
+    assert_eq!(old.problem(), "version_old");
+    let done = api.patch(&staff, change, &agent).await;
+    assert_eq!(done.header("etag"), "\"2\"");
+    assert_eq!(done.good()["external_id"], Value::Null);
+    // The access that it has stays.
+    let access = api
+        .get(&format!("{HERE}/access?group=everyone"), &agent)
+        .await;
+    assert_eq!(access.good()["items"].as_array().unwrap().len(), 1);
+}
+
+/// What the lists say is what the decision says: the store's test holds the two against each other.
+#[tokio::test]
+async fn who_can_open_an_app_and_what_someone_can_open_say_through_what_and_why_not() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let agent = api.admin(a).await;
+    let role = json!({ "name": "viewer", "title": "Can look" });
+    let roles = format!("{APPS}/wiki/roles");
+    assert_eq!(api.post(&roles, role.clone(), &agent).await.status, 201);
+    assert_eq!(
+        api.post(&roles, role, &agent).await.json()["field"],
+        json!("name")
+    );
+    let access = format!("{HERE}/access");
+    let give = async |role: &str| {
+        let body = json!({ "app": "wiki", "person": a.member.membership, "role": role });
+        api.post(&access, body, &agent).await
+    };
+    let unknown = give("boss").await;
+    assert_eq!(
+        (
+            unknown.status,
+            unknown.problem().as_str(),
+            &unknown.json()["field"]
+        ),
+        (404, "role_not_found", &json!("role"))
+    );
+    let given = give("viewer").await.good();
+    assert_eq!(given["role"], "viewer");
+    assert_eq!(
+        api.newest(&agent).await,
+        "test-admin gave member access to the app Wiki with the role viewer."
+    );
+
+    let who = async |query: &str| {
+        let path = format!("{APPS}/wiki/people?{query}");
+        api.get(&path, &agent).await.good()["items"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let one = who("search=member").await;
+    assert_eq!(one.len(), 1);
+    assert_eq!(
+        (&one[0]["opens"], &one[0]["roles"], &one[0]["reason"]),
+        (&json!(true), &json!(["editor", "viewer"]), &Value::Null)
+    );
+    let through: Vec<_> = one[0]["access"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| (one["group"]["name"].as_str(), one["role"].as_str()))
+        .collect();
+    assert_eq!(through.len(), 2);
+    assert!(through.contains(&(Some("staff"), Some("editor"))));
+    assert!(through.contains(&(None, Some("viewer"))));
+    assert_eq!(who("opens=true").await.len(), 3);
+    assert_eq!(who("opens=false").await, [Value::Null; 0]);
+    let left = who("opens=false&ended=true").await;
+    assert_eq!(left[0]["reason"]["code"], "membership_ended");
+    assert_eq!(left[0]["access"], json!([]));
+
+    // One role goes, with the access that was given with it, and the other stays.
+    let gone = api.delete(&format!("{roles}/viewer"), &agent).await.good();
+    assert_eq!(
+        (&gone["name"], &gone["grants"]),
+        (&json!("viewer"), &json!(1))
+    );
+    let one = who("search=member").await;
+    assert_eq!(one[0]["roles"], json!(["editor"]));
+
+    api.post(APPS, wiki2(), &agent).await.good();
+    let what = async |query: &str| {
+        let path = format!("{HERE}/people/{}/apps?{query}", a.member.membership);
+        api.get(&path, &agent).await.good()["items"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let reason = async |app: &str| {
+        let all = what("").await;
+        let one = all.iter().find(|one| one["app"]["name"] == app).unwrap();
+        one["reason"]["code"].clone()
+    };
+    assert_eq!(reason("wiki").await, Value::Null);
+    assert_eq!(reason("notes").await, "no_access");
+    assert_eq!(what("opens=true").await.len(), 1);
+    api.patch(&format!("{APPS}/wiki"), json!({ "enabled": false }), &agent)
+        .await
+        .good();
+    assert_eq!(reason("wiki").await, "app_off");
+    api.patch(&format!("{APPS}/wiki"), json!({ "enabled": true }), &agent)
+        .await
+        .good();
+    api.break_rules(a, r#"{"methods": []}"#).await;
+    let refused = what("search=wiki").await;
+    let fix = refused[0]["reason"]["fix"].as_str().unwrap();
+    assert!(fix.contains("/organizations/org-a/rules"), "{fix}");
+}
+
+/// From the offer to the end, with what each side sees of the other.
+#[tokio::test]
+async fn an_app_is_opened_to_another_organization_by_an_offer_and_a_yes() {
+    const THERE: &str = "/api/v1/organizations/org-b";
+    let api = Api::start().await;
+    let (a, b) = (&api.fixture.a, &api.fixture.b);
+    let (ours, theirs) = (api.admin(a).await, api.admin(b).await);
+    api.post(APPS, wiki2(), &ours).await.good();
+    let offers = format!("{APPS}/notes/offers");
+    let served = format!("{APPS}/notes/organizations");
+    let to = json!({ "to": b.organization });
+    let nobody = json!({ "to": GroupId::new() });
+    let said = api.post(&offers, nobody, &ours).await;
+    assert_eq!(
+        (said.status, said.problem().as_str(), &said.json()["field"]),
+        (422, "nobody_to_offer", &json!("to"))
+    );
+    let list = async |path: &str, by: &As| {
+        api.get(path, by).await.good()["items"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let offer = api.post(&offers, to.clone(), &ours).await;
+    assert_eq!(offer.status, 201);
+    let offer = offer.good();
+    // Nothing of the other side is told before it answers but what was sent.
+    assert!(!offer.to_string().contains("Organization b"), "{offer}");
+    let known = list(&served, &ours).await;
+    let known = known.iter().find(|one| one["open"] == false).unwrap();
+    assert_eq!(
+        (&known["name"], &known["title"]),
+        (&Value::Null, &Value::Null)
+    );
+    let again = api.post(&offers, to.clone(), &ours).await;
+    assert_eq!(again.problem(), "already_offered");
+    // Not theirs yet.
+    let give = json!({ "app": offer["app"]["id"], "group": "staff" });
+    let access = format!("{THERE}/access");
+    let early = api.post(&access, give.clone(), &theirs).await;
+    assert_eq!(early.problem(), "app_not_found");
+
+    let seen = list(&format!("{THERE}/offers"), &theirs).await;
+    assert!(seen.contains(&offer), "{seen:?}");
+    let answer = format!("{THERE}/offers/{}", offer["id"].as_str().unwrap());
+    // Whoever made it cannot accept it for them.
+    let own = format!("{HERE}/offers/{}/accept", offer["id"].as_str().unwrap());
+    let said = api.post(&own, json!({}), &ours).await;
+    assert_eq!(said.problem(), "offer_not_found");
+    let opened = api
+        .post(&format!("{answer}/accept"), json!({}), &theirs)
+        .await;
+    let opened = opened.good();
+    assert_eq!(
+        (&opened["name"], &opened["from"]),
+        (&json!("notes"), &json!("Organization a"))
+    );
+    let known = list(&served, &ours).await;
+    assert!(known.iter().any(|one| one["name"] == "org-b"), "{known:?}");
+    let again = api.post(&offers, to.clone(), &ours).await;
+    assert_eq!(again.problem(), "already_open");
+
+    // They give their own people access, and it is no app of theirs to change.
+    let mut given = give.clone();
+    given["app"] = json!("notes");
+    let given = api.post(&access, given, &theirs).await.good();
+    assert_eq!(given["app"]["id"], offer["app"]["id"]);
+    let own_app = format!("{THERE}/apps/notes");
+    for said in [
+        api.get(&own_app, &theirs).await,
+        api.patch(&own_app, json!({ "title": "x" }), &theirs).await,
+        api.delete(&own_app, &theirs).await,
+        api.post(&format!("{own_app}/secret"), json!({}), &theirs)
+            .await,
+    ] {
+        assert_eq!(
+            (said.status, said.problem().as_str()),
+            (404, "app_not_found")
+        );
+    }
+    // Whom they let in is theirs to know.
+    let who = api
+        .get(&format!("{APPS}/notes/people?opens=true"), &ours)
+        .await;
+    assert_eq!(who.good()["items"], json!([]));
+    let person = b.member.membership;
+    let what = format!("{THERE}/people/{person}/apps?opens=true&search=notes");
+    assert_eq!(list(&what, &theirs).await.len(), 1);
+    // A role that goes takes what they gave with it, so they are told, and not of one that they never
+    // gave: otherwise the owner of the app could fill their log.
+    let roles = format!("{APPS}/notes/roles");
+    for (role, given) in [("writer", true), ("reader", false)] {
+        api.post(&roles, json!({ "name": role }), &ours)
+            .await
+            .good();
+        if given {
+            let with = json!({ "app": "notes", "person": person, "role": role });
+            api.post(&access, with, &theirs).await.good();
+        }
+        api.delete(&format!("{roles}/{role}"), &ours).await.good();
+    }
+    // Nobody there can open an app that is turned off. What else was changed is not theirs to know.
+    let off = json!({ "enabled": false, "launch_address": "https://notes.example.com/secret" });
+    let own = format!("{APPS}/notes");
+    api.patch(&own, off, &ours).await.good();
+    api.patch(&own, json!({ "enabled": true }), &ours)
+        .await
+        .good();
+    let turned = list(&format!("{THERE}/audit-log?kind=app_changed"), &theirs).await;
+    assert_eq!(turned.len(), 1, "{turned:?}");
+    assert_eq!(
+        turned[0]["sentence"],
+        "The other organization turned off the app notes."
+    );
+    let changes = turned[0]["details"]["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 1, "{changes:?}");
+
+    let closed = api
+        .delete(&format!("{served}/{}", b.organization), &ours)
+        .await
+        .good();
+    assert_eq!(closed["open"], true);
+    assert_eq!(list(&what, &theirs).await.len(), 0);
+    assert_eq!(
+        list(&format!("{THERE}/apps-from-others"), &theirs)
+            .await
+            .len(),
+        0
+    );
+    let gone = api
+        .delete(
+            &format!("{access}/{}", given["id"].as_str().unwrap()),
+            &theirs,
+        )
+        .await;
+    assert_eq!(gone.problem(), "access_not_found");
+    let again = api
+        .delete(&format!("{served}/{}", b.organization), &ours)
+        .await;
+    assert_eq!(again.problem(), "opening_not_found");
+
+    // The other side can give up what it has, and can say no.
+    let second = api.post(&offers, to.clone(), &ours).await.good();
+    let accept = format!("{THERE}/offers/{}/accept", second["id"].as_str().unwrap());
+    api.post(&accept, json!({}), &theirs).await.good();
+    // What it is called from here on is told to nobody: it said yes under its old name.
+    let renamed = json!({ "title": "Renamed since" });
+    api.patch(THERE, renamed, &theirs).await.good();
+    let give_up = format!(
+        "{THERE}/apps-from-others/{}",
+        offer["app"]["id"].as_str().unwrap()
+    );
+    api.delete(&give_up, &theirs).await.good();
+    assert_eq!(
+        api.delete(&give_up, &theirs).await.problem(),
+        "app_not_found"
+    );
+    let third = api.post(&offers, to, &ours).await.good();
+    let answer = format!("{THERE}/offers/{}", third["id"].as_str().unwrap());
+    api.delete(&answer, &theirs).await.good();
+    assert_eq!(
+        api.delete(&answer, &theirs).await.problem(),
+        "offer_not_found"
+    );
+    let log = api.get(&format!("{HERE}/audit-log?limit=200"), &ours).await;
+    assert!(!log.text.contains("Renamed since"), "{}", log.text);
+
+    // Both logs tell it, and neither who it was on the other side.
+    let told = async |here: &str, by: &As| {
+        let kinds = [
+            "app_offered",
+            "app_offer_answered",
+            "app_closed_to",
+            "app_role_removed",
+        ];
+        let mut said = Vec::new();
+        for kind in kinds {
+            for entry in list(&format!("{here}/audit-log?kind={kind}"), by).await {
+                said.push(entry["sentence"].as_str().unwrap().to_owned());
+            }
+        }
+        said
+    };
+    for (here, by, other) in [
+        (HERE, &ours, b.organization),
+        (THERE, &theirs, a.organization),
+    ] {
+        let said = told(here, by).await;
+        let other_did = said
+            .iter()
+            .filter(|one| one.starts_with("The other organization "));
+        // Three answers and giving up on the one side, and closing and the role on the other.
+        let expected = if here == HERE { (10, 4) } else { (6, 2) };
+        assert_eq!((said.len(), other_did.count()), expected, "{said:#?}");
+        let log = api.get(&format!("{here}/audit-log?limit=200"), by).await;
+        let keys = format!(
+            "SELECT string_agg(id::text, ' ') FROM agents WHERE organization_id = '{other}'"
+        );
+        let agents = api.fixture.database.value(&keys).await;
+        for agent in agents.split(' ') {
+            assert!(!log.text.contains(agent), "{here}");
+        }
+    }
+}
+
+/// Whoever knows only its id does not learn what an organization is called by offering it something
+/// (R17). A no is also not asked for again at once.
+#[tokio::test]
+async fn an_organization_that_refuses_an_offer_is_not_named_to_whoever_made_it() {
+    const THERE: &str = "/api/v1/organizations/org-b";
+    let api = Api::start().await;
+    let (a, b) = (&api.fixture.a, &api.fixture.b);
+    let (ours, theirs) = (api.admin(a).await, api.admin(b).await);
+    api.post(APPS, wiki2(), &ours).await.good();
+    let offers = format!("{APPS}/notes/offers");
+    let to = json!({ "to": b.organization });
+    let offer = api.post(&offers, to.clone(), &ours).await.good();
+    let answer = format!("{THERE}/offers/{}", offer["id"].as_str().unwrap());
+    api.delete(&answer, &theirs).await.good();
+
+    let id = b.organization.to_string();
+    for from in ["audit-log", "audit-log/export"] {
+        for kind in ["?kind=app_offer_answered", ""] {
+            let log = api.get(&format!("{HERE}/{from}{kind}"), &ours).await.text;
+            assert!(log.contains("app_offer_answered") && log.contains(&id));
+            for name in ["Organization b", "org-b"] {
+                assert!(!log.contains(name), "{name} in {from}{kind}: {log}");
+            }
+        }
+    }
+    // Its own log names it, as any other entry there would.
+    let own = format!("{THERE}/audit-log?kind=app_offer_answered");
+    let own = api.get(&own, &theirs).await;
+    assert!(own.text.contains("Organization b"), "{}", own.text);
+
+    let again = api.post(&offers, to, &ours).await;
+    assert_eq!(
+        (again.status, again.problem().as_str()),
+        (409, "offer_refused_lately")
+    );
+    assert!(!again.text.contains("rganization b"), "{}", again.text);
+}
+
+/// The whole of it, however long, in the order of the list, and only the caller's own (R17).
+#[tokio::test]
+async fn the_log_is_exported_whole_with_an_entry_on_each_line() {
+    let api = Api::start().await;
+    let (a, b) = (&api.fixture.a, &api.fixture.b);
+    let agent = api.admin(a).await;
+    let fill = |of: OrganizationId, name: &str| {
+        format!(
+            "INSERT INTO audit_log (id, organization_id, kind, actor, at, details)
+            SELECT gen_random_uuid(), '{of}', 'app_opened', 'operator', now() - n * interval '1 second',
+                jsonb_build_object('app', jsonb_build_object('id', gen_random_uuid(), 'name', '{name}', 'title', '{name}-' || n))
+            FROM generate_series(1, 2500) n;"
+        )
+    };
+    let entries = [fill(a.organization, "ours"), fill(b.organization, "theirs")];
+    api.fixture.database.run(entries.concat()).await;
+    let export = format!("{HERE}/audit-log/export");
+    let whole = api.get(&format!("{export}?kind=app_opened"), &agent).await;
+    assert_eq!(whole.header("content-type"), LINES);
+    assert!(whole.text.ends_with('\n') && !whole.text.contains("theirs"));
+    let lines = whole.good();
+    let lines = lines.as_array().unwrap();
+    assert_eq!(lines.len(), 2500);
+
+    let mut listed = Vec::new();
+    let mut after = String::new();
+    loop {
+        let path = format!("{HERE}/audit-log?kind=app_opened&limit=200{after}");
+        let page = api.get(&path, &agent).await.good();
+        listed.extend(page["items"].as_array().unwrap().clone());
+        let Some(next) = page["next"].as_str() else {
+            break;
+        };
+        after = format!("&after={next}");
+    }
+    assert_eq!(&listed, lines);
+
+    let none = format!("{export}?until=2020-01-01T00:00:00Z");
+    let none = api.get(&none, &agent).await;
+    assert_eq!((none.status, none.text.as_str()), (200, ""));
+    let wrong = api.get(&format!("{export}?kind=nothing"), &agent).await;
+    assert_eq!(wrong.problem(), "request_wrong");
+}
+
+/// Nobody reads on in the log who may not any more, though the answer had begun (refusal R19).
+#[tokio::test]
+async fn an_export_is_cut_when_the_caller_may_not_read_on() {
+    let api = Api::start().await;
+    let (store, database, a) = (&api.fixture.store, &api.fixture.database, &api.fixture.a);
+    api.fill_log(a, 60_000).await;
+    let export = format!("{HERE}/audit-log/export");
+    let operator = Acting::operator(a.organization);
+    // Reads the beginning, waits until that is done, and reads on.
+    let read = async |by: &As, end: std::pin::Pin<Box<dyn Future<Output = ()> + '_>>| {
+        let mut answer = api.request(&Method::GET, &export, by).send().await.unwrap();
+        assert_eq!(answer.status(), 200);
+        let mut lines = 0;
+        let mut count = |chunk: &[u8]| lines += chunk.iter().filter(|one| **one == b'\n').count();
+        count(&answer.chunk().await.unwrap().unwrap());
+        end.await;
+        let ended_well = loop {
+            match answer.chunk().await {
+                Ok(Some(chunk)) => count(&chunk),
+                Ok(None) => break true,
+                Err(_) => break false,
+            }
+        };
+        (ended_well, lines)
+    };
+    let cut = |(ended_well, lines): (bool, usize), what: &str| {
+        assert!(!ended_well && lines < 60_000, "{what}: {lines}");
+    };
+
+    let (id, key) = api.key(a.organization, Role::Auditor).await;
+    let (whole, lines) = read(&key, Box::pin(async {})).await;
+    assert!(whole && lines > 60_000, "{lines}");
+    let end = Box::pin(async {
+        let ended = store.end_key(&operator, id, OffsetDateTime::now_utc());
+        ended.await.unwrap();
+    });
+    cut(read(&key, end).await, "the key ended");
+
+    // Of a person, and of a key that they made.
+    let person = api.console(a.admin.person).await;
+    let body = json!({ "agent": "reader", "role": "auditor" });
+    let made = api
+        .post(&format!("{HERE}/keys"), body, &person)
+        .await
+        .good();
+    let made = As::Key(made["secret"].as_str().unwrap().to_owned());
+    for by in [&person, &made] {
+        let end = Box::pin(async {
+            let taken = store.take_role(&operator, a.admin.membership, Role::Admin);
+            taken.await.unwrap();
+        });
+        cut(read(by, end).await, "the role was taken");
+        let given = store.give_role(&operator, a.admin.membership, Role::Admin);
+        given.await.unwrap();
+    }
+    let end = Box::pin(async {
+        let rules = json!({ "methods": ["password"], "second_step": true });
+        let sql = format!(
+            "UPDATE organizations SET rules = '{rules}' WHERE id = '{}'",
+            a.organization
+        );
+        database.run(sql).await;
+    });
+    cut(read(&person, end).await, "the rules ask for more");
+    let sql = "UPDATE organizations SET rules = '{}'";
+    database.run(sql).await;
+    let end = Box::pin(async {
+        keys_after_ending(store, &operator, a.admin.membership)
+            .await
+            .unwrap();
+    });
+    cut(read(&person, end).await, "the membership ended");
+}
+
+/// Refusal R20: an export that nobody reads holds what was sent in memory.
+#[tokio::test]
+async fn only_so_many_exports_run_at_once() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    api.fill_log(a, 40_000).await;
+    let export = format!("{HERE}/audit-log/export");
+    let mut unread = Vec::new();
+    let begin = async |by: &As| api.request(&Method::GET, &export, by).send().await.unwrap();
+    let (_, auditor) = api.key(a.organization, Role::Auditor).await;
+    let (_, admin) = api.key(a.organization, Role::Admin).await;
+    let (_, owner) = api.key(a.organization, Role::Owner).await;
+    for by in [&auditor, &auditor, &admin, &admin] {
+        let one = begin(by).await;
+        assert_eq!(one.status(), 200);
+        unread.push(one);
+    }
+    // Of one, and of the organization.
+    for by in [&auditor, &owner] {
+        let said = api.get(&export, by).await;
+        assert_eq!(
+            (said.status, said.problem().as_str()),
+            (429, "too_many_exports")
+        );
+        assert_eq!(said.header("retry-after"), "30");
+    }
+    // Others are not kept waiting, nor anything else here.
+    let (_, other) = api.key(api.fixture.b.organization, Role::Auditor).await;
+    let there = export.replace("org-a", "org-b");
+    api.get(&there, &other).await.good();
+    api.get(APPS, &auditor).await.good();
+    // Whoever hangs up makes room.
+    unread.remove(0);
+    let mut tries = 0;
+    while begin(&owner).await.status() != 200 {
+        tries += 1;
+        assert!(tries < 300, "there is no room");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
 }

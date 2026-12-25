@@ -14,6 +14,8 @@ pub struct Group {
     pub title: String,
     /// What another system calls it.
     pub external_id: Option<String>,
+    /// Counts the changes to the group itself, and not who is in it.
+    pub version: i64,
     pub created_at: OffsetDateTime,
 }
 

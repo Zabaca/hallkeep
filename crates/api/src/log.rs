@@ -1,10 +1,15 @@
 //! The audit log: who did what, and when.
 
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use axum::body::Body;
 use axum::http::Method;
+use futures_util::stream;
 use hallkeep_core::{
-    AppId, ApprovalId, Change, Entry, EntryFilter, EntryId, Event, GroupId, Holder, KeyId,
-    MembershipId, Mention, Named, Permission, PlanId, Proven, RequestFault, SecondStep,
-    SignInRefusal, SignedInBy,
+    Acting, Actor, AppId, ApprovalId, Change, Entry, EntryFilter, EntryId, Event, GroupId, Holder,
+    KeyId, Listed, MembershipId, Mention, Named, NotAllowed, OrganizationId, Page, Permission,
+    PlanId, Proven, RequestFault, SecondStep, SignInRefusal, SignedInBy, Through, decide_inside,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -17,8 +22,8 @@ use uuid::Uuid;
 use crate::Storage;
 use crate::caller::failed;
 use crate::description::Shape;
-use crate::fields::{Read, text, wrong};
-use crate::problem::Problem;
+use crate::fields::{Fields, Read, text, wrong};
+use crate::problem::{Code, Problem};
 use crate::route::{Answer, Call, Parameter, Route, Takes, an_id, page};
 use crate::shown::{ActorKind, ActorShown, List, RoleShown, Short, Who};
 
@@ -34,46 +39,61 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             list,
         )
         .more("That an app was opened means that a sign-in to it was allowed and handed out. Whether the app then took it, Hallkeep cannot see.")
-        .lists(&[
-            Parameter {
-                name: "kind",
-                what: "Only this kind of entry.",
-                example: "access_given",
-                takes: Takes::OneOf(Event::KINDS),
-            },
-            Parameter {
-                name: "actor",
-                what: "Only what this person or agent did. Their id.",
-                example: "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                takes: Takes::Id,
-            },
-            Parameter {
-                name: "about",
-                what: "Only what names this app, group, person, agent or key. Its id.",
-                example: "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                takes: Takes::Id,
-            },
-            Parameter {
-                name: "reference",
-                what: "Only what a person was shown this reference for, when something went wrong for them.",
-                example: "7KQ2-M4XD",
-                takes: Takes::Text,
-            },
-            Parameter {
-                name: "from",
-                what: "Only from this time on.",
-                example: "2027-01-10T00:00:00Z",
-                takes: Takes::Time,
-            },
-            Parameter {
-                name: "until",
-                what: "Only before this time.",
-                example: "2027-01-11T00:00:00Z",
-                takes: Takes::Time,
-            },
-        ]),
+        .lists(FILTERS),
+        Route::inside(
+            Method::GET,
+            "/audit-log/export",
+            "export_audit_log",
+            "Gives the whole log, or all of it that the filters leave, with one entry on each line.",
+            Permission::ReadAuditLog,
+            Shape::of::<EntryShown>(),
+            export,
+        )
+        .more("The newest first, as in the list, and to the end without pages. Each line is JSON. When something goes wrong in the middle, or the caller may not read the log any more, the connection is cut, so an answer that ends well is whole. A person or an agent can have two at once, and one that nobody reads for two minutes makes room for another.")
+        .filtered(FILTERS)
+        .in_lines(),
     ]
 }
+
+/// What the list and the export can be narrowed by.
+const FILTERS: &[Parameter] = &[
+    Parameter {
+        name: "kind",
+        what: "Only this kind of entry.",
+        example: "access_given",
+        takes: Takes::OneOf(Event::KINDS),
+    },
+    Parameter {
+        name: "actor",
+        what: "Only what this person or agent did. Their id.",
+        example: "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+        takes: Takes::Id,
+    },
+    Parameter {
+        name: "about",
+        what: "Only what names this app, group, person, agent or key. Its id.",
+        example: "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+        takes: Takes::Id,
+    },
+    Parameter {
+        name: "reference",
+        what: "Only what a person was shown this reference for, when something went wrong for them.",
+        example: "7KQ2-M4XD",
+        takes: Takes::Text,
+    },
+    Parameter {
+        name: "from",
+        what: "Only from this time on.",
+        example: "2027-01-10T00:00:00Z",
+        takes: Takes::Time,
+    },
+    Parameter {
+        name: "until",
+        what: "Only before this time.",
+        example: "2027-01-11T00:00:00Z",
+        takes: Takes::Time,
+    },
+];
 
 /// Something that happened.
 #[derive(Serialize, ToSchema)]
@@ -265,13 +285,27 @@ impl From<Entry> for EntryShown {
             "system" => ActorKind::System,
             _ => ActorKind::Person,
         };
+        let event = event(&entry.kind, &details);
         let who = entry.actor.name.as_deref().unwrap_or(match kind {
+            // Who it was there is not for this one to know.
+            ActorKind::System
+                if matches!(
+                    event,
+                    Some(
+                        Event::AppOfferAnswered { .. }
+                            | Event::AppChanged { .. }
+                            | Event::AppClosedTo { .. }
+                            | Event::AppRoleRemoved { .. }
+                    )
+                ) =>
+            {
+                "The other organization"
+            }
             ActorKind::Operator => "Whoever runs Hallkeep",
             ActorKind::System => "Hallkeep",
             ActorKind::Agent => "An agent",
             ActorKind::Person => "Someone",
         });
-        let event = event(&entry.kind, &details);
         if let (Some(Event::AppRefused { reason, .. }), Some(details)) =
             (&event, details.as_object_mut())
         {
@@ -321,6 +355,12 @@ fn holder(holder: &Holder<Named<MembershipId>, Mention<GroupId>>) -> String {
 fn fields(changes: &[Change]) -> String {
     let fields: Vec<_> = changes.iter().map(|one| one.field.as_str()).collect();
     fields.join(", ")
+}
+
+/// The role in an app that access came with.
+fn with(role: &Option<String>) -> String {
+    let role = role.as_ref();
+    role.map_or_else(String::new, |role| format!(" with the role {role}"))
 }
 
 /// What someone did, after their name.
@@ -417,9 +457,13 @@ fn did(event: &Event) -> String {
             format!("took {} out of the group {}", member.name, group.title)
         }
         Event::AppAdded { app: one } => format!("added {}", app(one)),
-        Event::AppChanged { app: one, changes } => {
-            format!("changed {} of {}", fields(changes), app(one))
-        }
+        Event::AppChanged { app: one, changes } => match changes.as_slice() {
+            [only] if only.field == "enabled" => {
+                let how = if only.to == "true" { "on" } else { "off" };
+                format!("turned {how} {}", app(one))
+            }
+            _ => format!("changed {} of {}", fields(changes), app(one)),
+        },
         Event::AppRemoved { app: one } => format!("removed {} and all access to it", app(one)),
         Event::AppSecretMade { app: one } => {
             format!(
@@ -427,11 +471,20 @@ fn did(event: &Event) -> String {
                 app(one)
             )
         }
-        Event::AccessGiven { app: one, to } => {
-            format!("gave {} access to {}", holder(to), app(one))
+        Event::AccessGiven { app: one, to, role } => {
+            format!("gave {} access to {}{}", holder(to), app(one), with(role))
         }
-        Event::AccessTaken { app: one, from } => {
-            format!("took access to {} from {}", app(one), holder(from))
+        Event::AccessTaken {
+            app: one,
+            from,
+            role,
+        } => {
+            format!(
+                "took access to {}{} from {}",
+                app(one),
+                with(role),
+                holder(from)
+            )
         }
         Event::AgentAdded { agent, role } => {
             format!(
@@ -521,7 +574,11 @@ fn did(event: &Event) -> String {
             accepted,
         } => format!(
             "{} {} for the organization {}",
-            if *accepted { "accepted" } else { "declined" },
+            if *accepted {
+                "accepted the offer of"
+            } else {
+                "declined the offer of"
+            },
             app(one),
             by.title
         ),
@@ -616,10 +673,9 @@ fn moment(value: &Value) -> Read<OffsetDateTime> {
     )
 }
 
-async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+/// What was asked for, in what is left of the query.
+fn filter(mut query: Fields) -> Result<EntryFilter, Problem> {
     const WHO: &str = "the list it is in, or from \"actor\" and \"details\" of an entry";
-    let mut query = std::mem::take(&mut call.query);
-    let page = page(&mut query, EntryId::from_uuid);
     let filter = EntryFilter {
         kind: query.may("kind", kind),
         actor: query.may("actor", |value| an_id(value, |id| id, WHO)),
@@ -637,7 +693,190 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             "Give a later time here, or an earlier one there.",
         );
     }
-    query.done(Some(()))?;
+    query.done(Some(filter))
+}
+
+/// How many entries are read at once for an export.
+const AT_ONCE: u16 = 1000;
+/// How many exports a person or an agent can have at once, whatever keys it has...
+const EXPORTS_OF_ONE: usize = 2;
+/// ...how many an organization, so that one does not keep the others from theirs...
+const EXPORTS_OF_ORGANIZATION: usize = 4;
+/// ...and how many there can be in one copy of the program. What is sent and not yet read is held in
+/// memory, which for each is up to a megabyte.
+const EXPORTS: usize = 16;
+/// An export of which nothing was taken for so long is given up as soon as another one asks for its place.
+const UNREAD_FOR: Duration = Duration::from_secs(120);
+
+/// The exports that are being read.
+#[derive(Default)]
+pub struct Exports(Mutex<Vec<Reading>>);
+
+struct Reading {
+    id: Uuid,
+    by: (OrganizationId, Actor),
+    /// When something of it was last asked for.
+    at: Instant,
+}
+
+/// An export's place among the others. It ends with this.
+struct Place {
+    id: Uuid,
+    exports: Arc<Exports>,
+}
+
+impl Exports {
+    fn reading(&self) -> MutexGuard<'_, Vec<Reading>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A place for one more, or None when there are too many.
+    fn begin(self: &Arc<Self>, by: &Acting, now: Instant) -> Option<Place> {
+        let mut reading = self.reading();
+        reading.retain(|one| now.saturating_duration_since(one.at) < UNREAD_FOR);
+        let by = (by.organization(), by.actor());
+        let of_organization = reading.iter().filter(|one| one.by.0 == by.0).count();
+        let own = reading.iter().filter(|one| one.by == by).count();
+        if own >= EXPORTS_OF_ONE
+            || of_organization >= EXPORTS_OF_ORGANIZATION
+            || reading.len() >= EXPORTS
+        {
+            return None;
+        }
+        let id = Uuid::now_v7();
+        reading.push(Reading { id, by, at: now });
+        Some(Place {
+            id,
+            exports: self.clone(),
+        })
+    }
+}
+
+impl Place {
+    /// Something of it is asked for. False when it was given up meanwhile.
+    fn goes_on(&self, now: Instant) -> bool {
+        let mut reading = self.exports.reading();
+        let own = reading.iter_mut().find(|one| one.id == self.id);
+        own.map(|own| own.at = now).is_some()
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.exports.reading().retain(|one| one.id != self.id);
+    }
+}
+
+/// Where an export has come to.
+struct Export<S> {
+    call: Call<S>,
+    filter: EntryFilter,
+    place: Place,
+    /// What was read before the answer began.
+    first: Option<Listed<Entry>>,
+    after: Option<EntryId>,
+    done: bool,
+}
+
+impl<S: Storage> Export<S> {
+    /// The next lines. Nothing is read before somebody asks for it, so a slow reader holds nothing here.
+    async fn lines(&mut self) -> Result<String, Problem> {
+        if !self.place.goes_on(Instant::now()) {
+            return Err(Problem::new(
+                Code::TooManyExports,
+                "Nothing of this export was read for too long, and another one took its place.",
+                "Begin it again, and read it without a pause.",
+            ));
+        }
+        let page = if let Some(first) = self.first.take() {
+            first
+        } else {
+            let page = Page {
+                after: self.after,
+                limit: AT_ONCE,
+            };
+            let (storage, by) = (&self.call.storage, &self.call.by);
+            let page = storage.entries(by, &self.filter, page).await;
+            page.map_err(failed)?
+        };
+        // After it was read and before it is sent, so nothing leaves that was read by someone who may not.
+        if !self.may_go_on().await? {
+            return Err(NotAllowed::Permission.into());
+        }
+        self.after = page.items.last().map(|entry| entry.id);
+        self.done = !page.more;
+        let mut lines = String::new();
+        for entry in page.items {
+            lines += &serde_json::to_string(&EntryShown::from(entry)).map_err(Problem::failed)?;
+            lines.push('\n');
+        }
+        Ok(lines)
+    }
+
+    /// Whether the caller would still be let in to read this, if they asked now.
+    async fn may_go_on(&self) -> Result<bool, Problem> {
+        let (storage, by) = (&self.call.storage, &self.call.by);
+        let role = match by.through() {
+            Through::Session { person, session } => {
+                let now = OffsetDateTime::now_utc();
+                let decision = decide_inside(storage, person, by.organization(), session, now);
+                let decision = decision.await.map_err(failed)?;
+                decision.ok().map(|by| by.role())
+            }
+            Through::Key(_) => storage.key_role(by).await.map_err(failed)?,
+            Through::Machine => Some(by.role()),
+        };
+        Ok(role.is_some_and(|role| role.may(Permission::ReadAuditLog)))
+    }
+}
+
+async fn export<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let filter = filter(std::mem::take(&mut call.query))?;
+    let place = call.exports.begin(&call.by, Instant::now());
+    let place = place.ok_or_else(|| Problem {
+        retry_after: Some(30),
+        ..Problem::new(
+            Code::TooManyExports,
+            format!(
+                "A person or an agent can have {EXPORTS_OF_ONE} exports at once, an organization {EXPORTS_OF_ORGANIZATION}, and Hallkeep {EXPORTS}."
+            ),
+            "Wait until one is done, or stop one that nobody reads. Then try again.",
+        )
+    })?;
+    // The first one before the answer begins, because what is wrong can still be said then.
+    let page = Page {
+        after: None,
+        limit: AT_ONCE,
+    };
+    let first = call.storage.entries(&call.by, &filter, page).await;
+    let begin = Export {
+        first: Some(first.map_err(failed)?),
+        call,
+        filter,
+        place,
+        after: None,
+        done: false,
+    };
+    let lines = stream::try_unfold(begin, async |mut export| {
+        if export.done {
+            return Ok(None);
+        }
+        match export.lines().await {
+            Ok(lines) => Ok(Some((lines, export))),
+            Err(problem) => {
+                let code = problem.code.as_str();
+                tracing::warn!(code, "an export of the log was cut off");
+                Err(std::io::Error::other(code))
+            }
+        }
+    });
+    Ok(Answer::lines(Body::from_stream(lines)))
+}
+
+async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let mut query = std::mem::take(&mut call.query);
+    let page = page(&mut query, EntryId::from_uuid);
+    let filter = filter(query)?;
     let entries = call.storage.entries(&call.by, &filter, page).await;
     let entries = entries.map_err(failed)?;
     let entries = List::of(entries, |one| one.id.as_uuid(), EntryShown::from);
@@ -647,6 +886,40 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_so_many_exports_run_and_one_that_nobody_reads_makes_room() {
+        let exports = Arc::new(Exports::default());
+        let start = Instant::now();
+        let after = |seconds| start + Duration::from_secs(seconds);
+        let one = Acting::operator(OrganizationId::new());
+        let first = exports.begin(&one, start).unwrap();
+        let second = exports.begin(&one, start).unwrap();
+        assert!(exports.begin(&one, start).is_none());
+        // One that is done makes room, and one that is read keeps its place.
+        drop(second);
+        let second = exports.begin(&one, after(60)).unwrap();
+        assert!(first.goes_on(after(100)));
+        assert!(exports.begin(&one, after(179)).is_none());
+        assert!(second.goes_on(after(179)));
+        let third = exports.begin(&one, after(220)).unwrap();
+        assert!(!first.goes_on(after(220)), "nobody read it");
+        assert!(second.goes_on(after(220)) && third.goes_on(after(220)));
+        // The end of one that was given up takes nobody else's place.
+        drop(first);
+        assert!(exports.begin(&one, after(220)).is_none());
+
+        let mut others = Vec::new();
+        for _ in 0..(EXPORTS - 2) / 2 {
+            let other = Acting::operator(OrganizationId::new());
+            others.push(exports.begin(&other, after(220)).unwrap());
+            others.push(exports.begin(&other, after(220)).unwrap());
+        }
+        let last = Acting::operator(OrganizationId::new());
+        assert!(exports.begin(&last, after(220)).is_none(), "in all");
+        others.pop();
+        assert!(exports.begin(&last, after(220)).is_some());
+    }
 
     #[test]
     fn an_entry_is_told_in_a_sentence() {
@@ -688,9 +961,18 @@ mod tests {
             (
                 Event::AccessGiven {
                     app: app.clone(),
-                    to: Holder::Group(group),
+                    to: Holder::Group(group.clone()),
+                    role: None,
                 },
                 "ops gave the group Staff access to the app Wiki.",
+            ),
+            (
+                Event::AccessTaken {
+                    app: app.clone(),
+                    from: Holder::Group(group),
+                    role: Some("editor".to_owned()),
+                },
+                "ops took access to the app Wiki with the role editor from the group Staff.",
             ),
             (
                 refused(Some(app.clone())),

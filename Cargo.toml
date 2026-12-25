@@ -34,6 +34,7 @@ clap = { version = "4.6.10", features = ["derive", "env"] }
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs", "use_pem"] }
 hyper = { version = "1.13.1", features = ["http1", "server"] }
 hyper-util = { version = "0.1.22", features = ["http1", "server", "server-graceful", "service", "tokio"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 ipnet = { version = "2.12.3", features = ["serde"] }
 lettre = { version = "0.11.26", default-features = false, features = [
     "aws-lc-rs",

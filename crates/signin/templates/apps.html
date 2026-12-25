@@ -23,7 +23,7 @@
 <p class="lede">An app is listed here once an admin has opened it to you.</p>
 {% else %}
 <ul class="mine">
-{% for app in &home.apps %}<li><span class="tile" aria-hidden="true">{{ self::letter(&app.title) }}</span><strong>{{ app.title }}</strong></li>
+{% for app in &home.apps %}<li><span class="tile" aria-hidden="true">{{ self::letter(&app.title) }}</span><strong>{% if let Some(address) = &app.launch_address %}<a href="{{ address }}">{{ app.title }}</a>{% else %}{{ app.title }}{% endif %}</strong></li>
 {% endfor %}</ul>
 {% endif %}
 </section>

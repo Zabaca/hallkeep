@@ -10,7 +10,7 @@
 use std::str::FromStr;
 use std::thread;
 
-use hallkeep_core::{Acting, MembershipId, Permission};
+use hallkeep_core::{Acting, KeyLowered, MembershipId, Permission};
 use sqlx::postgres::{PgConnectOptions, PgPool};
 use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Executor, PgConnection};
 use time::OffsetDateTime;
@@ -24,11 +24,19 @@ pub use fixture::{Fixture, Member, Roles, Side};
 
 /// Ends a membership as whoever may do so does.
 pub async fn end_membership(store: &Store, by: &Acting, membership: MembershipId) -> Result<()> {
+    keys_after_ending(store, by, membership).await.map(drop)
+}
+
+/// The same, with the keys that do nothing any more because of it.
+pub async fn keys_after_ending(
+    store: &Store,
+    by: &Acting,
+    membership: MembershipId,
+) -> Result<Vec<KeyLowered>> {
     let now = OffsetDateTime::now_utc();
     store
         .take_away(by, Permission::ManagePeople, |tx, taking| async move {
-            let tx = tx.end_membership(&taking, by, membership, now).await?;
-            Ok((tx, ()))
+            tx.end_membership(&taking, by, membership, now).await
         })
         .await
 }
