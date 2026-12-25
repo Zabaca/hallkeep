@@ -4,10 +4,10 @@
 
 use hallkeep_core::{
     AccessId, Acting, Actor, AgentId, App, AppChange, AppId, Entry, EntryFilter, EntryId, Event,
-    Failure, Grant, GrantFilter, Group, GroupId, Holder, Key, KeyId, Listed, Made, Management,
-    Member, MemberFilter, MembershipId, Mention, Named, NewApp, NewGroup, NewKey, NotAllowed,
-    ONCE_LASTS, Once, OrganizationId, Page, Permission, Ref, Role, Session, Thing, Through, Whoami,
-    Words,
+    Failure, Grant, GrantFilter, Group, GroupId, Holder, Key, KeyId, Listed, MOST_KEYS,
+    MOST_KEYS_OF_AGENT, Made, Management, Member, MemberFilter, MembershipId, Mention, Named,
+    NewApp, NewGroup, NewKey, NotAllowed, ONCE_LASTS, Once, OrganizationId, Page, Permission, Ref,
+    Role, Session, Thing, Through, Whoami, Words,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use crate::error::{Error, Result, Taken};
 use crate::scope::{InOrganization, System, Tx};
+use crate::turns::Caller;
 use crate::{Store, access};
 
 impl From<Failure> for Error {
@@ -30,7 +31,7 @@ impl From<Error> for Failure {
             Error::Management(failure) => failure,
             Error::NotAllowed(why) => Self::NotAllowed(why),
             Error::Unavailable => Self::Unavailable,
-            Error::Busy => Self::Busy,
+            Error::Busy | Error::TooLong => Self::Busy,
             Error::Interrupted => Self::Interrupted,
             Error::Reference => Self::Gone,
             Error::Invalid { rule } => Self::Invalid(rule),
@@ -92,17 +93,65 @@ impl Store {
         W: Fn(Tx<InOrganization>) -> F + 'a,
         F: Future<Output = Result<(Tx<InOrganization>, T)>>,
     {
-        self.in_organization(by.organization(), work).await
+        let (store, turn) = self.reader(by).await?;
+        let found = store.in_organization(by.organization(), work).await;
+        turn.done();
+        match found {
+            Err(Error::TooLong) => Err(Failure::TooMuchToRead.into()),
+            found => found,
+        }
+    }
+
+    /// What belongs to finding out who calls, which waits for no list.
+    async fn about_caller<'a, T, W, F>(&self, by: &'a Acting, work: W) -> Result<T>
+    where
+        W: Fn(Tx<InOrganization>) -> F + 'a,
+        F: Future<Output = Result<(Tx<InOrganization>, T)>>,
+    {
+        let (id, caller) = match by.through() {
+            Through::Session { session, .. } => (session.as_uuid(), None),
+            _ => (by.organization().as_uuid(), Some(by.into())),
+        };
+        let (store, turn) = self.judge(id, caller).await?;
+        let found = store.in_organization(by.organization(), work).await;
+        turn.done();
+        found
     }
 
     /// A change by someone who may make it when it is made. `work` is given the role they have then.
+    /// For what takes something away from someone there is [`Store::take_away`].
     async fn change<T, W, F>(&self, by: &Acting, permission: Permission, work: W) -> Result<T>
     where
         W: Fn(Tx<InOrganization>, Role) -> F,
         F: Future<Output = Result<(Tx<InOrganization>, T)>>,
     {
+        self.change_as(by, None, permission, work).await
+    }
+
+    /// The same for ending a key, an agent, a membership or a role, for taking access, for turning an
+    /// app off and for a new secret. It goes before every change that waits, because those can come from
+    /// whoever is to be kept out.
+    async fn take_away<T, W, F>(&self, by: &Acting, permission: Permission, work: W) -> Result<T>
+    where
+        W: Fn(Tx<InOrganization>, Role) -> F,
+        F: Future<Output = Result<(Tx<InOrganization>, T)>>,
+    {
+        self.change_as(by, Some(by.into()), permission, work).await
+    }
+
+    async fn change_as<T, W, F>(
+        &self,
+        by: &Acting,
+        end: Option<Caller>,
+        permission: Permission,
+        work: W,
+    ) -> Result<T>
+    where
+        W: Fn(Tx<InOrganization>, Role) -> F,
+        F: Future<Output = Result<(Tx<InOrganization>, T)>>,
+    {
         let work = &work;
-        self.in_organization(by.organization(), |mut tx| async move {
+        self.change_in(by.organization(), end, |mut tx| async move {
             let role = tx.still_may(by, permission).await?;
             work(tx, role).await
         })
@@ -183,16 +232,19 @@ fn before<T>(found: Result<T>) -> Result<Made<T>> {
 
 impl Management for Store {
     async fn organizations_of(&self, session: &Session) -> Result<Vec<Mention<OrganizationId>>> {
-        self.as_person(session.person, |mut tx| async move {
+        let (store, turn) = self.judge(session.id.as_uuid(), None).await?;
+        let found = store.as_person(session.person, |mut tx| async move {
             let mut organizations = tx.organizations().await?;
             organizations.retain(|one| session.tells_of(one.id));
             Ok((tx, organizations))
-        })
-        .await
+        });
+        let found = found.await;
+        turn.done();
+        found
     }
 
     async fn whoami(&self, by: &Acting) -> Result<Whoami> {
-        self.read(by, |mut tx| async move {
+        self.about_caller(by, |mut tx| async move {
             let whoami = tx.whoami(by.actor()).await?;
             Ok((tx, whoami))
         })
@@ -200,7 +252,7 @@ impl Management for Store {
     }
 
     async fn key_used(&self, by: &Acting, hash: [u8; 32], now: OffsetDateTime) -> Result<()> {
-        self.read(by, |mut tx| async move {
+        self.about_caller(by, |mut tx| async move {
             tx.key_used(&hash, now).await?;
             Ok((tx, ()))
         })
@@ -273,7 +325,7 @@ impl Management for Store {
     }
 
     async fn remove_group(&self, by: &Acting, group: &Ref<GroupId>) -> Result<Group> {
-        self.change(by, Permission::ManageGroups, |mut tx, _| async move {
+        self.take_away(by, Permission::ManageGroups, |mut tx, _| async move {
             let group = tx.group(group).await?;
             if !tx.remove_group(group.id).await? {
                 return Err(missing(Thing::Group));
@@ -314,7 +366,7 @@ impl Management for Store {
         group: &Ref<GroupId>,
         person: MembershipId,
     ) -> Result<Member> {
-        self.change(by, Permission::ManageGroups, |mut tx, _| async move {
+        self.take_away(by, Permission::ManageGroups, |mut tx, _| async move {
             let group = tx.group(group).await?;
             let member = tx.person_now(person).await?;
             if !tx.remove_group_member(group.id, person).await? {
@@ -384,7 +436,8 @@ impl Management for Store {
         change: &AppChange,
         now: OffsetDateTime,
     ) -> Result<App> {
-        self.change(by, Permission::ManageApps, |mut tx, _| async move {
+        let end = (change.enabled == Some(false)).then(|| by.into());
+        self.change_as(by, end, Permission::ManageApps, |mut tx, _| async move {
             let was = tx.app_to_change(app, version).await?;
             let (becomes, changes) = was.changed(change);
             if changes.is_empty() {
@@ -406,7 +459,7 @@ impl Management for Store {
     }
 
     async fn remove_app(&self, by: &Acting, app: &Ref<AppId>, version: Option<i64>) -> Result<App> {
-        self.change(by, Permission::ManageApps, |mut tx, _| async move {
+        self.take_away(by, Permission::ManageApps, |mut tx, _| async move {
             let app = tx.app_to_change(app, version).await?;
             tx.delete_app(app.id).await?;
             let event = Event::AppRemoved {
@@ -425,7 +478,7 @@ impl Management for Store {
         version: Option<i64>,
         secret: [u8; 32],
     ) -> Result<App> {
-        self.change(by, Permission::ManageApps, |mut tx, _| async move {
+        self.take_away(by, Permission::ManageApps, |mut tx, _| async move {
             let app = tx.app_to_change(app, version).await?;
             if app.oidc.public {
                 return Err(Failure::AppIsPublic.into());
@@ -489,7 +542,7 @@ impl Management for Store {
     }
 
     async fn remove_grant(&self, by: &Acting, id: AccessId) -> Result<Grant> {
-        self.change(by, Permission::ManageAccess, |mut tx, _| async move {
+        self.take_away(by, Permission::ManageAccess, |mut tx, _| async move {
             let grant = tx.grant(id).await?;
             if !tx.delete_grant(id).await? {
                 return Err(missing(Thing::Access));
@@ -551,6 +604,16 @@ impl Management for Store {
                 id: there.map_or_else(AgentId::new, |(id, _)| id),
                 name: new.agent.clone(),
             };
+            // Whoever is at the machine can always make one more, to end the others with.
+            if by.through() != Through::Machine {
+                let (all, of_agent) = tx.working_keys(agent.id, now).await?;
+                if of_agent >= i64::from(MOST_KEYS_OF_AGENT) {
+                    return Err(Failure::AgentHasTooManyKeys.into());
+                }
+                if all >= i64::from(MOST_KEYS) {
+                    return Err(Failure::TooManyKeys.into());
+                }
+            }
             if there.is_none() {
                 tx.create_agent(&agent, role).await?;
                 let agent = agent.clone();
@@ -572,7 +635,7 @@ impl Management for Store {
     }
 
     async fn end_key(&self, by: &Acting, id: KeyId, now: OffsetDateTime) -> Result<Key> {
-        self.change(by, Permission::ManageAgents, |mut tx, own| async move {
+        self.take_away(by, Permission::ManageAgents, |mut tx, own| async move {
             let key = tx.key(id).await?;
             if !own.reaches(key.role) {
                 return Err(NotAllowed::AboveOwnRole.into());
@@ -677,6 +740,11 @@ mod tests {
         }
     }
 
+    /// Another copy of the program. In one, changes wait for each other before they are here.
+    async fn another(fixture: &Fixture) -> Store {
+        Store::open(&fixture.database.url()).await.unwrap()
+    }
+
     /// The agent `name`, with a key made for it now.
     async fn agent(store: &Store, side: &Side, name: &str, hash: [u8; 32]) -> (Acting, KeyId) {
         let (now, operator) = (
@@ -766,6 +834,70 @@ mod tests {
         ]
     }
 
+    /// Whoever signs in to an app holds on to its row, and there is always someone.
+    #[tokio::test]
+    async fn an_app_is_turned_off_without_waiting_for_those_who_sign_in() {
+        let fixture = Fixture::create().await;
+        let a = &fixture.a;
+        let mut signs_in = fixture.database.superuser().await;
+        let hold = format!(
+            "BEGIN; SELECT FROM apps WHERE id = '{}' FOR KEY SHARE",
+            a.app
+        );
+        signs_in.execute(AssertSqlSafe(hold)).await.unwrap();
+        let off = AppChange {
+            enabled: Some(false),
+            ..AppChange::default()
+        };
+        let (by, app) = (Acting::operator(a.organization), Ref::Id(a.app));
+        // Less than a lock is waited for.
+        let store = fixture
+            .store
+            .with_patience(std::time::Duration::from_secs(2));
+        let now = OffsetDateTime::now_utc();
+        let turned_off = store.change_app(&by, &app, None, &off, now).await;
+        assert!(!turned_off.unwrap().enabled);
+    }
+
+    /// Someone with a stolen key can fill the line, and does not stay in by it.
+    #[tokio::test]
+    async fn what_takes_something_away_goes_past_a_full_line() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = inside(store, a, &a.admin).await;
+        let full = store.turns.keep_full(a.organization.as_uuid());
+        let off = AppChange {
+            enabled: Some(false),
+            ..AppChange::default()
+        };
+        let on = AppChange {
+            enabled: Some(true),
+            ..AppChange::default()
+        };
+        let (app, now) = (Ref::Id(a.app), OffsetDateTime::now_utc());
+        let changes = async {
+            let off = store.change_app(&by, &app, None, &off, now).await;
+            assert!(off.is_ok());
+            let on = store.change_app(&by, &app, None, &on, now).await;
+            assert_eq!(on.err(), Some(Error::Busy));
+            every_change(store, &by, a).await
+        };
+        let done = tokio::select! {
+            () = full => unreachable!(),
+            done = changes => done,
+        };
+        let busy: Vec<_> = done.iter().map(|done| *done == Err(Error::Busy)).collect();
+        let ends = [4, 5, 7, 9, 10, 11];
+        for (number, done) in done.iter().enumerate() {
+            let expected = if ends.contains(&number) {
+                Ok(())
+            } else {
+                Err(Error::Busy)
+            };
+            assert_eq!(*done, expected, "{number} {busy:?}");
+        }
+    }
+
     /// Whoever was let in a moment before changes nothing once that has ended, by any way there is.
     #[tokio::test]
     async fn no_change_is_made_by_someone_who_stands_there_no_more() {
@@ -829,8 +961,8 @@ mod tests {
         let title = format!("SELECT title FROM apps WHERE id = '{}'", a.app);
 
         let mut holder = hold(&fixture, format!("apps WHERE id = '{}'", a.app)).await;
-        let change = titled("Other");
-        let change = store.change_app(&by, &app, None, &change, now);
+        let (change, other) = (titled("Other"), another(&fixture).await);
+        let change = other.change_app(&by, &app, None, &change, now);
         let ending = async {
             database.until_one_waits().await;
             let organization = a.organization;
@@ -909,9 +1041,10 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
             holder.execute("ROLLBACK").await.unwrap();
         };
+        let other = another(&fixture).await;
         let (by_agent, by_person, ()) = tokio::join!(
             store.change_app(&agent, &app, None, &change, now),
-            store.change_app(&person, &app, None, &change, now),
+            other.change_app(&person, &app, None, &change, now),
             release
         );
         for done in [by_agent, by_person] {
@@ -928,6 +1061,13 @@ mod tests {
         let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
         let now = OffsetDateTime::now_utc();
         let admin = inside(store, a, &a.admin).await;
+        // Three copies, or the changes would never meet.
+        let copies = [
+            store.clone(),
+            another(&fixture).await,
+            another(&fixture).await,
+        ];
+        let mut in_turn = copies.iter().cycle();
         let mut tasks = JoinSet::new();
         for round in 0..3_u8 {
             let of = move |which: u8| [round * 10 + which + 1; 32];
@@ -938,11 +1078,11 @@ mod tests {
                 (two.clone(), one_id),
                 (two.clone(), two_id),
             ] {
-                let store = store.clone();
+                let store = in_turn.next().unwrap().clone();
                 tasks.spawn(async move { store.end_key(&by, id, now).await.map(drop) });
             }
             for by in [one, two, admin.clone()] {
-                let (store, app) = (store.clone(), Ref::Id(a.app));
+                let (store, app) = (in_turn.next().unwrap().clone(), Ref::Id(a.app));
                 let change = titled(&format!("Title {round}"));
                 tasks.spawn(async move {
                     let done = store.change_app(&by, &app, None, &change, now).await;
@@ -985,7 +1125,11 @@ mod tests {
         assert_eq!(fixture.database.value(left).await, "true");
 
         // Postgres counts them when a connection ends.
-        store.pool.close().await;
+        for copy in &copies {
+            for pool in [&copy.pool, &copy.reading.pool, &copy.changing.pool] {
+                pool.close().await;
+            }
+        }
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         let deadlocks = "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()";
         assert_eq!(fixture.database.value(deadlocks).await, "0");
@@ -1040,6 +1184,133 @@ mod tests {
         let log = "SELECT count(*) FROM audit_log l JOIN keys k ON l.details ->> 'key' = k.id::text
             WHERE l.kind = 'key_made' AND (l.details ->> 'expires_at')::timestamptz <> k.expires_at";
         assert_eq!(fixture.database.value(log).await, "0");
+    }
+
+    /// Otherwise whoever makes keys without end has more and more of what Hallkeep can do.
+    #[tokio::test]
+    async fn only_so_many_keys_work_at_once() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let now = OffsetDateTime::now_utc();
+        let by = inside(store, a, &a.admin).await;
+        let mut last = 0_u64;
+        let mut make = async |by: &Acting, agent: &str| {
+            last += 1;
+            let mut hash = [0xee; 32];
+            hash[..8].copy_from_slice(&last.to_be_bytes());
+            let made = store.add_key(by, &key(agent, hash), None, now).await;
+            made.map(|made| match made {
+                Made::Now(key) | Made::Before(key) => key.id,
+            })
+        };
+        let first = make(&by, "deploy").await.unwrap();
+        for _ in 1..MOST_KEYS_OF_AGENT {
+            assert!(make(&by, "deploy").await.is_ok());
+        }
+        let refused = Err(Failure::AgentHasTooManyKeys.into());
+        assert_eq!(make(&by, "deploy").await, refused);
+        assert!(make(&by, "other").await.is_ok());
+        assert!(store.end_key(&by, first, now).await.is_ok());
+        assert!(make(&by, "deploy").await.is_ok());
+
+        // One place is left, however many have ended or expired.
+        let fill = format!(
+            "WITH others AS (INSERT INTO agents (id, organization_id, name, role_id)
+                SELECT gen_random_uuid(), organization_id, 'more', id FROM roles
+                WHERE organization_id = '{}' AND app_id IS NULL AND key = 'auditor'
+                RETURNING id, organization_id)
+            INSERT INTO keys (id, organization_id, agent_id, hash, expires_at, ended_at)
+            SELECT gen_random_uuid(), o.organization_id, o.id, sha256(n::text::bytea),
+                now() + CASE WHEN n % 3 = 1 THEN '-1 hour' ELSE '1 hour' END::interval,
+                CASE WHEN n % 3 = 2 THEN now() END
+            FROM others o, generate_series(1, 3 * ({MOST_KEYS} - 1 - (SELECT count(*) FROM keys
+                WHERE organization_id = '{}' AND ended_at IS NULL AND expires_at > now()))) n",
+            a.organization, a.organization
+        );
+        fixture.database.run(fill).await;
+        let last_one = make(&by, "last").await.unwrap();
+        let refused = Err(Failure::TooManyKeys.into());
+        assert_eq!(make(&by, "last").await, refused);
+        // Whoever is at the machine gets in all the same, and so does another organization.
+        assert!(
+            make(&Acting::operator(a.organization), "rescue")
+                .await
+                .is_ok()
+        );
+        assert!(
+            make(&inside(store, b, &b.admin).await, "deploy")
+                .await
+                .is_ok()
+        );
+        assert_eq!(make(&by, "last").await, refused);
+        assert!(store.end_key(&by, last_one, now).await.is_ok());
+        assert_eq!(make(&by, "last").await, refused);
+        let rescue = "UPDATE keys k SET ended_at = now() FROM agents a
+            WHERE a.id = k.agent_id AND a.name = 'rescue'";
+        fixture.database.run(rescue).await;
+        assert!(make(&by, "last").await.is_ok());
+    }
+
+    /// The session was replaced at the moment the change was to be saved: it goes on with the new one.
+    #[tokio::test]
+    async fn a_change_is_saved_while_whoever_makes_it_proves_something_more() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = inside(store, a, &a.admin).await;
+        let (person, old) = (a.admin.person.as_uuid(), a.admin.session.as_uuid());
+        // What `step_up` does, up to the end.
+        let mut step_up = hold(&fixture, format!("people WHERE id = '{person}'")).await;
+        let replace = format!(
+            "INSERT INTO sessions (id, person_id, cookie_hash, expires_at, replaces)
+            SELECT gen_random_uuid(), person_id, pg_catalog.sha256('new'), expires_at, id
+            FROM sessions WHERE id = '{old}';
+            UPDATE sessions SET revoked_at = now() WHERE id = '{old}'"
+        );
+        step_up.execute(AssertSqlSafe(replace)).await.unwrap();
+        let (app, change) = (Ref::Id(a.app), titled("Other"));
+        let changed = store.change_app(&by, &app, None, &change, OffsetDateTime::now_utc());
+        let saved = async {
+            fixture.database.until_one_waits().await;
+            step_up.execute("COMMIT").await.unwrap();
+        };
+        let (changed, ()) = tokio::join!(changed, saved);
+        assert_eq!(changed.map(drop), Ok(()));
+    }
+
+    /// A change that is made with the key holds it, and may hang.
+    #[tokio::test]
+    async fn that_a_key_was_used_is_noted_without_waiting() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (by, id) = agent(store, a, "ops", HASH).await;
+        let used = format!("SELECT last_used_at IS NOT NULL FROM keys WHERE id = '{id}'");
+        let mut holder = hold(&fixture, format!("keys WHERE id = '{id}'")).await;
+        let started = std::time::Instant::now();
+        let now = OffsetDateTime::now_utc();
+        assert_eq!(store.key_used(&by, HASH, now).await, Ok(()));
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        assert_eq!(fixture.database.value(&*used).await, "false");
+        holder.execute("ROLLBACK").await.unwrap();
+        assert_eq!(store.key_used(&by, HASH, now).await, Ok(()));
+        assert_eq!(fixture.database.value(&*used).await, "true");
+    }
+
+    /// The database stops, and who asked is told what to ask for in place of it.
+    #[tokio::test]
+    async fn a_list_that_takes_too_long_is_given_up_on() {
+        let fixture = Fixture::create().await;
+        let by = Acting::operator(fixture.a.organization);
+        let started = std::time::Instant::now();
+        let slow = fixture.store.read(&by, |mut tx| async move {
+            sqlx::query("SELECT pg_sleep(20)")
+                .execute(tx.connection())
+                .await?;
+            Ok((tx, ()))
+        });
+        assert_eq!(slow.await, Err(Failure::TooMuchToRead.into()));
+        let took = started.elapsed();
+        assert!(took >= std::time::Duration::from_millis(900));
+        assert!(took < std::time::Duration::from_secs(5));
     }
 
     #[tokio::test]

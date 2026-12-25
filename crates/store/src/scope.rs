@@ -10,25 +10,48 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use hallkeep_core::{OrganizationId, PersonId};
+use hallkeep_core::{Acting, NotAllowed, OrganizationId, PersonId, SessionId};
 use sqlx::postgres::PgArguments;
 use sqlx::query::QueryScalar;
 use sqlx::{AssertSqlSafe, Executor, PgConnection, Postgres, Transaction};
 use tokio::time::{Instant, sleep, timeout_at};
 use uuid::Uuid;
 
-use crate::Store;
 use crate::error::{Error, Result};
+use crate::sessions::{not_disabled, still_open};
+use crate::turns::{Caller, Turn, Turns};
+use crate::{Lane, Store};
 
 /// When a connection breaks without a word, Postgres does not notice, and what the transaction had
 /// locked stays locked. So Postgres ends one that does nothing for this long...
 const IDLE: Duration = Duration::from_secs(5);
-/// ...and a statement waits no longer than this for what another has locked. Together they leave time
-/// to try again before the caller has waited for `Store::patience`.
-const LOCK_WAIT: Duration = Duration::from_secs(4);
-/// No query of ours takes this long. Whoever asked has given up by then, which Postgres does not
-/// notice while it works.
-const LONGEST_STATEMENT: Duration = Duration::from_secs(15);
+/// ...and nothing waits for longer than this. What `lock` says is for what another has locked. With
+/// `IDLE` it leaves time to try again before the caller has waited for `Store::patience`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Limits {
+    lock: Duration,
+    statement: Duration,
+}
+
+impl Limits {
+    /// No query of ours takes 15 seconds. Whoever asked has given up by then, which Postgres does not
+    /// notice while it works.
+    pub const USUAL: Self = Self {
+        lock: Duration::from_secs(4),
+        statement: Duration::from_secs(15),
+    };
+    /// A change that hangs lets go of its organization after this, in every copy of the program, so
+    /// that what takes something away is waited for no longer than that for each copy.
+    const CHANGE: Self = Self {
+        lock: Duration::from_secs(2),
+        statement: Duration::from_secs(4),
+    };
+    /// Every list has an index in its order. What takes longer reads far more than it answers with.
+    const LIST: Self = Self {
+        lock: Duration::from_secs(1),
+        statement: Duration::from_secs(1),
+    };
+}
 
 /// The rows of one organization.
 #[derive(Clone, Copy, Debug)]
@@ -191,6 +214,8 @@ pub struct Tx<S> {
     inner: Transaction<'static, Postgres>,
     scope: S,
     open: Open,
+    /// Whose session let in whoever makes this change. See [`Tx::confirm`].
+    by: Option<(PersonId, SessionId)>,
 }
 
 /// Counts as an open transaction until it is dropped.
@@ -241,10 +266,33 @@ impl<S> Tx<S> {
             inner: self.inner,
             scope,
             open: self.open,
+            by: self.by,
         })
     }
 
+    /// Looks a last time at the session of whoever makes this change, and at whether they are disabled.
+    /// From here until the change is saved, whoever ends one of the two waits, so nothing is saved by
+    /// a session that is over. Before this they do not wait: a change may hang for seconds, and nobody
+    /// is kept from signing in or out by one.
+    ///
+    /// The scope is that person's afterwards.
+    pub(crate) async fn confirm(&mut self) -> Result<()> {
+        let Some((person, session)) = self.by.take() else {
+            return Ok(());
+        };
+        let settings: Settings = AsPerson(person).into();
+        self.inner.execute(AssertSqlSafe(settings.sql())).await?;
+        // The person first: nobody replaces a session while their row is held.
+        for question in [not_disabled(person), still_open(person, session)] {
+            if question.fetch_optional(&mut *self.inner).await? != Some(true) {
+                return Err(NotAllowed::Permission.into());
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) async fn commit(mut self) -> Result<()> {
+        self.confirm().await?;
         // Postgres answers COMMIT after a failed statement by rolling back, without an error. So a
         // failure that the work passed over is noticed here, and is not taken for a saved change.
         self.inner.execute("SELECT").await?;
@@ -274,6 +322,11 @@ pub(crate) type Question<'q> = QueryScalar<'q, Postgres, bool, PgArguments>;
 impl Tx<InOrganization> {
     pub(crate) fn organization(&self) -> Uuid {
         self.scope.0.as_uuid()
+    }
+
+    /// This session has to be open still when all of this is saved.
+    pub(crate) fn is_by(&mut self, person: PersonId, session: SessionId) {
+        self.by = Some((person, session));
     }
 
     /// Asks something in a person's own scope, and comes back to the organization, which cannot see
@@ -361,6 +414,68 @@ impl Store {
         self.run(Mode::Changes, purpose, work).await
     }
 
+    /// A change in an organization, which begins when those before it are done, and takes no
+    /// connection until then. Half of the time that is waited for the database goes to that at most,
+    /// so that whoever has their turn can still try again. `end` says who takes something away, which
+    /// goes before what only changes something, and waits longer for what is in its way.
+    pub(crate) async fn change_in<T, E, W, F>(
+        &self,
+        id: OrganizationId,
+        end: Option<Caller>,
+        work: W,
+    ) -> Result<T>
+    where
+        W: Fn(Tx<InOrganization>) -> F,
+        F: Future<Output = Result<(Tx<E>, T)>>,
+    {
+        let now = Instant::now();
+        let mut turn = self
+            .turns
+            .wait(id.as_uuid(), end, now + self.patience / 2)
+            .await?;
+        turn.begin(&self.changing);
+        let limits = end.map_or(Limits::CHANGE, |_| Limits::USUAL);
+        let store = self.over(&self.changing, limits);
+        let deadline = now + self.patience;
+        // What hangs does not begin again while someone waits who goes first.
+        let goes_on = || end.is_some() || !turn.holds_up_an_end();
+        let scope = InOrganization(id);
+        let done = store.run_until(deadline, goes_on, Mode::Changes, scope, work);
+        let done = done.await;
+        turn.done();
+        done
+    }
+
+    /// For finding out who calls. No list and no change takes one of these connections, and the keys
+    /// of one organization, which `id` says, take half of them at most. So whoever ends a key gets as
+    /// far as asking for it, whatever that key is asking for. A session has a line of its own.
+    pub(crate) async fn judge(&self, id: Uuid, caller: Option<Caller>) -> Result<(Self, Turn)> {
+        self.turn(&self.callers, id, caller, &self.judging, Limits::USUAL)
+            .await
+    }
+
+    /// For what somebody in an organization reads. The others there who read go in turn, see
+    /// [`Caller`], and leave half of the connections to other organizations.
+    pub(crate) async fn reader(&self, by: &Acting) -> Result<(Self, Turn)> {
+        let (id, caller) = (by.organization().as_uuid(), Some(by.into()));
+        self.turn(&self.readers, id, caller, &self.reading, Limits::LIST)
+            .await
+    }
+
+    async fn turn(
+        &self,
+        turns: &Arc<Turns>,
+        id: Uuid,
+        caller: Option<Caller>,
+        lane: &Lane,
+        limits: Limits,
+    ) -> Result<(Self, Turn)> {
+        let until = Instant::now() + self.patience / 2;
+        let mut turn = turns.wait(id, caller, until).await?;
+        turn.begin(lane);
+        Ok((self.over(lane, limits), turn))
+    }
+
     pub(crate) async fn run<S, T, E, W, F>(&self, mode: Mode, scope: S, work: W) -> Result<T>
     where
         S: Copy + Into<Settings>,
@@ -368,6 +483,22 @@ impl Store {
         F: Future<Output = Result<(Tx<E>, T)>>,
     {
         let deadline = Instant::now() + self.patience;
+        self.run_until(deadline, || true, mode, scope, work).await
+    }
+
+    async fn run_until<S, T, E, W, F>(
+        &self,
+        deadline: Instant,
+        goes_on: impl Fn() -> bool,
+        mode: Mode,
+        scope: S,
+        work: W,
+    ) -> Result<T>
+    where
+        S: Copy + Into<Settings>,
+        W: Fn(Tx<S>) -> F,
+        F: Future<Output = Result<(Tx<E>, T)>>,
+    {
         loop {
             let attempt = async {
                 let tx = self.begin_by(deadline, mode, scope).await?;
@@ -376,7 +507,8 @@ impl Store {
                 Ok(answer)
             };
             let result = attempt.await;
-            if !matches!(result, Err(Error::Unavailable)) || Instant::now() >= deadline {
+            let over = Instant::now() >= deadline || !goes_on();
+            if !matches!(result, Err(Error::Unavailable)) || over {
                 return result;
             }
             sleep(Duration::from_millis(100)).await;
@@ -398,13 +530,13 @@ impl Store {
         let settings: Settings = scope.into();
         let left = deadline.saturating_duration_since(Instant::now());
         // Nothing would mean no limit.
-        let lock_wait = left.clamp(Duration::from_millis(100), LOCK_WAIT);
+        let lock_wait = left.clamp(Duration::from_millis(100), self.limits.lock);
         let statement = format!(
             "{}; {}; {}; SET LOCAL statement_timeout = {}; {}",
             mode.begin(),
             self.role.set_local(),
             limits(lock_wait, IDLE),
-            LONGEST_STATEMENT.as_millis(),
+            self.limits.statement.as_millis(),
             settings.sql()
         );
         let begun = timeout_at(deadline, self.pool.begin_with(AssertSqlSafe(statement))).await;
@@ -424,6 +556,7 @@ impl Store {
             inner,
             scope,
             open: Open::new(&self.open),
+            by: None,
         })
     }
 }
@@ -860,6 +993,28 @@ mod tests {
         assert!(waited < Duration::from_secs(6), "{waited:?}");
     }
 
+    /// Whoever takes something away waits longer for a change than that waits for anything, or both would
+    /// give up at the same moment.
+    #[tokio::test]
+    async fn a_change_gives_up_a_lock_before_an_end_does() {
+        let fixture = Fixture::create().await;
+        let organization = fixture.a.organization;
+        let by = Acting::operator(organization);
+        let mut found = Vec::new();
+        for end in [None, Some((&by).into())] {
+            let limits = fixture
+                .store
+                .change_in(organization, end, |mut tx| async move {
+                    let sql =
+                        "SELECT current_setting('lock_timeout') || ' ' || current_setting('statement_timeout')";
+                    let limits: String = sqlx::query_scalar(sql).fetch_one(tx.connection()).await?;
+                    Ok((tx, limits))
+                });
+            found.push(limits.await.unwrap());
+        }
+        assert_eq!(found, ["2s 4s", "4s 15s"]);
+    }
+
     #[tokio::test]
     async fn a_query_that_goes_on_is_ended_and_not_tried_again() {
         let fixture = Fixture::create().await;
@@ -877,7 +1032,7 @@ mod tests {
                 Ok((tx, ()))
             })
             .await;
-        assert_eq!((result, runs.load(SeqCst)), (Err(Error::Busy), 1));
+        assert_eq!((result, runs.load(SeqCst)), (Err(Error::TooLong), 1));
     }
 
     /// Something else holds the name for longer than the caller is to wait.

@@ -120,6 +120,7 @@ impl Connections for Store {
                 return Ok((tx, CodeTaken::OfAnotherApp(of)));
             }
             let app_session = AppSessionId::from_uuid(row.try_get("app_session_id")?);
+            tx.hold_app_session(app_session).await?;
             let taken = if tx.use_auth_code(&hash, now).await?.is_some() {
                 let profile = tx.profile(owner).await?;
                 CodeTaken::Taken(Box::new(code_row(&row, of, app_session, profile)?))
@@ -368,6 +369,18 @@ impl Tx<AsPerson> {
         Ok(())
     }
 
+    /// Keeps others from ending the sign-in to an app until the transaction ends. It comes before its
+    /// codes, as when a membership ends: whoever finds a code used holds that too by then, and goes on to
+    /// end this.
+    async fn hold_app_session(&mut self, id: AppSessionId) -> Result<()> {
+        sqlx::query("SELECT FROM app_sessions WHERE person_id = $1 AND id = $2 FOR NO KEY UPDATE")
+            .bind(self.person())
+            .bind(id.as_uuid())
+            .execute(self.connection())
+            .await?;
+        Ok(())
+    }
+
     /// Whether it was, by now: also by another at the same moment.
     async fn was_used(&mut self, hash: &[u8; 32]) -> Result<bool> {
         let used: Option<bool> = sqlx::query_scalar(
@@ -398,10 +411,17 @@ impl Tx<AsPerson> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Instant;
+
     use hallkeep_core::{
-        Decision, PendingRequest, RequestFault, SignIns, decide_access, decide_again,
+        AccessId, Acting, Decision, Management, PendingRequest, Proven, RequestFault, SecondStep,
+        SessionId, Sessions, SignIns, decide_access, decide_again,
     };
+    use sqlx::{AssertSqlSafe, Executor};
     use time::Duration;
+    use tokio::task::JoinSet;
 
     use super::*;
     use crate::testing::{Fixture, Member};
@@ -616,6 +636,343 @@ mod tests {
         // The request is still there for when they have signed in again.
         let kept = store.request(request, BROWSER, now()).await;
         assert!(kept.unwrap().is_some());
+    }
+
+    /// What can end while an app is given a code, or exchanges it.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum End {
+        SignedOut,
+        /// By the browser that still shows the session from before they proved something more.
+        SignedOutOfTheNext,
+        /// By something that knows nothing of the queue for each person.
+        Revoked,
+        Membership,
+        Access,
+        Disabled,
+    }
+
+    impl End {
+        const ALL: [Self; 6] = [
+            Self::SignedOut,
+            Self::SignedOutOfTheNext,
+            Self::Revoked,
+            Self::Membership,
+            Self::Access,
+            Self::Disabled,
+        ];
+
+        /// Signing out ends the session and no sign-in to an app (ADR 0007).
+        fn leaves_apps(self) -> bool {
+            matches!(
+                self,
+                Self::SignedOut | Self::SignedOutOfTheNext | Self::Revoked
+            )
+        }
+
+        /// Makes A's member lose it, in another copy of the program than theirs.
+        async fn happens(self, fixture: &Fixture, store: &Store) {
+            let (a, me) = (&fixture.a, &fixture.a.member);
+            let operator = Acting::operator(a.organization);
+            let done = match self {
+                Self::SignedOut => store.end_session(me.person, me.session, now()).await,
+                Self::SignedOutOfTheNext => {
+                    let more = Proven::SecondStep(SecondStep::Totp);
+                    let next = store.step_up(me.person, me.session, more, [99; 32], now());
+                    assert!(next.await.unwrap().is_some());
+                    store.end_session(me.person, me.session, now()).await
+                }
+                Self::Revoked => {
+                    let id = me.session.as_uuid();
+                    let revoke =
+                        format!("UPDATE sessions SET revoked_at = now() WHERE id = '{id}'");
+                    fixture.database.run(revoke).await;
+                    Ok(())
+                }
+                Self::Membership => {
+                    let end = store.in_organization(a.organization, |tx| async {
+                        let tx = tx.end_membership(&operator, me.membership, now()).await?;
+                        Ok((tx, ()))
+                    });
+                    end.await
+                }
+                Self::Access => {
+                    let id = format!("SELECT id FROM access WHERE group_id = '{}'", a.group);
+                    let id = fixture.database.value(id).await.parse().unwrap();
+                    let id = AccessId::from_uuid(id);
+                    store.remove_grant(&operator, id).await.map(drop)
+                }
+                // Nothing in Hallkeep does this yet. Whatever will waits in the person's queue.
+                Self::Disabled => {
+                    let id = me.person.as_uuid();
+                    let disable = format!(
+                        "SELECT pg_advisory_xact_lock(hashtextextended('{id}', 0));
+                        UPDATE people SET disabled_at = now() WHERE id = '{id}'"
+                    );
+                    fixture.database.run(disable).await;
+                    Ok(())
+                }
+            };
+            assert_eq!(done, Ok(()), "{self:?}");
+        }
+    }
+
+    /// Whether an app gets tokens for a code, and whether they work: both ask this last.
+    async fn holds(store: &Store, person: PersonId, app_session: AppSessionId) -> bool {
+        let decided = decide_again(store, person, app_session, now()).await;
+        decided.unwrap().is_ok()
+    }
+
+    async fn open_app_sessions(fixture: &Fixture) -> String {
+        let me = fixture.a.member.person.as_uuid();
+        let open = format!(
+            "SELECT count(*) FROM app_sessions WHERE person_id = '{me}' AND ended_at IS NULL"
+        );
+        fixture.database.value(open).await
+    }
+
+    /// The code is halfway when it happens: the session was found open, and the app's request is
+    /// still to be answered.
+    async fn ends_while_a_code_is_given_out(end: End) {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let me = &a.member;
+        let other = Store::open(&fixture.database.url()).await.unwrap();
+        let request = pending(store).await;
+        let mut holder = fixture.database.superuser().await;
+        let hold = format!(
+            "BEGIN; SELECT FROM pending_requests WHERE id = '{}' FOR UPDATE",
+            request.as_uuid()
+        );
+        holder.execute(AssertSqlSafe(hold)).await.unwrap();
+
+        let one = granted(store, a.app, me).await;
+        let code = new_code(7, Some((request, BROWSER)));
+        let answered = AtomicBool::new(false);
+        let issue = store.issue_code(one, &code, now());
+        let ending = async {
+            fixture.database.until_one_waits().await;
+            end.happens(&fixture, &other).await;
+            answered.store(true, Ordering::SeqCst);
+        };
+        let release = async {
+            fixture.database.until_one_waits().await;
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            // Access is looked at when the code comes back, so nobody waits to take it.
+            let is_answered = answered.load(Ordering::SeqCst);
+            assert_eq!(is_answered, end == End::Access, "{end:?}");
+            holder.execute("ROLLBACK").await.unwrap();
+        };
+        let (issued, (), ()) = tokio::join!(issue, ending, release);
+        assert_eq!(issued, Ok(CodeIssued::Issued), "{end:?}");
+
+        // What was begun meanwhile was found by whoever ended it.
+        let open = open_app_sessions(&fixture).await;
+        let expected = match end {
+            End::Membership | End::Disabled => "0",
+            _ => "2",
+        };
+        assert_eq!(open, expected, "{end:?}");
+        let in_open_sessions = "SELECT count(*) FROM app_sessions a
+            JOIN sessions s ON s.id = a.session_id JOIN auth_codes c ON c.app_session_id = a.id
+            WHERE s.revoked_at IS NULL AND c.hash = decode(repeat('07', 32), 'hex')";
+        let in_open_sessions = fixture.database.value(in_open_sessions).await;
+        let expected = if end == End::Access { "1" } else { "0" };
+        assert_eq!(in_open_sessions, expected, "{end:?}");
+        let taken = store.take_code(a.app, a.organization, [7; 32], now()).await;
+        let works = match taken.unwrap() {
+            CodeTaken::Taken(code) => holds(store, me.person, code.app_session).await,
+            _ => false,
+        };
+        assert_eq!(works, end.leaves_apps(), "{end:?}");
+    }
+
+    #[tokio::test]
+    async fn whatever_ends_while_a_code_is_given_out_takes_it_along() {
+        let [a, b, c, d, e, f] = End::ALL.map(ends_while_a_code_is_given_out);
+        tokio::join!(a, b, c, d, e, f);
+    }
+
+    /// What one browser and its app saw: codes given out, and tokens that were given or worked, each
+    /// with when it was asked for.
+    #[derive(Default)]
+    struct Seen {
+        codes: Vec<([u8; 32], Instant)>,
+        tokens: Vec<(AppSessionId, Instant)>,
+    }
+
+    /// Whose browser it is, and what it opens.
+    #[derive(Clone, Copy)]
+    struct Browser {
+        person: PersonId,
+        session: SessionId,
+        app: AppId,
+        owner: OrganizationId,
+    }
+
+    /// Opens the app without a pause until it is over. Every other code is sent twice at once, of which
+    /// one at most counts.
+    async fn open_without_a_pause(store: Store, of: Browser, over: Arc<AtomicBool>) -> Seen {
+        let mut seen = Seen::default();
+        for round in 0.. {
+            let asked = Instant::now();
+            let decision = decide_access(&store, of.person, of.app, None, of.session, now());
+            let Decision::Granted(granted) = decision.await.unwrap() else {
+                break;
+            };
+            let answers = Some((pending(&store).await, BROWSER));
+            let mut code = new_code(0, answers);
+            let halves = [Uuid::now_v7().into_bytes(), Uuid::now_v7().into_bytes()];
+            code.hash = halves.concat().try_into().unwrap();
+            let issued = store.issue_code(granted, &code, now()).await;
+            if issued.unwrap() != CodeIssued::Issued {
+                break;
+            }
+            seen.codes.push((code.hash, asked));
+            let take = async || {
+                let asked = Instant::now();
+                let taken = store.take_code(of.app, of.owner, code.hash, now()).await;
+                match taken.unwrap() {
+                    CodeTaken::Taken(code) if holds(&store, of.person, code.app_session).await => {
+                        Some((code.app_session, asked))
+                    }
+                    _ => None,
+                }
+            };
+            if round % 2 == 0 {
+                seen.tokens.extend(take().await);
+            } else {
+                let (one, two) = tokio::join!(take(), take());
+                assert!(one.is_none() || two.is_none());
+                seen.tokens.extend(one.or(two));
+            }
+            if over.load(Ordering::SeqCst) {
+                break;
+            }
+        }
+        seen
+    }
+
+    /// Eight browsers with one session, over two copies of the program, while it ends in a third.
+    async fn ends_while_apps_are_opened(end: End) {
+        let fixture = Fixture::create().await;
+        let me = fixture.a.member.person;
+        let mut copies = Vec::new();
+        for _ in 0..3 {
+            copies.push(Store::open(&fixture.database.url()).await.unwrap());
+        }
+        let browser = Browser {
+            person: me,
+            session: fixture.a.member.session,
+            app: fixture.a.app,
+            owner: fixture.a.organization,
+        };
+        let begun = "SELECT count(*) FROM app_sessions";
+        let before = fixture.database.value(begun).await;
+        let over = Arc::new(AtomicBool::new(false));
+        let mut browsers = JoinSet::new();
+        for number in 0..8 {
+            let store = copies[number % 2].clone();
+            browsers.spawn(open_without_a_pause(store, browser, over.clone()));
+        }
+        let ending = async {
+            // Once all of them are at it, however long that takes on a slow machine.
+            let many = format!("SELECT ({begun}) >= {before} + 24");
+            for _ in 0..1000 {
+                if fixture.database.value(&many).await == "true" {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            end.happens(&fixture, &copies[2]).await;
+            let answered = Instant::now();
+            let begun = fixture.database.value(begun).await;
+            // They find out by themselves, and would go on for ever if they did not.
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            over.store(true, Ordering::SeqCst);
+            (answered, begun)
+        };
+        let (seen, (answered, begun_by_then)) = tokio::join!(browsers.join_all(), ending);
+
+        let codes: Vec<_> = seen.iter().flat_map(|seen| &seen.codes).collect();
+        let tokens: Vec<_> = seen.iter().flat_map(|seen| &seen.tokens).collect();
+        println!("{end:?}: {} codes and {} tokens", codes.len(), tokens.len());
+        assert!(codes.len() >= 16 && tokens.len() >= 8, "{end:?}");
+        assert!(codes.iter().all(|(_, asked)| *asked < answered), "{end:?}");
+        // Nothing is begun after the answer, whatever was under way.
+        if end != End::Access {
+            let begun = fixture.database.value(begun).await;
+            assert_eq!(begun, begun_by_then, "{end:?}");
+        }
+        if matches!(end, End::Membership | End::Disabled) {
+            assert_eq!(open_app_sessions(&fixture).await, "0", "{end:?}");
+        }
+        if !end.leaves_apps() {
+            assert!(tokens.iter().all(|(_, asked)| *asked < answered), "{end:?}");
+            for (app_session, _) in tokens {
+                assert!(!holds(&copies[0], me, *app_session).await, "{end:?}");
+            }
+            for (hash, _) in codes {
+                let (app, owner) = (fixture.a.app, fixture.a.organization);
+                let taken = copies[1].take_code(app, owner, *hash, now()).await;
+                if let CodeTaken::Taken(code) = taken.unwrap() {
+                    assert!(!holds(&copies[1], me, code.app_session).await, "{end:?}");
+                }
+            }
+        }
+        assert_eq!(deadlocks(&fixture, &copies).await, "0", "{end:?}");
+    }
+
+    /// How often Postgres had to stop one of two that waited for each other. Each closes its
+    /// connections for this, because only then are its counts sure to be there.
+    async fn deadlocks(fixture: &Fixture, copies: &[Store]) -> String {
+        for copy in copies {
+            copy.pool.close().await;
+            copy.changing.pool.close().await;
+        }
+        let deadlocks = "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()";
+        fixture.database.value(deadlocks).await
+    }
+
+    /// The second use ends the sign-in to the app, and so does the end of the membership, which uses up
+    /// the codes as well.
+    #[tokio::test]
+    async fn a_code_used_twice_and_the_end_of_the_membership_do_not_wait_for_each_other() {
+        let fixture = Fixture::create().await;
+        let (a, me) = (&fixture.a, &fixture.a.member);
+        let mut copies = Vec::new();
+        for _ in 0..2 {
+            copies.push(Store::open(&fixture.database.url()).await.unwrap());
+        }
+        let mut first = fixture.database.superuser().await;
+        first.execute("BEGIN").await.unwrap();
+        sqlx::query("UPDATE auth_codes SET used_at = now() WHERE hash = $1")
+            .bind(me.code.as_slice())
+            .execute(&mut first)
+            .await
+            .unwrap();
+        let second = copies[0].take_code(a.app, a.organization, me.code, now());
+        let ending = async {
+            fixture.database.until_one_waits().await;
+            End::Membership.happens(&fixture, &copies[1]).await;
+        };
+        let release = async {
+            fixture.database.until_one_waits().await;
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            first.execute("COMMIT").await.unwrap();
+        };
+        let (second, (), ()) = tokio::join!(second, ending, release);
+        assert!(matches!(second, Ok(CodeTaken::Used(_))), "{second:?}");
+        assert_eq!(open_app_sessions(&fixture).await, "0");
+        assert_eq!(deadlocks(&fixture, &copies).await, "0");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn no_code_or_token_works_after_the_answer_that_what_it_rests_on_ended() {
+        // Whoever passes by the queue may never get their turn while someone opens apps like this.
+        let queued = End::ALL.into_iter().filter(|end| *end != End::Revoked);
+        for end in queued {
+            ends_while_apps_are_opened(end).await;
+        }
     }
 
     #[tokio::test]

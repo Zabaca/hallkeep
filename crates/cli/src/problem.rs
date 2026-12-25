@@ -200,6 +200,9 @@ fn command_for(request: &str) -> Option<String> {
     if request == "GET /api/v1/me" {
         return Some("hallkeep whoami".to_owned());
     }
+    if matches!(request, "limit" | "from" | "until") {
+        return Some(format!("--{request}"));
+    }
     let (method, path) = request.split_once(' ')?;
     let inside = path.strip_prefix("/api/v1/organizations/")?;
     let (_, path) = inside.split_once('/')?;
@@ -238,6 +241,10 @@ mod tests {
             ),
             ("\"GET /api/v1/unheard-of\"", "\"GET /api/v1/unheard-of\""),
             ("Leave it out.", "Leave it out."),
+            (
+                "A smaller \"limit\", or a later \"from\".",
+                "A smaller \"--limit\", or a later \"--from\".",
+            ),
             (
                 "Send that with If-Match: \"3\".",
                 "Send that with --if-version 3.",

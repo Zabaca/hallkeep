@@ -105,6 +105,14 @@ impl Opened {
         self.keys.subscribe()
     }
 
+    /// The same, over this many connections to the database.
+    pub fn with_connections(self, connections: u32) -> Self {
+        Self {
+            store: self.store.with_connections(connections),
+            ..self
+        }
+    }
+
     pub fn store(&self) -> &Store {
         &self.store
     }

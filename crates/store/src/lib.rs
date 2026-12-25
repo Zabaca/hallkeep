@@ -3,11 +3,13 @@
 //! other crate of ours. No other crate writes SQL.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use hallkeep_core::Outage;
 use sqlx::PgPool;
+
+use turns::Turns;
 
 mod access;
 mod apps;
@@ -28,12 +30,13 @@ mod signin;
 mod signing;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+mod turns;
 #[cfg(test)]
 mod walls;
 
 pub use error::{Error, Result, Taken};
 pub use scope::{AsPerson, InOrganization, Joining, System, Tx};
-pub use setup::{SetupError, migrate};
+pub use setup::{FEWEST_CONNECTIONS, SetupError, USUAL_CONNECTIONS, migrate};
 pub use signin::{Owner, Recovery};
 pub use signing::{SigningKeyChange, SigningKeyRow};
 
@@ -42,12 +45,46 @@ pub use signing::{SigningKeyChange, SigningKeyRow};
 /// There is no way to its connections but a transaction for a scope: see [`Store::in_organization`].
 #[derive(Clone)]
 pub struct Store {
+    /// The connections this uses: those for signing in, and for judging access. No list and no change
+    /// takes one of them, so that nobody is kept from signing in by what admins do.
     pool: PgPool,
     role: setup::Role,
     /// How long a lost database is waited for.
     patience: Duration,
     /// How many transactions are open, to tell a database that is busy from one that is away.
     open: Arc<AtomicU32>,
+    /// How long its transactions wait for what is locked, and for an answer.
+    limits: scope::Limits,
+    /// For finding out who calls the API, which every request begins with.
+    judging: Lane,
+    /// For the lists that the API reads.
+    reading: Lane,
+    /// For changes, of which each organization makes one at a time.
+    changing: Lane,
+    turns: Arc<Turns>,
+    /// The keys of one organization, or one session, are looked up over half of the connections there
+    /// are for it, at most.
+    callers: Arc<Turns>,
+    known: Arc<keys::Known>,
+    /// Each organization reads over half of the connections there are for it, at most.
+    readers: Arc<Turns>,
+}
+
+/// Connections for one kind of work.
+#[derive(Clone)]
+struct Lane {
+    pool: PgPool,
+    open: Arc<AtomicU32>,
+}
+
+impl Lane {
+    /// Whether a connection is neither idle nor used by a transaction: the one of someone who gave up,
+    /// until its answer has come, or one that is just being taken.
+    fn has_one_left_behind(&self) -> bool {
+        let size = usize::try_from(self.pool.size()).unwrap_or(usize::MAX);
+        let open = usize::try_from(self.open.load(Ordering::Relaxed)).unwrap_or(usize::MAX);
+        size.saturating_sub(self.pool.num_idle()) > open
+    }
 }
 
 impl hallkeep_core::Storage for Store {
@@ -56,7 +93,7 @@ impl hallkeep_core::Storage for Store {
     fn outage(error: &Error) -> Option<Outage> {
         match error {
             Error::Unavailable | Error::Interrupted => Some(Outage::Away),
-            Error::Busy | Error::TooManyWaiting => Some(Outage::Busy),
+            Error::Busy | Error::TooLong | Error::TooManyWaiting => Some(Outage::Busy),
             _ => None,
         }
     }
@@ -67,6 +104,17 @@ impl Store {
     pub fn with_patience(&self, patience: Duration) -> Self {
         Self {
             patience,
+            ..self.clone()
+        }
+    }
+
+    /// The same, over the connections of another kind of work.
+    fn over(&self, lane: &Lane, limits: scope::Limits) -> Self {
+        let Lane { pool, open } = lane.clone();
+        Self {
+            pool,
+            open,
+            limits,
             ..self.clone()
         }
     }

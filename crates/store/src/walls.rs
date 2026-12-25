@@ -23,6 +23,7 @@ app_organizations | siud | s    |      |      | find_app s
 app_sessions      | su   | siu  | su   |      | find_token s
 apps              | siud | s    |      |      | find_app s
 audit_log         | si   | i    | i    |      | operator si, upkeep si
+audit_log_about   | si   | i    | i    |      |
 auth_codes        | su   | siu  | su   |      | find_token s
 created_once      | siud |      |      |      |
 group_members     | siud | s    |      |      |
@@ -459,7 +460,7 @@ async fn a_table_without_walls_is_noticed() {
         ALTER TABLE empty {walled};
         CREATE VIEW everything AS SELECT * FROM organizations;
         GRANT ALL ON ALL TABLES IN SCHEMA hallkeep TO hallkeep_app;
-        REVOKE UPDATE, DELETE ON audit_log FROM hallkeep_app;
+        REVOKE UPDATE, DELETE ON audit_log, audit_log_about FROM hallkeep_app;
         SELECT '{a}', '{b}'"
     );
     superuser.execute(AssertSqlSafe(sql)).await.unwrap();
@@ -542,8 +543,8 @@ async fn what_happened_stays_so_on_every_table() {
             .to_owned(),
     )
     .await;
-    // Nothing in these two ever changes.
-    assert_eq!(without, ["audit_log", "subjects"]);
+    // Nothing in these ever changes.
+    assert_eq!(without, ["audit_log", "audit_log_about", "subjects"]);
 }
 
 #[tokio::test]
@@ -1175,7 +1176,9 @@ async fn rules_hold_whatever_the_program_does() {
         "DELETE FROM organizations",
         "UPDATE audit_log SET kind = 'nothing'",
         "DELETE FROM audit_log",
-        "TRUNCATE audit_log",
+        "UPDATE audit_log_about SET at = now()",
+        "TRUNCATE audit_log, audit_log_about",
+        "TRUNCATE audit_log_about",
     ] {
         let error = superuser.execute(sql).await.unwrap_err();
         let state = error.as_database_error().unwrap().code().unwrap();
@@ -1226,8 +1229,9 @@ async fn only_old_entries_of_ones_own_audit_log_can_go() {
         let mut superuser = fixture.database.superuser().await;
         let old = format!(
             "UPDATE organizations SET audit_retention_days = 30 WHERE id = '{a}';
-            INSERT INTO audit_log (id, organization_id, at, kind, actor)
-            SELECT gen_random_uuid(), o, now() - make_interval(days => d), 'old', 'system'
+            INSERT INTO audit_log (id, organization_id, at, kind, actor, details)
+            SELECT gen_random_uuid(), o, now() - make_interval(days => d), 'old', 'system',
+                jsonb_build_object('id', o)
             FROM unnest(ARRAY['{a}', '{b}', NULL]::uuid[]) o, unnest(ARRAY[29, 31, 399, 401]) d"
         );
         superuser.execute(AssertSqlSafe(old)).await.unwrap();
@@ -1260,6 +1264,10 @@ async fn only_old_entries_of_ones_own_audit_log_can_go() {
         )
         .await;
         assert_eq!(left, ["1 4 3"]);
+        // What an entry is about goes with it.
+        let about =
+            "SELECT count(*)::text FROM audit_log_about a JOIN organizations o ON o.id = a.about";
+        assert_eq!(text(&mut superuser, about.to_owned()).await, ["5"]);
 
         let emptied = attempt(
             &fixture.store,

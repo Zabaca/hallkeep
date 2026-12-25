@@ -365,9 +365,11 @@ fn serve_says_all_that_is_missing_or_wrong_at_once() {
         ("HALLKEEP_KEY_RING", "hunter2"),
         ("HALLKEEP_PUBLIC_ADDRESS", "http://hunter2.example.com"),
         ("HALLKEEP_LISTEN", "hunter2"),
+        ("HALLKEEP_DATABASE_CONNECTIONS", "hunter2"),
     ]);
     for code in [
-        "4 settings",
+        "5 settings",
+        "[database_connections_wrong]",
         "[setting_given_twice]",
         "[key_ring_",
         "[public_address_wrong]",
@@ -382,6 +384,11 @@ fn serve_says_all_that_is_missing_or_wrong_at_once() {
     ]);
     assert_eq!(said.matches("[setting_unreadable]").count(), 2, "{said}");
     assert!(!said.contains("hunter2"), "{said}");
+    for (number, taken) in [("7", false), ("8", true), ("1000", true), ("1001", false)] {
+        let said = serve_refused(&[("HALLKEEP_DATABASE_CONNECTIONS", number)]);
+        let wrong = said.contains("Give a number from 8 to 1000, or leave it out for 20.");
+        assert_eq!(wrong, !taken, "{said}");
+    }
 }
 
 #[tokio::test]
@@ -394,6 +401,7 @@ async fn every_setting_is_read_from_a_file_or_a_flag() {
     for (name, content) in [
         ("HALLKEEP_DATABASE_URL", url.as_str()),
         ("HALLKEEP_KEY_RING", ring.as_str()),
+        ("HALLKEEP_DATABASE_CONNECTIONS", "8"),
         ADDRESS,
         LISTEN,
     ] {

@@ -45,10 +45,10 @@ impl Sessions for Store {
         now: OffsetDateTime,
     ) -> Result<Option<SessionId>> {
         self.as_person(person, |mut tx| async move {
-            // Nobody who acts by the old session is caught halfway: they are done, or they wait for the new.
+            // Nobody who opens an app with the old session is caught halfway: they are done, or they wait
+            // for the new one.
             hold(person).fetch_optional(tx.connection()).await?;
-            // Of several at once, the others wait here and then find it revoked.
-            tx.lock_session(session).await?;
+            // Of several at once, the others waited there, and now find it revoked.
             let (old, belongs_to) = tx.open_session(session, now).await?;
             let Some(old) = old else {
                 return Ok((tx, None));
@@ -102,6 +102,7 @@ impl Sessions for Store {
         now: OffsetDateTime,
     ) -> Result<()> {
         self.as_person(person, |mut tx| async move {
+            hold(person).fetch_optional(tx.connection()).await?;
             // Proving something more at the same moment does not leave a session open behind it.
             if let Some(last) = tx.last_session(session).await? {
                 tx.revoke_session(last, now).await?;
@@ -122,28 +123,59 @@ struct New {
 
 /// Whether the person is not disabled, which holds until the transaction ends. See
 /// [`Tx::hold_enabled`].
+///
+/// Before the row there is a queue for each person, because Postgres lets any number share a row past
+/// whoever waits to have it alone. Someone with a stolen session could open one app after another, and
+/// nobody would get to end it. In the queue, who comes after [`hold`] waits behind it. So nothing that
+/// may take long is in it: a change that the person makes only looks at them again when it is saved,
+/// see [`Tx::confirm`].
 pub(crate) fn enabled(person: PersonId) -> Question<'static> {
+    sqlx::query_scalar(
+        "SELECT disabled_at IS NULL FROM people, (SELECT
+            pg_advisory_xact_lock_shared(hashtextextended($1::uuid::text, 0)) OFFSET 0) AS queue
+        WHERE id = $1 FOR SHARE OF people",
+    )
+    .bind(person.as_uuid())
+}
+
+/// The same for a change that is about to be saved, which passes by the queue.
+pub(crate) fn not_disabled(person: PersonId) -> Question<'static> {
     sqlx::query_scalar("SELECT disabled_at IS NULL FROM people WHERE id = $1 FOR SHARE")
         .bind(person.as_uuid())
 }
 
+/// Whether a session is over, or the one that has taken its place since.
+macro_rules! select_last {
+    ($lock:literal) => {
+        concat!(
+            "WITH RECURSIVE line AS (
+                SELECT id FROM sessions WHERE person_id = $1 AND id = $2
+                UNION
+                SELECT s.id FROM sessions s JOIN line ON s.replaces = line.id WHERE s.person_id = $1)
+            SELECT revoked_at IS NULL AND expires_at > clock_timestamp() FROM sessions
+            WHERE person_id = $1 AND id = (SELECT id FROM line
+                WHERE NOT EXISTS (
+                    SELECT FROM sessions n WHERE n.person_id = $1 AND n.replaces = line.id)) ",
+            $lock
+        )
+    };
+}
+
 /// Whether a session is good still, or the one that has taken its place since. That holds until the
 /// transaction ends, because whoever ends it waits. Only for a transaction that has asked whether the
-/// person is [`enabled`] before: that comes first of all locks, and nobody replaces a session while
-/// it is held. And only about someone who was let in: `core` decides who gets in.
+/// person is [`enabled`] or [`not_disabled`] before: that comes first, and nobody replaces a session
+/// while it is held. And only about someone who was let in: `core` decides who gets in.
 pub(crate) fn still_open(person: PersonId, session: SessionId) -> Question<'static> {
-    sqlx::query_scalar(
-        "WITH RECURSIVE line AS (
-            SELECT id FROM sessions WHERE person_id = $1 AND id = $2
-            UNION
-            SELECT s.id FROM sessions s JOIN line ON s.replaces = line.id WHERE s.person_id = $1)
-        SELECT revoked_at IS NULL AND expires_at > clock_timestamp() FROM sessions
-        WHERE person_id = $1 AND id = (SELECT id FROM line
-            WHERE NOT EXISTS (SELECT FROM sessions n WHERE n.person_id = $1 AND n.replaces = line.id))
-        FOR SHARE",
-    )
-    .bind(person.as_uuid())
-    .bind(session.as_uuid())
+    sqlx::query_scalar(select_last!("FOR SHARE"))
+        .bind(person.as_uuid())
+        .bind(session.as_uuid())
+}
+
+/// The same at this moment, and nothing waits for it.
+pub(crate) fn open_now(person: PersonId, session: SessionId) -> Question<'static> {
+    sqlx::query_scalar(select_last!(""))
+        .bind(person.as_uuid())
+        .bind(session.as_uuid())
 }
 
 impl Tx<AsPerson> {
@@ -325,11 +357,13 @@ impl Tx<AsPerson> {
         Ok(id)
     }
 
-    /// Whether the session was revoked, once nobody else is changing it. None when it is not there.
+    /// Whether the session was revoked, which nobody does now until the transaction ends. None when it is
+    /// not there. A change that the same person is making holds it in the same way, and is not waited
+    /// for.
     async fn lock_session(&mut self, id: SessionId) -> Result<Option<bool>> {
         let revoked = sqlx::query_scalar(
             "SELECT revoked_at IS NOT NULL FROM sessions
-            WHERE person_id = $1 AND id = $2 FOR UPDATE",
+            WHERE person_id = $1 AND id = $2 FOR SHARE",
         )
         .bind(self.person())
         .bind(id.as_uuid())
@@ -338,7 +372,7 @@ impl Tx<AsPerson> {
         Ok(revoked)
     }
 
-    /// The session, or the one that took its place, and locks it. None when it has ended.
+    /// The session, or the one that took its place, and holds it. None when it has ended.
     async fn last_session(&mut self, mut id: SessionId) -> Result<Option<SessionId>> {
         while let Some(revoked) = self.lock_session(id).await? {
             if !revoked {
@@ -358,14 +392,16 @@ impl Tx<AsPerson> {
     }
 
     /// Notes that the person is there, and how long they were not. Counted from what the row says by
-    /// then, so that of two requests at once neither hides the time away from the other.
+    /// then, so that of two requests at once neither hides the time away from the other. While someone
+    /// holds the session, such as a change this person is making, it is left to the next request.
     async fn note_session(&mut self, id: SessionId, now: OffsetDateTime) -> Result<()> {
         sqlx::query(
             "UPDATE sessions SET
                 idle_seconds = greatest(idle_seconds,
                     floor(extract(epoch FROM $3 - last_seen_at))::integer),
                 last_seen_at = greatest(last_seen_at, $3)
-            WHERE person_id = $1 AND id = $2",
+            WHERE person_id = $1 AND id = (SELECT id FROM sessions
+                WHERE person_id = $1 AND id = $2 FOR NO KEY UPDATE SKIP LOCKED)",
         )
         .bind(self.person())
         .bind(id.as_uuid())
@@ -433,8 +469,16 @@ impl Tx<AsPerson> {
 /// Keeps others from beginning a session of this person or ending another of their memberships until
 /// the transaction ends. Two organizations can part with someone at the same moment, so the second
 /// waits until the first is done, and then sees it.
+///
+/// Whatever ends something of a person's begins with this, so that it waits only for what is under way,
+/// and not for all that comes after. See [`enabled`].
 pub(crate) fn hold(person: PersonId) -> Question<'static> {
-    sqlx::query_scalar("SELECT true FROM people WHERE id = $1 FOR UPDATE").bind(person.as_uuid())
+    sqlx::query_scalar(
+        "SELECT true FROM people, (SELECT
+            pg_advisory_xact_lock(hashtextextended($1::uuid::text, 0)) OFFSET 0) AS queue
+        WHERE id = $1 FOR UPDATE OF people",
+    )
+    .bind(person.as_uuid())
 }
 
 fn idle(row: &PgRow) -> Result<Duration, SqlError> {
@@ -953,6 +997,32 @@ mod tests {
         fixture.database.run(rules(5, a.organization)).await;
         let later = now + Duration::hours(6);
         assert_eq!(store.session([10; 32], later).await.unwrap(), None);
+    }
+
+    /// Whoever disables someone at the moment they sign in waits for that, and ends it too.
+    #[tokio::test]
+    async fn nobody_is_disabled_while_a_session_of_theirs_begins() {
+        let fixture = Fixture::create().await;
+        let (store, person, now) = (&fixture.store, fixture.a.member.person, now());
+        let mut tx = store.begin(AsPerson::new(person)).await.unwrap();
+        assert!(tx.hold_enabled().await.unwrap());
+        let id = person.as_uuid();
+        let disable = format!("UPDATE people SET disabled_at = now() WHERE id = '{id}'");
+        let begin = async {
+            fixture.database.until_one_waits().await;
+            let new = New {
+                proofs: vec![ProofRow::new(Proven::SignIn(SignedInBy::Passkey), now)],
+                belongs_to: tx.belongs_to().await.unwrap(),
+                replaces: None,
+            };
+            tx.create_session(&new, &[1; 32], now).await.unwrap();
+            tx.commit().await.unwrap();
+        };
+        tokio::join!(fixture.database.run(disable), begin);
+        let open = format!(
+            "SELECT count(*) FROM sessions WHERE person_id = '{id}' AND revoked_at IS NULL"
+        );
+        assert_eq!(fixture.database.value(open).await, "0");
     }
 
     #[tokio::test]

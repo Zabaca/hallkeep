@@ -107,9 +107,9 @@ pub use id::{
     OrganizationId, PersonId, RequestId, RoleId, SessionId, StepId,
 };
 pub use manage::{
-    App, AppChange, Failure, Grant, GrantFilter, Holder, Key, Listed, Made, Maker, Management,
-    Member, MemberFilter, Mention, NewApp, NewKey, ONCE_LASTS, OidcConnection, Once, Page, Ref,
-    Thing, Whoami, Words,
+    App, AppChange, Failure, Grant, GrantFilter, Holder, Key, Listed, MOST_KEYS,
+    MOST_KEYS_OF_AGENT, Made, Maker, Management, Member, MemberFilter, Mention, NewApp, NewKey,
+    ONCE_LASTS, OidcConnection, Once, Page, Ref, Thing, Whoami, Words,
 };
 pub use oidc::{
     ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp, Connections, NewCode,

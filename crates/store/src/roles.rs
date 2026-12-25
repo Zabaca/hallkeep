@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::access::role;
 use crate::error::{Error, Result};
 use crate::scope::{InOrganization, Tx};
-use crate::sessions::{enabled, hold, still_open};
+use crate::sessions::{hold, open_now};
 
 /// The member that a change is about.
 struct Whom {
@@ -84,6 +84,8 @@ impl Tx<InOrganization> {
             roles: whom.held,
         };
         self.record(by.actor(), &event).await?;
+        // Whoever leaves by themselves may end the session that they do it with.
+        self.confirm().await?;
 
         let mut tx = self.as_person(whom.person).await?;
         tx.part_with(by.organization(), now).await?;
@@ -117,9 +119,10 @@ impl Tx<InOrganization> {
     ///
     /// What it found holds until the change is saved, because the changes in an organization are made
     /// one at a time. So whoever has been told that a key, a role or a membership ended knows that
-    /// nothing more is saved by it. A person's session and whether they are disabled belong to no
-    /// organization, so those rows are held as well, and so are the key and its agent, for whatever
-    /// may end them by another way than this.
+    /// nothing more is saved by it. The key and its agent are held as well, for whatever may end them by
+    /// another way than this. A person's session and whether they are disabled belong to no
+    /// organization, and whoever ends one of those waits for no change. So they are looked at again
+    /// when this is saved, see [`Tx::confirm`].
     ///
     /// The order of the locks is the organization, the person, their session. Two organizations can
     /// still be in each other's way, when two people who belong to both end each other's memberships
@@ -135,9 +138,10 @@ impl Tx<InOrganization> {
                 .await?;
             match (by.actor(), by.through()) {
                 (Actor::Person(id), Through::Session { person, session })
-                    if self.ask_as(person, enabled(person)).await?
-                        && self.ask_as(person, still_open(person, session)).await? =>
+                    if self.is_enabled(person).await?
+                        && self.ask_as(person, open_now(person, session)).await? =>
                 {
+                    self.is_by(person, session);
                     let member = self.member(id).await?;
                     member.map(|by| by.held.last().copied().unwrap_or(Role::Member))
                 }
@@ -164,14 +168,16 @@ impl Tx<InOrganization> {
         .fetch_all(self.connection())
         .await?;
         for other in others {
-            let enabled =
-                sqlx::query_scalar("SELECT disabled_at IS NULL FROM people WHERE id = $1");
-            let person = PersonId::from_uuid(other);
-            if self.ask_as(person, enabled.bind(other)).await? {
+            if self.is_enabled(PersonId::from_uuid(other)).await? {
                 return Ok(true);
             }
         }
         Ok(false)
+    }
+
+    async fn is_enabled(&mut self, person: PersonId) -> Result<bool> {
+        let enabled = sqlx::query_scalar("SELECT disabled_at IS NULL FROM people WHERE id = $1");
+        self.ask_as(person, enabled.bind(person.as_uuid())).await
     }
 
     /// Someone whose membership here has not ended.
@@ -486,6 +492,23 @@ mod tests {
             assert_eq!(refused, NOT_PERMITTED, "{end}");
             database.run("DELETE FROM sessions").await;
         }
+    }
+
+    /// Whoever leaves the only organization they belong to is signed out by it, and it counts.
+    #[tokio::test]
+    async fn someone_leaves_by_themselves() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let now = OffsetDateTime::now_utc();
+        let by = decide_inside(store, a.admin.person, a.organization, a.admin.session, now);
+        let by = by.await.unwrap().unwrap();
+        let left = change(store, a.organization, &by, a.admin.membership, End).await;
+        assert_eq!(left, Ok(()));
+        let open = format!(
+            "sessions WHERE revoked_at IS NULL AND id = '{}'",
+            a.admin.session.as_uuid()
+        );
+        assert_eq!(count(&fixture, open).await, "0");
     }
 
     /// Two organizations part with someone at the same moment, and neither saw the other do it.

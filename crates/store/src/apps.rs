@@ -80,7 +80,8 @@ impl Tx<InOrganization> {
     }
 
     /// The app, which nobody else can change until this transaction ends. `version` is the one that is
-    /// expected, if any.
+    /// expected, if any. Signing in to the app goes on meanwhile and is not waited for, so that however
+    /// many do, it can be turned off.
     pub(crate) async fn app_to_change(
         &mut self,
         app: &Ref<AppId>,
@@ -89,7 +90,8 @@ impl Tx<InOrganization> {
         let (id, name) = id_and_name(app, AppId::as_uuid);
         // Reading comes after, so that it sees what whoever was waited for has saved.
         let id = sqlx::query_scalar(
-            "SELECT id FROM apps WHERE organization_id = $1 AND (id = $2 OR name = $3) FOR UPDATE",
+            "SELECT id FROM apps WHERE organization_id = $1 AND (id = $2 OR name = $3)
+            FOR NO KEY UPDATE",
         )
         .bind(self.organization())
         .bind(id)
@@ -142,14 +144,22 @@ impl Tx<InOrganization> {
     }
 
     pub(crate) async fn save_app(&mut self, app: &App, now: OffsetDateTime) -> Result<()> {
+        // On its own, because an update that names it, changed or not, waits for whoever signs in.
+        let rename =
+            "UPDATE apps SET name = $3 WHERE organization_id = $1 AND id = $2 AND name <> $3";
+        sqlx::query(rename)
+            .bind(self.organization())
+            .bind(app.id.as_uuid())
+            .bind(&app.name)
+            .execute(self.connection())
+            .await?;
         sqlx::query(
-            "UPDATE apps SET name = $3, title = $4, version = version + 1,
-                disabled_at = CASE WHEN $5 THEN NULL ELSE coalesce(disabled_at, $6) END
+            "UPDATE apps SET title = $3, version = version + 1,
+                disabled_at = CASE WHEN $4 THEN NULL ELSE coalesce(disabled_at, $5) END
             WHERE organization_id = $1 AND id = $2",
         )
         .bind(self.organization())
         .bind(app.id.as_uuid())
-        .bind(&app.name)
         .bind(&app.title)
         .bind(app.enabled)
         .bind(now)
