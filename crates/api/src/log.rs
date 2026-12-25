@@ -362,7 +362,7 @@ fn did(event: &Event) -> String {
         }
         Event::AppRequestRefused {
             app: one,
-            why,
+            why: fault,
             sent,
             allowed,
             ..
@@ -370,7 +370,7 @@ fn did(event: &Event) -> String {
             let of = one
                 .as_ref()
                 .map_or("an app that is not known".to_owned(), app);
-            let why = match why {
+            let why = match fault {
                 RequestFault::SomeoneElse => "it asked for someone else".to_owned(),
                 RequestFault::WayOfSignIn => "it insists on another way of signing in".to_owned(),
                 other => {
@@ -379,7 +379,11 @@ fn did(event: &Event) -> String {
                     format!("what it sent was wrong ({code})")
                 }
             };
-            let mut said = format!("was not signed in to {of}: {why}");
+            let not = match fault {
+                RequestFault::SignOutAddress | RequestFault::SignOutHint => "signed out by",
+                _ => "signed in to",
+            };
+            let mut said = format!("was not {not} {of}: {why}");
             if let Some(sent) = sent {
                 said.push_str(&format!(". It sent \"{sent}\""));
                 if !allowed.is_empty() {
@@ -727,6 +731,16 @@ mod tests {
                     allowed: vec!["phr".to_owned()],
                 },
                 "ops was not signed in to the app Wiki: it insists on another way of signing in. It sent \"mfa\", and may send \"phr\".",
+            ),
+            (
+                Event::AppRequestRefused {
+                    app: Some(app.clone()),
+                    why: RequestFault::SignOutHint,
+                    sign_in: None,
+                    sent: None,
+                    allowed: Vec::new(),
+                },
+                "ops was not signed out by the app Wiki: what it sent was wrong (sign out hint).",
             ),
             (opened(&[]), "ops was signed in to the app Wiki."),
             (

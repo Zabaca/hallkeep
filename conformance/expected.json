@@ -107,10 +107,56 @@
       "shows": "This app cannot sign you in yet",
       "why": "A person has to look at the picture. The registered address is only inside a request object, which Hallkeep does not take, and the one outside it is not registered. So it is the same page."
     },
-    "oidcc-refresh-token": {
-      "result": "SKIPPED",
-      "why": "Hallkeep gives no refresh tokens yet. Ticket 11 adds them and changes this."
-    },
+    "oidcc-refresh-token": "PASSED",
     "oidcc-ensure-request-with-valid-pkce-succeeds": "PASSED"
+  },
+  "oidcc-rp-initiated-logout-certification-test-plan": {
+    "oidcc-rp-initiated-logout-discovery-endpoint-verification": "PASSED",
+    "oidcc-rp-initiated-logout": "PASSED",
+    "oidcc-rp-initiated-logout-bad-post-logout-redirect-uri": {
+      "result": "REVIEW",
+      "shows": "The app could not sign you out here",
+      "why": "A person has to look at the picture. It is of the page that says so when the address to go back to is not one of the app's. Nothing was ended, and the browser went nowhere from it."
+    },
+    "oidcc-rp-initiated-logout-modified-id-token-hint": {
+      "result": "REVIEW",
+      "shows": "The app could not sign you out here",
+      "why": "A person has to look at the picture. It is of the page that says so when the ID token was changed. Nothing was ended, and the browser went nowhere from it."
+    },
+    "oidcc-rp-initiated-logout-no-id-token-hint": {
+      "result": "REVIEW",
+      "shows": "Sign in",
+      "why": "A person has to look at the picture. The suite would see an error page here, because nothing says who signs out. Hallkeep asks the person instead, as the standard lets it (RP-Initiated Logout, 2), and the picture was taken after they said yes: the page to sign in again, which begins with \"You are signed out\". It leads to no address of the app's, since nothing says which app sent it."
+    },
+    "oidcc-rp-initiated-logout-no-params": {
+      "result": "REVIEW",
+      "shows": "Sign in",
+      "why": "A person has to look at the picture. Any page can send a browser here, so the person was asked first, and the picture was taken after they said yes: the page to sign in again, which begins with \"You are signed out\"."
+    },
+    "oidcc-rp-initiated-logout-no-post-logout-redirect-uri": {
+      "result": "REVIEW",
+      "shows": "You are signed out",
+      "why": "A person has to look at the picture. The ID token says who signs out, so nobody was asked, and without an address the last page is Hallkeep's."
+    },
+    "oidcc-rp-initiated-logout-no-state": "PASSED",
+    "oidcc-rp-initiated-logout-only-state": {
+      "result": "REVIEW",
+      "shows": "Sign in",
+      "why": "A person has to look at the picture. As without any parameters: the person was asked first, and the picture was taken after they said yes: the page to sign in again, which begins with \"You are signed out\"."
+    },
+    "oidcc-rp-initiated-logout-query-added-to-post-logout-redirect-uri": {
+      "result": "REVIEW",
+      "shows": "The app could not sign you out here",
+      "why": "A person has to look at the picture. An address is compared as a whole, so one with something added is not one of the app's. Nothing was ended, and the browser went nowhere from it."
+    },
+    "oidcc-rp-initiated-logout-bad-id-token-hint": {
+      "result": "REVIEW",
+      "shows": "The app could not sign you out here",
+      "why": "A person has to look at the picture. It is of the page that says so when the ID token is none of Hallkeep's. Nothing was ended, and the browser went nowhere from it."
+    }
+  },
+  "oidcc-backchannel-rp-initiated-logout-certification-test-plan": {
+    "oidcc-backchannel-logout-discovery-endpoint-verification": "PASSED",
+    "oidcc-backchannel-rp-initiated-logout": "PASSED"
   }
 }

@@ -15,7 +15,10 @@ services:
       GF_SERVER_ROOT_URL: http://localhost:${GRAFANA_PORT:-3000}
       GF_AUTH_GENERIC_OAUTH_ENABLED: "true"
       GF_AUTH_GENERIC_OAUTH_NAME: Hallkeep
-      GF_AUTH_GENERIC_OAUTH_SCOPES: openid profile email groups
+      # With `offline_access` it gets a refresh token, and asks Hallkeep again every five minutes
+      # whether the person may still be there.
+      GF_AUTH_GENERIC_OAUTH_SCOPES: openid profile email groups offline_access
+      GF_AUTH_GENERIC_OAUTH_USE_REFRESH_TOKEN: "true"
       GF_AUTH_GENERIC_OAUTH_USE_PKCE: "true"
       # Where the browser goes. The rest Grafana asks by itself, from one container to the other.
       # With an https address that both reach, all of them begin with that.
