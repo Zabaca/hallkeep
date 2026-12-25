@@ -62,7 +62,7 @@ Before it was measured, a first plan of that size was refused after 8 s. Postgre
 - *Without `allow_remove`* a list in a file adds and never takes away, and the plan says what stays. What the file does not name any more is no longer set by it.
 - *The secrets are sent when planning,* and only their hashes kept. One that is the same as before is no change.
 - *An organization's short name* is not changed by a file. It says which one the file is for.
-- *That something is marked cannot be asked for* without an answer about the change, so a failing question about files stops no change; it is logged.
+- *When it cannot be found out which file sets something,* the change is made all the same, without the warning.
 
 **Left**
 
