@@ -880,4 +880,10 @@ async fn an_app_is_opened_to_another_organization_with_the_command_alone() {
     has(&said, "hallkeep app from-others");
     ours.types(&make).good();
     ours.types(&close).good();
+    ours.types(&make).good();
+    let offered = theirs.types("offer list").good();
+    let offer = offered.split_whitespace().last().unwrap().to_owned();
+    theirs.types(&format!("offer refuse {offer}")).good();
+    let said = ours.types(&make).bad(6, "offer_refused_lately");
+    has(&said, "It can be offered again from ");
 }

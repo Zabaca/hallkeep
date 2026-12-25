@@ -14,6 +14,10 @@ _Avoid_: User, account, identity
 The boundary everything belongs to: its members, apps, rules and look. For company login it is the company; for app login it is a business that uses the app.
 _Avoid_: Tenant, realm, workspace, company (for the record)
 
+**Short name**:
+What something is called in addresses and commands, such as `wiki`. That of an organization is unique in the installation and public: anyone may learn that one is in use. Its title is not, and is told only to those it deals with.
+_Avoid_: Slug, handle, key
+
 **Membership**:
 A person's place in one organization, holding their roles there. Ending it ends their access through that organization and leaves the person's other memberships alone.
 _Avoid_: Account, seat
