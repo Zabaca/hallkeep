@@ -4,7 +4,7 @@
 
 **Read:** ADR 0002, `docs/design.md`.
 
-**Owns:** its modules in `api`, `signin` and `store`; the mail sender; refusals R12, R14, R19 as far as invitations go.
+**Owns:** `invitations.rs` in `core`, `store`, `api` and `signin`, with its own templates; `mail.rs` in `core`, `store`, `api` and `hallkeep`; `people.rs` in `store`, `api` and `cli`; in `hallkeep`: `jobs/letters.rs`, `links.rs`, `tests/setup.rs`, `tests/parts/mail_and_invitations.rs`; `examples/`; refusals R12, R14, R19 as far as invitations go. That someone verifies an address with a code is 12's, and here is only the link in an invitation and the operator's word.
 
 ## Build
 

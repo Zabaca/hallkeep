@@ -4,7 +4,7 @@
 
 **Read:** ADRs 0004, 0007; `docs/research/architecture-from-rivals.md` section 4; `docs/research/proving-it.md`.
 
-**Owns:** `crates/front-check`, its modules in `store` and `api`, examples under `docs/front-check`; refusals R15, R16.
+**Owns:** `crates/front-check`; `front_check.rs` in `core`, `store`, `api` and `cli`; `crates/hallkeep/tests/parts/front_check.rs`; examples under `docs/front-check`, `.github/workflows/containers.yml`, `scripts/test-containers`; refusals R15, R16.
 
 ## Build
 

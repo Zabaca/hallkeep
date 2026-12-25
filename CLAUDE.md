@@ -31,6 +31,8 @@ This program decides who gets in, so a mistake here is rarely visible.
 
 - The build is led by `.claude/agents/lead.md`; `builder.md` and `reviewer.md` beside it say how a ticket is built and reviewed.
 - Change code on a branch in its own worktree. A change to how anyone signs in, or to how organizations are kept apart, is reviewed by an agent that did not write it.
+- A ticket's spec names the files that are its own (**Owns**). A migration has the ticket's number: `0011_` for 11, `0010_` for 10b.
+- **What is made is made again, never merged by hand.** Whoever merges second takes either side of `docs/api/openapi.json` and `console/src/api/schema.ts`, then runs `HALLKEEP_WRITE=1 cargo test -p hallkeep --test api description` and `HALLKEEP_WRITE=1 scripts/test-api-types`, in this order.
 - Moving or renaming something repoints every use and deletes the old path in the same change.
 - **This repository is public**, history included. No file or commit message names a real person, client, company that uses it, private host or private record: say "the owner". Other login products may be named.
 - No em dashes, in docs, messages, screens or commits.

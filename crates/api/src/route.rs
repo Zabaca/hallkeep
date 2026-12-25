@@ -29,7 +29,7 @@ use crate::caller::{self, Caller};
 use crate::description::Shape;
 use crate::fields::{Fields, Read, shortened, unknown_field, wrong};
 use crate::problem::{Code, Fault, MOST_FAULTS, Problem};
-use crate::{App, Storage, json, me, rules};
+use crate::{App, Storage, approvals, json, me, plans, rules};
 
 /// Under the server's own limit, so that whoever waits is told in the form they can read.
 const ANSWERED_WITHIN: Duration = Duration::from_secs(15);
@@ -278,7 +278,15 @@ impl<S: Storage> Route<S> {
             version,
             now,
         };
-        run(call).await
+        if self.method == Method::GET {
+            return run(call).await;
+        }
+        if let Some(waits) = approvals::waits(self.id, &call).await? {
+            return Ok(waits);
+        }
+        let warning = plans::warning(self.id, &call).await?;
+        let answer = run(call).await?;
+        Ok(Answer { warning, ..answer })
     }
 
     /// The parameters, of which each is one that the route declares and is there once.
@@ -598,6 +606,8 @@ pub struct Answer {
     version: Option<i64>,
     /// Whether the same request had done it before.
     before: bool,
+    /// That a file sets what was changed here, so that the next plan changes it back.
+    warning: Option<HeaderValue>,
 }
 
 impl Answer {
@@ -607,6 +617,7 @@ impl Answer {
             body: serde_json::to_string(shown),
             version: None,
             before: false,
+            warning: None,
         }
     }
 
@@ -649,6 +660,9 @@ impl IntoResponse for Answer {
         }
         if self.before {
             headers.insert("idempotent-replay", HeaderValue::from_static("true"));
+        }
+        if let Some(warning) = self.warning {
+            headers.insert("hallkeep-warning", warning);
         }
         response
     }

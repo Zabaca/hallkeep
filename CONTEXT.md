@@ -36,6 +36,10 @@ _Avoid_: Superuser, root
 **Auditor**:
 A member whose role lets them read all of their organization and change nothing.
 
+**Helper**:
+A member whose role lets them read all of their organization, and start a **recovery** for someone else. They never see its link.
+_Avoid_: Support, help desk
+
 **Operator**:
 Whoever runs the installation: its machine, database and updates. An operator need not belong to any organization in it.
 _Avoid_: Admin, superuser
@@ -76,6 +80,14 @@ An admin trying an app's connection before anyone depends on it, shown step by s
 **Access**:
 Whether a member may sign in to an app, granted to them directly or through a group.
 _Avoid_: Assignment, binding, policy
+
+**Offer**:
+An organization's wish to open one of its apps to another organization. It takes effect when an admin there says yes.
+_Avoid_: Sharing, invitation (which is for a person)
+
+**Launch address**:
+Where a person's own page of apps leads for an app.
+_Avoid_: Home page, app URL
 
 ### Signing in
 
@@ -122,6 +134,10 @@ _Avoid_: Reset (an admin cannot reset another person)
 **Pending request**:
 What someone was on their way to when they were asked to sign in, kept until they are there. Only the browser it was made for can go on with it.
 _Avoid_: Return address, flow, transaction
+
+**Try**:
+One attempt at something by someone who has not shown who they are, such as a password, a code or a link. Tries are counted, and after too many the next one has to wait.
+_Avoid_: Login attempt, rate limit hit
 
 **Session**:
 A person's signed-in state with Hallkeep in one browser. An app keeps a session of its own, which can outlast it.
@@ -173,6 +189,14 @@ _Avoid_: Master key, cookie key
 **Signing key**:
 What the issuer signs with, so that an app can tell a token is Hallkeep's. One is active; the next is published before it signs, and a retired one until what it signed has ended.
 _Avoid_: Key (alone, which is an agent's), certificate
+
+**Job**:
+Work that is done after the answer, and again when it fails, such as sending a letter or telling an app that someone signed out.
+_Avoid_: Task, queue message
+
+**Letter**:
+One mail that Hallkeep sends to a person.
+_Avoid_: Notification, message
 
 **Configuration file**:
 Text that says how part of an organization should be set up. What it sets is **managed**, and the console says which file manages it.

@@ -4,7 +4,7 @@
 
 **Read:** ticket 10's result, the results of 05b and 06, ADR 0007, refusal R25.
 
-**Owns:** the module for tries in `store`, the rows of waiting requests and passkey first steps, the look-up of keys, `crates/hallkeep/src/server.rs`. Two reviewers, because it decides who is let in under attack.
+**Owns:** in `core` and `store`: `tries.rs`, `waiting.rs`; in `store`: `keys.rs`, `turns.rs`, `tests/busy.rs`; in `api`: `caller.rs`, `limits.rs`; `crates/signin/src/tries.rs`; in `hallkeep`: `server.rs`, `proxies.rs`; refusals R20, R25. The way to end every key of a person or an organization goes into `approvals.rs` of `core` and `store`, where 17 goes on. The calls at each place that takes a try are there (ticket 10's result). Two reviewers, because it decides who is let in under attack.
 
 ## Build
 

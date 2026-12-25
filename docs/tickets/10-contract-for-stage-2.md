@@ -26,3 +26,56 @@
 ## Done when
 
 `scripts/check` passes with the empty modules in place, every table is in the tests that walk the walls, and each of 10b to 18 can name the files that are its own: write that list into this ticket's Result, and into each spec's **Owns** where it differs.
+
+## Result
+
+**Built**
+
+- *Migration 0007,* a part for each ticket: `tries`, `email_codes`, `first_steps`, `invitation_groups`, `mail_settings`, `app_offers`, `front_checks`, `front_sessions`, `plans`, `managed`, `approvals`, `key_apps`, `sign_in_steps`, and columns on what was there. Each table has its walls, its rights and its rows in the tests that walk them. `jobs`, `second_steps`, `invitations` and `refresh_tokens` were there since 02. A ticket that misses something adds a migration with its own number.
+- *A module for each ticket* in `core`, `store`, `api` and `cli`, already listed: its trait, its failures, its routes, its commands, its share of the walk through the changes, and its part of the tests that walk the API (`hallkeep/tests/parts`). A command stands beside the others by itself.
+- *The crates* `front-check`, `config` and `mcp`, empty and mounted. The jobs, the pages and the API get the key ring, and the jobs also the signing keys, the mailer and what may be asked of apps.
+- *The audit log's kinds* for all of the stage, each with its sentence, and on an entry the key, the plan and the approval it was made with.
+- *One call where several tickets would have met:* `may_try` wherever a stranger tries something, `keep_request` with where they come from and who is signed in, `tell_apps_of_ends` at the end of every change that takes something away, `waits` and `warning` before every change through the API.
+- *The walk through the store's changes* (`store/src/changes.rs`): it makes each one, and fails when one that writes a taking away did not go through `take_away`, or when a change in the source is not among them. Broken by hand once (`remove_grant` through `change`): it failed.
+- *From the review of 03:* rules that nobody can meet are refused by the database, and where they are there already they close their own organization only, with the usual rules in their place for everything else. The scan for `Acting::operator` reads all of each file but the bodies of test modules. A session begun with the outside login of an organization that the person left is refused as `NotAMember`.
+
+**Lets everything through, or does nothing, until its ticket.** Each is marked in capitals where it is.
+
+| Where | Until then | Ticket |
+|---|---|---|
+| `store/src/tries.rs` | every try is looked at | 10b |
+| `store/src/waiting.rs` | one network can take all the places for waiting requests, and `network` stays empty | 10b |
+| `hallkeep/src/proxies.rs` | no proxy is believed, so behind one everybody has one address | 10b |
+| `store/src/jobs.rs`, `hallkeep/src/jobs.rs` | no job is taken | 11 |
+| `store/src/tokens.rs` (`tell_apps_of_ends`), `hallkeep/src/jobs/sign_out.rs`, `outgoing.rs` | no app is told that someone signed out | 11 |
+| `offline_access`, `outlasts_sign_out`, `tell_sign_out_address` of an app | saved and shown, and nothing comes of them | 11 |
+| `hallkeep/src/jobs/recovery.rs` | no recovery is sent. The role `helper` can be given and only reads | 12 |
+| `hallkeep/src/mail.rs`, `jobs/letters.rs` | no letter is sent | 13 |
+| `launch_address` of an app | saved and shown, and the page of apps does not link to it | 14 |
+| `api/src/plans.rs` (`warning`) | nobody is told that a file sets what they change | 16 |
+| `api/src/approvals.rs` (`waits`) | an agent does at once whatever its role may | 17 |
+
+**Whose files.** The list of each ticket is its **Owns**. Within a wave no file is in two of them. What more than one has to touch all the same:
+
+- `docs/api/openapi.json` and `console/src/api/schema.ts` are made again (`CLAUDE.md`).
+- `core/src/tries.rs`, `api/src/problem.rs` (`codes!`), `signin/src/steps.rs` and `remove_expired` in `store/src/signin.rs` have a section for each ticket that adds to them.
+- `docs/refusals.md`: a row has one owner in each wave.
+
+**Decided here**
+
+- *Mail about how a person signs in goes only through the operator's server.* An organization's own server carries its invitations. Otherwise an admin could name a server of theirs and read the recovery links of someone who belongs to other organizations too.
+- *An app behind a front check has an OpenID Connect connection like any other,* and the front check is what signs in to it. So there is one way to an app and one decision.
+- *An app is told of a sign-out at `tell_sign_out_address`,* so that it is not taken for the address at which people sign out of Hallkeep.
+- *Hashing passwords and checking six digits live in `keys`,* with `argon2`, `bcrypt` and `totp-rs`. `bcrypt` is only for hashes that 36 brings.
+- *Six digits sent by email are sealed, not hashed:* whoever reads the table could try the million there are.
+- The traits of 11 to 18 are empty. Each ticket gives its own the methods it needs.
+- `deny.toml` allows the license `0BSD`, which asks for nothing (`quoted_printable`, by `lettre`).
+
+**Made one:** which page may send a form (`api`, `signin`), the cookie that a waiting request is found by (`oidc`, `console`), who holds the signing keys (`hallkeep`, `oidc`).
+
+**Left**
+
+- `oidc`, `console`, `signin` and `api` each have a few lines of their own that read and set cookies.
+- `give_role`, `take_role` and `end_membership` on `Tx` can be called from any transaction. 13, 14, 17 and 34 make their changes with `Store::take_away`. The walk notices when they do not, once they have written their share of it.
+- A stricter rule is not counted as taking something away, so it waits in line with the other changes.
+- What is only asked for, such as a passkey or a sign-in, never counts as a good try. 10b sets the limits so that an office with one address is not held up.

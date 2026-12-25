@@ -4,7 +4,7 @@
 
 **Read:** ADR 0006.
 
-**Owns:** `crates/config`, its modules in `api`, `cli` and `store`, the JSON Schema; refusal R27.
+**Owns:** `crates/config` with the JSON Schema; `plans.rs` in `core`, `store` and `api`, `config_files.rs` in `cli`; `crates/hallkeep/tests/parts/plans.rs`; refusal R27. That a file sets what someone changes elsewhere is said from `warning` in `api/src/plans.rs`, which every change passes.
 
 ## Build
 

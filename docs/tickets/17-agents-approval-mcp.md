@@ -4,7 +4,7 @@
 
 **Read:** ADR 0006; the Model Context Protocol's authorization specification, as it stands today.
 
-**Owns:** `crates/mcp`, its modules in `api`, `cli` and `store`; refusal R26.
+**Owns:** `crates/mcp`; `approvals.rs` in `core`, `store`, `api` and `cli`; `keys.rs` in `store` and `api`; `roles.rs` in `core`, `manage.rs` in `store`, `route.rs` in `api`, the commands for keys in `cli/src/commands.rs` and `run.rs`; `crates/hallkeep/tests/parts/approvals.rs`; refusal R26. Whether a change waits is asked from `waits` in `api/src/approvals.rs`, which every change passes. That it is made only when it may is held in the store.
 
 ## Build
 

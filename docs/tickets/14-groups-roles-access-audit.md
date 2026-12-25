@@ -4,7 +4,7 @@
 
 **Read:** ADRs 0002, 0005, 0006; ticket 05's result.
 
-**Owns:** its modules in `api`, `cli` and `store`; refusals R17, R19, R21 as far as they are changed.
+**Owns:** `organization.rs` in `core`, `store`, `api` and `cli`; in `core`: `roles.rs`, `rules.rs`, `access.rs`, `audit.rs`, `record.rs`, `manage.rs`; in `store`: `home.rs`, `roles.rs`, `groups.rs`, `grants.rs`, `apps.rs`, `audit.rs`, `access.rs`, `manage.rs`; in `api`: `apps.rs`, `groups.rs`, `access.rs`, `log.rs`; in `cli`: `commands.rs`, `run.rs`, `shown.rs`; `signin/templates/apps.html`; in `hallkeep/tests`: `api.rs`, `cli.rs`, `parts/organization.rs`; refusals R17, R19, R21 as far as they are changed.
 
 ## Build
 
