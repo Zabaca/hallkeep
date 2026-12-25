@@ -16,6 +16,8 @@ use hallkeep_keys::{RandomToken, TokenKind};
 use serde_json::Value;
 use support::{ISSUER, Server, command};
 use tempfile::TempDir;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 
 /// Whoever types: a home folder of their own, and what they have set.
 struct Someone {
@@ -481,6 +483,57 @@ fn no_server_keeps_the_command_reading() {
         let someone = Someone::with(&address, "hk_key_hunter2");
         someone.types("app list").bad(1, "not_hallkeep");
     }
+}
+
+/// The program itself, with one thread that answers. If that one read the file, nobody else would be
+/// answered from the last byte of it to its answer. So this counts who is, and compares no times.
+#[tokio::test]
+async fn others_are_answered_while_a_file_is_read() {
+    let mut server = Server::start().await;
+    server.set_up().await;
+    let key = owner_key(&server);
+    server.stop();
+    server.threads = Some(1);
+    server.start_again();
+
+    let me = reqwest::Client::new().get(format!("{}/api/v1/me", server.base));
+    let me = me.bearer_auth(&key).send().await.unwrap();
+    let me: Value = me.json().await.unwrap();
+    let id = me["organizations"][0]["id"].as_str().unwrap();
+    let apps =
+        (0..12_000).map(|app| format!("[apps.a{app}.front_check]\nhost = \"a{app}.a.example\"\n"));
+    let text = format!("{}[elsewhere]\n", apps.collect::<String>());
+    let body = serde_json::json!({ "file": "a.toml", "text": text }).to_string();
+    let (most, last) = body.split_at(body.len() - 1);
+    let address = server.base.trim_start_matches("http://");
+    let head = format!(
+        "POST /api/v1/organizations/{id}/plans HTTP/1.1\r\nhost: {address}\r\nauthorization: Bearer {key}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        body.len()
+    );
+    let mut plans = TcpStream::connect(address).await.unwrap();
+    plans.write_all(head.as_bytes()).await.unwrap();
+    plans.write_all(most.as_bytes()).await.unwrap();
+    let mut browser = server.browser();
+    // By then it has all but the last of it, and knows who asks.
+    for _ in 0..20 {
+        assert_eq!(browser.get("/sign-in").await.status, 200);
+    }
+    plans.write_all(last.as_bytes()).await.unwrap();
+    let answer = tokio::spawn(async move {
+        let mut answer = String::new();
+        plans.read_to_string(&mut answer).await.unwrap();
+        answer
+    });
+    let mut answered = 0;
+    while !answer.is_finished() {
+        assert_eq!(browser.get("/sign-in").await.status, 200);
+        answered += 1;
+    }
+    let answer = answer.await.unwrap();
+    println!("{answered} were answered before the file");
+    assert!(answer.contains("\"code\":\"file_wrong\""), "{answer}");
+    // One is on its way already when the file is whole, and one when its answer is.
+    assert!(answered > 10, "only {answered} were answered meanwhile");
 }
 
 /// Nothing is advised that the command does not take.
