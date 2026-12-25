@@ -1087,6 +1087,8 @@ pub(crate) mod tests {
             ends_during_a_change(End::Membership),
             ends_during_a_change(End::Disabled),
             ends_during_a_change(End::SignedOut),
+        );
+        tokio::join!(
             ends_during_a_change(End::MakersRole),
             ends_during_a_change(End::MakersMembership),
             ends_during_a_change(End::MakerDisabled),
