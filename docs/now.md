@@ -6,7 +6,7 @@ Rewritten by the lead at each step. Git wins where they disagree.
 
 | Ticket | Branch | Worktree | Agent | State |
 |---|---|---|---|---|
-| 10b | `10b-limits`, PR 19 | `../hallkeep-wt/10b` | hk-b10b, second and last fix round, on top of bea6473 (a real fault behind the failed timing tests: on a slow server round one turned people away; they wait their whole patience again). hk-r10b-2 has not seen bea6473: its third look covers that too. Both first blockers held as fixed. hk-r10b-2 holds for one: keys that have ended get past the counting and delay an admin's end. Also: the timing tests in `busy.rs` come out of the mutants, for all tickets. Then hk-r10b-2 looks a third time at that point | fixing |
+| 10b | `10b-limits`, PR 19 at 6cefedb | `../hallkeep-wt/10b` | fix round two done by hk-b10b, main with 14 is in it; it finishes the mutants, pushes once more and marks it ready. hk-r10b-2 looks a third time: ended keys, keys that a copy has not seen yet, whether a failed count lets anyone guess for nothing | third look |
 | 11 | `11-oidc-complete`, PR 18 at 54a8161 | `../hallkeep-wt/11` | hk-b11, third and last fix round: the owner said yes to it on 2026-12-25, for the two points under Held. In the same push: main (14), five small points on jobs and the specs of 12 and 13, shards 9 and 11 of the mutants. Then hk-r11-1 looks at the two points | fixing |
 | 16 | `16-files` | `../hallkeep-wt/16` | hk-b16; migration 0012 if it needs one; begun early, since it needs only 14; two reviewers (it changes everything at once) | building |
 
