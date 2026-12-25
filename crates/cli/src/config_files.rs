@@ -5,7 +5,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand};
-use hallkeep_config::{EXAMPLE, Faults, File, Kept, LONGEST, SecretRef, schema};
+use hallkeep_config::{EXAMPLE, Faults, File, Kept, LONGEST, SecretKind, SecretRef, schema};
 use serde_json::{Map, Value, json};
 
 use crate::place::Place;
@@ -134,18 +134,31 @@ pub async fn run(
             let answer = server().await?.ask(Ask::get(&["export"])).await?;
             // Not cleaned: a line break belongs to it, and the server writes nothing in it that a
             // terminal obeys. What is no Hallkeep could.
-            let text = answer.get("text").and_then(Value::as_str);
-            let text = text.map(printable).unwrap_or_default();
+            let whole = answer.get("text").and_then(Value::as_str);
+            let whole = whole.map(printable).unwrap_or_default();
             let Some(file) = file else {
-                return Ok(Said::new(answer, |_| text.trim_end().to_owned()));
+                return Ok(Said::new(answer, |_| whole.trim_end().to_owned()));
             };
-            write_new(file, &text)?;
+            write_new(file, &whole)?;
             let shown = shown(file);
             let answer = json!({ "file": shown, "files": answer.get("files") });
-            Ok(Said::new(answer, |_| {
-                format!(
-                    "Wrote the organization to {shown}. Planned as it is, it changes nothing: \"hallkeep plan {shown}\"."
-                )
+            let own = name_of(file);
+            Ok(Said::new(answer, |answer| {
+                let others = items(answer, "/files").iter().map(|one| text(one, ""));
+                let others: Vec<_> = others.filter(|other| *other != own).collect();
+                let begins = format!("Wrote the organization to {shown}.");
+                match others.as_slice() {
+                    [] => format!(
+                        "{begins} Planned as it is, it changes nothing: \"hallkeep plan {shown}\"."
+                    ),
+                    [other] => format!(
+                        "{begins} The file {other} sets some of it already, and only one file can. If this one is to take its place, plan it with --takes-over {other}."
+                    ),
+                    others => format!(
+                        "{begins} These files set parts of it already, and only one file can set a thing: {}. Take out of this one what they have.",
+                        others.join(", ")
+                    ),
+                }
             }))
         }
     }
@@ -321,21 +334,27 @@ impl PlanToMake {
         one: &SecretRef,
         variable: &dyn Fn(&str) -> Option<String>,
     ) -> Result<String, (String, &'static str)> {
-        const MAKE: &str =
-            "Put the secret there. \"hallkeep new-secret\" makes one without a server.";
+        let make = match one.kind {
+            SecretKind::App => {
+                "Put the app's secret there. \"hallkeep new-secret app\" makes one without a server."
+            }
+            SecretKind::ProxyKey => {
+                "Put the proxy's key there. \"hallkeep new-secret proxy\" makes one without a server."
+            }
+        };
         match &one.from {
             Kept::Variable(name) => {
                 let set = variable(name).map(|secret| secret.trim().to_owned());
                 set.filter(|secret| !secret.is_empty()).ok_or_else(|| {
                     let detail = format!("The variable {name} is not set where this runs.");
-                    (detail, MAKE)
+                    (detail, make)
                 })
             }
             Kept::File(path) => {
                 // From the folder of the file that refers to it, wherever this runs.
                 let folder = self.file.parent().unwrap_or(Path::new(""));
                 let whole = folder.join(path);
-                let fault = |why: &str| (format!("{} {why}.", shown(&whole)), MAKE);
+                let fault = |why: &str| (format!("{} {why}.", shown(&whole)), make);
                 let opened = std::fs::File::open(&whole);
                 let opened =
                     opened.map_err(|error| fault(&format!("could not be read: {error}")))?;

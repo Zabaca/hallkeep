@@ -736,7 +736,10 @@ impl Work<'_> {
             changes: without_own(changes, host.map(|host| host.is.as_str())),
             ..entry(Does::Add, Kind::App, at.to_owned(), &new.name, &new.title)
         };
-        if !public && wanted.secret.is_none() {
+        // One that has only a front check never shows a secret.
+        let own = wanted.redirect_addresses.as_ref();
+        let signs_in = own.is_some_and(|own| !own.is.is_empty());
+        if !public && signs_in && wanted.secret.is_none() {
             self.tells.without_secret.push(new.name.clone());
         }
         self.is.apps.insert(id, there);
@@ -1347,6 +1350,12 @@ impl Work<'_> {
             let after = is.map(|app| openers(&self.is, &self.is.rules, app, now));
             let (before, after) = (before.unwrap_or_default(), after.unwrap_or_default());
             let name = is.or(was).map(|app| app.row.name.clone());
+            if let (None, Some(new)) = (was, is)
+                && after.is_empty()
+                && new.row.disabled_at.is_none()
+            {
+                self.tells.without_access.push(new.row.name.name.clone());
+            }
             // What was read to know this counts as well.
             let groups = was
                 .into_iter()

@@ -132,11 +132,35 @@ fn a_first_file_says_all_that_it_makes() {
         effects(&tells),
         ["docs gain cy di", "wiki gain bo cy di ed"]
     );
-    assert_eq!(tells.without_secret, ["docs"]);
+    assert!(tells.without_secret.is_empty() && tells.without_access.is_empty());
     assert!(tells.without_proxy_key.is_empty());
     assert_eq!(
         (tells.takes_up, tells.takes_away, tells.needs_owner),
         (5, false, false)
+    );
+}
+
+/// What was forgotten is told, and only where it matters.
+#[test]
+fn a_new_app_without_access_or_a_secret_is_told() {
+    let new = |more: &str| {
+        let text =
+            format!("[apps.new]\nredirect_addresses = [\"https://new.example.com/\"]\n{more}");
+        let tells = plan(&small(), &wanted(&text)).tells;
+        (tells.without_access.len(), tells.without_secret.len())
+    };
+    assert_eq!(new(""), (1, 1));
+    assert_eq!(new("access = [\"staff\"]"), (0, 1));
+    // An empty group opens nothing.
+    assert_eq!(new("access = [\"none\"]\n[groups.none]"), (1, 1));
+    assert_eq!(new("enabled = false"), (0, 1));
+    assert_eq!(new("public = true"), (1, 0));
+    assert_eq!(new("secret = { variable = \"NEW\" }"), (1, 0));
+    let checked = "[apps.new.front_check]\nhost = \"new.example.com\"";
+    let tells = plan(&small(), &wanted(checked)).tells;
+    assert_eq!(
+        (tells.without_secret.len(), tells.without_proxy_key.len()),
+        (0, 1)
     );
 }
 
@@ -810,7 +834,9 @@ host = "pages.example.com"
 refuse_sent_headers = false
 "#;
     let planned = plan(&nothing(), &wanted(text));
-    assert_eq!(planned.tells.without_secret, ["pages"]);
+    // It shows its secret to nobody.
+    assert!(planned.tells.without_secret.is_empty());
+    assert_eq!(planned.tells.without_access, ["pages"]);
     assert_eq!(planned.tells.without_proxy_key, ["pages"]);
     assert!(planned.tells.effects.is_empty(), "it is off");
     let is = apply(&nothing(), &wanted(text));

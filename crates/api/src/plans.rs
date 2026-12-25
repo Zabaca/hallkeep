@@ -322,7 +322,7 @@ impl PlanShown {
             notes.push(Note::new(
                 "not_removed",
                 format!("{things} there and not in the file. Nothing of that is removed."),
-                "To remove all that is in \"left\", make the plan again with \"allow_remove\".",
+                "To remove it, make the plan again with \"allow_remove\".",
             ));
         }
         if !tells.lets_go.is_empty() {
@@ -333,6 +333,21 @@ impl PlanShown {
                     tells.lets_go.join(", ")
                 ),
                 "To remove them, make this plan again with \"allow_remove\" before you apply it. Afterwards they are only removed by themselves.",
+            ));
+        }
+        let of_rules = |entry: &PlanEntry| entry.kind == hallkeep_core::Kind::SignInRules;
+        if tells.changes.iter().any(of_rules) {
+            notes.push(Note::new(
+                "rules_count_at_once",
+                "The sign-in rules count for everyone at once, also for those who are signed in. Whoever has not signed in as they ask does so before they open anything, and whoever has no such way cannot.",
+                "When a way to sign in goes or a second step is asked for, tell people before you apply this, so that they add what they need.",
+            ));
+        }
+        for app in &tells.without_access {
+            notes.push(Note::new(
+                "nobody_can_open",
+                format!("Nobody can open the app {app} yet."),
+                "Say who can in the file, with \"access\" in the app, such as access = [\"staff\"].",
             ));
         }
         for app in &tells.without_secret {
@@ -635,9 +650,13 @@ fn of_file(fault: hallkeep_config::Fault) -> Fault {
 }
 
 fn in_file(faults: Vec<Fault>, count: usize) -> Problem {
+    let problem = Problem::first_faults(faults, count);
     Problem {
         code: Code::FileWrong,
-        ..Problem::first_faults(faults, count)
+        detail: problem
+            .detail
+            .replace("wrong with it", "wrong with the file"),
+        ..problem
     }
 }
 
@@ -702,7 +721,7 @@ pub async fn warning<S: Storage>(
             })
             .collect();
         format!(
-            "The configuration file {file} sets this. The next plan of that file changes it back, unless the file says the same."
+            "The configuration file {file} sets this. Change it there as well: the next plan of that file changes back whatever it says otherwise."
         )
     });
     Ok(warns.and_then(|text| HeaderValue::from_str(&text).ok()))

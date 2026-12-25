@@ -515,6 +515,9 @@ pub struct Tells {
     pub takes_up: usize,
     /// What the file set before and does not name, which no file sets from then on.
     pub lets_go: Vec<String>,
+    /// New apps that nobody can open yet, though they are on.
+    #[serde(default)]
+    pub without_access: Vec<String>,
     /// Apps that get a secret which nobody knows, and their front checks a key.
     pub without_secret: Vec<String>,
     pub without_proxy_key: Vec<String>,
