@@ -2503,6 +2503,13 @@ pub(crate) mod tests {
         given.unwrap();
         let removed = store.remove_app_role(&by_a, &app, &viewer, None).await;
         removed.unwrap();
+        // What takes nothing from them is not told there.
+        let change = AppChange {
+            title: Some("Other".to_owned()),
+            ..AppChange::default()
+        };
+        let renamed = store.change_app(&by_a, &app, None, &change, now()).await;
+        assert_eq!(renamed.unwrap().title, "Other");
         turn(false).await;
         turn(false).await;
         turn(true).await;
@@ -2512,6 +2519,36 @@ pub(crate) mod tests {
         let system = |kind: &str| format!("org-b {kind} system - no key");
         let expected = ["app_role_removed", "app_changed", "app_closed_to"].map(system);
         assert_eq!(told, expected);
+    }
+
+    /// Another organization gives access with a role at the moment that the role is removed. It loses that
+    /// again, and its log says so.
+    #[tokio::test]
+    async fn access_given_with_a_role_while_it_is_removed_is_told_of() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        fixture
+            .open_app(a.app, a.organization, b.organization)
+            .await;
+        let by = inside(store, a, &a.admin).await;
+        let (app, editor) = (Ref::Id(a.app), Ref::Id(a.app_role));
+        let mut gives = fixture.database.superuser().await;
+        let given = format!(
+            "BEGIN; INSERT INTO access (id, organization_id, app_id, group_id, role_id)
+            VALUES (gen_random_uuid(), '{}', '{}', '{}', '{}')",
+            b.organization, a.app, b.group, a.app_role
+        );
+        gives.execute(sqlx::AssertSqlSafe(given)).await.unwrap();
+        let saved = async {
+            fixture.database.until_one_waits().await;
+            gives.execute("COMMIT").await.unwrap();
+        };
+        let removed = store.remove_app_role(&by, &app, &editor, None);
+        let (removed, ()) = tokio::join!(removed, saved);
+        removed.unwrap();
+        let mut told = log(&fixture).await;
+        told.retain(|line| line.starts_with("org-b"));
+        assert_eq!(told, ["org-b app_role_removed system - no key"]);
     }
 
     /// Two organizations can each open an app with the same short name to a third. Which of them was
