@@ -1924,3 +1924,46 @@ async fn nothing_secret_is_logged_or_stored() {
     let stored = "SELECT encode(hash, 'hex') FROM auth_codes";
     assert_eq!(server.database.value(stored).await, hex);
 }
+
+/// Whoever looks after an app finds in their own log that somebody tries its secret, and how often. What
+/// was counted last is written down when the program stops.
+#[tokio::test]
+async fn an_attack_on_an_app_is_in_its_organizations_log_when_the_program_stops() {
+    let mut server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let mut send = async |secret: &str| {
+        let fields = [
+            ("grant_type", "authorization_code"),
+            ("code", "made up"),
+            ("redirect_uri", app.redirect.as_str()),
+            ("client_id", app.client_id.as_str()),
+            ("client_secret", secret),
+        ];
+        let answer = browser.send_form("/oauth/token", &fields).await;
+        (
+            answer.status,
+            answer.json()["error"].as_str().unwrap().to_owned(),
+        )
+    };
+    let mut held = 0;
+    for _ in 0..130 {
+        let made_up = RandomToken::new(TokenKind::AppSecret).unwrap();
+        held += u32::from(send(made_up.expose()).await.0 == 429);
+    }
+    assert!((20..=30).contains(&held), "{held}");
+    // The app itself is not held back by it.
+    let right = app.secret.clone().unwrap();
+    assert_eq!(send(&right).await, (400, "invalid_grant".to_owned()));
+
+    let written = "SELECT count(*) FROM audit_log WHERE kind = 'tries_refused'";
+    assert_eq!(server.database.value(written).await, "0");
+    assert!(server.stop().trim().ends_with("Hallkeep has stopped."));
+    let written =
+        "SELECT string_agg(concat_ws(' ', o.name, l.details->>'what', l.details->>'count',
+            l.details->'app'->>'title'), ', ')
+        FROM audit_log l JOIN organizations o ON o.id = l.organization_id
+        WHERE l.kind = 'tries_refused'";
+    let written = server.database.value(written).await;
+    assert_eq!(written, format!("northwind-dental app_secret {held} Wiki"));
+}

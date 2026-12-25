@@ -580,27 +580,24 @@ impl Store {
     /// Writes down how many tries this copy of the program refused, one entry for each kind and app.
     /// It is done now and then, and when the program stops.
     pub async fn note_refused(&self) -> Result<()> {
-        let refused = std::mem::take(&mut self.memory.lock().refused);
-        let mut away = Ok(());
-        for (what, count) in refused {
-            let noted = match &away {
-                Ok(()) => self.note_one(what, count).await,
-                Err(_) => away.clone(),
+        let refused: Vec<_> = self.memory.lock().refused.keys().copied().collect();
+        for what in refused {
+            // One at a time, so that whoever is stopped in the middle leaves the others counted.
+            let Some(count) = self.memory.lock().refused.remove(&what) else {
+                continue;
             };
-            match noted {
-                Err(error) if Self::outage(&error).is_some() => {
-                    self.memory.lock().count_refused(what, count);
-                    away = Err(error);
-                }
-                // The same would come of it the next time.
-                Err(error) => {
-                    let (what, _) = what;
-                    tracing::error!(code = error.code(), what, count, "refused tries: {error}");
-                }
-                Ok(()) => {}
+            let Err(error) = self.note_one(what, count).await else {
+                continue;
+            };
+            if Self::outage(&error).is_some() {
+                self.memory.lock().count_refused(what, count);
+                return Err(error);
             }
+            // The same would come of it the next time.
+            let (what, _) = what;
+            tracing::error!(code = error.code(), what, count, "refused tries: {error}");
         }
-        away
+        Ok(())
     }
 
     async fn note_one(&self, (what, at): Refused, count: u32) -> Result<()> {

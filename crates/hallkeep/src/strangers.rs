@@ -46,6 +46,12 @@ struct Stranger {
     proxy_key: String,
 }
 
+/// What is right, and was made by us.
+struct Right {
+    app_secret: String,
+    key: String,
+}
+
 type Asked = Request<Body>;
 type Ask = fn(&Stranger) -> Asked;
 
@@ -121,7 +127,10 @@ impl Stranger {
 
     fn exchanges(&self, app: &str) -> Asked {
         let code = token(TokenKind::Code);
-        let body = format!("grant_type=authorization_code&code={code}&{app}");
+        let verifier = "a".repeat(43);
+        let body = format!(
+            "grant_type=authorization_code&code={code}&{app}&code_verifier={verifier}&redirect_uri=https%3A%2F%2Fwiki.example.com%2Fcallback"
+        );
         let form = [("content-type", "application/x-www-form-urlencoded")];
         self.on_a_page("POST", "/oauth/token", &form, body)
     }
@@ -520,6 +529,7 @@ async fn use_up(store: &Store, from: CameFrom) {
 
 struct Everything {
     fixture: Fixture,
+    right: Right,
     routes: TowerToHyperService<Router>,
     they: Stranger,
 }
@@ -536,12 +546,25 @@ impl Everything {
         opened.rotate_signing_keys(now).await.unwrap();
 
         let (a, b) = (fixture.a.app, fixture.b.app);
-        let proxy_key = RandomToken::new(TokenKind::ProxyKey).unwrap();
-        let hash = proxy_key.hash();
-        let hash: String = hash.as_bytes().iter().map(|b| format!("{b:02x}")).collect();
+        // One that is known here, and its hash as the database has it.
+        let new = |kind| {
+            let token = RandomToken::new(kind).unwrap();
+            let hash = token.hash();
+            let hash: String = hash.as_bytes().iter().map(|b| format!("{b:02x}")).collect();
+            (
+                token.expose().to_owned(),
+                format!("decode('{hash}', 'hex')"),
+            )
+        };
+        let (proxy_key, proxy) = new(TokenKind::ProxyKey);
+        let (app_secret, secret) = new(TokenKind::AppSecret);
+        let (key, hash) = new(TokenKind::Key);
+        let organization = fixture.a.organization;
         let set = format!(
             "UPDATE oidc_connections SET client_secret_hash = NULL WHERE app_id = '{b}';
-            UPDATE front_checks SET proxy_key_hash = decode('{hash}', 'hex') WHERE app_id = '{a}'"
+            UPDATE oidc_connections SET client_secret_hash = {secret} WHERE app_id = '{a}';
+            INSERT INTO keys (id, organization_id, agent_id, hash, expires_at) SELECT gen_random_uuid(), organization_id, id, {hash}, now() + interval '1 day' FROM agents WHERE organization_id = '{organization}';
+            UPDATE front_checks SET proxy_key_hash = {proxy} WHERE app_id = '{a}'"
         );
         fixture.database.run(set).await;
         let of = async |what: &str, app| {
@@ -555,7 +578,7 @@ impl Everything {
             public: of("client_id FROM oidc_connections", b).await,
             app: of("client_id FROM oidc_connections", a).await,
             host: of("host FROM front_checks", a).await,
-            proxy_key: proxy_key.expose().to_owned(),
+            proxy_key,
         };
         let address = ISSUER.parse().unwrap();
         let (keys, ring) = (opened.keys(), opened.ring());
@@ -575,6 +598,7 @@ impl Everything {
         they.form = form.split('"').next().unwrap().to_owned();
         Self {
             fixture,
+            right: Right { app_secret, key },
             routes,
             they,
         }
@@ -651,4 +675,63 @@ async fn no_stranger_takes_a_connection_with_each_request() {
         );
     }
     assert!(too_many.is_empty(), "{too_many:#?}");
+}
+
+/// A stranger at the same address, or everybody behind a proxy that nobody named, uses up all there is.
+/// What works then is still let in, and what does not is told what to do.
+#[tokio::test]
+async fn a_right_secret_is_never_held_back() {
+    let all = Everything::start().await;
+    let (right, they) = (&all.right, &all.they);
+    use_up(&all.fixture.store, they.from).await;
+    let ask = async |asked: Asked| {
+        let answer = all.routes.call(asked).await.unwrap();
+        let (status, waits) = (
+            answer.status().as_u16(),
+            answer.headers().contains_key("retry-after"),
+        );
+        let said = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+        (status, waits, String::from_utf8(said.to_vec()).unwrap())
+    };
+    let app =
+        |secret: &str| they.exchanges(&format!("client_id={}&client_secret={secret}", they.app));
+    let agent = |key: &str| {
+        let key = format!("Bearer {key}");
+        they.asks(
+            "GET",
+            "/api/v1/me",
+            &[("authorization", &key)],
+            String::new(),
+        )
+    };
+    let proxy = |key: &str| they.through_a_proxy("/front-check/caddy", &they.host, key);
+    for _ in 0..20 {
+        // The secret was right, and the code is not.
+        let (status, _, said) = ask(app(&right.app_secret)).await;
+        assert!(
+            status == 400 && said.contains("invalid_grant"),
+            "{status} {said}"
+        );
+        let (status, _, said) = ask(agent(&right.key)).await;
+        assert_eq!(status, 200, "{said}");
+        // The proxy was right, and its visitor has not signed in.
+        assert_eq!(ask(proxy(&they.proxy_key)).await.0, 401);
+    }
+    for (asked, tells) in [
+        (
+            app(&token(TokenKind::AppSecret)),
+            "The right ones work at once",
+        ),
+        (
+            agent(&token(TokenKind::Key)),
+            "Send a key that works, which is let in at once",
+        ),
+        (proxy(&token(TokenKind::ProxyKey)), ""),
+    ] {
+        let (status, waits, said) = ask(asked).await;
+        assert!(
+            status == 429 && waits && said.contains(tells),
+            "{status} {said}"
+        );
+    }
 }
