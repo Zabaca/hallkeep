@@ -45,7 +45,7 @@ impl<S> Tx<S> {
 /// NOTHING IS TAKEN until ticket 11 writes this, so what is queued waits.
 impl Jobs for Store {
     async fn take_jobs(&self, _: OffsetDateTime) -> Result<Vec<Job>> {
-        Ok(Vec::new())
+        Ok(vec![])
     }
 
     async fn job_done(&self, _: JobId, _: OffsetDateTime) -> Result<()> {

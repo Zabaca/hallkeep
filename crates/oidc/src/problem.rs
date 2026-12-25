@@ -252,6 +252,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_app_that_tried_too_often_is_told_how_long_to_wait() {
+        for (wait, told) in [(Duration::seconds(90), "90"), (Duration::ZERO, "1")] {
+            let response = AppProblem::TooManyTries(wait).into_response();
+            assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+            assert_eq!(response.headers()[header::RETRY_AFTER], told);
+        }
+    }
+
+    #[test]
     fn what_was_sent_is_cleaned_before_it_is_written_down() {
         let wrong = Wrong::unreadable("a").sent("b\n\u{202e}c").allowed(["d"]);
         let Event::AppRequestRefused { sent, allowed, .. } = wrong.event(None) else {

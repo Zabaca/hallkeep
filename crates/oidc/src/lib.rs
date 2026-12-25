@@ -30,8 +30,8 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::{Router, routing::post};
 use hallkeep_core::{
-    AccessStorage, Attempt, ConnectedApp, Connections, Explains, MayTry, OidcAddresses, Sessions,
-    SignIns, Tokens, Tries, Waiting,
+    AccessStorage, ConnectedApp, Connections, Explains, OidcAddresses, Sessions, SignIns, Tokens,
+    Tries, Waiting,
 };
 use hallkeep_keys::{Keys, KeysNow, new_reference};
 use time::{Duration, OffsetDateTime};
@@ -46,6 +46,7 @@ mod parameters;
 mod problem;
 mod redirect;
 mod token;
+mod tries;
 mod userinfo;
 mod wanted;
 
@@ -197,20 +198,6 @@ impl<S: Storage, P: Pages> App<S, P> {
             outage: Some(hallkeep_core::Outage::Away),
             ..Failed::new("there are no signing keys yet, or they were not read for hours")
         })
-    }
-
-    /// How long to wait before this try is looked at, if it has to.
-    async fn has_to_wait(&self, attempt: Attempt<'_>) -> Result<Option<Duration>, Failed> {
-        let asked = self.storage.may_try(attempt, OffsetDateTime::now_utc());
-        Ok(match asked.await.map_err(Failed::stored::<S>)? {
-            MayTry::Now => None,
-            MayTry::After(wait) => Some(wait),
-        })
-    }
-
-    async fn it_worked(&self, attempt: Attempt<'_>) -> Result<(), Failed> {
-        let said = self.storage.it_worked(attempt, OffsetDateTime::now_utc());
-        said.await.map_err(Failed::stored::<S>)
     }
 
     async fn app(&self, client_id: Option<&str>) -> Result<Option<ConnectedApp>, Failed> {
