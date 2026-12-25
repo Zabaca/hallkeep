@@ -667,6 +667,17 @@ async fn the_cookie_is_worth_nothing_anywhere_else() {
     assert_eq!(notes.status(&server, &theirs).await, 200);
     assert_eq!(wiki.status(&server, &theirs).await, 401);
 
+    // Nor would it with a sign-in to the other app behind it, which the database keeps from being.
+    let mixed = wiki.signed_in(&server, &mut here).await;
+    assert_eq!(wiki.status(&server, &mixed).await, 200);
+    let mix = "SET session_replication_role = replica;
+        UPDATE front_sessions SET app_session_id = (
+            SELECT max(f.app_session_id::text)::uuid FROM front_sessions f
+            JOIN apps a ON a.id = f.app_id WHERE a.name = 'notes')
+        WHERE created_at = (SELECT max(created_at) FROM front_sessions)";
+    server.database.run(mix).await;
+    assert_eq!(wiki.status(&server, &mixed).await, 401);
+
     // At Hallkeep, under its own name and under every name that Hallkeep reads.
     for name in [FRONT, SESSION, "__Host-hk_browser"] {
         for value in [value.clone(), value.replace("hk_front_", "hk_session_")] {

@@ -40,6 +40,7 @@ Built 2026-12-24. An app that knows nothing of sign-in is closed behind nginx, C
 |---|---|
 | Behind the four proxies | 39 tests in containers with the shipped files, nine for each proxy and three for all. Among them 49 paths, 40 ways to write our headers in three forms each, 22 headers about the request, 13 hosts, 17 cookies, addresses of up to 2 MB, access and the app ended between two requests, the database away, Hallkeep away, a key that was replaced. The attacks were looked through by hand once, to see that they reach the app when someone is signed in and do not pass because all is refused |
 | Against the program | 11 tests in `hallkeep/tests/front_check.rs`, and one of the command as someone types it |
+| Mutants | 185 on this ticket's lines: 147 caught, 36 that do not compile, 2 survived and have a test now. The first run in CI was green and had not looked at `crates/front-check`, which was missing in `.cargo/mutants.toml` |
 | What it costs | Asked about, one at a time: 3.7 ms with nginx and Caddy, 4.6 with Traefik, 4.4 with Envoy, where the open path takes 0.5 to 0.9. So about 3 to 4 ms for each request. With 16 at once 9.4 to 10.4 ms against 4.6 to 6.8, and 1,480 to 1,660 requests a second. The question without a proxy: 3.4 ms, and 1,590 a second. Medians of 1,000, all on one busy laptop in Docker. Another run was up to a third slower with 16 at once |
 
 **What the proxies showed**
@@ -62,6 +63,7 @@ Built 2026-12-24. An app that knows nothing of sign-in is closed behind nginx, C
 
 - `store`: `profile` in `oidc.rs` can be used by the crate. `keys`: two kinds of token, and `Cookies::is_doubled`. `api`: three codes in `problem.rs`, and `ipnet` to read networks. `cli`: two helpers in `run.rs` for the crate, and in `problem.rs` requests that are said as commands.
 - `hallkeep`: `server.rs` and `pages.rs` join the front check with the page for a sign-in that is over. `tests/command.rs` has the test of the command.
+- `.cargo/mutants.toml` has `crates/front-check` in it.
 - `README.md` names the guide, and `tests/browser` has the tests with the proxies, beside their files in `tests/front-check`.
 
 **Left**

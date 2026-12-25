@@ -236,6 +236,21 @@ mod tests {
         assert_eq!(read(Way::Envoy, path, &envoy), Ok(asked));
     }
 
+    #[test]
+    fn a_port_goes_without_saying_only_where_it_is_the_usual_one() {
+        for (scheme, sent, host) in [
+            ("https", "wiki.example.com:443", Some("wiki.example.com")),
+            ("https", "wiki.example.com:80", Some("wiki.example.com:80")),
+            ("http", "wiki.localhost:80", Some("wiki.localhost")),
+            ("http", "wiki.localhost:443", Some("wiki.localhost:443")),
+            ("ws", "wiki.localhost:80", None),
+        ] {
+            assert_eq!(host_in(sent, scheme).as_deref(), host, "{scheme}://{sent}");
+        }
+        assert!(host_in(&"a".repeat(259), "https").is_some());
+        assert_eq!(host_in(&"a".repeat(260), "https"), None);
+    }
+
     /// Refusal R15.
     #[test]
     fn what_can_be_read_as_two_things_is_not_read() {
