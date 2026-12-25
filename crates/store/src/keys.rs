@@ -132,7 +132,7 @@ impl Store {
         let found = found.await;
         turn.done();
         match &found {
-            Ok(Some(key)) if works(key) => self.known.note(hash, key),
+            Ok(Some(key)) if works(key, OffsetDateTime::now_utc()) => self.known.note(hash, key),
             // Whoever still sends it waits with those whose keys nobody knows, and is counted.
             Ok(_) => {
                 self.known.forget(&hash);
@@ -145,9 +145,9 @@ impl Store {
 }
 
 /// Whether a key can still let anyone in. It decides only where the next one waits.
-fn works(key: &KeyRow) -> bool {
+fn works(key: &KeyRow, now: OffsetDateTime) -> bool {
     let ended = key.ended_at.is_some() || key.agent_ended_at.is_some();
-    !ended && OffsetDateTime::now_utc() < key.expires_at
+    !ended && now < key.expires_at
 }
 
 /// Whose the keys are that worked before, which never changes. It decides nothing but who
@@ -374,7 +374,52 @@ impl Tx<InOrganization> {
 
 #[cfg(test)]
 mod tests {
+    use hallkeep_core::{Acting, Management, NewKey};
+
     use super::*;
+    use crate::testing::Fixture;
+
+    /// Whoever sends a key that has ended waits with those who made theirs up.
+    #[tokio::test]
+    async fn a_key_is_known_for_as_long_as_it_works() {
+        let fixture = Fixture::create().await;
+        let (store, now) = (&fixture.store, OffsetDateTime::now_utc());
+        let hash = [1; 32];
+        let new = NewKey {
+            agent: "agent".to_owned(),
+            role: Some(Role::Admin),
+            expires_at: now + time::Duration::DAY,
+            may_end_sooner: false,
+            hash,
+        };
+        let by = Acting::operator(fixture.a.organization);
+        store.add_key(&by, &new, None, now).await.unwrap();
+        let key = store.key_row(hash).await.unwrap().unwrap();
+        assert!(store.known.line(&hash).is_some());
+        store.end_key(&by, key.id, now).await.unwrap();
+        for _ in 0..2 {
+            let ended = store.key_row(hash).await.unwrap().unwrap();
+            assert!(ended.ended_at.is_some());
+            assert!(store.known.line(&hash).is_none());
+        }
+
+        assert!(works(&key, now));
+        let over = Some(now);
+        for (ended_at, agent_ended_at, expires_at) in [
+            (over, None, key.expires_at),
+            (None, over, key.expires_at),
+            (over, over, key.expires_at),
+            (None, None, now),
+        ] {
+            let key = KeyRow {
+                ended_at,
+                agent_ended_at,
+                expires_at,
+                ..key.clone()
+            };
+            assert!(!works(&key, now));
+        }
+    }
 
     #[test]
     fn only_so_many_keys_are_known() {

@@ -512,9 +512,10 @@ impl Store {
     async fn count_together(&self, count: Count, rate: Rate, waiting: Waiting) {
         let Waiting { takes, returns } = waiting;
         let (wanted, returned) = (takes.len(), returns.len());
+        let gives_back = !returns.is_empty();
         let now = takes.iter().map(|(now, _)| *now).max();
         let done = self.system(System::Tries, |mut tx| async move {
-            if returned > 0 {
+            if gives_back {
                 tx.give_back(count, rate, returned).await?;
             }
             let taken = match now {
@@ -1123,6 +1124,85 @@ mod tests {
         store.remove_expired().await.unwrap();
         let entry = "SELECT details->>'count' FROM audit_log WHERE kind = 'tries_refused'";
         assert_eq!(fixture.database.value(entry).await, "3800");
+    }
+
+    /// What was told to wait is refused without asking the database again, for a moment. What is just
+    /// used up is not, since another copy can have given one back.
+    #[tokio::test]
+    async fn only_what_was_told_to_wait_is_remembered() {
+        let fixture = Fixture::create().await;
+        let (store, at) = (&fixture.store, now());
+        let office = Attempt {
+            what: Try::Password,
+            about: None,
+            from: from("192.0.2.1"),
+            session: None,
+        };
+        for _ in 0..Try::Password.limits().of_network.at_once {
+            assert_eq!(store.may_try(office, at).await, Ok(NOW));
+        }
+        let other = copy(&fixture).await;
+        other.it_worked(office, at).await.unwrap();
+        assert_eq!(store.may_try(office, at).await, Ok(NOW));
+
+        let wait = store.may_try(office, at).await;
+        assert_eq!(wait, Ok(after(20)));
+        fixture.database.run("DELETE FROM tries").await;
+        assert_eq!(store.may_try(office, at).await, wait);
+        assert_eq!(other.may_try(office, at).await, Ok(NOW));
+        let later = at + REMEMBERED;
+        assert_eq!(store.may_try(office, later).await, Ok(NOW));
+    }
+
+    #[tokio::test]
+    async fn what_there_is_no_turn_for_is_told_to_come_back_in_a_moment() {
+        let fixture = Fixture::create().await;
+        let patience = std::time::Duration::from_millis(100);
+        let (store, at) = (fixture.store.with_patience(patience), now());
+        let robin = about(Try::Password, "robin", "192.0.2.1");
+        let mut turns = Vec::new();
+        let caller = Caller::Unknown;
+        while let Ok(turn) = store
+            .counting
+            .wait(Uuid::nil(), Some(caller), Instant::now())
+            .await
+        {
+            turns.push(turn);
+        }
+        assert_eq!(store.may_try(robin, at).await, Ok(after(1)));
+        assert_eq!(store.it_worked(robin, at).await, Err(Error::Busy));
+        let growing = Try::Password.limits().of_one.unwrap();
+        let held = store.count(("password", [1; 32]), growing, Line::Trying(caller), at);
+        assert_eq!(held.await, Ok(Some(at + NO_ROOM)));
+        drop(turns);
+        assert_eq!(store.may_try(robin, at).await, Ok(NOW));
+    }
+
+    /// Or a flood would wait for the disk, once for each count. What lets someone in does wait.
+    #[tokio::test]
+    async fn only_counting_does_not_wait_for_the_disk() {
+        let fixture = Fixture::create().await;
+        fixture
+            .database
+            .run(
+                "DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET synchronous_commit = on',
+                    current_database()); END $$",
+            )
+            .await;
+        let store = copy(&fixture).await;
+        for (system, waits) in [
+            (System::SignIn, "on"),
+            (System::Tries, "off"),
+            (System::SignIn, "on"),
+        ] {
+            let found = store.system(system, |mut tx| async move {
+                let found: String = sqlx::query_scalar("SHOW synchronous_commit")
+                    .fetch_one(tx.connection())
+                    .await?;
+                Ok((tx, found))
+            });
+            assert_eq!(found.await.unwrap(), waits, "{system:?}");
+        }
     }
 
     /// Those that come at once are one statement, and not one each.
