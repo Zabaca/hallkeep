@@ -151,7 +151,7 @@ pub fn share_out<'a>(waiting: &'a [WaitingLine], doing: &[&Line]) -> Vec<(&'a Li
         held.add(line);
     }
     let mut taken: BTreeMap<&str, (&Line, usize)> = BTreeMap::new();
-    while held.all < AT_ONCE {
+    for _ in doing.len()..AT_ONCE {
         let free = waiting.iter().filter(|one| held.has_room_for(&one.line));
         let Some(next) = free.min_by_key(|one| (held.of(&one.line), one.since)) else {
             break;
@@ -166,7 +166,6 @@ pub fn share_out<'a>(waiting: &'a [WaitingLine], doing: &[&Line]) -> Vec<(&'a Li
 /// How many places are in use, and by whom.
 #[derive(Default)]
 struct Held {
-    all: usize,
     failing: usize,
     kinds: BTreeMap<String, usize>,
     shares: BTreeMap<String, usize>,
@@ -175,7 +174,6 @@ struct Held {
 
 impl Held {
     fn add(&mut self, line: &Line) {
-        self.all += 1;
         self.failing += usize::from(line.is_failing);
         for (held, by) in [
             (&mut self.kinds, &line.kind),
