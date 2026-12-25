@@ -1311,6 +1311,12 @@ async fn visits_that_lead_nowhere_do_not_pile_up() {
     let visit = visit.replace("/sign-in", "/oauth/continue");
     app.code(&through_sign_in(&mut late, &mut passkey, &visit).await);
     app.code(&signed_in.get(&app.asking(&[])).await);
+
+    // Whoever is signed in is not counted with those at the same address who are not.
+    let begun = "SELECT count(*) FROM tries WHERE kind = 'sign_in_begun'";
+    assert_eq!(server.database.value(begun).await, "1");
+    signed_in.get(&app.asking(&[("prompt", "login")])).await;
+    assert_eq!(server.database.value(begun).await, "2");
 }
 
 /// Another member, in a browser where they are signed in.
