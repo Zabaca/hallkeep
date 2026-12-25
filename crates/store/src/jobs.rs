@@ -1049,7 +1049,7 @@ mod tests {
             let start = now();
             let well = start + Duration::hours(hours);
             let (mut at, mut done) = (start, Vec::new());
-            while done.len() < 20 {
+            while done.len() < 20 && at < well + Duration::hours(1) {
                 for job in store.take_jobs(&nothing(), at).await.unwrap() {
                     if at < well {
                         let silent = store.job_failed(&job, Met::Silence, "It is silent.", at);
@@ -1061,6 +1061,7 @@ mod tests {
                 }
                 at += Duration::seconds(10);
             }
+            assert_eq!(done.len(), 20, "{hours}");
             let (first, last) = (done[0], done[19]);
             assert!(first <= Duration::minutes(15), "{hours}: {first}");
             // From then on nothing waits for anything: one finds out, and then four at a time.
