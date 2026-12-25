@@ -25,24 +25,27 @@ impl Tx<InOrganization> {
         entry.write(self.connection()).await
     }
 
-    /// Writes in the log of another organization what this one did to it, such as closing an app
-    /// that its people use, and tells the apps of the sign-ins that it ended there, so it comes after
-    /// what ends them. The other one is told that it happened and not who did it, nor by which key: those
-    /// are this one's.
-    pub(crate) async fn record_there(
-        mut self,
-        there: OrganizationId,
-        event: &Event,
-    ) -> Result<Self> {
-        let here = OrganizationId::from_uuid(self.organization());
-        let word = std::mem::take(&mut self.word);
-        let mut other = self.in_organization(there).await?;
-        other.record(Actor::System, event).await?;
-        // The end of the change itself sees only this organization's sign-ins.
-        other.tell_apps_of_ends().await?;
-        let mut back = other.in_organization(here).await?;
-        back.word = word;
-        Ok(back)
+    /// Writes in the logs of other organizations what this one did to each, such as closing an app that
+    /// its people use, so it comes after what ends something there. However many there are, it is one
+    /// statement, or an app that was broken into could not be turned off for all that use it. They are
+    /// told that it happened and not who did it, nor by which key: those are this one's.
+    pub(crate) async fn record_there(&mut self, what: &[(OrganizationId, Event)]) -> Result<()> {
+        if what.is_empty() {
+            return Ok(());
+        }
+        let ids: Vec<Uuid> = what.iter().map(|_| Uuid::now_v7()).collect();
+        let others: Vec<Uuid> = what.iter().map(|(there, _)| there.as_uuid()).collect();
+        let entries = what.iter().map(|(_, event)| stored(event));
+        let (kinds, details): (Vec<String>, Vec<Value>) =
+            entries.collect::<Result<Vec<_>>>()?.into_iter().unzip();
+        sqlx::query("SELECT record_in_others($1, $2, $3, $4)")
+            .bind(others)
+            .bind(ids)
+            .bind(kinds)
+            .bind(details)
+            .execute(self.connection())
+            .await?;
+        Ok(())
     }
 
     /// Something that happened to somebody. `member` is None when it is not known who, or they are

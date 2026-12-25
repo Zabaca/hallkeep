@@ -514,11 +514,9 @@ impl Management for Store {
                     app: app_named(&becomes),
                     changes: off.cloned().collect(),
                 };
-                let others;
-                (tx, others) = tx.others_with_access(was.id, None).await?;
-                for there in others {
-                    tx = tx.record_there(there, &event).await?;
-                }
+                let others = tx.others_with_access(was.id, None).await?;
+                let what: Vec<_> = others.map(|there| (there, event.clone())).collect();
+                tx.record_there(&what).await?;
             }
             let event = Event::AppChanged {
                 app: app_named(&becomes),
@@ -540,11 +538,12 @@ impl Management for Store {
         self.take_away(by, Permission::ManageApps, |mut tx, _| async move {
             let app = tx.app_to_change(app, version).await?;
             // Its people there lose it as well.
-            for (there, organization) in tx.others_served(app.id).await? {
+            let others = tx.others_served(app.id).await?.into_iter();
+            let closed = others.map(|(there, organization)| {
                 let app = app_named(&app);
-                let event = Event::AppClosedTo { app, organization };
-                tx = tx.record_there(there, &event).await?;
-            }
+                (there, Event::AppClosedTo { app, organization })
+            });
+            tx.record_there(&closed.collect::<Vec<_>>()).await?;
             tx.delete_app(app.id).await?;
             let event = Event::AppRemoved {
                 app: app_named(&app),

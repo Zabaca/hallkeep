@@ -935,7 +935,7 @@ async fn an_app_is_opened_to_another_organization_with_the_command_alone() {
     let offer = offered.split_whitespace().last().unwrap().to_owned();
     theirs.types(&format!("offer refuse {offer}")).good();
     let said = ours.types(&make).bad(6, "offer_refused_lately");
-    has(&said, "It can be offered again from ");
+    has(&said, "It can be offered from ");
 }
 
 /// Whoever takes a role is told which keys rest on it, and the key says why it is refused.

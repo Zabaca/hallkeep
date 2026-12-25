@@ -152,7 +152,8 @@ pub enum OfferCommand {
         /// Its id, from "hallkeep offer list"
         id: String,
     },
-    /// Say no to an offer.
+    /// Say no to an offer. The other offers of that organization are refused with it, and it can make
+    /// none for a day, so accept first what you want of it.
     Refuse {
         /// Its id, from "hallkeep offer list"
         id: String,

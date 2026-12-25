@@ -237,7 +237,7 @@ impl Organizations for Store {
             expected(version, role.version)?;
             let id = app.id;
             tx.hold_app_role(id, role.id).await?;
-            let (mut tx, others) = tx.others_with_access(id, Some(role.id)).await?;
+            let others = tx.others_with_access(id, Some(role.id)).await?;
             let event = Event::AppRoleRemoved {
                 app,
                 role: role.name.clone(),
@@ -245,9 +245,8 @@ impl Organizations for Store {
             tx.record(by.actor(), &event).await?;
             tx.delete_app_role(id, role.id).await?;
             // The access that was given with it there went as well.
-            for there in others {
-                tx = tx.record_there(there, &event).await?;
-            }
+            let what: Vec<_> = others.map(|there| (there, event.clone())).collect();
+            tx.record_there(&what).await?;
             Ok((tx, role))
         })
         .await
@@ -356,7 +355,8 @@ impl Organizations for Store {
             }
             // An organization does not have to be kept from its own offers.
             if to != by.organization() {
-                if let Some(refused_at) = tx.refused_lately(app.id, to, now).await? {
+                tx.hold_offers_to(to).await?;
+                if let Some(refused_at) = tx.refused_lately(to, now).await? {
                     let from = refused_at + REFUSED_FOR;
                     return Err(OrganizationFailure::OfferRefusedLately(from).into());
                 }
@@ -399,7 +399,7 @@ impl Organizations for Store {
             };
             tx.record(by.actor(), &event).await?;
             if is_open && to != by.organization() {
-                tx = tx.record_there(to, &event).await?;
+                tx.record_there(&[(to, event)]).await?;
             }
             Ok((tx, served))
         })
@@ -428,10 +428,25 @@ impl Organizations for Store {
 
     async fn refuse_offer(&self, by: &Acting, offer: OfferId) -> Result<Offer> {
         self.take_away(by, Permission::ManageApps, |mut tx, _| async move {
+            tx.hold_offers_to(by.organization()).await?;
             let offer = tx.offer(offer).await?;
             tx.take_out(&offer).await?;
-            let told = offer.offer.clone();
-            let tx = tx.answered(by, offer, false).await?;
+            let (owner, told) = (offer.owner, offer.offer.clone());
+            tx = tx.answered(by, offer, false).await?;
+            // No is said to whoever offers and not to the one app, or they would have the next in its
+            // place. So the others go too. `offer_app` lets no more of them wait than a few.
+            if owner != by.organization() {
+                for other in tx.offers_from(owner).await? {
+                    // It can have been taken back meanwhile.
+                    match tx.take_out(&other).await {
+                        Err(gone) if gone == missing(Thing::Offer) => {}
+                        done => {
+                            done?;
+                            tx = tx.answered(by, other, false).await?;
+                        }
+                    }
+                }
+            }
             Ok((tx, told))
         })
         .await
@@ -462,7 +477,7 @@ impl Organizations for Store {
             };
             tx.record(by.actor(), &event(organization)).await?;
             // What it is called by now is not told there.
-            let tx = tx.record_there(here.owner, &event(known_there)).await?;
+            tx.record_there(&[(here.owner, event(known_there))]).await?;
             Ok((tx, opened))
         })
         .await
@@ -654,6 +669,15 @@ fn read_offer(row: &PgRow) -> Result<Offer> {
         owner_title: row.try_get("organization_title")?,
         to: OrganizationId::from_uuid(row.try_get("served_organization_id")?),
         created_at: row.try_get("created_at")?,
+    })
+}
+
+fn read_offered(row: &PgRow) -> Result<Offered> {
+    let offer = read_offer(row)?;
+    Ok(Offered {
+        owner: OrganizationId::from_uuid(row.try_get("organization_id")?),
+        app: offer.app,
+        offer,
     })
 }
 
@@ -1103,49 +1127,49 @@ impl Tx<InOrganization> {
 
     /// Those of them where someone was given access to the app, or with this role in it. Each is asked
     /// inside its own walls, since its access is not for the owner of the app to read, and not told
-    /// to them either.
+    /// to them either. However many there are, these are two statements.
     pub(crate) async fn others_with_access(
-        mut self,
-        app: AppId,
-        role: Option<RoleId>,
-    ) -> Result<(Self, Vec<OrganizationId>)> {
-        let here = OrganizationId::from_uuid(self.organization());
-        let mut with_access = Vec::new();
-        for (there, _) in self.others_served(app).await? {
-            self = self.in_organization(there).await?;
-            let given: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT FROM access WHERE organization_id = $1 AND app_id = $2
-                    AND ($3::uuid IS NULL OR role_id = $3))",
-            )
-            .bind(self.organization())
-            .bind(app.as_uuid())
-            .bind(role.map(RoleId::as_uuid))
-            .fetch_one(self.connection())
-            .await?;
-            if given {
-                with_access.push(there);
-            }
-        }
-        Ok((self.in_organization(here).await?, with_access))
-    }
-
-    /// When this organization was last told that the other one refuses the app, if that is not long
-    /// ago. The log is what remembers it: whoever made the offer can take that back, and not this.
-    async fn refused_lately(
         &mut self,
         app: AppId,
+        role: Option<RoleId>,
+    ) -> Result<impl Iterator<Item = OrganizationId> + use<>> {
+        let others = self.others_served(app).await?;
+        let others: Vec<Uuid> = others.iter().map(|(there, _)| there.as_uuid()).collect();
+        let with_access: Vec<Uuid> = sqlx::query_scalar("SELECT others_with_access($1, $2, $3)")
+            .bind(app.as_uuid())
+            .bind(role.map(RoleId::as_uuid))
+            .bind(others)
+            .fetch_one(self.connection())
+            .await?;
+        Ok(with_access.into_iter().map(OrganizationId::from_uuid))
+    }
+
+    /// Whoever offers something to this organization, and whoever refuses there, waits from here on until
+    /// this is done. Each offer is counted with all the others, and none slips in beside a refusal.
+    async fn hold_offers_to(&mut self, to: OrganizationId) -> Result<()> {
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock(hashtextextended('offers to ' || $1::uuid::text, 0))",
+        )
+        .bind(to.as_uuid())
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// When this organization was last told that the other one refuses something of it, if that is not
+    /// long ago. The log is what remembers it: whoever made the offer can take that back, and not this.
+    async fn refused_lately(
+        &mut self,
         to: OrganizationId,
         now: OffsetDateTime,
     ) -> Result<Option<OffsetDateTime>> {
         let at = sqlx::query_scalar(
             "SELECT max(at) FROM audit_log
-            WHERE organization_id = $1 AND kind = 'app_offer_answered' AND at > $4
+            WHERE organization_id = $1 AND kind = 'app_offer_answered' AND at > $3
                 AND details -> 'accepted' = 'false'
-                AND details -> 'app' ->> 'id' = $2::uuid::text
-                AND details -> 'by' ->> 'id' = $3::uuid::text",
+                AND details -> 'by' ->> 'id' = $2::uuid::text",
         )
         .bind(self.organization())
-        .bind(app.as_uuid())
         .bind(to.as_uuid())
         .bind(now - REFUSED_FOR)
         .fetch_one(self.connection())
@@ -1154,17 +1178,10 @@ impl Tx<InOrganization> {
     }
 
     /// Counts the offers that wait for the answer of an organization, of which this one can see only its
-    /// own. Whoever else offers something there waits until this is done, or each would be counted
-    /// without the others.
+    /// own. They are held before ([`Self::hold_offers_to`]).
     async fn offers_waiting(self, to: OrganizationId) -> Result<(Self, Waiting)> {
         let here = OrganizationId::from_uuid(self.organization());
         let mut there = self.in_organization(to).await?;
-        sqlx::query(
-            "SELECT pg_advisory_xact_lock(hashtextextended('offers to ' || $1::uuid::text, 0))",
-        )
-        .bind(there.organization())
-        .execute(there.connection())
-        .await?;
         let row = sqlx::query(
             "SELECT count(*) FILTER (WHERE organization_id = $2) AS of_this_one, count(*) AS of_all
             FROM app_offers WHERE served_organization_id = $1",
@@ -1266,13 +1283,19 @@ impl Tx<InOrganization> {
         .bind(id.as_uuid())
         .fetch_optional(self.connection())
         .await?;
-        let row = row.ok_or(missing(Thing::Offer))?;
-        let offer = read_offer(&row)?;
-        Ok(Offered {
-            owner: OrganizationId::from_uuid(row.try_get("organization_id")?),
-            app: offer.app,
-            offer,
-        })
+        read_offered(&row.ok_or(missing(Thing::Offer))?)
+    }
+
+    /// What waits here of one organization.
+    async fn offers_from(&mut self, owner: OrganizationId) -> Result<Vec<Offered>> {
+        let rows = sqlx::query(select_offers!(
+            "WHERE served_organization_id = $1 AND organization_id = $2 ORDER BY id"
+        ))
+        .bind(self.organization())
+        .bind(owner.as_uuid())
+        .fetch_all(self.connection())
+        .await?;
+        rows.iter().map(read_offered).collect()
     }
 
     async fn accept(&mut self, offered: &Offered) -> Result<()> {
@@ -2283,10 +2306,10 @@ pub(crate) mod tests {
         assert_eq!(tx.own_offer(id).await, Err(missing(Thing::Offer)));
     }
 
-    /// A no holds for a day, also when the offer that it was given to is long gone, and only for the
-    /// app and the two that it was between.
+    /// A no holds for a day, for whatever the one that offered has, also when the offer that it was given
+    /// to is long gone, and only between those two.
     #[tokio::test]
-    async fn an_app_that_was_refused_is_not_offered_again_for_a_day() {
+    async fn whoever_was_refused_offers_nothing_there_for_a_day() {
         let fixture = Fixture::create().await;
         let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
         let by_a = inside(store, a, &a.admin).await;
@@ -2318,7 +2341,7 @@ pub(crate) mod tests {
         let refused = failure(OrganizationFailure::OfferRefusedLately(until));
         assert_eq!(early, Err(refused));
 
-        // Another app, or the same one to someone else, or something of the one that refused.
+        // Nor another app. The same one to someone else, or something of the one that refused, goes.
         let other = AppId::new();
         let sql = format!(
             "INSERT INTO apps (id, organization_id, issuer_id, name, title)
@@ -2327,7 +2350,8 @@ pub(crate) mod tests {
             a.organization
         );
         fixture.database.run(sql).await;
-        offer(&Ref::Id(other), now()).await.unwrap();
+        let refused = Err(failure(OrganizationFailure::OfferRefusedLately(until)));
+        assert_eq!(offer(&Ref::Id(other), now()).await, refused);
         let c = "SELECT id FROM organizations WHERE name = 'org-c'";
         let c = fixture.database.value(c).await.parse().unwrap();
         let to_c = store.offer_app(&by_a, &app, OrganizationId::from_uuid(c), None, now());
@@ -2337,6 +2361,154 @@ pub(crate) mod tests {
         back.await.unwrap();
 
         offer(&app, until).await.unwrap();
+        offer(&Ref::Id(other), until).await.unwrap();
+    }
+
+    /// Another app of an organization that is there.
+    async fn another_app(fixture: &Fixture, of: OrganizationId, name: &str) -> AppId {
+        let id = AppId::new();
+        let sql = format!(
+            "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                SELECT '{id}', '{of}', id, '{name}', 'Title of {name}' FROM issuers LIMIT 1"
+        );
+        fixture.database.run(sql).await;
+        id
+    }
+
+    /// Several organizations could fill another's list and fill it again after each no. So with one of
+    /// its offers all that waits of an organization is refused, and each of them is in both logs.
+    #[tokio::test]
+    async fn a_no_is_for_all_that_an_organization_offers() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let c = OrganizationId::new();
+        let sql =
+            format!("INSERT INTO organizations (id, name, title) VALUES ('{c}', 'org-c', 'C')");
+        fixture.database.run(sql).await;
+        let mut offered = Vec::new();
+        for (from, name) in [
+            (a.organization, "one"),
+            (a.organization, "two"),
+            (c, "of-c"),
+        ] {
+            let app = Ref::Id(another_app(&fixture, from, name).await);
+            let by = Acting::operator(from);
+            let made = store.offer_app(&by, &app, b.organization, None, now());
+            offered.push(made.await.unwrap().into_inner().id);
+        }
+        // To someone else it still waits.
+        let (by_a, by_b) = (
+            Acting::operator(a.organization),
+            inside(store, b, &b.admin).await,
+        );
+        let one = Ref::Name("one".to_owned());
+        let to_c = store.offer_app(&by_a, &one, c, None, now()).await.unwrap();
+        // What an organization offers to itself is one by one.
+        let own = Ref::Id(b.app);
+        store.close_app(&by_b, &own, b.organization).await.unwrap();
+        let own = store.offer_app(&by_b, &own, b.organization, None, now());
+        let own = own.await.unwrap().into_inner().id;
+
+        let refused = store.refuse_offer(&by_b, offered[0]).await.unwrap();
+        assert_eq!(refused.id, offered[0]);
+        let left = store.offers(&by_b, page()).await.unwrap().items;
+        let mut left: Vec<_> = left.iter().map(|offer| offer.id).collect();
+        left.sort();
+        let mut expected = vec![offered[2], own];
+        expected.sort();
+        assert_eq!(left, expected);
+        let second = Ref::Id(another_app(&fixture, b.organization, "second").await);
+        let second = store.offer_app(&by_b, &second, b.organization, None, now());
+        let second = second.await.unwrap().into_inner().id;
+        store.refuse_offer(&by_b, own).await.unwrap();
+        let left = store.offers(&by_b, page()).await.unwrap().items;
+        assert!(left.iter().any(|offer| offer.id == second), "its own");
+        let by_c = Acting::operator(c);
+        let left = store.offers(&by_c, page()).await.unwrap().items;
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].id, to_c.into_inner().id);
+
+        let answered = "SELECT string_agg(concat_ws(' ', o.name, l.details -> 'app' ->> 'title',
+                l.details ->> 'accepted'), ', ' ORDER BY o.name, l.details -> 'app' ->> 'title')
+            FROM audit_log l JOIN organizations o ON o.id = l.organization_id
+            WHERE l.kind = 'app_offer_answered'
+                AND l.details -> 'app' ->> 'title' LIKE 'Title of %'";
+        assert_eq!(
+            fixture.database.value(answered).await,
+            "org-a Title of one false, org-a Title of two false, \
+            org-b Title of one false, org-b Title of two false"
+        );
+    }
+
+    /// Whoever offers something while it is being refused does not slip past the no, and nor does an
+    /// offer that is saved while the refusal waits.
+    #[tokio::test]
+    async fn no_offer_slips_in_beside_a_refusal() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let (by_a, by_b) = (
+            Acting::operator(a.organization),
+            Acting::operator(b.organization),
+        );
+        let hold = format!(
+            "BEGIN; SELECT pg_advisory_xact_lock(hashtextextended('offers to ' || '{}', 0))",
+            b.organization
+        );
+        let mut other = fixture.database.superuser().await;
+        let app = Ref::Id(a.app);
+        let offered = store.offer_app(&by_a, &app, b.organization, None, now());
+        let offered = offered.await.unwrap().into_inner().id;
+        let late = another_app(&fixture, a.organization, "late").await;
+
+        other
+            .execute(sqlx::AssertSqlSafe(hold.clone()))
+            .await
+            .unwrap();
+        let saved = async {
+            fixture.database.until_one_waits().await;
+            let sql = format!(
+                "INSERT INTO app_offers (organization_id, app_id, served_organization_id, app_title,
+                    organization_title) VALUES ('{}', '{late}', '{}', 'Late', 'A'); COMMIT",
+                a.organization, b.organization
+            );
+            other.execute(sqlx::AssertSqlSafe(sql)).await.unwrap();
+        };
+        let (refused, ()) = tokio::join!(store.refuse_offer(&by_b, offered), saved);
+        refused.unwrap();
+        let waiting = format!(
+            "SELECT count(*) FROM app_offers WHERE organization_id = '{}'
+                AND served_organization_id = '{}'",
+            a.organization, b.organization
+        );
+        assert_eq!(fixture.database.value(waiting).await, "0");
+
+        // The same no, a moment later than whoever offers begins.
+        let gone = "ALTER TABLE audit_log DISABLE TRIGGER USER; DELETE FROM audit_log;
+            ALTER TABLE audit_log ENABLE TRIGGER USER";
+        fixture.database.run(gone).await;
+        other.execute(sqlx::AssertSqlSafe(hold)).await.unwrap();
+        let refused = async {
+            fixture.database.until_one_waits().await;
+            let sql = format!(
+                r#"INSERT INTO audit_log (id, organization_id, kind, actor, details)
+                    VALUES (gen_random_uuid(), '{}', 'app_offer_answered', 'system',
+                        '{{"app": {{"id": "{}"}}, "by": {{"id": "{}"}}, "accepted": false}}'); COMMIT"#,
+                a.organization, a.app, b.organization
+            );
+            other.execute(sqlx::AssertSqlSafe(sql)).await.unwrap();
+        };
+        let app = Ref::Id(late);
+        let made = store.offer_app(&by_a, &app, b.organization, None, now());
+        let (made, ()) = tokio::join!(made, refused);
+        assert!(
+            matches!(
+                made,
+                Err(Error::Management(Failure::Organization(
+                    OrganizationFailure::OfferRefusedLately(_)
+                )))
+            ),
+            "{made:?}"
+        );
     }
 
     /// Nobody can fill the list of another organization, alone or with others, also when they all offer

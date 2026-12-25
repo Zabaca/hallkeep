@@ -244,7 +244,7 @@ export interface paths {
         put?: never;
         /**
          * Offers to open an app to another organization, which then decides.
-         * @description Nothing comes of it until an admin there accepts it. From then on they give their own people access to the app. The app is told the roles that they give access with, and never the groups that people are in there, because another organization can call a group anything. Which organization someone came through it is told in the claim "organization", with its id and name. An organization that refuses an app can be offered it again after a day. Needs the permission `manage_apps`.
+         * @description Nothing comes of it until an admin there accepts it. From then on they give their own people access to the app. The app is told the roles that they give access with, and never the groups that people are in there, because another organization can call a group anything. Which organization someone came through it is told in the claim "organization", with its id and name. An organization that refuses one can be offered nothing more by this one for a day. Needs the permission `manage_apps`.
          */
         post: operations["offer_app"];
         delete?: never;
@@ -597,7 +597,7 @@ export interface paths {
         post?: never;
         /**
          * Says no to an offer.
-         * @description The answer is the offer as it was. Needs the permission `manage_apps`.
+         * @description The same organization's other offers here are refused with it, and it can make none here for a day. Accept first what you want of it. The answer is the offer as it was. Needs the permission `manage_apps`.
          */
         delete: operations["refuse_offer"];
         options?: never;
@@ -2171,7 +2171,7 @@ export interface components {
          *     | `rules_first` | 409 | The sign-in rules have to be mended first |
          *     | `nobody_to_offer` | 422 | There is no organization with this id |
          *     | `already_offered` | 409 | The app was offered before |
-         *     | `offer_refused_lately` | 409 | The app was refused a short while ago |
+         *     | `offer_refused_lately` | 409 | The organization refused an offer a short while ago |
          *     | `too_many_offers` | 409 | Too many offers wait for an answer |
          *     | `already_open` | 409 | The app is open to the organization already |
          *     | `not_open_here` | 409 | The app is closed to its own organization |

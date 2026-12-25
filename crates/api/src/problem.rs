@@ -134,7 +134,7 @@ codes! {
     RulesFirst "rules_first" CONFLICT "The sign-in rules have to be mended first",
     NobodyToOffer "nobody_to_offer" UNPROCESSABLE_ENTITY "There is no organization with this id",
     AlreadyOffered "already_offered" CONFLICT "The app was offered before",
-    OfferRefusedLately "offer_refused_lately" CONFLICT "The app was refused a short while ago",
+    OfferRefusedLately "offer_refused_lately" CONFLICT "The organization refused an offer a short while ago",
     TooManyOffers "too_many_offers" CONFLICT "Too many offers wait for an answer",
     AlreadyOpen "already_open" CONFLICT "The app is open to the organization already",
     NotOpenHere "not_open_here" CONFLICT "The app is closed to its own organization",

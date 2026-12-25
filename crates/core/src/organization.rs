@@ -22,8 +22,8 @@ pub const OFFERS_TO_ONE: i64 = 10;
 /// How many offers can wait for the answer of one organization, whoever made them.
 pub const OFFERS_WAITING: i64 = 100;
 
-/// How long an app is not offered again to an organization that refused it. It is less than an audit
-/// log is kept, which is where the refusal is looked up.
+/// How long an organization offers nothing to another that refused something of it. It is less than an
+/// audit log is kept, which is where the refusal is looked up.
 pub const REFUSED_FOR: Duration = Duration::DAY;
 
 /// An organization's settings, but for its sign-in rules.
@@ -462,7 +462,8 @@ pub enum OrganizationFailure {
     /// There is no organization with the id that an app is to be offered to.
     NobodyToOffer,
     AlreadyOffered,
-    /// The organization refused the app a short while ago. From this moment on it can be offered again.
+    /// The organization refused an app of this one a short while ago. From this moment on it can be
+    /// offered something again.
     OfferRefusedLately(OffsetDateTime),
     /// As many offers of this organization as there can be wait for the answer of that one.
     TooManyOffersToOne,

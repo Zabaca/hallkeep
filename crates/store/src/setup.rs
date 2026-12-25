@@ -682,6 +682,8 @@ fn setup_error(error: sqlx::Error) -> SetupError {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use hallkeep_core::OrganizationId;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
@@ -1090,6 +1092,197 @@ mod tests {
         assert_eq!(database.value(about).await, expected.join(","));
         let forced = "SELECT relforcerowsecurity FROM pg_class WHERE relname = 'audit_log'";
         assert_eq!(database.value(forced).await, "true");
+    }
+
+    /// Refusal R19. What an agent made before it was written down whom its key goes back to is ended, and
+    /// whoever left finds none of theirs when they come back, also where they left before that.
+    #[tokio::test]
+    async fn keys_from_before_do_no_more_than_new_ones() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        migrate_before(10, &url).await;
+        let rows = "SET search_path = hallkeep;
+            INSERT INTO organizations (id, name, title)
+                VALUES ('00000000-0000-0000-0000-00000000000a', 'a', 'A');
+            INSERT INTO roles (id, organization_id, key, title)
+                VALUES ('00000000-0000-0000-0000-0000000000e1',
+                    '00000000-0000-0000-0000-00000000000a', 'admin', 'Admin');
+            SET session_replication_role = replica;
+            INSERT INTO people (id, name) VALUES ('00000000-0000-0000-0000-0000000000b1', 'Left');
+            INSERT INTO memberships (id, organization_id, person_id, name, address, ended_at)
+                VALUES ('00000000-0000-0000-0000-0000000000c1',
+                    '00000000-0000-0000-0000-00000000000a',
+                    '00000000-0000-0000-0000-0000000000b1', 'Left', 'left@example.com', now());
+            INSERT INTO agents (id, organization_id, name, role_id)
+                VALUES ('00000000-0000-0000-0000-0000000000d1',
+                    '00000000-0000-0000-0000-00000000000a', 'chief',
+                    '00000000-0000-0000-0000-0000000000e1');
+            INSERT INTO keys (id, organization_id, agent_id, hash, expires_at, created_at,
+                    made_by_membership, made_by_agent)
+                SELECT gen_random_uuid(), '00000000-0000-0000-0000-00000000000a',
+                    '00000000-0000-0000-0000-0000000000d1', decode(repeat(hash, 32), 'hex'),
+                    now() + interval '9 days', now() - interval '1 hour', member::uuid, agent::uuid
+                FROM (VALUES ('01', NULL, NULL),
+                    ('02', NULL, '00000000-0000-0000-0000-0000000000d1'),
+                    ('03', '00000000-0000-0000-0000-0000000000c1', NULL)) k (hash, member, agent)";
+        superuser(&database, rows.to_owned()).await;
+        let store = open(&url).await.unwrap();
+        let judged = async |hash: u8| {
+            let now = time::OffsetDateTime::now_utc();
+            let judged = hallkeep_core::decide_key(&store, [hash; 32], now).await;
+            let judged = judged.unwrap().map(|by| by.role());
+            judged.map_err(|refused| refused.code())
+        };
+        let admin = Ok(hallkeep_core::Role::Admin);
+        assert_eq!(judged(1).await, admin, "made at the machine");
+        assert_eq!(judged(2).await, Err("key_ended"));
+        assert_eq!(judged(3).await, Err("key_maker_gone"));
+        let back = "SET session_replication_role = replica;
+            UPDATE memberships SET ended_at = NULL;
+            INSERT INTO membership_roles (organization_id, membership_id, role_id)
+                SELECT organization_id, id, '00000000-0000-0000-0000-0000000000e1' FROM memberships";
+        database.run(back).await;
+        assert_eq!(judged(3).await, Err("key_maker_gone"), "and came back");
+        assert_eq!(forced(&database).await.len(), walled(&database).await);
+    }
+
+    /// The tables whose walls hold for whoever owns them too.
+    async fn forced(database: &TestDatabase) -> BTreeSet<String> {
+        let names = "SELECT relname::text FROM pg_class
+            WHERE relnamespace = 'hallkeep'::regnamespace AND relforcerowsecurity";
+        let names = sqlx::query_scalar(names).fetch_all(database.pool()).await;
+        names.unwrap().into_iter().collect()
+    }
+
+    async fn walled(database: &TestDatabase) -> usize {
+        let count = "SELECT count(*) FROM pg_class
+            WHERE relnamespace = 'hallkeep'::regnamespace AND relrowsecurity";
+        database.value(count).await.parse().unwrap()
+    }
+
+    /// The statements of a migration, without its comments. Those inside of a `DO` are taken for its
+    /// own, and those of a function are not, since they run later and for someone.
+    fn statements(sql: &str) -> Vec<String> {
+        let mut statements = vec![String::new()];
+        let (mut quoted, mut body, mut atomic) = (false, false, false);
+        let lines = sql
+            .lines()
+            .map(|line| line.split("--").next().unwrap_or_default());
+        for word in lines.flat_map(|line| line.split_inclusive(char::is_whitespace).chain([" "])) {
+            for part in word.split_inclusive(';') {
+                let current = statements.last_mut().unwrap();
+                current.push_str(part);
+                quoted ^= part.matches('\'').count() % 2 == 1;
+                body ^= part.matches("$$").count() % 2 == 1;
+                let function = current.trim_start().starts_with("CREATE") && {
+                    atomic |= part.trim() == "ATOMIC";
+                    atomic &= part.trim() != "END;";
+                    body || atomic
+                };
+                if part.ends_with(';') && !quoted && !function {
+                    statements.push(String::new());
+                }
+            }
+        }
+        statements
+    }
+
+    /// The statements that change rows and name a table whose walls hold for whoever owns it, which would
+    /// find no row there and say nothing. `forced` are those tables from before.
+    fn finds_no_rows(mut forced: BTreeSet<String>, sql: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        for statement in statements(sql) {
+            let words: Vec<_> = statement
+                .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .filter(|word| !word.is_empty() && *word != "hallkeep")
+                .collect();
+            if let ["ALTER", "TABLE", table, rest @ ..] = &words[..] {
+                match rest {
+                    ["NO", "FORCE", ..] => forced.remove(*table),
+                    ["FORCE", ..] => forced.insert((*table).to_owned()),
+                    _ => false,
+                };
+            }
+            // In what a wall or a trigger is for, or a key does, it follows one of these.
+            let said_of = ["FOR", "ON", "BEFORE", "AFTER", "OR"];
+            let changes = ["UPDATE", "DELETE", "INSERT", "MERGE"];
+            let changes = (0..words.len()).any(|at| {
+                let after = at.checked_sub(1).map(|before| words[before]);
+                changes.contains(&words[at]) && !after.is_some_and(|word| said_of.contains(&word))
+            });
+            let about_rows = !matches!(
+                words.first(),
+                Some(&("CREATE" | "ALTER" | "GRANT" | "REVOKE"))
+            );
+            if changes && about_rows && words.iter().any(|word| forced.contains(*word)) {
+                found.push(statement.trim().to_owned());
+            }
+        }
+        found
+    }
+
+    /// Whoever sets up an installation owns the tables and is mostly no superuser. A migration that
+    /// fills or changes what is there has to put `NO FORCE` around that, or it does nothing and nobody
+    /// hears of it.
+    #[tokio::test]
+    async fn no_migration_changes_rows_that_it_cannot_see() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let options = options(&database.url_as(&login)).unwrap();
+        let mut connection = connect(&options, PATIENCE).await.unwrap();
+        let schema = "CREATE SCHEMA hallkeep; SET search_path = hallkeep, pg_temp";
+        connection.execute(schema).await.unwrap();
+        let mut looked_at = 0;
+        for up_to in migrations().iter() {
+            let before = forced(&database).await;
+            let hidden = finds_no_rows(before, up_to.sql.as_str());
+            assert!(
+                hidden.is_empty(),
+                "migration {} needs NO FORCE ROW LEVEL SECURITY around this, as 0007 has it: {hidden:?}",
+                up_to.version
+            );
+            let mut some = migrations();
+            let taken = some.iter().filter(|one| one.version <= up_to.version);
+            some.migrations = taken.cloned().collect();
+            some.run(&mut connection).await.unwrap();
+            looked_at += 1;
+        }
+        assert!(looked_at > 7, "{looked_at}");
+        assert_eq!(forced(&database).await.len(), walled(&database).await);
+    }
+
+    #[test]
+    fn a_change_of_rows_behind_the_walls_is_found_in_a_migration() {
+        let found = |sql: &str| finds_no_rows(["keys".to_owned()].into(), sql).len();
+        for hidden in [
+            "UPDATE keys SET ended_at = now();",
+            "ALTER TABLE keys ADD x int; UPDATE hallkeep.keys k SET x = 1",
+            "DELETE FROM keys;",
+            "INSERT INTO other SELECT id FROM keys;",
+            "WITH old AS (SELECT id FROM keys) DELETE FROM other USING old;",
+            "DO $$ BEGIN PERFORM 1; UPDATE keys SET x = 1; END $$;",
+            "DO $$ BEGIN EXECUTE 'UPDATE keys SET x = 1'; END $$;",
+            "ALTER TABLE keys NO FORCE ROW LEVEL SECURITY; ALTER TABLE keys FORCE ROW LEVEL SECURITY;
+                UPDATE keys SET x = 1;",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE sql BEGIN ATOMIC SELECT 1; END; DELETE FROM keys;",
+            "CREATE FUNCTION f() RETURNS void AS $$ BEGIN RETURN; END $$; DELETE FROM keys;",
+            "ALTER TABLE late FORCE ROW LEVEL SECURITY; UPDATE late SET x = 'a;b';",
+        ] {
+            assert_eq!(found(hidden), 1, "{hidden}");
+        }
+        for fine in [
+            "ALTER TABLE keys NO FORCE ROW LEVEL SECURITY; UPDATE keys SET x = 1;
+                ALTER TABLE keys FORCE ROW LEVEL SECURITY;",
+            "UPDATE other SET x = 1; -- UPDATE keys",
+            "CREATE TRIGGER t BEFORE UPDATE ON keys FOR EACH ROW EXECUTE FUNCTION f();",
+            "CREATE FUNCTION f() RETURNS void AS $$ BEGIN DELETE FROM keys; RETURN; END $$;",
+            "CREATE FUNCTION f() RETURNS void LANGUAGE sql BEGIN ATOMIC SELECT 1; DELETE FROM keys; END;",
+            "DO $$ BEGIN EXECUTE format('CREATE POLICY p ON keys FOR UPDATE USING (true)'); END $$;",
+            "CREATE POLICY p ON keys FOR DELETE USING (true); GRANT UPDATE ON keys TO someone;",
+        ] {
+            assert_eq!(found(fine), 0, "{fine}");
+        }
     }
 
     #[tokio::test]

@@ -256,7 +256,7 @@ fn of_others<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OfferShown>(),
             offer,
         )
-        .more("Nothing comes of it until an admin there accepts it. From then on they give their own people access to the app. The app is told the roles that they give access with, and never the groups that people are in there, because another organization can call a group anything. Which organization someone came through it is told in the claim \"organization\", with its id and name. An organization that refuses an app can be offered it again after a day.")
+        .more("Nothing comes of it until an admin there accepts it. From then on they give their own people access to the app. The app is told the roles that they give access with, and never the groups that people are in there, because another organization can call a group anything. Which organization someone came through it is told in the claim \"organization\", with its id and name. An organization that refuses one can be offered nothing more by this one for a day.")
         .takes::<AppToOffer>()
         .creates(),
         Route::inside(
@@ -298,7 +298,7 @@ fn of_others<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<OfferShown>(),
             refuse,
         )
-        .more("The answer is the offer as it was."),
+        .more("The same organization's other offers here are refused with it, and it can make none here for a day. Accept first what you want of it. The answer is the offer as it was."),
         Route::inside(
             Method::GET,
             "/apps-from-others",
@@ -1289,9 +1289,9 @@ impl From<OrganizationFailure> for Problem {
             ),
             OrganizationFailure::OfferRefusedLately(from) => Self::new(
                 Code::OfferRefusedLately,
-                "The organization refused this app less than a day ago. Nothing was changed.",
+                "The organization refused an app of yours less than a day ago, and is offered nothing more until that day is over. Nothing was changed.",
                 format!(
-                    "Ask someone there first whether they want it. It can be offered again from {} on.",
+                    "Ask someone there first whether they want this one. It can be offered from {} on.",
                     from.format(&Rfc3339).unwrap_or_default()
                 ),
             ),
@@ -1303,7 +1303,7 @@ impl From<OrganizationFailure> for Problem {
             OrganizationFailure::TooManyOffersThere => Self::new(
                 Code::TooManyOffers,
                 format!("{OFFERS_WAITING} offers wait for the answer of this organization, and there can be no more. Nothing was changed."),
-                "Ask someone there to answer some of them. \"GET /api/v1/organizations/{organization}/offers\" lists them there. Then send this again.",
+                "Only they can make room. Ask someone who manages the apps there to accept or refuse some of what waits for them, and then send this again.",
             ),
             OrganizationFailure::AlreadyOpen => Self::new(
                 Code::AlreadyOpen,
