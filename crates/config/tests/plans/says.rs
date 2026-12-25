@@ -618,7 +618,8 @@ fn an_owner_is_left_in_the_end() {
 /// Of several groups, the one that has the outside id is named.
 #[test]
 fn the_group_with_the_outside_id_is_named() {
-    let was = applied(&small(), "[groups.ops]\nexternal_id = \"crm-2\"");
+    let ops = wanted("[groups.ops]\nexternal_id = \"crm-2\"");
+    let was = apply(&small(), &ops);
     for (outside, has_it) in [("crm-1", "staff"), ("crm-2", "ops")] {
         let text = wanted(&format!("[groups.new]\nexternal_id = \"{outside}\""));
         let why = Misfit::OutsideIdTaken(has_it.into());
