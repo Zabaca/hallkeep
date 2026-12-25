@@ -213,6 +213,8 @@ test("a key ring that was lost is put back from its copy, and people sign in aga
 async function timePasses() {
   const file = `${checkout}/grafana.db`;
   const there = "grafana:/var/lib/grafana/grafana.db";
+  // An open page of Grafana's connects again by itself, and would ask before the test does.
+  await page.goto("about:blank");
   composeThere("stop", "grafana");
   composeThere("cp", there, file);
   const late = `const { Database } = require("bun:sqlite");
@@ -251,6 +253,7 @@ test("Grafana asks again, and ends its session with someone's membership", async
   expect(await user()).toBe(200);
   expect(inHallkeep(asked)).toBe("1");
   // It takes no notice of the groups then, as README.md there says.
+  await page.goto(grafana);
   expect(await whoGrafanaSees()).toMatchObject({ role: "Admin" });
 
   await timePasses();

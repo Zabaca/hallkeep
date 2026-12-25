@@ -54,6 +54,7 @@ Built 2026-12-24. An app that is set to have refresh tokens keeps someone signed
 | Grafana | It asks again when its token is over. With the membership ended, the next request to it after that was refused |
 | Two copies of the program, 20 sign-ins to one app and 12 to one that never answers, all ended by one sign-out | the first app heard of each of its 20 once, and the other's 12 were still waiting |
 | A code given just before signing out | refused |
+| Mutants, in CI | 237 on this ticket's lines: 183 caught, 54 did not compile. In the first run four survived (whose a refused token is said to be, when scopes are compared, and the last moment of the 30 seconds), and at least six ran into the time limit, because a test waited without end for someone who never came. Each is noticed now |
 
 **An answer that was lost.** The next refresh token is not drawn at random: it is an HMAC of the last one, with a salt that is stored beside the hash of the last one. When the same token comes again within 30 seconds, and the next one has not been used, the app gets the next one once more. Nothing that could be used is stored for that: the salt is worth nothing without the token, and the token alone nothing without the salt. Later than that, or when the next one was used, it counts as replayed, and the sign-in to the app ends.
 
@@ -84,5 +85,5 @@ Built 2026-12-24. An app that is set to have refresh tokens keeps someone signed
 - Sign-ins to apps that have ended are never removed from the database. That was so before.
 - Nothing in the API or the command ends a membership yet (13), so the Grafana test ends it in the database.
 - Grafana takes what someone is there, an admin or a viewer, only when they sign in.
-- The long fuzz runs were not made. The targets are built, and the same checks run 5,000 cases each with the tests.
+- The long fuzz runs were not made. The targets compile, and the same checks run 5,000 cases each with the tests.
 - How long a refresh takes was not measured.
