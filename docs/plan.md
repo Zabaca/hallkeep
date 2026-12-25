@@ -27,7 +27,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 12 | Passwords with a second step, emailed codes, recovery | 10b | todo |
 | 13 | People, invitations and mail | 10b, 11 | todo |
 | 14 | Groups, roles, access and audit log in the API | 10 | doing |
-| 15 | Front check behind nginx, Caddy, Traefik, Envoy | 10 | doing |
+| 15 | Front check behind nginx, Caddy, Traefik, Envoy | 10 | merged |
 | 15b | The front check keeps the idle limit; whose host it is | 15, 10b, 14 | todo |
 | 16 | Configuration files: export, plan, apply | 14 | todo |
 | 17 | Agent keys, approval, MCP | 14 | todo |
