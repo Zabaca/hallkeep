@@ -3,7 +3,37 @@
     "oidcc-discovery-endpoint-verification": "PASSED"
   },
   "oidcc-basic-certification-test-plan": {
-    "oidcc-server": "PASSED",
+    "oidcc-server": {
+      "result": "WARNING",
+      "lines": [
+        {
+          "result": "WARNING",
+          "src": "EnsureIdTokenDoesNotContainNonRequestedClaims",
+          "msg": "id_token contains non-requested claim 'organization'"
+        },
+        {
+          "result": "WARNING",
+          "src": "EnsureIdTokenDoesNotContainNonRequestedClaims",
+          "msg": "id_token contains non-requested claims. This may indicate the authorization server is returning data about the user that it should not, or that a specification has been wrongly implemented, or that it implements an extension the conformance suite is currently aware of.",
+          "requested_scope": "openid",
+          "supplied": [
+            "acr",
+            "amr",
+            "at_hash",
+            "aud",
+            "auth_time",
+            "exp",
+            "iat",
+            "iss",
+            "nonce",
+            "organization",
+            "sid",
+            "sub"
+          ]
+        }
+      ],
+      "why": "Every app is told through which organization someone came, without asking, so that one that is open to several does not show the people of one what is another's (ADR 0007). The standard lets an ID token have other claims (OpenID Connect Core, 2), and an app passes over those it does not know."
+    },
     "oidcc-response-type-missing": "PASSED",
     "oidcc-userinfo-get": "PASSED",
     "oidcc-userinfo-post-header": "PASSED",
@@ -48,7 +78,7 @@
             "website",
             "zoneinfo"
           ],
-          "actual_scope_items": ["name", "sub"]
+          "actual_scope_items": ["name", "organization", "sub"]
         }
       ],
       "why": "The scope profile can stand for 14 claims, and Hallkeep tells `name`. It keeps a person's name as they write it and knows none of the others (first and last name apart, birthdate, website and so on). The standard lets a server leave out what it has no value for (OpenID Connect Core, 5.3.2), and discovery names only what there is."

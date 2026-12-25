@@ -96,10 +96,14 @@ function compare(wanted: "PASSED" | Reason, ran: Ran): string[] {
 /** What differs from run to run, or says nothing of Hallkeep. */
 const PASSING = ["_id", "testId", "testOwner", "time", "blockId", "requirements", "upload"];
 
-/** A line in one form: names in order, and lists too, since the suite's have none. */
+/** A line in one form: names in order, and lists too, since the suite's have none. Of a whole ID token
+ * that it holds, which is another each time, the names of the claims are kept. */
 function written(line: object): string {
   const kept = Object.entries(line).filter(([name]) => !PASSING.includes(name));
-  return JSON.stringify(inOrder(Object.fromEntries(kept)));
+  const { supplied, ...rest } = Object.fromEntries(kept);
+  const isToken = supplied !== null && typeof supplied === "object" && !Array.isArray(supplied);
+  const told = isToken ? Object.keys(supplied) : supplied;
+  return JSON.stringify(inOrder(supplied === undefined ? rest : { ...rest, supplied: told }));
 }
 
 function inOrder(value: unknown): unknown {

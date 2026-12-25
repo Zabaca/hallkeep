@@ -37,6 +37,11 @@ Nine login servers published 309 security advisories in three years. The largest
 - **An organization does not see a person's sign-ins to Hallkeep,** only its apps and console being opened. The first would show it when its people are busy elsewhere. An operator can see them.
 - **Whoever acts is looked at again when they change something,** in the transaction of the change: the organization, their membership and role, and that their session or key has not ended and they are not disabled. For a change to who holds which role, other such changes in the organization are held back meanwhile. So two owners cannot remove each other at once. A disabled owner does not count as the one who stays, so an owner who is refused can work out that another is disabled.
 
+## Amended 2026-12-25: an app is told through which organization someone came
+
+- **Every app is told, without asking:** the claim `organization`, with the `id` and the `name` (the short name) of the organization that the access was decided in. An app that is open to several could otherwise show the people of one what is another's, and one that is open to a single one today can be opened to more tomorrow. So it hangs on no scope, and not on `groups`: groups are left out for people of another organization than the app's own, which are the very people an app has to tell apart by this.
+- **It comes from the decision and from nowhere else,** so it is never one that the person merely belongs to. It stays the same through every refresh, because a sign-in to an app is for one organization. When access through that one ends, the refresh is refused, also for someone who could open the app through another.
+
 ## Amended 2026-12-24: what signing out ends
 
 - **Signing out of Hallkeep ends the sign-ins to apps that were begun from that session,** with their codes and refresh tokens. An app can be set to outlast it (`outlasts_sign_out`), for one that works while nobody is there. Its refresh token then goes on, and it is told of the sign-out all the same. An access token that an app checks by itself still lives out its five minutes.

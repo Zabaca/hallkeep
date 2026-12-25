@@ -102,6 +102,7 @@ struct Read<T>(T);
 
 impl FromRow<'_, PgRow> for Read<MembershipRow> {
     fn from_row(row: &PgRow) -> Result<Self, SqlError> {
+        let name: Option<String> = row.try_get("name")?;
         let title: Option<String> = row.try_get("title")?;
         let stored: Option<Value> = row.try_get("rules")?;
         let organization = OrganizationId::from_uuid(row.try_get("organization_id")?);
@@ -111,10 +112,14 @@ impl FromRow<'_, PgRow> for Read<MembershipRow> {
             id: MembershipId::from_uuid(row.try_get("id")?),
             organization,
             ended_at: row.try_get("ended_at")?,
-            shown: title.zip(stored).map(|(title, stored)| OrganizationRow {
-                title,
-                rules: rules(organization, &stored),
-            }),
+            shown: name
+                .zip(title)
+                .zip(stored)
+                .map(|((name, title), stored)| OrganizationRow {
+                    name,
+                    title,
+                    rules: rules(organization, &stored),
+                }),
             inside: inside
                 .iter()
                 .map(|name| role(name))
@@ -129,7 +134,7 @@ impl Tx<AsPerson> {
     /// All of the person's memberships. What an ended one led to is behind the walls.
     async fn membership_rows(&mut self, app: Option<AppId>) -> Result<Vec<MembershipRow>> {
         let rows: Vec<Read<MembershipRow>> = sqlx::query_as(
-            "SELECT m.id, m.organization_id, m.ended_at, o.title::text, o.rules,
+            "SELECT m.id, m.organization_id, m.ended_at, o.name::text, o.title::text, o.rules,
                 ARRAY(
                     SELECT r.key::text FROM membership_roles h
                     JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id

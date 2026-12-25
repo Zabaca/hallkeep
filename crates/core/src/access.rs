@@ -9,8 +9,8 @@ use time::OffsetDateTime;
 
 use crate::session::Counted;
 use crate::{
-    Acting, AppId, AppSessionId, AppSessionRow, MembershipId, Mention, Method, OrganizationId,
-    PersonId, ProofRow, Role, Rules, SessionId, SessionRow, Storage, Through,
+    Acting, AppId, AppSessionId, AppSessionRow, MembershipId, Mention, Method, Named,
+    OrganizationId, PersonId, ProofRow, Role, Rules, SessionId, SessionRow, Storage, Through,
 };
 
 /// Where the decision reads. Only the `store` crate implements this.
@@ -71,6 +71,7 @@ pub struct MembershipRow {
 
 #[derive(Clone, Debug)]
 pub struct OrganizationRow {
+    pub name: String,
     pub title: String,
     pub rules: Rules,
 }
@@ -87,6 +88,10 @@ pub struct AppRow {
 /// Whether someone may open an app.
 #[derive(Debug)]
 #[must_use = "nobody gets in, or is told why not, without looking at this"]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "there is one for each request, and nobody keeps it"
+)]
 pub enum Decision {
     Granted(Granted),
     /// They have access through several of their organizations. Ask which one, and decide again with
@@ -104,6 +109,7 @@ pub struct Granted {
     person: PersonId,
     session: Option<SessionId>,
     place: Place,
+    organization: Named<OrganizationId>,
     roles: BTreeSet<String>,
     groups: BTreeSet<String>,
     auth_time: OffsetDateTime,
@@ -221,6 +227,12 @@ impl Granted {
     /// Where the access was given. The organization need not be the app's own.
     pub fn place(&self) -> Place {
         self.place
+    }
+
+    /// The organization the access was given in, as its name is now, for the app to be told. What the
+    /// person belongs to besides is not told.
+    pub fn organization(&self) -> &Named<OrganizationId> {
+        &self.organization
     }
 
     /// The person's roles in the app.
@@ -376,6 +388,10 @@ impl Live {
             person,
             session,
             place: self.row.place(),
+            organization: Named {
+                id: self.row.organization,
+                name: self.organization.name,
+            },
             roles: self.row.access.into_iter().flatten().collect(),
             groups: self.row.groups,
             auth_time: proofs.since,
@@ -645,7 +661,9 @@ mod tests {
                 id: MembershipId::new(),
                 organization,
                 ended_at,
-                shown: rules.map(|rules| OrganizationRow { title: "Title".to_owned(), rules }),
+                shown: rules.map(|rules| OrganizationRow {
+                    name: "name".to_owned(), title: "Title".to_owned(), rules,
+                }),
                 inside,
                 groups: BTreeSet::from(["staff".to_owned()]),
                 access,
@@ -975,6 +993,7 @@ mod tests {
             organization: organization(number),
             ended_at: None,
             shown: Some(OrganizationRow {
+                name: format!("organization-{number}"),
                 title: format!("Organization {number}"),
                 rules: Rules::default(),
             }),

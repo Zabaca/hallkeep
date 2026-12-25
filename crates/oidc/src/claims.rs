@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{ClaimsAsked, Granted, Profile, ProofRow, Proven, SignedInBy};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 /// The scopes there are. Any other that an app asks for is passed over.
 pub const SCOPES: [&str; 6] = ["openid", "profile", "email", "groups", "roles", OFFLINE];
@@ -19,8 +19,13 @@ const CLAIMS: [(&str, &str); 5] = [
     ("roles", "roles"),
 ];
 
+/// The organization that someone came through, which every app is told without asking: an app that is
+/// open to several could otherwise show the people of one what is another's. So no scope brings it, and
+/// not `groups` either, which an app is not told of another organization's people.
+const ORGANIZATION: &str = "organization";
+
 /// Every claim there is, for the discovery document.
-pub const ALL: [&str; 16] = [
+pub const ALL: [&str; 17] = [
     "iss",
     "sub",
     "aud",
@@ -37,6 +42,7 @@ pub const ALL: [&str; 16] = [
     "email_verified",
     "groups",
     "roles",
+    ORGANIZATION,
 ];
 
 /// What an app asked for in one place of the parameter `claims`.
@@ -89,8 +95,9 @@ pub fn within(names: &[String], given: &[String], asked: &[String]) -> Vec<Strin
     names.iter().filter(stays).cloned().collect()
 }
 
-/// Those of the claims that there is something to say about. Without an address that the person
-/// showed to be theirs, there is none, and [`Granted::groups`] says when there are no groups.
+/// The organization, and those of the claims that there is something to say about. Without an address
+/// that the person showed to be theirs, there is none, and [`Granted::groups`] says when there are no
+/// groups.
 pub fn tell(names: &[String], granted: &Granted, profile: &Profile) -> Map<String, Value> {
     let list = |set: &BTreeSet<String>| Value::from_iter(set.iter().cloned());
     let value = |name: &str| match name {
@@ -102,8 +109,13 @@ pub fn tell(names: &[String], granted: &Granted, profile: &Profile) -> Map<Strin
         _ => None,
     };
     let told = names.iter();
-    told.filter_map(|name| Some((name.clone(), value(name)?)))
-        .collect()
+    let mut told: Map<_, _> = told
+        .filter_map(|name| Some((name.clone(), value(name)?)))
+        .collect();
+    let through = granted.organization();
+    let through = json!({"id": through.id, "name": through.name});
+    told.insert(ORGANIZATION.to_owned(), through);
+    told
 }
 
 /// How the person signed in, in the words of RFC 8176, and what that is worth, which is one of

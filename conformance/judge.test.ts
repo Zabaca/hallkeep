@@ -120,6 +120,22 @@ test("a line is held against all that it names, and not only its condition", () 
   }
 });
 
+test("of an ID token in a line the names of its claims count, and not what they say", () => {
+  const line = { ...WARNING, supplied: ["sub", "exp", "organization"] };
+  const why = "Made up, and long enough.";
+  const wanted: Expected = { basic: { server: { result: "WARNING", lines: [line], why } } };
+  const told = (supplied: unknown) => {
+    const log = [entry({ ...WARNING, supplied })];
+    const ran = run("server", { result: "WARNING", log }).filter((one) => one.module === "server");
+    return judge(wanted, ran).flatMap((row) => row.wrong);
+  };
+  expect(told({ exp: 1, organization: { id: "a" }, sub: "b" })).toEqual([]);
+  expect(told({ exp: 2, organization: { id: "c" }, sub: "d" })).toEqual([]);
+  expect(told({ exp: 2, organization: {}, sub: "d", email: "e" })).toHaveLength(2);
+  expect(told({ exp: 2, sub: "d" })).toHaveLength(2);
+  expect(told(undefined)).toHaveLength(2);
+});
+
 test("a line more than expected is wrong, also in a module that passed", () => {
   expect(wrong(run("server", { log: [entry(WARNING)] }))).toHaveLength(1);
   expect(wrong(run("broken", { log: [entry(FAILURE), entry(FAILURE)] }))).toHaveLength(1);
@@ -135,7 +151,7 @@ test("expected.json gives a reason for whatever is no plain pass", () => {
   const all = Object.values(real as Expected).flatMap((modules) => Object.values(modules));
   expect(all).toHaveLength(49);
   const reasons = all.filter((one): one is Reason => one !== "PASSED");
-  expect(reasons).toHaveLength(17);
+  expect(reasons).toHaveLength(18);
   for (const { why, result, shows, lines = [] } of reasons) {
     expect(why.length).toBeGreaterThan(20);
     expect(shows !== undefined).toBe(result === "REVIEW");

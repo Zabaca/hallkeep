@@ -328,10 +328,18 @@ async fn an_app_signs_someone_in_knowing_only_the_issuer() {
         "iat",
         "iss",
         "nonce",
+        "organization",
         "sid",
         "sub",
     ];
     assert_eq!(names, expected);
+    for name in names {
+        assert!(listed("claims_supported", &name), "{name}");
+    }
+    let through = "SELECT json_build_object('id', id, 'name', name) FROM organizations";
+    let through = server.database.value(through).await;
+    let through: Value = serde_json::from_str(&through).unwrap();
+    assert_eq!(id["organization"], through);
 
     let access = claims(&server, &app, &tokens["access_token"], "at+jwt").await;
     assert_eq!((&access["sub"], &access["sid"]), (&id["sub"], &id["sid"]));
@@ -341,7 +349,9 @@ async fn an_app_signs_someone_in_knowing_only_the_issuer() {
     let told = userinfo(&server, &tokens["access_token"]).await;
     assert_eq!(told.status, 200, "{}", told.body);
     // Setup did not check the address, so there is none to tell.
-    let expected = json!({ "sub": id["sub"], "name": "Robin Vega", "groups": [], "roles": [] });
+    let expected = json!({
+        "sub": id["sub"], "name": "Robin Vega", "groups": [], "roles": [], "organization": through,
+    });
     assert_eq!(told.json(), expected);
     let token = tokens["access_token"].as_str().unwrap();
     let form = [("access_token", token)];
@@ -355,7 +365,7 @@ async fn an_app_signs_someone_in_knowing_only_the_issuer() {
     assert_eq!(second["sub"], id["sub"]);
     assert_ne!(second["sid"], id["sid"]);
     let told = userinfo(&server, &again["access_token"]).await.json();
-    assert_eq!(told, json!({ "sub": id["sub"] }));
+    assert_eq!(told, json!({ "sub": id["sub"], "organization": through }));
     // It is not Hallkeep's own id, which an organization could compare with another's.
     let own = server.database.value("SELECT id FROM people").await;
     assert_ne!(id["sub"], own.as_str());
@@ -1749,6 +1759,7 @@ async fn groups_of_an_organization_that_does_not_own_the_app_are_not_told() {
                 assert_eq!(claims.get("groups"), groups.as_ref(), "{claims}");
                 // The app's own, which nobody but its owner makes.
                 assert_eq!(claims["roles"], json!(["editor"]));
+                assert_eq!(claims["organization"]["id"], **through);
             }
         }
     }

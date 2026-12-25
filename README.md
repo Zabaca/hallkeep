@@ -65,6 +65,14 @@ target/debug/hallkeep audit
 
 These commands take `--json`, and their exit code says what kind of thing went wrong (`hallkeep --help`). Programs can call the API themselves: a running Hallkeep describes it at `/api/openapi.json`, and [docs/api/openapi.json](docs/api/openapi.json) is the same text.
 
+**What an app is told.** An app asks for what it wants to know of a person, by scope: `profile` is their name, `email` an address they have shown to be theirs, `groups` the short names of their groups, and `roles` what they are in the app. Without asking, it is always told through which organization they came, in the ID token and at userinfo:
+
+```json
+"organization": { "id": "0197f3c2-7d1e-7c55-9a43-5b1f0c6e2d10", "name": "northwind" }
+```
+
+That is the one organization in which they were given access to the app. It stays the same for as long as the app keeps them signed in, and no other that they belong to is named. An app that is open to several organizations keeps their people and data apart by the `id`; the `name` is the short name as it is now, which can change. Groups are told only for people who came through the organization that the app belongs to: another could have a group of the same name.
+
 Two uses share one core:
 
 - **Company login** (first): the people in a company sign in once for all the services they use, over OIDC, SAML, or a check in front of services that have no login of their own. When someone leaves, one action ends their access.

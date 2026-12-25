@@ -346,6 +346,62 @@ async fn access_is_asked_for_again_at_each_refresh() {
     assert_eq!(error, "invalid_grant");
 }
 
+/// An app that is open to several organizations tells their people apart by this, so it is always told
+/// it, and only of the one that they came through.
+#[tokio::test]
+async fn an_app_is_told_through_which_organization_someone_came_and_that_stays() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect_offline(&server, "Wiki", true).await;
+    let own = "SELECT organization_id FROM apps";
+    let own = server.database.value(own).await;
+    let name = format!("SELECT name FROM organizations WHERE id = '{own}'");
+    let name = server.database.value(name).await;
+    let told = async |tokens: &Value| {
+        let id = claims(&server, &app, &tokens["id_token"], "JWT").await;
+        let info = userinfo(&server, &tokens["access_token"]).await.json();
+        assert_eq!(id["organization"], info["organization"]);
+        // Nothing of any other is anywhere.
+        let all = format!("{id} {info}");
+        (id["organization"].clone(), all)
+    };
+    // Open to one, and asked for nothing.
+    let page = browser.get(&app.asking(&[("scope", "openid")])).await;
+    let tokens = app.tokens(&server, &app.code(&page)).await;
+    assert_eq!(told(&tokens).await.0, json!({ "id": own, "name": name }));
+
+    let south = second_organization(&server, &app).await;
+    let mut open = Vec::new();
+    for (through, name, other) in [
+        (&own, name.as_str(), [&south, "southwind"]),
+        (&south, "southwind", [&own, name.as_str()]),
+    ] {
+        let to = browser.get(&app.asking(&[("scope", OFFLINE)])).await;
+        let choice = format!("{}&through={through}", to.onward());
+        let page = browser.get(&choice).await;
+        let first = app.tokens(&server, &app.code(&page)).await;
+        let next = app.next(&server, &first).await;
+        let narrow = [("scope", "openid")];
+        let narrow = app.refresh(&server, &next["refresh_token"], &narrow).await;
+        let narrow = narrow.json();
+        for tokens in [&first, &next, &narrow] {
+            let (organization, all) = told(tokens).await;
+            assert_eq!(organization, json!({ "id": through, "name": name }));
+            assert!(!other.iter().any(|other| all.contains(*other)), "{all}");
+        }
+        open.push(narrow);
+    }
+    // Access through the other is as good as ever, and is not taken in its place.
+    let ends = format!("DELETE FROM access WHERE organization_id = '{south}'");
+    server.database.run(ends).await;
+    let (error, said) = app.refused(&server, &open[1]).await;
+    assert_eq!(error, "invalid_grant");
+    assert_eq!(said["reason"], "no_access", "{said}");
+    assert!(!is_open(&server, &open[1]).await);
+    let next = app.next(&server, &open[0]).await;
+    assert_eq!(told(&next).await.0["id"], own);
+}
+
 /// What signing out of Hallkeep ends, also for a code that was given just before.
 #[tokio::test]
 async fn signing_out_of_hallkeep_ends_the_sign_ins_to_apps() {

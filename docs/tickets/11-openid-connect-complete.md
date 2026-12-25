@@ -40,11 +40,11 @@ Built 2026-12-24. An app that is set to have refresh tokens keeps someone signed
 | Plan | Passed | Passed with a warning | A picture to look at | Not run by the suite | Failed |
 |---|---|---|---|---|---|
 | Config | 1 of 1 | 0 | 0 | 0 | 0 |
-| Basic | 26 of 35 | 1 | 4 | 4 | 0 |
+| Basic | 25 of 35 | 2 | 4 | 4 | 0 |
 | RP-Initiated Logout | 3 of 11 | 0 | 8 | 0 | 0 |
 | Back-Channel Logout | 2 of 2 | 0 | 0 | 0 | 0 |
 
-`oidcc-refresh-token` passes now. Of the eight pictures one is not what the suite would like to see: when an app sends no ID token, it looks for an error page, and Hallkeep asks the person, as the standard lets it. `conformance/expected.json` has the reason for each.
+`oidcc-refresh-token` passes now. `oidcc-server` passed, and has a warning since the ID token names the organization without being asked: the suite points out every claim that no scope asked for. Of the eight pictures one is not what the suite would like to see: when an app sends no ID token, it looks for an error page, and Hallkeep asks the person, as the standard lets it. `conformance/expected.json` has the reason for each.
 
 **Tried with the real program**
 
@@ -69,6 +69,7 @@ Built 2026-12-24. An app that is set to have refresh tokens keeps someone signed
 - *The public half of a signing key stays for good,* so that an ID token is known however old it is. The private half goes when it always did.
 - *Redirects are not followed* when an app is told something, so there is none to check. The address is checked after the name is looked up, in every way that an address can be written, and no proxy is used. `HALLKEEP_OUTGOING_NETWORKS` names what else may be reached.
 - *A job is done at least once.* A copy has it for two minutes. If it stops after telling the app and before saying so, the app is told twice. Pauses grow from 10 seconds to 3 hours. What goes to one app is one line, and a copy that is busy with a line takes no more of it, so an app that never answers holds up nobody else.
+- *An app is told through which organization someone came,* asked for after the rest was built, since 14 lets an app be opened to others: the claim `organization`, as `{"id": "...", "name": "..."}`, in the ID token and at userinfo, for every app and with every scope. `name` is the short name, which can change; an app goes by the `id`. It is not under the scope `groups`, because groups are left out for exactly the people that an app has to tell apart by this. The answer about a token (introspection) does not have it.
 - *A copy without signing keys takes no jobs.* One that started before setup has none for up to a minute, and used up the first tries of the others. The test with two copies found it. This holds for letters too (13).
 
 **Changed outside this ticket's files**
