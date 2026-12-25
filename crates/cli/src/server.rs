@@ -5,7 +5,7 @@ use std::error::Error;
 use std::io::Write;
 use std::time::Duration;
 
-use reqwest::header::{CONTENT_TYPE, HeaderValue, LOCATION, RETRY_AFTER};
+use reqwest::header::{CONTENT_TYPE, HeaderName, HeaderValue, LOCATION, RETRY_AFTER};
 use reqwest::redirect::Policy;
 use reqwest::{Method, Response, StatusCode, Url};
 use serde_json::{Value, json};
@@ -81,6 +81,12 @@ impl<'a> Ask<'a> {
 
     pub fn delete(path: &[&'a str]) -> Self {
         Self::new(Method::DELETE, path)
+    }
+
+    /// For what can be sent again without harm, with what to say about it.
+    pub fn again(mut self, if_lost: &'static str) -> Self {
+        self.if_lost = if_lost;
+        self
     }
 
     /// Without a value it is not sent.
@@ -297,6 +303,10 @@ impl Server {
                 ),
                 "If Hallkeep is there, give that address as the server.",
             ));
+        }
+        // Beside the answer, which can be JSON for a program.
+        if let Some(warning) = header(HeaderName::from_static("hallkeep-warning")) {
+            let _ = writeln!(std::io::stderr(), "hallkeep: {warning}");
         }
         let kind = header(CONTENT_TYPE).unwrap_or_else(|| "nothing it names".to_owned());
         let mut body = Vec::new();

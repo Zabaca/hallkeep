@@ -44,6 +44,8 @@ pub async fn run<M: Args>(
     let profiles = Profiles::of(variable);
     let said = if let Command::Profile { command, .. } = command {
         profile(place, command, variable, &profiles).await?
+    } else if let Command::ConfigFiles(command) = command {
+        config_files::run(command, variable, &profiles).await?
     } else {
         let server = Server::meet(&place.find(variable, &profiles)?).await?;
         ask(&server, command).await?
@@ -57,8 +59,8 @@ pub async fn run<M: Args>(
 
 async fn ask<M: Args>(server: &Server, command: &Command<M>) -> Done {
     match command {
-        // Handled by `run`, which has no server to ask.
-        Command::Whoami { .. } | Command::Profile { .. } => {
+        // The last two are handled by `run`, and may have no server to ask.
+        Command::Whoami { .. } | Command::Profile { .. } | Command::ConfigFiles(_) => {
             Ok(Said::new(server.me.clone(), whoami))
         }
         Command::App { command, .. } => app(server, command).await,
@@ -70,7 +72,6 @@ async fn ask<M: Args>(server: &Server, command: &Command<M>) -> Done {
         Command::People(command) => people::run(server, command).await,
         Command::Organization(command) => organization::run(server, command).await,
         Command::FrontCheck(command) => front_check::run(server, command).await,
-        Command::ConfigFiles(command) => config_files::run(server, command).await,
         Command::Approvals(command) => approvals::run(server, command).await,
         Command::Explain(command) => explain::run(server, command).await,
     }

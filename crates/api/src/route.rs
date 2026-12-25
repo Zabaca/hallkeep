@@ -34,6 +34,7 @@ use crate::{App, Storage, approvals, json, me, plans, rules};
 
 /// Under the server's own limit, so that whoever waits is told in the form they can read.
 const ANSWERED_WITHIN: Duration = Duration::from_secs(15);
+/// For whatever is no configuration file.
 const LONGEST_BODY: usize = 64 * 1024;
 const LONGEST_ONCE: usize = 200;
 const LONGEST_SEARCH: usize = 200;
@@ -63,6 +64,8 @@ pub struct Route<S> {
     pub parameters: Vec<Parameter>,
     /// The body.
     pub takes: Option<Shape>,
+    /// How many bytes the body has at most.
+    pub longest: usize,
     pub answers: Shape,
     /// Whether it creates something, and so takes an `Idempotency-Key`.
     pub creates: bool,
@@ -147,6 +150,7 @@ impl<S: Storage> Route<S> {
             more: "",
             parameters: Vec::new(),
             takes: None,
+            longest: LONGEST_BODY,
             answers,
             creates: false,
             versioned: false,
@@ -165,6 +169,10 @@ impl<S: Storage> Route<S> {
             takes: Some(Shape::of::<T>()),
             ..self
         }
+    }
+
+    pub fn longest(self, longest: usize) -> Self {
+        Self { longest, ..self }
     }
 
     pub fn creates(self) -> Self {
@@ -266,7 +274,7 @@ impl<S: Storage> Route<S> {
         let (needs, run) = match &self.does {
             Does::Me => {
                 self.query(&parts)?;
-                let body = read_body(&parts, body).await?;
+                let body = read_body(&parts, body, self.longest).await?;
                 Fields::of(body).done(Some(()))?;
                 self.once(&parts, names, &Map::new())?;
                 self.version(&parts)?;
@@ -280,7 +288,7 @@ impl<S: Storage> Route<S> {
             return Err(Problem::not_permitted(by.role(), needs));
         }
         let query = self.query(&parts)?;
-        let body = read_body(&parts, body).await?;
+        let body = read_body(&parts, body, self.longest).await?;
         if self.takes.is_none() {
             Fields::of(body.clone()).done(Some(()))?;
         }
@@ -433,11 +441,18 @@ pub fn no_route() -> Problem {
 }
 
 /// The object in the body. An empty body is an empty object, of which each field is then missing.
-async fn read_body(parts: &Parts, body: Body) -> Result<Map<String, Value>, Problem> {
-    let bytes = to_bytes(body, LONGEST_BODY).await.map_err(|_| {
+async fn read_body(
+    parts: &Parts,
+    body: Body,
+    longest: usize,
+) -> Result<Map<String, Value>, Problem> {
+    let bytes = to_bytes(body, longest).await.map_err(|_| {
         Problem::new(
             Code::BodyTooLong,
-            "The body is longer than 64 KiB, or it ended too early. Nothing was changed.",
+            format!(
+                "The body is longer than {} KiB, or it ended too early. Nothing was changed.",
+                longest / 1024
+            ),
             "Send less at once.",
         )
     })?;
@@ -506,7 +521,8 @@ pub struct Call<S> {
 }
 
 impl<S> Call<S> {
-    fn name(&self, name: &str) -> &str {
+    /// What stands in the address in the place of this name.
+    pub fn name(&self, name: &str) -> &str {
         self.names.get(name).map_or("", String::as_str)
     }
 

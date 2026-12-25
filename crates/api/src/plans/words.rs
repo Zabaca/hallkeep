@@ -1,0 +1,316 @@
+//! What a plan says to people: each thing that it does in one sentence, and what does not fit with what
+//! to write in its place.
+
+use hallkeep_config::values::is_unseen;
+use hallkeep_core::{
+    About, Change, Does, Effect, Kind, Misfit, People, PlanEntry, PlanFault, Spot,
+};
+
+use crate::problem::{Code, Fault};
+
+/// How many are named in a sentence. The entry itself has all of them.
+const NAMED: usize = 10;
+
+/// What others wrote, in quotes that it cannot get out of, and with nothing in it that a terminal takes
+/// for an order or that nobody sees.
+pub fn quoted(text: &str) -> String {
+    let mut quoted = String::from("\"");
+    for letter in text.chars() {
+        match letter {
+            '"' => quoted.push_str("\\\""),
+            '\\' => quoted.push_str("\\\\"),
+            ' ' => quoted.push(' '),
+            hidden if hidden.is_control() || is_unseen(hidden) => quoted.push('\u{fffd}'),
+            letter => quoted.push(letter),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
+/// By its title, and by its short name, which only has small letters, digits and hyphens.
+fn called(title: &str, name: &str) -> String {
+    format!("{} ({name})", quoted(title))
+}
+
+fn one(about: &About) -> String {
+    match about {
+        About::Group { title, name } => format!("the group {}", called(title, name)),
+        About::Person { name, address } => {
+            let hidden = |letter: char| letter.is_control() || is_unseen(letter);
+            let address = address.replace(hidden, "\u{fffd}");
+            format!("{} <{address}>", quoted(name))
+        }
+    }
+}
+
+/// The first of them by name, and how many more there are.
+fn all(who: &[About], count: usize) -> String {
+    let mut names: Vec<_> = who.iter().take(NAMED).map(one).collect();
+    let more = count.saturating_sub(names.len());
+    if more > 0 {
+        names.push(format!("{more} more"));
+    }
+    listed(&names)
+}
+
+fn listed(names: &[String]) -> String {
+    match names {
+        [] => "nobody".to_owned(),
+        [only] => only.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
+}
+
+pub fn count(count: usize, one: &str, more: &str) -> String {
+    if count == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{count} {more}")
+    }
+}
+
+/// Every setting with what it was and what it becomes.
+fn settings(changes: &[Change]) -> String {
+    let settings = changes.iter().map(|change| {
+        let (field, from, to) = (&change.field, &change.from, &change.to);
+        match (from.is_empty(), to.is_empty()) {
+            (true, _) => format!("{field} becomes {}", quoted(to)),
+            (_, true) => format!("{field} is no longer {}", quoted(from)),
+            _ => format!("{field} becomes {} and was {}", quoted(to), quoted(from)),
+        }
+    });
+    settings.collect::<Vec<_>>().join("; ")
+}
+
+/// With a colon before them, when there are any.
+fn with_settings(begins: String, entry: &PlanEntry) -> String {
+    if entry.changes.is_empty() {
+        format!("{begins}.")
+    } else {
+        format!("{begins}: {}.", settings(&entry.changes))
+    }
+}
+
+/// What an entry does, in a sentence.
+pub fn of_entry(entry: &PlanEntry) -> String {
+    let it = called(&entry.title, &entry.name);
+    let who = all(&entry.who, entry.who.len());
+    let app = quoted(entry.of.as_deref().unwrap_or_default());
+    let role = match &entry.role {
+        Some(role) => format!(" with the role {role}"),
+        None => String::new(),
+    };
+    let changes = |what: String| with_settings(format!("Change {what}"), entry);
+    match (entry.kind, entry.does) {
+        (Kind::Organization, _) => changes(format!("the organization {it}")),
+        (Kind::SignInRules, _) => changes("what everyone needs to sign in here".to_owned()),
+        (Kind::Role, Does::Remove) => {
+            format!("Take the role {} inside Hallkeep from {who}.", entry.name)
+        }
+        (Kind::Role, _) => format!("Give the role {} inside Hallkeep to {who}.", entry.name),
+        (Kind::Group, Does::Add) => with_settings(format!("Add the group {it}"), entry),
+        (Kind::Group, Does::Change) => changes(format!("the group {it}")),
+        (Kind::Group, Does::Remove) => format!("Remove the group {it}, with all that it gives."),
+        (Kind::GroupMembers, Does::Remove) => format!("Take out of the group {it}: {who}."),
+        (Kind::GroupMembers, _) => format!("Put into the group {it}: {who}."),
+        (Kind::App, Does::Add) => with_settings(format!("Add the app {it}"), entry),
+        (Kind::App, Does::Change) => {
+            let off = |change: &Change| change.field == "enabled" && change.to == "false";
+            let begins = if entry.changes.iter().any(off) {
+                format!("Turn off the app {it}, so nobody can open it")
+            } else {
+                format!("Change the app {it}")
+            };
+            with_settings(begins, entry)
+        }
+        (Kind::App, Does::Remove) => {
+            format!("Remove the app {it}, with its connection, its roles and all access to it.")
+        }
+        (Kind::AppSecret, _) => format!(
+            "Give the app {it} the secret that the file refers to. The one it has stops working at once."
+        ),
+        (Kind::AppRole, Does::Add) => format!("Add the role {it} to the app {app}."),
+        (Kind::AppRole, Does::Change) => changes(format!("the role {it} of the app {app}")),
+        (Kind::AppRole, Does::Remove) => {
+            format!(
+                "Remove the role {it} of the app {app}, with the access that was given with it."
+            )
+        }
+        (Kind::Access, Does::Remove) => format!("Take the access to {it}{role} from {who}."),
+        (Kind::Access, _) => format!("Give access to {it}{role} to {who}."),
+        (Kind::FrontCheck, Does::Add) => {
+            with_settings(format!("Put a front check before the app {it}"), entry)
+        }
+        (Kind::FrontCheck, Does::Change) => changes(format!("the front check of the app {it}")),
+        (Kind::FrontCheck, Does::Remove) => {
+            format!("End the front check of the app {it}. Its proxy is refused from then on.")
+        }
+        (Kind::ProxyKey, _) => format!(
+            "Give the proxy of the app {it} the key that the file refers to. The one it has stops working at once."
+        ),
+    }
+}
+
+/// What a plan means for the people who can open an app.
+pub fn of_effect(effect: &Effect) -> String {
+    let app = called(&effect.title, &effect.name);
+    let part = |people: &People, one: &str, more: &str| {
+        let who = all(&people.first, people.count);
+        let begins = count(
+            people.count,
+            &format!("person {one}"),
+            &format!("people {more}"),
+        );
+        (people.count > 0).then(|| format!("{begins}: {who}."))
+    };
+    let parts = [
+        part(
+            &effect.lose,
+            &format!("loses {app}"),
+            &format!("lose {app}"),
+        ),
+        part(
+            &effect.gain,
+            &format!("gains {app}"),
+            &format!("gain {app}"),
+        ),
+        part(
+            &effect.other_roles,
+            &format!("keeps {app} with other roles in it"),
+            &format!("keep {app} with other roles in it"),
+        ),
+    ];
+    parts.into_iter().flatten().collect::<Vec<_>>().join(" ")
+}
+
+fn names(names: &[String]) -> String {
+    if names.is_empty() {
+        "There are none yet.".to_owned()
+    } else {
+        format!("There are: {}.", names.join(", "))
+    }
+}
+
+/// Something in the file that does not fit what is there.
+pub fn of_fault(fault: PlanFault) -> Fault {
+    let name = fault.at.rsplit('.').next().unwrap_or_default().to_owned();
+    let (code, detail, fix) = match fault.why {
+        Misfit::OtherOrganization(is) => (
+            Code::OtherOrganization,
+            format!("The file is for another organization. This one is {is}."),
+            "Use a key of the organization that the file is for. If it is meant for this one, change the name here.".to_owned(),
+        ),
+        Misfit::RulesNobodyMeets(why) => (
+            Code::RulesNobodyMeets,
+            format!("With this nobody could sign in. {why}"),
+            format!("Give {name} a value that can be met."),
+        ),
+        Misfit::RulesUnread => (
+            Code::RulesUnreadable,
+            "The rules that are stored cannot be read, so it is not clear what the ones that are not in the file would be.".to_owned(),
+            "Say all four here: methods, second_step, idle_minutes and longest_hours.".to_owned(),
+        ),
+        Misfit::NoOwnerLeft => (
+            Code::LastOwner,
+            "This would leave the organization without an owner.".to_owned(),
+            "Name at least one person who is here, such as owner = [\"ada@example.com\"]. Without the line the owners stay as they are.".to_owned(),
+        ),
+        Misfit::NobodyHere => (
+            Code::PersonNotFound,
+            "Nobody in the organization has this address or id. A file names people and does not add them.".to_owned(),
+            "Check it against \"GET /api/v1/organizations/{organization}/people\". Someone new has to join first, or leave them out until they have.".to_owned(),
+        ),
+        Misfit::SeveralHere => (
+            Code::SeveralPeople,
+            "Several people here have this address, so it does not say who is meant.".to_owned(),
+            "Give the person's id in place of the address. \"GET /api/v1/organizations/{organization}/people\" lists them with their ids.".to_owned(),
+        ),
+        Misfit::NoGroup(there) => (
+            Code::GroupNotFound,
+            format!("There is no such group, here or in the file. {}", names(&there)),
+            "Use the short name of a group, or add the group to the file. A person is named by their address.".to_owned(),
+        ),
+        Misfit::GroupGoes => (
+            Code::GroupGoes,
+            "This plan removes the group, because this file set it before and does not name it any more.".to_owned(),
+            "Put the group back into the file, or take it out here too.".to_owned(),
+        ),
+        Misfit::NoAppRole(there) => (
+            Code::RoleNotFound,
+            format!("The app has no such role. {}", names(&there)),
+            "Use one of its roles, or add this one to the roles of the app in the file.".to_owned(),
+        ),
+        Misfit::SetByFile(file) => (
+            Code::SetByAnotherFile,
+            format!("The file {} sets this, and only one file can.", quoted(&file)),
+            "Take it out of one of the two. If this file takes the place of that one altogether, say so: \"takes_over\" with that file's name.".to_owned(),
+        ),
+        Misfit::NothingToRename => (
+            Code::NothingToRename,
+            "There is nothing with the name before, and nothing with the new one.".to_owned(),
+            "Check the name. To add something new, leave \"renamed_from\" out.".to_owned(),
+        ),
+        Misfit::BothNamesThere => (
+            Code::NameTaken,
+            "There is one with the name before and another with the new name, so it cannot be renamed.".to_owned(),
+            "Choose another name for one of them, or remove one first.".to_owned(),
+        ),
+        Misfit::OutsideIdTaken(group) => (
+            Code::ExternalIdTaken,
+            format!("The group {group} has this outside id, and it is there only once."),
+            "Take it from that group in the same file, with external_id = \"\", or give another.".to_owned(),
+        ),
+        Misfit::HostTaken(app) => (
+            Code::HostTaken,
+            format!("The app {app} has a front check at this host already."),
+            "Give each app a host of its own.".to_owned(),
+        ),
+        Misfit::NoAddress => (
+            Code::SettingMissing,
+            "The app would have no address to send people back to after they signed in.".to_owned(),
+            "Add redirect_addresses = [\"https://...\"], which the app's documentation calls its redirect URI or callback URL. An app that knows nothing of sign-in gets a front check in its place.".to_owned(),
+        ),
+        Misfit::PublicNeverChanges => (
+            Code::NeverChanges,
+            "Whether an app can keep a secret is decided when it is added.".to_owned(),
+            "Leave it as it is. To change it, add the app under another name and remove this one.".to_owned(),
+        ),
+        Misfit::PublicHasNoSecret => (
+            Code::AppIsPublic,
+            "The app is public, so it has no secret and uses PKCE.".to_owned(),
+            "Take the secret out of the file.".to_owned(),
+        ),
+        Misfit::PublicNeedsPkce => (
+            Code::ValueWrong,
+            "An app without a secret has nothing but PKCE to show that it is the one that asked.".to_owned(),
+            "Leave pkce_required out, or make it true.".to_owned(),
+        ),
+        Misfit::NotOpenHere => (
+            Code::NotOpenHere,
+            "The app is closed to its own organization, so nobody here can be given access.".to_owned(),
+            "Leave \"access\" out, or open the app to its own organization again.".to_owned(),
+        ),
+        Misfit::NoOpenedApp => (
+            Code::AppNotFound,
+            "No app of another organization with this id is open here.".to_owned(),
+            "\"GET /api/v1/organizations/{organization}/apps-from-others\" lists those that are, with their ids. The organization's own apps are under [apps.NAME].".to_owned(),
+        ),
+        Misfit::NoHost => (
+            Code::SettingMissing,
+            "A new front check has to say where people open the app.".to_owned(),
+            format!("Add {name} = \"wiki.example.com\", with the host that people open."),
+        ),
+    };
+    at(Fault::new(fault.at, code, detail, fix), fault.spot)
+}
+
+/// With its place in the file, unless the file has none for it.
+pub fn at(fault: Fault, spot: Spot) -> Fault {
+    let there = spot.line > 0;
+    Fault {
+        line: there.then_some(spot.line),
+        column: there.then_some(spot.column),
+        ..fault
+    }
+}

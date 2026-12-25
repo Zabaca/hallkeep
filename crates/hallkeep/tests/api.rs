@@ -389,7 +389,8 @@ async fn no_route_reaches_another_organization() {
             assert!(console, "{place}: {}", said.text);
         } else {
             let said = said.good().to_string();
-            for id in ids_a.values() {
+            // A role inside Hallkeep has a name, which is the same everywhere.
+            for id in ids_a.values().filter(|id| id.len() == 36) {
                 assert!(!said.contains(id), "{place}: {said}");
             }
         }
@@ -449,7 +450,6 @@ async fn someone_in_two_organizations_acts_in_the_one_they_name() {
 async fn nobody_can_tell_whether_something_of_another_organization_exists() {
     let api = Api::start().await;
     let (a, b) = (&api.fixture.a, &api.fixture.b);
-    let admin_b = api.admin(b).await;
     let theirs = api.ids(a).await;
     let nowhere = theirs
         .keys()
@@ -459,6 +459,8 @@ async fn nobody_can_tell_whether_something_of_another_organization_exists() {
         .iter()
         .filter(|route| route.needs().is_some())
     {
+        // One caller may not ask for so much at once.
+        let admin_b = api.admin(b).await;
         for organization in ["org-a", "org-b"] {
             let answers = [&theirs, &nowhere].map(|ids| asked(route, ids, organization));
             if answers[0] == answers[1] {
@@ -514,7 +516,8 @@ async fn no_route_does_what_the_callers_role_does_not_allow() {
             );
         }
         let said = api.ask(&route.method, &asked, &auditor).await;
-        if route.method == Method::GET {
+        // A plan is a question too, though it is sent with a file.
+        if route.method == Method::GET || route.id == "make_plan" {
             said.good();
         } else {
             assert_eq!(
@@ -746,7 +749,7 @@ async fn what_is_sent_wrong_is_refused_in_words_and_changes_nothing() {
         }
         let request = api.request(method, &good.path, &admin).body("name=a");
         assert_eq!(api.send(request).await.problem(), "content_type_wrong");
-        let long = format!("{{\"name\":\"{}\"}}", "a".repeat(64 * 1024));
+        let long = format!("{{\"name\":\"{}\"}}", "a".repeat(route.longest));
         let request = api.request(method, &good.path, &admin);
         let request = request
             .header("content-type", "application/json")

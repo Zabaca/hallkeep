@@ -27,7 +27,7 @@
             }
           }
         },
-        "description": "Something was not done.\n\n| code | status | |\n|---|---|---|\n| `not_signed_in` | 401 | Nobody is signed in |\n| `key_malformed` | 401 | That is not a whole key |\n| `key_unknown` | 401 | There is no such key |\n| `key_ended` | 401 | The key was ended |\n| `key_expired` | 401 | The key has expired |\n| `key_maker_gone` | 401 | Whoever made the key may do nothing here any more |\n| `sign_in_missing` | 401 | The session is over |\n| `sign_in_method_missing` | 403 | The organization asks for another way to sign in |\n| `second_step_missing` | 403 | The organization asks for a second step |\n| `person_disabled` | 403 | This person's sign-in is turned off |\n| `request_from_elsewhere` | 403 | This did not come from Hallkeep's own page |\n| `not_permitted` | 403 | The caller's role does not allow this |\n| `role_above_own` | 403 | This is about a role above the caller's |\n| `last_owner` | 409 | An organization always has an owner |\n| `too_many_requests` | 429 | Too many requests |\n| `route_not_found` | 404 | The API has no such address |\n| `method_not_allowed` | 405 | This address does not take that method |\n| `organization_not_found` | 404 | There is no such organization here |\n| `person_not_found` | 404 | There is no such person here |\n| `group_not_found` | 404 | There is no such group here |\n| `app_not_found` | 404 | There is no such app here |\n| `access_not_found` | 404 | There is no such access here |\n| `key_not_found` | 404 | There is no such key here |\n| `invitation_not_found` | 404 | There is no such invitation here |\n| `role_not_found` | 404 | The app has no such role |\n| `offer_not_found` | 404 | There is no such offer here |\n| `plan_not_found` | 404 | There is no such plan here |\n| `agent_not_found` | 404 | There is no such agent here |\n| `approval_not_found` | 404 | There is no such approval here |\n| `sign_in_not_found` | 404 | There is no such sign-in here |\n| `content_type_wrong` | 415 | The body has to be JSON |\n| `body_too_long` | 413 | The body is too long |\n| `body_unreadable` | 400 | The body is not JSON |\n| `request_wrong` | 422 | The request cannot be taken as it is |\n| `field_unknown` | 422 | There is no such field |\n| `field_missing` | 422 | A field is missing |\n| `field_twice` | 422 | A field was sent twice |\n| `value_wrong` | 422 | A value cannot be taken |\n| `header_not_taken` | 422 | The header means nothing here |\n| `too_much_to_read` | 422 | This would take too long to find |\n| `name_taken` | 409 | The name is in use |\n| `already_in_group` | 409 | The person is in the group already |\n| `not_in_group` | 404 | The person is not in the group |\n| `already_has_access` | 409 | The access was given before |\n| `app_is_public` | 409 | The app has no secret |\n| `agent_needs_role` | 422 | A new agent needs a role |\n| `agent_has_another_role` | 409 | The agent has another role |\n| `outlives_own_key` | 403 | The key would outlive the caller's own |\n| `too_many_keys` | 409 | There are too many keys that work |\n| `version_old` | 412 | It was changed since you read it |\n| `removed_meanwhile` | 409 | Something this names was removed a moment ago |\n| `idempotency_key_reused` | 409 | The Idempotency-Key was used for something else |\n| `made_and_removed` | 409 | This was done before, and what it made was removed since |\n| `not_set_up` | 503 | Hallkeep is not set up yet |\n| `took_too_long` | 503 | Hallkeep could not answer in time |\n| `database_unavailable` | 503 | The database cannot be reached |\n| `database_busy` | 503 | Hallkeep is doing as much as it can |\n| `database_interrupted` | 503 | The database went away in the middle |\n| `failed` | 500 | Something went wrong in Hallkeep |\n| `external_id_taken` | 409 | The outside id is in use |\n| `already_has_role` | 409 | The person has the role already |\n| `role_not_held` | 404 | The person does not have the role |\n| `too_many_exports` | 429 | Too many exports of the audit log at once |\n| `log_shortened_by_owner` | 403 | Only an owner shortens the audit log |\n| `rules_nobody_meets` | 422 | Nobody could sign in by these rules |\n| `rules_unreadable` | 409 | The stored rules cannot be read |\n| `rules_shut_out_maker` | 409 | These rules would shut out whoever makes them |\n| `rules_shut_out_owners` | 409 | These rules would shut out every owner |\n| `rules_first` | 409 | The sign-in rules have to be mended first |\n| `nobody_to_offer` | 422 | There is no organization with this id |\n| `already_offered` | 409 | The app was offered before |\n| `offer_refused_lately` | 409 | The organization refused an offer a short while ago |\n| `too_many_offers` | 409 | Too many offers wait for an answer |\n| `already_open` | 409 | The app is open to the organization already |\n| `not_open_here` | 409 | The app is closed to its own organization |\n| `opening_not_found` | 404 | The app is not open to that organization |\n| `several_apps` | 409 | Several apps have this short name |\n| `front_check_not_found` | 404 | The app has no front check |\n| `front_check_exists` | 409 | The app has a front check |\n| `host_taken` | 409 | The host is in use |",
+        "description": "Something was not done.\n\n| code | status | |\n|---|---|---|\n| `not_signed_in` | 401 | Nobody is signed in |\n| `key_malformed` | 401 | That is not a whole key |\n| `key_unknown` | 401 | There is no such key |\n| `key_ended` | 401 | The key was ended |\n| `key_expired` | 401 | The key has expired |\n| `key_maker_gone` | 401 | Whoever made the key may do nothing here any more |\n| `sign_in_missing` | 401 | The session is over |\n| `sign_in_method_missing` | 403 | The organization asks for another way to sign in |\n| `second_step_missing` | 403 | The organization asks for a second step |\n| `person_disabled` | 403 | This person's sign-in is turned off |\n| `request_from_elsewhere` | 403 | This did not come from Hallkeep's own page |\n| `not_permitted` | 403 | The caller's role does not allow this |\n| `role_above_own` | 403 | This is about a role above the caller's |\n| `last_owner` | 409 | An organization always has an owner |\n| `too_many_requests` | 429 | Too many requests |\n| `route_not_found` | 404 | The API has no such address |\n| `method_not_allowed` | 405 | This address does not take that method |\n| `organization_not_found` | 404 | There is no such organization here |\n| `person_not_found` | 404 | There is no such person here |\n| `group_not_found` | 404 | There is no such group here |\n| `app_not_found` | 404 | There is no such app here |\n| `access_not_found` | 404 | There is no such access here |\n| `key_not_found` | 404 | There is no such key here |\n| `invitation_not_found` | 404 | There is no such invitation here |\n| `role_not_found` | 404 | The app has no such role |\n| `offer_not_found` | 404 | There is no such offer here |\n| `plan_not_found` | 404 | There is no such plan here |\n| `agent_not_found` | 404 | There is no such agent here |\n| `approval_not_found` | 404 | There is no such approval here |\n| `sign_in_not_found` | 404 | There is no such sign-in here |\n| `content_type_wrong` | 415 | The body has to be JSON |\n| `body_too_long` | 413 | The body is too long |\n| `body_unreadable` | 400 | The body is not JSON |\n| `request_wrong` | 422 | The request cannot be taken as it is |\n| `field_unknown` | 422 | There is no such field |\n| `field_missing` | 422 | A field is missing |\n| `field_twice` | 422 | A field was sent twice |\n| `value_wrong` | 422 | A value cannot be taken |\n| `header_not_taken` | 422 | The header means nothing here |\n| `too_much_to_read` | 422 | This would take too long to find |\n| `name_taken` | 409 | The name is in use |\n| `already_in_group` | 409 | The person is in the group already |\n| `not_in_group` | 404 | The person is not in the group |\n| `already_has_access` | 409 | The access was given before |\n| `app_is_public` | 409 | The app has no secret |\n| `agent_needs_role` | 422 | A new agent needs a role |\n| `agent_has_another_role` | 409 | The agent has another role |\n| `outlives_own_key` | 403 | The key would outlive the caller's own |\n| `too_many_keys` | 409 | There are too many keys that work |\n| `version_old` | 412 | It was changed since you read it |\n| `removed_meanwhile` | 409 | Something this names was removed a moment ago |\n| `idempotency_key_reused` | 409 | The Idempotency-Key was used for something else |\n| `made_and_removed` | 409 | This was done before, and what it made was removed since |\n| `not_set_up` | 503 | Hallkeep is not set up yet |\n| `took_too_long` | 503 | Hallkeep could not answer in time |\n| `database_unavailable` | 503 | The database cannot be reached |\n| `database_busy` | 503 | Hallkeep is doing as much as it can |\n| `database_interrupted` | 503 | The database went away in the middle |\n| `failed` | 500 | Something went wrong in Hallkeep |\n| `external_id_taken` | 409 | The outside id is in use |\n| `already_has_role` | 409 | The person has the role already |\n| `role_not_held` | 404 | The person does not have the role |\n| `too_many_exports` | 429 | Too many exports of the audit log at once |\n| `log_shortened_by_owner` | 403 | Only an owner shortens the audit log |\n| `rules_nobody_meets` | 422 | Nobody could sign in by these rules |\n| `rules_unreadable` | 409 | The stored rules cannot be read |\n| `rules_shut_out_maker` | 409 | These rules would shut out whoever makes them |\n| `rules_shut_out_owners` | 409 | These rules would shut out every owner |\n| `rules_first` | 409 | The sign-in rules have to be mended first |\n| `nobody_to_offer` | 422 | There is no organization with this id |\n| `already_offered` | 409 | The app was offered before |\n| `offer_refused_lately` | 409 | The organization refused an offer a short while ago |\n| `too_many_offers` | 409 | Too many offers wait for an answer |\n| `already_open` | 409 | The app is open to the organization already |\n| `not_open_here` | 409 | The app is closed to its own organization |\n| `opening_not_found` | 404 | The app is not open to that organization |\n| `several_apps` | 409 | Several apps have this short name |\n| `front_check_not_found` | 404 | The app has no front check |\n| `front_check_exists` | 409 | The app has a front check |\n| `host_taken` | 409 | The host is in use |\n| `file_wrong` | 422 | The file cannot be taken as it is |\n| `file_too_long` | 422 | The file is too long |\n| `file_not_toml` | 422 | The file is not TOML |\n| `setting_unknown` | 422 | There is no such setting |\n| `setting_missing` | 422 | A setting is missing |\n| `named_twice` | 422 | The file names it twice |\n| `secret_in_file` | 422 | A secret stands in the file |\n| `secret_not_sent` | 422 | A secret that the file refers to was not sent |\n| `other_organization` | 422 | The file is for another organization |\n| `several_people` | 422 | Several people have this address |\n| `group_goes` | 422 | The plan removes the group |\n| `set_by_another_file` | 409 | Another file sets this |\n| `nothing_to_rename` | 422 | There is nothing with the name before |\n| `never_changes` | 409 | This never changes |\n| `plan_applied` | 409 | The plan was applied before |\n| `plan_outdated` | 409 | What the plan rests on has changed |\n| `plan_too_long` | 409 | The plan takes too long |",
         "headers": {
           "Retry-After": {
             "description": "After how many seconds to try again, where waiting helps.",
@@ -1226,9 +1226,91 @@
           "several_apps",
           "front_check_not_found",
           "front_check_exists",
-          "host_taken"
+          "host_taken",
+          "file_wrong",
+          "file_too_long",
+          "file_not_toml",
+          "setting_unknown",
+          "setting_missing",
+          "named_twice",
+          "secret_in_file",
+          "secret_not_sent",
+          "other_organization",
+          "several_people",
+          "group_goes",
+          "set_by_another_file",
+          "nothing_to_rename",
+          "never_changes",
+          "plan_applied",
+          "plan_outdated",
+          "plan_too_long"
         ],
         "type": "string"
+      },
+      "EffectShown": {
+        "description": "What a plan means for the people who can open an app.",
+        "properties": {
+          "app": {
+            "description": "The app's short name.",
+            "example": "wiki",
+            "type": "string"
+          },
+          "gain": {
+            "$ref": "#/components/schemas/PeopleShown",
+            "description": "Those who can open it from then on, and could not."
+          },
+          "lose": {
+            "$ref": "#/components/schemas/PeopleShown",
+            "description": "Those who cannot open it any more."
+          },
+          "other_roles": {
+            "$ref": "#/components/schemas/PeopleShown",
+            "description": "Those who can open it before and after, with other roles in it."
+          },
+          "says": {
+            "description": "All of it in words.",
+            "example": "1 person loses \"Wiki\" (wiki): \"Robin Vega\" <robin@example.com>.",
+            "type": "string"
+          },
+          "title": {
+            "example": "Wiki",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "title",
+          "says",
+          "gain",
+          "lose",
+          "other_roles"
+        ],
+        "type": "object"
+      },
+      "Exported": {
+        "description": "An organization as a configuration file.",
+        "properties": {
+          "files": {
+            "description": "The files that set something here now. Only one file can set a thing.",
+            "example": [
+              "hallkeep.toml"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "text": {
+            "description": "The file, in TOML.",
+            "example": "[groups.staff]\ntitle = \"Staff\"\n",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "files"
+        ],
+        "type": "object"
       },
       "Fault": {
         "description": "One thing that is wrong with what was sent.",
@@ -1236,18 +1318,30 @@
           "code": {
             "$ref": "#/components/schemas/Code"
           },
+          "column": {
+            "description": "The place in that line, counted from 1.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "detail": {
             "description": "What is wrong.",
             "type": "string"
           },
           "field": {
-            "description": "Where it is: a field such as `oidc.redirect_addresses[0]`, or the name of a parameter or a\nheader.",
+            "description": "Where it is: a field such as `oidc.redirect_addresses[0]`, or the name of a parameter or a\nheader. In a configuration file, the setting, such as `apps.wiki.access`.",
             "example": "oidc.redirect_addresses[0]",
             "type": "string"
           },
           "fix": {
             "description": "What to do about it.",
             "type": "string"
+          },
+          "line": {
+            "description": "In a configuration file, the line where it stands, counted from 1.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
@@ -2250,6 +2344,28 @@
         },
         "type": "object"
       },
+      "PeopleShown": {
+        "description": "Some people.",
+        "properties": {
+          "count": {
+            "example": 1,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "first": {
+            "description": "The first 20 of them.",
+            "items": {
+              "$ref": "#/components/schemas/WhoShown"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "first"
+        ],
+        "type": "object"
+      },
       "Person": {
         "description": "A person, as this organization knows them.",
         "properties": {
@@ -2406,6 +2522,211 @@
         ],
         "type": "object"
       },
+      "Plan": {
+        "description": "What a configuration file changes.",
+        "properties": {
+          "applied_at": {
+            "description": "Null until it was applied.",
+            "example": null,
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "changes": {
+            "description": "All that it does.",
+            "items": {
+              "$ref": "#/components/schemas/PlannedChange"
+            },
+            "type": "array"
+          },
+          "created_at": {
+            "example": "2027-01-10T09:30:00Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "effects": {
+            "description": "What that means for who can open which app.",
+            "items": {
+              "$ref": "#/components/schemas/EffectShown"
+            },
+            "type": "array"
+          },
+          "empty": {
+            "description": "Whether the organization is as the file says already.",
+            "example": false,
+            "type": "boolean"
+          },
+          "expires_at": {
+            "description": "Until when it can be applied.",
+            "example": "2027-01-10T10:30:00Z",
+            "format": "date-time",
+            "type": "string"
+          },
+          "file": {
+            "description": "What the file is called.",
+            "example": "hallkeep.toml",
+            "type": "string"
+          },
+          "id": {
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "format": "uuid",
+            "type": "string"
+          },
+          "left": {
+            "description": "What stays, and would be removed with `allow_remove`.",
+            "items": {
+              "$ref": "#/components/schemas/PlannedChange"
+            },
+            "type": "array"
+          },
+          "needs_role": {
+            "description": "The least role that can apply it: `admin` or `owner`.",
+            "example": "admin",
+            "type": "string"
+          },
+          "notes": {
+            "description": "What else there is to know, with what to do about it.",
+            "items": {
+              "$ref": "#/components/schemas/Note"
+            },
+            "type": "array"
+          },
+          "takes_away": {
+            "description": "Whether it takes something away from someone, or stops something that works.",
+            "example": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "file",
+          "empty",
+          "takes_away",
+          "needs_role",
+          "created_at",
+          "expires_at",
+          "applied_at",
+          "changes",
+          "effects",
+          "left",
+          "notes"
+        ],
+        "type": "object"
+      },
+      "PlanToMake": {
+        "description": "A configuration file to plan.",
+        "properties": {
+          "allow_remove": {
+            "description": "Whether to remove what the file set before and does not name any more, and whatever is in a list\nthere and not in the file's. Without it, false.",
+            "example": false,
+            "type": "boolean"
+          },
+          "file": {
+            "description": "What the file is called. It is written beside all that the file sets, so give it the same name\neach time.",
+            "example": "hallkeep.toml",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "secrets": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The secrets that the file refers to, by the setting that does, such as `apps.wiki.secret`. Only\ntheir hashes are kept.",
+            "example": {},
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "takes_over": {
+            "description": "The name of another file whose place this one takes, such as the name that it had before.",
+            "example": "before.toml",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "text": {
+            "description": "What is in it. docs/configuration-files has every setting.",
+            "example": "[groups.staff]\ntitle = \"All staff\"\n",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "text"
+        ],
+        "type": "object"
+      },
+      "PlannedChange": {
+        "description": "One thing that a plan does.",
+        "properties": {
+          "at": {
+            "description": "The setting in the file.",
+            "example": "groups.staff",
+            "type": "string"
+          },
+          "does": {
+            "description": "`add`, `change` or `remove`.",
+            "example": "change",
+            "type": "string"
+          },
+          "kind": {
+            "description": "What it does that to: `organization`, `sign_in_rules`, `role`, `group`, `group_members`, `app`,\n`app_secret`, `app_role`, `access`, `front_check` or `proxy_key`.",
+            "example": "group",
+            "type": "string"
+          },
+          "name": {
+            "description": "The short name of what it is about, or the role.",
+            "example": "staff",
+            "type": "string"
+          },
+          "of": {
+            "description": "The app that a role in it belongs to, by its title.",
+            "example": "Wiki",
+            "type": "string"
+          },
+          "role": {
+            "description": "The role in the app that access comes with.",
+            "example": "editor",
+            "type": "string"
+          },
+          "says": {
+            "description": "All of it in a sentence, which names up to 10 people and groups.",
+            "example": "Change the group \"All staff\" (staff): title becomes \"All staff\" and was \"Staff\".",
+            "type": "string"
+          },
+          "settings": {
+            "description": "Each setting, with what it was and what it becomes.",
+            "items": {
+              "$ref": "#/components/schemas/SettingShown"
+            },
+            "type": "array"
+          },
+          "title": {
+            "example": "All staff",
+            "type": "string"
+          },
+          "who": {
+            "description": "Everyone who is put in, taken out or given something.",
+            "items": {
+              "$ref": "#/components/schemas/WhoShown"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "does",
+          "kind",
+          "at",
+          "name",
+          "title",
+          "says",
+          "settings",
+          "who"
+        ],
+        "type": "object"
+      },
       "Problem": {
         "description": "An error, as `application/problem+json`. Decide by `code`. `fix` says what to do.",
         "example": {
@@ -2539,6 +2860,30 @@
             "type": "boolean"
           }
         },
+        "type": "object"
+      },
+      "SettingShown": {
+        "description": "A setting that changes. A secret is never among them.",
+        "properties": {
+          "field": {
+            "example": "title",
+            "type": "string"
+          },
+          "from": {
+            "description": "Empty for none.",
+            "example": "Staff",
+            "type": "string"
+          },
+          "to": {
+            "example": "All staff",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "from",
+          "to"
+        ],
         "type": "object"
       },
       "Settings": {
@@ -2741,6 +3086,61 @@
           "name"
         ],
         "type": "object"
+      },
+      "WhoShown": {
+        "description": "A person or a group.",
+        "example": {
+          "address": "robin@example.com",
+          "kind": "person",
+          "name": "Robin Vega"
+        },
+        "oneOf": [
+          {
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "person"
+                ],
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "address",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "By its short name and its title.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "group"
+                ],
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "title",
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
       }
     },
     "securitySchemes": {
@@ -5808,6 +6208,46 @@
         "summary": "Gives the whole log, or all of it that the filters leave, with one entry on each line."
       }
     },
+    "/api/v1/organizations/{organization}/export": {
+      "get": {
+        "description": "Planned again as it is, the file changes nothing. It has no secret in it: where an app has one, a comment says how to refer to it. People, keys and offers are not in it either. Needs the permission `read`.",
+        "operationId": "export_organization",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "files": [
+                    "hallkeep.toml"
+                  ],
+                  "text": "[groups.staff]\ntitle = \"Staff\"\n"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Exported"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Writes all that a configuration file can set as such a file, as it is now."
+      }
+    },
     "/api/v1/organizations/{organization}/groups": {
       "get": {
         "description": "Needs the permission `read`.",
@@ -7315,6 +7755,461 @@
           }
         },
         "summary": "Takes a role inside Hallkeep from a person."
+      }
+    },
+    "/api/v1/organizations/{organization}/plans": {
+      "post": {
+        "description": "The plan is saved for an hour, and applied by its id. What the file does not say stays as it is. Something that this file set before and does not name any more, and whatever is in a list there and not in the file's, is removed only with \"allow_remove\"; without it, \"left\" says what that would be. The last 20 plans of each caller are kept. Needs the permission `read`.",
+        "operationId": "make_plan",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "allow_remove": false,
+                "file": "hallkeep.toml",
+                "secrets": {},
+                "takes_over": "before.toml",
+                "text": "[groups.staff]\ntitle = \"All staff\"\n"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/PlanToMake"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "applied_at": null,
+                  "changes": [
+                    {
+                      "at": "groups.staff",
+                      "does": "change",
+                      "kind": "group",
+                      "name": "staff",
+                      "of": "Wiki",
+                      "role": "editor",
+                      "says": "Change the group \"All staff\" (staff): title becomes \"All staff\" and was \"Staff\".",
+                      "settings": [
+                        {
+                          "field": "title",
+                          "from": "Staff",
+                          "to": "All staff"
+                        }
+                      ],
+                      "title": "All staff",
+                      "who": [
+                        {
+                          "address": "robin@example.com",
+                          "kind": "person",
+                          "name": "Robin Vega"
+                        }
+                      ]
+                    }
+                  ],
+                  "created_at": "2027-01-10T09:30:00Z",
+                  "effects": [
+                    {
+                      "app": "wiki",
+                      "gain": {
+                        "count": 1,
+                        "first": [
+                          {
+                            "address": "robin@example.com",
+                            "kind": "person",
+                            "name": "Robin Vega"
+                          }
+                        ]
+                      },
+                      "lose": {
+                        "count": 1,
+                        "first": [
+                          {
+                            "address": "robin@example.com",
+                            "kind": "person",
+                            "name": "Robin Vega"
+                          }
+                        ]
+                      },
+                      "other_roles": {
+                        "count": 1,
+                        "first": [
+                          {
+                            "address": "robin@example.com",
+                            "kind": "person",
+                            "name": "Robin Vega"
+                          }
+                        ]
+                      },
+                      "says": "1 person loses \"Wiki\" (wiki): \"Robin Vega\" <robin@example.com>.",
+                      "title": "Wiki"
+                    }
+                  ],
+                  "empty": false,
+                  "expires_at": "2027-01-10T10:30:00Z",
+                  "file": "hallkeep.toml",
+                  "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "left": [
+                    {
+                      "at": "groups.staff",
+                      "does": "change",
+                      "kind": "group",
+                      "name": "staff",
+                      "of": "Wiki",
+                      "role": "editor",
+                      "says": "Change the group \"All staff\" (staff): title becomes \"All staff\" and was \"Staff\".",
+                      "settings": [
+                        {
+                          "field": "title",
+                          "from": "Staff",
+                          "to": "All staff"
+                        }
+                      ],
+                      "title": "All staff",
+                      "who": [
+                        {
+                          "address": "robin@example.com",
+                          "kind": "person",
+                          "name": "Robin Vega"
+                        }
+                      ]
+                    }
+                  ],
+                  "needs_role": "admin",
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
+                  "takes_away": false
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Plan"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Says what a configuration file would change, and for whom, without changing anything."
+      }
+    },
+    "/api/v1/organizations/{organization}/plans/{plan}": {
+      "get": {
+        "description": "Needs the permission `read`.",
+        "operationId": "get_plan",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of a plan, from the answer that made it.",
+            "in": "path",
+            "name": "plan",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "applied_at": null,
+                  "changes": [
+                    {
+                      "at": "groups.staff",
+                      "does": "change",
+                      "kind": "group",
+                      "name": "staff",
+                      "of": "Wiki",
+                      "role": "editor",
+                      "says": "Change the group \"All staff\" (staff): title becomes \"All staff\" and was \"Staff\".",
+                      "settings": [
+                        {
+                          "field": "title",
+                          "from": "Staff",
+                          "to": "All staff"
+                        }
+                      ],
+                      "title": "All staff",
+                      "who": [
+                        {
+                          "address": "robin@example.com",
+                          "kind": "person",
+                          "name": "Robin Vega"
+                        }
+                      ]
+                    }
+                  ],
+                  "created_at": "2027-01-10T09:30:00Z",
+                  "effects": [
+                    {
+                      "app": "wiki",
+                      "gain": {
+                        "count": 1,
+                        "first": [
+                          {
+                            "address": "robin@example.com",
+                            "kind": "person",
+                            "name": "Robin Vega"
+                          }
+                        ]
+                      },
+                      "lose": {
+                        "count": 1,
+                        "first": [
+                          {
+                            "address": "robin@example.com",
+                            "kind": "person",
+                            "name": "Robin Vega"
+                          }
+                        ]
+                      },
+                      "other_roles": {
+                        "count": 1,
+                        "first": [
+                          {
+                            "address": "robin@example.com",
+                            "kind": "person",
+                            "name": "Robin Vega"
+                          }
+                        ]
+                      },
+                      "says": "1 person loses \"Wiki\" (wiki): \"Robin Vega\" <robin@example.com>.",
+                      "title": "Wiki"
+                    }
+                  ],
+                  "empty": false,
+                  "expires_at": "2027-01-10T10:30:00Z",
+                  "file": "hallkeep.toml",
+                  "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "left": [
+                    {
+                      "at": "groups.staff",
+                      "does": "change",
+                      "kind": "group",
+                      "name": "staff",
+                      "of": "Wiki",
+                      "role": "editor",
+                      "says": "Change the group \"All staff\" (staff): title becomes \"All staff\" and was \"Staff\".",
+                      "settings": [
+                        {
+                          "field": "title",
+                          "from": "Staff",
+                          "to": "All staff"
+                        }
+                      ],
+                      "title": "All staff",
+                      "who": [
+                        {
+                          "address": "robin@example.com",
+                          "kind": "person",
+                          "name": "Robin Vega"
+                        }
+                      ]
+                    }
+                  ],
+                  "needs_role": "admin",
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
+                  "takes_away": false
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Plan"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Shows a plan again, as it was when it was made."
+      }
+    },
+    "/api/v1/organizations/{organization}/plans/{plan}/apply": {
+      "post": {
+        "description": "It is refused when anything that the plan rests on was changed since, and when the caller may not make one of the changes alone. Each change has an entry of its own in the audit log, which names the plan. A plan is applied once: sending this again answers \"plan_applied\", so it is safe when an answer was lost. Needs the permission `change_organization`.",
+        "operationId": "apply_plan",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id of a plan, from the answer that made it.",
+            "in": "path",
+            "name": "plan",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "applied_at": null,
+                  "changes": [
+                    {
+                      "at": "groups.staff",
+                      "does": "change",
+                      "kind": "group",
+                      "name": "staff",
+                      "of": "Wiki",
+                      "role": "editor",
+                      "says": "Change the group \"All staff\" (staff): title becomes \"All staff\" and was \"Staff\".",
+                      "settings": [
+                        {
+                          "field": "title",
+                          "from": "Staff",
+                          "to": "All staff"
+                        }
+                      ],
+                      "title": "All staff",
+                      "who": [
+                        {
+                          "address": "robin@example.com",
+                          "kind": "person",
+                          "name": "Robin Vega"
+                        }
+                      ]
+                    }
+                  ],
+                  "created_at": "2027-01-10T09:30:00Z",
+                  "effects": [
+                    {
+                      "app": "wiki",
+                      "gain": {
+                        "count": 1,
+                        "first": [
+                          {
+                            "address": "robin@example.com",
+                            "kind": "person",
+                            "name": "Robin Vega"
+                          }
+                        ]
+                      },
+                      "lose": {
+                        "count": 1,
+                        "first": [
+                          {
+                            "address": "robin@example.com",
+                            "kind": "person",
+                            "name": "Robin Vega"
+                          }
+                        ]
+                      },
+                      "other_roles": {
+                        "count": 1,
+                        "first": [
+                          {
+                            "address": "robin@example.com",
+                            "kind": "person",
+                            "name": "Robin Vega"
+                          }
+                        ]
+                      },
+                      "says": "1 person loses \"Wiki\" (wiki): \"Robin Vega\" <robin@example.com>.",
+                      "title": "Wiki"
+                    }
+                  ],
+                  "empty": false,
+                  "expires_at": "2027-01-10T10:30:00Z",
+                  "file": "hallkeep.toml",
+                  "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "left": [
+                    {
+                      "at": "groups.staff",
+                      "does": "change",
+                      "kind": "group",
+                      "name": "staff",
+                      "of": "Wiki",
+                      "role": "editor",
+                      "says": "Change the group \"All staff\" (staff): title becomes \"All staff\" and was \"Staff\".",
+                      "settings": [
+                        {
+                          "field": "title",
+                          "from": "Staff",
+                          "to": "All staff"
+                        }
+                      ],
+                      "title": "All staff",
+                      "who": [
+                        {
+                          "address": "robin@example.com",
+                          "kind": "person",
+                          "name": "Robin Vega"
+                        }
+                      ]
+                    }
+                  ],
+                  "needs_role": "admin",
+                  "notes": [
+                    {
+                      "code": "nobody_has_access",
+                      "detail": "Nobody can open this app yet.",
+                      "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                    }
+                  ],
+                  "takes_away": false
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/Plan"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Does all that a plan says, or nothing."
       }
     },
     "/api/v1/organizations/{organization}/rules": {

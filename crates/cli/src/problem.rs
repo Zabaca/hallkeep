@@ -57,6 +57,29 @@ impl Problem {
         }
     }
 
+    /// Several things that are wrong, in the form in which the server says them.
+    pub(crate) fn with_faults(
+        exit: Exit,
+        code: &str,
+        detail: impl Into<String>,
+        fix: impl Into<String>,
+        faults: Vec<Value>,
+    ) -> Self {
+        let mut problem = Self::new(exit, code, detail, fix);
+        if let Some(said) = problem.said.as_object_mut() {
+            said.insert("faults".to_owned(), faults.into());
+        }
+        problem
+    }
+
+    /// The file that the faults are in, by their lines.
+    pub(crate) fn in_file(mut self, file: &str) -> Self {
+        if let Some(said) = self.said.as_object_mut() {
+            said.insert("file".to_owned(), file.into());
+        }
+        self
+    }
+
     pub fn usage(code: &str, detail: impl Into<String>, fix: impl Into<String>) -> Self {
         Self::new(Exit::Usage, code, detail, fix)
     }
@@ -104,7 +127,24 @@ impl fmt::Display for Problem {
         let faults = self.said.get("faults").and_then(Value::as_array);
         let faults = faults.map(Vec::as_slice).unwrap_or_default();
         let code = clean(&self.code);
+        let file = self.text("file");
         match faults {
+            // As compilers say it, so that an editor finds the place.
+            [_, ..] if !file.is_empty() => {
+                write!(f, "{} [{code}]", self.text("detail"))?;
+                for one in faults {
+                    let place = |name| one.get(name).and_then(Value::as_u64);
+                    let place = match (place("line"), place("column")) {
+                        (Some(line), Some(column)) => format!("{file}:{line}:{column}"),
+                        _ => file.clone(),
+                    };
+                    let field = text(one, "field");
+                    let between = if field.is_empty() { "" } else { ": " };
+                    let (detail, code) = (text(one, "detail"), text(one, "code"));
+                    write!(f, "\n\n{place}{between}{field}: {detail} [{code}]")?;
+                    write!(f, "\n  {}", text(one, "fix"))?;
+                }
+            }
             [] => write!(
                 f,
                 "{} [{code}]\n  {}",
@@ -213,6 +253,9 @@ fn command_for(request: &str) -> Option<String> {
     if request == "GET /api/v1/me" {
         return Some("hallkeep whoami".to_owned());
     }
+    if matches!(request, "allow_remove" | "takes_over") {
+        return Some(format!("--{}", request.replace('_', "-")));
+    }
     if matches!(request, "limit" | "from" | "until") {
         return Some(format!("--{request}"));
     }
@@ -242,6 +285,7 @@ fn command_for(request: &str) -> Option<String> {
         ("POST", ["apps", app, "offers"]) => format!("hallkeep offer make {app} --to"),
         ("GET", ["apps-from-others"]) => "hallkeep app from-others".to_owned(),
         ("GET", ["offers"]) => "hallkeep offer list".to_owned(),
+        ("POST", ["plans"]) => "hallkeep plan FILE".to_owned(),
         ("GET", ["keys"]) => "hallkeep key list".to_owned(),
         ("POST", ["access"]) => "hallkeep access grant".to_owned(),
         ("POST", ["apps", app, "secret"]) => format!("hallkeep app new-secret {app}"),

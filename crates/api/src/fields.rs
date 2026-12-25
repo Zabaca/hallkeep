@@ -115,6 +115,11 @@ impl Fields {
         self.left.contains_key(name)
     }
 
+    /// A field that was not read yet, as it was sent.
+    pub fn peek(&self, name: &str) -> Option<&Value> {
+        self.left.get(name)
+    }
+
     /// A field that has to be there. `such_as` is shown to whoever left it out.
     pub fn need<T>(
         &mut self,
