@@ -12,7 +12,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use hallkeep_core::{Acting, KeyId, PersonId, Role, Through};
+use hallkeep_core::{ASKS, Acting, KeyId, PersonId, Role, Through};
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
@@ -20,13 +20,16 @@ use uuid::Uuid;
 
 use crate::Lane;
 use crate::error::{Error, Result};
-use crate::setup::ANSWER_WAIT;
+use crate::setup::{ANSWER_WAIT, PATIENCE};
 
 /// How many changes of one organization can wait.
 const MOST: usize = 100;
-/// How much of one key or session, that goes in turn. One may ask for 100 things at once and for ten more
-/// each second, and waits for five seconds at most.
-const MOST_OF_A_CALLER: usize = 150;
+/// How much of one key or session, that goes in turn: all that it may ask for at once, and what it may
+/// ask for more while the first of that waits, which is for half the patience at most.
+const MOST_OF_A_CALLER: usize = {
+    let more = PATIENCE.as_millis() / 2 / ASKS.every.unsigned_abs().as_millis();
+    ASKS.at_once as usize + more as usize
+};
 /// The same for one network, which can be an office whose people all come at once.
 const MOST_OF_A_NETWORK: usize = 500;
 /// Ends go before changes for this long, and then one change goes first. Otherwise a key that ends

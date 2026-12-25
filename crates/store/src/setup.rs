@@ -20,7 +20,7 @@ use crate::{Lane, Store};
 
 /// Any number will do, as long as every copy of the program uses the same one in a database.
 const SETUP_LOCK: i64 = 0x6861_6c6c_6b65_6570;
-const PATIENCE: Duration = Duration::from_secs(10);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(10);
 /// How many connections one copy of the program opens at most, when nobody says.
 pub const USUAL_CONNECTIONS: u32 = 20;
 /// With fewer, a single organization could take all that there are for changes.

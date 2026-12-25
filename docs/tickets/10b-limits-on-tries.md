@@ -107,8 +107,10 @@ On a Mac that other builds kept busy (load 16 to 21), against the tests' Postgre
 - Someone in a **new** browser at the attacker's own address, who uses a password, can be held back by failures about them from there, up to 15 minutes at a time. Passkeys and browsers that know the person are not.
 - Behind a proxy that was not named, everyone is one address, and a stranger is in the way of all who are new to their browser. The log says so once.
 - One machine with many /64 networks counts as many.
-- With made-up keys from thousands of networks at once, a good key that is new to that copy can be told to come back in a second.
+- With made-up keys from thousands of networks at once, a good key that is new to that copy can be told that Hallkeep is busy.
 - Many people who are signed in and act together without a pause still hold up others, since each has a line. The reviewer measured how long others wait: 1 s with 5 people, 10 s with 50, 17 s with 300, and nobody failed. With two processors each for Hallkeep and Postgres, 50 of them make a sign-in take up to 4.3 s, and nobody is refused.
+- A flood of an address that does not exist, which asks nothing of the database, still slows sign-ins. The reviewer measured, with two processors, 0.9 to 3.1 s for a sign-in at 1200 connections and 2.5 to 7.2 s at 3500; with twelve, 2.7 to 4.6 s at 3500, so it is not the processor alone. Ticket 52 is to find the cause.
+- When 1000 keys that worked end at one moment, the first end by another key waits up to 4.7 s (the reviewer), later ones do not.
 - The walk through what a stranger can ask does not see a question in the scope of a person or an organization whose id was made up. There is none today.
 - When an app's wrong requests are over the limit of the log, the reference that the visitor is shown has no entry.
 - Whoever can read the database can find out by trying which IPv4 address a count is for: the hash has no secret in it. Counts go with the upkeep once they are over.

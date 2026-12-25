@@ -44,7 +44,7 @@ const REMEMBERED: Duration = Duration::seconds(10);
 /// The pauses between the times that something is tried which nobody waits for, in milliseconds. That
 /// is for a minute in all.
 const PAUSES: [u64; 8] = [250, 500, 1000, 2000, 4000, 8000, 16_000, 32_000];
-/// What there is no turn for is told to come back after this.
+/// A try that there is no turn for is told to come back after this.
 const NO_ROOM: Duration = Duration::SECOND;
 /// How many of each are remembered. With more, all are forgotten, and the database is asked again.
 const MOST: usize = 10_000;
@@ -513,7 +513,7 @@ impl Store {
                             });
                             let _ = counting.await;
                         }
-                        Err(_) => waiting.has_no_turn(),
+                        Err(_) => waiting.has_no_turn(line),
                     }
                 }
             });
@@ -683,9 +683,13 @@ where
 }
 
 impl Waiting {
-    fn has_no_turn(self) {
+    fn has_no_turn(self, line: Line) {
         for (now, tell) in self.takes {
-            let _ = tell.send(Ok(Some(now + NO_ROOM)));
+            let _ = tell.send(match line {
+                Line::Trying(_) => Ok(Some(now + NO_ROOM)),
+                // They were let in and did not ask too much: it is Hallkeep that has too much to do.
+                Line::Calling(..) => Err(Error::Busy),
+            });
         }
         for tell in self.returns {
             let _ = tell.send(Err(Error::Busy));
@@ -1206,6 +1210,24 @@ mod tests {
         assert_eq!(burst(at + ASKS.every * 7).await, 7);
         assert_eq!(one.may_ask(caller, at + ASKS.every * 7).await, Ok(after(0)));
         assert_eq!(burst(at + Duration::DAY).await, 100);
+    }
+
+    /// Whoever was let in and asks no more than they may is not told that they ask too much.
+    #[tokio::test]
+    async fn a_full_server_is_not_the_callers_fault() {
+        let fixture = Fixture::create().await;
+        let patience = std::time::Duration::from_millis(100);
+        let store = fixture.store.with_patience(patience);
+        let caller = [1; 32];
+        let (id, who) = store.known.line_of(&caller);
+        let mut turns = Vec::new();
+        while let Ok(turn) = store.judge(id, who).await {
+            turns.push(turn);
+        }
+        assert!(!turns.is_empty());
+        assert_eq!(store.may_ask(caller, now()).await, Err(Error::Busy));
+        drop(turns);
+        assert_eq!(store.may_ask(caller, now()).await, Ok(NOW));
     }
 
     /// Refusals R20 and R25: anyone can send nonsense in the name of an app.
