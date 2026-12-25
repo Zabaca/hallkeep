@@ -253,21 +253,18 @@ impl Jobs for Store {
     }
 
     async fn note_given_up(&self, now: OffsetDateTime) -> Result<()> {
-        let mut is_more = true;
-        while is_more {
-            is_more = self
-                .system(System::Jobs, |mut tx| async move {
-                    let counted = tx.counted(now).await?;
-                    for (organization, app) in &counted {
-                        let mut there = tx.in_organization(*organization).await?;
-                        there.note_lost(*app, now).await?;
-                        tx = there.enter(System::Jobs).await?;
-                    }
-                    Ok((tx, !counted.is_empty()))
-                })
-                .await?;
-        }
-        Ok(())
+        // One limit for what is found and for what is written down, or one could hide what is wrong with
+        // the other. What is more than a portion is for the next time, seconds later.
+        let begun_by = now - COUNTED_FOR;
+        self.system(System::Jobs, |mut tx| async move {
+            for (organization, app) in tx.counted(begun_by).await? {
+                let mut there = tx.in_organization(organization).await?;
+                there.note_lost(app, begun_by).await?;
+                tx = there.enter(System::Jobs).await?;
+            }
+            Ok((tx, ()))
+        })
+        .await
     }
 }
 
@@ -515,13 +512,13 @@ impl Tx<System> {
         Ok(whose.map(OrganizationId::from_uuid).collect())
     }
 
-    /// Which organizations have a count whose hour is over, and for which app.
-    async fn counted(&mut self, now: OffsetDateTime) -> Result<Vec<(OrganizationId, AppId)>> {
+    /// Which organizations have a count that was begun by then, and for which app.
+    async fn counted(&mut self, begun_by: OffsetDateTime) -> Result<Vec<(OrganizationId, AppId)>> {
         let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
             "SELECT organization_id, app_id FROM not_told WHERE given_up_at <= $1
             ORDER BY organization_id, app_id LIMIT $2",
         )
-        .bind(now - COUNTED_FOR)
+        .bind(begun_by)
         .bind(PORTION)
         .fetch_all(self.connection())
         .await?;
@@ -562,14 +559,14 @@ impl Tx<InOrganization> {
     }
 
     /// Writes a count down, unless another copy of the program just did.
-    async fn note_lost(&mut self, app: AppId, now: OffsetDateTime) -> Result<()> {
+    async fn note_lost(&mut self, app: AppId, begun_by: OffsetDateTime) -> Result<()> {
         let row = sqlx::query(
             "DELETE FROM not_told WHERE organization_id = $1 AND app_id = $2 AND given_up_at <= $3
             RETURNING app, job_id, why, since, count",
         )
         .bind(self.organization())
         .bind(app.as_uuid())
-        .bind(now - COUNTED_FOR)
+        .bind(begun_by)
         .fetch_optional(self.connection())
         .await?;
         let Some(row) = row else {
