@@ -327,8 +327,10 @@ mod tests {
     const FIRST: [u8; 32] = [1; 32];
     const SALT: [u8; 32] = [16; 32];
 
+    /// As the database keeps it, so that a limit can be met exactly.
     fn now() -> OffsetDateTime {
-        OffsetDateTime::now_utc()
+        let now = OffsetDateTime::now_utc();
+        now - Duration::nanoseconds(i64::from(now.nanosecond() % 1000))
     }
 
     /// Stands in for what `keys` makes of a token and a salt.

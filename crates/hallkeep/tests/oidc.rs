@@ -1044,7 +1044,7 @@ async fn an_app_that_is_closed_while_someone_opens_it_says_so() {
         let closes = format!(
             "BEGIN; DELETE FROM app_organizations WHERE app_id = '{}';
             SELECT pg_advisory_xact_lock(11);
-            DO $$ BEGIN LOOP
+            DO $$ BEGIN FOR tries IN 1..1000 LOOP
                 PERFORM pg_stat_clear_snapshot();
                 EXIT WHEN EXISTS (SELECT FROM pg_stat_activity
                     WHERE datname = current_database() AND wait_event_type = 'Lock');

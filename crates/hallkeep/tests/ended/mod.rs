@@ -164,7 +164,10 @@ async fn an_app_keeps_someone_signed_in_with_what_is_true_today() {
         assert!(told.get("groups").is_none(), "{told}");
         // More than was given is refused, and the token is as good as before.
         let token = &less["refresh_token"];
+        let used = "SELECT count(used_at) FROM refresh_tokens";
+        let before = server.database.value(used).await;
         let page = app.refresh(&server, token, &[("scope", "roles")]).await;
+        assert_eq!(server.database.value(used).await, before);
         assert_eq!(refused(&page), (400, "invalid_scope".to_owned()));
         assert_eq!(noted(&server, &page).await["why"], "refresh_scope");
         let all = app.next(&server, &less).await;
@@ -217,6 +220,7 @@ async fn a_refresh_token_counts_once_in_time_and_for_its_own_app() {
         unknown.json()["error_description"]
     );
     let why = async |page: &Page| noted(&server, page).await["why"].clone();
+    assert_eq!(noted(&server, &page).await["by"], "Robin Vega");
     assert_eq!(why(&page).await, "refresh_of_another_app");
     assert_eq!(why(&unknown).await, "refresh_unknown");
     let altered = support::altered(other["refresh_token"].as_str().unwrap());
@@ -405,7 +409,11 @@ async fn an_app_gives_back_and_asks_about_its_own_tokens_only() {
         assert_eq!(crm.about(&server, &tokens[kind]).await, nothing);
         let page = crm.revoke(&server, tokens[kind].as_str().unwrap()).await;
         assert_eq!(refused(&page), (400, "invalid_grant".to_owned()));
-        assert_eq!(noted(&server, &page).await["why"], "token_of_another_app");
+        let said = noted(&server, &page).await;
+        assert_eq!(said["why"], "token_of_another_app");
+        // What a refresh token says of whose it is; an access token is not looked up for that.
+        let named = said["by"] == "Robin Vega";
+        assert_eq!(named, kind == "refresh_token", "{said}");
     }
     assert!(is_open(&server, &tokens).await);
     for wrong in [&tokens["id_token"], &json!("nonsense")] {
