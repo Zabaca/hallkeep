@@ -92,10 +92,10 @@ Measured through each proxy with everything on one busy laptop in Docker, 1,000 
 
 | | One at a time, open | Asked about | 16 at a time, open | Asked about | Asked about, a second |
 |---|---|---|---|---|---|
-| nginx | 0.5 ms | 3.5 ms | 4.7 ms | 13.6 ms | 1,145 |
-| Caddy | 1.7 ms | 4.0 ms | 6.2 ms | 12.8 ms | 1,233 |
-| Traefik | 0.7 ms | 4.2 ms | 7.8 ms | 12.0 ms | 1,298 |
-| Envoy | 1.4 ms | 4.9 ms | 9.4 ms | 11.5 ms | 1,356 |
+| nginx | 0.7 ms | 3.7 ms | 4.6 ms | 10.0 ms | 1,566 |
+| Caddy | 0.5 ms | 3.7 ms | 5.3 ms | 9.4 ms | 1,656 |
+| Traefik | 0.9 ms | 4.6 ms | 6.0 ms | 10.4 ms | 1,482 |
+| Envoy | 0.9 ms | 4.4 ms | 6.8 ms | 9.5 ms | 1,642 |
 
 Times are medians. A page with 50 pictures asks 51 times. Pictures and styles that are no secret can come from another host that has no front check.
 

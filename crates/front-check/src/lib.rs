@@ -169,7 +169,7 @@ impl<S: Storage, P: Pages> App<S, P> {
             tracing::warn!(
                 code = "header_sent",
                 app = %guarded.app,
-                "a request came with a header of ours, which the proxy has to remove before it asks"
+                "a request came with a header that only Hallkeep may send: a visitor tried it, or the proxy adds one"
             );
             return Err(Refusal::SentHeaders);
         }
