@@ -12,7 +12,7 @@
 - One machine without cookies filled all 20,000 places for waiting sign-ins in 34 seconds, and then nobody could begin to sign in to any app for up to 70 minutes. The limits on tries (R25) hold here too: a share for each network, only what has not expired counts, and people who are signed in or already waiting are never turned away. Done when one machine, trying for as long as it likes, keeps nobody else out.
 - Made-up keys need no key at all and delay an admin who wants to end a stolen one: 2 s with 2000 requests at once, 20 s with 30,000. Sessions are looked up before keys nobody knows, and unknown keys are limited by where they come from (R25). Done when an admin's end stays under a second with 30,000.
 - Someone with 190 stolen admin keys makes new ones as fast as an owner makes room under the limit of 200. An owner can end every key of a person, or of the organization, in one step that no new key slips past (17 gives it a face).
-- **Where a request comes from** is the address of the connection, unless the operator has named a proxy that may say otherwise. Many people can share one address: an office must not shut itself out. IPv6 counts by its /64.
+- **Where a request comes from** (`CameFrom`, given by `Proxies::came_from`) is the address of the connection, unless the operator has named a proxy that may say otherwise. The connection's own address (`ConnectedFrom`) goes with each request beside it and stays what it is: 15 knows its proxies by it. Many people can share one address: an office must not shut itself out. IPv6 counts by its /64.
 
 ## Done when
 

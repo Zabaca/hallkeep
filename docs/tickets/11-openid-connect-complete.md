@@ -4,7 +4,7 @@
 
 **Read:** ADR 0007; RFC 9700, 7009, 7662; OpenID RP-Initiated Logout and Back-Channel Logout; `docs/research/proving-it.md` section 1.
 
-**Owns:** `crates/oidc`, `conformance/`, `fuzz/`; in `core`: `oidc.rs`, `tokens.rs`, `jobs.rs`; in `store`: `oidc.rs`, `tokens.rs`, `jobs.rs`, `sessions.rs`; in `keys`: `signed.rs`, `signing_key.rs`; in `hallkeep`: `jobs.rs`, `jobs/sign_out.rs`, `outgoing.rs`, `keys.rs`, `pages.rs`, `tests/oidc.rs`; a file of its own in `signin` for the page that asks before signing out; refusals R3, R7. An app is told of ends from `tell_apps_of_ends` in `store/src/tokens.rs`, which every change that takes something away calls at its end.
+**Owns:** `crates/oidc`, `conformance/`, `fuzz/`; in `core`: `oidc.rs`, `tokens.rs`, `jobs.rs`; in `store`: `oidc.rs`, `tokens.rs`, `jobs.rs`, `sessions.rs`; in `keys`: `signed.rs`, `signing_key.rs`; in `hallkeep`: `jobs.rs`, `jobs/sign_out.rs`, `outgoing.rs`, `keys.rs`, `pages.rs`, `tests/oidc.rs`; a file of its own in `signin` for the page that asks before signing out; refusals R3, R7. An app is told of ends from two calls in `store/src/tokens.rs`: `tell_apps_of_ends`, which every change that takes something away makes at its end, and `tell_before_removal`, which whatever removes the sign-ins themselves makes first (removing an app does; 14 does when an app is closed to another organization).
 
 ## Build
 
@@ -17,7 +17,9 @@
 - The jobs' runner itself (one table, several copies of the program, a crash in the middle), which ticket 33 uses again.
 
 - **Take out "Not yet: it is saved, and nothing comes of it"** wherever `offline_access`, `outlasts_sign_out` and `tell_sign_out_address` are described (`api/src/apps.rs`, `cli/src/commands.rs`; 14 owns both files, so tell it, or take the lines after it), and make the API's description again.
-- `tell_apps_of_ends` says under `#[cfg(test)]` that it was called, for the walk through the changes. Keep that line, or have the walk look for the job.
+- Both calls say through `told` that they were made, for the walk through the changes. Keep that, or have the walk look for the job.
+- A job holds all that telling takes (`SignedOut` in `core/src/jobs.rs`), because the app can be gone by then. The type of its token is there (`TokenType::SignedOut`).
+- An app can be open to other organizations, whose sign-ins the transaction that removes it does not see (`tell_before_removal`). Finding them takes a function of the database.
 
 - **Left by the review of 06:**
   - A request that says something it cannot mean is refused, not passed over: `"essential": "true"` as text, `claims` whose `id_token` is a list or text, an unknown `prompt` (`wanted.rs`).
