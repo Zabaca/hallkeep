@@ -32,8 +32,8 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::{Router, routing::post};
 use hallkeep_core::{
-    AccessStorage, ConnectedApp, Connections, Explains, OidcAddresses, Sessions, SignIns, Tokens,
-    Tries, Waiting,
+    AccessStorage, AskedAt, ConnectedApp, Connections, Explains, OidcAddresses, Sessions, SignIns,
+    Tokens, Tries, Waiting,
 };
 use hallkeep_keys::{Keys, KeysNow, new_reference};
 use time::{Duration, OffsetDateTime};
@@ -121,6 +121,8 @@ struct App<S, P> {
     keys: KeysNow,
     /// Read once: it never changes after setup.
     issuer: Arc<OnceLock<Arc<str>>>,
+    /// Where the app came with what is being answered, for what is written down of it.
+    asked_at: AskedAt,
 }
 
 pub fn routes<S: Storage, P: Pages>(storage: S, pages: P, keys: KeysNow) -> Router {
@@ -129,6 +131,7 @@ pub fn routes<S: Storage, P: Pages>(storage: S, pages: P, keys: KeysNow) -> Rout
         pages,
         keys,
         issuer: Arc::default(),
+        asked_at: AskedAt::SignIn,
     };
     let for_scripts = Router::new()
         .route(
@@ -202,6 +205,10 @@ async fn protect(request: Request, next: Next) -> Response {
 }
 
 impl<S: Storage, P: Pages> App<S, P> {
+    fn at(self, asked_at: AskedAt) -> Self {
+        Self { asked_at, ..self }
+    }
+
     /// The stored one, whatever the request says it was sent to (refusal R14). None before setup.
     async fn issuer(&self) -> Result<Option<Arc<str>>, Failed> {
         if let Some(issuer) = self.issuer.get() {
@@ -238,12 +245,22 @@ impl<S: Storage, P: Pages> App<S, P> {
     /// Writes down what was wrong with a request of an app, and gives the number it is found by.
     async fn note(&self, app: Option<&ConnectedApp>, wrong: &Wrong) -> Result<String, Failed> {
         let reference = new_reference().map_err(Failed::new)?;
-        let event = wrong.event(app.map(|app| app.app.clone()));
+        let event = wrong.event(app.map(|app| app.app.clone()), self.asked_at);
         let owner = app.map(|app| app.owner);
         let noted = self
             .storage
-            .app_request_refused(owner, wrong.person, &event, &reference);
-        noted.await.map_err(Failed::stored::<S>)?;
-        Ok(reference)
+            .app_request_refused(owner, wrong.person.as_deref().copied(), &event, &reference)
+            .await;
+        Ok(self.noted(noted, reference))
+    }
+
+    /// The reference to tell. What is wrong was found out before it is written down, so it is said also
+    /// when the database went away in between. The reference then finds the line in the program's own
+    /// log.
+    fn noted(&self, noted: Result<(), S::Error>, reference: String) -> String {
+        match noted {
+            Ok(()) => reference,
+            Err(error) => Failed::stored::<S>(error).reference.unwrap_or(reference),
+        }
     }
 }

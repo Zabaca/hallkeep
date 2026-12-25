@@ -1,7 +1,519 @@
-//! The steps of a sign-in to an app (ticket 18).
+//! A sign-in to an app as the log and the rest of the database know it (ticket 18). Nothing is written
+//! down for it here: the entries of the log are made where each thing happens, and whether an app came
+//! for its tokens is read from its code.
+//!
+//! All of it is asked inside the walls of the organization that wants to know. A sign-in of somebody
+//! else's is not left out here, it is not seen.
 
-use hallkeep_core::Explains;
+use std::collections::BTreeSet;
+
+use hallkeep_core::{
+    Acting, AppFound, AppId, AppState, Attempted, Event, Explains, Failure, Fetched, Member,
+    MembershipId, Mention, Named, Proven, Reason, Ref, SignInFound, Thing,
+};
+use serde_json::Value;
+use sqlx::Row;
+use sqlx::postgres::PgRow;
+use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
 
 use crate::Store;
+use crate::error::{Error, Result};
+use crate::scope::{InOrganization, Tx};
 
-impl Explains for Store {}
+/// The kinds of entry that tell of somebody on the way to an app.
+const KINDS: &str = "('app_opened', 'app_refused', 'app_request_refused', 'refresh_replayed')";
+
+/// How many entries are looked at, the newest first, for one that is about the app. Of what is older
+/// nobody says that they cannot get in, and an app that is asked a million times costs no more.
+const LOOKED_AT: u32 = 1000;
+
+/// A sign-in that no app came for is removed an hour after the time for it (`EXPIRED`), and any other
+/// stays for at least a day after its end. So one that is gone sooner than this was never fetched.
+const GONE_UNFETCHED: Duration = Duration::hours(23);
+
+impl Explains for Store {
+    async fn sign_in_by_reference(
+        &self,
+        by: &Acting,
+        reference: &str,
+        now: OffsetDateTime,
+    ) -> Result<Option<SignInFound>> {
+        self.read_one_moment(by, |mut tx| async move {
+            let sql = format!("l.reference = $2 AND l.kind IN {KINDS}");
+            let entry = tx.last_entry(&sql, reference, None).await?;
+            let Some(entry) = entry else {
+                return Ok((tx, None));
+            };
+            let app = match app_of(&entry.event) {
+                Some(app) => Some(tx.app_found(app).await?),
+                None => None,
+            };
+            let person = match entry.who {
+                Some(who) => Some(tx.person_here(who).await?),
+                None => None,
+            };
+            let found = tx.found(Some(entry), app, person, now).await?;
+            Ok((tx, Some(found)))
+        })
+        .await
+    }
+
+    async fn sign_in_of(
+        &self,
+        by: &Acting,
+        person: MembershipId,
+        app: &Ref<AppId>,
+        now: OffsetDateTime,
+    ) -> Result<SignInFound> {
+        self.read_one_moment(by, |mut tx| async move {
+            let person = tx.person_here(person).await?;
+            let app = tx.app_here(app).await?.name;
+            let app = tx.app_found(&app).await?;
+            let sql = format!("l.actor_id = $2::uuid AND l.kind IN {KINDS}");
+            let entry = tx.last_entry(&sql, person.id, Some(app.name.id)).await?;
+            let found = tx.found(entry, Some(app), Some(person), now).await?;
+            Ok((tx, found))
+        })
+        .await
+    }
+}
+
+/// An entry of the log, read back.
+struct Read {
+    at: OffsetDateTime,
+    reference: Option<String>,
+    who: Option<MembershipId>,
+    event: Event,
+}
+
+impl Read {
+    /// None when it was written by a later version, before a way back to this one.
+    fn of(row: &PgRow) -> Result<Option<Self>> {
+        let kind: String = row.try_get("kind")?;
+        let mut details: Value = row.try_get("details")?;
+        if let Some(details) = details.as_object_mut() {
+            details.insert("kind".to_owned(), kind.into());
+        }
+        let Ok(event) = serde_json::from_value(details) else {
+            return Ok(None);
+        };
+        let who: Option<Uuid> = row.try_get("actor_id")?;
+        Ok(Some(Self {
+            at: row.try_get("at")?,
+            reference: row.try_get("reference")?,
+            who: who.map(MembershipId::from_uuid),
+            event,
+        }))
+    }
+}
+
+fn app_of(event: &Event) -> Option<&Mention<AppId>> {
+    match event {
+        Event::AppOpened { app, .. }
+        | Event::AppRefused { app, .. }
+        | Event::RefreshReplayed { app, .. } => Some(app),
+        Event::AppRequestRefused { app, .. } => app.as_ref(),
+        _ => None,
+    }
+}
+
+/// What the app knows the sign-in by that an entry is about.
+fn sign_in_of(event: &Event) -> Option<Uuid> {
+    match event {
+        Event::AppOpened { sign_in, .. }
+        | Event::AppRefused { sign_in, .. }
+        | Event::RefreshReplayed { sign_in, .. }
+        | Event::AppRequestRefused { sign_in, .. } => *sign_in,
+        _ => None,
+    }
+}
+
+impl Tx<InOrganization> {
+    /// The newest entry that this is true of, about the app if one is named. `which` is ours and never
+    /// what somebody sent; that is `value`, its $2.
+    async fn last_entry(
+        &mut self,
+        which: &str,
+        value: impl ToString,
+        app: Option<AppId>,
+    ) -> Result<Option<Read>> {
+        // Only the newest are looked at, along the index, and only then for the app.
+        let sql = format!(
+            "SELECT * FROM (
+                SELECT l.id, l.at, l.kind, l.actor_id, l.reference, l.details FROM audit_log l
+                WHERE l.organization_id = $1 AND {which}
+                ORDER BY l.at DESC, l.id DESC LIMIT {LOOKED_AT}) l
+            WHERE $3::text IS NULL OR l.details -> 'app' ->> 'id' = $3
+            ORDER BY l.at DESC, l.id DESC LIMIT 1"
+        );
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(self.organization())
+            .bind(value.to_string())
+            .bind(app.map(|app| app.to_string()))
+            .fetch_optional(self.connection())
+            .await?;
+        Ok(row.as_ref().map(Read::of).transpose()?.flatten())
+    }
+
+    /// An app that an entry names, as it is now.
+    async fn app_found(&mut self, app: &Mention<AppId>) -> Result<AppFound> {
+        let is_missing =
+            |error: &Error| matches!(error, Error::Management(Failure::NotFound(Thing::App)));
+        let by_id = Ref::Id(app.id);
+        let (name, state) = match self.app(&by_id).await {
+            Ok(own) => {
+                let name = Mention {
+                    id: own.id,
+                    name: own.name.clone(),
+                    title: own.title.clone(),
+                };
+                (name, AppState::Own(Box::new(own)))
+            }
+            Err(error) if is_missing(&error) => match self.app_here(&by_id).await {
+                Ok(row) => (row.name, AppState::OfAnother),
+                Err(error) if is_missing(&error) => (app.clone(), AppState::Gone),
+                Err(error) => return Err(error),
+            },
+            Err(error) => return Err(error),
+        };
+        Ok(AppFound { name, state })
+    }
+
+    async fn found(
+        &mut self,
+        entry: Option<Read>,
+        app: Option<AppFound>,
+        person: Option<Member>,
+        now: OffsetDateTime,
+    ) -> Result<SignInFound> {
+        let opens = match (&app, &person) {
+            (Some(app), Some(person)) if app.state != AppState::Gone => {
+                Some(self.opens_now(app, person, now).await?)
+            }
+            _ => None,
+        };
+        let of_nobody = match &app {
+            Some(app) if matches!(app.state, AppState::Own(_)) => {
+                self.last_of_nobody(app.name.id).await?
+            }
+            _ => None,
+        };
+        let of_nobody = of_nobody.filter(|last| entry.as_ref().is_none_or(|one| last.at > one.at));
+        let attempt = match entry {
+            Some(entry) => Some(self.attempted(entry, now).await?),
+            None => None,
+        };
+        Ok(SignInFound {
+            attempt,
+            app,
+            person: person.map(|person| Named {
+                id: person.id,
+                name: person.name,
+            }),
+            opens,
+            of_nobody: of_nobody.map(|entry| Attempted {
+                at: entry.at,
+                reference: entry.reference,
+                event: entry.event,
+                opened: None,
+                fetched: Fetched::NotKnown,
+            }),
+        })
+    }
+
+    async fn opens_now(
+        &mut self,
+        app: &AppFound,
+        person: &Member,
+        now: OffsetDateTime,
+    ) -> Result<Result<BTreeSet<String>, Reason>> {
+        let app = self.app_here(&Ref::Id(app.name.id)).await?;
+        self.opens(app, person.id, person.ended_at, now).await
+    }
+
+    /// The last wrong request of the app that came before anybody was known. One about a sign-in is of
+    /// someone, who came through another organization when they are not named.
+    async fn last_of_nobody(&mut self, app: AppId) -> Result<Option<Read>> {
+        let which = "l.kind = $2 AND l.actor_id IS NULL AND l.details ->> 'sign_in' IS NULL";
+        self.last_entry(which, "app_request_refused", Some(app))
+            .await
+    }
+
+    async fn attempted(&mut self, entry: Read, now: OffsetDateTime) -> Result<Attempted> {
+        let sign_in = sign_in_of(&entry.event);
+        let opened = match (&entry.event, sign_in) {
+            (Event::AppOpened { with, .. }, _) => Some((entry.at, with.clone())),
+            (_, Some(sign_in)) => self.opened(sign_in).await?,
+            _ => None,
+        };
+        let fetched = match (sign_in, &opened) {
+            (Some(sign_in), Some((at, _))) => self.fetched(sign_in, *at, now).await?,
+            _ => Fetched::NotKnown,
+        };
+        Ok(Attempted {
+            at: entry.at,
+            reference: entry.reference,
+            event: entry.event,
+            opened,
+            fetched,
+        })
+    }
+
+    /// When a sign-in to an app began, and what the person had proven.
+    async fn opened(&mut self, sign_in: Uuid) -> Result<Option<(OffsetDateTime, Vec<Proven>)>> {
+        // What names an id is found first, as in the list of entries.
+        let row = sqlx::query(
+            "SELECT l.at, l.kind, l.actor_id, l.reference, l.details
+            FROM audit_log_about o CROSS JOIN LATERAL (
+                SELECT * FROM audit_log WHERE id = o.entry_id OFFSET 0) l
+            WHERE o.organization_id = $1 AND o.about = $2 AND l.organization_id = $1
+                AND l.kind = 'app_opened'
+            ORDER BY o.at, o.entry_id LIMIT 1",
+        )
+        .bind(self.organization())
+        .bind(sign_in)
+        .fetch_optional(self.connection())
+        .await?;
+        let entry = row.as_ref().map(Read::of).transpose()?.flatten();
+        Ok(entry.and_then(|entry| match entry.event {
+            Event::AppOpened { with, .. } => Some((entry.at, with)),
+            _ => None,
+        }))
+    }
+
+    async fn fetched(
+        &mut self,
+        sign_in: Uuid,
+        opened_at: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<Fetched> {
+        // The end of a sign-in uses up its code in the same moment, which is no app that came for it.
+        let row: Option<(bool, bool)> = sqlx::query_as(
+            "SELECT c.hash IS NULL OR c.used_at IS NOT NULL AND (s.ended_at IS NULL
+                    OR c.used_at < s.ended_at),
+                coalesce(c.used_at IS NULL AND c.expires_at > $3, false)
+            FROM app_sessions s LEFT JOIN auth_codes c ON c.app_session_id = s.id
+            WHERE s.organization_id = $1 AND s.sid = $2",
+        )
+        .bind(self.organization())
+        .bind(sign_in)
+        .bind(now)
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(match row {
+            Some((true, _)) => Fetched::Yes,
+            Some((false, true)) => Fetched::NotYet,
+            Some((false, false)) => Fetched::Never,
+            None if now - opened_at < GONE_UNFETCHED => Fetched::Never,
+            None => Fetched::NotKnown,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hallkeep_core::{AskedAt, CameAs, Cause, Connections, RequestFault};
+
+    use super::*;
+    use crate::testing::Fixture;
+
+    fn now() -> OffsetDateTime {
+        OffsetDateTime::now_utc()
+    }
+
+    fn wiki(app: AppId) -> Mention<AppId> {
+        Mention {
+            id: app,
+            name: "wiki".to_owned(),
+            title: "Wiki".to_owned(),
+        }
+    }
+
+    fn wrong(app: Option<AppId>, sign_in: Option<Uuid>) -> Event {
+        Event::AppRequestRefused {
+            app: app.map(wiki),
+            why: RequestFault::RedirectAddress,
+            sign_in,
+            sent: Some("https://other.example.com".to_owned()),
+            allowed: Vec::new(),
+            asked_at: Some(AskedAt::SignIn),
+            told_app: None,
+        }
+    }
+
+    fn cause(found: &SignInFound) -> Option<&'static str> {
+        let attempt = found.attempt.as_ref()?;
+        Some(Cause::of(&attempt.event, attempt.fetched)?.code())
+    }
+
+    /// Whoever has a reference learns from it only what is their own organization's.
+    #[tokio::test]
+    async fn a_reference_is_found_only_where_it_belongs() {
+        let fixture = Fixture::create().await;
+        let (a, b, store) = (&fixture.a, &fixture.b, &fixture.store);
+        let (in_a, in_b) = (
+            Acting::operator(a.organization),
+            Acting::operator(b.organization),
+        );
+        let note = async |owner, came_as, event: &Event, reference| {
+            let noted = store.app_request_refused(owner, came_as, event, reference);
+            noted.await.unwrap();
+        };
+        let owner = Some(a.organization);
+        note(owner, None, &wrong(Some(a.app), None), "OURS").await;
+        note(None, None, &wrong(None, None), "NOBODYS").await;
+        // Someone who belongs to both opens A's app through B.
+        let shared = Some(CameAs {
+            person: fixture.shared,
+            through: Some(b.organization),
+        });
+        let sign_in = Some(Uuid::now_v7());
+        note(owner, shared, &wrong(Some(a.app), sign_in), "BOTH").await;
+
+        let ask = async |by, reference| {
+            let found = store.sign_in_by_reference(by, reference, now()).await;
+            found.unwrap()
+        };
+        let ours = ask(&in_a, "OURS").await.unwrap();
+        assert_eq!(cause(&ours), Some("redirect_address"));
+        assert!(matches!(ours.app.unwrap().state, AppState::Own(_)));
+        assert_eq!((ours.person, ours.opens), (None, None));
+        for (by, reference) in [
+            (&in_b, "OURS"),
+            (&in_a, "NOBODYS"),
+            (&in_b, "NOBODYS"),
+            (&in_a, "NEVER"),
+            (&in_a, ""),
+            (&in_a, "%"),
+        ] {
+            assert_eq!(ask(by, reference).await, None, "{reference}");
+        }
+        // The owner reads what its app sent, and not who that was, whom it knows as well.
+        let owners = ask(&in_a, "BOTH").await.unwrap();
+        assert_eq!(owners.person, None);
+        let sent = |found: &SignInFound| match &found.attempt.as_ref().unwrap().event {
+            Event::AppRequestRefused { sent, .. } => sent.clone(),
+            _ => panic!("another event"),
+        };
+        assert!(sent(&owners).is_some());
+        let theirs = ask(&in_b, "BOTH").await.unwrap();
+        assert_eq!(theirs.person.as_ref().unwrap().id, b.shared.membership);
+        assert_eq!(sent(&theirs), None);
+        // It is not open to B, so B is told nothing about it as it is now.
+        assert_eq!(theirs.app.unwrap().state, AppState::Gone);
+        assert_eq!(theirs.opens, None);
+    }
+
+    /// What somebody does elsewhere is not in what is found of them here.
+    #[tokio::test]
+    async fn a_person_and_an_app_lead_to_what_was_done_here() {
+        let fixture = Fixture::create().await;
+        let (a, b, store) = (&fixture.a, &fixture.b, &fixture.store);
+        let by = Acting::operator(a.organization);
+        let of = async |person, app| {
+            let app = Ref::Id(app);
+            store.sign_in_of(&by, person, &app, now()).await
+        };
+        let missing = |thing| Err(Error::Management(Failure::NotFound(thing)));
+        assert_eq!(of(b.member.membership, a.app).await, missing(Thing::Person));
+        assert_eq!(of(a.member.membership, b.app).await, missing(Thing::App));
+
+        let me = a.member.membership;
+        let before = of(me, a.app).await.unwrap();
+        assert!(before.opens.unwrap().is_ok());
+        assert_eq!(before.of_nobody, None);
+        let owner = Some(a.organization);
+        let came_as = Some(CameAs {
+            person: a.member.person,
+            through: owner,
+        });
+        let event = wrong(Some(a.app), Some(Uuid::now_v7()));
+        for (came_as, reference) in [(came_as, "MINE"), (None, "FIRST"), (None, "LAST")] {
+            let event = match came_as {
+                Some(_) => &event,
+                None => &wrong(Some(a.app), None),
+            };
+            let noted = store.app_request_refused(owner, came_as, event, reference);
+            noted.await.unwrap();
+        }
+        let after = of(me, a.app).await.unwrap();
+        let reference = |one: Option<Attempted>| one.and_then(|one| one.reference);
+        assert_eq!(reference(after.attempt).as_deref(), Some("MINE"));
+        assert_eq!(reference(after.of_nobody).as_deref(), Some("LAST"));
+        // A colleague's is not theirs, and neither is another app's.
+        let colleague = of(a.admin.membership, a.app).await.unwrap();
+        assert_ne!(reference(colleague.attempt).as_deref(), Some("MINE"));
+
+        let end = format!("UPDATE memberships SET ended_at = now() WHERE id = '{me}'");
+        fixture.database.run(end).await;
+        let ended = of(me, a.app).await.unwrap();
+        assert_eq!(ended.opens, Some(Err(Reason::Ended)));
+    }
+
+    #[tokio::test]
+    async fn whether_an_app_came_for_its_tokens_is_read_from_its_code() {
+        let fixture = Fixture::create().await;
+        let a = &fixture.a;
+        let sid = "SELECT sid FROM app_sessions s JOIN auth_codes c ON c.app_session_id = s.id
+            WHERE c.person_id = ";
+        let sid = format!("{sid} '{}' LIMIT 1", a.member.person.as_uuid());
+        let sid: Uuid = fixture.database.value(sid).await.parse().unwrap();
+        let ask = async |opened_ago: Duration| {
+            let store = &fixture.store;
+            let asked = store.in_organization(a.organization, |mut tx| async move {
+                let fetched = tx.fetched(sid, now() - opened_ago, now()).await?;
+                Ok((tx, fetched))
+            });
+            asked.await.unwrap()
+        };
+        let run = async |change: &str, which: &str| {
+            let of = format!("(SELECT id FROM app_sessions WHERE sid = '{sid}')");
+            let sql = format!("UPDATE {change} WHERE {which} = {of}");
+            let mut superuser = fixture.database.superuser().await;
+            use sqlx::Executor;
+            superuser
+                .execute("SET session_replication_role = replica")
+                .await
+                .unwrap();
+            superuser.execute(sqlx::AssertSqlSafe(sql)).await.unwrap();
+        };
+        let ago = Duration::minutes(5);
+        for (code, sign_in, fetched) in [
+            (
+                "used_at = NULL, expires_at = now() + interval '1 minute'",
+                "ended_at = NULL",
+                Fetched::NotYet,
+            ),
+            (
+                "expires_at = now() - interval '1 second'",
+                "ended_at = NULL",
+                Fetched::Never,
+            ),
+            (
+                "used_at = now() - interval '1 minute'",
+                "ended_at = NULL",
+                Fetched::Yes,
+            ),
+            (
+                "used_at = now() - interval '1 minute'",
+                "ended_at = now()",
+                Fetched::Yes,
+            ),
+            // Its end is what used it up.
+            (
+                "used_at = '2026-01-01'",
+                "ended_at = '2026-01-01'",
+                Fetched::Never,
+            ),
+        ] {
+            run(&format!("auth_codes SET {code}"), "app_session_id").await;
+            run(&format!("app_sessions SET {sign_in}"), "id").await;
+            assert_eq!(ask(ago).await, fetched, "{code} {sign_in}");
+        }
+        let gone = format!("DELETE FROM app_sessions WHERE sid = '{sid}'");
+        fixture.database.run(gone).await;
+        assert_eq!(ask(ago).await, Fetched::Never);
+        assert_eq!(ask(Duration::hours(24)).await, Fetched::NotKnown);
+    }
+}

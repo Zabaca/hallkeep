@@ -139,6 +139,9 @@ pub struct Refused {
     /// The person's places that the reason is about, for the audit logs it belongs in. Empty when it
     /// is about none, and then no organization is told.
     pub places: Vec<Place>,
+    /// The organization that the app belongs to, when it is about how that has set the app. It is
+    /// told that someone was turned away, and not who.
+    pub app_owner: Option<OrganizationId>,
 }
 
 /// Why someone does not get in. The first that applies, in the order here, but for
@@ -461,6 +464,18 @@ impl Refused {
         Self {
             reason,
             places: rows.into_iter().map(MembershipRow::place).collect(),
+            app_owner: None,
+        }
+    }
+
+    /// Only what the owner of the app can mend itself: that it is off, or not open to whoever came.
+    /// Whether somebody belongs to it, or is disabled, is not told this way. Both
+    /// refusals name no place, so nothing else tells an organization of them.
+    fn of_app(self, owner: OrganizationId) -> Self {
+        let is_owners = matches!(self.reason, Reason::AppOff | Reason::NotAMember);
+        Self {
+            app_owner: is_owners.then_some(owner),
+            ..self
         }
     }
 }
@@ -520,14 +535,15 @@ fn openings(
     mut memberships: Vec<MembershipRow>,
     through: Option<OrganizationId>,
 ) -> Result<(AppRow, Live, Vec<Live>), Refused> {
-    let app = app
-        .filter(|app| app.disabled_at.is_none())
-        .ok_or_else(|| Refused::at([], Reason::AppOff))?;
+    let app = app.ok_or_else(|| Refused::at([], Reason::AppOff))?;
+    if app.disabled_at.is_some() {
+        return Err(Refused::at([], Reason::AppOff).of_app(app.owner));
+    }
     memberships.retain(|row| {
         app.serves.contains(&row.organization)
             && through.is_none_or(|chosen| chosen == row.organization)
     });
-    let live = live(memberships)?;
+    let live = live(memberships).map_err(|refused| refused.of_app(app.owner))?;
     let no_access = Refused::at(live.iter().map(|live| &live.row), Reason::NoAccess);
     let mut open = live.into_iter().filter(|live| !live.row.access.is_empty());
     let first = open.next().ok_or(no_access)?;
@@ -630,6 +646,7 @@ mod tests {
     use time::macros::datetime;
 
     use super::*;
+    use crate::Step;
 
     const NOW: OffsetDateTime = datetime!(2027-01-10 12:00 UTC);
 
@@ -855,7 +872,14 @@ mod tests {
                     let session = rows.session.unwrap();
                     prop_assert!(!session.is_over(NOW) && session.person_disabled_at.is_none());
                 }
-                Ok(Decision::Refused(refused)) | Err(refused) => match refused.reason {
+                Ok(Decision::Refused(refused)) | Err(refused) => {
+                    // No log gets two entries of one refusal, and the owner's none that it cannot mend.
+                    let told: BTreeSet<_> = refused.places.iter().map(|one| one.organization).collect();
+                    let owners = refused.app_owner.is_none_or(|owner| !told.contains(&owner));
+                    prop_assert!(owners);
+                    let can_mend = matches!(refused.reason, Reason::AppOff | Reason::NotAMember);
+                    prop_assert!(can_mend || refused.app_owner.is_none());
+                    match refused.reason {
                     Reason::Disabled => {
                         prop_assert!(rows.session.unwrap().person_disabled_at.is_some());
                     }
@@ -884,7 +908,8 @@ mod tests {
                     Reason::NotAMember | Reason::Ended | Reason::NoAccess => {
                         prop_assert_eq!(could, []);
                     }
-                },
+                }
+                }
             }
         }
 
@@ -928,6 +953,32 @@ mod tests {
                 };
                 prop_assert_eq!(said, decided);
             }
+        }
+
+        /// The explanation of a sign-in puts each reason at a step of the way (ticket 18). Whoever
+        /// mends what stopped it gets further or in, and never back to before it, so what is told to
+        /// have gone well before that did.
+        #[test]
+        fn whoever_mends_a_reason_gets_further(rows in rows(), through in of(an_organization())) {
+            let mut rows = rows;
+            let here = organization(1);
+            let mut stopped_at = None;
+            for _ in 0..12 {
+                let (person, session) = (PersonId::new(), SessionId::new());
+                let refused = match judge_app(person, through, session, rows.clone(), NOW) {
+                    Ok(Decision::Refused(refused)) | Err(refused) => refused,
+                    Ok(_) => return Ok(()),
+                };
+                // Without a session nobody is refused: they are asked to sign in.
+                let nobody = refused.places.is_empty()
+                    && refused.reason == Reason::ProofMissing(Missing::SignIn);
+                let step = if nobody { Step::Request } else { refused.reason.step() };
+                prop_assert!(stopped_at <= Some(step), "{:?} after {:?}", refused, stopped_at);
+                stopped_at = Some(step);
+                let at = through.unwrap_or(here);
+                mend(&mut rows, at, &refused.reason);
+            }
+            prop_assert!(false, "never let in: {:?}", rows);
         }
 
         #[test]
@@ -1060,6 +1111,55 @@ mod tests {
                 }
                 if asked == 0 {
                     prop_assert!(is_enough(&session, organization(1), &Rules::default()));
+                }
+            }
+        }
+    }
+
+    /// Does what the reason says is missing, for someone who is to come through this organization.
+    fn mend(rows: &mut AccessRows, at: OrganizationId, reason: &Reason) {
+        let whole = SessionRow {
+            person_disabled_at: rows.session.as_ref().and_then(|row| row.person_disabled_at),
+            ..good().session.unwrap()
+        };
+        match reason {
+            Reason::Disabled => rows.session.as_mut().unwrap().person_disabled_at = None,
+            Reason::AppOff => {
+                let app = rows.app.get_or_insert_with(|| good().app.unwrap());
+                app.disabled_at = None;
+            }
+            Reason::NotAMember | Reason::Ended => {
+                rows.app.as_mut().unwrap().serves.insert(at);
+                // The login of another organization says nothing in this one.
+                if !rows.session.as_ref().unwrap().has_own_sign_in() {
+                    rows.session = Some(whole);
+                }
+                let mut member = MembershipRow {
+                    organization: at,
+                    access: Vec::new(),
+                    ..good().memberships.remove(0)
+                };
+                rows.memberships.retain(|row| {
+                    if row.organization == at {
+                        member.access.clone_from(&row.access);
+                    }
+                    row.organization != at
+                });
+                rows.memberships.push(member);
+            }
+            Reason::NoAccess => {
+                for row in &mut rows.memberships {
+                    row.access.push(None);
+                }
+            }
+            Reason::ProofMissing(_) => {
+                rows.session = Some(whole);
+                for shown in rows
+                    .memberships
+                    .iter_mut()
+                    .filter_map(|row| row.shown.as_mut())
+                {
+                    shown.rules = Rules::default();
                 }
             }
         }

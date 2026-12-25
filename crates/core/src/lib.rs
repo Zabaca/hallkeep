@@ -116,7 +116,9 @@ pub use access::{
     MembershipRow, Missing, OrganizationRow, Place, Reason, Refused, decide_access, decide_again,
     decide_fully_signed_in, decide_inside, judge_opening,
 };
-pub use audit::{Actor, Change, Entry, EntryActor, EntryFilter, Event, Named, RequestFault, Word};
+pub use audit::{
+    Actor, Change, Entry, EntryActor, EntryFilter, Event, Named, RequestFault, ToldApp, Word,
+};
 pub use id::*;
 pub use manage::{
     App, AppChange, Failure, Grant, GrantFilter, Holder, Key, KeyLowered, Listed, MOST_KEYS,
@@ -124,8 +126,8 @@ pub use manage::{
     ONCE_LASTS, OidcConnection, Once, Page, Ref, Thing, Whoami, Words,
 };
 pub use oidc::{
-    AppSignIn, ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp, Connections,
-    KnownSignIn, NewCode, OidcAddresses, Profile,
+    AppSignIn, CameAs, ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp,
+    Connections, KnownSignIn, NewCode, OidcAddresses, Profile,
 };
 pub use record::{Group, NewGroup};
 pub use roles::{

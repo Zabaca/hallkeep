@@ -6,7 +6,9 @@
 //! may send the same token again: if that was used up already, it gets the answer that it missed.
 
 use axum::http::StatusCode;
-use hallkeep_core::{AppSignIn, ClaimsAsked, CodeOf, ConnectedApp, Event, Refreshed, RequestFault};
+use hallkeep_core::{
+    AppSignIn, CameAs, ClaimsAsked, CodeOf, ConnectedApp, Event, Refreshed, RequestFault,
+};
 use hallkeep_keys::{RandomToken, TokenKind, new_reference, new_salt};
 use serde_json::Value;
 use time::OffsetDateTime;
@@ -19,6 +21,13 @@ use crate::{App, Pages, Storage};
 
 fn wrong_token(why: RequestFault, detail: &str) -> Wrong {
     Wrong::new(why, "invalid_grant", detail)
+}
+
+fn refresh_over() -> Wrong {
+    wrong_token(
+        RequestFault::RefreshOver,
+        "The sign-in that this refresh token was for has ended. Send the person to sign in again.",
+    )
 }
 
 /// What of the scopes that the app was given it wants this time. All of them when it does not say.
@@ -94,7 +103,7 @@ impl<S: Storage, P: Pages> App<S, P> {
             if let Some(row) = row.filter(|row| row.app == caller.app.id)
                 && let Err(wrong) = narrowed(&row.scopes, scope)
             {
-                return Err(refuse(wrong.about(row.of, caller)).await);
+                return Err(refuse(wrong.about(row.of)).await);
             }
         }
 
@@ -118,7 +127,7 @@ impl<S: Storage, P: Pages> App<S, P> {
                 let wrong = wrong_token(RequestFault::RefreshOfAnotherApp, UNKNOWN);
                 // Another organization's people are not this app's owner's to know of.
                 let wrong = if of.organization == caller.owner {
-                    wrong.about(of, caller)
+                    wrong.about(of)
                 } else {
                     wrong
                 };
@@ -127,17 +136,15 @@ impl<S: Storage, P: Pages> App<S, P> {
             Refreshed::Expired(of) => {
                 let detail = "The person signed in longer ago than their organization allows. Send them to sign in again.";
                 let wrong = wrong_token(RequestFault::RefreshExpired, detail);
-                return Err(refuse(wrong.about(of, caller)).await);
+                return Err(refuse(wrong.about(of)).await);
             }
             Refreshed::Over(of) => {
-                let detail = "The sign-in that this refresh token was for has ended. Send the person to sign in again.";
-                let wrong = wrong_token(RequestFault::RefreshOver, detail);
-                return Err(refuse(wrong.about(of, caller)).await);
+                return Err(refuse(refresh_over().about(of)).await);
             }
         };
         let scopes = match narrowed(&sign_in.scopes, scope) {
             Ok(scopes) => scopes,
-            Err(wrong) => return Err(refuse(wrong.about(sign_in.of, caller)).await),
+            Err(wrong) => return Err(refuse(wrong.about(sign_in.of)).await),
         };
         let sign_in = with_scopes(sign_in, scopes);
         let next = token.next_refresh(&salt);
@@ -147,7 +154,7 @@ impl<S: Storage, P: Pages> App<S, P> {
             nonce: None,
             refresh: Some(&next),
         };
-        let (granted, now) = self.may_still_open(caller, &sign_in).await?;
+        let (granted, now) = self.may_still_open(caller, &sign_in, refresh_over).await?;
         Ok(tokens(&keys, issuer, &given, &granted, now)?)
     }
 
@@ -157,14 +164,18 @@ impl<S: Storage, P: Pages> App<S, P> {
         let reference = new_reference().map_err(Failed::new)?;
         let event = Event::RefreshReplayed {
             app: caller.app.clone(),
+            sign_in: Some(of.sid),
         };
-        // Another organization's people are not this app's owner's to know of.
-        let person = (of.organization == caller.owner).then_some(of.person);
+        let came_as = Some(CameAs {
+            person: of.person,
+            through: Some(of.organization),
+        });
         let owner = Some(caller.owner);
         let noted = self
             .storage
-            .app_request_refused(owner, person, &event, &reference);
-        noted.await.map_err(Failed::stored::<S>)?;
+            .app_request_refused(owner, came_as, &event, &reference)
+            .await;
+        let reference = self.noted(noted, reference);
         Ok(AppProblem::Wrong {
             status: StatusCode::BAD_REQUEST,
             error: "invalid_grant",

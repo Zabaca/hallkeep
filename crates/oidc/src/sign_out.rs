@@ -21,8 +21,8 @@ use axum::extract::{Query, RawForm, RawQuery, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
 use hallkeep_core::{
-    CameFrom, ConnectedApp, OidcAddresses, PendingRequest, PersonId, RequestFault, SessionId,
-    ToSignOut,
+    AskedAt, CameFrom, ConnectedApp, OidcAddresses, PendingRequest, PersonId, RequestFault,
+    SessionId, ToSignOut,
 };
 use hallkeep_keys::{Cookies, TokenKind};
 use serde::{Deserialize, Serialize};
@@ -89,6 +89,7 @@ pub async fn by_get<S: Storage, P: Pages>(
     RawQuery(sent): RawQuery,
     headers: HeaderMap,
 ) -> Response {
+    let app = app.at(AskedAt::SignOut);
     let sent = Parameters::read(sent.unwrap_or_default().as_bytes(), PARAMETERS);
     let from = from.map(|Extension(from)| from);
     app.show(app.sign_out(&headers, from, &sent).await, &headers)
@@ -101,6 +102,7 @@ pub async fn by_post<S: Storage, P: Pages>(
     headers: HeaderMap,
     sent: Result<RawForm, RawFormRejection>,
 ) -> Response {
+    let app = app.at(AskedAt::SignOut);
     let answer = async {
         let Ok(RawForm(sent)) = sent else {
             let wrong = Wrong::unreadable("The request is no form, or a longer one than is read.");
@@ -203,8 +205,7 @@ impl<S: Storage, P: Pages> App<S, P> {
         if after_sign_out(of, address, state).is_none() {
             let detail = "This post_logout_redirect_uri is not one of the app's.";
             let wrong = Wrong::new(RequestFault::SignOutAddress, "invalid_request", detail)
-                .sent(address)
-                .allowed(&of.logout_addresses);
+                .instead_of(address, &of.logout_addresses);
             return Ok(Err((app, wrong)));
         }
         let address = Some((address.to_owned(), state.map(str::to_owned)));

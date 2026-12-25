@@ -2,7 +2,7 @@
 //! to the end.
 
 use hallkeep_core::{
-    AppId, AppSessionId, AppSignIn, ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken,
+    AppId, AppSessionId, AppSignIn, CameAs, ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken,
     ConnectedApp, Connections, Event, Granted, KnownSignIn, Mention, NewCode, OrganizationId,
     PersonId, Profile, RequestId, SessionId,
 };
@@ -74,7 +74,7 @@ impl Connections for Store {
                 }
             }
             let session = tx.start_app_session(granted).await?;
-            let session = session.ok_or(Error::Reference)?;
+            let (session, sid) = session.ok_or(Error::Reference)?;
             tx.create_subject(granted.app_owner()).await?;
             tx.create_code(granted, session, code).await?;
             let mut claims = code.claims.id_token.iter().chain(&code.claims.userinfo);
@@ -86,6 +86,8 @@ impl Connections for Store {
                 app: granted.app().clone(),
                 scopes: code.scopes.clone(),
                 without,
+                sign_in: Some(sid),
+                with: granted.proofs().iter().map(|proof| proof.proven).collect(),
             };
             tx.record(Some(granted.place()), None, &event).await?;
             Ok((tx, CodeIssued::Issued))
@@ -195,7 +197,7 @@ impl Connections for Store {
     async fn app_request_refused(
         &self,
         owner: Option<OrganizationId>,
-        person: Option<PersonId>,
+        came_as: Option<CameAs>,
         event: &Event,
         reference: &str,
     ) -> Result<()> {
@@ -207,16 +209,38 @@ impl Connections for Store {
                 })
                 .await;
         };
+        // Someone who came through another organization is not told to the app's owner, also when they
+        // belong to both, and what the app sent is not told to the other one.
+        let elsewhere = came_as
+            .and_then(|came_as| Some((came_as.person, came_as.through?)))
+            .filter(|(_, through)| *through != owner);
+        let here = came_as.filter(|_| elsewhere.is_none());
+        let theirs = &without_what_is_the_apps(event);
         self.in_organization(owner, |mut tx| async move {
-            let member = match person {
-                Some(person) => tx.membership_of(person).await?,
+            let member = match here {
+                Some(came_as) => tx.membership_of(came_as.person).await?,
                 None => None,
             };
             tx.record_for(member, reference, event).await?;
+            if let Some((person, through)) = elsewhere {
+                tx = tx.in_organization(through).await?;
+                let member = tx.membership_of(person).await?;
+                tx.record_for(member, reference, theirs).await?;
+            }
             Ok((tx, ()))
         })
         .await
     }
+}
+
+/// What another organization than the app's own may read of a request that was wrong.
+fn without_what_is_the_apps(event: &Event) -> Event {
+    let mut event = event.clone();
+    if let Event::AppRequestRefused { sent, allowed, .. } = &mut event {
+        *sent = None;
+        allowed.clear();
+    }
+    event
 }
 
 fn connected_app(row: &PgRow) -> Result<ConnectedApp, sqlx::Error> {
@@ -1386,17 +1410,24 @@ mod tests {
             app: None,
             why: RequestFault::AppUnknown,
             sign_in: None,
-            sent: None,
-            allowed: Vec::new(),
+            sent: Some("x".to_owned()),
+            allowed: vec!["y".to_owned()],
+            asked_at: None,
+            told_app: None,
         };
         let owner = Some(fixture.a.organization);
         let (me, other) = (fixture.a.member.person, fixture.b.member.person);
+        let shared = fixture.shared;
+        let came_as = |person, through| Some(CameAs { person, through });
         for (owner, person, reference) in [
             (owner, None, "R1"),
             (None, None, "R2"),
-            (owner, Some(me), "R3"),
+            (owner, came_as(me, None), "R3"),
             // Someone who is no member of the owner's is not named there.
-            (owner, Some(other), "R4"),
+            (owner, came_as(other, None), "R4"),
+            (owner, came_as(me, owner), "R5"),
+            // Nor is one who is and came through another, which is told what is its own.
+            (owner, came_as(shared, Some(fixture.b.organization)), "R6"),
         ] {
             let noted = store.app_request_refused(owner, person, &event, reference);
             noted.await.unwrap();
@@ -1405,14 +1436,24 @@ mod tests {
             "SELECT string_agg(concat_ws(' ', reference, actor, details ->> 'why',
                 organization_id = '{0}', actor_id = (SELECT id FROM memberships
                     WHERE organization_id = '{0}' AND person_id = '{1}')), ', ' ORDER BY reference)
-            FROM audit_log WHERE kind = 'app_request_refused'",
+            FROM audit_log WHERE kind = 'app_request_refused'
+                AND organization_id IS DISTINCT FROM '{2}'",
             fixture.a.organization,
-            me.as_uuid()
+            me.as_uuid(),
+            fixture.b.organization
         );
         assert_eq!(
             fixture.database.value(log).await,
-            "R1 person app_unknown t, R2 person app_unknown, R3 person app_unknown t t, R4 person app_unknown t"
+            "R1 person app_unknown t, R2 person app_unknown, R3 person app_unknown t t, R4 person app_unknown t, \
+            R5 person app_unknown t t, R6 person app_unknown t"
         );
+        let log = format!(
+            "SELECT string_agg(concat_ws(' ', reference, actor_id = '{}', details ->> 'sent',
+                details ->> 'allowed'), ', ') FROM audit_log WHERE organization_id = '{}'
+                AND kind = 'app_request_refused'",
+            fixture.b.shared.membership, fixture.b.organization
+        );
+        assert_eq!(fixture.database.value(log).await, "R6 t []");
     }
 
     #[tokio::test]

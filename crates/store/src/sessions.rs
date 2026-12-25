@@ -299,7 +299,10 @@ impl Tx<AsPerson> {
     ///
     /// None when their session has ended since: then they sign in from the start. If it was replaced,
     /// this goes with the one that took its place.
-    pub async fn start_app_session(&mut self, granted: &Granted) -> Result<Option<AppSessionId>> {
+    pub async fn start_app_session(
+        &mut self,
+        granted: &Granted,
+    ) -> Result<Option<(AppSessionId, Uuid)>> {
         if granted.person().as_uuid() != self.person() {
             return Err(Error::Reference);
         }
@@ -318,10 +321,11 @@ impl Tx<AsPerson> {
             .await?;
         let methods = granted.proofs().iter().map(|proof| method(proof.proven).0);
         let id = AppSessionId::new();
-        let written = sqlx::query(
+        let sid = sqlx::query_scalar(
             "INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
                 session_id, issuer_id, auth_time, methods)
-            SELECT $1, $2, id, $4, $5, $6, issuer_id, $7, $8 FROM apps WHERE id = $3",
+            SELECT $1, $2, id, $4, $5, $6, issuer_id, $7, $8 FROM apps WHERE id = $3
+            RETURNING sid",
         )
         .bind(id.as_uuid())
         .bind(granted.place().organization.as_uuid())
@@ -331,13 +335,10 @@ impl Tx<AsPerson> {
         .bind(session.as_uuid())
         .bind(granted.auth_time())
         .bind(methods.collect::<Vec<_>>())
-        .execute(self.connection())
+        .fetch_optional(self.connection())
         .await
         .map_err(Error::of_a_sign_in)?;
-        if written.rows_affected() == 0 {
-            return Err(Error::Reference);
-        }
-        Ok(Some(id))
+        Ok(Some((id, sid.ok_or(Error::Reference)?)))
     }
 
     /// Ends all but the newest sign-ins of a session to an app that are open in this way.
@@ -1027,7 +1028,7 @@ mod tests {
         };
         let write = async |granted: &Granted, person| {
             let write = store.as_person(person, |mut tx| async move {
-                let id = tx.start_app_session(granted).await?;
+                let id = tx.start_app_session(granted).await?.map(|(id, _)| id);
                 Ok((tx, id))
             });
             write.await

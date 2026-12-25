@@ -211,8 +211,7 @@ impl<S: Storage, P: Pages> App<S, P> {
         if !is_allowed(&app, address) {
             let detail = "This redirect_uri is not one of the app's.";
             let wrong = Wrong::new(RequestFault::RedirectAddress, "invalid_request", detail)
-                .sent(address)
-                .allowed(&app.redirect_addresses);
+                .instead_of(address, &app.redirect_addresses);
             let reference = self.note(Some(&app), &wrong).await?;
             let app = app.app.title;
             return Err(PageProblem::RedirectAddress { app, reference });
@@ -394,7 +393,7 @@ impl<S: Storage, P: Pages> App<S, P> {
             }
             let detail = "Someone else signed in than the app asked for.";
             let wrong = Wrong::new(RequestFault::SomeoneElse, "login_required", detail);
-            let wrong = wrong.by(session.person);
+            let wrong = wrong.by(session.person, None);
             return self.tell_app(&turn.app, &turn.back, &wrong).await;
         }
 
@@ -420,7 +419,7 @@ impl<S: Storage, P: Pages> App<S, P> {
                 let wrong = Wrong::new(RequestFault::WayOfSignIn, error, detail)
                     .sent(&wanted.ways.join(" "))
                     .allowed(ACR_VALUES)
-                    .by(session.person);
+                    .by(session.person, Some(granted.place().organization));
                 self.tell_app(&turn.app, &turn.back, &wrong).await
             }
             Decision::Refused(refused) => self.refuse(headers, &turn, &session, &refused).await,
@@ -491,8 +490,9 @@ impl<S: Storage, P: Pages> App<S, P> {
         let app = &turn.app.app;
         let noted = self
             .storage
-            .app_refused(session.person, app, refused, &reference);
-        noted.await.map_err(Failed::stored::<S>)?;
+            .app_refused(session.person, app, refused, None, &reference)
+            .await;
+        let reference = self.noted(noted, reference);
         refuse(
             &turn.back,
             quiet_error(&refused.reason),

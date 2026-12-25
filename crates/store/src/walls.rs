@@ -1,7 +1,7 @@
 //! Tests that the walls hold, for every table the database has. They read the list of tables from the
 //! database, so a new one is tested, or fails here, without anybody thinking of it.
 
-use hallkeep_core::{MembershipId, OrganizationId, PersonId};
+use hallkeep_core::{OrganizationId, PersonId};
 use sqlx::{AssertSqlSafe, Executor, PgConnection, Row};
 use uuid::Uuid;
 
@@ -64,7 +64,6 @@ second_steps      |      | siud | siud |      |
 session_proofs    |      | si   | si   |      |
 sessions          |      | siu  | siu  |      | find_session s
 setup_links       |      |      |      |      | setup siu
-sign_in_steps     | si   | i    |      |      |
 signing_keys      |      |      |      |      | signing siud
 silent_lines      |      |      |      |      | jobs siud
 subjects          | s    | si   | s    |      |
@@ -1209,52 +1208,6 @@ async fn an_app_is_opened_to_another_organization_only_by_an_offer_it_takes() {
     assert_eq!(attempt(store, in_a, format!("DELETE {of_a}")).await, Ok(2));
 }
 
-/// A step names someone as the organization that it belongs to knows them. Otherwise one of them
-/// could read that they have a membership elsewhere.
-#[tokio::test]
-async fn a_step_of_a_sign_in_names_a_membership_of_its_own_organization() {
-    let fixture = Fixture::create().await;
-    let (a, b, store) = (&fixture.a, &fixture.b, &fixture.store);
-    let step = |of: &Side, membership: MembershipId| {
-        format!(
-            "INSERT INTO sign_in_steps (id, organization_id, app_id, sign_in_id, membership_id,
-                kind, expires_at)
-            VALUES (gen_random_uuid(), '{}', '{}', gen_random_uuid(), '{membership}', 'opened',
-                now() + interval '1 day')",
-            of.organization, of.app
-        )
-    };
-    let shared = person(fixture.shared);
-    let (here, there) = (a.shared.membership, b.shared.membership);
-    let not_there = || Err(FOREIGN_KEY.to_owned());
-    for (scope, sql, expected) in [
-        (shared, step(a, here), Ok(1)),
-        (shared, step(b, there), Ok(1)),
-        (shared, step(a, there), not_there()),
-        (shared, step(b, here), not_there()),
-        (organization(a.organization), step(a, here), Ok(1)),
-        (organization(a.organization), step(a, there), not_there()),
-        // Nor does someone write for an organization they do not belong to, or for a colleague.
-        (
-            person(a.member.person),
-            step(b, a.member.membership),
-            not_there(),
-        ),
-        (
-            person(a.member.person),
-            step(a, a.admin.membership),
-            Err(WALL.to_owned()),
-        ),
-        (
-            person(a.ended.person),
-            step(a, a.ended.membership),
-            Err(WALL.to_owned()),
-        ),
-    ] {
-        assert_eq!(attempt(store, scope, sql.clone()).await, expected, "{sql}");
-    }
-}
-
 /// An admin who could do this would read, through the walls, what follows from the membership.
 #[tokio::test]
 async fn an_organization_cannot_make_someone_its_member_by_itself() {
@@ -1483,7 +1436,6 @@ async fn a_purpose_finds_only_what_it_is_for() {
         "front_sessions",
         "plans",
         "approvals",
-        "sign_in_steps",
     ];
     for table in expired {
         let sql = format!("DELETE FROM {table}");

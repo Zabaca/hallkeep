@@ -50,6 +50,17 @@ pub enum Proven {
     SecondStep(SecondStep),
 }
 
+impl Proven {
+    /// What it is called where an app or an admin is told how somebody signed in.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::SignIn(by) => by.method().as_str(),
+            Self::SecondStep(SecondStep::Totp) => "totp",
+            Self::SecondStep(SecondStep::RecoveryCode) => "recovery_code",
+        }
+    }
+}
+
 /// A person's open session, found by its cookie. It says who is there. What they may open is for
 /// [`crate::decide_access`] and [`crate::decide_inside`] to say.
 #[derive(Clone, Debug, PartialEq, Eq)]

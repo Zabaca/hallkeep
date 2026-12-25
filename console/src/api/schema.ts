@@ -1133,6 +1133,12 @@ export interface components {
              */
             approval?: string;
             approved?: boolean;
+            /**
+             * @description Where the app came with a wrong request: `sign_in`, `token`, `revocation`, `introspection` or
+             *     `sign_out`.
+             * @example sign_in
+             */
+            asked_at?: string;
             /** @description The organization that answered an offer, and what it said. */
             by?: components["schemas"]["Short"];
             changes?: components["schemas"]["Changed"][];
@@ -1184,11 +1190,13 @@ export interface components {
             sent?: string | null;
             /**
              * Format: uuid
-             * @description The sign-in that a wrong request was about, as the app knows it: `sid` in its tokens.
+             * @description The sign-in to the app that it is about, as the app knows it: `sid` in its tokens. Everything that
+             *     is in the log about the same one is found by it, with `about`.
              */
             sign_in?: string | null;
             /** @description Who was given the role or the access. */
             to?: components["schemas"]["Holding"];
+            told_app?: components["schemas"]["ToldApp"];
             /**
              * @description What was tried too often, and how many of the tries were not looked at.
              * @example password
@@ -1199,6 +1207,14 @@ export interface components {
              * @example redirect_address
              */
             why?: string;
+            /**
+             * @description How the person had signed in, as the app is told: `passkey`, `password`, `email_code`,
+             *     `outside_login`, `totp` or `recovery_code`.
+             * @example [
+             *       "passkey"
+             *     ]
+             */
+            with?: string[];
             /** @description What it asked for and was not told: `email`, when the person has shown no address to be theirs. */
             without?: string[];
         };
@@ -2067,6 +2083,16 @@ export interface components {
              * @example 1
              */
             version: number;
+        };
+        /** @description What the app was answered. */
+        ToldApp: {
+            /** @example This redirect_uri is not one of the app's. */
+            detail: string;
+            /**
+             * @description The standard's name for it.
+             * @example invalid_request
+             */
+            error: string;
         };
         /** @description A person or an agent. A person's id is that of their place in this organization. */
         Who: {

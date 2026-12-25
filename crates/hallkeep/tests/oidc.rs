@@ -232,11 +232,13 @@ async fn logged(server: &Server, page: &Page) -> Value {
     entry(server, &number[..9]).await
 }
 
+/// In an organization's log, when it is in one.
 async fn entry(server: &Server, reference: &str) -> Value {
     let entry = server.database.value(format!(
         "SELECT details || jsonb_build_object('kind', kind, 'told', organization_id IS NOT NULL,
             'by', actor_name)
-        FROM audit_log WHERE reference = '{reference}'"
+        FROM audit_log l WHERE reference = '{reference}' AND (organization_id IS NOT NULL OR
+            NOT EXISTS (SELECT FROM audit_log WHERE reference = l.reference AND organization_id IS NOT NULL))"
     ));
     serde_json::from_str(&entry.await).unwrap()
 }
@@ -477,7 +479,7 @@ async fn nobody_is_sent_to_an_address_that_is_not_the_apps() {
         "https://wiki.example.com@other.example.com/callback",
         "//wiki.example.com/callback",
         "https://wiki.example.com/callback/",
-        "https://wiki.example.com/callback?a=b",
+        "https://wiki.example.com/callback?a=hush",
         "https://wiki.example.com:8443/callback",
         "http://wiki.example.com/callback",
         "javascript:alert(1)//",
@@ -503,7 +505,9 @@ async fn nobody_is_sent_to_an_address_that_is_not_the_apps() {
             assert!(!page.body.contains("example.com"), "{}", page.body);
             let said = logged(&server, &page).await;
             assert_eq!(said["why"], "redirect_address");
-            assert_eq!(said["sent"], address);
+            // Without what can be somebody's password or token.
+            let kept = address.replace("a=hush", "a=...");
+            assert_eq!(said["sent"], kept.replace("wiki.example.com@", "...@"));
             assert_eq!(said["allowed"], json!([app.redirect]));
             assert_eq!(
                 (&said["told"], &said["app"]["title"]),

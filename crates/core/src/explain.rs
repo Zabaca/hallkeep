@@ -1,10 +1,777 @@
 //! What happened on the way to an app, told step by step (ticket 18).
+//!
+//! Nothing here decides anything. Why someone did not get in is what [`decide_access`] and
+//! [`decide_again`] said at the time, or what `oidc` found wrong with a request, as the audit log has
+//! it. Whether they would get in now is asked of [`judge_opening`], which is the decision itself. What
+//! is here says where on the way each of those reasons stands, and holds an address that an app sent
+//! against the ones it has. Each `match` names every reason, so that a new one does not compile before
+//! it has its place.
+//!
+//! [`decide_access`]: crate::decide_access
+//! [`decide_again`]: crate::decide_again
+//! [`judge_opening`]: crate::judge_opening
 
-use crate::Storage;
+use std::collections::BTreeSet;
+use std::future::Future;
+
+use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+
+use crate::{
+    Acting, App, AppId, Event, MembershipId, Mention, Missing, Named, Proven, Reason, Ref,
+    RequestFault, Storage,
+};
 
 /// What `oidc` needs of the database to write it down, and the API to tell it.
-pub trait Explains: Storage {}
+pub trait Explains: Storage {
+    /// What an organization's log has under a reference that somebody was shown. None when it has no
+    /// sign-in under it: also when there is one that is another organization's, or nobody's.
+    fn sign_in_by_reference(
+        &self,
+        by: &Acting,
+        reference: &str,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Option<SignInFound>, Self::Error>> + Send;
+
+    /// The last that is known of a person on the way to an app, and what would come of it now.
+    fn sign_in_of(
+        &self,
+        by: &Acting,
+        person: MembershipId,
+        app: &Ref<AppId>,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<SignInFound, Self::Error>> + Send;
+}
 
 /// Why something of it was not done. Its words are in `api`'s module of the same name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExplainFailure {}
+
+/// What is known of a sign-in to an app. All of it is from one moment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignInFound {
+    /// None when only a question was asked and nothing was tried.
+    pub attempt: Option<Attempted>,
+    /// None when the app that asked is not known.
+    pub app: Option<AppFound>,
+    /// None when it is not known who it was, or not told: someone who came through another
+    /// organization.
+    pub person: Option<Named<MembershipId>>,
+    /// Whether the app would open for the person now, if they proved all that is asked for, with their
+    /// roles in it. None without a person or an app.
+    pub opens: Option<Result<BTreeSet<String>, Reason>>,
+    /// The last request of the app itself that was wrong and of which nobody knows whose it was, when it
+    /// is newer than the attempt. An app that is set up wrong stops everyone before they are known.
+    pub of_nobody: Option<Attempted>,
+}
+
+/// Something that was tried and is in the log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attempted {
+    pub at: OffsetDateTime,
+    pub reference: Option<String>,
+    /// One that [`Cause::of`] knows.
+    pub event: Event,
+    /// When the app was given a code for the same sign-in, and what the person had proven.
+    pub opened: Option<(OffsetDateTime, Vec<Proven>)>,
+    pub fetched: Fetched,
+}
+
+/// Whether an app exchanged its code. It is read from the sign-in that hangs on the code, so nothing
+/// more is written down for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fetched {
+    Yes,
+    /// There is time left to.
+    NotYet,
+    /// The time for it is over.
+    Never,
+    /// It was so long ago that the sign-in is gone, or there never was a code.
+    NotKnown,
+}
+
+/// The app of a sign-in, as far as the organization that asks may see it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppFound {
+    pub name: Mention<AppId>,
+    pub state: AppState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AppState {
+    /// It belongs to the organization, which sees all that is set.
+    Own(Box<App>),
+    /// It belongs to another one and is open to this.
+    OfAnother,
+    /// It was removed, or is not open to this organization any more.
+    Gone,
+}
+
+/// Where an app came with its request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AskedAt {
+    SignIn,
+    Token,
+    Revocation,
+    Introspection,
+    SignOut,
+}
+
+/// The way to an app, in the order it is gone. Reasons are found in this order as well: a test holds
+/// it to the decision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Step {
+    /// The app sends the person, and says what it wants.
+    Request,
+    /// They sign in.
+    SignedIn,
+    /// The app is turned on.
+    App,
+    /// They belong to an organization that the app is open to.
+    Membership,
+    /// They were given access to it.
+    Access,
+    /// How and when they signed in is enough for the organization and for the app.
+    Rules,
+    /// The app is sent a code.
+    Answered,
+    /// The app exchanges the code for its tokens.
+    Fetched,
+    /// The app exchanges a refresh token for new ones, or does something else with a token.
+    Renewed,
+    /// The app sends them to sign out.
+    SignedOut,
+}
+
+impl Step {
+    pub const ALL: [Self; 10] = [
+        Self::Request,
+        Self::SignedIn,
+        Self::App,
+        Self::Membership,
+        Self::Access,
+        Self::Rules,
+        Self::Answered,
+        Self::Fetched,
+        Self::Renewed,
+        Self::SignedOut,
+    ];
+
+    /// Whether everyone who opens an app comes by it. Of the others there is something to say only
+    /// when it went wrong there.
+    pub fn is_on_the_way_in(self) -> bool {
+        self <= Self::Fetched
+    }
+}
+
+/// What came of a sign-in, with a name that programs can hold on to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Cause {
+    /// The decision said no.
+    Refused(Reason),
+    /// The app sent something wrong. Where is not known of what was written down before that was.
+    Request(RequestFault, Option<AskedAt>),
+    /// A refresh token came a second time.
+    Replayed,
+    /// Nothing went wrong here, as far as this knows.
+    Opened,
+    /// The app was sent a code and did not come for its tokens.
+    NotFetched,
+}
+
+impl Cause {
+    /// None for what is no sign-in to an app.
+    pub fn of(event: &Event, fetched: Fetched) -> Option<Self> {
+        match event {
+            Event::AppRefused { reason, .. } => Some(Self::Refused(reason.clone())),
+            Event::AppRequestRefused { why, asked_at, .. } => Some(Self::Request(*why, *asked_at)),
+            Event::RefreshReplayed { .. } => Some(Self::Replayed),
+            Event::AppOpened { .. } if fetched == Fetched::Never => Some(Self::NotFetched),
+            Event::AppOpened { .. } => Some(Self::Opened),
+            _ => None,
+        }
+    }
+
+    /// A name for programs, which never changes.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Refused(reason) => reason.code(),
+            Self::Request(why, _) => why.code(),
+            Self::Replayed => "refresh_replayed",
+            Self::Opened => "opened",
+            Self::NotFetched => "code_not_fetched",
+        }
+    }
+
+    /// Where it stopped.
+    pub fn step(&self) -> Option<Step> {
+        match self {
+            Self::Refused(reason) => Some(reason.step()),
+            Self::Request(why, asked_at) => Some(why.step(*asked_at)),
+            Self::Replayed => Some(Step::Renewed),
+            Self::NotFetched => Some(Step::Fetched),
+            Self::Opened => None,
+        }
+    }
+}
+
+impl Reason {
+    /// Where on the way it is found.
+    pub fn step(&self) -> Step {
+        match self {
+            Self::Disabled => Step::SignedIn,
+            Self::AppOff => Step::App,
+            // Whoever came through an outside login is told this in place of whether they belong
+            // anywhere.
+            Self::NotAMember | Self::Ended | Self::ProofMissing(Missing::AnotherWay) => {
+                Step::Membership
+            }
+            Self::NoAccess => Step::Access,
+            // Someone who is not signed in at all is asked to, and that is no refusal. What is one is
+            // a sign-in that is too old for the organization.
+            Self::ProofMissing(Missing::SignIn | Missing::Method(_) | Missing::SecondStep) => {
+                Step::Rules
+            }
+        }
+    }
+}
+
+impl RequestFault {
+    /// Every one there is. A test finds one that is left out.
+    pub const ALL: [Self; 27] = [
+        Self::AppUnknown,
+        Self::AppNotProven,
+        Self::RedirectAddress,
+        Self::Unreadable,
+        Self::NotSupported,
+        Self::Scope,
+        Self::PkceMissing,
+        Self::PkceMethod,
+        Self::SomeoneElse,
+        Self::WayOfSignIn,
+        Self::CodeUnknown,
+        Self::CodeOfAnotherApp,
+        Self::CodeExpired,
+        Self::CodeUsed,
+        Self::CodeOver,
+        Self::CodeRedirectAddress,
+        Self::VerifierWrong,
+        Self::VerifierNotExpected,
+        Self::RefreshNotAllowed,
+        Self::RefreshUnknown,
+        Self::RefreshOfAnotherApp,
+        Self::RefreshExpired,
+        Self::RefreshOver,
+        Self::RefreshScope,
+        Self::TokenOfAnotherApp,
+        Self::SignOutAddress,
+        Self::SignOutHint,
+    ];
+
+    /// A name for programs, which never changes. It is the one that the log has.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::AppUnknown => "app_unknown",
+            Self::AppNotProven => "app_not_proven",
+            Self::RedirectAddress => "redirect_address",
+            Self::Unreadable => "unreadable",
+            Self::NotSupported => "not_supported",
+            Self::Scope => "scope",
+            Self::PkceMissing => "pkce_missing",
+            Self::PkceMethod => "pkce_method",
+            Self::SomeoneElse => "someone_else",
+            Self::WayOfSignIn => "way_of_sign_in",
+            Self::CodeUnknown => "code_unknown",
+            Self::CodeOfAnotherApp => "code_of_another_app",
+            Self::CodeExpired => "code_expired",
+            Self::CodeUsed => "code_used",
+            Self::CodeOver => "code_over",
+            Self::CodeRedirectAddress => "code_redirect_address",
+            Self::VerifierWrong => "verifier_wrong",
+            Self::VerifierNotExpected => "verifier_not_expected",
+            Self::RefreshNotAllowed => "refresh_not_allowed",
+            Self::RefreshUnknown => "refresh_unknown",
+            Self::RefreshOfAnotherApp => "refresh_of_another_app",
+            Self::RefreshExpired => "refresh_expired",
+            Self::RefreshOver => "refresh_over",
+            Self::RefreshScope => "refresh_scope",
+            Self::TokenOfAnotherApp => "token_of_another_app",
+            Self::SignOutAddress => "sign_out_address",
+            Self::SignOutHint => "sign_out_hint",
+        }
+    }
+
+    /// Where on the way it is found. The same fault can be in several requests.
+    pub fn step(self, asked_at: Option<AskedAt>) -> Step {
+        match self {
+            Self::RedirectAddress | Self::Scope | Self::PkceMissing | Self::PkceMethod => {
+                Step::Request
+            }
+            Self::SomeoneElse | Self::WayOfSignIn => Step::Rules,
+            Self::CodeUnknown
+            | Self::CodeOfAnotherApp
+            | Self::CodeExpired
+            | Self::CodeUsed
+            | Self::CodeOver
+            | Self::CodeRedirectAddress
+            | Self::VerifierWrong
+            | Self::VerifierNotExpected => Step::Fetched,
+            Self::RefreshNotAllowed
+            | Self::RefreshUnknown
+            | Self::RefreshOfAnotherApp
+            | Self::RefreshExpired
+            | Self::RefreshOver
+            | Self::RefreshScope
+            | Self::TokenOfAnotherApp => Step::Renewed,
+            Self::SignOutAddress | Self::SignOutHint => Step::SignedOut,
+            Self::AppNotProven | Self::AppUnknown | Self::Unreadable | Self::NotSupported => {
+                match asked_at {
+                    None if self == Self::AppNotProven => Step::Fetched,
+                    None | Some(AskedAt::SignIn) => Step::Request,
+                    Some(AskedAt::Token) => Step::Fetched,
+                    Some(AskedAt::Revocation | AskedAt::Introspection) => Step::Renewed,
+                    Some(AskedAt::SignOut) => Step::SignedOut,
+                }
+            }
+        }
+    }
+}
+
+/// An address that an app sent beside the nearest of those that it has.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Compared {
+    pub sent: String,
+    pub registered: String,
+    /// In the order they are in an address. There is at least one.
+    pub differences: Vec<Difference>,
+}
+
+/// One thing in which two addresses differ, with that part of each.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Difference {
+    pub what: Differs,
+    pub sent: String,
+    pub registered: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Differs {
+    /// Written for an address inside another one a second time: `https%3A%2F%2F`.
+    EncodedTwice,
+    /// It does not begin as an address does.
+    Incomplete,
+    /// `http` for `https`, or the other way round.
+    Scheme,
+    /// Something with an `@` stands before the host.
+    BeforeHost,
+    Host,
+    Port,
+    Path,
+    /// Only a slash at the end of the path.
+    SlashAtEnd,
+    /// Only capital and small letters.
+    UpperCase,
+    /// The same letters, some of them written as `%` and a number.
+    Encoded,
+    Query,
+    /// Something after a `#`.
+    Fragment,
+    /// Nothing that shows: a space at the end, or a character that cannot be seen.
+    Hidden,
+}
+
+impl Differs {
+    /// How far two addresses are from each other that differ in this.
+    fn weight(self) -> u32 {
+        match self {
+            Self::Host | Self::Incomplete => 32,
+            Self::Path => 12,
+            Self::Query | Self::BeforeHost => 6,
+            Self::Port => 5,
+            Self::Scheme => 3,
+            Self::EncodedTwice
+            | Self::SlashAtEnd
+            | Self::UpperCase
+            | Self::Encoded
+            | Self::Fragment
+            | Self::Hidden => 1,
+        }
+    }
+}
+
+/// Holds an address that was refused against those that would have been right, and says in what it
+/// differs from the nearest. This is for telling only: whether an address is allowed is a comparison of
+/// the whole text, in `oidc`.
+pub fn compare(sent: &str, registered: &[String]) -> Option<Compared> {
+    if sent.is_empty() {
+        return None;
+    }
+    let compared = registered.iter().map(|registered| {
+        let differences = differences(sent, registered);
+        let far: u32 = differences.iter().map(|one| one.what.weight()).sum();
+        (far, registered, differences)
+    });
+    let (_, registered, differences) = compared.min_by_key(|(far, ..)| *far)?;
+    Some(Compared {
+        sent: sent.to_owned(),
+        registered: registered.clone(),
+        differences,
+    })
+}
+
+impl Compared {
+    /// Whether the address leads to a place that the app has another address at, over the same kind of
+    /// connection, and is written as an address is. Any other is not one to add.
+    pub fn is_at_the_same_place(&self) -> bool {
+        self.differences.iter().all(|one| match one.what {
+            Differs::Path | Differs::SlashAtEnd | Differs::Query => true,
+            Differs::UpperCase => one.sent.starts_with('/'),
+            Differs::EncodedTwice
+            | Differs::Incomplete
+            | Differs::Scheme
+            | Differs::BeforeHost
+            | Differs::Host
+            | Differs::Port
+            | Differs::Encoded
+            | Differs::Fragment
+            | Differs::Hidden => false,
+        })
+    }
+}
+
+/// An address in the parts that people know. It is never put together again to go anywhere.
+struct Parts<'a> {
+    scheme: &'a str,
+    before_host: &'a str,
+    host: &'a str,
+    port: &'a str,
+    path: &'a str,
+    query: &'a str,
+    fragment: &'a str,
+}
+
+impl<'a> Parts<'a> {
+    fn of(address: &'a str) -> Option<Self> {
+        let (scheme, rest) = address.split_once(':')?;
+        let is_scheme = |scheme: &str| {
+            let mut letters = scheme.chars();
+            letters.next().is_some_and(|one| one.is_ascii_alphabetic())
+                && letters.all(|one| one.is_ascii_alphanumeric() || "+-.".contains(one))
+        };
+        if !is_scheme(scheme) {
+            return None;
+        }
+        let at = |text: &'a str, mark: char| text.find(mark).unwrap_or(text.len());
+        let (rest, fragment) = rest.split_at(at(rest, '#'));
+        let (rest, query) = rest.split_at(at(rest, '?'));
+        // An app on a phone can have `com.example.app:/callback`.
+        let (place, path) = match rest.strip_prefix("//") {
+            Some(rest) => rest.split_at(at(rest, '/')),
+            None => ("", rest),
+        };
+        let (before_host, place) = match place.rfind('@') {
+            Some(sign) => place.split_at(sign + 1),
+            None => ("", place),
+        };
+        // The colons of an address like `[::1]` are not before a port.
+        let after_bracket = place.rfind(']').map_or(0, |end| end + 1);
+        let (_, after) = place.split_at(after_bracket);
+        let port = after.find(':').map(|at| after_bracket + at);
+        let (host, port) = place.split_at(port.unwrap_or(place.len()));
+        Some(Self {
+            scheme,
+            before_host,
+            host,
+            port,
+            path,
+            query,
+            fragment,
+        })
+    }
+}
+
+/// With each `%` and number as the letter that it stands for.
+fn decoded(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut read = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while let Some(byte) = bytes.get(at) {
+        let number = text
+            .get(at + 1..at + 3)
+            .filter(|number| *byte == b'%' && number.bytes().all(|one| one.is_ascii_hexdigit()))
+            .and_then(|number| u8::from_str_radix(number, 16).ok());
+        read.push(number.unwrap_or(*byte));
+        at += if number.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&read).into_owned()
+}
+
+fn differences(sent: &str, registered: &str) -> Vec<Difference> {
+    let differ = |what, sent: &str, registered: &str| Difference {
+        what,
+        sent: sent.to_owned(),
+        registered: registered.to_owned(),
+    };
+    let once = decoded(sent);
+    let is_twice = !sent.contains("://") && once.contains("://");
+    let mut found = Vec::new();
+    if is_twice {
+        found.push(differ(Differs::EncodedTwice, sent, &once));
+    }
+    let sent = if is_twice { &once } else { sent };
+    let (Some(ours), Some(theirs)) = (Parts::of(sent), Parts::of(registered)) else {
+        found.push(differ(Differs::Incomplete, sent, registered));
+        return found;
+    };
+    let mut hold = |what, sent: &str, registered: &str| {
+        if sent == registered {
+            return;
+        }
+        let what = if sent.eq_ignore_ascii_case(registered) {
+            Differs::UpperCase
+        } else if what == Differs::Path && is_only_a_slash(sent, registered) {
+            Differs::SlashAtEnd
+        } else if what == Differs::Path && decoded(sent) == decoded(registered) {
+            Differs::Encoded
+        } else {
+            what
+        };
+        found.push(differ(what, sent, registered));
+    };
+    hold(Differs::Scheme, ours.scheme, theirs.scheme);
+    hold(Differs::BeforeHost, ours.before_host, theirs.before_host);
+    hold(Differs::Host, ours.host, theirs.host);
+    hold(Differs::Port, ours.port, theirs.port);
+    hold(Differs::Path, ours.path, theirs.path);
+    hold(Differs::Query, ours.query, theirs.query);
+    hold(Differs::Fragment, ours.fragment, theirs.fragment);
+    if found.is_empty() {
+        found.push(differ(Differs::Hidden, sent, registered));
+    }
+    found
+}
+
+fn is_only_a_slash(one: &str, other: &str) -> bool {
+    one.strip_suffix('/') == Some(other) || other.strip_suffix('/') == Some(one)
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    /// The names come from what the log stores, so none can be left out of the list.
+    #[test]
+    fn every_fault_has_its_place_and_the_name_it_is_stored_by() {
+        let error = serde_json::from_str::<RequestFault>("\"nothing\"").unwrap_err();
+        let error = error.to_string();
+        let stored: BTreeSet<&str> = error.split('`').skip(3).step_by(2).collect();
+        let listed: BTreeSet<&str> = RequestFault::ALL.map(RequestFault::code).into();
+        assert_eq!(listed, stored);
+        for fault in RequestFault::ALL {
+            let stored = serde_json::to_value(fault).unwrap();
+            assert_eq!(stored, fault.code());
+        }
+    }
+
+    /// Someone who has the name reads the explanation of that, and of nothing else.
+    #[test]
+    fn no_two_causes_have_the_same_name() {
+        let reasons = [
+            Reason::Disabled,
+            Reason::AppOff,
+            Reason::NotAMember,
+            Reason::Ended,
+            Reason::NoAccess,
+            Missing::SignIn.into(),
+            Missing::AnotherWay.into(),
+            Missing::Method(BTreeSet::new()).into(),
+            Missing::SecondStep.into(),
+        ];
+        let count = reasons.len() + RequestFault::ALL.len() + 3;
+        let reasons = reasons.into_iter().map(Cause::Refused);
+        let faults = RequestFault::ALL.map(|why| Cause::Request(why, None));
+        let rest = [Cause::Replayed, Cause::Opened, Cause::NotFetched];
+        let names: BTreeSet<_> = reasons
+            .chain(faults)
+            .chain(rest)
+            .map(|cause| cause.code())
+            .collect();
+        assert_eq!(names.len(), count);
+    }
+
+    #[test]
+    fn the_steps_are_in_their_order() {
+        assert!(Step::ALL.is_sorted());
+        let on_the_way = Step::ALL.iter().filter(|step| step.is_on_the_way_in());
+        assert_eq!(on_the_way.count(), 8);
+    }
+
+    #[test]
+    fn the_same_fault_is_where_the_app_made_it() {
+        for (asked_at, step) in [
+            (None, Step::Request),
+            (Some(AskedAt::SignIn), Step::Request),
+            (Some(AskedAt::Token), Step::Fetched),
+            (Some(AskedAt::Revocation), Step::Renewed),
+            (Some(AskedAt::SignOut), Step::SignedOut),
+        ] {
+            assert_eq!(RequestFault::Unreadable.step(asked_at), step);
+        }
+        // Only the token endpoint said this before it was written down where.
+        assert_eq!(RequestFault::AppNotProven.step(None), Step::Fetched);
+    }
+
+    const REGISTERED: &str = "https://wiki.example.com/callback";
+
+    fn found(sent: &str, registered: &[&str]) -> Compared {
+        let registered: Vec<_> = registered.iter().map(|one| (*one).to_owned()).collect();
+        compare(sent, &registered).unwrap()
+    }
+
+    #[test]
+    fn an_address_is_told_apart_from_the_registered_one_by_what_differs() {
+        use Differs::*;
+        for (sent, what, ours, theirs) in [
+            (
+                "https://wiki.example.com/callback/",
+                SlashAtEnd,
+                "/callback/",
+                "/callback",
+            ),
+            ("http://wiki.example.com/callback", Scheme, "http", "https"),
+            ("https://wiki.example.com:8443/callback", Port, ":8443", ""),
+            (
+                "https://wiki.example.com/Callback",
+                UpperCase,
+                "/Callback",
+                "/callback",
+            ),
+            (
+                "https://Wiki.example.com/callback",
+                UpperCase,
+                "Wiki.example.com",
+                "wiki.example.com",
+            ),
+            (
+                "https://wiki.example.com/%63allback",
+                Encoded,
+                "/%63allback",
+                "/callback",
+            ),
+            (
+                "https://wiki.example.com/oauth",
+                Path,
+                "/oauth",
+                "/callback",
+            ),
+            (
+                "https://wiki.example.com/callback?a=...",
+                Query,
+                "?a=...",
+                "",
+            ),
+            (
+                "https://wiki.example.com/callback#...",
+                Fragment,
+                "#...",
+                "",
+            ),
+            (
+                "https://docs.example.com/callback",
+                Host,
+                "docs.example.com",
+                "wiki.example.com",
+            ),
+            (
+                "https://...@wiki.example.com/callback",
+                BeforeHost,
+                "...@",
+                "",
+            ),
+            ("/callback", Incomplete, "/callback", REGISTERED),
+            (REGISTERED, Hidden, REGISTERED, REGISTERED),
+        ] {
+            let compared = found(sent, &[REGISTERED]);
+            let expected = Difference {
+                what,
+                sent: ours.to_owned(),
+                registered: theirs.to_owned(),
+            };
+            assert_eq!(compared.differences, [expected], "{sent}");
+        }
+        let twice = found(
+            "https%3A%2F%2Fwiki.example.com%2Fcallback%2F",
+            &[REGISTERED],
+        );
+        let what: Vec<_> = twice.differences.iter().map(|one| one.what).collect();
+        assert_eq!(what, [EncodedTwice, SlashAtEnd]);
+        assert_eq!(compare("", &[REGISTERED.to_owned()]), None);
+        assert_eq!(compare(REGISTERED, &[]), None);
+        let phone = found("com.example.app:/Back", &["com.example.app:/back"]);
+        assert_eq!(phone.differences[0].what, UpperCase);
+        let v6 = found("http://[::1]:80/a", &["http://[::1]/a"]);
+        assert_eq!((v6.differences[0].what, v6.differences.len()), (Port, 1));
+    }
+
+    #[test]
+    fn it_is_held_against_the_nearest() {
+        let registered = [
+            "https://docs.example.com/callback/",
+            "https://wiki.example.com/other",
+            "https://wiki.example.com/callback",
+            "http://localhost:3000/callback",
+        ];
+        for (sent, nearest) in [
+            ("https://wiki.example.com/callback/", 2),
+            ("http://wiki.example.com/callback", 2),
+            ("https://wiki.example.com/Other", 1),
+            ("http://localhost:3001/callback", 3),
+            ("https://docs.example.com/callback", 0),
+        ] {
+            assert_eq!(
+                found(sent, &registered).registered,
+                registered[nearest],
+                "{sent}"
+            );
+        }
+    }
+
+    /// What is offered to be added goes nowhere that the app does not have people sent to already.
+    #[test]
+    fn only_an_address_at_the_same_place_is_one_to_add() {
+        for (sent, is) in [
+            ("https://wiki.example.com/callback/", true),
+            ("https://wiki.example.com/Callback", true),
+            ("https://wiki.example.com/other", true),
+            ("http://wiki.example.com/callback", false),
+            ("https://WIKI.example.com/callback", false),
+            ("https://other.example.com/callback", false),
+            ("https://wiki.example.com:444/callback", false),
+            ("https://...@wiki.example.com/callback", false),
+            ("https%3A%2F%2Fwiki.example.com%2Fcallback%2F", false),
+            ("https://wiki.example.com/callback#...", false),
+            ("callback", false),
+        ] {
+            assert_eq!(
+                found(sent, &[REGISTERED]).is_at_the_same_place(),
+                is,
+                "{sent}"
+            );
+        }
+    }
+
+    proptest! {
+        /// Whatever an app sends. There is always something to point out.
+        #[test]
+        fn any_text_can_be_compared(sent in "[a-zé:/?#@%.\\[\\]0-9]{1,30}", other in "\\PC{1,20}") {
+            let registered = [REGISTERED.to_owned(), other];
+            let compared = compare(&sent, &registered).unwrap();
+            prop_assert!(!compared.differences.is_empty());
+        }
+    }
+}

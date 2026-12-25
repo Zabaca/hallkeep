@@ -57,6 +57,7 @@ mod tests {
     #[tokio::test]
     async fn a_try_waits_as_long_as_the_store_says() {
         let app = App {
+            asked_at: hallkeep_core::AskedAt::Token,
             storage: Full,
             pages: (),
             keys: tokio::sync::watch::channel(None).1,

@@ -116,6 +116,14 @@ pub struct CodeOf {
     pub sid: Uuid,
 }
 
+/// Who sent a request that was wrong, as far as it is known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CameAs {
+    pub person: PersonId,
+    /// None when they had not come through any yet.
+    pub through: Option<OrganizationId>,
+}
+
 /// A sign-in to an app with what the app was given for it, which each token for it is made of.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppSignIn {
@@ -231,11 +239,14 @@ pub trait Connections: AccessStorage {
 
     /// Writes down an [`Event::AppRequestRefused`] or an [`Event::RefreshReplayed`], in the log of the
     /// app's owner, or where the app is not known, in no organization's. `person` is named in it if
-    /// the owner knows them as a member.
+    /// the owner knows them as a member and they did not come through another organization.
+    ///
+    /// When they did, it is in the log of that one as well, which knows who it was and not what the app
+    /// sent or has registered: that is its owner's.
     fn app_request_refused(
         &self,
         owner: Option<OrganizationId>,
-        person: Option<PersonId>,
+        person: Option<CameAs>,
         event: &Event,
         reference: &str,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;

@@ -795,6 +795,11 @@
           "approved": {
             "type": "boolean"
           },
+          "asked_at": {
+            "description": "Where the app came with a wrong request: `sign_in`, `token`, `revocation`, `introspection` or\n`sign_out`.",
+            "example": "sign_in",
+            "type": "string"
+          },
           "by": {
             "$ref": "#/components/schemas/Short",
             "description": "The organization that answered an offer, and what it said."
@@ -888,7 +893,7 @@
             ]
           },
           "sign_in": {
-            "description": "The sign-in that a wrong request was about, as the app knows it: `sid` in its tokens.",
+            "description": "The sign-in to the app that it is about, as the app knows it: `sid` in its tokens. Everything that\nis in the log about the same one is found by it, with `about`.",
             "format": "uuid",
             "type": [
               "string",
@@ -899,6 +904,9 @@
             "$ref": "#/components/schemas/Holding",
             "description": "Who was given the role or the access."
           },
+          "told_app": {
+            "$ref": "#/components/schemas/ToldApp"
+          },
           "what": {
             "description": "What was tried too often, and how many of the tries were not looked at.",
             "example": "password",
@@ -908,6 +916,16 @@
             "description": "What was wrong with what an app sent, or why nobody was signed in.",
             "example": "redirect_address",
             "type": "string"
+          },
+          "with": {
+            "description": "How the person had signed in, as the app is told: `passkey`, `password`, `email_code`,\n`outside_login`, `totp` or `recovery_code`.",
+            "example": [
+              "passkey"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "without": {
             "description": "What it asked for and was not told: `email`, when the person has shown no address to be theirs.",
@@ -2718,6 +2736,25 @@
           "longest_hours",
           "version",
           "notes"
+        ],
+        "type": "object"
+      },
+      "ToldApp": {
+        "description": "What the app was answered.",
+        "properties": {
+          "detail": {
+            "example": "This redirect_uri is not one of the app's.",
+            "type": "string"
+          },
+          "error": {
+            "description": "The standard's name for it.",
+            "example": "invalid_request",
+            "type": "string"
+          }
+        },
+        "required": [
+          "error",
+          "detail"
         ],
         "type": "object"
       },

@@ -259,11 +259,13 @@ impl SignIns for Store {
         person: PersonId,
         app: &Mention<AppId>,
         refused: &Refused,
+        sign_in: Option<Uuid>,
         reference: &str,
     ) -> Result<()> {
         let event = &Event::AppRefused {
             app: app.clone(),
             reason: refused.reason.clone(),
+            sign_in,
         };
         self.as_person(person, |mut tx| async move {
             for place in &refused.places {
@@ -271,6 +273,11 @@ impl SignIns for Store {
             }
             if refused.places.is_empty() {
                 tx.record(None, Some(reference), event).await?;
+            }
+            if let Some(owner) = refused.app_owner {
+                let mut there = tx.in_organization(owner).await?;
+                there.record_for(None, reference, event).await?;
+                tx = there.as_person(person).await?;
             }
             Ok((tx, ()))
         })
@@ -280,7 +287,7 @@ impl SignIns for Store {
 
 /// What goes when its time is over, a thousand at a time where there can be many. What hangs on others
 /// is before them.
-const EXPIRED: [&str; 21] = [
+const EXPIRED: [&str; 20] = [
     "DELETE FROM setup_links WHERE expires_at < now()",
     "DELETE FROM recovery_links WHERE expires_at < now()",
     "DELETE FROM passkey_steps WHERE expires_at < now()",
@@ -300,8 +307,6 @@ const EXPIRED: [&str; 21] = [
     "DELETE FROM plans WHERE expires_at < now()",
     // 17
     "DELETE FROM approvals WHERE expires_at < now()",
-    // 18
-    "DELETE FROM sign_in_steps WHERE expires_at < now()",
     // 11
     "DELETE FROM jobs WHERE id IN (
         SELECT id FROM jobs WHERE done_at < now() - interval '30 days' LIMIT 1000)",
@@ -1199,23 +1204,45 @@ mod tests {
         let refused = |places| Refused {
             reason: Reason::NoAccess,
             places,
+            app_owner: None,
         };
         let unknown = SignInRefusal::PasskeyUnknown;
         store.sign_in_refused(None, unknown, "R1").await.unwrap();
         let failed = SignInRefusal::PasskeyFailed;
         store.sign_in_refused(Some(me), failed, "R2").await.unwrap();
         let there = refused(vec![place]);
-        store.app_refused(me, &app, &there, "R3").await.unwrap();
+        let noted = store.app_refused(me, &app, &there, None, "R3").await;
+        noted.unwrap();
         let nowhere = refused(vec![]);
-        store.app_refused(me, &app, &nowhere, "R4").await.unwrap();
+        let noted = store.app_refused(me, &app, &nowhere, None, "R4").await;
+        noted.unwrap();
+        // The owner of the app reads that someone was turned away, and not who.
+        let off = Refused {
+            reason: Reason::AppOff,
+            places: Vec::new(),
+            app_owner: Some(fixture.b.organization),
+        };
+        let sid = Some(Uuid::now_v7());
+        let noted = store.app_refused(me, &app, &off, sid, "R5").await;
+        noted.unwrap();
+        let owners = format!(
+            "SELECT concat_ws(' ', reference, actor, actor_id, actor_name, person_id,
+                details ->> 'reason', details ? 'sign_in')
+            FROM audit_log WHERE reference = 'R5' AND organization_id = '{}'",
+            fixture.b.organization
+        );
+        let expected = "R5 person app_off t";
+        assert_eq!(fixture.database.value(owners).await, expected);
         let log = "SELECT string_agg(concat_ws(' ', reference, actor, kind, details ->> 'why',
-                organization_id IS NOT NULL, person_id IS NOT NULL), ', ' ORDER BY reference)
+                organization_id IS NOT NULL, person_id IS NOT NULL), ', '
+                ORDER BY reference, organization_id IS NOT NULL)
             FROM audit_log WHERE reference IS NOT NULL";
         assert_eq!(
             fixture.database.value(log).await,
             "R1 person sign_in_refused passkey_unknown f f, \
             R2 person sign_in_refused passkey_failed f t, \
-            R3 person app_refused t t, R4 person app_refused f t"
+            R3 person app_refused t t, R4 person app_refused f t, \
+            R5 person app_refused f t, R5 person app_refused t f"
         );
         store.answers().await.unwrap();
     }

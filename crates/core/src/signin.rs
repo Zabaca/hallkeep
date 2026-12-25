@@ -169,12 +169,15 @@ pub trait SignIns: Storage {
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// Writes that someone may not open an app, in the log of each place the refusal is about, or
-    /// where it is about none, in no organization's.
+    /// where it is about none, in no organization's. Where it is the app's owner that can mend it, it
+    /// is in the owner's log too, without who it was. `sign_in` is the one that the app had, as it
+    /// knows it.
     fn app_refused(
         &self,
         person: PersonId,
         app: &Mention<AppId>,
         refused: &crate::Refused,
+        sign_in: Option<uuid::Uuid>,
         reference: &str,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }

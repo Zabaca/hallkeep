@@ -94,8 +94,78 @@ pub fn cleaned(sent: &str) -> String {
     shown
 }
 
+/// What stands where something was cut out of an address.
+const LEFT_OUT: &str = "...";
+
+/// An address that is not one of these, as the audit log may hold it. What stands before an `@`, after
+/// a `#`, or behind a name in the query can be somebody's password or token, and says nothing of why the
+/// address is wrong, unless one that is registered has the same.
+///
+/// Like the comparison itself, this takes nothing apart in the way a browser does: it cuts at the marks
+/// that are there.
+pub fn cleaned_address(sent: &str, registered: &[String]) -> String {
+    // Written for an address a second time, the marks are numbers.
+    if !sent.contains("://") {
+        let marks = sent.to_ascii_lowercase();
+        let first = ["%3f", "%23", "?", "#"]
+            .iter()
+            .filter_map(|mark| marks.find(mark));
+        let ends = first.min().unwrap_or(sent.len());
+        let (marks, _) = marks.split_at(ends);
+        let begins = ["%40", "@"]
+            .iter()
+            .filter_map(|mark| marks.rfind(mark))
+            .max();
+        let (address, rest) = sent.split_at(ends);
+        let (before, address) = address.split_at(begins.unwrap_or(0));
+        let left_out = |part: &str| if part.is_empty() { "" } else { LEFT_OUT };
+        return cleaned(&format!("{}{address}{}", left_out(before), left_out(rest)));
+    }
+    let (address, fragment) = match sent.split_once('#') {
+        Some((address, _)) => (address, format!("#{LEFT_OUT}")),
+        None => (sent, String::new()),
+    };
+    let (address, query) = match address.split_once('?') {
+        Some((address, query)) => (address, format!("?{}", names_of(query, registered))),
+        None => (address, String::new()),
+    };
+    let (scheme, rest) = match address.split_once("://") {
+        Some((scheme, rest)) => (format!("{scheme}://"), rest),
+        None => (String::new(), address),
+    };
+    let ends = rest.find(['/', '\\']).unwrap_or(rest.len());
+    let (place, path) = rest.split_at(ends);
+    let place = match place.rsplit_once('@') {
+        Some((_, host)) => format!("{LEFT_OUT}@{host}"),
+        None => place.to_owned(),
+    };
+    cleaned(&format!("{scheme}{place}{path}{query}{fragment}"))
+}
+
+/// A query with the names that are in it, and only those values that a registered address has too.
+fn names_of(query: &str, registered: &[String]) -> String {
+    let known: Vec<&str> = registered
+        .iter()
+        .filter_map(|address| address.split_once('?'))
+        .flat_map(|(_, query)| query.split('&'))
+        .collect();
+    let shown = query.split('&').map(|pair| {
+        if pair.is_empty() || known.contains(&pair) {
+            return pair.to_owned();
+        }
+        match pair.split_once('=') {
+            Some((name, _)) => format!("{name}={LEFT_OUT}"),
+            // It may be a value that has no name.
+            None => LEFT_OUT.to_owned(),
+        }
+    });
+    shown.collect::<Vec<_>>().join("&")
+}
+
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     const KNOWN: &[&str] = &["state", "nonce"];
@@ -150,5 +220,96 @@ mod tests {
             format!("{} (cut)", "ä".repeat(500))
         );
         assert!(!cleaned("https://a.example.com?code=hk_code_abc").contains("abc"));
+    }
+
+    #[test]
+    fn an_address_is_written_down_without_what_can_be_a_secret() {
+        let registered = [
+            "https://wiki.example.com/callback".to_owned(),
+            "https://wiki.example.com/back?tenant=7&b".to_owned(),
+        ];
+        for (sent, kept) in [
+            (
+                "https://wiki.example.com/callback/",
+                "https://wiki.example.com/callback/",
+            ),
+            (
+                "https://wiki.example.com/@robin",
+                "https://wiki.example.com/@robin",
+            ),
+            (
+                "https://robin:hush@wiki.example.com/a",
+                "https://...@wiki.example.com/a",
+            ),
+            (
+                "https://robin:hush@x@wiki.example.com",
+                "https://...@wiki.example.com",
+            ),
+            (
+                "https:\\\\robin:hush@wiki.example.com",
+                "...@wiki.example.com",
+            ),
+            (
+                "robin:hush@wiki.example.com/a?b",
+                "...@wiki.example.com/a...",
+            ),
+            (
+                "https://wiki.example.com/a?token=hush&c",
+                "https://wiki.example.com/a?token=...&...",
+            ),
+            (
+                "https://wiki.example.com/a?hush",
+                "https://wiki.example.com/a?...",
+            ),
+            (
+                "https://wiki.example.com/a?tenant=7&b",
+                "https://wiki.example.com/a?tenant=7&b",
+            ),
+            (
+                "https://wiki.example.com/a?tenant=8",
+                "https://wiki.example.com/a?tenant=...",
+            ),
+            (
+                "https://wiki.example.com/a#hush",
+                "https://wiki.example.com/a#...",
+            ),
+            (
+                "https://wiki.example.com/a?b=c#hush?d",
+                "https://wiki.example.com/a?b=...#...",
+            ),
+            (
+                "https%3A%2F%2Fwiki.example.com%2Fa",
+                "https%3A%2F%2Fwiki.example.com%2Fa",
+            ),
+            (
+                "https%3A%2F%2Fwiki.example.com%3Ftoken%3Dhush",
+                "https%3A%2F%2Fwiki.example.com...",
+            ),
+            (
+                "https%3a%2f%2frobin%3Ahush%40wiki.example.com",
+                "...%40wiki.example.com",
+            ),
+            ("", ""),
+        ] {
+            assert_eq!(cleaned_address(sent, &registered), kept, "{sent}");
+        }
+    }
+
+    proptest! {
+        /// Wherever in the parts that can hold one a secret stands, it is gone.
+        #[test]
+        fn a_secret_in_an_address_is_never_written_down(
+            before in "[a-z]{0,5}", after in "[a-z&=]{0,9}", place in 0..4,
+        ) {
+            let secret = "HUSH";
+            let sent = match place {
+                0 => format!("https://{before}:{secret}@wiki.example.com/{after}"),
+                1 => format!("https://wiki.example.com/a?{before}={secret}{after}"),
+                2 => format!("https://wiki.example.com/a?{before}#{secret}{after}"),
+                _ => format!("https://wiki.example.com/a?{after}&{secret}"),
+            };
+            let written = cleaned_address(&sent, &["https://wiki.example.com/a?b=c".to_owned()]);
+            prop_assert!(!written.contains(secret), "{} of {}", written, sent);
+        }
     }
 }

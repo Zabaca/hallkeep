@@ -203,7 +203,8 @@ pub struct Details {
     /// What was wrong with what an app sent, or why nobody was signed in.
     #[schema(nullable = false, example = "redirect_address")]
     why: Option<String>,
-    /// The sign-in that a wrong request was about, as the app knows it: `sid` in its tokens.
+    /// The sign-in to the app that it is about, as the app knows it: `sid` in its tokens. Everything that
+    /// is in the log about the same one is found by it, with `about`.
     sign_in: Option<Uuid>,
     /// What the app sent that was wrong. It is cut, and never a secret, a code or a token.
     sent: Option<String>,
@@ -216,6 +217,16 @@ pub struct Details {
     /// What it asked for and was not told: `email`, when the person has shown no address to be theirs.
     #[schema(nullable = false)]
     without: Option<Vec<String>>,
+    /// How the person had signed in, as the app is told: `passkey`, `password`, `email_code`,
+    /// `outside_login`, `totp` or `recovery_code`.
+    #[schema(nullable = false, example = json!(["passkey"]))]
+    with: Option<Vec<String>>,
+    /// Where the app came with a wrong request: `sign_in`, `token`, `revocation`, `introspection` or
+    /// `sign_out`.
+    #[schema(nullable = false, example = "sign_in")]
+    asked_at: Option<String>,
+    #[schema(nullable = false)]
+    told_app: Option<ToldAppShown>,
     // 10b
     /// What was tried too often, and how many of the tries were not looked at.
     #[schema(nullable = false, example = "password")]
@@ -248,6 +259,18 @@ pub struct Details {
     approval: Option<Uuid>,
     #[schema(nullable = false)]
     approved: Option<bool>,
+}
+
+/// What the app was answered.
+#[derive(ToSchema)]
+#[schema(as = ToldApp)]
+#[allow(dead_code, reason = "it describes what the log holds")]
+pub struct ToldAppShown {
+    /// The standard's name for it.
+    #[schema(example = "invalid_request")]
+    error: String,
+    #[schema(example = "This redirect_uri is not one of the app's.")]
+    detail: String,
 }
 
 /// With a role it is the person, and with access it is one of the two others.
@@ -311,6 +334,13 @@ impl From<Entry> for EntryShown {
         {
             // It is stored with what was missing, and one word is easier to decide by.
             details.insert("reason".to_owned(), reason.code().into());
+        }
+        if let (Some(Event::AppOpened { with, .. }), Some(details)) =
+            (&event, details.as_object_mut())
+            && !with.is_empty()
+        {
+            let with: Vec<_> = with.iter().map(|proven| proven.name()).collect();
+            details.insert("with".to_owned(), with.into());
         }
         Self {
             sentence: sentence(who, &entry.kind, event.as_ref()),
@@ -432,7 +462,9 @@ fn did(event: &Event) -> String {
             }
             said
         }
-        Event::AppRefused { app: one, reason } => format!(
+        Event::AppRefused {
+            app: one, reason, ..
+        } => format!(
             "was not let in to {} ({})",
             app(one),
             reason.code().replace('_', " ")
@@ -510,7 +542,7 @@ fn did(event: &Event) -> String {
         }
         // 11
         Event::AppSignedOut { app: one } => format!("was signed out of {}", app(one)),
-        Event::RefreshReplayed { app: one } => format!(
+        Event::RefreshReplayed { app: one, .. } => format!(
             "was signed out of {}, which sent a refresh token that had been replaced, so it may be stolen",
             app(one)
         ),
@@ -962,6 +994,8 @@ mod tests {
             sign_in: None,
             sent: None,
             allowed: Vec::new(),
+            asked_at: None,
+            told_app: None,
         };
         let sent = |allowed: &[&str]| Event::AppRequestRefused {
             app: Some(app.clone()),
@@ -969,11 +1003,15 @@ mod tests {
             sign_in: None,
             sent: Some("https://b.example.com".to_owned()),
             allowed: allowed.iter().map(|one| (*one).to_owned()).collect(),
+            asked_at: None,
+            told_app: None,
         };
         let opened = |without: &[&str]| Event::AppOpened {
             app: app.clone(),
             scopes: vec!["openid".to_owned()],
             without: without.iter().map(|one| (*one).to_owned()).collect(),
+            sign_in: None,
+            with: Vec::new(),
         };
         for (event, said) in [
             (
@@ -1015,6 +1053,8 @@ mod tests {
                     sign_in: None,
                     sent: None,
                     allowed: Vec::new(),
+                    asked_at: None,
+                    told_app: None,
                 },
                 "ops was not signed in to the app Wiki: it asked for someone else.",
             ),
@@ -1025,6 +1065,8 @@ mod tests {
                     sign_in: None,
                     sent: Some("mfa".to_owned()),
                     allowed: vec!["phr".to_owned()],
+                    asked_at: None,
+                    told_app: None,
                 },
                 "ops was not signed in to the app Wiki: it insists on another way of signing in. It sent \"mfa\", and may send \"phr\".",
             ),
@@ -1035,6 +1077,8 @@ mod tests {
                     sign_in: None,
                     sent: None,
                     allowed: Vec::new(),
+                    asked_at: None,
+                    told_app: None,
                 },
                 "ops was not signed out by the app Wiki: what it sent was wrong (sign out hint).",
             ),
