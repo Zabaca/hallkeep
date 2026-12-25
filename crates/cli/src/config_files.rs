@@ -411,7 +411,11 @@ fn planned(plan: &Value) -> String {
     let until = time(plan, "/expires_at");
     let apply = format!("hallkeep apply {id}");
     if flag(plan, "/empty") {
-        let mut said = format!("The organization is as {file} says. There is nothing to change.");
+        let mut said = if items(plan, "/left").is_empty() {
+            format!("The organization is as {file} says. There is nothing to change.")
+        } else {
+            format!("All that {file} asks for is there. This plan changes nothing.")
+        };
         said.push_str(&all_of(plan));
         said.push_str(&notes(plan));
         let about_file = |note: &Value| {

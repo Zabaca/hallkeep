@@ -36,12 +36,12 @@ An organization is exported, wiped and applied again, and the export is the same
 
 | | at once | 4 ms later |
 |---|---|---|
-| `export` | 0.06 s | |
-| `plan`, all of it new | 0.21 s | |
-| `apply`, all of it new, about 200 trips to Postgres | 2.2 s | 2.6 to 2.8 s |
-| `plan` when nothing or one title differs | 0.12 s | |
-| `apply` that changes every app and a role in each | | 6.2 s |
-| `apply` that removes everything | 0.94 s | 6.3 to 6.9 s |
+| `export` | 0.06 to 0.08 s | 0.2 s |
+| `plan`, all of it new | 0.21 to 0.25 s | 0.6 s |
+| `apply`, all of it new, about 200 trips to Postgres | 2.2 to 2.6 s | 2.6 to 3.1 s |
+| `plan` when nothing or one title differs | 0.12 to 0.16 s | 0.3 s |
+| `apply` that changes every app and a role in each | 1.4 s | 5.6 to 6.2 s |
+| `apply` that removes everything | 0.9 to 2 s | 6.3 to 6.9 s |
 
 The first build made 3131 trips for the same, and was refused after 8 s with 2 ms more for each. Postgres also had chosen how to check new rows of the log when it was empty, and read all of it for each; a plan of more than 20 steps has it choose again.
 

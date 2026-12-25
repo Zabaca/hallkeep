@@ -166,7 +166,8 @@ pub struct PlanShown {
     effects: Vec<EffectShown>,
     /// What stays as it is, and is only done with `allow_remove`.
     left: Vec<PlannedChange>,
-    /// Each app that is new, with what it has to be told of Hallkeep. Empty until the plan was applied.
+    /// Each new app that signs people in itself, with what it has to be told of Hallkeep. Empty until the
+    /// plan was applied. An app that has only a front check needs none of this.
     new_apps: Vec<NewAppShown>,
     /// What else there is to know, with what to do about it.
     notes: Vec<Note>,
