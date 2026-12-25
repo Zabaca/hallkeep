@@ -436,15 +436,8 @@ impl Organizations for Store {
             // No is said to whoever offers and not to the one app, or they would have the next in its
             // place. So the others go too. `offer_app` lets no more of them wait than a few.
             if owner != by.organization() {
-                for other in tx.offers_from(owner).await? {
-                    // It can have been taken back meanwhile.
-                    match tx.take_out(&other).await {
-                        Err(gone) if gone == missing(Thing::Offer) => {}
-                        done => {
-                            done?;
-                            tx = tx.answered(by, other, false).await?;
-                        }
-                    }
+                for other in tx.take_out_all_of(owner).await? {
+                    tx = tx.answered(by, other, false).await?;
                 }
             }
             Ok((tx, told))
@@ -1286,11 +1279,13 @@ impl Tx<InOrganization> {
         read_offered(&row.ok_or(missing(Thing::Offer))?)
     }
 
-    /// What waits here of one organization.
-    async fn offers_from(&mut self, owner: OrganizationId) -> Result<Vec<Offered>> {
-        let rows = sqlx::query(select_offers!(
-            "WHERE served_organization_id = $1 AND organization_id = $2 ORDER BY id"
-        ))
+    /// Takes out all that waits here of one organization, but for what it takes back at this moment.
+    async fn take_out_all_of(&mut self, owner: OrganizationId) -> Result<Vec<Offered>> {
+        let rows = sqlx::query(
+            "DELETE FROM app_offers WHERE served_organization_id = $1 AND organization_id = $2
+            RETURNING id, organization_id, app_id, served_organization_id, app_title::text,
+                organization_title::text, created_at",
+        )
         .bind(self.organization())
         .bind(owner.as_uuid())
         .fetch_all(self.connection())
