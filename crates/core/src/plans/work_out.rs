@@ -1046,7 +1046,7 @@ impl Work<'_> {
     fn hosts_in_turn(&mut self) {
         let mut moves = Vec::new();
         self.steps.retain(|step| match step {
-            Step::ChangeFrontCheck(id, change) if change.host.is_some() => {
+            Step::ChangeFrontCheck(id, change) => {
                 moves.push((*id, change.clone()));
                 false
             }
@@ -1487,10 +1487,7 @@ fn usual(id: AppId, new: &NewApp, now: OffsetDateTime) -> App {
 
 /// An app as it is once it was added.
 fn added(id: AppId, new: &NewApp, here: OrganizationId, now: OffsetDateTime) -> AppThere {
-    let (mut app, _) = usual(id, new, now).changed(&AppChange {
-        redirect_addresses: Some(new.redirect_addresses.clone()),
-        ..AppChange::default()
-    });
+    let mut app = usual(id, new, now);
     app.oidc.pkce_required = new.pkce_required;
     AppThere {
         row: AppRow {

@@ -247,6 +247,25 @@ fn each_change_is_told_with_what_it_means_for_people() {
         ),
         (
             with(
+                "host = \"docs",
+                "proxy_networks = [\"192.0.2.0/24\"]\nhost = \"docs",
+            ),
+            vec![
+                "Change FrontCheck apps.docs.front_check, proxy_networks \"\" to \"192.0.2.0/24\"",
+            ],
+            vec![],
+        ),
+        // Its own address follows from the host, before and after.
+        (
+            with(
+                "[apps.docs.front_check]",
+                "redirect_addresses = [\"https://a.example.com/\"]\n[apps.docs.front_check]",
+            ),
+            vec!["Change App apps.docs, redirect_addresses \"\" to \"https://a.example.com/\""],
+            vec![],
+        ),
+        (
+            with(
                 "reader = \"Reader\"",
                 "reader = \"All\", writer = \"Writer\"",
             ),
@@ -346,6 +365,15 @@ access = ["staff"]
     assert!(tells.takes_away && tells.left.is_empty() && tells.lets_go.is_empty());
 }
 
+/// What there is always one of stays as it is, and no file sets it any more.
+#[test]
+fn what_cannot_go_is_let_go_of() {
+    let text = "[organization]\ntitle = \"New\"\n[rules]\nidle_minutes = 5\n[roles]\nadmin = [\"bo@example.com\"]";
+    let was = applied(&small(), text);
+    let tells = plan(&was, &removing(SMALL)).tells;
+    assert_eq!(tells.lets_go, ["organization", "rules", "roles.admin"]);
+}
+
 /// The front check alone can go, when the app has another address to come back to.
 #[test]
 fn a_front_check_that_is_left_out_goes_when_that_is_allowed() {
@@ -385,6 +413,10 @@ fn a_front_check_that_is_left_out_goes_when_that_is_allowed() {
 fn a_group_that_goes_cannot_be_given_access() {
     let text = "[apps.wiki]\naccess = [\"staff\"]";
     let why = Misfit::GroupGoes;
+    assert_eq!(fault(text), (2, "apps.wiki.access".into(), why));
+    // One that never was is told as that, also when others go.
+    let text = "[apps.wiki]\naccess = [\"stuff\"]";
+    let why = Misfit::NoGroup(Vec::new());
     assert_eq!(fault(text), (2, "apps.wiki.access".into(), why));
 }
 
@@ -703,6 +735,16 @@ fn rules_that_cannot_be_read_are_given_whole() {
     );
     let means = effects(&plan(&was, &whole).tells);
     assert_eq!(means, ["docs gain cy di", "wiki gain bo cy di ed"]);
+}
+
+/// Rules that let nobody in because of what the file does not say are refused with just that.
+#[test]
+fn rules_that_nobody_meets_are_named() {
+    let mut was = small();
+    was.rules.idle_minutes = 0;
+    let part = wanted("[rules]\nlongest_hours = 9");
+    let nobody = Misfit::RulesNobodyMeets(RulesFault::NoIdleTime);
+    assert_eq!(faults(&was, &part), [(1, "rules".into(), nobody)]);
 }
 
 /// What the plan read is noted, so a change of any of it is seen when the plan is applied. What it did

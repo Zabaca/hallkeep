@@ -455,11 +455,7 @@ impl Store {
         F: Future<Output = Result<(Tx<E>, T)>>,
     {
         let now = Instant::now();
-        let mut turn = self
-            .turns
-            .wait(id.as_uuid(), end, now + self.patience / 2)
-            .await?;
-        turn.begin(&self.changing);
+        let turn = self.turn_to_change(id, end, now).await?;
         let limits = end.map_or(Limits::CHANGE, |_| Limits::USUAL);
         let store = self.over(&self.changing, limits);
         let deadline = now + self.patience;
@@ -472,6 +468,18 @@ impl Store {
         done
     }
 
+    async fn turn_to_change(
+        &self,
+        id: OrganizationId,
+        end: Option<Caller>,
+        now: Instant,
+    ) -> Result<Turn> {
+        let until = now + self.patience / 2;
+        let mut turn = self.turns.wait(id.as_uuid(), end, until).await?;
+        turn.begin(&self.changing);
+        Ok(turn)
+    }
+
     /// A plan. It does many things, so it is given up when someone waits for it who takes one thing away,
     /// such as the key that it is applied with. Nothing of it is done then, and it can be applied again.
     pub(crate) async fn plan_in<T, W, F>(&self, by: &Acting, takes_away: bool, work: W) -> Result<T>
@@ -481,11 +489,7 @@ impl Store {
     {
         let now = Instant::now();
         let (id, caller) = (by.organization(), takes_away.then(|| Caller::of_plan(by)));
-        let turns = &self.turns;
-        let mut turn = turns
-            .wait(id.as_uuid(), caller, now + self.patience / 2)
-            .await?;
-        turn.begin(&self.changing);
+        let turn = self.turn_to_change(id, caller, now).await?;
         let store = self.over(&self.changing, Limits::CHANGE);
         let (deadline, goes_on) = (now + self.patience, || !turn.holds_up_an_end());
         // Once it is being saved, nobody could say any more whether it was.

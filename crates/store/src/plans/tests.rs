@@ -706,6 +706,27 @@ async fn a_plan_takes_the_role_of_the_one_who_applies_it_last() {
     );
     let again = store.apply_plan(&by, made.id, now()).await;
     assert!(again.is_err());
+
+    // The same for someone who does it themselves, and for a key that does less with each role that its
+    // maker loses.
+    set_roles(&fixture, a, own, &["admin"]).await;
+    set_roles(&fixture, a, member, &["admin", "auditor"]).await;
+    let made = store.make_plan(&admin, &takes, now()).await.unwrap();
+    store.apply_plan(&admin, made.id, now()).await.unwrap();
+    set_roles(&fixture, a, member, &["admin", "helper", "auditor"]).await;
+    let maker = inside(store, a, &a.member).await;
+    let new = NewKey {
+        agent: "other".to_owned(),
+        hash: [8; 32],
+        ..new
+    };
+    store.add_key(&maker, &new, None, now()).await.unwrap();
+    let takes = roles(&[(Admin, &[]), (Helper, &[])]);
+    let operator = Acting::operator(a.organization);
+    let made = store.make_plan(&operator, &takes, now()).await.unwrap();
+    let applied = store.apply_plan(&operator, made.id, now()).await.unwrap();
+    let keys: Vec<_> = applied.keys.iter().map(|key| key.role).collect();
+    assert_eq!(keys, [Some(Auditor)]);
 }
 
 fn event(entry: &hallkeep_core::Entry) -> Event {
@@ -730,6 +751,7 @@ async fn each_thing_that_a_plan_does_is_in_the_log_under_the_plan() {
             },
             WantedGroup {
                 external_id: Some(at(String::new())),
+                members: Some(Vec::new()),
                 ..group("staff")
             },
         ],
@@ -763,6 +785,9 @@ async fn each_thing_that_a_plan_does_is_in_the_log_under_the_plan() {
             Event::GroupMemberAdded { group, member } => {
                 format!("{} in {}", member.name, group.name)
             }
+            Event::GroupMemberRemoved { group, member } => {
+                format!("{} out of {}", member.name, group.name)
+            }
             Event::AccessGiven { app, to, role } => match to {
                 Holder::Group(group) => format!("{} to {} as {role:?}", app.name, group.name),
                 Holder::Person(person) => person.name.clone(),
@@ -783,6 +808,8 @@ async fn each_thing_that_a_plan_does_is_in_the_log_under_the_plan() {
             "added new",
             "admin in new",
             "member in new",
+            "member out of staff",
+            "shared out of staff",
             "staff \"staff-1\"",
             "taken from admin as Some(\"editor\")",
             "taken from staff as Some(\"editor\")",
@@ -790,6 +817,9 @@ async fn each_thing_that_a_plan_does_is_in_the_log_under_the_plan() {
             "wiki to new as Some(\"editor\")",
         ]
     );
+    // And it is there, not only written down.
+    let again = store.make_plan(&by, &wanted, now()).await.unwrap().tells;
+    assert_eq!((again.changes, again.left), (Vec::new(), Vec::new()));
 }
 
 /// What a file sets is marked, and whoever changes it elsewhere hears of it.
@@ -976,7 +1006,12 @@ async fn a_long_plan_makes_room_for_an_end() {
         let (store, by) = (store.clone(), operator.clone());
         tokio::spawn(async move { store.apply_plan(&by, made.id, now()).await })
     };
-    fixture.database.until_one_sleeps().await;
+    // Later than any plan is left alone. What is left of this one is longer than an end waits.
+    let at_work = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+        AND wait_event = 'PgSleep' AND now() - xact_start > interval '0.6 s'";
+    while fixture.database.value(at_work).await == "0" {
+        assert!(!applies.is_finished());
+    }
     let ended = store.end_key(&operator, stolen, now()).await;
     assert!(ended.is_ok(), "{ended:?}");
     assert_eq!(applies.await.unwrap().unwrap_err(), Error::Busy);
@@ -986,6 +1021,46 @@ async fn a_long_plan_makes_room_for_an_end() {
     fixture.database.run(quick).await;
     assert!(store.apply_plan(&operator, made.id, now()).await.is_ok());
     assert_eq!(title(&fixture).await, "New");
+}
+
+/// A plan whose connection is lost is done by another, as a change by itself is.
+#[tokio::test]
+async fn a_plan_that_loses_the_database_is_tried_again() {
+    let fixture = unmanaged().await;
+    let store = &fixture.store;
+    let by = Acting::operator(fixture.a.organization);
+    let made = plan(&fixture, &titled("New")).await;
+    let slow = "CREATE FUNCTION public.slow() RETURNS trigger LANGUAGE plpgsql AS
+            $$ BEGIN PERFORM pg_sleep(2); RETURN NULL; END $$;
+        CREATE TRIGGER slow_groups AFTER UPDATE ON groups
+            FOR EACH STATEMENT EXECUTE FUNCTION public.slow()";
+    fixture.database.run(slow).await;
+    let applies = {
+        let (store, by) = (store.clone(), by.clone());
+        tokio::spawn(async move { store.apply_plan(&by, made.id, now()).await })
+    };
+    fixture.database.until_one_sleeps().await;
+    let lost = "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event = 'PgSleep'";
+    assert_eq!(fixture.database.value(lost).await, "true");
+    let applied = applies.await.unwrap();
+    assert!(applied.is_ok(), "{applied:?}");
+    assert_eq!(title(&fixture).await, "New");
+}
+
+/// Postgres is not left with how it went about things when the tables were small.
+#[tokio::test]
+async fn many_rows_are_checked_with_an_index() {
+    let fixture = unmanaged().await;
+    let by = Acting::operator(fixture.a.organization);
+    let read = |mut tx: Tx<InOrganization>| async move {
+        tx.expects_many_rows().await?;
+        let set: String = sqlx::query_scalar("SELECT current_setting('enable_seqscan')")
+            .fetch_one(tx.connection())
+            .await?;
+        Ok((tx, set))
+    };
+    assert_eq!(fixture.store.read(&by, read).await.unwrap(), "off");
 }
 
 /// One who plans without a pause keeps no more than so many.

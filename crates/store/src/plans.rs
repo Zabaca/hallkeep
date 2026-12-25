@@ -84,9 +84,7 @@ impl Plans for Store {
                 return Err(PlanFailure::Changed(names).into());
             }
             tx.word.plan = Some(id);
-            if planned.steps.len() > MANY_STEPS {
-                tx.expects_many_rows().await?;
-            }
+            tx.expects_many_rows().await?;
             let marks = planned.marks;
             let mut work = Work::new(by, &judged, &was, now);
             for step in tx.own_role_last(by, planned.steps).await? {
@@ -118,9 +116,6 @@ impl Plans for Store {
         .await
     }
 }
-
-/// From here on it is worth it to have Postgres think again how it goes about them.
-const MANY_STEPS: usize = 20;
 
 /// The plan's steps, each done as the same change by itself is, and written down as that.
 struct Work<'a> {
@@ -182,10 +177,10 @@ impl<'a> Work<'a> {
         if !self.judged.role().may(step.needs()) {
             return Err(NotAllowed::Permission.into());
         }
-        // A plan that said that it takes nothing away is not in the line of those that do.
+        // A plan that said that it takes nothing away is not in the line of those that do, and whatever
+        // takes something away is refused there.
         match self.judged.taking() {
             Some(_) => self.taking(tx, step).await,
-            None if step.takes_away() => Err(PlanFailure::Changed(Vec::new()).into()),
             None => self.changing(tx, step).await,
         }
     }
