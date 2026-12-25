@@ -1,20 +1,1268 @@
-//! The organization's settings and rules, its apps' roles, and opening an app to another (ticket
-//! 14).
+//! The organization's settings and rules, roles inside Hallkeep and in its apps, who can open what,
+//! and opening an app to another organization (ticket 14).
 
-use hallkeep_core::OrganizationFailure;
+use axum::http::Method;
+use hallkeep_core::{
+    AUDIT_KEPT_DAYS, AccessId, AppId, AppRole, AppRoleChange, GroupId, Made, MembershipId,
+    Method as Way, Missing, NewAppRole, Offer, OfferId, OpenedApp, Opening, OpeningFilter,
+    OrganizationFailure, OrganizationId, Page, Permission, Reason, Ref, Role, RoleId, RulesChange,
+    RulesFault, RulesNow, Served, Settings, SettingsChange, Thing,
+};
+use serde::Serialize;
+use serde_json::Value;
+use time::OffsetDateTime;
+use utoipa::ToSchema;
+use uuid::Uuid;
 
-use crate::problem::Problem;
-use crate::{Route, Storage};
+use crate::caller::failed;
+use crate::description::Shape;
+use crate::fields::{Fields, Read, each, flag, text, wrong};
+use crate::people::Person;
+use crate::problem::{Code, Fault, Problem};
+use crate::route::{Answer, Call, Parameter, Route, SEARCH, Takes, an_id, page, search};
+use crate::shown::{List, Note, RoleShown, Short, Who};
+use crate::{Storage, rules};
 
 /// What the names in its paths stand for.
-pub const NAMES: &[(&str, &str)] = &[];
+pub const NAMES: &[(&str, &str)] = &[
+    (
+        "app_role",
+        "The id of the role in the app, or its short name.",
+    ),
+    (
+        "inside_role",
+        "The role inside Hallkeep: owner, admin, helper, auditor or member.",
+    ),
+    (
+        "served",
+        "The id of the organization that the app is open or offered to.",
+    ),
+    ("offer", "The offer's id, from the list of offers."),
+    (
+        "opened",
+        "The app's id, from the list of apps from others. Its short name does not do.",
+    ),
+];
+
+const OPENS: Parameter = Parameter {
+    name: "opens",
+    what: "Send true for only those that would be let in, or false for only those that would be refused.",
+    example: "true",
+    takes: Takes::Flag,
+};
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
-    Vec::new()
+    let mut all = of_the_organization();
+    all.extend(of_roles());
+    all.extend(of_opening());
+    all.extend(of_others());
+    all
+}
+
+fn of_the_organization<S: Storage>() -> Vec<Route<S>> {
+    vec![
+        Route::inside(
+            Method::GET,
+            "",
+            "get_organization",
+            "Shows the organization and its settings, but for its sign-in rules.",
+            Permission::Read,
+            Shape::of::<Organization>(),
+            show,
+        )
+        .more("Its id is what another organization needs to offer an app to this one.")
+        .tells_version(),
+        Route::inside(
+            Method::PATCH,
+            "",
+            "change_organization",
+            "Changes what is sent of the organization's settings, and leaves the rest as it is.",
+            Permission::ChangeOrganization,
+            Shape::of::<Organization>(),
+            change,
+        )
+        .takes::<OrganizationToChange>()
+        .versioned()
+        .tells_version(),
+        Route::inside(
+            Method::GET,
+            "/rules",
+            "get_rules",
+            "Shows the sign-in rules: what people have to prove before they are let in, and for how long that counts.",
+            Permission::Read,
+            Shape::of::<SignInRules>(),
+            show_rules,
+        )
+        .tells_version(),
+        Route::inside(
+            Method::PATCH,
+            "/rules",
+            "change_rules",
+            "Changes what is sent of the sign-in rules, and leaves the rest as it is.",
+            Permission::ChangeOrganization,
+            Shape::of::<SignInRules>(),
+            change_rules,
+        )
+        .more("They count at once, also for those who are signed in: whoever does not meet them has to sign in again. Rules that nobody can meet are refused, and so are rules that would shut out whoever sends this or every owner. The version is that of the organization.")
+        .takes::<RulesToChange>()
+        .versioned()
+        .tells_version(),
+    ]
+}
+
+fn of_roles<S: Storage>() -> Vec<Route<S>> {
+    vec![
+        Route::inside(
+            Method::POST,
+            "/people/{person}/roles",
+            "give_role",
+            "Gives a person a role inside Hallkeep, beside those they have.",
+            Permission::ManagePeople,
+            Shape::of::<Person>(),
+            give_role,
+        )
+        .more("Nobody gives a role above their own, nor any role to someone who has one above it. The highest role counts.")
+        .takes::<RoleToGive>(),
+        Route::inside(
+            Method::DELETE,
+            "/people/{person}/roles/{inside_role}",
+            "take_role",
+            "Takes a role inside Hallkeep from a person.",
+            Permission::ManagePeople,
+            Shape::of::<Person>(),
+            take_role,
+        )
+        .more("They stay in the organization, and keep the apps they can open. The last owner cannot lose the role. The answer is the person as they are now."),
+        Route::inside(
+            Method::GET,
+            "/apps/{app}/roles",
+            "list_app_roles",
+            "Lists the roles that an app knows. They are the app's own, and mean nothing inside Hallkeep.",
+            Permission::Read,
+            Shape::list_of::<AppRoleShown>(),
+            app_roles,
+        )
+        .lists(&[]),
+        Route::inside(
+            Method::POST,
+            "/apps/{app}/roles",
+            "add_app_role",
+            "Adds a role to an app, which access to it can then be given with.",
+            Permission::ManageApps,
+            Shape::of::<AppRoleShown>(),
+            add_app_role,
+        )
+        .more("The app is told the short name, so give the one that the app knows.")
+        .takes::<AppRoleToAdd>()
+        .creates()
+        .tells_version(),
+        Route::inside(
+            Method::GET,
+            "/apps/{app}/roles/{app_role}",
+            "get_app_role",
+            "Shows one role of an app.",
+            Permission::Read,
+            Shape::of::<AppRoleShown>(),
+            app_role,
+        )
+        .tells_version(),
+        Route::inside(
+            Method::PATCH,
+            "/apps/{app}/roles/{app_role}",
+            "change_app_role",
+            "Changes what is sent of a role in an app, and leaves the rest as it is.",
+            Permission::ManageApps,
+            Shape::of::<AppRoleShown>(),
+            change_app_role,
+        )
+        .takes::<AppRoleToChange>()
+        .versioned()
+        .tells_version(),
+        Route::inside(
+            Method::DELETE,
+            "/apps/{app}/roles/{app_role}",
+            "remove_app_role",
+            "Removes a role from an app, and with it all access that was given with it.",
+            Permission::ManageApps,
+            Shape::of::<AppRoleShown>(),
+            remove_app_role,
+        )
+        .more("Whoever has access to the app only with this role can no longer open it, in every organization that the app is open to. To keep them, give them access without it first. The answer is the role as it was.")
+        .versioned(),
+    ]
+}
+
+fn of_opening<S: Storage>() -> Vec<Route<S>> {
+    const AS_THE_DECISION: &str = "This asks the same decision that a sign-in asks, as for someone who has just proven all that the sign-in rules want. What belongs to the person alone is not told here: that whoever runs Hallkeep has disabled them, or how they last signed in.";
+    vec![
+        Route::inside(
+            Method::GET,
+            "/apps/{app}/people",
+            "who_can_open",
+            "Lists the people with whether each can open an app, through which access, and why not.",
+            Permission::Read,
+            Shape::list_of::<PersonOpening>(),
+            who_can_open,
+        )
+        .more(AS_THE_DECISION)
+        .lists(&[
+            Parameter {
+                what: "Only who is called something like this. Every word has to be somewhere in their name or their address, in capitals or not.",
+                example: "robin",
+                ..SEARCH
+            },
+            OPENS,
+            Parameter {
+                name: "ended",
+                what: "Send true to also see those who have left.",
+                example: "true",
+                takes: Takes::Flag,
+            },
+        ]),
+        Route::inside(
+            Method::GET,
+            "/people/{person}/apps",
+            "what_opens",
+            "Lists the apps with whether a person can open each, through which access, and why not.",
+            Permission::Read,
+            Shape::list_of::<AppOpening>(),
+            what_opens,
+        )
+        .more(AS_THE_DECISION)
+        .lists(&[SEARCH, OPENS]),
+    ]
+}
+
+fn of_others<S: Storage>() -> Vec<Route<S>> {
+    vec![
+        Route::inside(
+            Method::GET,
+            "/apps/{app}/organizations",
+            "list_app_organizations",
+            "Lists the organizations that an app is open or offered to, the own one among them.",
+            Permission::Read,
+            Shape::list_of::<ServedShown>(),
+            served,
+        )
+        .lists(&[]),
+        Route::inside(
+            Method::POST,
+            "/apps/{app}/offers",
+            "offer_app",
+            "Offers to open an app to another organization, which then decides.",
+            Permission::ManageApps,
+            Shape::of::<OfferShown>(),
+            offer,
+        )
+        .more("Nothing comes of it until an admin there accepts it. From then on they give their own people access to the app. The app is told which organization someone came through, and never the groups they are in there.")
+        .takes::<AppToOffer>()
+        .creates(),
+        Route::inside(
+            Method::DELETE,
+            "/apps/{app}/organizations/{served}",
+            "close_app",
+            "Closes an app to an organization, or takes back the offer.",
+            Permission::ManageApps,
+            Shape::of::<ServedShown>(),
+            close,
+        )
+        .more("The access that was given there is gone, and whoever is signed in to the app from there is signed out of it. The answer is how it was."),
+        Route::inside(
+            Method::GET,
+            "/offers",
+            "list_offers",
+            "Lists the apps that other organizations offer to open to this one.",
+            Permission::Read,
+            Shape::list_of::<OfferShown>(),
+            offers,
+        )
+        .lists(&[]),
+        Route::inside(
+            Method::POST,
+            "/offers/{offer}/accept",
+            "accept_offer",
+            "Accepts an offer, which opens the app to this organization.",
+            Permission::ManageApps,
+            Shape::of::<OpenedShown>(),
+            accept,
+        )
+        .more("Nobody can open the app until they are given access, as with an app of one's own. The organization that offered it learns the name of this one."),
+        Route::inside(
+            Method::DELETE,
+            "/offers/{offer}",
+            "refuse_offer",
+            "Says no to an offer.",
+            Permission::ManageApps,
+            Shape::of::<OfferShown>(),
+            refuse,
+        )
+        .more("The answer is the offer as it was."),
+        Route::inside(
+            Method::GET,
+            "/apps-from-others",
+            "list_apps_from_others",
+            "Lists the apps of other organizations that are open to this one.",
+            Permission::Read,
+            Shape::list_of::<OpenedShown>(),
+            opened,
+        )
+        .lists(&[]),
+        Route::inside(
+            Method::DELETE,
+            "/apps-from-others/{opened}",
+            "give_up_app",
+            "Gives up an app of another organization.",
+            Permission::ManageApps,
+            Shape::of::<OpenedShown>(),
+            give_up,
+        )
+        .more("The access that was given to it here is gone, and whoever is signed in to it from here is signed out of it. To have it again, the other organization has to offer it again. The answer is how it was."),
+    ]
+}
+
+/// An organization with its settings.
+#[derive(Serialize, ToSchema)]
+pub struct Organization {
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    id: Uuid,
+    #[schema(example = "northwind")]
+    name: String,
+    #[schema(example = "Northwind Dental")]
+    title: String,
+    /// After how many days an entry of the audit log goes by itself.
+    #[schema(example = 365)]
+    audit_kept_days: u16,
+    /// Goes up with each change of this or of the sign-in rules. Send it as `If-Match` with a change
+    /// that rests on what you read.
+    #[schema(example = 1)]
+    version: i64,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
+    created_at: OffsetDateTime,
+}
+
+impl From<Settings> for Organization {
+    fn from(settings: Settings) -> Self {
+        Self {
+            id: settings.organization.id.as_uuid(),
+            name: settings.organization.name,
+            title: settings.organization.title,
+            audit_kept_days: settings.audit_kept_days,
+            version: settings.version,
+            created_at: settings.created_at,
+        }
+    }
+}
+
+/// What to change of the organization.
+#[derive(ToSchema)]
+#[schema(example = json!({ "title": "Northwind Dental", "audit_kept_days": 730 }))]
+#[allow(dead_code, reason = "it describes what `change` reads")]
+pub struct OrganizationToChange {
+    /// Addresses, files and commands that use the old name no longer find it.
+    #[schema(
+        max_length = 63,
+        pattern = "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+        nullable = false
+    )]
+    name: Option<String>,
+    /// What people read, on the sign-in page too.
+    #[schema(max_length = 200, nullable = false)]
+    title: Option<String>,
+    /// With fewer days, what is older goes within the hour, and does not come back.
+    #[schema(minimum = 30, maximum = 3660, nullable = false)]
+    audit_kept_days: Option<u16>,
+}
+
+/// A way to sign in.
+#[derive(Clone, Copy, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = SignInMethod, example = "passkey")]
+pub enum WayShown {
+    /// It counts as the second step too.
+    Passkey,
+    Password,
+    /// A code sent to an address that they have shown to be theirs.
+    EmailCode,
+    /// The organization's own login elsewhere.
+    OutsideLogin,
+}
+
+const WAYS: [Way; 4] = [
+    Way::Passkey,
+    Way::Password,
+    Way::EmailCode,
+    Way::OutsideLogin,
+];
+
+impl From<Way> for WayShown {
+    fn from(way: Way) -> Self {
+        match way {
+            Way::Passkey => Self::Passkey,
+            Way::Password => Self::Password,
+            Way::EmailCode => Self::EmailCode,
+            Way::OutsideLogin => Self::OutsideLogin,
+        }
+    }
+}
+
+/// What people have to prove before the organization lets them in.
+#[derive(Serialize, ToSchema)]
+pub struct SignInRules {
+    /// Any one of these will do.
+    methods: Vec<WayShown>,
+    /// Whether a second step is asked for after a password, a code or an outside login.
+    #[schema(example = true)]
+    second_step: bool,
+    /// After how many minutes without a sign of them they have to sign in again.
+    #[schema(example = 1440)]
+    idle_minutes: u16,
+    /// After how many hours they have to sign in again in any case.
+    #[schema(example = 168)]
+    longest_hours: u16,
+    /// That of the organization, which goes up with each change of its settings too.
+    #[schema(example = 1)]
+    version: i64,
+    /// What is wrong with them, if anything is.
+    notes: Vec<Note>,
+}
+
+impl From<RulesNow> for SignInRules {
+    fn from(now: RulesNow) -> Self {
+        let rules = now.rules;
+        let mut notes = Vec::new();
+        if rules.are_unread() {
+            notes.push(Note::new(
+                "rules_unreadable",
+                "Something in the stored rules cannot be read, perhaps because a later version of Hallkeep wrote it. Until that is mended nobody gets in.",
+                "Send all four rules at once, which replaces what is stored.",
+            ));
+        } else if let Some(fault) = rules.fault() {
+            notes.push(Note::new(
+                "rules_nobody_meets",
+                format!("Nobody can meet these rules, so nobody gets in. {fault}"),
+                format!("Change \"{}\". Until then nothing else of the organization's settings can be changed.", field_of(fault)),
+            ));
+        }
+        Self {
+            methods: rules.methods.into_iter().map(WayShown::from).collect(),
+            second_step: rules.second_step,
+            idle_minutes: rules.idle_minutes,
+            longest_hours: rules.longest_hours,
+            version: now.version,
+            notes,
+        }
+    }
+}
+
+/// What to change of the sign-in rules.
+#[derive(ToSchema)]
+#[schema(example = json!({ "methods": ["passkey"], "longest_hours": 24 }))]
+#[allow(dead_code, reason = "it describes what `change_rules` reads")]
+pub struct RulesToChange {
+    /// All of them: those that are left out no longer count.
+    #[schema(min_items = 1, max_items = 4, nullable = false)]
+    methods: Option<Vec<WayShown>>,
+    #[schema(nullable = false)]
+    second_step: Option<bool>,
+    #[schema(minimum = 1, maximum = 44640, nullable = false)]
+    idle_minutes: Option<u16>,
+    #[schema(minimum = 1, maximum = 8760, nullable = false)]
+    longest_hours: Option<u16>,
+}
+
+/// A role to give.
+#[derive(ToSchema)]
+#[schema(example = json!({ "role": "auditor" }))]
+#[allow(dead_code, reason = "it describes what `give_role` reads")]
+pub struct RoleToGive {
+    role: RoleShown,
+}
+
+/// A role in an app.
+#[derive(Serialize, ToSchema)]
+#[schema(as = AppRole)]
+pub struct AppRoleShown {
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    id: Uuid,
+    /// What the app is told.
+    #[schema(example = "editor")]
+    name: String,
+    #[schema(example = "Editor")]
+    title: String,
+    /// How many times this organization gave access with it.
+    #[schema(example = 0)]
+    grants: i64,
+    /// Goes up with each change.
+    #[schema(example = 1)]
+    version: i64,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
+    created_at: OffsetDateTime,
+}
+
+impl From<AppRole> for AppRoleShown {
+    fn from(role: AppRole) -> Self {
+        Self {
+            id: role.id.as_uuid(),
+            name: role.name,
+            title: role.title,
+            grants: role.grants,
+            version: role.version,
+            created_at: role.created_at,
+        }
+    }
+}
+
+/// A role to add to an app.
+#[derive(ToSchema)]
+#[schema(example = json!({ "name": "viewer", "title": "Viewer" }))]
+#[allow(dead_code, reason = "it describes what `add_app_role` reads")]
+pub struct AppRoleToAdd {
+    /// What the app is told. Unique among the roles of the app: small letters, digits and hyphens.
+    #[schema(max_length = 63, pattern = "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")]
+    name: String,
+    /// What people read. Without it, the name.
+    #[schema(max_length = 200, nullable = false)]
+    title: Option<String>,
+}
+
+/// What to change of a role in an app.
+#[derive(ToSchema)]
+#[schema(example = json!({ "title": "Can edit" }))]
+#[allow(dead_code, reason = "it describes what `change_app_role` reads")]
+pub struct AppRoleToChange {
+    /// The app is told the new one from the next sign-in on.
+    #[schema(
+        max_length = 63,
+        pattern = "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+        nullable = false
+    )]
+    name: Option<String>,
+    #[schema(max_length = 200, nullable = false)]
+    title: Option<String>,
+}
+
+/// Access that someone has to an app.
+#[derive(Serialize, ToSchema)]
+pub struct AccessThrough {
+    /// Of the access. Removing that takes it away.
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    id: Uuid,
+    /// The group that they have it through. Null when it was given to them directly.
+    #[schema(required = true)]
+    group: Option<Short>,
+    /// The role in the app that comes with it.
+    #[schema(required = true, example = json!(null))]
+    role: Option<String>,
+}
+
+/// Whether a person can open an app.
+#[derive(Serialize, ToSchema)]
+pub struct PersonOpening {
+    person: Who,
+    #[serde(flatten)]
+    answer: OpeningShown,
+}
+
+/// Whether an app can be opened by a person.
+#[derive(Serialize, ToSchema)]
+pub struct AppOpening {
+    app: Short,
+    #[serde(flatten)]
+    answer: OpeningShown,
+}
+
+/// What the decision says.
+#[derive(Serialize, ToSchema)]
+#[schema(as = OpeningAnswer)]
+pub struct OpeningShown {
+    #[schema(example = true)]
+    opens: bool,
+    /// What the app would be told that they are. Empty when they would be refused.
+    #[schema(example = json!(["editor"]))]
+    roles: Vec<String>,
+    /// Why they would be refused. Null when they would be let in.
+    #[schema(required = true)]
+    reason: Option<Note>,
+    /// Each access that they have to it, also when they would be refused for something else.
+    access: Vec<AccessThrough>,
+}
+
+impl OpeningShown {
+    fn of<W>(opening: Opening<W>, organization: &str) -> (W, Self) {
+        let (roles, reason) = match opening.opens {
+            Ok(roles) => (roles.into_iter().collect(), None),
+            Err(reason) => (Vec::new(), Some(why(&reason, organization))),
+        };
+        let grants = opening.grants.into_iter();
+        let shown = Self {
+            opens: reason.is_none(),
+            roles,
+            reason,
+            access: grants
+                .map(|given| AccessThrough {
+                    id: AccessId::as_uuid(given.id),
+                    group: given.group.map(|group| Short::of(group, GroupId::as_uuid)),
+                    role: given.role,
+                })
+                .collect(),
+        };
+        (opening.what, shown)
+    }
+}
+
+/// Why someone would be refused, for whoever looks after the organization.
+fn why(reason: &Reason, organization: &str) -> Note {
+    let at = format!("/api/v1/organizations/{organization}");
+    let (detail, fix) = match reason {
+        Reason::AppOff => (
+            "The app is turned off.".to_owned(),
+            format!(
+                "Turn it on with \"PATCH {at}/apps/...\" and {{\"enabled\": true}}. If it belongs to another organization, ask there."
+            ),
+        ),
+        Reason::NotAMember => (
+            "The app is not open to the people of this organization.".to_owned(),
+            format!(
+                "Offer it to this organization with \"POST {at}/apps/.../offers\", then accept that."
+            ),
+        ),
+        Reason::Ended => (
+            "Their membership has ended.".to_owned(),
+            "Invite them again, if they should be here.".to_owned(),
+        ),
+        Reason::NoAccess => (
+            "Neither they nor a group they are in was given access to the app.".to_owned(),
+            format!("Give it with \"POST {at}/access\"."),
+        ),
+        Reason::ProofMissing(_) => (
+            "Nobody can meet the sign-in rules of this organization, so nobody gets in.".to_owned(),
+            format!("Look at \"GET {at}/rules\", which says what is wrong with them."),
+        ),
+        Reason::Disabled => (reason.to_string(), "Ask whoever runs Hallkeep.".to_owned()),
+    };
+    Note::new(reason.code(), detail, fix)
+}
+
+/// An organization that an app is open or offered to.
+#[derive(Serialize, ToSchema)]
+#[schema(as = AppOrganization)]
+pub struct ServedShown {
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    id: Uuid,
+    /// As it was called when it accepted. Null until then.
+    #[schema(required = true, example = "northwind")]
+    name: Option<String>,
+    #[schema(required = true, example = "Northwind Dental")]
+    title: Option<String>,
+    /// Whether it has accepted. Until then the app is only offered to it.
+    #[schema(example = true)]
+    open: bool,
+    /// Since when the app is open or offered to it.
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
+    since: OffsetDateTime,
+}
+
+impl From<Served> for ServedShown {
+    fn from(served: Served) -> Self {
+        let (name, title) = served.called.unzip();
+        Self {
+            id: served.organization.as_uuid(),
+            name,
+            title,
+            open: served.open,
+            since: served.since,
+        }
+    }
+}
+
+/// Whom to offer an app to.
+#[derive(ToSchema)]
+#[schema(example = json!({ "to": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e" }))]
+#[allow(dead_code, reason = "it describes what `offer` reads")]
+pub struct AppToOffer {
+    /// The other organization's id. Someone there has to give it to you: `GET /api/v1/me` shows it
+    /// to them.
+    to: Uuid,
+}
+
+/// An app that an organization offers to another.
+#[derive(Serialize, ToSchema)]
+#[schema(as = Offer)]
+pub struct OfferShown {
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    id: Uuid,
+    app: OfferedApp,
+    /// What the organization is called that the app belongs to.
+    #[schema(example = "Northwind Dental")]
+    from: String,
+    /// The id of the organization that it is offered to.
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5f")]
+    to: Uuid,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
+    created_at: OffsetDateTime,
+}
+
+/// What an offer says of the app.
+#[derive(Serialize, ToSchema)]
+pub struct OfferedApp {
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    id: Uuid,
+    #[schema(example = "Wiki")]
+    title: String,
+}
+
+impl From<Offer> for OfferShown {
+    fn from(offer: Offer) -> Self {
+        Self {
+            id: offer.id.as_uuid(),
+            app: OfferedApp {
+                id: offer.app.as_uuid(),
+                title: offer.app_title,
+            },
+            from: offer.owner_title,
+            to: offer.to.as_uuid(),
+            created_at: offer.created_at,
+        }
+    }
+}
+
+/// An app of another organization that is open to this one.
+#[derive(Serialize, ToSchema)]
+#[schema(as = AppFromOther)]
+pub struct OpenedShown {
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    id: Uuid,
+    #[schema(example = "wiki")]
+    name: String,
+    #[schema(example = "Wiki")]
+    title: String,
+    /// What the organization is called that the app belongs to, as it was in the offer.
+    #[schema(required = true, example = "Northwind Dental")]
+    from: Option<String>,
+    /// Whether anyone can sign in to it at all, which the other organization decides.
+    #[schema(example = true)]
+    enabled: bool,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
+    since: OffsetDateTime,
+}
+
+impl From<OpenedApp> for OpenedShown {
+    fn from(opened: OpenedApp) -> Self {
+        Self {
+            id: opened.app.id.as_uuid(),
+            name: opened.app.name,
+            title: opened.app.title,
+            from: opened.owner_title,
+            enabled: opened.enabled,
+            since: opened.since,
+        }
+    }
+}
+
+fn app<S>(call: &Call<S>) -> Result<Ref<AppId>, Problem> {
+    call.reference("app", AppId::from_uuid, Thing::App)
+}
+
+fn role_of_app<S>(call: &Call<S>) -> Result<Ref<RoleId>, Problem> {
+    call.reference("app_role", RoleId::from_uuid, Thing::Role)
+}
+
+fn person<S>(call: &Call<S>) -> Result<MembershipId, Problem> {
+    call.id("person", MembershipId::from_uuid, Thing::Person)
+}
+
+fn offered<S>(call: &Call<S>) -> Result<OfferId, Problem> {
+    call.id("offer", OfferId::from_uuid, Thing::Offer)
+}
+
+/// A whole number that counts something. Nought is taken where the rules themselves say why not.
+fn count(value: &Value, from: u16, to: u16, what: &str) -> Read<u16> {
+    let sent = value.as_u64().and_then(|sent| u16::try_from(sent).ok());
+    match sent {
+        Some(sent) if (from..=to).contains(&sent) => Ok(sent),
+        _ => wrong(
+            format!(
+                "This has to be a whole number of {what}, from {} to {to}.",
+                from.max(1)
+            ),
+            "Give one of those, without quotes.",
+        ),
+    }
+}
+
+fn way(value: &Value) -> Read<Way> {
+    let sent = text(value)?;
+    let known = WAYS.into_iter().find(|way| way.as_str() == sent);
+    known.map_or_else(
+        || {
+            wrong(
+                "There is no such way to sign in.",
+                format!("Give one of: {}.", WAYS.map(Way::as_str).join(", ")),
+            )
+        },
+        Ok,
+    )
+}
+
+/// A switch in the address.
+fn switch(value: &Value) -> Read<bool> {
+    match value.as_str() {
+        Some("true") => Ok(true),
+        Some("false") => Ok(false),
+        _ => wrong("This is neither true nor false.", "Give true or false."),
+    }
+}
+
+fn nothing_more(query: Fields) -> Result<(), Problem> {
+    query.done(Some(()))
+}
+
+async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let settings = call.storage.settings(&call.by).await.map_err(failed)?;
+    Ok(settings_shown(settings))
+}
+
+fn settings_shown(settings: Settings) -> Answer {
+    let version = settings.version;
+    Answer::of(&Organization::from(settings)).at_version(version)
+}
+
+async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let mut body = std::mem::take(&mut call.body);
+    let change = SettingsChange {
+        name: body.may("name", rules::name),
+        title: body.may("title", rules::title),
+        audit_kept_days: body.may("audit_kept_days", |value| {
+            count(
+                value,
+                *AUDIT_KEPT_DAYS.start(),
+                *AUDIT_KEPT_DAYS.end(),
+                "days",
+            )
+        }),
+    };
+    body.done(Some(()))?;
+    let settings = call
+        .storage
+        .change_settings(&call.by, call.version, &change)
+        .await;
+    Ok(settings_shown(settings.map_err(failed)?))
+}
+
+async fn show_rules<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let rules = call.storage.sign_in_rules(&call.by).await;
+    Ok(rules_shown(rules.map_err(failed)?))
+}
+
+fn rules_shown(rules: RulesNow) -> Answer {
+    let version = rules.version;
+    Answer::of(&SignInRules::from(rules)).at_version(version)
+}
+
+async fn change_rules<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let mut body = std::mem::take(&mut call.body);
+    let change = RulesChange {
+        methods: body.may("methods", |value| {
+            let ways = each(value, WAYS.len(), "Name each way once.", way)?;
+            Ok(ways.into_iter().collect())
+        }),
+        second_step: body.may("second_step", flag),
+        idle_minutes: body.may("idle_minutes", |value| count(value, 0, 44640, "minutes")),
+        longest_hours: body.may("longest_hours", |value| count(value, 0, 8760, "hours")),
+    };
+    body.done(Some(()))?;
+    let rules = call
+        .storage
+        .change_rules(&call.by, call.version, &change, call.now)
+        .await;
+    Ok(rules_shown(rules.map_err(failed)?))
+}
+
+async fn give_role<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let person = person(&call)?;
+    let mut body = std::mem::take(&mut call.body);
+    let role = body.need("role", "\"auditor\"", |value| {
+        Role::from_name(text(value)?).map_or_else(
+            || {
+                wrong(
+                    "There is no such role inside Hallkeep.",
+                    format!(
+                        "Give one of: {}. A role in an app is given with access to the app.",
+                        names_of_roles()
+                    ),
+                )
+            },
+            Ok,
+        )
+    });
+    let role = body.done(role)?;
+    let person = call.storage.give_role(&call.by, person, role).await;
+    Ok(Answer::of(&Person::from(person.map_err(failed)?)))
+}
+
+fn names_of_roles() -> String {
+    Role::ALL.map(Role::as_str).join(", ")
+}
+
+async fn take_role<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let person = person(&call)?;
+    let sent = call.reference("inside_role", |id| id, Thing::Role).ok();
+    let role = match sent {
+        Some(Ref::Name(name)) => Role::from_name(&name),
+        _ => None,
+    };
+    let Some(role) = role else {
+        // Whoever is not there is told of first, whatever the role is.
+        let there = call.storage.person(&call.by, person).await;
+        there.map_err(failed)?;
+        return Err(Problem::new(
+            Code::RoleNotHeld,
+            "There is no such role inside Hallkeep, so nobody has it.",
+            format!("Give one of: {}.", names_of_roles()),
+        ));
+    };
+    let person = call.storage.take_role(&call.by, person, role).await;
+    Ok(Answer::of(&Person::from(person.map_err(failed)?)))
+}
+
+async fn app_roles<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let page = page(&mut call.query, RoleId::from_uuid);
+    nothing_more(std::mem::take(&mut call.query))?;
+    let roles = call.storage.app_roles(&call.by, &app(&call)?, page).await;
+    let roles = roles.map_err(failed)?;
+    let roles = List::of(roles, |one| one.id.as_uuid(), AppRoleShown::from);
+    Ok(Answer::of(&roles))
+}
+
+async fn app_role<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let (app, role) = (app(&call)?, role_of_app(&call)?);
+    let role = call.storage.app_role(&call.by, &app, &role).await;
+    let role = role.map_err(failed)?;
+    let version = role.version;
+    Ok(Answer::of(&AppRoleShown::from(role)).at_version(version))
+}
+
+async fn add_app_role<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let app = app(&call)?;
+    let mut body = std::mem::take(&mut call.body);
+    let name = body.need("name", "\"viewer\"", rules::name);
+    let title = body.may("title", rules::title);
+    let new = name.map(|name| NewAppRole {
+        title: title.unwrap_or_else(|| name.clone()),
+        name,
+    });
+    let new = body.done(new)?;
+    let made = call
+        .storage
+        .add_app_role(&call.by, &app, &new, call.once.as_ref(), call.now)
+        .await;
+    let made = made.map_err(failed)?;
+    let before = matches!(made, Made::Before(_));
+    let role = made.into_inner();
+    let version = role.version;
+    Ok(Answer::made(&AppRoleShown::from(role), before).at_version(version))
+}
+
+async fn change_app_role<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let (app, role) = (app(&call)?, role_of_app(&call)?);
+    let mut body = std::mem::take(&mut call.body);
+    let change = AppRoleChange {
+        name: body.may("name", rules::name),
+        title: body.may("title", rules::title),
+    };
+    body.done(Some(()))?;
+    let role = call
+        .storage
+        .change_app_role(&call.by, &app, &role, call.version, &change)
+        .await;
+    let role = role.map_err(failed)?;
+    let version = role.version;
+    Ok(Answer::of(&AppRoleShown::from(role)).at_version(version))
+}
+
+async fn remove_app_role<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let (app, role) = (app(&call)?, role_of_app(&call)?);
+    let role = call
+        .storage
+        .remove_app_role(&call.by, &app, &role, call.version)
+        .await;
+    Ok(Answer::of(&AppRoleShown::from(role.map_err(failed)?)))
+}
+
+async fn who_can_open<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let mut query = std::mem::take(&mut call.query);
+    let page: Page<MembershipId> = page(&mut query, MembershipId::from_uuid);
+    let filter = OpeningFilter {
+        search: search(&mut query),
+        opens: query.may("opens", switch),
+        ended: query.may("ended", switch).unwrap_or(false),
+    };
+    nothing_more(query)?;
+    let who = call
+        .storage
+        .who_can_open(&call.by, &app(&call)?, &filter, page, call.now)
+        .await;
+    let who = who.map_err(failed)?;
+    let who = List::of(
+        who,
+        |one| one.what.id.as_uuid(),
+        |one| {
+            let (person, answer) = OpeningShown::of(one, call.organization());
+            PersonOpening {
+                person: Who::of(person, MembershipId::as_uuid),
+                answer,
+            }
+        },
+    );
+    Ok(Answer::of(&who))
+}
+
+async fn what_opens<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let mut query = std::mem::take(&mut call.query);
+    let page: Page<AppId> = page(&mut query, AppId::from_uuid);
+    let filter = OpeningFilter {
+        search: search(&mut query),
+        opens: query.may("opens", switch),
+        ended: false,
+    };
+    nothing_more(query)?;
+    let what = call
+        .storage
+        .what_opens(&call.by, person(&call)?, &filter, page, call.now)
+        .await;
+    let what = what.map_err(failed)?;
+    let what = List::of(
+        what,
+        |one| one.what.id.as_uuid(),
+        |one| {
+            let (app, answer) = OpeningShown::of(one, call.organization());
+            AppOpening {
+                app: Short::of(app, AppId::as_uuid),
+                answer,
+            }
+        },
+    );
+    Ok(Answer::of(&what))
+}
+
+async fn served<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let page = page(&mut call.query, OrganizationId::from_uuid);
+    nothing_more(std::mem::take(&mut call.query))?;
+    let served = call.storage.served(&call.by, &app(&call)?, page).await;
+    let served = served.map_err(failed)?;
+    let served = List::of(served, |one| one.organization.as_uuid(), ServedShown::from);
+    Ok(Answer::of(&served))
+}
+
+async fn offer<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let app = app(&call)?;
+    let mut body = std::mem::take(&mut call.body);
+    let such_as = "\"0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e\"";
+    let to = body.need("to", such_as, |value| {
+        an_id(
+            value,
+            OrganizationId::from_uuid,
+            "\"GET /api/v1/me\", which someone in the other organization has to ask",
+        )
+    });
+    let to = body.done(to)?;
+    let made = call
+        .storage
+        .offer_app(&call.by, &app, to, call.once.as_ref(), call.now)
+        .await;
+    let made = made.map_err(failed)?;
+    let before = matches!(made, Made::Before(_));
+    let offer = OfferShown::from(made.into_inner());
+    Ok(Answer::made(&offer, before))
+}
+
+async fn close<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let app = app(&call)?;
+    let to = call.id("served", OrganizationId::from_uuid, Thing::App);
+    let to = to.map_err(|_| Problem::from(OrganizationFailure::NotOpenThere))?;
+    let served = call.storage.close_app(&call.by, &app, to).await;
+    Ok(Answer::of(&ServedShown::from(served.map_err(failed)?)))
+}
+
+async fn offers<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let page = page(&mut call.query, OfferId::from_uuid);
+    nothing_more(call.query)?;
+    let offers = call.storage.offers(&call.by, page).await.map_err(failed)?;
+    let offers = List::of(offers, |one| one.id.as_uuid(), OfferShown::from);
+    Ok(Answer::of(&offers))
+}
+
+async fn accept<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let opened = call.storage.accept_offer(&call.by, offered(&call)?).await;
+    Ok(Answer::of(&OpenedShown::from(opened.map_err(failed)?)))
+}
+
+async fn refuse<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let offer = call.storage.refuse_offer(&call.by, offered(&call)?).await;
+    Ok(Answer::of(&OfferShown::from(offer.map_err(failed)?)))
+}
+
+async fn opened<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let page = page(&mut call.query, AppId::from_uuid);
+    nothing_more(call.query)?;
+    let opened = call.storage.opened_apps(&call.by, page).await;
+    let opened = opened.map_err(failed)?;
+    let opened = List::of(opened, |one| one.app.id.as_uuid(), OpenedShown::from);
+    Ok(Answer::of(&opened))
+}
+
+async fn give_up<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let app = call.id("opened", AppId::from_uuid, Thing::App);
+    let given_up = call
+        .storage
+        .give_up_app(&call.by, app.map_err(|_| not_from_others())?)
+        .await;
+    let given_up = given_up.map_err(|error| match failed(error) {
+        wrong if wrong.code == Code::AppNotFound => not_from_others(),
+        other => other,
+    })?;
+    Ok(Answer::of(&OpenedShown::from(given_up)))
+}
+
+fn not_from_others() -> Problem {
+    Problem::new(
+        Code::AppNotFound,
+        "No app of another organization with this id is open to this one.",
+        "List them with \"GET /api/v1/organizations/{organization}/apps-from-others\", and use the id from there. An app of one's own is removed under \"apps\".",
+    )
+}
+
+fn field_of(fault: RulesFault) -> &'static str {
+    match fault {
+        RulesFault::NoMethod => "methods",
+        RulesFault::NoIdleTime => "idle_minutes",
+        RulesFault::NoTime => "longest_hours",
+    }
+}
+
+/// What someone has to do before they make rules that ask for this.
+fn first(missing: &Missing) -> (String, String) {
+    match missing {
+        Missing::Method(ways) => {
+            let ways: Vec<_> = ways.iter().map(|way| way.as_str()).collect();
+            let ways = ways.join(" or ");
+            (
+                format!("These rules want {ways}, and you did not sign in that way."),
+                format!(
+                    "Sign in with {ways} first, so that it is sure that you can, then send this again."
+                ),
+            )
+        }
+        Missing::SecondStep => (
+            "These rules want a second step, and you signed in without one.".to_owned(),
+            "Set up a second step, sign in with it, then send this again.".to_owned(),
+        ),
+        Missing::SignIn => (
+            "By these rules your own sign-in is over already.".to_owned(),
+            "Sign in again and send this straight after that, or allow more time.".to_owned(),
+        ),
+        Missing::AnotherWay => (
+            "You signed in with the login of another organization, which counts for nothing here."
+                .to_owned(),
+            "Sign in another way, then send this again.".to_owned(),
+        ),
+    }
 }
 
 impl From<OrganizationFailure> for Problem {
     fn from(why: OrganizationFailure) -> Self {
-        match why {}
+        match why {
+            OrganizationFailure::NameTaken => Fault::new(
+                "name",
+                Code::NameTaken,
+                "This short name cannot be had: it is in use in this Hallkeep.",
+                "Choose another name.",
+            )
+            .as_problem(),
+            OrganizationFailure::ExternalIdTaken => Fault::new(
+                "external_id",
+                Code::ExternalIdTaken,
+                "Another group in the organization has this outside id, so the other system could not tell them apart.",
+                "Take it from the other group first, with null, or give another.",
+            )
+            .as_problem(),
+            OrganizationFailure::AlreadyHasRole => Self::new(
+                Code::AlreadyHasRole,
+                "The person has this role already. Nothing was changed.",
+                "There is nothing left to do.",
+            ),
+            OrganizationFailure::RoleNotHeld => Self::new(
+                Code::RoleNotHeld,
+                "The person does not have this role. Nothing was changed.",
+                "There is nothing to take. \"GET /api/v1/organizations/{organization}/people/{person}\" shows the roles they have.",
+            ),
+            OrganizationFailure::RulesNobodyMeets(fault) => Fault::new(
+                field_of(fault),
+                Code::RulesNobodyMeets,
+                format!("With this nobody could sign in. Nothing was changed. {fault}"),
+                format!("Send \"{}\" with a value that can be met.", field_of(fault)),
+            )
+            .as_problem(),
+            OrganizationFailure::RulesUnread => Self::new(
+                Code::RulesUnreadable,
+                "Something in the stored rules cannot be read, so changing only a part would lose the rest without a word. Nothing was changed.",
+                "Send all four at once: \"methods\", \"second_step\", \"idle_minutes\" and \"longest_hours\".",
+            ),
+            OrganizationFailure::RulesShutOutMaker(missing) => {
+                let (detail, fix) = first(&missing);
+                Self::new(
+                    Code::RulesShutOutMaker,
+                    format!("{detail} You would shut yourself out. Nothing was changed."),
+                    fix,
+                )
+            }
+            OrganizationFailure::RulesShutOutOwners => Self::new(
+                Code::RulesShutOutOwners,
+                "No owner has set up what these rules want, so none of them could sign in any more. Nothing was changed.",
+                "Have an owner set up a passkey, or a second step beside their password, whichever these rules want. An outside login does not count yet. Then send this again.",
+            ),
+            OrganizationFailure::RulesFirst => Self::new(
+                Code::RulesFirst,
+                "The organization has sign-in rules that nobody can meet, and nothing else of its settings can be changed until those are mended.",
+                "Look at \"GET /api/v1/organizations/{organization}/rules\", which says what is wrong. Mend that with \"PATCH /api/v1/organizations/{organization}/rules\", then send this again.",
+            ),
+            OrganizationFailure::NobodyToOffer => Fault::new(
+                "to",
+                Code::NobodyToOffer,
+                "There is no organization with this id.",
+                "Ask someone in the other organization for its id. \"GET /api/v1/me\" shows it to them, and \"hallkeep organization show\" does too.",
+            )
+            .as_problem(),
+            OrganizationFailure::AlreadyOffered => Self::new(
+                Code::AlreadyOffered,
+                "The app was offered to this organization before, and it has not answered. Nothing was changed.",
+                "Wait for its answer. To take the offer back, use \"DELETE /api/v1/organizations/{organization}/apps/{app}/organizations/\" with its id.",
+            ),
+            OrganizationFailure::AlreadyOpen => Self::new(
+                Code::AlreadyOpen,
+                "The app is open to this organization already. Nothing was changed.",
+                "There is nothing left to do.",
+            ),
+            OrganizationFailure::NotOpenHere => Self::new(
+                Code::NotOpenHere,
+                "The app is closed to the people of its own organization, so access to it would open nothing. Nothing was changed.",
+                "Open it again: offer it to this organization with \"POST /api/v1/organizations/{organization}/apps/.../offers\" and the organization's own id, then accept that.",
+            ),
+            OrganizationFailure::NotOpenThere => Self::new(
+                Code::OpeningNotFound,
+                "The app is neither open nor offered to an organization with this id. Nothing was changed.",
+                "List those it is open or offered to with \"GET /api/v1/organizations/{organization}/apps/{app}/organizations\", and use the id from there.",
+            ),
+            OrganizationFailure::SeveralApps => Self::new(
+                Code::SeveralApps,
+                "More than one organization has opened an app with this short name to this one.",
+                "Use the app's id. \"GET /api/v1/organizations/{organization}/apps-from-others\" lists them.",
+            ),
+        }
     }
 }

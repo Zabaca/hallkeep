@@ -1,5 +1,7 @@
 //! What each command asks of the server, and what it says of the answer.
 
+use std::path::Path;
+
 use clap::Args;
 use serde_json::{Map, Value, json};
 
@@ -14,7 +16,7 @@ use crate::server::{Ask, Server};
 use crate::shown::{flag, items, joined, pairs, table, text, time};
 use crate::{approvals, config_files, explain, front_check, organization, people};
 
-const ALL: usize = usize::MAX;
+pub(crate) const ALL: usize = usize::MAX;
 
 /// What a command says when it went well: the answer for programs, and the words for people.
 pub struct Said {
@@ -76,7 +78,7 @@ async fn ask<M: Args>(server: &Server, command: &Command<M>) -> Done {
 
 /// A part of an address. Whatever is no id and no short name is told so here, for in an address it
 /// could mean another one.
-fn named(sent: &str) -> Result<&str, Problem> {
+pub(crate) fn named(sent: &str) -> Result<&str, Problem> {
     let sent = sent.trim();
     let whole = !sent.is_empty()
         && sent
@@ -113,7 +115,7 @@ fn whoami(me: &Value) -> String {
 
 /// What the server adds to an answer. For some there are better words here, where commands are what
 /// someone types.
-fn notes(answer: &Value) -> String {
+pub(crate) fn notes(answer: &Value) -> String {
     let name = text(answer, "/name");
     let mut said = String::new();
     for note in items(answer, "/notes") {
@@ -207,6 +209,10 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
                 in_full(app, &begins)
             }))
         }
+        AppCommand::OpenedTo { app } => organization::opened_to(server, app).await,
+        AppCommand::Close { app, to } => organization::close(server, app, to).await,
+        AppCommand::FromOthers => organization::from_others(server).await,
+        AppCommand::GiveUp { id } => organization::give_up(server, id).await,
         AppCommand::Remove { app, version } => {
             let ask = Ask::delete(&["apps", named(app)?]).if_version(version.if_version);
             Ok(Said::new(server.ask(ask).await?, |app| {
@@ -423,17 +429,56 @@ async fn holder(
 
 async fn access(server: &Server, command: &AccessCommand) -> Done {
     match command {
-        AccessCommand::Grant { app, to, once } => {
+        AccessCommand::Who {
+            app,
+            search,
+            opens,
+            ended,
+        } => {
+            let app = named(app)?;
+            let ask = || {
+                Ask::get(&["apps", app, "people"])
+                    .with("search", search.as_ref())
+                    .with("opens", opens.map(|opens| opens.to_string()))
+                    .with("ended", ended.then_some("true"))
+            };
+            Ok(Said::new(server.list(ask, ALL).await?, |list| {
+                organization::openings(list, "PERSON", "/person/name")
+            }))
+        }
+        AccessCommand::What { person, opens } => {
+            let person = person_id(server, person).await?;
+            let ask = || {
+                Ask::get(&["people", &person, "apps"])
+                    .with("opens", opens.map(|opens| opens.to_string()))
+            };
+            Ok(Said::new(server.list(ask, ALL).await?, |list| {
+                organization::openings(list, "APP", "/app/title")
+            }))
+        }
+        AccessCommand::Grant {
+            app,
+            to,
+            role,
+            once,
+        } => {
             let (group, person) = holder(server, to.group.as_ref(), to.person.as_ref()).await?;
             let mut body = json!({ "app": app });
             if let Some(body) = body.as_object_mut() {
                 body.extend(group.map(|group| ("group".to_owned(), json!(group))));
                 body.extend(person.map(|person| ("person".to_owned(), json!(person))));
+                body.extend(role.iter().map(|role| ("role".to_owned(), json!(role))));
             }
             let ask = Ask::post(&["access"], body).once(once.idempotency_key.as_deref());
             Ok(Said::new(server.ask(ask).await?, |access| {
+                let role = text(access, "/role");
+                let with = if role.is_empty() {
+                    String::new()
+                } else {
+                    format!(", with the role {role}")
+                };
                 format!(
-                    "{} can open {} now.",
+                    "{} can open {} now{with}.",
                     whose(access, true),
                     text(access, "/app/title")
                 )
@@ -521,6 +566,7 @@ fn access_shown(list: &Value, of_one_app: bool) -> String {
             [
                 text(access, "/app/name"),
                 to,
+                text(access, "/role"),
                 time(access, "/created_at"),
                 text(access, "/id"),
             ]
@@ -534,16 +580,24 @@ fn access_shown(list: &Value, of_one_app: bool) -> String {
             none.to_owned()
         };
     }
-    table(["APP", "GIVEN TO", "SINCE", "ID"], rows)
+    table(["APP", "GIVEN TO", "ROLE", "SINCE", "ID"], rows)
 }
 
 async fn group(server: &Server, command: &GroupCommand) -> Done {
     match command {
-        GroupCommand::Add { name, title, once } => {
-            let mut body = json!({ "name": name });
-            if let (Some(title), Some(body)) = (title, body.as_object_mut()) {
-                body.insert("title".to_owned(), json!(title));
-            }
+        GroupCommand::Add {
+            name,
+            title,
+            external_id,
+            once,
+        } => {
+            let given = |text: &Option<String>| text.as_ref().map(|text| json!(text));
+            let body = [
+                ("name", Some(json!(name))),
+                ("title", given(title)),
+                ("external_id", given(external_id)),
+            ];
+            let body = organization::some_of(body, "")?;
             let ask = Ask::post(&["groups"], body).once(once.idempotency_key.as_deref());
             Ok(Said::new(server.ask(ask).await?, |group| {
                 let name = text(group, "/name");
@@ -551,6 +605,30 @@ async fn group(server: &Server, command: &GroupCommand) -> Done {
                     "The group {} is there, as {name}. Put people in it with \"hallkeep group add-member {name} --person ADDRESS\".",
                     text(group, "/title"),
                 )
+            }))
+        }
+        GroupCommand::Change {
+            group,
+            name,
+            title,
+            external_id,
+            version,
+        } => {
+            // Nothing at all is how a flag says that it is to go.
+            let id = external_id.as_deref().map(str::trim);
+            let body = [
+                ("name", name.as_ref().map(|name| json!(name))),
+                ("title", title.as_ref().map(|title| json!(title))),
+                (
+                    "external_id",
+                    id.map(|id| json!((!id.is_empty()).then_some(id))),
+                ),
+            ];
+            let body = organization::some_of(body, "--title")?;
+            let ask = Ask::patch(&["groups", named(group)?], body);
+            let ask = ask.if_version(version.if_version);
+            Ok(Said::new(server.ask(ask).await?, |group| {
+                format!("{}\n{}", text(group, "/title"), about_group(group))
             }))
         }
         GroupCommand::List => {
@@ -577,7 +655,7 @@ async fn group(server: &Server, command: &GroupCommand) -> Done {
                 shown.insert("members".to_owned(), members.unwrap_or_default());
             }
             Ok(Said::new(shown, |group| {
-                let about = pairs(&[("Name", text(group, "/name")), ("Id", text(group, "/id"))]);
+                let about = about_group(group);
                 let members = match items(group, "/members") {
                     [] => "Nobody is in it.".to_owned(),
                     members => people(members),
@@ -606,6 +684,19 @@ async fn group(server: &Server, command: &GroupCommand) -> Done {
             Ok(Said::new(server.ask(Ask::delete(&path)).await?, in_groups))
         }
     }
+}
+
+fn about_group(group: &Value) -> String {
+    let mut about = vec![
+        ("Name", text(group, "/name")),
+        ("Id", text(group, "/id")),
+        ("Version", text(group, "/version")),
+    ];
+    let outside = text(group, "/external_id");
+    if !outside.is_empty() {
+        about.push(("Outside id", outside));
+    }
+    pairs(&about)
 }
 
 fn group_names(person: &Value) -> String {
@@ -645,6 +736,14 @@ fn people(people: &[Value]) -> String {
     table(["NAME", "ADDRESS", "ROLES", "GROUPS", "ID"], rows)
 }
 
+fn with_roles(person: &Value) -> String {
+    format!(
+        "{} has these roles now: {}.",
+        text(person, "/name"),
+        joined(person, "/roles", "member")
+    )
+}
+
 async fn person(server: &Server, command: &PersonCommand) -> Done {
     match command {
         PersonCommand::List {
@@ -665,6 +764,16 @@ async fn person(server: &Server, command: &PersonCommand) -> Done {
                     some => people(some),
                 },
             ))
+        }
+        PersonCommand::GiveRole { person, role } => {
+            let id = person_id(server, person).await?;
+            let ask = Ask::post(&["people", &id, "roles"], json!({ "role": role }));
+            Ok(Said::new(server.ask(ask).await?, with_roles))
+        }
+        PersonCommand::TakeRole { person, role } => {
+            let id = person_id(server, person).await?;
+            let ask = Ask::delete(&["people", &id, "roles", named(role)?]);
+            Ok(Said::new(server.ask(ask).await?, with_roles))
         }
         PersonCommand::Show { person } => {
             let id = person_id(server, person).await?;
@@ -766,14 +875,19 @@ async fn create_key<M: Args>(server: &Server, new: &KeyToCreate<M>) -> Done {
 }
 
 async fn audit(server: &Server, filter: &AuditFilter) -> Done {
-    let ask = || {
-        Ask::get(&["audit-log"])
+    let asked = |path| {
+        Ask::get(path)
             .with("kind", filter.kind.as_ref())
             .with("actor", filter.actor.as_ref())
             .with("about", filter.about.as_ref())
+            .with("reference", filter.reference.as_ref())
             .with("from", filter.from.as_ref())
             .with("until", filter.until.as_ref())
     };
+    if let Some(file) = &filter.export {
+        return export(server, asked(&["audit-log", "export"]), file).await;
+    }
+    let ask = || asked(&["audit-log"]);
     let most = usize::try_from(filter.limit).unwrap_or(ALL);
     Ok(Said::new(server.list(ask, most).await?, |list| {
         let lines: Vec<_> = items(list, "/items")
@@ -798,6 +912,44 @@ async fn audit(server: &Server, filter: &AuditFilter) -> Done {
             ));
         }
         said
+    }))
+}
+
+/// Only whoever runs this can read the file, for it says who did what.
+async fn export(server: &Server, ask: Ask<'_>, file: &Path) -> Done {
+    let shown = file.display().to_string();
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut to = options.open(file).map_err(|error| {
+        let fix = if error.kind() == std::io::ErrorKind::AlreadyExists {
+            "Name a file that is not there yet. Nothing was written."
+        } else {
+            "Name a file in a folder that you can write to. Nothing was written."
+        };
+        Problem::new(
+            Exit::Refused,
+            "file_not_made",
+            format!("{shown} could not be made: {error}."),
+            fix,
+        )
+    })?;
+    let entries = match server.lines(ask, &mut to).await {
+        Ok(entries) => entries,
+        Err(problem) => {
+            // Half of a log looks like a whole one.
+            let _ = std::fs::remove_file(file);
+            return Err(problem);
+        }
+    };
+    let answer = json!({ "file": shown, "entries": entries });
+    Ok(Said::new(answer, |answer| {
+        format!(
+            "Wrote {} entries to {}, the newest first, readable only by you.",
+            text(answer, "/entries"),
+            text(answer, "/file")
+        )
     }))
 }
 

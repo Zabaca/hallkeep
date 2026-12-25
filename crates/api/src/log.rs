@@ -1,9 +1,11 @@
 //! The audit log: who did what, and when.
 
+use axum::body::Body;
 use axum::http::Method;
+use futures_util::stream;
 use hallkeep_core::{
     AppId, ApprovalId, Change, Entry, EntryFilter, EntryId, Event, GroupId, Holder, KeyId,
-    MembershipId, Mention, Named, Permission, PlanId, Proven, RequestFault, SecondStep,
+    MembershipId, Mention, Named, Page, Permission, PlanId, Proven, RequestFault, SecondStep,
     SignInRefusal, SignedInBy,
 };
 use serde::Serialize;
@@ -17,7 +19,7 @@ use uuid::Uuid;
 use crate::Storage;
 use crate::caller::failed;
 use crate::description::Shape;
-use crate::fields::{Read, text, wrong};
+use crate::fields::{Fields, Read, text, wrong};
 use crate::problem::Problem;
 use crate::route::{Answer, Call, Parameter, Route, Takes, an_id, page};
 use crate::shown::{ActorKind, ActorShown, List, RoleShown, Short, Who};
@@ -34,46 +36,61 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             list,
         )
         .more("That an app was opened means that a sign-in to it was allowed and handed out. Whether the app then took it, Hallkeep cannot see.")
-        .lists(&[
-            Parameter {
-                name: "kind",
-                what: "Only this kind of entry.",
-                example: "access_given",
-                takes: Takes::OneOf(Event::KINDS),
-            },
-            Parameter {
-                name: "actor",
-                what: "Only what this person or agent did. Their id.",
-                example: "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                takes: Takes::Id,
-            },
-            Parameter {
-                name: "about",
-                what: "Only what names this app, group, person, agent or key. Its id.",
-                example: "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
-                takes: Takes::Id,
-            },
-            Parameter {
-                name: "reference",
-                what: "Only what a person was shown this reference for, when something went wrong for them.",
-                example: "7KQ2-M4XD",
-                takes: Takes::Text,
-            },
-            Parameter {
-                name: "from",
-                what: "Only from this time on.",
-                example: "2027-01-10T00:00:00Z",
-                takes: Takes::Time,
-            },
-            Parameter {
-                name: "until",
-                what: "Only before this time.",
-                example: "2027-01-11T00:00:00Z",
-                takes: Takes::Time,
-            },
-        ]),
+        .lists(FILTERS),
+        Route::inside(
+            Method::GET,
+            "/audit-log/export",
+            "export_audit_log",
+            "Gives the whole log, or all of it that the filters leave, with one entry on each line.",
+            Permission::ReadAuditLog,
+            Shape::of::<EntryShown>(),
+            export,
+        )
+        .more("The newest first, as in the list, and to the end without pages. Each line is JSON. When something goes wrong in the middle, the connection is cut, so an answer that ends well is whole.")
+        .filtered(FILTERS)
+        .in_lines(),
     ]
 }
+
+/// What the list and the export can be narrowed by.
+const FILTERS: &[Parameter] = &[
+    Parameter {
+        name: "kind",
+        what: "Only this kind of entry.",
+        example: "access_given",
+        takes: Takes::OneOf(Event::KINDS),
+    },
+    Parameter {
+        name: "actor",
+        what: "Only what this person or agent did. Their id.",
+        example: "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+        takes: Takes::Id,
+    },
+    Parameter {
+        name: "about",
+        what: "Only what names this app, group, person, agent or key. Its id.",
+        example: "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+        takes: Takes::Id,
+    },
+    Parameter {
+        name: "reference",
+        what: "Only what a person was shown this reference for, when something went wrong for them.",
+        example: "7KQ2-M4XD",
+        takes: Takes::Text,
+    },
+    Parameter {
+        name: "from",
+        what: "Only from this time on.",
+        example: "2027-01-10T00:00:00Z",
+        takes: Takes::Time,
+    },
+    Parameter {
+        name: "until",
+        what: "Only before this time.",
+        example: "2027-01-11T00:00:00Z",
+        takes: Takes::Time,
+    },
+];
 
 /// Something that happened.
 #[derive(Serialize, ToSchema)]
@@ -323,6 +340,12 @@ fn fields(changes: &[Change]) -> String {
     fields.join(", ")
 }
 
+/// The role in an app that access came with.
+fn with(role: &Option<String>) -> String {
+    let role = role.as_ref();
+    role.map_or_else(String::new, |role| format!(" with the role {role}"))
+}
+
 /// What someone did, after their name.
 fn did(event: &Event) -> String {
     let app = |app: &Mention<AppId>| format!("the app {}", app.title);
@@ -427,11 +450,20 @@ fn did(event: &Event) -> String {
                 app(one)
             )
         }
-        Event::AccessGiven { app: one, to } => {
-            format!("gave {} access to {}", holder(to), app(one))
+        Event::AccessGiven { app: one, to, role } => {
+            format!("gave {} access to {}{}", holder(to), app(one), with(role))
         }
-        Event::AccessTaken { app: one, from } => {
-            format!("took access to {} from {}", app(one), holder(from))
+        Event::AccessTaken {
+            app: one,
+            from,
+            role,
+        } => {
+            format!(
+                "took access to {}{} from {}",
+                app(one),
+                with(role),
+                holder(from)
+            )
         }
         Event::AgentAdded { agent, role } => {
             format!(
@@ -616,10 +648,9 @@ fn moment(value: &Value) -> Read<OffsetDateTime> {
     )
 }
 
-async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+/// What was asked for, in what is left of the query.
+fn filter(mut query: Fields) -> Result<EntryFilter, Problem> {
     const WHO: &str = "the list it is in, or from \"actor\" and \"details\" of an entry";
-    let mut query = std::mem::take(&mut call.query);
-    let page = page(&mut query, EntryId::from_uuid);
     let filter = EntryFilter {
         kind: query.may("kind", kind),
         actor: query.may("actor", |value| an_id(value, |id| id, WHO)),
@@ -637,7 +668,71 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             "Give a later time here, or an earlier one there.",
         );
     }
-    query.done(Some(()))?;
+    query.done(Some(filter))
+}
+
+/// How many entries are read at once for an export.
+const AT_ONCE: u16 = 1000;
+
+/// Where an export has come to.
+struct Export<S> {
+    call: Call<S>,
+    filter: EntryFilter,
+    /// What was read, and whether there is more after it. None at the end.
+    next: Option<hallkeep_core::Listed<Entry>>,
+}
+
+/// Each page is read when the one before has been taken, so a slow reader holds nothing here, and
+/// asks each time whether the caller may still read it.
+async fn export<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let filter = filter(std::mem::take(&mut call.query))?;
+    // The first one before the answer begins, because what is wrong can still be said then.
+    let page = Page {
+        after: None,
+        limit: AT_ONCE,
+    };
+    let first = call.storage.entries(&call.by, &filter, page).await;
+    let first = first.map_err(failed)?;
+    let begin = Export {
+        call,
+        filter,
+        next: Some(first),
+    };
+    let lines = stream::try_unfold(begin, async |mut export| {
+        let Some(page) = export.next.take() else {
+            return Ok::<_, std::io::Error>(None);
+        };
+        let after = page.items.last().map(|entry| entry.id);
+        let mut lines = String::new();
+        for entry in page.items {
+            lines += &serde_json::to_string(&EntryShown::from(entry))?;
+            lines.push('\n');
+        }
+        if page.more {
+            let page = Page {
+                after,
+                limit: AT_ONCE,
+            };
+            let (storage, by) = (&export.call.storage, &export.call.by);
+            let next = storage.entries(by, &export.filter, page).await;
+            export.next = Some(next.map_err(|error| {
+                let problem = failed(error);
+                tracing::error!(
+                    code = problem.code.as_str(),
+                    "an export of the log was cut off"
+                );
+                std::io::Error::other(problem.code.as_str())
+            })?);
+        }
+        Ok(Some((lines, export)))
+    });
+    Ok(Answer::lines(Body::from_stream(lines)))
+}
+
+async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let mut query = std::mem::take(&mut call.query);
+    let page = page(&mut query, EntryId::from_uuid);
+    let filter = filter(query)?;
     let entries = call.storage.entries(&call.by, &filter, page).await;
     let entries = entries.map_err(failed)?;
     let entries = List::of(entries, |one| one.id.as_uuid(), EntryShown::from);
@@ -688,9 +783,18 @@ mod tests {
             (
                 Event::AccessGiven {
                     app: app.clone(),
-                    to: Holder::Group(group),
+                    to: Holder::Group(group.clone()),
+                    role: None,
                 },
                 "ops gave the group Staff access to the app Wiki.",
+            ),
+            (
+                Event::AccessTaken {
+                    app: app.clone(),
+                    from: Holder::Group(group),
+                    role: Some("editor".to_owned()),
+                },
+                "ops took access to the app Wiki with the role editor from the group Staff.",
             ),
             (
                 refused(Some(app.clone())),

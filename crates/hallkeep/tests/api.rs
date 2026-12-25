@@ -24,6 +24,7 @@ use parts::PARTS;
 mod parts;
 
 const ISSUER: &str = "https://login.example.com";
+const LINES: &str = "application/x-ndjson";
 
 struct Api {
     fixture: Fixture,
@@ -47,7 +48,12 @@ struct Said {
 }
 
 impl Said {
+    /// Of an answer in lines, a list of them.
     fn json(&self) -> Value {
+        if self.header("content-type") == LINES {
+            let lines = self.text.lines().map(serde_json::from_str::<Value>);
+            return lines.map(Result::unwrap).collect();
+        }
         serde_json::from_str(&self.text).unwrap_or_else(|_| panic!("{}", self.text))
     }
 
@@ -220,6 +226,10 @@ impl Api {
             ("access", access.to_string()),
             ("key", key.to_string()),
         ]);
+        for sql in PARTS.iter().flat_map(|part| part.lacks) {
+            let sql = sql.replace("{organization}", &ids["organization"]);
+            self.fixture.database.run(sql).await;
+        }
         for (name, sql) in PARTS.iter().flat_map(|part| part.ids) {
             let sql = sql.replace("{organization}", &ids["organization"]);
             ids.insert(name, self.fixture.database.value(&sql).await);
@@ -277,12 +287,12 @@ fn asked(route: &Route<Store>, ids: &BTreeMap<&str, String>, organization: &str)
 /// the tickets of stage 2 are in `parts`.
 const NEEDS: &str = "
 GET    /api/v1/me                                                         -
-GET    /api/v1/organizations/{organization}                               read
 GET    /api/v1/organizations/{organization}/people                        read
 GET    /api/v1/organizations/{organization}/people/{person}               read
 GET    /api/v1/organizations/{organization}/groups                        read
 POST   /api/v1/organizations/{organization}/groups                        manage_groups
 GET    /api/v1/organizations/{organization}/groups/{group}                read
+PATCH  /api/v1/organizations/{organization}/groups/{group}                manage_groups
 DELETE /api/v1/organizations/{organization}/groups/{group}                manage_groups
 GET    /api/v1/organizations/{organization}/groups/{group}/members        read
 POST   /api/v1/organizations/{organization}/groups/{group}/members        manage_groups
@@ -300,6 +310,7 @@ GET    /api/v1/organizations/{organization}/keys                          read
 POST   /api/v1/organizations/{organization}/keys                          manage_agents
 DELETE /api/v1/organizations/{organization}/keys/{key}                    manage_agents
 GET    /api/v1/organizations/{organization}/audit-log                     read_audit_log
+GET    /api/v1/organizations/{organization}/audit-log/export              read_audit_log
 ";
 
 #[test]
@@ -389,7 +400,7 @@ async fn no_route_reaches_another_organization() {
         }
     }
     let others: usize = PARTS.iter().map(|part| part.held).sum();
-    assert_eq!(held, 2 * (13 + others));
+    assert_eq!(held, 2 * (14 + others));
     let admin_b = api.admin(b).await;
     let about = format!(
         "/api/v1/organizations/org-b/audit-log?about={}",
@@ -898,6 +909,7 @@ async fn a_header_is_taken_or_refused_and_never_ignored() {
         "add_group Idempotency-Key",
         "add_key Idempotency-Key",
         "change_app If-Match",
+        "change_group If-Match",
         "grant_access Idempotency-Key",
         "new_app_secret If-Match",
         "remove_app If-Match",
@@ -1125,20 +1137,20 @@ async fn the_description_is_true() {
     let mut routes = table::<Store>();
     // First what reads and adds, then what takes away: the smaller things before what holds them.
     routes.sort_by_key(|route| {
-        let mut last = PARTS.iter().flat_map(|part| part.last).chain(&[
-            "remove_access",
-            "remove_group_member",
-            "remove_group",
-            "remove_app",
-        ]);
-        last.position(|id| *id == route.id).map_or(0, |at| at + 1)
+        let first = ["remove_access", "remove_group_member", "remove_group"];
+        let of_parts = PARTS.iter().flat_map(|part| part.last.iter().copied());
+        let mut last = first.into_iter().chain(of_parts).chain(["remove_app"]);
+        last.position(|id| id == route.id).map_or(0, |at| at + 1)
     });
     for route in &routes {
         let place = &all["paths"][route.whole_path()][route.method.as_str().to_lowercase()];
-        let content = |of: &Value| of["content"]["application/json"].clone();
-        let mut examples = vec![content(&place["responses"]["200"])];
+        // An answer in lines is described by what each of them is.
+        let lines = route.in_lines;
+        let kind = if lines { LINES } else { "application/json" };
+        let content = |of: &Value, kind: &str| of["content"][kind].clone();
+        let mut examples = vec![content(&place["responses"]["200"], kind)];
         if route.takes.is_some() {
-            examples.push(content(&place["requestBody"]));
+            examples.push(content(&place["requestBody"], "application/json"));
         }
         for one in examples {
             assert!(one["example"].is_object(), "{}: {one}", route.id);
@@ -1152,6 +1164,17 @@ async fn the_description_is_true() {
         if route.id == "grant_access" {
             right.body = Some(json!({ "app": "grafana-prod", "group": "staff" }));
         }
+        // Accepting it used the one offer up.
+        if route.id == "refuse_offer" {
+            let again = format!(
+                "INSERT INTO app_offers (id, organization_id, app_id, served_organization_id, app_title, organization_title)
+                VALUES ('{}', '{org}', '{}', '{org}', 'Wiki', 'Organization')",
+                ids["offer"],
+                ids["app"],
+                org = ids["organization"],
+            );
+            api.fixture.database.run(again).await;
+        }
         let said = api.ask(&route.method, &right, &admin).await;
         assert_eq!(
             said.status,
@@ -1161,8 +1184,18 @@ async fn the_description_is_true() {
             said.text
         );
         let answer = &place["responses"]["200"];
-        let schema = &content(answer)["schema"];
-        assert_eq!(fits(&said.json(), schema, &all, route.id), Ok(()));
+        let schema = &content(answer, kind)["schema"];
+        let said_it = said.json();
+        let each = if lines {
+            let each = said_it.as_array().unwrap();
+            assert!(!each.is_empty());
+            each.clone()
+        } else {
+            vec![said_it]
+        };
+        for one in each {
+            assert_eq!(fits(&one, schema, &all, route.id), Ok(()));
+        }
         let etag = answer["headers"]["ETag"].is_object();
         assert_eq!(!said.header("etag").is_empty(), etag, "{}", route.id);
     }

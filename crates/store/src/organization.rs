@@ -243,6 +243,14 @@ impl Organizations for Store {
         .await
     }
 
+    async fn app_here(&self, by: &Acting, app: &Ref<AppId>) -> Result<Mention<AppId>> {
+        self.read(by, |mut tx| async move {
+            let app = tx.app_here(app).await?.name;
+            Ok((tx, app))
+        })
+        .await
+    }
+
     async fn who_can_open(
         &self,
         by: &Acting,

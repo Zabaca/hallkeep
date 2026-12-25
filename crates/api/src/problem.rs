@@ -121,6 +121,20 @@ codes! {
     // 13
 
     // 14
+    ExternalIdTaken "external_id_taken" CONFLICT "The outside id is in use",
+    AlreadyHasRole "already_has_role" CONFLICT "The person has the role already",
+    RoleNotHeld "role_not_held" NOT_FOUND "The person does not have the role",
+    RulesNobodyMeets "rules_nobody_meets" UNPROCESSABLE_ENTITY "Nobody could sign in by these rules",
+    RulesUnreadable "rules_unreadable" CONFLICT "The stored rules cannot be read",
+    RulesShutOutMaker "rules_shut_out_maker" CONFLICT "These rules would shut out whoever makes them",
+    RulesShutOutOwners "rules_shut_out_owners" CONFLICT "These rules would shut out every owner",
+    RulesFirst "rules_first" CONFLICT "The sign-in rules have to be mended first",
+    NobodyToOffer "nobody_to_offer" UNPROCESSABLE_ENTITY "There is no organization with this id",
+    AlreadyOffered "already_offered" CONFLICT "The app was offered before",
+    AlreadyOpen "already_open" CONFLICT "The app is open to the organization already",
+    NotOpenHere "not_open_here" CONFLICT "The app is closed to its own organization",
+    OpeningNotFound "opening_not_found" NOT_FOUND "The app is not open to that organization",
+    SeveralApps "several_apps" CONFLICT "Several apps have this short name",
 
     // 15
 

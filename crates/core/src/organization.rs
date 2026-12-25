@@ -336,6 +336,14 @@ pub trait Organizations: Storage {
         version: Option<i64>,
     ) -> impl Future<Output = Result<AppRole, Self::Error>> + Send;
 
+    /// An app that access can be given to: one's own, or another organization's that is open to
+    /// this one.
+    fn app_here(
+        &self,
+        by: &Acting,
+        app: &Ref<AppId>,
+    ) -> impl Future<Output = Result<Mention<AppId>, Self::Error>> + Send;
+
     /// Whether each person of the organization can open an app, which can be another organization's
     /// that is open to this one.
     fn who_can_open(
