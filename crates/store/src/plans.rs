@@ -31,6 +31,8 @@ impl Plans for Store {
     }
 
     async fn make_plan(&self, by: &Acting, wanted: &Wanted, now: OffsetDateTime) -> Result<Plan> {
+        // As Postgres keeps it, so that the plan says the same whenever it is asked for.
+        let now = now.truncate_to_microsecond();
         // Nothing is held while this is worked out, so nobody waits for a plan that is only made.
         let was = self.setup(by).await?;
         let planned = work_out(&was, wanted, now).map_err(PlanFailure::Misfits)?;
@@ -60,6 +62,7 @@ impl Plans for Store {
     }
 
     async fn apply_plan(&self, by: &Acting, id: PlanId, now: OffsetDateTime) -> Result<Applied> {
+        let now = now.truncate_to_microsecond();
         let plan = self.plan(by, id, now).await?;
         let permission = Permission::ChangeOrganization;
         let takes_away = plan.tells.takes_away;

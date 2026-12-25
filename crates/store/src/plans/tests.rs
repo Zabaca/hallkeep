@@ -535,9 +535,16 @@ async fn a_plan_is_there_for_its_organization_and_for_an_hour() {
     let just = later - time::Duration::SECOND;
     let read = store.plan(&by, made.id, just).await.unwrap();
     assert_eq!((&read.tells, read.applied_at), (&made.tells, None));
-    assert!(store.apply_plan(&by, made.id, just).await.is_ok());
+    // A clock can be finer than what Postgres keeps, and the answers are the same all the same.
+    let just = just.replace_nanosecond(123_456_789).unwrap();
+    let applied = store.apply_plan(&by, made.id, just).await.unwrap().plan;
     let read = store.plan(&by, made.id, just).await.unwrap();
     assert!(read.applied_at.is_some());
+    assert_eq!(read.applied_at, applied.applied_at);
+    let made = store.make_plan(&by, &titled("Newer"), just).await.unwrap();
+    let read = store.plan(&by, made.id, just).await.unwrap();
+    let times = |plan: &Plan| (plan.created_at, plan.expires_at);
+    assert_eq!(times(&read), times(&made));
 }
 
 /// Refusal (R27): a plan is worth what whoever applies it may do, and not what whoever made it may.
