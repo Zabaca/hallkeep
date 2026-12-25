@@ -4,6 +4,7 @@
 #![cfg(test)]
 #![allow(clippy::string_slice, reason = "a test may panic")]
 
+mod ended;
 mod support;
 
 use std::collections::BTreeMap;
@@ -862,8 +863,8 @@ async fn an_app_proves_that_it_is_that_app() {
         assert!(page.header("www-authenticate").starts_with("Basic"));
         said.push(page.json()["error_description"].clone());
     }
-    // Whether there is such an app is not told.
-    assert_eq!(said[2], said[4]);
+    // Whether there is such an app is not told, nor whether it is one without a secret.
+    assert_eq!((&said[2], &said[2]), (&said[4], &said[7]));
     // In the form it is as good as in the header, and the code was not spoiled by any of that.
     let sent = [("client_id", id), ("client_secret", secret.as_str())];
     let sent = wiki.exchanges(&code, &sent);
@@ -1030,6 +1031,48 @@ async fn access_that_is_lost_while_an_app_asks_is_gone() {
     let tokens = crm.tokens(&server, &code).await;
     let page = lose_access_meanwhile(&server, userinfo(&server, &tokens["access_token"])).await;
     assert_eq!(refused(&page), (401, "invalid_token".to_owned()));
+}
+
+/// Whoever opens an app in the moment that it is closed reads why it does not open.
+#[tokio::test]
+async fn an_app_that_is_closed_while_someone_opens_it_says_so() {
+    let server = Server::start().await;
+    let (browser, _) = server.set_up().await;
+    for (quietly, name) in [(false, "Wiki"), (true, "Crm")] {
+        let app = connect(&server, name, true).await;
+        // Closed, and not said yet until the one who opens it waits to hear.
+        let closes = format!(
+            "BEGIN; DELETE FROM app_organizations WHERE app_id = '{}';
+            SELECT pg_advisory_xact_lock(11);
+            DO $$ BEGIN LOOP
+                PERFORM pg_stat_clear_snapshot();
+                EXIT WHEN EXISTS (SELECT FROM pg_stat_activity
+                    WHERE datname = current_database() AND wait_event_type = 'Lock');
+                PERFORM pg_sleep(0.01);
+            END LOOP; END $$; COMMIT",
+            app.id
+        );
+        let mut browser = browser.clone();
+        let prompt = if quietly { "none" } else { "" };
+        let opens = async {
+            let closed = "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database
+                WHERE d.datname = current_database() AND l.locktype = 'advisory'
+                    AND l.classid = 0 AND l.objid = 11";
+            while server.database.value(closed).await == "0" {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            browser.get(&app.asking(&[("prompt", prompt)])).await
+        };
+        let ((), page) = tokio::join!(server.database.run(closes), opens);
+        if quietly {
+            assert_eq!(app.error(&page), "access_denied");
+            continue;
+        }
+        let to = page.onward();
+        assert!(to.starts_with("/no-access?request="), "{to}");
+        let page = browser.get(&to).await;
+        assert!(page.body.contains("You do not have access to Wiki"));
+    }
 }
 
 /// The code is used up by then, and using one twice ends the sign-in. So the app is not told to try
@@ -1767,6 +1810,7 @@ async fn a_page_of_an_app_may_read_what_is_for_apps_and_nothing_else() {
         "/.well-known/openid-configuration",
         "/oauth/keys",
         "/oauth/token",
+        "/oauth/revoke",
         "/oauth/userinfo",
     ];
     for path in for_apps {
@@ -1798,6 +1842,8 @@ async fn a_page_of_an_app_may_read_what_is_for_apps_and_nothing_else() {
     for path in [
         "/oauth/authorize",
         "/oauth/continue",
+        "/oauth/sign-out",
+        "/oauth/introspect",
         "/sign-in",
         "/apps",
         "/console",

@@ -72,7 +72,7 @@ pub async fn keep_doing(with: Arc<With>) {
     let mut jobs: HashMap<Id, Job> = HashMap::new();
     loop {
         let free = AT_ONCE.saturating_sub(jobs.len());
-        for job in take(&with.store, free, &jobs).await {
+        for job in take(&with, free, &jobs).await {
             let (with, own) = (with.clone(), job.clone());
             let task = doing.spawn(async move { do_one(&with, &own).await });
             jobs.insert(task.id(), job);
@@ -88,14 +88,20 @@ pub async fn keep_doing(with: Arc<With>) {
     }
 }
 
-async fn take(store: &Store, free: usize, doing: &HashMap<Id, Job>) -> Vec<Job> {
-    let Some(free) = u32::try_from(free).ok().filter(|free| *free > 0) else {
+/// Nothing while this copy has no signing keys, as one that started before setup has none for a minute.
+/// It could tell no app anything, and would only use up what another copy can do.
+async fn take(with: &With, free: usize, doing: &HashMap<Id, Job>) -> Vec<Job> {
+    let now = OffsetDateTime::now_utc();
+    let ready = with
+        .keys
+        .borrow()
+        .as_ref()
+        .is_some_and(|keys| keys.signer.is_fresh(now));
+    let Some(free) = u32::try_from(free).ok().filter(|free| ready && *free > 0) else {
         return Vec::new();
     };
     let busy: Vec<String> = doing.values().map(|job| job.line.clone()).collect();
-    let taken = store
-        .take_jobs(free, &busy, OffsetDateTime::now_utc())
-        .await;
+    let taken = with.store.take_jobs(free, &busy, now).await;
     taken.unwrap_or_else(|error| {
         tracing::error!(code = error.code(), "{error}");
         Vec::new()

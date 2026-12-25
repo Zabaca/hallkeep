@@ -60,8 +60,20 @@ pub struct Server {
     pub store: Store,
     ring: String,
     pub base: String,
+    /// Where it may reach apps beside public addresses. The apps of the tests are on this machine.
+    pub networks: &'static str,
     process: Option<Child>,
     log: Arc<Mutex<String>>,
+}
+
+/// Another copy of the program over the same database, which stops when this is dropped.
+pub struct Copy(Child);
+
+impl Drop for Copy {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
 }
 
 impl Drop for Server {
@@ -81,6 +93,7 @@ impl Server {
             database,
             ring: KeyRing::new_line().unwrap().to_string(),
             base: String::new(),
+            networks: "127.0.0.0/8",
             process: None,
             log: Arc::default(),
         };
@@ -88,9 +101,29 @@ impl Server {
         server
     }
 
-    pub fn start_again(&mut self) {
-        let mut process = command(&self.database, &["serve"])
+    fn serve(&self) -> Command {
+        let mut command = command(&self.database, &["serve"]);
+        command
             .env(KeyRing::VARIABLE, &self.ring)
+            .env("HALLKEEP_OUTGOING_NETWORKS", self.networks);
+        command
+    }
+
+    /// A second copy, which has begun to work once it says that it has.
+    pub fn copy(&self) -> Copy {
+        let mut command = self.serve();
+        command.stdout(Stdio::null()).stderr(Stdio::piped());
+        let mut process = command.spawn().unwrap();
+        let mut log = BufReader::new(process.stderr.take().unwrap()).lines();
+        let started = |line: String| line.contains("Hallkeep has started.");
+        assert!(log.any(|line| started(line.unwrap())));
+        std::thread::spawn(move || log.map_while(Result::ok).for_each(drop));
+        Copy(process)
+    }
+
+    pub fn start_again(&mut self) {
+        let mut process = self
+            .serve()
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()

@@ -1308,12 +1308,12 @@
             "type": "array"
           },
           "offline_access": {
-            "description": "Whether the app gets a refresh token when it asks for one (`offline_access`).\nNot yet: it is saved, and nothing comes of it.",
+            "description": "Whether the app gets a refresh token when it asks for one (`offline_access`).",
             "example": false,
             "type": "boolean"
           },
           "outlasts_sign_out": {
-            "description": "Whether that token goes on working when the person signs out of Hallkeep.\nNot yet: it is saved, and nothing comes of it.",
+            "description": "Whether that token goes on working when the person signs out of Hallkeep.",
             "example": false,
             "type": "boolean"
           },
@@ -1337,7 +1337,7 @@
             "type": "array"
           },
           "tell_sign_out_address": {
-            "description": "Where the app is told that someone signed out, without their browser (back-channel logout).\nNot yet: it is saved, and nothing comes of it.",
+            "description": "Where the app is told that someone signed out, without their browser (back-channel logout).",
             "example": null,
             "type": [
               "string",
@@ -1374,11 +1374,11 @@
             "type": "array"
           },
           "offline_access": {
-            "description": "Whether it gets a refresh token when it asks for one. Without this, false.\nNot yet: it is saved, and nothing comes of it.",
+            "description": "Whether it gets a refresh token when it asks for one. Without this, false.",
             "type": "boolean"
           },
           "outlasts_sign_out": {
-            "description": "Whether that token goes on working when the person signs out of Hallkeep. Without this,\nfalse.\nNot yet: it is saved, and nothing comes of it.",
+            "description": "Whether that token goes on working when the person signs out of Hallkeep. Without this,\nfalse.",
             "type": "boolean"
           },
           "pkce_required": {
@@ -1399,7 +1399,7 @@
             "type": "array"
           },
           "tell_sign_out_address": {
-            "description": "Where it is told that someone signed out, which its documentation calls back-channel logout.\nNot yet: it is saved, and nothing comes of it.",
+            "description": "Where it is told that someone signed out, which its documentation calls back-channel logout.",
             "maxLength": 2000,
             "type": "string"
           }
@@ -1424,11 +1424,9 @@
             "type": "array"
           },
           "offline_access": {
-            "description": "Not yet: it is saved, and nothing comes of it.",
             "type": "boolean"
           },
           "outlasts_sign_out": {
-            "description": "Not yet: it is saved, and nothing comes of it.",
             "type": "boolean"
           },
           "pkce_required": {
@@ -1444,7 +1442,7 @@
             "type": "array"
           },
           "tell_sign_out_address": {
-            "description": "With null it is no longer told.\nNot yet: it is saved, and nothing comes of it.",
+            "description": "With null it is no longer told.",
             "maxLength": 2000,
             "type": [
               "string",
