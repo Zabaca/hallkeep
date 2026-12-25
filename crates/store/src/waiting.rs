@@ -1,38 +1,93 @@
-//! Requests and passkey steps that wait for someone who has not signed in (ticket 10b).
-//!
-//! NOBODY HAS A SHARE until then: where someone comes from is given, and not looked at.
+//! Requests and passkey steps that wait for someone who has not signed in, and who has to make room
+//! when there is none (ticket 10b).
 
 use hallkeep_core::{
-    AppId, CameFrom, PendingRequest, REQUEST_LASTS, REQUESTS_IN_ALL, REQUESTS_OF_A_BROWSER,
-    RequestId, STEP_LASTS, StepId, Visitor, Waiting,
+    AppId, CameFrom, PendingRequest, REQUEST_LASTS, REQUESTS_OF_A_BROWSER, RequestId, STEP_LASTS,
+    StepId, Visitor, WAITING_IN_ALL, WAITING_OF_A_NETWORK, WAITING_OF_A_PERSON, Waiting,
 };
-use sqlx::Row;
+use sqlx::{AssertSqlSafe, Row};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::manage::mention;
-use crate::scope::System;
+use crate::scope::{System, Tx};
+use crate::tries;
+
+/// How many go at once when there is no room, so that not everyone who comes has to look for whose.
+const MADE_AT_ONCE: u32 = 100;
+
+impl Tx<System> {
+    /// Makes room for one more in the table, for whoever has this share. Those at once do not see each
+    /// other, so it can be a few more.
+    async fn make_room(
+        &mut self,
+        table: &'static str,
+        share: &[u8; 32],
+        most: u32,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        // An id begins with its time, so these are the oldest.
+        let own = format!(
+            "DELETE FROM {table} WHERE id IN (
+                SELECT id FROM {table} WHERE share = $1 ORDER BY id DESC OFFSET $2)"
+        );
+        sqlx::query(AssertSqlSafe(own))
+            .bind(share.as_slice())
+            .bind(i64::from(most) - 1)
+            .execute(self.connection())
+            .await?;
+        let full = format!(
+            "SELECT count(*) >= $1 FROM (
+                SELECT FROM {table} WHERE expires_at > $2 LIMIT $1) AS waiting"
+        );
+        let full: bool = sqlx::query_scalar(AssertSqlSafe(full))
+            .bind(i64::from(WAITING_IN_ALL))
+            .bind(now)
+            .fetch_one(self.connection())
+            .await?;
+        if full {
+            // Whoever has the most, so nobody who has one or two gives way to someone with thousands.
+            let largest = format!(
+                "DELETE FROM {table} WHERE id IN (
+                    SELECT id FROM {table} WHERE share IS NOT DISTINCT FROM (
+                        SELECT share FROM {table} WHERE expires_at > $1
+                        GROUP BY share ORDER BY count(*) DESC LIMIT 1)
+                    ORDER BY id LIMIT $2)"
+            );
+            sqlx::query(AssertSqlSafe(largest))
+                .bind(now)
+                .bind(i64::from(MADE_AT_ONCE))
+                .execute(self.connection())
+                .await?;
+        }
+        Ok(())
+    }
+}
 
 impl Waiting for Store {
     async fn keep_step(
         &self,
         browser: [u8; 32],
-        _: Option<CameFrom>,
+        from: Option<CameFrom>,
         data: &str,
         now: OffsetDateTime,
     ) -> Result<StepId> {
         let id = StepId::new();
+        let share = &tries::network(from);
         self.system(System::SignIn, |mut tx| async move {
+            tx.make_room("passkey_steps", share, WAITING_OF_A_NETWORK, now)
+                .await?;
             sqlx::query(
-                "INSERT INTO passkey_steps (id, browser_hash, data, expires_at)
-                VALUES ($1, $2, $3::jsonb, $4)",
+                "INSERT INTO passkey_steps (id, browser_hash, data, expires_at, share)
+                VALUES ($1, $2, $3::jsonb, $4, $5)",
             )
             .bind(id.as_uuid())
             .bind(browser.as_slice())
             .bind(data)
             .bind(now + STEP_LASTS)
+            .bind(share.as_slice())
             .execute(tx.connection())
             .await?;
             Ok((tx, id))
@@ -69,7 +124,16 @@ impl Waiting for Store {
         now: OffsetDateTime,
     ) -> Result<RequestId> {
         let id = RequestId::new();
-        let Visitor { browser, also, .. } = visitor;
+        let Visitor {
+            browser,
+            also,
+            from,
+            person,
+        } = visitor;
+        let (share, most) = &match person {
+            Some(person) => (tries::person(person), WAITING_OF_A_PERSON),
+            None => (tries::network(from), WAITING_OF_A_NETWORK),
+        };
         let browsers = also.iter().chain([&browser]);
         let browsers: Vec<_> = browsers.map(<[u8; 32]>::as_slice).collect();
         let others = i64::try_from(REQUESTS_OF_A_BROWSER)
@@ -87,20 +151,12 @@ impl Waiting for Store {
             .bind(others)
             .execute(tx.connection())
             .await?;
-            // Those at once do not see each other, so it can be a few more.
-            let full: bool = sqlx::query_scalar(
-                "SELECT count(*) >= $1 FROM (SELECT FROM pending_requests LIMIT $1) AS waiting",
-            )
-            .bind(i64::from(REQUESTS_IN_ALL))
-            .fetch_one(tx.connection())
-            .await?;
-            if full {
-                return Err(Error::TooManyWaiting);
-            }
+            tx.make_room("pending_requests", share, *most, now).await?;
             sqlx::query(
                 "INSERT INTO pending_requests
-                    (id, browser_hash, app_id, app_title, app_name, continue_at, data, expires_at)
-                VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)",
+                    (id, browser_hash, app_id, app_title, app_name, continue_at, data, expires_at,
+                        share)
+                VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9)",
             )
             .bind(id.as_uuid())
             .bind(browser.as_slice())
@@ -110,6 +166,7 @@ impl Waiting for Store {
             .bind(&request.continue_at)
             .bind(&request.data)
             .bind(now + REQUEST_LASTS)
+            .bind(share.as_slice())
             .execute(tx.connection())
             .await?;
             Ok((tx, id))
@@ -239,13 +296,14 @@ mod tests {
             let kept = store
                 .keep_request(visitor(BROWSER, &[]), &request, began)
                 .await;
-            assert!(matches!(kept, Err(Error::Invalid { .. })), "{elsewhere:?}");
+            let invalid = matches!(kept, Err(crate::Error::Invalid { .. }));
+            assert!(invalid, "{elsewhere:?}");
         }
     }
 
     /// Anyone can have requests kept, without signing in.
     #[tokio::test]
-    async fn requests_that_wait_are_bounded_for_a_browser_and_for_all() {
+    async fn requests_that_wait_are_bounded_for_a_browser() {
         const OTHER: [u8; 32] = [2; 32];
         let fixture = Fixture::create().await;
         let store = &fixture.store;
@@ -274,24 +332,141 @@ mod tests {
         }
         let found = store.request(others, [3; 32], now()).await.unwrap();
         assert!(found.is_some());
+    }
 
-        let count = "SELECT count(*) FROM pending_requests";
-        let waiting = REQUESTS_OF_A_BROWSER + 1;
-        assert_eq!(database.value(count).await, waiting.to_string());
-        let room = usize::try_from(REQUESTS_IN_ALL).unwrap() - waiting;
+    fn network(last: u8) -> Option<CameFrom> {
+        Some(CameFrom([192, 0, 2, last].into()))
+    }
+
+    /// One machine without cookies, which begins as many as it likes. Nobody is turned away, and only
+    /// its own are gone.
+    #[tokio::test]
+    async fn one_network_never_takes_the_places_of_others() {
+        let fixture = Fixture::create().await;
+        let (store, database) = (&fixture.store, &fixture.database);
+        database.run("DELETE FROM pending_requests").await;
+        let request = PendingRequest {
+            app: None,
+            continue_at: "/oauth/continue".to_owned(),
+            data: "{}".to_owned(),
+        };
+        let began = now();
+        let keep = async |browser, from, person, at| {
+            let visitor = Visitor {
+                from,
+                person,
+                ..visitor(browser, &[])
+            };
+            store.keep_request(visitor, &request, at).await.unwrap()
+        };
+        let there = async |id, browser| store.request(id, browser, now()).await.unwrap().is_some();
+        let count = async || {
+            let count = "SELECT count(*) FROM pending_requests";
+            database.value(count).await.parse::<u32>().unwrap()
+        };
+        // Fills up with others, `each` for each of these networks, which are named by a number.
+        let fill = async |networks: std::ops::Range<u32>, each: u32, begun: &str| {
+            let (first, end) = (networks.start, networks.end - 1);
+            database
+                .run(format!(
+                    "INSERT INTO pending_requests
+                        (id, browser_hash, continue_at, data, expires_at, share)
+                    SELECT uuidv7(interval '{begun}'), sha256('b'::bytea), '/a', '{{}}',
+                        now() + interval '1 hour' + interval '{begun}', sha256(n::text::bytea)
+                    FROM generate_series({first}, {end}) n, generate_series(1, {each})"
+                ))
+                .await;
+        };
+
+        // The share of one network, of which the last place is taken by its newest.
+        let person = fixture.a.member.person;
+        let signed_in = keep([1; 32], network(1), Some(person), began).await;
+        let elsewhere = keep([2; 32], network(2), None, began).await;
+        let first = keep([3; 32], network(1), None, began).await;
+        let second = keep([4; 32], network(1), None, began).await;
+        let theirs = "UPDATE pending_requests SET share = (SELECT share FROM pending_requests
+            WHERE browser_hash = decode(repeat('03', 32), 'hex')) WHERE browser_hash = sha256('b'::bytea)";
+        fill(0..1, WAITING_OF_A_NETWORK - 2, "0").await;
+        database.run(theirs).await;
+        assert_eq!(count().await, WAITING_OF_A_NETWORK + 2);
+        let last = keep([5; 32], network(1), None, now()).await;
+        assert_eq!(count().await, WAITING_OF_A_NETWORK + 2);
+        assert!(!there(first, [3; 32]).await);
+        for (id, browser) in [(signed_in, 1), (elsewhere, 2), (second, 4), (last, 5)] {
+            assert!(there(id, [browser; 32]).await, "{browser}");
+        }
+
+        // What is over takes no place.
+        database.run("DELETE FROM pending_requests").await;
+        let mine = keep([1; 32], network(1), None, now()).await;
+        fill(0..2, WAITING_IN_ALL / 2, "-2 hours").await;
+        keep([2; 32], network(2), None, now()).await;
+        assert_eq!(count().await, WAITING_IN_ALL + 2);
+        assert!(there(mine, [1; 32]).await);
+
+        // All are taken: whoever has the most gives way, and nobody who has one.
+        database
+            .run("DELETE FROM pending_requests WHERE browser_hash = sha256('b'::bytea)")
+            .await;
+        fill(1..11, (WAITING_IN_ALL - 1000) / 10, "-10 minutes").await;
+        fill(11..12, 998, "-20 minutes").await;
+        assert_eq!(count().await, WAITING_IN_ALL);
+        let new = keep([6; 32], network(6), None, now()).await;
+        assert_eq!(count().await, WAITING_IN_ALL - MADE_AT_ONCE + 1);
+        assert!(there(new, [6; 32]).await && there(mine, [1; 32]).await);
+        let smaller = "SELECT count(*) FROM pending_requests WHERE share = sha256('11'::bytea)";
+        assert_eq!(database.value(smaller).await, "998");
+    }
+
+    /// Someone who is signed in has places of their own, however many they begin.
+    #[tokio::test]
+    async fn a_person_who_is_signed_in_has_a_share_of_their_own() {
+        let fixture = Fixture::create().await;
+        let (store, person) = (&fixture.store, fixture.a.member.person);
+        fixture.database.run("DELETE FROM pending_requests").await;
+        let request = PendingRequest {
+            app: None,
+            continue_at: "/oauth/continue".to_owned(),
+            data: "{}".to_owned(),
+        };
+        for number in 0..=WAITING_OF_A_PERSON {
+            let mut browser = [0; 32];
+            browser[..4].copy_from_slice(&number.to_be_bytes());
+            let visitor = Visitor {
+                from: network(1),
+                person: Some(person),
+                ..visitor(browser, &[])
+            };
+            store.keep_request(visitor, &request, now()).await.unwrap();
+        }
+        let count = "SELECT count(*) || ' ' || count(DISTINCT share) FROM pending_requests";
+        let theirs = format!("{WAITING_OF_A_PERSON} 1");
+        assert_eq!(fixture.database.value(count).await, theirs);
+    }
+
+    #[tokio::test]
+    async fn the_passkey_steps_of_a_network_are_bounded_too() {
+        let fixture = Fixture::create().await;
+        let (store, database) = (&fixture.store, &fixture.database);
+        database.run("DELETE FROM passkey_steps").await;
+        let keep = async |from| store.keep_step(BROWSER, from, "{}", now()).await.unwrap();
+        let elsewhere = keep(network(2)).await;
+        let first = keep(network(1)).await;
         database
             .run(format!(
-                "INSERT INTO pending_requests (id, browser_hash, continue_at, data, expires_at)
-                SELECT gen_random_uuid(), sha256(n::text::bytea), '/a', '{{}}', now() + interval '1 hour'
-                FROM generate_series(2, {room}) AS n"
+                "INSERT INTO passkey_steps (id, browser_hash, data, expires_at, share)
+                SELECT uuidv7(), browser_hash, data, expires_at, share
+                FROM passkey_steps, generate_series(2, {WAITING_OF_A_NETWORK})
+                WHERE id = '{first}'"
             ))
             .await;
-        // The last that there is room for, and one more.
-        assert!(keep([4; 32], &[]).await.is_ok());
-        assert_eq!(keep([5; 32], &[]).await, Err(Error::TooManyWaiting));
-        assert_eq!(database.value(count).await, REQUESTS_IN_ALL.to_string());
-        // Someone with a request of their own gives up the oldest of it only for a new one.
-        assert_eq!(keep(BROWSER, &[OTHER]).await.map(|_| ()), Ok(()));
-        assert_eq!(database.value(count).await, REQUESTS_IN_ALL.to_string());
+        let last = keep(network(1)).await;
+        let count = "SELECT count(*) FROM passkey_steps";
+        let all = WAITING_OF_A_NETWORK + 1;
+        assert_eq!(database.value(count).await, all.to_string());
+        for (id, there) in [(elsewhere, true), (first, false), (last, true)] {
+            let step = store.take_step(id, BROWSER, now()).await.unwrap();
+            assert_eq!(step.is_some(), there);
+        }
     }
 }

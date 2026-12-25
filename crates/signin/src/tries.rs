@@ -14,6 +14,7 @@ impl Here {
             what,
             about,
             from: self.from,
+            session: self.session_shown(),
         }
     }
 }
@@ -79,6 +80,7 @@ mod tests {
             what: Try::Link,
             about: None,
             from: None,
+            session: None,
         };
         let refused = app.may_try(attempt).await.unwrap_err();
         assert!(matches!(refused, Problem::TooManyTries { wait } if wait == WAIT));

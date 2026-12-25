@@ -325,6 +325,7 @@ impl<S: Storage, P: Pages> App<S, P> {
             what: Try::AppSecret,
             about: Some(credentials.client_id.as_bytes()),
             from: from.map(|Extension(from)| from),
+            session: None,
         };
         if credentials.secret.is_some()
             && let Some(wait) = self.has_to_wait(attempt).await?

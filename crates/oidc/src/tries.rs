@@ -66,6 +66,7 @@ mod tests {
             what: Try::AppSecret,
             about: None,
             from: None,
+            session: None,
         };
         assert_eq!(app.has_to_wait(attempt).await, Ok(Some(WAIT)));
         let failed = app.it_worked(attempt).await.unwrap_err();

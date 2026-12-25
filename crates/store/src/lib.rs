@@ -83,6 +83,9 @@ pub struct Store {
     known: Arc<keys::Known>,
     /// Each organization reads over half of the connections there are for it, at most.
     readers: Arc<Turns>,
+    /// What strangers try is counted over half of the connections for signing in, at most.
+    counting: Arc<Turns>,
+    memory: Arc<tries::Memory>,
 }
 
 /// Connections for one kind of work.
@@ -108,7 +111,7 @@ impl hallkeep_core::Storage for Store {
     fn outage(error: &Error) -> Option<Outage> {
         match error {
             Error::Unavailable | Error::Interrupted => Some(Outage::Away),
-            Error::Busy | Error::TooLong | Error::TooManyWaiting => Some(Outage::Busy),
+            Error::Busy | Error::TooLong => Some(Outage::Busy),
             _ => None,
         }
     }

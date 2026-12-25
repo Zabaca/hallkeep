@@ -72,15 +72,125 @@ impl Try {
     }
 }
 
+/// So many at once, and one more each time that `every` has passed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rate {
+    pub at_once: u32,
+    pub every: Duration,
+}
+
+/// So many that do not work, and then each holds the next one back for twice as long as the one
+/// before did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Growing {
+    pub free: u32,
+    pub first: Duration,
+    pub longest: Duration,
+    /// When nothing was tried for this long after a wait was over, it begins anew.
+    pub forgotten: Duration,
+}
+
+/// How often something may be tried. All of these count at once, and one that is used up holds back
+/// the try.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TryLimits {
+    /// From one network, whatever it is about. An office is one, so this is wide.
+    pub of_network: Rate,
+    /// About one person or thing from one network. Nobody elsewhere is held back by it.
+    pub of_one: Option<Growing>,
+    /// About one person from everywhere together, against someone who has many networks. It does not
+    /// count in a browser in which that person signed in before, or they could be kept out by it.
+    pub of_person: Option<Rate>,
+}
+
+/// What someone may do whose browser shows that they signed in there before. It is theirs alone, so
+/// nobody at the same address takes it from them.
+pub const OWN_TRIES: Rate = Rate {
+    at_once: 100,
+    every: Duration::seconds(5),
+};
+
+/// What one key or session may ask of the API, over all copies of the program.
+pub const ASKS: Rate = Rate {
+    at_once: 100,
+    every: Duration::milliseconds(100),
+};
+
+impl Try {
+    /// The numbers are for an office of 500 people behind one address, who all come at the same
+    /// moment, each on the way to two apps.
+    pub fn limits(self) -> TryLimits {
+        let rate = |at_once, every| Rate { at_once, every };
+        let network = |at_once, every| TryLimits {
+            of_network: rate(at_once, every),
+            of_one: None,
+            of_person: None,
+        };
+        // A long random secret, which nobody guesses. This is against the work that a wrong one makes,
+        // and keeps a program that has a wrong one from using up what its neighbours may do. Those with
+        // the right one at the same moment count until they are looked at.
+        let secret = |every| TryLimits {
+            of_one: Some(Growing {
+                free: 100,
+                first: Duration::SECOND,
+                longest: Duration::minutes(5),
+                forgotten: Duration::minutes(10),
+            }),
+            ..network(300, every)
+        };
+        match self {
+            Self::PasskeyAsked | Self::SignInBegun => network(1000, Duration::milliseconds(200)),
+            Self::NoAccessPage => network(300, Duration::seconds(2)),
+            // Each that does not work is an entry in the audit log.
+            Self::PasskeyAnswered => network(300, Duration::seconds(10)),
+            Self::Link => network(100, Duration::seconds(10)),
+            Self::UnknownKey => secret(Duration::SECOND),
+            Self::AppSecret | Self::ProxyKey => secret(Duration::seconds(10)),
+            Self::EmailCodeSent => TryLimits {
+                of_one: Some(Growing {
+                    free: 5,
+                    first: Duration::MINUTE,
+                    longest: Duration::minutes(15),
+                    forgotten: Duration::HOUR,
+                }),
+                of_person: Some(rate(20, Duration::minutes(30))),
+                ..network(500, Duration::seconds(5))
+            },
+            // What can be guessed. One network that never stops gets 24 a day, and `of_person` takes in
+            // six times that, so it takes several to use that up.
+            Self::Password | Self::EmailCode | Self::SecondStep | Self::RecoveryCode => TryLimits {
+                of_one: Some(Growing {
+                    free: 10,
+                    first: Duration::seconds(10),
+                    longest: Duration::HOUR,
+                    forgotten: Duration::DAY,
+                }),
+                of_person: Some(rate(100, Duration::minutes(10))),
+                ..network(300, Duration::seconds(20))
+            },
+        }
+    }
+
+    /// Whether what it is about is the hash of the secret itself. Whoever sent one that worked has it,
+    /// so it need not be counted again for a while.
+    pub fn is_about_the_secret(self) -> bool {
+        matches!(self, Self::UnknownKey | Self::ProxyKey)
+    }
+}
+
 /// One try. It has no `Debug`, because `about` can be somebody's address.
 #[derive(Clone, Copy)]
 pub struct Attempt<'a> {
     pub what: Try,
-    /// Whom or what it is about, as it was sent: an address, a client id, the hash of a key. The
-    /// same whether that exists or not. Only its hash is kept.
+    /// Whom or what it is about, as it was sent: an address, a person's id, a client id, the hash of
+    /// a key. The same whether that exists or not. Only its hash is kept, and small and capital
+    /// letters are the same.
     pub about: Option<&'a [u8]>,
     /// None where it is not known, as in a test without a connection.
     pub from: Option<CameFrom>,
+    /// The hash of the cookie of a session that the browser shows, whether that is still open or
+    /// not. Someone signed in there, so they are not counted with strangers at the same address.
+    pub session: Option<[u8; 32]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +215,26 @@ pub trait Tries: Storage {
         attempt: Attempt<'_>,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+}
+
+/// What a caller of the API was given of [`ASKS`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Given {
+    /// For so many requests, one at least.
+    Requests(u32),
+    /// Nothing before this has passed.
+    After(Duration),
+}
+
+pub trait Asking: Storage {
+    /// Takes from [`ASKS`] of a key or session that was let in, by its hash, for up to `most` requests
+    /// that wait. So many at once ask the database once.
+    fn take_requests(
+        &self,
+        caller: [u8; 32],
+        most: u32,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Given, Self::Error>> + Send;
 }
 
 #[cfg(test)]
@@ -132,5 +262,24 @@ mod tests {
         let mut names = all.map(Try::as_str);
         names.sort_unstable();
         assert!(names.is_sorted_by(|one, next| one < next), "{names:?}");
+    }
+
+    /// What can be guessed is limited for a person, and what one network has in a day never uses that up.
+    #[test]
+    fn one_network_never_uses_up_the_tries_of_a_person() {
+        use Try::{EmailCode, Password, RecoveryCode, SecondStep};
+        for what in [Password, EmailCode, SecondStep, RecoveryCode] {
+            let limits = what.limits();
+            let (of_one, of_person) = (limits.of_one.unwrap(), limits.of_person.unwrap());
+            assert!(of_one.free * 5 < of_person.at_once);
+            assert!(of_one.longest > of_person.every * 5);
+            assert!(!what.is_about_the_secret());
+        }
+        for what in [Try::PasskeyAsked, Try::PasskeyAnswered, Try::UnknownKey] {
+            assert_eq!(what.limits().of_person, None, "nobody loses their passkey");
+        }
+        assert!(Try::UnknownKey.is_about_the_secret() && Try::ProxyKey.is_about_the_secret());
+        // Anyone knows a client id.
+        assert!(!Try::AppSecret.is_about_the_secret());
     }
 }

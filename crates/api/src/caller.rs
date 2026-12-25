@@ -1,8 +1,6 @@
 //! Who calls, and in which organization: an agent with its key, or a person whose browser holds the
 //! session of the console.
 
-use std::time::Instant;
-
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, header};
 use hallkeep_core::{
@@ -61,16 +59,23 @@ pub async fn find<S: Storage>(
         ));
     }
     let hash = *cookie.hash().as_bytes();
-    spend(app, &hash)?;
+    let known = app.limiter.knows(&hash);
+    if known {
+        spend(app, hash, now).await?;
+    }
     let session = app.storage.session(hash, now).await.map_err(failed)?;
     let Some(session) = session else {
+        app.limiter.forget(&hash);
         return Err(Problem::new(
             Code::SignInMissing,
             "The session that this browser holds is over.",
             "Sign in at Hallkeep's own address, then send this again.",
         ));
     };
-    app.limiter.let_in(hash, Instant::now());
+    app.limiter.let_in(hash, now);
+    if !known {
+        spend(app, hash, now).await?;
+    }
     Ok(Caller::Person(session))
 }
 
@@ -99,11 +104,15 @@ async fn agent<S: Storage>(
         malformed(wrong.to_string(), fix)
     })?;
     let hash = *hash.as_bytes();
-    spend(app, &hash)?;
+    let known = app.limiter.knows(&hash);
+    if known {
+        spend(app, hash, now).await?;
+    }
     let attempt = Attempt {
         what: Try::UnknownKey,
         about: Some(&hash),
         from,
+        session: None,
     };
     let may_try = app.storage.may_try(attempt, now).await.map_err(failed)?;
     if let MayTry::After(wait) = may_try {
@@ -116,29 +125,41 @@ async fn agent<S: Storage>(
             )
         });
     }
-    let by = decide_key(&app.storage, hash, now)
-        .await
-        .map_err(failed)??;
+    let by = decide_key(&app.storage, hash, now).await;
+    let by = by.map_err(failed)?.inspect_err(|_| {
+        app.limiter.forget(&hash);
+    })?;
     app.storage.it_worked(attempt, now).await.map_err(failed)?;
-    if app.limiter.let_in(hash, Instant::now())
-        && let Err(error) = app.storage.key_used(&by, hash, now).await
-    {
+    let to_note = app.limiter.let_in(hash, now);
+    if !known {
+        spend(app, hash, now).await?;
+    }
+    if to_note && let Err(error) = app.storage.key_used(&by, hash, now).await {
         // The request is good without this.
         tracing::warn!("it could not be noted that a key was used: {error}");
     }
     Ok(Caller::Agent(by))
 }
 
-fn spend<S>(app: &App<S>, hash: &[u8; 32]) -> Result<(), Problem> {
-    let taken = app.limiter.take(hash, Instant::now());
-    taken.map_err(|seconds| Problem {
-        retry_after: Some(seconds),
+/// Only of someone who was let in, so keys that do not exist are not counted one by one.
+async fn spend<S: Storage>(
+    app: &App<S>,
+    hash: [u8; 32],
+    now: OffsetDateTime,
+) -> Result<(), Problem> {
+    let taken = app.limiter.take(&app.storage, hash, now).await;
+    taken.map_err(failed)?.map_err(|_| too_much())
+}
+
+fn too_much() -> Problem {
+    Problem {
+        retry_after: Some(1),
         ..Problem::new(
             Code::TooManyRequests,
             "This caller asks for more than 10 things a second, after 100 at once.",
             "Wait a second, then go on more slowly. Nothing was changed by this request.",
         )
-    })
+    }
 }
 
 pub fn failed(error: impl Into<Failure>) -> Problem {

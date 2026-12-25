@@ -543,10 +543,12 @@ impl<S: Storage, P: Pages> App<S, P> {
             let to = to(returned.request);
             return redirect(&format!("{to}{}", through.unwrap_or_default()));
         }
+        let session = Cookies::of(&turn.issuer).read(cookies(headers), TokenKind::Session);
         let attempt = Attempt {
             what: Try::SignInBegun,
             about: None,
             from: turn.from,
+            session: session.map(|cookie| *cookie.hash().as_bytes()),
         };
         if let Some(wait) = self.has_to_wait(attempt).await? {
             return Err(PageProblem::TooManyTries { wait });

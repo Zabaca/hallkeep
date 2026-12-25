@@ -21,7 +21,7 @@ use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, any, get, on};
 use hallkeep_core::{
-    AccessStorage, Approvals, Explains, FrontChecks, Installation, Invitations, KeyStorage,
+    AccessStorage, Approvals, Asking, Explains, FrontChecks, Installation, Invitations, KeyStorage,
     Mailing, Management, Means, Organizations, Plans, Sessions, SignIns, Tries,
 };
 use hallkeep_keys::KeyRing;
@@ -63,6 +63,7 @@ pub trait Storage:
     + Sessions
     + SignIns
     + Tries
+    + Asking
     + Means
     + Invitations
     + Mailing
@@ -83,6 +84,7 @@ impl<S> Storage for S where
         + Sessions
         + SignIns
         + Tries
+        + Asking
         + Means
         + Invitations
         + Mailing

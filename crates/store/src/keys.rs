@@ -5,7 +5,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use hallkeep_core::{
     Actor, AgentId, Key, KeyId, KeyRow, KeyStorage, Listed, Maker, MembershipId, Named,
-    OrganizationId, Page, Role, Thing,
+    OrganizationId, Page, Role, Thing, Try,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::access::role;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::manage::{listed, missing, role_in, rows_of};
 use crate::scope::{InOrganization, System, Tx};
 use crate::turns::Caller;
@@ -76,8 +76,26 @@ fn read(row: &PgRow) -> Result<Key> {
 
 impl KeyStorage for Store {
     async fn key_row(&self, hash: [u8; 32]) -> Result<Option<KeyRow>> {
-        let (id, caller) = self.known.line(&hash);
-        let (store, turn) = self.judge(id, caller).await?;
+        if let Some((id, caller)) = self.known.line(&hash) {
+            return self.look_up(hash, id, caller).await;
+        }
+        // It goes on when whoever asked has gone away, or their turn would only be free when the
+        // connection they left behind is, and all unknown keys wait for each other.
+        let store = self.clone();
+        let found = tokio::spawn(async move {
+            let unknown = Caller::Unknown;
+            store.look_up(hash, UNKNOWN_KEYS, unknown).await
+        });
+        found.await.map_err(|_| Error::Busy)?
+    }
+}
+
+/// The line of the keys that this copy of the program has not seen work. No organization has this id.
+pub(crate) const UNKNOWN_KEYS: Uuid = Uuid::nil();
+
+impl Store {
+    async fn look_up(&self, hash: [u8; 32], id: Uuid, caller: Caller) -> Result<Option<KeyRow>> {
+        let (store, turn) = self.judge(id, Some(caller)).await?;
         let found = store.system(System::FindKey, |mut tx| async move {
             let organization: Option<Uuid> =
                 sqlx::query_scalar("SELECT organization_id FROM keys WHERE hash = $1")
@@ -92,14 +110,26 @@ impl KeyStorage for Store {
         });
         let found = found.await;
         turn.done();
-        if let Ok(Some(key)) = &found {
-            self.known.note(hash, key);
+        match &found {
+            Ok(Some(key)) if works(key) => self.known.note(hash, key),
+            // Whoever still sends it waits with those whose keys nobody knows, and is counted.
+            Ok(_) => {
+                self.known.forget(&hash);
+                self.memory.forget(Try::UnknownKey, &hash);
+            }
+            Err(_) => {}
         }
         found
     }
 }
 
-/// Whose the keys are that were looked up before, which never changes. It decides nothing but who
+/// Whether a key can still let anyone in. It decides only where the next one waits.
+fn works(key: &KeyRow) -> bool {
+    let ended = key.ended_at.is_some() || key.agent_ended_at.is_some();
+    !ended && OffsetDateTime::now_utc() < key.expires_at
+}
+
+/// Whose the keys are that worked before, which never changes. It decides nothing but who
 /// waits for whom: a key is looked up each time.
 #[derive(Default)]
 pub(crate) struct Known(Mutex<HashMap<[u8; 32], (Uuid, Caller)>>);
@@ -108,11 +138,15 @@ impl Known {
     /// When there are more, all are forgotten, and found again as they are used.
     const MOST: usize = 10_000;
 
-    /// The line that a key waits in to be looked up: that of its organization, or one of its own while
-    /// it is not known.
-    fn line(&self, hash: &[u8; 32]) -> (Uuid, Option<Caller>) {
-        let known = self.keys().get(hash).copied();
-        known.map_or_else(
+    /// The line that a key waits in to be looked up: that of its organization. None while it is not
+    /// known.
+    fn line(&self, hash: &[u8; 32]) -> Option<(Uuid, Caller)> {
+        self.keys().get(hash).copied()
+    }
+
+    /// The line of someone who was let in, which for a session is one of its own.
+    pub fn line_of(&self, hash: &[u8; 32]) -> (Uuid, Option<Caller>) {
+        self.line(hash).map_or_else(
             || {
                 let own = hash.first_chunk().copied().unwrap_or_default();
                 (Uuid::from_bytes(own), None)
@@ -128,6 +162,10 @@ impl Known {
         }
         let caller = Caller::key(key.id, key.role);
         keys.insert(hash, (key.organization.as_uuid(), caller));
+    }
+
+    fn forget(&self, hash: &[u8; 32]) {
+        self.keys().remove(hash);
     }
 
     fn keys(&self) -> MutexGuard<'_, HashMap<[u8; 32], (Uuid, Caller)>> {
@@ -337,7 +375,10 @@ mod tests {
             known.note(hash(number), &key);
         }
         assert_eq!(known.keys().len(), Known::MOST);
-        assert_eq!(known.line(&hash(1)).0, key.organization.as_uuid());
+        let line = known.line(&hash(1)).map(|(id, _)| id);
+        assert_eq!(line, Some(key.organization.as_uuid()));
+        assert_eq!(known.line_of(&hash(1)).0, key.organization.as_uuid());
+        assert_ne!(known.line_of(&[7; 32]).0, UNKNOWN_KEYS);
         known.note(hash(0), &key);
         assert_eq!(known.keys().len(), 1);
     }

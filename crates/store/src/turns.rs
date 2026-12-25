@@ -12,7 +12,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use hallkeep_core::{Acting, KeyId, Role, Through};
+use hallkeep_core::{Acting, KeyId, PersonId, Role, Through};
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
@@ -63,14 +63,22 @@ struct Waiting {
 /// signed in. It is the key or session that counts, not whose it is, so that a stolen one is not in the
 /// way of the same agent's new one.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Caller {
-    through: Through,
-    role: Role,
+pub(crate) enum Caller {
+    Acting {
+        through: Through,
+        role: Role,
+    },
+    /// Someone who tries something where they signed in before.
+    Person(PersonId),
+    /// Whoever sent a key that is being looked up. Those are looked up before more are counted.
+    Unknown,
+    /// Anybody from one network, by its hash.
+    Network([u8; 32]),
 }
 
 impl From<&Acting> for Caller {
     fn from(by: &Acting) -> Self {
-        Self {
+        Self::Acting {
             through: by.through(),
             role: by.role(),
         }
@@ -79,14 +87,18 @@ impl From<&Acting> for Caller {
 
 impl Caller {
     pub fn key(id: KeyId, role: Role) -> Self {
-        Self {
+        Self::Acting {
             through: Through::Key(id),
             role,
         }
     }
 
-    fn rank(self) -> (Role, bool) {
-        (self.role, !matches!(self.through, Through::Key(_)))
+    fn rank(self) -> (Option<Role>, bool) {
+        match self {
+            Self::Acting { through, role } => (Some(role), !matches!(through, Through::Key(_))),
+            Self::Person(_) | Self::Unknown => (None, true),
+            Self::Network(_) => (None, false),
+        }
     }
 }
 
@@ -331,14 +343,15 @@ mod tests {
     use std::time::Duration;
 
     use hallkeep_core::{
-        AppChange, KeyStorage, Management, NewKey, Page, PersonId, Ref, SessionId, Sessions,
-        SignedInBy, decide_access, decide_inside, decide_key,
+        AppChange, KeyStorage, Management, NewKey, Page, Ref, SessionId, Sessions, SignedInBy,
+        decide_access, decide_inside, decide_key,
     };
     use sqlx::{AssertSqlSafe, Executor};
     use time::OffsetDateTime;
     use tokio::task::JoinSet;
 
     use super::*;
+    use crate::keys::UNKNOWN_KEYS;
     use crate::scope::Limits;
     use crate::testing::{Fixture, Side};
     use crate::{Store, System};
@@ -440,12 +453,12 @@ mod tests {
         let turns = Arc::new(Turns::default());
         let id = Uuid::now_v7();
         let far = Instant::now() + Duration::from_secs(60);
-        let agent = |role| Caller {
+        let agent = |role| Caller::Acting {
             through: Through::Key(KeyId::new()),
             role,
         };
         let (thief, admin, owner) = (agent(Role::Admin), agent(Role::Admin), agent(Role::Owner));
-        let signed_in = Caller {
+        let signed_in = Caller::Acting {
             through: Through::Session {
                 person: PersonId::new(),
                 session: SessionId::new(),
@@ -518,7 +531,7 @@ mod tests {
         let id = Uuid::now_v7();
         let far = Instant::now() + Duration::from_secs(1);
         let [thief, admin] = [(); 2].map(|()| {
-            Some(Caller {
+            Some(Caller::Acting {
                 through: Through::Key(KeyId::new()),
                 role: Role::Admin,
             })
@@ -614,10 +627,13 @@ mod tests {
         let opened = decide_access(&store, a.admin.person, a.app, None, session.id, now);
         assert!(opened.await.is_ok());
 
-        let one = Uuid::from_bytes([2; 16]);
-        let (_, _asks) = store.judge(one, None).await.unwrap();
-        let (_, _asks_more) = store.judge(one, None).await.unwrap();
+        // Keys that nobody knows wait for each other, and nobody else waits for them.
+        let unknown = Some(Caller::Unknown);
+        let (_, first) = store.judge(UNKNOWN_KEYS, unknown).await.unwrap();
+        let (_, _second) = store.judge(UNKNOWN_KEYS, unknown).await.unwrap();
         assert_eq!(store.key_row([2; 32]).await.err(), Some(Error::Busy));
+        assert!(store.whoami(&admin).await.is_ok());
+        first.done();
         assert_eq!(store.key_row([3; 32]).await, Ok(None));
     }
 
@@ -738,7 +754,7 @@ mod tests {
         let turns = Arc::new(Turns::default());
         let id = Uuid::now_v7();
         let far = Instant::now() + Duration::from_secs(60);
-        let thief = Caller {
+        let thief = Caller::Acting {
             through: Through::Key(KeyId::new()),
             role: Role::Admin,
         };

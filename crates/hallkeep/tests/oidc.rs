@@ -1299,14 +1299,17 @@ async fn visits_that_lead_nowhere_do_not_pile_up() {
         app.code(&page);
     }
 
-    // When there are too many of everyone's, nobody new is kept. Who needs none is let in.
+    // When there are too many of everyone's, those of whoever has the most make room.
     let fill = "INSERT INTO pending_requests (id, browser_hash, continue_at, data, expires_at)
         SELECT gen_random_uuid(), sha256(n::text::bytea), '/a', '{}', now() + interval '1 hour'
         FROM generate_series(1, 20000) AS n";
     server.database.run(fill).await;
-    let page = server.browser().get(&app.asking(&[])).await;
-    assert_eq!(page.status, 503, "{}", page.body);
-    assert_eq!(page.header("set-cookie"), "");
+    let mut late = server.browser();
+    let visit = late.get(&app.asking(&[])).await.onward();
+    let kept = count(&server, "pending_requests").await;
+    assert!(kept.parse::<u32>().unwrap() <= 20_000, "{kept}");
+    let visit = visit.replace("/sign-in", "/oauth/continue");
+    app.code(&through_sign_in(&mut late, &mut passkey, &visit).await);
     app.code(&signed_in.get(&app.asking(&[])).await);
 }
 

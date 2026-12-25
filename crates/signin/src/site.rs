@@ -74,6 +74,12 @@ impl Here {
         format!("{}{path}", self.site.issuer)
     }
 
+    /// The hash of the session's cookie, whether it is still open or not.
+    pub fn session_shown(&self) -> Option<[u8; 32]> {
+        let cookie = self.visitor.session.as_ref()?;
+        Some(*cookie.hash().as_bytes())
+    }
+
     /// The session the browser holds, if it is still open.
     pub async fn session<S: Storage>(&self, app: &App<S>) -> Result<Option<Session>, Problem> {
         let Some(cookie) = &self.visitor.session else {

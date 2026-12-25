@@ -166,8 +166,13 @@ impl Settings {
     /// hold a quote.
     pub(crate) fn sql(self) -> String {
         let uuid = |id: Option<Uuid>| id.map(|id| id.to_string()).unwrap_or_default();
+        // A count need not wait for the disk. A crash of Postgres forgets those of the last moment.
+        let saved = match self.system {
+            Some(System::Tries) => "; SET LOCAL synchronous_commit = off",
+            _ => "",
+        };
         format!(
-            "SET LOCAL hallkeep.organization = '{}'; SET LOCAL hallkeep.person = '{}'; SET LOCAL hallkeep.system = '{}'",
+            "SET LOCAL hallkeep.organization = '{}'; SET LOCAL hallkeep.person = '{}'; SET LOCAL hallkeep.system = '{}'{saved}",
             uuid(self.organization),
             uuid(self.person),
             self.system.map(System::name).unwrap_or_default(),

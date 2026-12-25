@@ -242,6 +242,8 @@ impl Store {
             callers: Arc::new(Turns::with(half(judging))),
             known: Arc::default(),
             readers: Arc::new(Turns::with(half(others))),
+            counting: Arc::new(Turns::with(half(signing_in))),
+            memory: Arc::default(),
         }
     }
 }

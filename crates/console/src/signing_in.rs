@@ -70,10 +70,13 @@ pub async fn go<S: Storage>(
     let to = to.and_then(|to| of_the_console(&issuer, &to));
     let now = OffsetDateTime::now_utc();
     let from = from.map(|Extension(from)| from);
+    let session = Cookies::of(&issuer).read(sent(&headers), TokenKind::Session);
+    let session = session.map(|cookie| *cookie.hash().as_bytes());
     let attempt = Attempt {
         what: Try::SignInBegun,
         about: None,
         from,
+        session,
     };
     let Ok(MayTry::Now) = storage.may_try(attempt, now).await else {
         return plainly();
@@ -92,8 +95,8 @@ pub async fn go<S: Storage>(
         continue_at: BACK.to_owned(),
         data,
     };
-    let person = match Cookies::of(&issuer).read(sent(&headers), TokenKind::Session) {
-        Some(cookie) => storage.session(*cookie.hash().as_bytes(), now).await,
+    let person = match session {
+        Some(cookie) => storage.session(cookie, now).await,
         None => Ok(None),
     };
     let visitor = Visitor {

@@ -346,6 +346,8 @@ impl Store {
     /// Removes links, passkey steps, requests, codes and what was created once, when their time is
     /// over, and says how many.
     pub async fn remove_expired(&self) -> Result<u64> {
+        // 10b
+        self.note_refused().await?;
         self.system(System::Upkeep, |mut tx| async move {
             let mut removed = 0;
             for sql in [

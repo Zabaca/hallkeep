@@ -1504,6 +1504,7 @@ dependencies = [
 name = "hallkeep-store"
 version = "0.0.0"
 dependencies = [
+ "aws-lc-rs",
  "hallkeep-core",
  "hallkeep-store",
  "serde_json",
