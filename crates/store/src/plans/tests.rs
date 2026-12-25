@@ -816,17 +816,48 @@ async fn what_a_file_sets_is_known() {
         Pointed::FrontCheck(Ref::Id(a.app)),
         Pointed::AppOfAccess(grant),
     ];
-    let asked = |store: &Store| {
-        let store = store.clone();
-        async move {
-            let mut files = Vec::new();
-            for point in &points {
-                files.push(store.set_by(&by, point).await.unwrap());
-            }
-            files
+    let asked = async || {
+        let mut files = Vec::new();
+        for point in &points {
+            files.push(store.set_by(&by, point).await.unwrap());
         }
+        files
     };
-    assert!(asked(store).await.iter().all(Option::is_none));
+    assert!(asked().await.iter().all(Option::is_none));
+
+    // Each kind has a file of its own, and none is taken for another. The other organization's marks
+    // are of no one here.
+    let marked = |side: &Side, prefix: &str| {
+        format!(
+            "INSERT INTO managed (organization_id, kind, object_id, file)
+            SELECT '{organization}', kind, id, '{prefix}' || kind FROM (VALUES
+                ('organization', '{organization}'::uuid), ('rules', '{organization}'),
+                ('role_admin', '{organization}'), ('role_owner', '{organization}'),
+                ('group', '{}'), ('app', '{}'), ('front_check', '{}')) marks (kind, id);",
+            side.group,
+            side.app,
+            side.app,
+            organization = side.organization
+        )
+    };
+    let all = marked(a, "a/") + &marked(&fixture.b, "b/");
+    fixture.database.run(all).await;
+    let files: Vec<_> = asked().await.into_iter().map(Option::unwrap).collect();
+    let expected = [
+        "a/organization",
+        "a/rules",
+        "a/role_admin",
+        "a/role_owner",
+        "a/group",
+        "a/group",
+        "a/app",
+        "a/app",
+        "a/front_check",
+        "a/app",
+    ];
+    assert_eq!(files, expected);
+    let theirs = Pointed::Group(Ref::Id(fixture.b.group));
+    assert_eq!(store.set_by(&by, &theirs).await.unwrap(), None);
 }
 
 /// A stolen key can apply plans without a pause, each of them a long one, and as many keys as there may
