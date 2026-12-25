@@ -46,5 +46,15 @@ Nine login servers published 309 security advisories in three years. The largest
 
 - **Signing out of Hallkeep ends the sign-ins to apps that were begun from that session,** with their codes and refresh tokens. An app can be set to outlast it (`outlasts_sign_out`), for one that works while nobody is there. Its refresh token then goes on, and it is told of the sign-out all the same. An access token that an app checks by itself still lives out its five minutes.
 - **Signing in again is not signing out.** The session that takes the place of another takes its sign-ins to apps along, unless someone else signed in.
+- **It ends them also when the session is long over by its time,** as after days away in which the apps went on by themselves. So a session is kept for as long as such a sign-in hangs on it, and is worth nothing else. The page then names nobody. Once the browser has dropped its cookie nothing ties it to them any more.
 - **An end is written by the database,** wherever a sign-in to an app is marked as ended: what was given for it ends with it, and the job that tells the app is queued in the same transaction. So no way to end something can forget either.
 - **Access taken away ends the sign-in to the app.** Giving it back later does not bring that sign-in back. Changed rules end nothing by themselves: the next refresh asks, and is refused.
+
+## Amended 2026-12-25: a sign-in to an app rests on an admission
+
+- **Someone can begin sign-ins without number, and whoever takes their access away may not wait for that.** So one row for a member and an app, the **admission**, says that they were let in. It is made at their first sign-in there and removed when they lose access, and every sign-in names the one it rests on.
+- **A sign-in whose admission is gone is over at once,** whatever its own row says. With access given back, the next sign-in makes another admission, so what was over stays over. Whoever reads a sign-in asks `sign_in_is_over` or `decide_again`, never `ended_at` alone.
+- **Whoever begins a sign-in and whoever takes access away hold the same lock,** so that one of them sees what the other did.
+- **The ends are written down after the answer,** by a job from the same transaction, 500 at a time. The apps are told from there.
+- **A session has at most 50 open sign-ins to one app.** The oldest gives way.
+- **What nobody ended is removed too:** once a sign-in can lead to nothing any more, upkeep takes it away, in portions.
