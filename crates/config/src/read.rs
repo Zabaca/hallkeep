@@ -350,18 +350,23 @@ impl<'t> Reader<'t> {
         let groups = groups
             .into_iter()
             .filter_map(|(name, part)| self.group(name, part));
-        let groups = groups.collect();
+        let mut groups: Vec<_> = groups.collect();
         let apps = self.named(&mut file, "apps", "apps.*");
         let apps = apps
             .into_iter()
             .filter_map(|(name, part)| self.app(name, part));
-        let apps = apps.collect();
+        let mut apps: Vec<_> = apps.collect();
+        self.names_before("groups", &groups, |one| (&one.name, &one.renamed_from));
+        self.names_before("apps", &apps, |one| (&one.name, &one.renamed_from));
         let opened = self.named(&mut file, "opened_apps", "opened_apps.*");
         let opened = opened.into_iter();
         let opened_apps = opened
             .filter_map(|(name, part)| self.opened_app(name, part))
             .collect();
         self.done(file);
+        // The parser has them by name, and whoever reads a plan has the file beside it.
+        groups.sort_by_key(|one| one.spot);
+        apps.sort_by_key(|one| one.spot);
         Wanted {
             file: name.to_owned(),
             allow_remove: false,
@@ -757,6 +762,36 @@ impl<'t> Reader<'t> {
         Some(before)
     }
 
+    /// Nothing can become two things, or have the name before of something that is here as well.
+    fn names_before<T>(
+        &mut self,
+        at: &str,
+        all: &[T],
+        names: impl Fn(&T) -> (&String, &Option<At<String>>),
+    ) {
+        let own: BTreeSet<_> = all.iter().map(|one| names(one).0).collect();
+        let mut taken = BTreeSet::new();
+        for one in all {
+            let (name, Some(before)) = names(one) else {
+                continue;
+            };
+            let detail = if own.contains(&before.is) {
+                "This file has something else by this name, so it cannot be the name before as well."
+            } else if !taken.insert(&before.is) {
+                "Something else in this file has the same name before, and one cannot become two."
+            } else {
+                continue;
+            };
+            let at = format!("{}.renamed_from", within(at, name));
+            self.wrong::<()>(
+                before.spot,
+                &at,
+                detail,
+                "Leave it out of one of the two. If both changes are meant, make the first in a plan of its own.",
+            );
+        }
+    }
+
     fn organization(&mut self, mut part: Part<'_>) -> WantedOrganization {
         let name = self.may(&mut part, "name", |reader, at, spot, value| {
             let is = reader.held(at, spot, value, values::name)?;
@@ -1045,6 +1080,7 @@ impl<'t> Reader<'t> {
                 }
                 roles.extend(reader.app_role(name, &at, spot, value));
             }
+            reader.names_before(at, &roles, |one| (&one.name, &one.renamed_from));
             Some(roles)
         })
     }

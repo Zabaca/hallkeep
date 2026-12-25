@@ -258,6 +258,21 @@ fn a_fault_says_its_line_its_column_and_what_was_meant() {
             "before",
         ),
         (
+            "[groups.a]\nrenamed_from = \"c\"\n[groups.b]\nrenamed_from = \"c\"\n",
+            "4:16 groups.b.renamed_from value_wrong",
+            "one cannot become two",
+        ),
+        (
+            "[apps.a]\nrenamed_from = \"b\"\n[apps.b]\n",
+            "2:16 apps.a.renamed_from value_wrong",
+            "something else by this name",
+        ),
+        (
+            "[apps.a.roles]\nr = \"R\"\ns = { renamed_from = \"r\" }\n",
+            "3:22 apps.a.roles.s.renamed_from value_wrong",
+            "something else by this name",
+        ),
+        (
             "[apps.wiki]\naccess = [\"All Staff\"]\n",
             "2:11 apps.wiki.access[0] value_wrong",
             "A title is not a name",

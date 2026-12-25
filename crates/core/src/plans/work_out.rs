@@ -336,12 +336,12 @@ impl Work<'_> {
         }
     }
 
-    /// What there is by one of two names, and whether a name before leads to nothing.
+    /// What there is by one of two names. That no two of a file have one name before, and none the name
+    /// of another, was seen to when the file was read.
     fn found<I: Copy>(
         &mut self,
         at: &str,
         renamed_from: Option<&At<String>>,
-        named_too: bool,
         (is, was): (Option<I>, Option<I>),
         new: fn() -> I,
     ) -> Option<Found<I>> {
@@ -351,10 +351,6 @@ impl Work<'_> {
         let at = format!("{at}.renamed_from");
         match (is, was) {
             (Some(_), Some(_)) => {
-                self.fault(before.spot, &at, Misfit::BothNamesThere);
-                None
-            }
-            (None, Some(_)) if named_too => {
                 self.fault(before.spot, &at, Misfit::BothNamesThere);
                 None
             }
@@ -377,10 +373,8 @@ impl Work<'_> {
         };
         let before = wanted.renamed_from.as_ref();
         let both = (named(&wanted.name), before.and_then(|name| named(&name.is)));
-        let named_too =
-            before.is_some_and(|before| self.wanted.groups.iter().any(|one| one.name == before.is));
         self.looked_at(at.clone(), None, None);
-        let found = self.found(&at, before, named_too, both, GroupId::new)?;
+        let found = self.found(&at, before, both, GroupId::new)?;
         let (Found::There(id) | Found::New(id)) = found;
         self.look_at_group(id);
         self.mark(Mark::Group(id), wanted.spot, &at);
@@ -396,10 +390,8 @@ impl Work<'_> {
         };
         let before = wanted.renamed_from.as_ref();
         let both = (named(&wanted.name), before.and_then(|name| named(&name.is)));
-        let named_too =
-            before.is_some_and(|before| self.wanted.apps.iter().any(|one| one.name == before.is));
         self.looked_at(at.clone(), None, None);
-        let found = self.found(&at, before, named_too, both, AppId::new)?;
+        let found = self.found(&at, before, both, AppId::new)?;
         let (Found::There(id) | Found::New(id)) = found;
         self.look_at_app(id);
         self.mark(Mark::App(id), wanted.spot, &at);
@@ -483,11 +475,10 @@ impl Work<'_> {
     }
 
     fn front_check_goes(&mut self, id: AppId) {
-        // With an app that goes, it goes as well.
+        // With an app that is not named any more, it goes or stays as well.
         let goes = self.was.marks.get(&Mark::App(id));
-        let with_app = !self.marks.contains(&Mark::App(id))
-            && goes.is_some_and(|file| self.is_ours(file))
-            && self.wanted.allow_remove;
+        let with_app =
+            !self.marks.contains(&Mark::App(id)) && goes.is_some_and(|file| self.is_ours(file));
         self.look_at_app(id);
         let Some(there) = self.was.apps.get(&id) else {
             return;
@@ -882,10 +873,8 @@ impl Work<'_> {
             let at = format!("{at}.{}", role.name);
             let before = role.renamed_from.as_ref();
             let both = (named(&role.name), before.and_then(|name| named(&name.is)));
-            let named_too =
-                before.is_some_and(|before| wanted.iter().any(|one| one.name == before.is));
             let both = (both.0.map(|role| role.id), both.1.map(|role| role.id));
-            let found = self.found(&at, before, named_too, both, RoleId::new);
+            let found = self.found(&at, before, both, RoleId::new);
             let Some(found) = found else {
                 // What is wrong with one is not said of the other as well.
                 kept.extend([both.0, both.1].into_iter().flatten());
@@ -1178,9 +1167,18 @@ impl Work<'_> {
                     }
                     None => {
                         self.looked_at(place_of_group(name), None, None);
+                        let mut was = self.was.groups.iter();
+                        let goes = was.any(|(id, there)| {
+                            there.group.name == *name && !self.is.groups.contains_key(id)
+                        });
                         let groups = self.is.groups.values().take(NAMES_TOLD);
                         let names = groups.map(|there| there.group.name.clone()).collect();
-                        self.fault(wanted.spot, at, Misfit::NoGroup(names));
+                        let why = if goes {
+                            Misfit::GroupGoes
+                        } else {
+                            Misfit::NoGroup(names)
+                        };
+                        self.fault(wanted.spot, at, why);
                         None
                     }
                 }

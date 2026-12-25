@@ -573,6 +573,8 @@ pub enum Misfit {
     SeveralHere,
     /// There is no such group, and these are there.
     NoGroup(Vec<String>),
+    /// This plan removes the group, because the file does not name it any more.
+    GroupGoes,
     /// The app has no such role, and has these.
     NoAppRole(Vec<String>),
     /// Another file sets it.
