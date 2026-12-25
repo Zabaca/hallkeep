@@ -1039,31 +1039,33 @@ mod tests {
 
     #[tokio::test]
     async fn an_app_that_was_silent_for_hours_is_told_within_a_quarter_of_one() {
-        let fixture = Fixture::create().await;
-        let (store, a) = (&fixture.store, &fixture.a);
-        let told = (a.app, a.organization);
-        for number in 0..20 {
-            queue_telling(&fixture, a.organization, told, &format!("told {number}")).await;
-        }
-        let start = now();
-        let well = start + Duration::hours(3);
-        let (mut at, mut done) = (start, Vec::new());
-        while done.len() < 20 {
-            for job in store.take_jobs(&nothing(), at).await.unwrap() {
-                if at < well {
-                    let silent = store.job_failed(&job, Met::Silence, "It is silent.", at);
-                    silent.await.unwrap();
-                } else {
-                    store.job_done(&job, at).await.unwrap();
-                    done.push(at - well);
-                }
+        for hours in [3, 4, 9] {
+            let fixture = Fixture::create().await;
+            let (store, a) = (&fixture.store, &fixture.a);
+            let told = (a.app, a.organization);
+            for number in 0..20 {
+                queue_telling(&fixture, a.organization, told, &format!("told {number}")).await;
             }
-            at += Duration::seconds(10);
+            let start = now();
+            let well = start + Duration::hours(hours);
+            let (mut at, mut done) = (start, Vec::new());
+            while done.len() < 20 {
+                for job in store.take_jobs(&nothing(), at).await.unwrap() {
+                    if at < well {
+                        let silent = store.job_failed(&job, Met::Silence, "It is silent.", at);
+                        silent.await.unwrap();
+                    } else {
+                        store.job_done(&job, at).await.unwrap();
+                        done.push(at - well);
+                    }
+                }
+                at += Duration::seconds(10);
+            }
+            let (first, last) = (done[0], done[19]);
+            assert!(first <= Duration::minutes(15), "{hours}: {first}");
+            // From then on nothing waits for anything: one finds out, and then four at a time.
+            assert_eq!(last - first, Duration::seconds(50));
         }
-        let (first, last) = (done[0], done[19]);
-        assert!(first <= Duration::minutes(15), "{first}");
-        // From then on nothing waits for anything: one finds out, and then four at a time.
-        assert_eq!(last - first, Duration::seconds(50));
     }
 
     /// More waits for an app that is gone for good than it can be asked in a day.

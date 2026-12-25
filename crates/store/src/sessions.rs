@@ -332,8 +332,7 @@ impl Tx<AsPerson> {
         .bind(granted.auth_time())
         .bind(methods.collect::<Vec<_>>())
         .execute(self.connection())
-        .await
-        .map_err(Error::of_a_sign_in)?;
+        .await?;
         if written.rows_affected() == 0 {
             return Err(Error::Reference);
         }

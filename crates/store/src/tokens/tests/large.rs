@@ -90,11 +90,13 @@ async fn id(fixture: &Fixture, kind: &str, n: usize) -> Uuid {
     fixture.database.value(id).await.parse().unwrap()
 }
 
-/// Begins a sign-in of one of the many to an app, as opening it does.
+/// Begins a sign-in of one of the many to an app, as opening it does. It waits for no lock, or fails: a
+/// change that runs into its own limit would let it go on after a while.
 async fn opens(fixture: &Fixture, n: usize, app: usize) -> AppSessionId {
     let id = AppSessionId::new();
     let begin = format!(
-        "INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
+        "SET lock_timeout = '500ms';
+        INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
             session_id, issuer_id, auth_time, methods)
         SELECT '{id}', '{}', public.id('app', {app}), member, person,
             (SELECT s.id FROM sessions s WHERE s.person_id = person LIMIT 1), '{}', now(),

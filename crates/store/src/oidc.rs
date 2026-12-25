@@ -505,7 +505,7 @@ mod tests {
     #[tokio::test]
     async fn an_app_that_is_removed_while_someone_opens_it_is_no_fault() {
         let fixture = Fixture::create().await;
-        let (a, me) = (&fixture.a, &fixture.a.member);
+        let (a, b, me) = (&fixture.a, &fixture.b, &fixture.a.member);
         let copies = [
             fixture.store.clone(),
             Store::open(&fixture.database.url()).await.unwrap(),
@@ -555,6 +555,15 @@ mod tests {
             .await
             .unwrap();
         let issued = copies[0].issue_code(one, &new_code(255, None), now()).await;
+        assert_eq!(issued, Ok(CodeIssued::Changed));
+        // The same for whoever is no member any more, but signed in still.
+        let one = granted(&copies[0], b.app, &b.shared).await;
+        let end = format!(
+            "UPDATE memberships SET ended_at = now() WHERE id = '{}'",
+            b.shared.membership
+        );
+        fixture.database.run(end).await;
+        let issued = copies[0].issue_code(one, &new_code(254, None), now()).await;
         assert_eq!(issued, Ok(CodeIssued::Changed));
     }
 

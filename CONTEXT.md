@@ -82,7 +82,7 @@ Whether a member may sign in to an app, granted to them directly or through a gr
 _Avoid_: Assignment, binding, policy
 
 **Admission**:
-That a member was let in to an app and has not lost access since. Their sign-ins to the app rest on it and are over when it is gone; access given back makes another.
+That a member was let in to an app and has not lost access since. Their sign-ins to the app rest on it and are over when it has ended; access given back makes another.
 _Avoid_: Access (which is what they may do, whether or not they ever came)
 
 **Offer**:

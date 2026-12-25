@@ -4,7 +4,7 @@
 
 **Read:** ADR 0007; RFC 9700, 7009, 7662; OpenID RP-Initiated Logout and Back-Channel Logout; `docs/research/proving-it.md` section 1.
 
-**Owns:** `crates/oidc`, `conformance/`, `fuzz/`; in `core`: `oidc.rs`, `tokens.rs`, `jobs.rs`; in `store`: `oidc.rs`, `tokens.rs`, `jobs.rs`, `sessions.rs`; in `keys`: `signed.rs`, `signing_key.rs`; in `hallkeep`: `jobs.rs`, `jobs/sign_out.rs`, `outgoing.rs`, `keys.rs`, `pages.rs`, `tests/oidc.rs`; a file of its own in `signin` for the page that asks before signing out; refusals R3, R7. An app is told of ends from two calls in `store/src/tokens.rs`: `tell_apps_of_ends`, which every change that takes something away makes at its end, and `tell_before_removal`, which whatever removes the sign-ins themselves makes first (removing an app does; 14 does when an app is closed to another organization).
+**Owns:** `crates/oidc`, `conformance/`, `fuzz/`; in `core`: `oidc.rs`, `tokens.rs`, `jobs.rs`; in `store`: `oidc.rs`, `tokens.rs`, `jobs.rs`, `sessions.rs`; in `keys`: `signed.rs`, `signing_key.rs`; in `hallkeep`: `jobs.rs`, `jobs/sign_out.rs`, `outgoing.rs`, `keys.rs`, `pages.rs`, `tests/oidc.rs`; a file of its own in `signin` for the page that asks before signing out; refusals R3, R7. An app is told of ends from two calls in `store/src/tokens.rs`, which whatever takes access away makes first: `end_what_rests_on`, with what it takes, and `tell_before_removal`, when an app is removed or closed to an organization.
 
 ## Build
 
@@ -54,17 +54,39 @@ Built 2026-12-24. An app that is set to have refresh tokens keeps someone signed
 | Grafana | It asks again when its token is over. With the membership ended, the next request to it after that was refused |
 | Two copies of the program, 20 sign-ins to one app and 12 to one that never answers, all ended by one sign-out | the first app heard of each of its 20 once, and the other's 12 were still waiting |
 | A code given just before signing out | refused |
+| Taking access away among 10,000 and among 100,000 people | the table below |
+| 60 times an app removed while someone opens it, each a little later | they are told that something changed. Before, some were answered as a fault of Hallkeep's (500) |
+| The upgrade over a filled database, with a login that is no superuser | 0009 changes no row that is there. Whoever was signed in to an app before it signs in once more |
+| 20 ends that an app refuses, and one that it takes | the good one was taken in under a minute of the test's clock. Before, never |
+| 20 ends at an address where nobody listens, and then the right address | all told in 6 seconds, and at the new one |
+| An app that was silent for 3, 4 and 9 hours | told at most 15 minutes after it was well, and everything that waited within a minute of that |
+| 20 organizations with 20 silent apps each, and 20 with one app that takes 9.5 seconds | another organization's app was told after 10 seconds. Before, not in 200 and in 300 |
 | Taking access away from someone with 120,000 open sign-ins, eight ways at once (membership, access, group left, group removed, disabled, app turned off, app removed, signing out) | each answered in 8 to 25 ms, and nothing worked after it. Writing the ends down took a job 13 to 19 s |
 | Asking for work with 500,000 jobs waiting | about 20 ms, and 0.84 s before the review |
 | Mutants, in CI | 237 on this ticket's lines: 183 caught, 54 did not compile. In the first run four survived (whose a refused token is said to be, when scopes are compared, and the last moment of the 30 seconds), and at least six ran into the time limit, because a test waited without end for someone who never came. Each is noticed now |
+
+**What it costs to take access away,** on a Mac, until the change is done but for its entry in the log. 100 groups with 10 for each person, 40 apps, an admission for each person and app. Somebody else opened an app meanwhile and waited for no lock, and the refresh token was refused after each. Before, each of these took 15 seconds with 10,000 people and was then given up.
+
+| Change | 10,000 people | 100,000 people, measured once |
+|---|---|---|
+| One person's grant | 34 ms | 95 ms |
+| One member out of a group | 19 ms | 18 ms |
+| The grant of a group that everybody is in | 152 ms | 2.96 s |
+| A group of a tenth of them, with four apps | 251 ms | 3.38 s |
+| An app turned off | 20 ms | 36 ms |
+| An app removed | 22 ms | 40 ms |
+| A membership ended | 19 ms | 20 ms |
+
+A group's grant has a row to change for each member who loses the app. A mark that covers them all, as for an app, would have to know who has another way in.
 
 **An answer that was lost.** The next refresh token is not drawn at random: it is an HMAC of the last one, with a salt that is stored beside the hash of the last one. When the same token comes again within 30 seconds, and the next one has not been used, the app gets the next one once more. Nothing that could be used is stored for that: the salt is worth nothing without the token, and the token alone nothing without the salt. Later than that, or when the next one was used, it counts as replayed, and the sign-in to the app ends.
 
 **Decided here**
 
-- *The database tells the apps.* Wherever a sign-in to an app is marked as ended, a trigger ends its code and refresh tokens and queues the job, in the same transaction. The two calls in `tokens.rs` take the admissions whose access is gone, or whose app is being removed, those of other organizations included.
-- *Access taken away ends the sign-in to the app,* and so does turning the app off. Giving it back later does not bring that sign-in back. Every sign-in rests on an **admission**, one row for a member and an app, which goes when access goes: from then on the sign-ins are over, however many there are, and nobody who takes access away waits for them (ADR 0007, "a sign-in to an app rests on an admission"). A job from the same transaction writes the ends down, 500 at a time, and tells the apps.
-- *A session has at most 50 open sign-ins to one app,* and the oldest gives way. An honest person with many tabs notices nothing: an app has one session in a browser, whatever the number of tabs. Only someone who signs in to the same app more than 50 times without signing out loses the first of them, and that app then sends them through Hallkeep once more.
+- *The database tells the apps.* Wherever a sign-in to an app is marked as ended, a trigger ends its code and refresh tokens and queues the job, in the same transaction. The two calls in `tokens.rs` end the admissions that rested on what is taken, those of other organizations included.
+- *Each change says what it takes, and pays for that alone.* `take_away` works with a type (`Ended`) that only those calls give, or `Ended::no_access()` for a change that takes no access, like a new secret. The walk through the changes holds what each ended against a look at everything, for every change there is (`changes::whoever_loses_access_is_signed_out_and_nobody_else_is`).
+- *Access taken away ends the sign-in to the app,* and so does turning the app off. Giving it back later does not bring that sign-in back. Every sign-in rests on an **admission**, one row for a member and an app, which ends when access does: from then on the sign-ins are over, however many there are, and nobody who takes access away waits for them (ADR 0007, "a sign-in to an app rests on an admission"). A job from the same transaction writes the ends down, 500 at a time, and tells the apps.
+- *A session has at most 50 sign-ins to one app that the app never took up, and 500 that it did.* The oldest of the same kind gives way. An app that never exchanged the code knows nothing of the sign-in, and any page can have a browser begin such, so they never cost anybody the one they work with, in an app or behind a front check. Most apps keep one sign-in for a browser. One that keeps one for each tab loses the oldest at the 501st, and sends that tab through Hallkeep once more.
 - *What is over is removed:* a sign-in a day after it ended, one that nobody ended when it is 30 days old and nothing it was given works any more, and one whose app never fetched its code an hour after the code ran out, 1,000 of each at a time. Changed sign-in rules end nothing by themselves; the next refresh asks and is refused.
 - *An app that outlasts signing out is told of it all the same.* An app that never exchanged its code is not told, since it knows nothing of the sign-in.
 - *Giving back any token ends the whole sign-in to the app,* an access token or a used refresh token too. Another app's token is refused and written down, and one that nobody knows is as good as given back.
@@ -73,11 +95,11 @@ Built 2026-12-24. An app that is set to have refresh tokens keeps someone signed
 - *Signing out after days away* ends the sign-ins that this browser's session began, also when that session is over by its time. The page then asks without saying who it was, since whoever sits there now has shown nothing. The session is kept for that for as long as such a sign-in is there.
 - *The public half of a signing key stays for good,* so that an ID token is known however old it is. The private half goes when it always did.
 - *Redirects are not followed* when an app is told something, so there is none to check. The address is checked after the name is looked up, in every way that an address can be written, and no proxy is used. `HALLKEEP_OUTGOING_NETWORKS` names what else may be reached.
-- *A job is done at least once.* A copy has it for two minutes. If it stops after telling the app and before saying so, the app is told twice. Pauses grow from 10 seconds to 3 hours. What goes to one app is one line. Of a copy's 32 places one kind of work has at most 16, one organization's apps 8 and one line 4, whoever has the least goes first, and lines that failed the last time go last, one job at a time and 8 at most. So neither an app that never answers nor an organization with a hundred of them holds up anyone else, nor a letter.
-- *An app that cannot be told is named,* with what is wrong in plain words and since when: in the program's log each time, in the audit log of the organization it belongs to from the second failure in a row, and when it is given up also in that of each organization whose people they were. Nothing more is said of the network than that an address is not public.
+- *A job is done at least once.* A copy has it for two minutes. If it stops after telling the app and before saying so, the app is told twice. What goes to one app is one line, and a silence has all of it wait, for 10 seconds at first and a quarter of an hour at most. An answer that refuses is that job's own: it is tried once more after an hour and then given up, and the others go on. No connection, no answer in time, 5xx and 429 are a silence; every other answer is a refusal, a redirect too. Nothing is given up without a try, and an app is told at the address it has by then. Of a copy's 32 places one kind of work has at most 16, one organization's apps 8 and one line 4, whoever has the least goes first, then the organization whose last turn is the longest ago, and lines that failed the last time go last, one job at a time and 8 at most. So neither an app that never answers nor an organization with a hundred of them holds up anyone else, nor a letter.
+- *An app that cannot be told is named,* with what is wrong in plain words and since when: in the program's log each time, in the audit log of the organization it belongs to from the second silence in a row, and when it is given up also in that of each organization whose people they were. Nothing more is said of the network than that an address is not public.
 - *No more than 256 KiB is read* of what an app answers, certificates and any number of answers like `103` included. The library that was used has no such limit, so `outgoing.rs` makes the connection itself, with hyper and rustls.
 - *A salt goes when the 30 seconds are over,* within ten seconds of it, and the one before as soon as the next token is used.
-- *A code or refresh token that belongs to nobody is not written down* and gets no number, since anybody can make them up without end. When 10b's counted refusals are in, it can be one entry with a count.
+- *A code or refresh token that belongs to nobody is not written down* and gets no number, since anybody can make them up without end. When 10b's counted refusals are in, it can be one entry with a count. A wrong `grant_type`, a refresh token that ran out and another app's token still write one each, which anybody can cause with the id of an app that has no secret: that is left to 10b's counting too.
 - *An app is told through which organization someone came,* asked for after the rest was built, since 14 lets an app be opened to others: the claim `organization`, as `{"id": "...", "name": "..."}`, in the ID token and at userinfo, for every app and with every scope. `name` is the short name, which can change; an app goes by the `id`. An app behind a front check is told the same: `Hallkeep-Organization-Name` beside the id, and the claim in its token. It is not under the scope `groups`, because groups are left out for exactly the people that an app has to tell apart by this. The answer about a token (introspection) does not have it.
 - *A copy without signing keys takes no jobs.* One that started before setup has none for up to a minute, and used up the first tries of the others. The test with two copies found it. This holds for letters too (13).
 
@@ -89,8 +111,18 @@ Built 2026-12-24. An app that is set to have refresh tokens keeps someone signed
 - `examples/grafana`, `tests/browser`, the README, CONTEXT.md (**admission**), ADR 0007.
 - 15, which was merged first: `front-check/src/lib.rs` tells the organization's name, and `store/src/front_check.rs` begins no session for a sign-in that is over by what it rested on. An app behind a front check now asks for a new sign-in when access was lost and given back, as every other app does; its tests and `docs/front-check/README.md` say so. The app behind the proxies in `tests/front-check/app.ts` lost the end of a long answer when the connection did not take it at once, and does not any more.
 
+**What 14 says to it,** one line for each
+
+- An app's role removed, also in the other organizations: `tx.end_what_rests_on(Gives::Role(id)).await?` before the role is deleted. It takes one lock for the role and one for the app, whatever the number of organizations.
+- An app closed to an organization: `tx.tell_before_removal(app, Some(to)).await?` before the row is deleted.
+- An app given up by the organization that it was opened to: `tx.tell_before_removal(app, Some(own)).await?`, the same.
+- Saying no to an offer, a key's maker with less to say, settings: `Ended::no_access()`.
+- Each closure given to `take_away` returns that as its third value, and each such change gets a line in the list of `changes::whoever_loses_access_is_signed_out_and_nobody_else_is`.
+
 **Left**
 
+- To ask for work with 50,000 lines waiting takes 0.7 s, since it looks at the first of each.
+- With very many organizations whose apps are slow the wait of another grows with their number. 13's spec has it, because 13 makes a second organization possible.
 - An app that got no answer for longer than 30 seconds, because Hallkeep or its database was away after the token was used up, is taken for a replay and has to send the person to sign in again.
 - When someone turns off refresh tokens for an app, those that are out are refused, and work again if it is turned on again before they expire.
 - A thief who sends each refresh token within 30 seconds after the app did gets the same next one as the app, and goes unnoticed for as long as they keep that up. To give the answer only once more would not stop them, and to refuse would sign out honest apps whose two workers refresh at once. An app with a secret is not open to this without the secret.

@@ -15,6 +15,7 @@
 - **A person's own means:** list, name and remove passkeys; set or remove a password; set up the second step. Each takes a `FullySignedIn`, fresh. The last way in cannot be removed.
 - **Where a stricter organization wants more than someone has,** the page offers to set up exactly that, before the app opens. Today they are only sent to sign in again. It holds both ways: a password where a passkey is asked for, and the reverse (`decide_fully_signed_in` refuses both today).
 - **Nobody learns who exists:** same answer, same work, same time, for a person nobody knows. Mail is sent after the answer.
+- **The jobs of a recovery** (from 11; `core/src/jobs.rs`). What goes to the same place is one line, and a silence there has the whole line wait. A line is named by the app, else the organization, else the person, else the job's own key. So queue a recovery with `Whose::Person`, or with `Whose::Nobody` and a key of its own for an address that nobody has, and never with an organization: then what fails for one person holds up no other. Do not put the address in the key. In `jobs/recovery.rs` say `NotDone::silence` when the mail server cannot be reached, is too slow or asks to try later (4xx), and `NotDone::refusal` when it does not take this letter (5xx): that is tried once more after an hour and then given up. While a mail server is away each recovery finds that out by itself; at most 8 of a copy's 32 places go to lines that failed.
 
 ## Done when
 

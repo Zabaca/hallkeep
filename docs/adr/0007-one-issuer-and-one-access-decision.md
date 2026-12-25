@@ -52,9 +52,17 @@ Nine login servers published 309 security advisories in three years. The largest
 
 ## Amended 2026-12-25: a sign-in to an app rests on an admission
 
-- **Someone can begin sign-ins without number, and whoever takes their access away may not wait for that.** So one row for a member and an app, the **admission**, says that they were let in. It is made at their first sign-in there and removed when they lose access, and every sign-in names the one it rests on.
+- **Someone can begin sign-ins without number, and whoever takes their access away may not wait for that.** So one row for a member and an app, the **admission**, says that they were let in. It is made at their first sign-in there and ended when they lose access, and every sign-in names the one it rests on.
+- **What a change costs depends on whom it touches, and not on how large the organization is.** So each change that can take access away says what it takes: a grant, a group, a member's place in one, a role of an app. The database ends the admissions that rested on that and on nothing else. The type that such a change works with asks for it, so that none can be written that forgets.
+- **What concerns everybody at an app is one row.** An admission rests on a **ground**, which the app and its being open to the organization make together. When the app is turned off, removed or closed to the organization, that ground is gone, and every admission on it is worth nothing at that moment. An app that is turned on again, or opened again, has a new ground.
 - **A sign-in whose admission is gone is over at once,** whatever its own row says. With access given back, the next sign-in makes another admission, so what was over stays over. Whoever reads a sign-in asks `sign_in_is_over` or `decide_again`, never `ended_at` alone.
-- **Whoever begins a sign-in and whoever takes access away hold the same lock,** so that one of them sees what the other did.
+- **Whoever begins a sign-in and whoever takes access away hold the same lock,** so that one of them sees what the other did. It is the lock of the one grant, role, group or place in a group, so nobody else who opens an app waits.
 - **The ends are written down after the answer,** by a job from the same transaction, 500 at a time. The apps are told from there.
-- **A session has at most 50 open sign-ins to one app.** The oldest gives way.
+- **A session has at most 500 open sign-ins to one app, and 50 more that the app never took up,** because it did not exchange the code. The oldest of the same kind gives way. Any page can have a browser begin sign-ins that nobody finishes, and those may not cost anybody the one they work with.
+
+## Amended 2026-12-25: how an app is told
+
+- **An app that answers is there, whatever it says.** What it refuses is asked about once more after an hour and then given up, and holds up nothing else. Only silence (no connection, no answer in time, or an answer that says that something is wrong with the app or that it is asked too much) has all that goes there wait, a quarter of an hour at most.
+- **Nothing is given up before it was tried.** What an app was silent about is given up after a day.
+- **An app is told where it wants to be told by then,** and not where it was when the sign-in ended. What was known at that time counts only when the app is gone.
 - **What nobody ended is removed too:** once a sign-in can lead to nothing any more, upkeep takes it away, in portions.
