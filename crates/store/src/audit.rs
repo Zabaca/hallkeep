@@ -26,7 +26,8 @@ impl Tx<InOrganization> {
     }
 
     /// Writes in the log of another organization what this one did to it, such as closing an app
-    /// that its people use. It is told that it happened and not who did it, nor by which key: those
+    /// that its people use, and tells the apps of the sign-ins that it ended there, so it comes after
+    /// what ends them. The other one is told that it happened and not who did it, nor by which key: those
     /// are this one's.
     pub(crate) async fn record_there(
         mut self,
@@ -37,6 +38,8 @@ impl Tx<InOrganization> {
         let word = std::mem::take(&mut self.word);
         let mut other = self.in_organization(there).await?;
         other.record(Actor::System, event).await?;
+        // The end of the change itself sees only this organization's sign-ins.
+        other.tell_apps_of_ends().await?;
         let mut back = other.in_organization(here).await?;
         back.word = word;
         Ok(back)

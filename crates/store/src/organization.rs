@@ -233,11 +233,11 @@ impl Organizations for Store {
                 role: role.name.clone(),
             };
             tx.record(by.actor(), &event).await?;
-            // The access that was given with it there goes as well.
+            tx.delete_app_role(id, role.id).await?;
+            // The access that was given with it there went as well.
             for (there, _) in others {
                 tx = tx.record_there(there, &event).await?;
             }
-            tx.delete_app_role(id, role.id).await?;
             Ok((tx, role))
         })
         .await

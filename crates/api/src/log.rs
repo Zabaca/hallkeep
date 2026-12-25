@@ -288,7 +288,11 @@ impl From<Entry> for EntryShown {
             ActorKind::System
                 if matches!(
                     event,
-                    Some(Event::AppOfferAnswered { .. } | Event::AppClosedTo { .. })
+                    Some(
+                        Event::AppOfferAnswered { .. }
+                            | Event::AppClosedTo { .. }
+                            | Event::AppRoleRemoved { .. }
+                    )
                 ) =>
             {
                 "The other organization"

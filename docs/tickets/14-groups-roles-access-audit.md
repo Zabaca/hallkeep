@@ -18,3 +18,45 @@
 ## Done when
 
 A property test holds "who can open this app" against `decide_access` for random organizations and they never differ. The walking tests cover each new route.
+
+## Result
+
+**Built**
+
+- *The organization and its rules:* `GET` and `PATCH` on the organization and on `rules`. They share one version. Rules that nobody can meet, that the session of whoever makes them does not meet, or that no owner has the means for are refused with the reason and what to do first.
+- *Roles inside Hallkeep* are given and taken with `people/{person}/roles`. What each may do is `docs/roles.md`, made from `core/src/roles.rs`; a test fails when it is not what the code allows.
+- *An app's own roles:* list, add, change and remove, and access is given with one. Removing a role removes the access given with it, in every organization the app is open to, and those are told in their log.
+- *Who can open this app* (`apps/{app}/people`) and *what can this person open* (`people/{person}/apps`), each with the access it comes through or the reason why not. Both call `judge_opening`, which is `decide_access` asked with a session in which everything was just proven. The query only fetches rows; it leaves nobody out for a reason of its own.
+- *Opening an app to another organization:* offer, accept, refuse, close, and give up from the other side. Both logs tell it. The other side is named there only as "The other organization", without who it was.
+- *The audit log* filters by reference too, and `audit-log/export` streams it as JSON lines, 1000 entries read at a time. When it goes wrong in the middle the connection is cut, and the command then removes its file. Old entries go by themselves within the hour.
+- *Groups* can be changed, with an outside id. The apps page links to an app's launch address.
+- *The command* has all of it: `organization`, `rules`, `app-role`, `offer`, `app opened-to|close|from-others|give-up`, `access who|what`, `access grant --role`, `group change`, `person give-role|take-role`, `audit --reference|--export`.
+- *Migration 0010:* an id for an offer, what the two sides of an opened app are called, the right to give one up, and the log's time.
+
+**Measured** with 5000 people, 200 groups and 300 apps, in a debug build on a busy machine, each once: a page of who can open an app 44 ms, only those who can 39 ms, the three who cannot, at the very end, 133 ms, one person by name 15 ms; the apps of one person 13 ms.
+
+**Tested**
+
+- `core`: for random rows, what `judge_opening` says is what the decision says. `store`: the same through the database, from both sides, for four random installations, with every reason but `disabled` among the answers.
+- Every pair of roles, for giving, taking, ending a membership and making a key, about others and oneself. Twelve rounds of twelve changes at once from two stores: one owner was always left.
+- An offer taken back while it is accepted, 25 times: it always ended closed.
+- Every route as organization B on the ids of A, and every change in the walk through the changes.
+
+**Decided here**
+
+- *An organization is offered an app by its id,* which someone there has to pass on. An id that does not exist is told as such. Its name is told only once it has said yes.
+- *What the lists do not tell:* that a person is disabled in the whole installation, or how they sign in. That is the operator's or their own (ADR 0002), so a disabled person is listed as if they were not.
+- *A change of the rules asks two things.* The session it is made with has to meet them, and unless an owner makes it that way, one owner who is not disabled needs the means: a passkey, or a password or a proven address, with a second step where one is asked for. An outside login counts for nobody until 44. A key has no session, so for a key only the second is asked. Without any owner there is none to shut out.
+- *Rules of which something cannot be read* are replaced whole or not at all. They do not stop other settings from being changed; rules that nobody can meet do (`rules_first`).
+- *The log is kept from 30 to 3660 days.* New organizations begin with 365, and those that are there keep what they had.
+- *The own organization is one of those an app is open to.* Closing the app to it is allowed, and giving access then says `not_open_here`.
+- *A short name that several opened apps share* is refused with `several_apps`; an app of one's own goes first.
+
+**Left**
+
+- **An app is not told which organization someone came through.** The spec asks for it, the claim is not in `oidc`, and no ticket has it. Until then an app that is open to several organizations tells their people apart only by who they are. `offer_app` says so in its description.
+- Whether the apps are told of sign-ins in *other* organizations rests on 11: closing an app calls `tell_before_removal`, and removing a role calls `tell_apps_of_ends` in each organization that lost access by it (`record_there`). No test sees yet that it is called there, since nothing is told until 11.
+- How many people a change of the rules would shut out is not told (24 shows it).
+- An admin can shorten the log to 30 days. The entry that says so stays for those.
+- `last_owner` and `rules_shut_out_owners` let an admin learn a little about the owners: whether another one can act, and whether one has what the rules ask for.
+- A second organization still has no command, so the test of the command makes one in the database.

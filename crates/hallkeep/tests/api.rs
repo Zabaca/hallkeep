@@ -2674,6 +2674,12 @@ async fn an_app_is_opened_to_another_organization_by_an_offer_and_a_yes() {
     let person = b.member.membership;
     let what = format!("{THERE}/people/{person}/apps?opens=true&search=notes");
     assert_eq!(list(&what, &theirs).await.len(), 1);
+    // A role that goes takes what they gave with it, so they are told.
+    let roles = format!("{APPS}/notes/roles");
+    api.post(&roles, json!({ "name": "writer" }), &ours)
+        .await
+        .good();
+    api.delete(&format!("{roles}/writer"), &ours).await.good();
 
     let closed = api
         .delete(&format!("{served}/{}", b.organization), &ours)
@@ -2722,7 +2728,12 @@ async fn an_app_is_opened_to_another_organization_by_an_offer_and_a_yes() {
 
     // Both logs tell it, and neither who it was on the other side.
     let told = async |here: &str, by: &As| {
-        let kinds = ["app_offered", "app_offer_answered", "app_closed_to"];
+        let kinds = [
+            "app_offered",
+            "app_offer_answered",
+            "app_closed_to",
+            "app_role_removed",
+        ];
         let mut said = Vec::new();
         for kind in kinds {
             for entry in list(&format!("{here}/audit-log?kind={kind}"), by).await {
@@ -2739,8 +2750,8 @@ async fn an_app_is_opened_to_another_organization_by_an_offer_and_a_yes() {
         let other_did = said
             .iter()
             .filter(|one| one.starts_with("The other organization "));
-        // Three answers and giving up on the one side, and closing on the other.
-        let expected = if here == HERE { (8, 4) } else { (5, 1) };
+        // Three answers and giving up on the one side, and closing and the role on the other.
+        let expected = if here == HERE { (9, 4) } else { (6, 2) };
         assert_eq!((said.len(), other_did.count()), expected, "{said:#?}");
         let log = api.get(&format!("{here}/audit-log?limit=200"), by).await;
         let keys = format!(
