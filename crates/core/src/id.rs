@@ -80,6 +80,10 @@ shown_id!(MembershipId);
 shown_id!(GroupId);
 shown_id!(RoleId);
 shown_id!(AppId);
+shown_id!(
+    /// An app that is offered to another organization.
+    OfferId
+);
 shown_id!(AppSessionId);
 shown_id!(AgentId);
 shown_id!(

@@ -12,8 +12,8 @@ use time::OffsetDateTime;
 use crate::{
     AccessId, Acting, AgentId, AppId, ApprovalFailure, Change, Entry, EntryFilter, EntryId,
     ExplainFailure, FrontCheckFailure, GroupId, InvitationFailure, KeyId, MailFailure,
-    MembershipId, Named, NewGroup, NotAllowed, OrganizationFailure, OrganizationId, PlanFailure,
-    Role, Session, Storage,
+    MembershipId, Method, Named, NewGroup, NotAllowed, OrganizationFailure, OrganizationId,
+    PlanFailure, Role, RoleId, Session, Storage,
 };
 
 /// How something is pointed at: by its id, or by the short name it has in its organization.
@@ -229,6 +229,22 @@ impl Setter<'_> {
 
     pub fn switch(&mut self, field: &str, now: &mut bool, becomes: Option<bool>) {
         self.set(field, now, becomes.as_ref(), bool::to_string);
+    }
+
+    pub fn number(&mut self, field: &str, now: &mut u16, becomes: Option<u16>) {
+        self.set(field, now, becomes.as_ref(), u16::to_string);
+    }
+
+    pub fn methods(
+        &mut self,
+        field: &str,
+        now: &mut BTreeSet<Method>,
+        becomes: &Option<BTreeSet<Method>>,
+    ) {
+        self.set(field, now, becomes.as_ref(), |methods| {
+            let methods: Vec<_> = methods.iter().map(|method| method.as_str()).collect();
+            methods.join(", ")
+        });
     }
 
     pub fn list(&mut self, field: &str, now: &mut Vec<String>, becomes: &Option<Vec<String>>) {
@@ -549,11 +565,13 @@ pub trait Management: Storage<Error: Into<Failure>> {
         page: Page<AccessId>,
     ) -> impl Future<Output = Result<Listed<Grant>, Self::Error>> + Send;
 
+    /// The app can be another organization's that is open to this one. `role` is one of the app's.
     fn grant(
         &self,
         by: &Acting,
         app: &Ref<AppId>,
         to: &Holder<MembershipId, Ref<GroupId>>,
+        role: Option<&Ref<RoleId>>,
         once: Option<&Once>,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Made<Grant>, Self::Error>> + Send;

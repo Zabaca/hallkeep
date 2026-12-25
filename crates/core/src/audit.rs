@@ -194,10 +194,16 @@ pub enum Event {
     AccessGiven {
         app: Mention<AppId>,
         to: Holder<Named<MembershipId>, Mention<GroupId>>,
+        /// The role in the app that came with it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<String>,
     },
     AccessTaken {
         app: Mention<AppId>,
         from: Holder<Named<MembershipId>, Mention<GroupId>>,
+        /// The role in the app that came with it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<String>,
     },
 
     AgentAdded {
@@ -833,13 +839,23 @@ mod tests {
                 Event::AccessGiven {
                     app: app.clone(),
                     to: Holder::Group(group.clone()),
+                    role: None,
                 },
                 json!({ "kind": "access_given", "app": wiki, "to": { "group": staff } }),
+            ),
+            (
+                Event::AccessGiven {
+                    app: app.clone(),
+                    to: Holder::Group(group.clone()),
+                    role: Some("editor".to_owned()),
+                },
+                json!({ "kind": "access_given", "app": wiki, "to": { "group": staff }, "role": "editor" }),
             ),
             (
                 Event::AccessTaken {
                     app: app.clone(),
                     from: Holder::Person(member.clone()),
+                    role: None,
                 },
                 json!({ "kind": "access_taken", "app": wiki, "from": { "person": robin } }),
             ),

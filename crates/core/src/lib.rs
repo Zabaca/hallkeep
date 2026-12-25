@@ -114,7 +114,7 @@ mod waiting;
 pub use access::{
     AccessRows, AccessStorage, AppRow, AppSessionRows, Choice, Decision, FullySignedIn, Granted,
     MembershipRow, Missing, OrganizationRow, Place, Reason, Refused, decide_access, decide_again,
-    decide_fully_signed_in, decide_inside,
+    decide_fully_signed_in, decide_inside, judge_opening,
 };
 pub use audit::{Actor, Change, Entry, EntryActor, EntryFilter, Event, Named, RequestFault, Word};
 pub use id::*;

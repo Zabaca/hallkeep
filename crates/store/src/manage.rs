@@ -6,8 +6,8 @@ use hallkeep_core::{
     AccessId, Acting, Actor, AgentId, App, AppChange, AppId, Entry, EntryFilter, EntryId, Event,
     Failure, Grant, GrantFilter, Group, GroupId, Holder, Key, KeyId, Listed, MOST_KEYS,
     MOST_KEYS_OF_AGENT, Made, Management, Member, MemberFilter, MembershipId, Mention, Named,
-    NewApp, NewGroup, NewKey, NotAllowed, ONCE_LASTS, Once, OrganizationId, Page, Permission, Ref,
-    Role, Session, Thing, Through, Whoami, Words,
+    NewApp, NewGroup, NewKey, NotAllowed, ONCE_LASTS, Once, OrganizationFailure, OrganizationId,
+    Page, Permission, Ref, Role, RoleId, Session, Thing, Through, Whoami, Words,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -21,6 +21,12 @@ use crate::{Store, access};
 impl From<Failure> for Error {
     fn from(failure: Failure) -> Self {
         Self::Management(failure)
+    }
+}
+
+impl From<OrganizationFailure> for Error {
+    fn from(failure: OrganizationFailure) -> Self {
+        Failure::Organization(failure).into()
     }
 }
 
@@ -498,6 +504,12 @@ impl Management for Store {
     async fn remove_app(&self, by: &Acting, app: &Ref<AppId>, version: Option<i64>) -> Result<App> {
         self.take_away(by, Permission::ManageApps, |mut tx, _| async move {
             let app = tx.app_to_change(app, version).await?;
+            // Its people there lose it as well.
+            for (there, organization) in tx.others_served(app.id).await? {
+                let app = app_named(&app);
+                let event = Event::AppClosedTo { app, organization };
+                tx = tx.record_there(there, &event).await?;
+            }
             tx.delete_app(app.id).await?;
             let event = Event::AppRemoved {
                 app: app_named(&app),
@@ -549,6 +561,7 @@ impl Management for Store {
         by: &Acting,
         app: &Ref<AppId>,
         to: &Holder<MembershipId, Ref<GroupId>>,
+        role: Option<&Ref<RoleId>>,
         once: Option<&Once>,
         now: OffsetDateTime,
     ) -> Result<Made<Grant>> {
@@ -558,7 +571,14 @@ impl Management for Store {
                 let grant = tx.grant(AccessId::from_uuid(id)).await;
                 return Ok((tx, before(grant)?));
             }
-            let app = tx.app(app).await?;
+            let app = tx.app_here(app).await?;
+            if app.serves.is_empty() {
+                return Err(OrganizationFailure::NotOpenHere.into());
+            }
+            let role = match role {
+                Some(role) => Some(tx.app_role(app.name.id, role).await?),
+                None => None,
+            };
             let to = match to {
                 Holder::Person(person) => {
                     tx.person_now(*person).await?;
@@ -566,11 +586,13 @@ impl Management for Store {
                 }
                 Holder::Group(group) => Holder::Group(tx.group(group).await?.id),
             };
-            tx.create_grant(id, app.id, &to).await?;
+            tx.create_grant(id, app.name.id, &to, role.as_ref().map(|role| role.id))
+                .await?;
             let grant = tx.grant(id).await?;
             let event = Event::AccessGiven {
-                app: app_named(&app),
+                app: app.name,
                 to: grant.to.clone(),
+                role: role.map(|role| role.name),
             };
             tx.record(by.actor(), &event).await?;
             Ok((tx, Made::Now(grant)))
@@ -587,6 +609,7 @@ impl Management for Store {
             let event = Event::AccessTaken {
                 app: grant.app.clone(),
                 from: grant.to.clone(),
+                role: grant.role.clone(),
             };
             tx.record(by.actor(), &event).await?;
             Ok((tx, grant))
@@ -874,7 +897,7 @@ pub(crate) mod tests {
         walk.did("new_app_secret", done).await;
         let done = store.remove_grant(by, access).await;
         walk.did("remove_grant", done).await;
-        let done = store.grant(by, &app_ref, &to, None, now).await;
+        let done = store.grant(by, &app_ref, &to, None, None, now).await;
         walk.did("grant", done).await;
         let done = store.remove_from_group(by, &group, person).await;
         walk.did("remove_from_group", done).await;

@@ -1,13 +1,16 @@
 //! Apps with their connections. `Tx::app` and `Tx::apps` see those that belong to the organization, and
 //! not those of others that are open to it.
 
-use hallkeep_core::{App, AppId, Failure, Listed, NewApp, OidcConnection, Page, Ref, Thing, Words};
+use hallkeep_core::{
+    App, AppId, AppRow, Failure, Listed, NewApp, OidcConnection, OrganizationFailure,
+    OrganizationId, Page, Ref, Thing, Words,
+};
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 use time::OffsetDateTime;
 
 use crate::error::Result;
-use crate::manage::{id_and_name, listed, missing, rows_of};
+use crate::manage::{id_and_name, listed, mention, missing, rows_of};
 use crate::scope::{InOrganization, Tx};
 
 /// $1 is the organization.
@@ -82,6 +85,44 @@ impl Tx<InOrganization> {
             .fetch_optional(self.connection())
             .await?;
         read(&row.ok_or(missing(Thing::App))?)
+    }
+
+    /// An app that the organization's people can be given access to: its own, or one of another
+    /// organization that is open to it. With a short name its own goes first.
+    pub(crate) async fn app_here(&mut self, app: &Ref<AppId>) -> Result<AppRow> {
+        let (id, name) = id_and_name(app, AppId::as_uuid);
+        let rows = sqlx::query(
+            "SELECT a.id, a.name::text, a.title::text, a.disabled_at, a.organization_id AS owner,
+                s.app_id IS NOT NULL AS open
+            FROM apps a LEFT JOIN app_organizations s
+                ON s.app_id = a.id AND s.served_organization_id = $1
+            WHERE (a.organization_id = $1 OR s.app_id IS NOT NULL) AND (a.id = $2 OR a.name = $3)
+            ORDER BY a.organization_id <> $1, a.id LIMIT 2",
+        )
+        .bind(self.organization())
+        .bind(id)
+        .bind(name)
+        .fetch_all(self.connection())
+        .await?;
+        let mut rows = rows.iter().map(|row| self.read_here(row));
+        let first = rows.next().ok_or(missing(Thing::App))??;
+        if rows.next().is_some() && first.owner.as_uuid() != self.organization() {
+            return Err(OrganizationFailure::SeveralApps.into());
+        }
+        Ok(first)
+    }
+
+    /// Reads `id`, `name`, `title`, `disabled_at`, `owner`, and `open`, which is whether the app is
+    /// open to this organization.
+    pub(crate) fn read_here(&self, row: &PgRow) -> Result<AppRow> {
+        let open: bool = row.try_get("open")?;
+        let here = OrganizationId::from_uuid(self.organization());
+        Ok(AppRow {
+            name: mention(row, ["id", "name", "title"], AppId::from_uuid)?,
+            owner: OrganizationId::from_uuid(row.try_get("owner")?),
+            disabled_at: row.try_get("disabled_at")?,
+            serves: open.then_some(here).into_iter().collect(),
+        })
     }
 
     /// The app, which nobody else can change until this transaction ends. `version` is the one that is

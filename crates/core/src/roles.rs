@@ -325,6 +325,77 @@ mod tests {
     use super::*;
     use crate::MembershipId;
 
+    /// What each permission is for, in the words of `docs/roles.md`.
+    fn words(permission: Permission) -> &'static str {
+        match permission {
+            Permission::Read => {
+                "See the organization, its people, groups, apps, access, agents and sign-in rules"
+            }
+            Permission::ReadAuditLog => "Read and export the audit log",
+            Permission::StartRecovery => {
+                "Start a recovery for someone who cannot sign in, without seeing the link"
+            }
+            Permission::ChangeOrganization => "Change the settings and the sign-in rules",
+            Permission::ManagePeople => {
+                "Invite people, end memberships, and give and take roles up to their own"
+            }
+            Permission::ManageGroups => "Add, change and remove groups and who is in them",
+            Permission::ManageApps => {
+                "Add, change and remove apps and their roles, and open them to other organizations"
+            }
+            Permission::ManageAccess => "Give and take access to apps",
+            Permission::ManageAgents => "Make and end keys for agents, up to their own role",
+        }
+    }
+
+    /// `docs/roles.md` is what the code allows. `HALLKEEP_WRITE=1` writes it.
+    #[test]
+    fn the_table_of_roles_is_committed() {
+        let mut roles = Role::ALL;
+        roles.reverse();
+        let names: Vec<_> = roles.iter().map(|role| role.as_str()).collect();
+        let mut made = format!(
+            "# What each role may do
+
+This is made from `crates/core/src/roles.rs` by `HALLKEEP_WRITE=1 cargo test -p hallkeep-core table_of_roles`.
+
+These are the roles inside Hallkeep. A role in an app is the app's own and means nothing here, whatever it is called. Everyone in an organization is at least a member, who opens the apps they were given access to and sees nothing else. What people do with their own sign-in methods and sessions takes no role.
+
+| | {} |
+|---|{}
+",
+            names.join(" | "),
+            "---|".repeat(names.len())
+        );
+        for permission in Role::Owner.permissions() {
+            let marks = roles.map(|role| if role.may(*permission) { "yes" } else { "" });
+            made += &format!("| {} | {} |\n", words(*permission), marks.join(" | "));
+        }
+        for (what, may) in [(
+            "Give or take a role, end a membership, or make or end a key",
+            Permission::ManagePeople,
+        )] {
+            let up_to = roles.map(|role| {
+                let all = Role::ALL.into_iter();
+                let highest = all
+                    .filter(|other| role.may(may) && role.reaches(*other))
+                    .max();
+                highest.map_or(String::new(), |other| format!("up to {}", other.as_str()))
+            });
+            made += &format!("| {what} | {} |\n", up_to.join(" | "));
+        }
+        made += "\nNobody gives, takes or changes a role above their own, whoever it is about and by whichever way: directly, through a group, or with a key. What concerns someone with a higher role is out of reach as a whole. The last owner who can act cannot be removed, nor lose the role.\n";
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/roles.md");
+        if std::env::var_os("HALLKEEP_WRITE").is_some() {
+            std::fs::write(&file, &made).unwrap();
+        }
+        let committed = std::fs::read_to_string(&file).unwrap_or_default();
+        assert!(
+            committed == made,
+            "docs/roles.md is not what the code allows. Run HALLKEEP_WRITE=1 cargo test -p hallkeep-core table_of_roles"
+        );
+    }
+
     #[test]
     fn a_higher_role_may_do_all_that_a_lower_one_may() {
         for pair in Role::ALL.windows(2) {

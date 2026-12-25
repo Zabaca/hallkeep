@@ -5,15 +5,15 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{
-    Acting, Actor, Event, MembershipId, Named, NotAllowed, Permission, PersonId, Role, RoleChange,
-    Standing, Through,
+    Acting, Actor, Event, MembershipId, Named, NotAllowed, OrganizationFailure, Permission,
+    PersonId, Role, RoleChange, Standing, Through,
 };
 use sqlx::Row;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::access::role;
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, Taken};
 use crate::manage::{Judged, TakingAway};
 use crate::scope::{InOrganization, Tx};
 use crate::sessions::{hold, open_now};
@@ -43,9 +43,16 @@ impl Tx<InOrganization> {
         .bind(to.as_uuid())
         .bind(role.as_str())
         .execute(self.connection())
-        .await?;
+        .await;
+        let given = given.map_err(|error| match error.into() {
+            Error::Taken(Taken::MemberRole) => OrganizationFailure::AlreadyHasRole.into(),
+            other => other,
+        })?;
+        if given.rows_affected() == 0 {
+            return Err(Error::Reference);
+        }
         let to = whom.name;
-        self.done(given.rows_affected(), by, &Event::RoleGiven { to, role })
+        self.record(by.actor(), &Event::RoleGiven { to, role })
             .await
     }
 
@@ -67,8 +74,11 @@ impl Tx<InOrganization> {
         .bind(role.as_str())
         .execute(self.connection())
         .await?;
+        if taken.rows_affected() == 0 {
+            return Err(OrganizationFailure::RoleNotHeld.into());
+        }
         let from = whom.name;
-        self.done(taken.rows_affected(), by, &Event::RoleTaken { from, role })
+        self.record(by.actor(), &Event::RoleTaken { from, role })
             .await
     }
 
@@ -174,22 +184,29 @@ impl Tx<InOrganization> {
     /// Whether anyone but this member is an owner who can still act as one. That someone is disabled
     /// is for the operator to know, so here it shows in nothing but this.
     async fn has_other_owner(&mut self, id: MembershipId) -> Result<bool> {
-        let others: Vec<Uuid> = sqlx::query_scalar(
+        Ok(!self.owners(Some(id)).await?.is_empty())
+    }
+
+    /// The owners who are not disabled, but for one. Nobody is told who these are.
+    pub(crate) async fn owners(&mut self, but: Option<MembershipId>) -> Result<Vec<PersonId>> {
+        let owners: Vec<Uuid> = sqlx::query_scalar(
             "SELECT m.person_id FROM memberships m
             JOIN membership_roles h ON h.organization_id = m.organization_id AND h.membership_id = m.id
             JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
-            WHERE m.organization_id = $1 AND m.id <> $2 AND m.ended_at IS NULL AND r.key = 'owner'",
+            WHERE m.organization_id = $1 AND m.id IS DISTINCT FROM $2 AND m.ended_at IS NULL
+                AND r.key = 'owner'",
         )
         .bind(self.organization())
-        .bind(id.as_uuid())
+        .bind(but.map(MembershipId::as_uuid))
         .fetch_all(self.connection())
         .await?;
-        for other in others {
-            if self.is_enabled(PersonId::from_uuid(other)).await? {
-                return Ok(true);
+        let mut enabled = Vec::new();
+        for owner in owners.into_iter().map(PersonId::from_uuid) {
+            if self.is_enabled(owner).await? {
+                enabled.push(owner);
             }
         }
-        Ok(false)
+        Ok(enabled)
     }
 
     async fn is_enabled(&mut self, person: PersonId) -> Result<bool> {
@@ -224,13 +241,6 @@ impl Tx<InOrganization> {
                 .map(|name| role(name))
                 .collect::<Result<_, _>>()?,
         }))
-    }
-
-    async fn done(&mut self, rows: u64, by: &Acting, event: &Event) -> Result<()> {
-        if rows == 0 {
-            return Err(Error::Reference);
-        }
-        self.record(by.actor(), event).await
     }
 }
 
@@ -378,11 +388,15 @@ mod tests {
             (b.member.membership, End, Error::Reference),
             (a.ended.membership, Give(Role::Admin), Error::Reference),
             (a.ended.membership, End, Error::Reference),
-            (a.member.membership, Take(Role::Admin), Error::Reference),
+            (
+                a.member.membership,
+                Take(Role::Admin),
+                OrganizationFailure::RoleNotHeld.into(),
+            ),
             (
                 a.member.membership,
                 Give(Role::Member),
-                Error::Taken(crate::Taken::MemberRole),
+                OrganizationFailure::AlreadyHasRole.into(),
             ),
         ] {
             assert_eq!(change(store, org, &by, to, what).await, Err(refused));
