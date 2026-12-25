@@ -17,6 +17,7 @@ mod key_ring;
 mod keys;
 mod links;
 mod mail;
+mod outgoing;
 mod owner_key;
 mod pages;
 mod proxies;

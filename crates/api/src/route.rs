@@ -16,6 +16,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::{Acting, Once, Page, Permission, Ref, Thing, Words};
+use hallkeep_keys::KeyRing;
 use serde::Serialize;
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
@@ -267,6 +268,7 @@ impl<S: Storage> Route<S> {
         let version = self.version(&parts)?;
         let call = Call {
             storage: app.storage.clone(),
+            ring: app.ring.clone(),
             by,
             issuer,
             names: names.clone(),
@@ -459,6 +461,9 @@ async fn read_body(parts: &Parts, body: Body) -> Result<Map<String, Value>, Prob
 /// A request that may be done, as a handler gets it.
 pub struct Call<S> {
     pub storage: S,
+    /// For what is kept sealed, such as the password of a mail server.
+    #[allow(dead_code, reason = "ticket 13 seals with it")]
+    pub ring: Arc<KeyRing>,
     pub by: Acting,
     pub issuer: Arc<str>,
     names: BTreeMap<String, String>,

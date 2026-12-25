@@ -24,6 +24,7 @@ use hallkeep_core::{
     AccessStorage, Approvals, Explains, FrontChecks, Installation, Invitations, KeyStorage,
     Mailing, Management, Means, Organizations, Plans, Sessions, SignIns, Tries,
 };
+use hallkeep_keys::KeyRing;
 use tower_http::catch_panic::CatchPanicLayer;
 
 mod access;
@@ -98,6 +99,8 @@ impl<S> Storage for S where
 /// What every request has.
 struct App<S> {
     storage: S,
+    /// For what is kept sealed.
+    ring: Arc<KeyRing>,
     /// Read once: it never changes after setup.
     issuer: OnceLock<Arc<str>>,
     limiter: limits::Limiter,
@@ -159,9 +162,10 @@ fn names() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
 }
 
 /// Everything under `/api`.
-pub fn routes<S: Storage>(storage: S) -> Router {
+pub fn routes<S: Storage>(storage: S, ring: Arc<KeyRing>) -> Router {
     let app = Arc::new(App {
         storage,
+        ring,
         issuer: OnceLock::new(),
         limiter: limits::Limiter::default(),
     });

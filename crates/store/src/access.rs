@@ -519,8 +519,13 @@ mod tests {
 
         // The rules of today hold for a sign-in of before.
         let at_a = vec![place(a, &a.member)];
+        // It was two hours ago. Nothing but a test can say so of one that is there.
+        let earlier = "ALTER TABLE app_sessions DISABLE TRIGGER USER;
+            UPDATE app_sessions SET auth_time = now() - interval '2 hours';
+            ALTER TABLE app_sessions ENABLE TRIGGER USER";
+        database.run(earlier).await;
         for (rules, missing) in [
-            (r#"{"longest_hours":0}"#, Missing::SignIn),
+            (r#"{"longest_hours":1}"#, Missing::SignIn),
             (
                 r#"{"methods":["outside_login"]}"#,
                 Missing::Method(BTreeSet::from([Method::OutsideLogin])),

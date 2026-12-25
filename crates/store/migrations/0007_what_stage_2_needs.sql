@@ -161,6 +161,14 @@ CREATE POLICY operator_changes ON person_emails FOR UPDATE USING (scope_purpose(
 -- 14, groups, roles, access and the audit log -----------------------------------------------------
 
 -- Where the page with a person's apps leads.
+-- Rules that nobody can meet are refused whoever saves them (`Rules::fault` in `core` says which).
+-- They would shut the organization, its owners included.
+ALTER TABLE organizations ADD CONSTRAINT rules_can_be_met CHECK (
+    (rules -> 'methods') IS DISTINCT FROM '[]'::jsonb
+    AND (rules -> 'idle_minutes') IS DISTINCT FROM '0'::jsonb
+    AND (rules -> 'longest_hours') IS DISTINCT FROM '0'::jsonb
+);
+
 ALTER TABLE apps ADD COLUMN launch_address text
     CHECK (length(launch_address) <= 2000 AND launch_address ~ '^https?://');
 

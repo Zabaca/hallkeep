@@ -12,7 +12,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use hallkeep_keys::KeysNow;
+use hallkeep_keys::{KeyRing, KeysNow};
 use hallkeep_signin::{Problem, PublicAddress};
 use hallkeep_store::Store;
 use hyper::server::conn::http1;
@@ -57,19 +57,25 @@ pub fn router(
     address: PublicAddress,
     set_up: Arc<Notify>,
     keys: KeysNow,
+    ring: Arc<KeyRing>,
     limits: Limits,
 ) -> Router {
     let health = Router::new()
         .route("/healthz", get(async || health(true)))
         .route("/readyz", get(ready))
         .with_state(store.clone());
-    let pages = hallkeep_signin::routes(store.with_patience(PAGE_PATIENCE), address, set_up);
+    let pages = hallkeep_signin::routes(
+        store.with_patience(PAGE_PATIENCE),
+        address,
+        set_up,
+        ring.clone(),
+    );
     let apps = hallkeep_oidc::routes(store.with_patience(PAGE_PATIENCE), Drawn, keys.clone());
     let front_check =
         hallkeep_front_check::routes(store.with_patience(PAGE_PATIENCE), keys.clone());
     let mcp = hallkeep_mcp::routes(store.clone(), keys);
     let console = hallkeep_console::routes(store.with_patience(PAGE_PATIENCE));
-    let api = hallkeep_api::routes(store.clone());
+    let api = hallkeep_api::routes(store.clone(), ring);
     let all = health
         .merge(pages)
         .merge(apps)
@@ -261,7 +267,8 @@ mod tests {
     /// Everything, before there are any signing keys.
     fn whole(store: &Store, limits: Limits) -> Router {
         let (_, keys) = tokio::sync::watch::channel(None);
-        router(store, address(), Arc::default(), keys, limits)
+        let ring = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
+        router(store, address(), Arc::default(), keys, ring.into(), limits)
     }
 
     /// More requests than there are connections to the database, all of them given up on, and

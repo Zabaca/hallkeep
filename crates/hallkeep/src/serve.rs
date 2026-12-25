@@ -22,6 +22,7 @@ use crate::jobs;
 use crate::keys::Opened;
 use crate::links::{about_setup_link, new_setup_link};
 use crate::mail::Mailer;
+use crate::outgoing::Outgoing;
 use crate::proxies::Proxies;
 use crate::server::{self, LIMITS};
 
@@ -61,10 +62,25 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         setup_link,
         proxies,
         mailer,
+        outgoing,
     } = started;
     let store = opened.store();
     let set_up = Arc::new(Notify::new());
-    let router = server::router(store, address, set_up.clone(), opened.keys(), LIMITS);
+    let router = server::router(
+        store,
+        address,
+        set_up.clone(),
+        opened.keys(),
+        opened.ring(),
+        LIMITS,
+    );
+    let work = jobs::With {
+        store: store.clone(),
+        ring: opened.ring(),
+        keys: opened.keys(),
+        mailer,
+        outgoing,
+    };
     tracing::info!(%listening, "Hallkeep has started.");
     // Not in the log, which is often kept, and sent elsewhere.
     if let Some(link) = setup_link {
@@ -74,7 +90,7 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         () = server::run(listener, router, LIMITS, proxies, told) => {}
         () = opened.keep_signing_keys(&set_up) => {}
         () = keep_clean(store) => {}
-        () = jobs::keep_doing(store, &mailer) => {}
+        () = jobs::keep_doing(&work) => {}
     }
     Ok(STOPPED.to_owned())
 }
@@ -89,6 +105,7 @@ struct Started {
     setup_link: Option<String>,
     proxies: Proxies,
     mailer: Mailer,
+    outgoing: Outgoing,
 }
 
 /// Everything that can keep Hallkeep from starting.
@@ -117,6 +134,7 @@ async fn start(config: ServeConfig) -> Result<Started, String> {
         setup_link,
         proxies: config.proxies,
         mailer: config.mailer,
+        outgoing: config.outgoing,
     })
 }
 

@@ -454,6 +454,11 @@ export interface components {
              * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
              */
             id: string;
+            /**
+             * @description Where the page with a person's apps leads. Without one the app is not on that page.
+             * @example https://grafana.example.com/
+             */
+            launch_address: string | null;
             /** @example grafana-prod */
             name: string;
             oidc: components["schemas"]["Oidc"];
@@ -494,6 +499,8 @@ export interface components {
          *     }
          */
         AppToAdd: {
+            /** @description Where the page with a person's apps leads. Without one the app is not on that page. */
+            launch_address?: string;
             /** @description Unique among the apps, for addresses, files and commands: small letters, digits and hyphens. */
             name: string;
             oidc: components["schemas"]["OidcToAdd"];
@@ -512,6 +519,8 @@ export interface components {
         AppToChange: {
             /** @description With false, nobody can sign in to it, and nothing else about it is lost. */
             enabled?: boolean;
+            /** @description Null takes the app off the page with a person's apps. */
+            launch_address?: string | null;
             /** @description Files and commands that use the old name no longer find it. */
             name?: string;
             oidc?: components["schemas"]["OidcToChange"];
@@ -519,33 +528,61 @@ export interface components {
         };
         /** @description What the entry is about, with the names of that time. Which of these are there depends on the kind. */
         AuditDetails: {
+            accepted?: boolean;
+            address?: string;
             agent?: components["schemas"]["Who"];
             /** @description What would have been right, when that is a list. */
             allowed?: string[];
             app?: components["schemas"]["Short"];
+            /**
+             * Format: uuid
+             * @description The id of the approval, and what was answered.
+             */
+            approval?: string;
+            approved?: boolean;
+            /** @description The organization that answered an offer, and what it said. */
+            by?: components["schemas"]["Short"];
             changes?: components["schemas"]["Changed"][];
+            /** Format: int32 */
+            count?: number;
             /**
              * Format: date-time
              * @description Until when the key was made to work.
              */
             expires_at?: string;
+            file?: string;
             /** @description Who lost the role or the access. */
             from?: components["schemas"]["Holding"];
             group?: components["schemas"]["Short"];
+            groups?: components["schemas"]["Short"][];
+            /**
+             * Format: uuid
+             * @description The id of the invitation, whom it is for, and what comes with it.
+             */
+            invitation?: string;
             /**
              * Format: uuid
              * @description The id of the key.
              */
             key?: string;
-            /** @description Who was put in the group or taken out of it, or whose membership ended. */
+            /** @description Who was put in the group or taken out of it, whose membership ended, or who it is about. */
             member?: components["schemas"]["Who"];
             organization?: components["schemas"]["Short"];
             /** @description Who the link was made for. */
             owner?: components["schemas"]["Who"];
+            /**
+             * Format: uuid
+             * @description The id of the plan, and the name of its file.
+             */
+            plan?: string;
             /** @description Why the app was refused. */
             reason?: string;
-            /** @description The role inside Hallkeep that was given or taken, or that the new agent has. */
-            role?: components["schemas"]["Role"];
+            /**
+             * @description The role inside Hallkeep that was given or taken, or that the new agent or the invitation has.
+             *     For what is done with an app's own roles, the name of that role.
+             * @example admin
+             */
+            role?: string;
             /** @description Those that the member had until then. */
             roles?: components["schemas"]["Role"][];
             /** @description What the app asked to be told of the person. */
@@ -559,6 +596,11 @@ export interface components {
             sign_in?: string | null;
             /** @description Who was given the role or the access. */
             to?: components["schemas"]["Holding"];
+            /**
+             * @description What was tried too often, and how many of the tries were not looked at.
+             * @example password
+             */
+            what?: string;
             /**
              * @description What was wrong with what an app sent, or why nobody was signed in.
              * @example redirect_address
@@ -575,6 +617,7 @@ export interface components {
          *         "kind": "agent",
          *         "name": "deploy-agent"
          *       },
+         *       "approval": null,
          *       "at": "2027-01-10T09:30:00Z",
          *       "details": {
          *         "app": {
@@ -584,7 +627,9 @@ export interface components {
          *         }
          *       },
          *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+         *       "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
          *       "kind": "app_added",
+         *       "plan": null,
          *       "reference": null,
          *       "sentence": "deploy-agent added the app Grafana."
          *     }
@@ -592,6 +637,12 @@ export interface components {
         AuditEntry: {
             /** @description Who did it, with the name they had then. */
             actor: components["schemas"]["Actor"];
+            /**
+             * Format: uuid
+             * @description The approval that a person gave for it.
+             * @example null
+             */
+            approval: string | null;
             /**
              * Format: date-time
              * @example 2027-01-10T09:30:00Z
@@ -604,11 +655,23 @@ export interface components {
              */
             id: string;
             /**
+             * Format: uuid
+             * @description The key that the agent used. The list of keys says who made it.
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61
+             */
+            key: string | null;
+            /**
              * @description A kind never changes its name, so programs can decide by it. Later versions add others.
              * @example app_added
              * @enum {string}
              */
-            kind: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed";
+            kind: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_started" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "mail_settings_changed" | "organization_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_changed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended";
+            /**
+             * Format: uuid
+             * @description The plan that this was a part of.
+             * @example null
+             */
+            plan: string | null;
             /**
              * @description What a person was shown to quote, when something went wrong for them.
              * @example null
@@ -642,7 +705,7 @@ export interface components {
          * @description Every code there is. A code never changes, so programs decide by it and not by the words.
          * @enum {string}
          */
-        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed";
+        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed";
         /** @description One thing that is wrong with what was sent. */
         Fault: {
             code: components["schemas"]["Code"];
@@ -709,7 +772,7 @@ export interface components {
             person: components["schemas"]["Who"];
         } | {
             group: components["schemas"]["Short"];
-        };
+        } | components["schemas"]["Short"];
         /** @description A key, without the secret itself. */
         Key: {
             agent: components["schemas"]["Who"];
@@ -843,7 +906,7 @@ export interface components {
              *       "manage_apps"
              *     ]
              */
-            permissions: ("read" | "read_audit_log" | "change_organization" | "manage_people" | "manage_groups" | "manage_apps" | "manage_access" | "manage_agents")[];
+            permissions: ("read" | "read_audit_log" | "start_recovery" | "change_organization" | "manage_people" | "manage_groups" | "manage_apps" | "manage_access" | "manage_agents")[];
             role: components["schemas"]["Role"] | null;
             /** @example Northwind Dental */
             title: string;
@@ -877,6 +940,16 @@ export interface components {
              * @example []
              */
             logout_addresses: string[];
+            /**
+             * @description Whether the app gets a refresh token when it asks for one (`offline_access`).
+             * @example false
+             */
+            offline_access: boolean;
+            /**
+             * @description Whether that token goes on working when the person signs out of Hallkeep.
+             * @example false
+             */
+            outlasts_sign_out: boolean;
             /** @example true */
             pkce_required: boolean;
             /**
@@ -891,6 +964,11 @@ export interface components {
              *     ]
              */
             redirect_addresses: string[];
+            /**
+             * @description Where the app is told that someone signed out, without their browser (back-channel logout).
+             * @example null
+             */
+            tell_sign_out_address: string | null;
         };
         /** @description How to connect it. */
         OidcToAdd: {
@@ -901,6 +979,10 @@ export interface components {
             groups_in_id_token?: boolean;
             /** @description Where people may be sent after they signed out. */
             logout_addresses?: string[];
+            /** @description Whether it gets a refresh token when it asks for one. Without this, false. */
+            offline_access?: boolean;
+            /** @description Whether that token goes on working when the person signs out of Hallkeep. Without this, false. */
+            outlasts_sign_out?: boolean;
             /** @description Turn it off only for an app that cannot do PKCE. Without this, true. */
             pkce_required?: boolean;
             /**
@@ -913,15 +995,21 @@ export interface components {
              *     redirect URI or callback URL. Compared exactly. `https`, or `http` on the same machine.
              */
             redirect_addresses: string[];
+            /** @description Where it is told that someone signed out, which its documentation calls back-channel logout. */
+            tell_sign_out_address?: string;
         };
         /** @description What to change of its connection. */
         OidcToChange: {
             groups_in_id_token?: boolean;
             /** @description All of them. */
             logout_addresses?: string[];
+            offline_access?: boolean;
+            outlasts_sign_out?: boolean;
             pkce_required?: boolean;
             /** @description All of them: those that are left out stop working. */
             redirect_addresses?: string[];
+            /** @description With null it is no longer told. */
+            tell_sign_out_address?: string | null;
         };
         /** @description A person, as this organization knows them. */
         Person: {
@@ -1015,7 +1103,7 @@ export interface components {
          * @example admin
          * @enum {string}
          */
-        Role: "member" | "auditor" | "admin" | "owner";
+        Role: "member" | "auditor" | "helper" | "admin" | "owner";
         /**
          * @description What the app's own settings page asks for. Many apps need only `issuer`, `client_id` and
          *     `client_secret`, and find the rest themselves.
@@ -1117,6 +1205,13 @@ export interface components {
          *     | `app_not_found` | 404 | There is no such app here |
          *     | `access_not_found` | 404 | There is no such access here |
          *     | `key_not_found` | 404 | There is no such key here |
+         *     | `invitation_not_found` | 404 | There is no such invitation here |
+         *     | `role_not_found` | 404 | The app has no such role |
+         *     | `offer_not_found` | 404 | There is no such offer here |
+         *     | `plan_not_found` | 404 | There is no such plan here |
+         *     | `agent_not_found` | 404 | There is no such agent here |
+         *     | `approval_not_found` | 404 | There is no such approval here |
+         *     | `sign_in_not_found` | 404 | There is no such sign-in here |
          *     | `content_type_wrong` | 415 | The body has to be JSON |
          *     | `body_too_long` | 413 | The body is too long |
          *     | `body_unreadable` | 400 | The body is not JSON |
@@ -1526,16 +1621,20 @@ export interface operations {
                      *           "enabled": true,
                      *           "grants": 0,
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "launch_address": "https://grafana.example.com/",
                      *           "name": "grafana-prod",
                      *           "oidc": {
                      *             "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "groups_in_id_token": false,
                      *             "logout_addresses": [],
+                     *             "offline_access": false,
+                     *             "outlasts_sign_out": false,
                      *             "pkce_required": true,
                      *             "public": false,
                      *             "redirect_addresses": [
                      *               "https://grafana.example.com/login/generic_oauth"
-                     *             ]
+                     *             ],
+                     *             "tell_sign_out_address": null
                      *           },
                      *           "title": "Grafana",
                      *           "version": 1
@@ -1605,6 +1704,7 @@ export interface operations {
                      *       "enabled": true,
                      *       "grants": 0,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "launch_address": "https://grafana.example.com/",
                      *       "name": "grafana-prod",
                      *       "notes": [
                      *         {
@@ -1617,11 +1717,14 @@ export interface operations {
                      *         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "groups_in_id_token": false,
                      *         "logout_addresses": [],
+                     *         "offline_access": false,
+                     *         "outlasts_sign_out": false,
                      *         "pkce_required": true,
                      *         "public": false,
                      *         "redirect_addresses": [
                      *           "https://grafana.example.com/login/generic_oauth"
-                     *         ]
+                     *         ],
+                     *         "tell_sign_out_address": null
                      *       },
                      *       "settings": {
                      *         "authorization_address": "https://login.example.com/oauth/authorize",
@@ -1671,6 +1774,7 @@ export interface operations {
                      *       "enabled": true,
                      *       "grants": 0,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "launch_address": "https://grafana.example.com/",
                      *       "name": "grafana-prod",
                      *       "notes": [
                      *         {
@@ -1683,11 +1787,14 @@ export interface operations {
                      *         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "groups_in_id_token": false,
                      *         "logout_addresses": [],
+                     *         "offline_access": false,
+                     *         "outlasts_sign_out": false,
                      *         "pkce_required": true,
                      *         "public": false,
                      *         "redirect_addresses": [
                      *           "https://grafana.example.com/login/generic_oauth"
-                     *         ]
+                     *         ],
+                     *         "tell_sign_out_address": null
                      *       },
                      *       "settings": {
                      *         "authorization_address": "https://login.example.com/oauth/authorize",
@@ -1754,6 +1861,7 @@ export interface operations {
                      *       "enabled": true,
                      *       "grants": 0,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "launch_address": "https://grafana.example.com/",
                      *       "name": "grafana-prod",
                      *       "notes": [
                      *         {
@@ -1766,11 +1874,14 @@ export interface operations {
                      *         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "groups_in_id_token": false,
                      *         "logout_addresses": [],
+                     *         "offline_access": false,
+                     *         "outlasts_sign_out": false,
                      *         "pkce_required": true,
                      *         "public": false,
                      *         "redirect_addresses": [
                      *           "https://grafana.example.com/login/generic_oauth"
-                     *         ]
+                     *         ],
+                     *         "tell_sign_out_address": null
                      *       },
                      *       "settings": {
                      *         "authorization_address": "https://login.example.com/oauth/authorize",
@@ -1811,7 +1922,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When the app has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -1838,16 +1949,20 @@ export interface operations {
                      *       "enabled": true,
                      *       "grants": 0,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "launch_address": "https://grafana.example.com/",
                      *       "name": "grafana-prod",
                      *       "oidc": {
                      *         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "groups_in_id_token": false,
                      *         "logout_addresses": [],
+                     *         "offline_access": false,
+                     *         "outlasts_sign_out": false,
                      *         "pkce_required": true,
                      *         "public": false,
                      *         "redirect_addresses": [
                      *           "https://grafana.example.com/login/generic_oauth"
-                     *         ]
+                     *         ],
+                     *         "tell_sign_out_address": null
                      *       },
                      *       "title": "Grafana",
                      *       "version": 1
@@ -1864,7 +1979,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When the app has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -1908,6 +2023,7 @@ export interface operations {
                      *       "enabled": true,
                      *       "grants": 0,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "launch_address": "https://grafana.example.com/",
                      *       "name": "grafana-prod",
                      *       "notes": [
                      *         {
@@ -1920,11 +2036,14 @@ export interface operations {
                      *         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "groups_in_id_token": false,
                      *         "logout_addresses": [],
+                     *         "offline_access": false,
+                     *         "outlasts_sign_out": false,
                      *         "pkce_required": true,
                      *         "public": false,
                      *         "redirect_addresses": [
                      *           "https://grafana.example.com/login/generic_oauth"
-                     *         ]
+                     *         ],
+                     *         "tell_sign_out_address": null
                      *       },
                      *       "settings": {
                      *         "authorization_address": "https://login.example.com/oauth/authorize",
@@ -1965,7 +2084,7 @@ export interface operations {
             query?: never;
             header?: {
                 /**
-                 * @description The `version` that you read, in quotes, as `ETag` has it. When the app has been changed since, nothing happens and the answer is `version_old`.
+                 * @description The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.
                  * @example "3"
                  */
                 "If-Match"?: string;
@@ -1997,6 +2116,7 @@ export interface operations {
                      *       "enabled": true,
                      *       "grants": 0,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "launch_address": "https://grafana.example.com/",
                      *       "name": "grafana-prod",
                      *       "notes": [
                      *         {
@@ -2009,11 +2129,14 @@ export interface operations {
                      *         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *         "groups_in_id_token": false,
                      *         "logout_addresses": [],
+                     *         "offline_access": false,
+                     *         "outlasts_sign_out": false,
                      *         "pkce_required": true,
                      *         "public": false,
                      *         "redirect_addresses": [
                      *           "https://grafana.example.com/login/generic_oauth"
-                     *         ]
+                     *         ],
+                     *         "tell_sign_out_address": null
                      *       },
                      *       "settings": {
                      *         "authorization_address": "https://login.example.com/oauth/authorize",
@@ -2056,7 +2179,7 @@ export interface operations {
                  * @description Only this kind of entry.
                  * @example access_given
                  */
-                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed";
+                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_started" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "mail_settings_changed" | "organization_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_changed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended";
                 /**
                  * @description Only what this person or agent did. Their id.
                  * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
@@ -2117,6 +2240,7 @@ export interface operations {
                      *             "kind": "agent",
                      *             "name": "deploy-agent"
                      *           },
+                     *           "approval": null,
                      *           "at": "2027-01-10T09:30:00Z",
                      *           "details": {
                      *             "app": {
@@ -2126,7 +2250,9 @@ export interface operations {
                      *             }
                      *           },
                      *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                      *           "kind": "app_added",
+                     *           "plan": null,
                      *           "reference": null,
                      *           "sentence": "deploy-agent added the app Grafana."
                      *         }

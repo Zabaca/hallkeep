@@ -12,6 +12,7 @@ use hallkeep_store::{FEWEST_CONNECTIONS, USUAL_CONNECTIONS};
 use zeroize::Zeroizing;
 
 use crate::mail::{MailSettings, Mailer};
+use crate::outgoing::{Outgoing, OutgoingSettings};
 use crate::proxies::{Proxies, ProxySettings};
 
 /// Far more than any Postgres is well with.
@@ -76,6 +77,8 @@ pub struct ServeSettings {
     proxies: ProxySettings,
     #[command(flatten)]
     mail: MailSettings,
+    #[command(flatten)]
+    outgoing: OutgoingSettings,
     /// How logs are written.
     #[arg(long, env = "HALLKEEP_LOG_FORMAT", default_value = "text")]
     pub log_format: LogFormat,
@@ -98,6 +101,7 @@ pub struct ServeConfig {
     pub listen: SocketAddr,
     pub proxies: Proxies,
     pub mailer: Mailer,
+    pub outgoing: Outgoing,
 }
 
 /// Every setting that is missing or wrong. None of them is shown, since any of them can hold a
@@ -255,6 +259,7 @@ impl ServeSettings {
         let listen = self.listen.read(&mut faults);
         let proxies = self.proxies.read(&mut faults);
         let mailer = self.mail.read(&mut faults);
+        let outgoing = self.outgoing.read(&mut faults);
         if let (
             Some(database_url),
             Some(connections),
@@ -263,6 +268,7 @@ impl ServeSettings {
             Some(listen),
             Some(proxies),
             Some(mailer),
+            Some(outgoing),
         ) = (
             database_url,
             connections,
@@ -271,6 +277,7 @@ impl ServeSettings {
             listen,
             proxies,
             mailer,
+            outgoing,
         ) {
             Ok(ServeConfig {
                 database_url,
@@ -281,6 +288,7 @@ impl ServeSettings {
                 listen,
                 proxies,
                 mailer,
+                outgoing,
             })
         } else {
             Err(faults)

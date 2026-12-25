@@ -1,0 +1,54 @@
+//! What the tests that walk the API have to be told of the routes of each ticket. A ticket fills in
+//! its own part, so that two of them do not meet in one list.
+
+mod approvals;
+mod explain;
+mod front_check;
+mod mail_and_invitations;
+mod of_nobody;
+mod organization;
+mod plans;
+
+pub struct Part {
+    /// Each route with the permission it needs, in the order in which the API lists them.
+    pub needs: &'static str,
+    /// What a name in an address, a parameter or a body stands for, with the SQL that finds its id in
+    /// the fixture. `{organization}` in it becomes the organization's id.
+    pub ids: &'static [(&'static str, &'static str)],
+    /// The routes whose example says something the fixture has already: route, field, other text.
+    pub instead: &'static [(&'static str, &'static str, &'static str)],
+    /// How many of its routes name something by its id, in the address or in the body.
+    pub held: usize,
+    /// The routes that take a header, with its name.
+    pub headers: &'static [&'static str],
+    /// The routes that take away what others name, the smaller things before what holds them.
+    pub last: &'static [&'static str],
+    /// The codes that its changes may end with when all are made one after the other.
+    pub left: &'static [&'static str],
+    /// An entry of each kind that it writes to an organization's log. `{id}` becomes an id.
+    pub entries: &'static [(&'static str, &'static str)],
+}
+
+impl Part {
+    const NONE: Self = Self {
+        needs: "",
+        ids: &[],
+        instead: &[],
+        held: 0,
+        headers: &[],
+        last: &[],
+        left: &[],
+        entries: &[],
+    };
+}
+
+/// In the order of the API's own list.
+pub const PARTS: &[Part] = &[
+    mail_and_invitations::PART,
+    organization::PART,
+    front_check::PART,
+    plans::PART,
+    approvals::PART,
+    explain::PART,
+    of_nobody::PART,
+];
