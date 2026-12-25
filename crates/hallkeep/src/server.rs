@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::Router;
+use axum::body::Body;
 use axum::extract::{MatchedPath, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
@@ -25,6 +26,7 @@ use tokio::sync::Notify;
 use tokio::time::{sleep, timeout};
 use tower_http::catch_panic::CatchPanicLayer;
 
+use crate::connections::{Answer, Connections, Impatient};
 use crate::pages::Drawn;
 
 #[derive(Clone, Copy)]
@@ -34,6 +36,10 @@ pub struct Limits {
     /// How long a connection may take to say what it asks for, and how long one is kept that asks
     /// for nothing.
     pub header: Duration,
+    /// How long a whole answer may wait to be read.
+    pub answer: Duration,
+    /// How many connections are open at most.
+    pub open: usize,
     /// How long the end waits for what is under way.
     pub end: Duration,
 }
@@ -41,9 +47,15 @@ pub struct Limits {
 pub const LIMITS: Limits = Limits {
     request: Duration::from_secs(20),
     header: Duration::from_secs(15),
+    answer: Duration::from_secs(60),
+    // `serve` sets what the system allows.
+    open: 1000,
     // Kubernetes stops waiting after 30 seconds.
     end: Duration::from_secs(25),
 };
+
+/// The longest request without its body. Each connection can make Hallkeep keep that much.
+const HEAD: usize = 64 * 1024;
 
 /// Whether the database answers is asked often, and a slow answer is one too.
 const READY_LIMIT: Duration = Duration::from_secs(2);
@@ -156,7 +168,9 @@ pub async fn run(
     let mut server = http1::Builder::new();
     server
         .timer(TokioTimer::new())
-        .header_read_timeout(limits.header);
+        .header_read_timeout(limits.header)
+        .max_buf_size(HEAD);
+    let open = Connections::default();
     let connections = GracefulShutdown::new();
     tokio::pin!(stop);
     loop {
@@ -164,27 +178,41 @@ pub async fn run(
             accepted = listener.accept() => match accepted {
                 Ok(accepted) => accepted,
                 Err(error) => {
-                    wait_out(&error).await;
+                    wait_out(&error, &open).await;
                     continue;
                 }
             },
             () = &mut stop => break,
         };
+        // Whoever has the most connections makes room, which can be this one.
+        let Some(open) = open.take(from.ip(), limits.open) else {
+            continue;
+        };
+        let open = Arc::new(open);
+        let told_to_close = open.told_to_close();
         let connected_from = ConnectedFrom(from.ip().to_canonical());
         let came_from = came_from.clone();
         let said = from_fn(move |mut request: Request, next: Next| {
             let came_from = came_from(connected_from, &request);
             request.extensions_mut().insert(came_from);
             request.extensions_mut().insert(connected_from);
-            next.run(request)
+            let works = open.works();
+            async move {
+                let answer = next.run(request).await;
+                answer.map(|body| Body::new(Answer::new(body, works)))
+            }
         });
         let service = TowerToHyperService::new(router.clone().layer(said));
-        let connection = server.serve_connection(TokioIo::new(stream), service);
+        let stream = TokioIo::new(Impatient::new(stream, limits.answer));
+        let connection = server.serve_connection(stream, service);
         let connection = connections.watch(connection);
         tokio::spawn(async move {
-            // A visitor who went away, or took too long. It is nothing to do anything about.
-            if let Err(error) = connection.await {
-                tracing::debug!("a connection ended early: {error}");
+            tokio::select! {
+                // A visitor who went away, or took too long. It is nothing to do anything about.
+                ended = connection => if let Err(error) = ended {
+                    tracing::debug!("a connection ended early: {error}");
+                },
+                () = told_to_close => tracing::debug!("a connection was closed to make room"),
             }
         });
     }
@@ -195,14 +223,15 @@ pub async fn run(
 }
 
 /// One visitor who gives up is passed over. Anything else, such as no more open files, is there for
-/// the next one too, so it is given a moment.
-async fn wait_out(error: &io::Error) {
+/// the next one too, so one is closed and it is given a moment.
+async fn wait_out(error: &io::Error, open: &Connections) {
     if !matches!(
         error.kind(),
         io::ErrorKind::ConnectionAborted | io::ErrorKind::ConnectionReset
     ) {
         tracing::error!("no connection can be taken at the moment: {error}");
-        sleep(Duration::from_secs(1)).await;
+        let wait = if open.close_one() { 10 } else { 1000 };
+        sleep(Duration::from_millis(wait)).await;
     }
 }
 
@@ -221,6 +250,8 @@ mod tests {
     const SHORT: Limits = Limits {
         request: Duration::from_millis(400),
         header: Duration::from_millis(400),
+        answer: Duration::from_millis(400),
+        open: 100,
         end: Duration::from_millis(1500),
     };
 
@@ -242,11 +273,19 @@ mod tests {
         router: Router,
         came_from: impl Fn(ConnectedFrom, &Request) -> CameFrom + Clone + Send + Sync + 'static,
     ) -> Running {
+        serve_within(router, SHORT, came_from).await
+    }
+
+    async fn serve_within(
+        router: Router,
+        limits: Limits,
+        came_from: impl Fn(ConnectedFrom, &Request) -> CameFrom + Clone + Send + Sync + 'static,
+    ) -> Running {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
         let (stop, stopped) = oneshot::channel::<()>();
         let told = async { stopped.await.unwrap() };
-        let ended = tokio::spawn(run(listener, router, SHORT, came_from, told));
+        let ended = tokio::spawn(run(listener, router, limits, came_from, told));
         Running {
             address,
             stop,
@@ -426,13 +465,11 @@ mod tests {
         ) -> String {
             format!("{visitor} by {proxy}")
         }
-        // Stands in for what 10b writes.
-        let believes = |ConnectedFrom(from): ConnectedFrom, request: &Request| {
-            let said = request.headers().get("x-forwarded-for");
-            let said = said.and_then(|said| said.to_str().ok()?.parse().ok());
-            CameFrom(said.filter(|_| from.is_loopback()).unwrap_or(from))
-        };
-        let server = serve_behind(Router::new().route("/", get(says)), believes).await;
+        let proxies = Proxies::believing("127.0.0.1");
+        let server = serve_behind(Router::new().route("/", get(says)), move |from, request| {
+            proxies.came_from(from, request)
+        });
+        let server = server.await;
         let request =
             "GET / HTTP/1.1\r\nHost: a\r\nX-Forwarded-For: 192.0.2.1\r\nConnection: close\r\n\r\n";
         let answer = all(server.send(request).await).await;
@@ -451,6 +488,94 @@ mod tests {
         let kept = "GET / HTTP/1.1\r\nHost: a\r\n\r\n";
         assert!(all(server.send(kept).await).await.contains("404"));
         assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    /// Refusal R25: more connections than can be open, and none of them says anything.
+    #[tokio::test]
+    async fn connections_that_say_nothing_keep_nobody_out() {
+        let limits = Limits {
+            header: Duration::from_secs(60),
+            ..SHORT
+        };
+        let server = serve_within(Router::new(), limits, |ConnectedFrom(from), _: &_| {
+            CameFrom(from)
+        })
+        .await;
+        let mut idle = Vec::new();
+        for _ in 0..120 {
+            idle.push(TcpStream::connect(&server.address).await.unwrap());
+        }
+        assert!(server.get("/").await.starts_with("HTTP/1.1 404"));
+        // The first made room, and the last is still there.
+        let first = timeout(Duration::from_secs(5), idle[0].read_u8()).await;
+        assert!(first.unwrap().is_err());
+        let last = idle.pop().unwrap();
+        assert!(
+            last.try_read(&mut [0])
+                .is_err_and(|error| error.kind() == io::ErrorKind::WouldBlock)
+        );
+    }
+
+    /// An answer without end, which says when nobody sends it any more.
+    struct Endless {
+        _gone: oneshot::Sender<()>,
+    }
+
+    impl axum::body::HttpBody for Endless {
+        type Data = axum::body::Bytes;
+        type Error = io::Error;
+
+        fn poll_frame(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<io::Result<hyper::body::Frame<Self::Data>>>> {
+            let some = axum::body::Bytes::from_static(&[b'a'; 100_000]);
+            std::task::Poll::Ready(Some(Ok(hyper::body::Frame::data(some))))
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_nobody_reads_is_given_up_on() {
+        for reads in [false, true] {
+            let (gone, given_up) = oneshot::channel();
+            let gone = Arc::new(std::sync::Mutex::new(Some(gone)));
+            let endless = async move || {
+                let _gone = gone.lock().unwrap().take().unwrap();
+                Body::new(Endless { _gone })
+            };
+            let server = serve(Router::new().route("/", get(endless))).await;
+            let mut stream = server.send("GET / HTTP/1.1\r\nHost: a\r\n\r\n").await;
+            // One letter now and then is as good as none.
+            let reading = async {
+                loop {
+                    sleep(Duration::from_millis(20)).await;
+                    if reads {
+                        let _ = stream.read_u8().await;
+                    }
+                }
+            };
+            tokio::select! {
+                gone = timeout(Duration::from_secs(10), given_up) => {
+                    assert!(gone.unwrap().is_err());
+                }
+                () = reading => {}
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_request_that_never_stops_saying_what_it_is_is_refused() {
+        let server = serve(Router::new()).await;
+        let long = format!(
+            "GET / HTTP/1.1\r\nHost: a\r\nX-Long: {}\r\n\r\n",
+            "a".repeat(3 * HEAD)
+        );
+        let mut stream = TcpStream::connect(&server.address).await.unwrap();
+        // It can have been refused before all of it was sent.
+        let _ = stream.write_all(long.as_bytes()).await;
+        let mut said = [0; 12];
+        stream.read_exact(&mut said).await.unwrap();
+        assert_eq!(&said, b"HTTP/1.1 431");
     }
 
     #[tokio::test]

@@ -99,6 +99,14 @@ fn said(headers: &HeaderMap) -> impl Iterator<Item = Option<IpAddr>> {
 }
 
 impl Proxies {
+    #[cfg(test)]
+    pub fn believing(text: &str) -> Self {
+        Self {
+            believed: networks(text).unwrap().into(),
+            ..Self::default()
+        }
+    }
+
     fn believes(&self, address: IpAddr) -> bool {
         self.believed.iter().any(|named| named.contains(&address))
     }
@@ -134,13 +142,6 @@ mod tests {
 
     use super::*;
 
-    fn proxies(text: &str) -> Proxies {
-        Proxies {
-            believed: networks(text).unwrap().into(),
-            ..Proxies::default()
-        }
-    }
-
     fn from(proxies: &Proxies, connected: &str, headers: &[&[u8]]) -> String {
         let mut request = Request::new(Body::empty());
         for header in headers {
@@ -161,7 +162,7 @@ mod tests {
         let forged: &[&[u8]] = &[b"203.0.113.9"];
         // Nobody is believed unless they were named, and then nobody else is.
         assert_eq!(from(&Proxies::default(), "10.0.0.5", forged), "10.0.0.5");
-        let named = proxies("10.0.0.5, 10.1.0.0/16 2001:db8::/48");
+        let named = Proxies::believing("10.0.0.5, 10.1.0.0/16 2001:db8::/48");
         for other in ["10.0.0.6", "192.0.2.1", "2001:db9::1"] {
             assert_eq!(from(&named, other, forged), other);
         }
@@ -193,7 +194,7 @@ mod tests {
 
     #[test]
     fn an_address_is_read_in_each_way_that_proxies_write_it() {
-        let named = proxies("10.0.0.5");
+        let named = Proxies::believing("10.0.0.5");
         for (written, meant) in [
             ("192.0.2.1:4711", "192.0.2.1"),
             ("::ffff:192.0.2.1", "192.0.2.1"),
@@ -210,7 +211,7 @@ mod tests {
     fn only_addresses_and_networks_can_be_named() {
         assert_eq!(networks(" \n").unwrap(), []);
         assert_eq!(networks("::ffff:10.0.0.5,\n10.0.0.0/8 ").unwrap().len(), 2);
-        assert!(proxies("::ffff:10.0.0.5").believes("10.0.0.5".parse().unwrap()));
+        assert!(Proxies::believing("::ffff:10.0.0.5").believes("10.0.0.5".parse().unwrap()));
         for wrong in [
             "proxy",
             "10.0.0.0/33",

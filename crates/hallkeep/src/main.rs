@@ -12,6 +12,7 @@ use hallkeep_cli::{EXIT_CODES, Exit, Problem};
 use tokio::runtime::Runtime;
 
 mod config;
+mod connections;
 mod jobs;
 mod key_ring;
 mod keys;
