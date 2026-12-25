@@ -45,6 +45,11 @@ pub async fn keys_after_ending(
 const SERVER: &str = "HALLKEEP_TEST_DATABASE_URL";
 
 /// An empty database of a test's own.
+///
+/// Dropping it holds up the thread until Postgres is done, which can take seconds, so that a test that
+/// leaves one behind fails. Where one test runs several cases at once, each with its own, they share a
+/// thread: give the databases back and drop them when all are done, or the first case to finish freezes
+/// the others halfway.
 pub struct TestDatabase {
     server: PgConnectOptions,
     name: String,
@@ -109,15 +114,30 @@ impl TestDatabase {
     /// can put two things in the order it is about.
     #[cfg(test)]
     pub(crate) async fn until_one_waits(&self) {
-        let waiting = "SELECT count(*) FROM pg_stat_activity
-            WHERE datname = current_database() AND wait_event_type = 'Lock'";
-        for _ in 0..300 {
-            if self.value(waiting).await != "0" {
+        self.until_waiting(1, || false).await;
+    }
+
+    /// The same for so many statements, or until something else is so.
+    #[cfg(test)]
+    pub(crate) async fn until_waiting(&self, count: i64, or: impl Fn() -> bool) {
+        // One connection for all of it: on a slow machine what waits can be over before the next is open.
+        let mut connection = self.superuser().await;
+        // Much longer than it takes on such a machine.
+        let begun = std::time::Instant::now();
+        loop {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity
+                WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+            .fetch_one(&mut connection)
+            .await
+            .expect("the database says who waits");
+            if waiting >= count || or() {
                 return;
             }
+            assert!(begun.elapsed().as_secs() < 60, "nothing waits for a lock");
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
-        panic!("nothing waits for a lock");
     }
 
     /// The address of this database, for a program that connects by itself.
