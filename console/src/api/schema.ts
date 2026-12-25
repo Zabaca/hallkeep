@@ -2125,7 +2125,10 @@ export interface components {
              * @example admin
              */
             needs_role: string;
-            /** @description Each app that is new, with what it has to be told of Hallkeep. Empty until the plan was applied. */
+            /**
+             * @description Each new app that signs people in itself, with what it has to be told of Hallkeep. Empty until the
+             *     plan was applied. An app that has only a front check needs none of this.
+             */
             new_apps: components["schemas"]["NewAppShown"][];
             /** @description What else there is to know, with what to do about it. */
             notes: components["schemas"]["Note"][];

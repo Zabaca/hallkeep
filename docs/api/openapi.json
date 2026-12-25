@@ -2662,7 +2662,7 @@
             "type": "string"
           },
           "new_apps": {
-            "description": "Each app that is new, with what it has to be told of Hallkeep. Empty until the plan was applied.",
+            "description": "Each new app that signs people in itself, with what it has to be told of Hallkeep. Empty until the\nplan was applied. An app that has only a front check needs none of this.",
             "items": {
               "$ref": "#/components/schemas/NewAppShown"
             },
