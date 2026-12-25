@@ -410,8 +410,9 @@ impl Store {
     pub async fn remove_expired(&self) -> Result<u64> {
         let mut removed = 0;
         for sql in EXPIRED {
-            // Each time in a transaction of its own, so that nobody waits for long behind it.
-            loop {
+            // Each time in a transaction of its own, so that nobody waits for long behind it. What is
+            // more than a hundred of them goes the next time.
+            for _ in 0..100 {
                 let portion = self.system(System::Upkeep, |mut tx| async move {
                     let gone = sqlx::query(sql).execute(tx.connection()).await?;
                     Ok((tx, gone.rows_affected()))
