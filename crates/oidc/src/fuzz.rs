@@ -28,7 +28,9 @@ fn app(secret: bool) -> ConnectedApp {
         secret: secret.then_some([0; 32]),
         pkce_required: false,
         redirect_addresses: REGISTERED.map(str::to_owned).to_vec(),
+        logout_addresses: Vec::new(),
         groups_in_id_token: false,
+        offline_access: true,
     }
 }
 

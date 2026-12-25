@@ -125,18 +125,18 @@ impl fmt::Display for Faults {
 impl std::error::Error for Faults {}
 
 /// A setting that can be given as itself or in a file.
-struct Setting<'a> {
+pub struct Setting<'a> {
     /// What it is, to begin a sentence with.
-    name: &'a str,
-    variable: &'a str,
-    example: &'a str,
-    given: Option<&'a str>,
-    file: Option<&'a Path>,
+    pub name: &'a str,
+    pub variable: &'a str,
+    pub example: &'a str,
+    pub given: Option<&'a str>,
+    pub file: Option<&'a Path>,
 }
 
 impl Setting<'_> {
     /// Its text, or None when it is not given. An empty variable is one that is not set.
-    fn read(&self) -> Result<Option<Zeroizing<String>>, String> {
+    pub fn read(&self) -> Result<Option<Zeroizing<String>>, String> {
         let Self { name, variable, .. } = self;
         let given = self.given.filter(|given| !given.trim().is_empty());
         let file = self.file.filter(|file| !file.as_os_str().is_empty());

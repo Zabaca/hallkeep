@@ -3,8 +3,8 @@
 
 use axum::http::HeaderMap;
 use axum::response::Response;
-use hallkeep_oidc::{Choosing, PageProblem, Pages};
-use hallkeep_signin::{ChoosePage, Problem};
+use hallkeep_oidc::{Choosing, PageProblem, Pages, SignedOut};
+use hallkeep_signin::{ChoosePage, Problem, SignedOutPage};
 
 #[derive(Clone, Copy)]
 pub struct Drawn;
@@ -17,6 +17,7 @@ impl Pages for Drawn {
                 Problem::AppAddress { app, reference }
             }
             PageProblem::Unreadable { reference } => Problem::AppRequest { reference },
+            PageProblem::SignOut { reference } => Problem::AppSignOut { reference },
             PageProblem::RequestOver => Problem::RequestOver,
             PageProblem::TooManyTries { wait } => Problem::TooManyTries { wait },
             PageProblem::NotSetUp => Problem::NotSetUp,
@@ -36,5 +37,9 @@ impl Pages for Drawn {
         let choices = choosing.choices.into_iter();
         let choices = choices.map(|choice| (choice.title, choice.address));
         ChoosePage::answer(choosing.app, choices.collect())
+    }
+
+    fn signed_out(&self, signed_out: SignedOut) -> Response {
+        SignedOutPage::answer(signed_out.back)
     }
 }

@@ -6,7 +6,9 @@ use hallkeep_core::{ClaimsAsked, Granted, Profile, ProofRow, Proven, SignedInBy}
 use serde_json::{Map, Value};
 
 /// The scopes there are. Any other that an app asks for is passed over.
-pub const SCOPES: [&str; 5] = ["openid", "profile", "email", "groups", "roles"];
+pub const SCOPES: [&str; 6] = ["openid", "profile", "email", "groups", "roles", OFFLINE];
+/// Asks for a refresh token, which an app gets that is set to have one.
+pub const OFFLINE: &str = "offline_access";
 
 /// The claims about a person, with the scope that asks for each.
 const CLAIMS: [(&str, &str); 5] = [
@@ -71,6 +73,20 @@ pub fn with_groups(mut id_token: Vec<String>, scopes: &[String]) -> Vec<String> 
         }
     }
     id_token
+}
+
+/// Those of the names that are left when an app asks for fewer scopes than it was given: without the
+/// ones that a scope it leaves out would bring.
+pub fn within(names: &[String], given: &[String], asked: &[String]) -> Vec<String> {
+    let left_out = |scope: &str| {
+        let has = |scopes: &[String]| scopes.iter().any(|one| one == scope);
+        has(given) && !has(asked)
+    };
+    let stays = |name: &&String| {
+        let mut of = CLAIMS.iter().filter(|(claim, _)| claim == name);
+        of.all(|(_, scope)| !left_out(scope))
+    };
+    names.iter().filter(stays).cloned().collect()
 }
 
 /// Those of the claims that there is something to say about. Without an address that the person
@@ -160,9 +176,20 @@ mod tests {
         let named = asked(&owned(&["openid"]), &by_name);
         assert_eq!(named.userinfo, owned(&["email", "name"]));
         assert_eq!(named.id_token, owned(&["groups"]));
-        for nothing in [json!([]), json!({ "userinfo": "name" }), json!("name")] {
-            assert_eq!(asked(&[], &nothing), ClaimsAsked::default());
-        }
+        // What is neither is refused before: see `wanted`.
+        let nothing = json!({ "userinfo": null });
+        assert_eq!(asked(&[], &nothing), ClaimsAsked::default());
+    }
+
+    #[test]
+    fn a_scope_that_is_left_out_takes_its_claims_along() {
+        let given = owned(&["openid", "email", "groups", "offline_access"]);
+        // The name was asked for by itself.
+        let names = owned(&["email", "email_verified", "groups", "name"]);
+        assert_eq!(within(&names, &given, &given), names);
+        let fewer = within(&names, &given, &owned(&["openid", "groups"]));
+        assert_eq!(fewer, owned(&["groups", "name"]));
+        assert_eq!(within(&names, &given, &[]), owned(&["name"]));
     }
 
     #[test]

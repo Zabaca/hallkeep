@@ -74,13 +74,13 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         opened.ring(),
         LIMITS,
     );
-    let work = jobs::With {
+    let work = Arc::new(jobs::With {
         store: store.clone(),
         ring: opened.ring(),
         keys: opened.keys(),
         mailer,
         outgoing,
-    };
+    });
     tracing::info!(%listening, "Hallkeep has started.");
     // Not in the log, which is often kept, and sent elsewhere.
     if let Some(link) = setup_link {
@@ -91,7 +91,7 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         () = server::run(listener, router, LIMITS, came_from, told) => {}
         () = opened.keep_signing_keys(&set_up) => {}
         () = keep_clean(store) => {}
-        () = jobs::keep_doing(&work) => {}
+        () = jobs::keep_doing(work) => {}
     }
     Ok(STOPPED.to_owned())
 }
