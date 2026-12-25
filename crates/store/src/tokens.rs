@@ -330,9 +330,9 @@ impl Ended {
         Self(())
     }
 
-    /// For the end of a membership ([`Tx::end_membership`]), with which the database ends all that rests
-    /// on it.
-    pub(crate) fn with_the_membership() -> Self {
+    /// For the end of a membership ([`Tx::end_membership`]) and for an app that is turned off: the
+    /// database ends what rests on them by itself, whoever writes that they are over.
+    pub(crate) fn by_the_database() -> Self {
         Self(())
     }
 }
@@ -359,7 +359,7 @@ impl Tx<InOrganization> {
         self.told().await
     }
 
-    /// Before an app is turned off, removed, or closed to an organization: with that, every sign-in to
+    /// Before an app is removed, or closed to an organization: with that, every sign-in to
     /// the app is over, or with `at` those of that organization, and this has the ends written down. It
     /// looks at no one of them, so it is quick for any number.
     pub(crate) async fn tell_before_removal(

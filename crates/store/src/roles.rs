@@ -105,7 +105,7 @@ impl Tx<InOrganization> {
         let mut tx = self.as_person(whom.person).await?;
         tx.part_with(by.organization(), now).await?;
         let tx = tx.in_organization(by.organization()).await?;
-        Ok((tx, Ended::with_the_membership()))
+        Ok((tx, Ended::by_the_database()))
     }
 
     /// Reads who stands where, while nobody else changes it, and lets `core` judge.

@@ -479,11 +479,6 @@ impl Management for Store {
             if becomes.oidc.public && !becomes.oidc.pkce_required {
                 return Err(Failure::PublicNeedsPkce.into());
             }
-            let ended = if was.enabled && !becomes.enabled {
-                tx.tell_before_removal(was.id, None).await?
-            } else {
-                Ended::no_access()
-            };
             tx.save_app(&becomes, now).await?;
             let event = Event::AppChanged {
                 app: app_named(&becomes),
@@ -491,7 +486,7 @@ impl Management for Store {
             };
             tx.record(by.actor(), &event).await?;
             let app = tx.app(&Ref::Id(was.id)).await?;
-            Ok((tx, app, ended))
+            Ok((tx, app, Ended::by_the_database()))
         };
         let permission = Permission::ManageApps;
         if change.enabled == Some(false) {
