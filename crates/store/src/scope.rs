@@ -223,8 +223,9 @@ pub struct Tx<S> {
     inner: Transaction<'static, Postgres>,
     scope: S,
     open: Open,
-    /// Whose session let in whoever makes this change. See [`Tx::confirm`].
-    by: Option<(PersonId, SessionId)>,
+    /// The person on whose word this change is made: with a session of theirs, or by a key that goes back
+    /// to them. See [`Tx::confirm`].
+    by: Option<(PersonId, Option<SessionId>)>,
     /// On what word it is made, for every entry of the audit log that it writes.
     pub(crate) word: Word,
 }
@@ -295,7 +296,8 @@ impl<S> Tx<S> {
         let settings: Settings = AsPerson(person).into();
         self.inner.execute(AssertSqlSafe(settings.sql())).await?;
         // The person first: nobody replaces a session while their row is held.
-        for question in [not_disabled(person), still_open(person, session)] {
+        let session = session.map(|session| still_open(person, session));
+        for question in std::iter::once(not_disabled(person)).chain(session) {
             if question.fetch_optional(&mut *self.inner).await? != Some(true) {
                 return Err(NotAllowed::Permission.into());
             }
@@ -336,8 +338,8 @@ impl Tx<InOrganization> {
         self.scope.0.as_uuid()
     }
 
-    /// This session has to be open still when all of this is saved.
-    pub(crate) fn is_by(&mut self, person: PersonId, session: SessionId) {
+    /// This person may not be disabled when all of this is saved, and the session has to be open still.
+    pub(crate) fn is_by(&mut self, person: PersonId, session: Option<SessionId>) {
         self.by = Some((person, session));
     }
 
@@ -394,6 +396,16 @@ impl Store {
         F: Future<Output = Result<(Tx<E>, T)>>,
     {
         self.run(Mode::Changes, InOrganization(id), work).await
+    }
+
+    /// Only reads, and all of it as it was at one moment. For an answer that is put together from several
+    /// statements, and would otherwise say what was true at no time.
+    pub(crate) async fn at_one_moment<T, E, W, F>(&self, id: OrganizationId, work: W) -> Result<T>
+    where
+        W: Fn(Tx<InOrganization>) -> F,
+        F: Future<Output = Result<(Tx<E>, T)>>,
+    {
+        self.run(Mode::OneMoment, InOrganization(id), work).await
     }
 
     pub async fn as_person<T, E, W, F>(&self, id: PersonId, work: W) -> Result<T>
@@ -606,7 +618,9 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
     use std::sync::{Arc, Mutex};
 
-    use hallkeep_core::{GroupId, NewGroup, Page};
+    use hallkeep_core::{
+        AppChange, GroupId, Management, NewGroup, Organizations, Page, Ref, RoleId,
+    };
     use sqlx::Row;
     use sqlx::postgres::PgConnectOptions;
     use time::OffsetDateTime;
@@ -834,6 +848,75 @@ mod tests {
         assert_eq!(use_as(me, Duration::ZERO).await, session);
     }
 
+    /// Other organizations, each with someone who was given access to an app with a role of it.
+    async fn used_by(fixture: &Fixture, role: RoleId, count: u32) {
+        let (owner, app) = (fixture.a.organization, fixture.a.app);
+        let id = |what: &str| format!("md5('{what}' || n)::uuid");
+        let (there, person, member) = (id("there"), id("person"), id("member"));
+        let each = format!("FROM generate_series(1, {count}) n");
+        let sql = format!(
+            "INSERT INTO roles (id, organization_id, app_id, key, title)
+                VALUES ('{role}', '{owner}', '{app}', 'writer', 'Writer');
+            INSERT INTO organizations (id, name, title) SELECT {there}, 'there-' || n, 'There' {each};
+            INSERT INTO people (id, name) SELECT {person}, 'Someone' {each};
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT {member}, {there}, {person}, 'Someone', n || '@example.com' {each};
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                SELECT '{owner}', '{app}', {there} {each};
+            INSERT INTO access (id, organization_id, app_id, membership_id, role_id)
+                SELECT gen_random_uuid(), {there}, '{app}', {member}, '{role}' {each}"
+        );
+        fixture.database.run(sql).await;
+    }
+
+    /// An app that was broken into is turned off, however many organizations use it and however far away
+    /// Postgres is. Each trip there counts, so there are as many for a few of them as for very many.
+    #[tokio::test]
+    async fn what_very_many_organizations_lose_takes_no_more_trips_than_for_a_few() {
+        let mut trips = Vec::new();
+        for count in [2, 1000] {
+            let fixture = Fixture::create().await;
+            let role = RoleId::new();
+            used_by(&fixture, role, count).await;
+            let server = fixture.database.url().parse().unwrap();
+            let proxy = Proxy::start(&server).await;
+            let store = proxy.store(&fixture, Duration::from_secs(10)).await;
+            let by = Acting::operator(fixture.a.organization);
+            let app = Ref::Id(fixture.a.app);
+            let told = async |kind: &str| {
+                let count = format!(
+                    "SELECT count(DISTINCT organization_id) FROM audit_log
+                    WHERE kind = '{kind}' AND actor = 'system' AND organization_id <> '{}'",
+                    fixture.a.organization
+                );
+                fixture.database.value(count).await
+            };
+            let begun = proxy.trips.load(SeqCst);
+            let off = AppChange {
+                enabled: Some(false),
+                ..AppChange::default()
+            };
+            let off = store.change_app(&by, &app, None, &off, OffsetDateTime::now_utc());
+            assert!(!off.await.unwrap().enabled);
+            let turned_off = proxy.trips.load(SeqCst);
+            assert_eq!(told("app_changed").await, count.to_string());
+            let role = Ref::Id(role);
+            store.remove_app_role(&by, &app, &role, None).await.unwrap();
+            let role_removed = proxy.trips.load(SeqCst);
+            assert_eq!(told("app_role_removed").await, count.to_string());
+            store.remove_app(&by, &app, None).await.unwrap();
+            let removed = proxy.trips.load(SeqCst);
+            assert_eq!(told("app_closed_to").await, count.to_string());
+            trips.push([
+                turned_off - begun,
+                role_removed - turned_off,
+                removed - role_removed,
+            ]);
+        }
+        assert_eq!(trips[0], trips[1]);
+        assert!(trips[0].iter().all(|trips| (5..40).contains(trips)));
+    }
+
     /// Stands between the program and Postgres, and can be taken away.
     struct Proxy {
         up: Arc<AtomicBool>,
@@ -843,6 +926,8 @@ mod tests {
         silently: Arc<AtomicBool>,
         /// Nothing gets through any more, and nobody is told, on any connection there is now.
         hung: Arc<AtomicBool>,
+        /// How often the program asked Postgres something and waited for the answer.
+        trips: Arc<AtomicU32>,
         port: u16,
     }
 
@@ -854,18 +939,21 @@ mod tests {
                 cut_after: Arc::default(),
                 silently: Arc::default(),
                 hung: Arc::default(),
+                trips: Arc::default(),
                 port: listener.local_addr().unwrap().port(),
             };
             let target = (server.get_host().to_owned(), server.get_port());
             let (up, cut_after) = (proxy.up.clone(), proxy.cut_after.clone());
             let silently = proxy.silently.clone();
             let hung = proxy.hung.clone();
+            let trips = proxy.trips.clone();
             tokio::spawn(async move {
                 while let Ok((client, _)) = listener.accept().await {
                     if up.load(SeqCst) {
                         let server = TcpStream::connect(target.clone()).await.unwrap();
                         let (up, cut_after) = (up.clone(), cut_after.clone());
-                        let carried = carry(client, server, up, cut_after, silently.clone());
+                        let (silently, trips) = (silently.clone(), trips.clone());
+                        let carried = carry(client, server, up, cut_after, silently, trips);
                         let hung = hung.clone();
                         tokio::spawn(async move {
                             let hangs = async {
@@ -899,12 +987,16 @@ mod tests {
         up: Arc<AtomicBool>,
         cut_after: Arc<Mutex<Option<&'static str>>>,
         silently: Arc<AtomicBool>,
+        trips: Arc<AtomicU32>,
     ) {
+        // What is long comes in several parts, and is one question.
+        let mut answered = true;
         let (mut from_client, mut from_server) = ([0; 8192], [0; 8192]);
         while up.load(SeqCst) {
             tokio::select! {
                 read = client.read(&mut from_client) => {
                     let Ok(read @ 1..) = read else { return };
+                    trips.fetch_add(u32::from(std::mem::take(&mut answered)), SeqCst);
                     server.write_all(&from_client[..read]).await.unwrap();
                     let message = String::from_utf8_lossy(&from_client[..read]).into_owned();
                     let cut = cut_after.lock().unwrap().take_if(|text| message.contains(*text));
@@ -921,6 +1013,7 @@ mod tests {
                 }
                 read = server.read(&mut from_server) => {
                     let Ok(read @ 1..) = read else { return };
+                    answered = true;
                     if client.write_all(&from_server[..read]).await.is_err() { return }
                 }
                 () = sleep(Duration::from_millis(20)) => {}

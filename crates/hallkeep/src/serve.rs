@@ -180,6 +180,11 @@ async fn keep_clean(store: &Store) {
         if let Err(error) = store.remove_expired().await {
             tracing::error!(code = error.code(), "{error}");
         }
+        match store.remove_old_entries().await {
+            Ok(0) => {}
+            Ok(removed) => tracing::info!(removed, "old entries of the audit log were removed"),
+            Err(error) => tracing::error!(code = error.code(), "{error}"),
+        }
         sleep(UPKEEP_EVERY).await;
     }
 }

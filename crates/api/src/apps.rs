@@ -111,8 +111,7 @@ pub struct AppShown {
     /// it.
     #[schema(example = 0)]
     grants: i64,
-    /// Where the page with a person's apps leads. Without one the app is not on that page.
-    /// Not yet: it is saved, and nothing comes of it.
+    /// Where the page with a person's apps leads. Without one the app is named there and is no link.
     #[schema(required = true, example = "https://grafana.example.com/")]
     launch_address: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
@@ -307,8 +306,7 @@ pub struct AppToAdd {
     /// What people read. Without it, the name.
     #[schema(max_length = 200, nullable = false)]
     title: Option<String>,
-    /// Where the page with a person's apps leads. Without one the app is not on that page.
-    /// Not yet: it is saved, and nothing comes of it.
+    /// Where the page with a person's apps leads. Without one the app is named there and is no link.
     #[schema(max_length = 2000, nullable = false)]
     launch_address: Option<String>,
     oidc: OidcToAdd,
@@ -368,8 +366,7 @@ pub struct AppToChange {
     /// With false, nobody can sign in to it, and nothing else about it is lost.
     #[schema(nullable = false)]
     enabled: Option<bool>,
-    /// Null takes the app off the page with a person's apps.
-    /// Not yet: it is saved, and nothing comes of it.
+    /// With null the page with a person's apps names the app and does not lead there.
     #[schema(max_length = 2000)]
     launch_address: Option<String>,
     #[schema(nullable = false)]

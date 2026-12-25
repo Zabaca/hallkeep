@@ -1,7 +1,8 @@
 //! Access as it was given, to a person or to a group.
 
 use hallkeep_core::{
-    AccessId, AppId, Grant, GrantFilter, GroupId, Holder, Listed, MembershipId, Named, Page, Thing,
+    AccessId, AppId, Grant, GrantFilter, GroupId, Holder, Listed, MembershipId, Named, Page,
+    RoleId, Thing,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -89,20 +90,22 @@ impl Tx<InOrganization> {
         id: AccessId,
         app: AppId,
         to: &Holder<MembershipId, GroupId>,
+        role: Option<RoleId>,
     ) -> Result<()> {
         let (person, group) = match to {
             Holder::Person(person) => (Some(person.as_uuid()), None),
             Holder::Group(group) => (None, Some(group.as_uuid())),
         };
         sqlx::query(
-            "INSERT INTO access (organization_id, id, app_id, membership_id, group_id)
-            VALUES ($1, $2, $3, $4, $5)",
+            "INSERT INTO access (organization_id, id, app_id, membership_id, group_id, role_id)
+            VALUES ($1, $2, $3, $4, $5, $6)",
         )
         .bind(self.organization())
         .bind(id.as_uuid())
         .bind(app.as_uuid())
         .bind(person)
         .bind(group)
+        .bind(role.map(RoleId::as_uuid))
         .execute(self.connection())
         .await?;
         Ok(())

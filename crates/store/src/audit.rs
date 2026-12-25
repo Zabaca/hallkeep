@@ -3,13 +3,14 @@
 
 use hallkeep_core::{
     Actor, ApprovalId, Entry as Shown, EntryActor, EntryFilter, EntryId, Event, KeyId, Listed,
-    Page, Place, PlanId, Word,
+    OrganizationId, Page, Place, PlanId, Word,
 };
 use serde_json::Value;
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Postgres, QueryBuilder, Row};
 use uuid::Uuid;
 
+use crate::Store;
 use crate::error::{Error, Result};
 use crate::manage::{listed, rows_of};
 use crate::scope::{AsPerson, InOrganization, System, Tx};
@@ -22,6 +23,29 @@ impl Tx<InOrganization> {
             ..Entry::by(actor, event)
         };
         entry.write(self.connection()).await
+    }
+
+    /// Writes in the logs of other organizations what this one did to each, such as closing an app that
+    /// its people use, so it comes after what ends something there. However many there are, it is one
+    /// statement, or an app that was broken into could not be turned off for all that use it. They are
+    /// told that it happened and not who did it, nor by which key: those are this one's.
+    pub(crate) async fn record_there(&mut self, what: &[(OrganizationId, Event)]) -> Result<()> {
+        if what.is_empty() {
+            return Ok(());
+        }
+        let ids: Vec<Uuid> = what.iter().map(|_| Uuid::now_v7()).collect();
+        let others: Vec<Uuid> = what.iter().map(|(there, _)| there.as_uuid()).collect();
+        let entries = what.iter().map(|(_, event)| stored(event));
+        let (kinds, details): (Vec<String>, Vec<Value>) =
+            entries.collect::<Result<Vec<_>>>()?.into_iter().unzip();
+        sqlx::query("SELECT record_in_others($1, $2, $3, $4)")
+            .bind(others)
+            .bind(ids)
+            .bind(kinds)
+            .bind(details)
+            .execute(self.connection())
+            .await?;
+        Ok(())
     }
 
     /// Something that happened to somebody. `member` is None when it is not known who, or they are
@@ -50,6 +74,51 @@ impl Tx<InOrganization> {
         let rows = query.build().fetch_all(self.connection()).await?;
         listed(rows, page.limit, shown)
     }
+}
+
+impl Store {
+    /// Removes the entries whose time is over, in each organization by what it says, and tells how
+    /// many went. Nothing else ever removes one.
+    pub async fn remove_old_entries(&self) -> Result<u64> {
+        let organizations = self.system(System::Upkeep, |mut tx| async move {
+            let all = sqlx::query_scalar("SELECT id FROM organizations ORDER BY id");
+            let all: Vec<Uuid> = all.fetch_all(tx.connection()).await?;
+            Ok((tx, all))
+        });
+        let mut removed = 0;
+        for id in organizations.await? {
+            let id = OrganizationId::from_uuid(id);
+            loop {
+                let some = self.in_organization(id, |mut tx| async move {
+                    let some = purge(tx.connection()).await?;
+                    Ok((tx, some))
+                });
+                match some.await? {
+                    0 => break,
+                    some => removed += some,
+                }
+            }
+        }
+        // What belongs to no organization.
+        loop {
+            let some = self.system(System::Upkeep, |mut tx| async move {
+                let some = purge(tx.connection()).await?;
+                Ok((tx, some))
+            });
+            match some.await? {
+                0 => return Ok(removed),
+                some => removed += some,
+            }
+        }
+    }
+}
+
+/// Removes some of the old entries of the scope that it is in. None when there are no others.
+async fn purge(connection: &mut PgConnection) -> Result<u64> {
+    let gone: i64 = sqlx::query_scalar("SELECT purge_audit_log()")
+        .fetch_one(connection)
+        .await?;
+    Ok(gone.unsigned_abs())
 }
 
 /// Only what is asked for is in the query, so that Postgres reads along the index for it, which has the

@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::error::Error;
+use std::io::Write;
 use std::time::Duration;
 
 use reqwest::header::{CONTENT_TYPE, HeaderValue, LOCATION, RETRY_AFTER};
@@ -15,6 +16,8 @@ use crate::shown::{clean, text};
 
 /// Longer than Hallkeep takes to give up by itself.
 const PATIENCE: Duration = Duration::from_secs(30);
+/// For an answer without an end that is known, such as the whole audit log.
+const LONG_PATIENCE: Duration = Duration::from_secs(60 * 60);
 const TO_CONNECT: Duration = Duration::from_secs(10);
 /// How long to wait when there were too many requests, and how often. A refused one did nothing.
 const LONGEST_WAIT: u64 = 10;
@@ -158,13 +161,45 @@ impl Server {
 
     /// What it answers to a request inside the organization.
     pub async fn ask(&self, ask: Ask<'_>) -> Result<Value, Problem> {
+        self.send(self.url(&ask), &ask).await
+    }
+
+    /// Where something inside the organization is.
+    fn url(&self, ask: &Ask<'_>) -> Url {
         let mut path = vec!["organizations", &self.organization];
         path.extend(&ask.path);
         let mut url = self.at(&path);
         if !ask.query.is_empty() {
             url.query_pairs_mut().extend_pairs(&ask.query);
         }
-        self.send(url, &ask).await
+        url
+    }
+
+    /// Writes an answer in lines as it comes, and gives how many there were. When it does not come
+    /// whole that is an error.
+    pub async fn lines(&self, ask: Ask<'_>, to: &mut impl Write) -> Result<usize, Problem> {
+        let mut response = self.answer(self.url(&ask), &ask, LONG_PATIENCE).await?;
+        let kind = response.headers().get(CONTENT_TYPE);
+        let in_lines = kind.is_some_and(|kind| kind == "application/x-ndjson");
+        if !in_lines {
+            // A problem, or something that is no Hallkeep.
+            self.read(response, &ask).await?;
+            return Err(self.not_hallkeep("something that is not in lines"));
+        }
+        let mut lines = 0;
+        while let Some(part) = response.chunk().await.transpose() {
+            let part = part.map_err(|error| self.no_answer(&error, &ask))?;
+            lines += part.iter().filter(|byte| **byte == b'\n').count();
+            to.write_all(&part).map_err(|error| {
+                Problem::new(
+                    Exit::Failed,
+                    "file_not_written",
+                    format!("The file could not be written: {error}."),
+                    "Make room, or name a file elsewhere, then do this again.",
+                )
+            })?;
+        }
+        Ok(lines)
     }
 
     /// The whole of a list, or its first `most`, in the form of one answer.
@@ -205,11 +240,22 @@ impl Server {
     }
 
     async fn send(&self, url: Url, ask: &Ask<'_>) -> Result<Value, Problem> {
+        let response = self.answer(url, ask, PATIENCE).await?;
+        self.read(response, ask).await
+    }
+
+    async fn answer(
+        &self,
+        url: Url,
+        ask: &Ask<'_>,
+        patience: Duration,
+    ) -> Result<Response, Problem> {
         let mut tries = 1;
         loop {
             let mut request = self
                 .http
                 .request(ask.method.clone(), url.clone())
+                .timeout(patience)
                 .header("authorization", self.key.clone())
                 .header("accept", "application/json, application/problem+json");
             for (name, value) in &ask.headers {
@@ -230,7 +276,7 @@ impl Server {
                 tokio::time::sleep(wait).await;
                 continue;
             }
-            return self.read(response, ask).await;
+            return Ok(response);
         }
     }
 

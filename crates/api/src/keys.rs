@@ -40,7 +40,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<KeyMade>(),
             add,
         )
-        .more("The key itself is only in this answer. Nobody can make one with a role above their own, and a key cannot make one that works longer than itself.")
+        .more("The key itself is only in this answer. Nobody can make one with a role above their own, and a key cannot make one that works longer than itself. It never does more than whoever made it may do then: when they lose a role it does less, and when they leave it is refused with `key_maker_gone`, so someone else has to make a new one.")
         .takes::<KeyToAdd>()
         .creates(),
         Route::inside(

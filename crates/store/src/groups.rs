@@ -1,10 +1,12 @@
 //! Groups, and who is in them.
 
-use hallkeep_core::{Group, GroupId, Listed, MembershipId, NewGroup, Page, Ref, Thing, Words};
+use hallkeep_core::{
+    Group, GroupId, Listed, MembershipId, NewGroup, OrganizationFailure, Page, Ref, Thing, Words,
+};
 use sqlx::Row;
 use sqlx::postgres::PgRow;
 
-use crate::error::Result;
+use crate::error::{Error, Result, Taken};
 use crate::manage::{id_and_name, listed, missing, rows_of};
 use crate::scope::{InOrganization, Tx};
 
@@ -14,8 +16,17 @@ fn read(row: &PgRow) -> Result<Group> {
         name: row.try_get("name")?,
         title: row.try_get("title")?,
         external_id: row.try_get("external_id")?,
+        version: row.try_get("version")?,
         created_at: row.try_get("created_at")?,
     })
+}
+
+/// The other thing about a group that is there only once.
+fn outside_id(error: sqlx::Error) -> Error {
+    match error.into() {
+        Error::Taken(Taken::ExternalId) => OrganizationFailure::ExternalIdTaken.into(),
+        other => other,
+    }
 }
 
 /// Every query names the organization, which it has from the transaction. That is the first of the
@@ -25,7 +36,7 @@ impl Tx<InOrganization> {
         let row = sqlx::query(
             "INSERT INTO groups (organization_id, id, name, title, external_id)
             VALUES ($1, $2, $3, $4, $5)
-            RETURNING id, name::text, title::text, external_id, created_at",
+            RETURNING id, name::text, title::text, external_id, version, created_at",
         )
         .bind(self.organization())
         .bind(id.as_uuid())
@@ -33,7 +44,8 @@ impl Tx<InOrganization> {
         .bind(&new.title)
         .bind(&new.external_id)
         .fetch_one(self.connection())
-        .await?;
+        .await
+        .map_err(outside_id)?;
         read(&row)
     }
 
@@ -41,7 +53,7 @@ impl Tx<InOrganization> {
     pub(crate) async fn group(&mut self, group: &Ref<GroupId>) -> Result<Group> {
         let (id, name) = id_and_name(group, GroupId::as_uuid);
         let row = sqlx::query(
-            "SELECT id, name::text, title::text, external_id, created_at
+            "SELECT id, name::text, title::text, external_id, version, created_at
             FROM groups WHERE organization_id = $1 AND (id = $2 OR name = $3)",
         )
         .bind(self.organization())
@@ -58,7 +70,7 @@ impl Tx<InOrganization> {
         page: Page<GroupId>,
     ) -> Result<Listed<Group>> {
         let rows = sqlx::query(
-            "SELECT id, name::text, title::text, external_id, created_at FROM groups
+            "SELECT id, name::text, title::text, external_id, version, created_at FROM groups
             WHERE organization_id = $1 AND ($2::uuid IS NULL OR id > $2)
                 AND NOT EXISTS (SELECT FROM unnest($4::text[]) word
                     WHERE strpos(lower(name || ' ' || title), lower(word)) = 0)
@@ -71,6 +83,23 @@ impl Tx<InOrganization> {
         .fetch_all(self.connection())
         .await?;
         listed(rows, page.limit, read)
+    }
+
+    /// Saves what the group is called, here and elsewhere.
+    pub(crate) async fn save_group(&mut self, group: &Group) -> Result<()> {
+        sqlx::query(
+            "UPDATE groups SET name = $3, title = $4, external_id = $5, version = version + 1
+            WHERE organization_id = $1 AND id = $2",
+        )
+        .bind(self.organization())
+        .bind(group.id.as_uuid())
+        .bind(&group.name)
+        .bind(&group.title)
+        .bind(&group.external_id)
+        .execute(self.connection())
+        .await
+        .map_err(outside_id)?;
+        Ok(())
     }
 
     pub(crate) async fn add_group_member(

@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use hallkeep_core::{
-    Actor, AgentId, Key, KeyId, KeyRow, KeyStorage, Listed, Maker, MembershipId, Named,
-    OrganizationId, Page, Role, Thing,
+    Acting, Actor, AgentId, Key, KeyId, KeyRow, KeyStorage, Listed, Maker, MembershipId, Named,
+    OrganizationId, Page, Role, Thing, Through,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -214,6 +214,10 @@ impl Tx<InOrganization> {
             agent: AgentId::from_uuid(row.try_get("agent_id")?),
             role: role(row.try_get("key")?)?,
             agent_ended_at: row.try_get("agent_ended_at")?,
+            makers: self
+                .makers_of(KeyId::from_uuid(row.try_get("id")?))
+                .await?
+                .0,
         }))
     }
 
@@ -291,19 +295,25 @@ impl Tx<InOrganization> {
         &mut self,
         id: KeyId,
         agent: AgentId,
-        by: Actor,
+        by: &Acting,
         hash: &[u8; 32],
         expires_at: OffsetDateTime,
     ) -> Result<()> {
-        let (membership, maker) = match by {
+        let with = match by.through() {
+            Through::Key(key) => Some(key.as_uuid()),
+            Through::Session { .. } | Through::Machine => None,
+        };
+        let (membership, maker) = match by.actor() {
             Actor::Person(id) => (Some(id.as_uuid()), None),
             Actor::Agent(id) => (None, Some(id.as_uuid())),
             Actor::Operator | Actor::System => (None, None),
         };
         sqlx::query(
             "INSERT INTO keys (organization_id, id, agent_id, hash, expires_at,
-                made_by_membership, made_by_agent)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                made_by_membership, made_by_agent, goes_back_to)
+            VALUES ($1, $2, $3, $4, $5, $6, $7,
+                (SELECT coalesce(made_by_membership, goes_back_to) FROM keys
+                WHERE organization_id = $1 AND id = $8))",
         )
         .bind(self.organization())
         .bind(id.as_uuid())
@@ -312,6 +322,7 @@ impl Tx<InOrganization> {
         .bind(expires_at)
         .bind(membership)
         .bind(maker)
+        .bind(with)
         .execute(self.connection())
         .await?;
         Ok(())
@@ -428,6 +439,7 @@ mod tests {
             agent: AgentId::new(),
             role: Role::Admin,
             agent_ended_at: None,
+            makers: Vec::new(),
         };
         let hash = |number: usize| {
             let mut hash = [0; 32];
