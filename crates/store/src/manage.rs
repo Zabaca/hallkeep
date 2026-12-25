@@ -16,7 +16,6 @@ use uuid::Uuid;
 
 use crate::error::{Error, Result, Taken};
 use crate::scope::{InOrganization, System, Tx};
-use crate::turns::Caller;
 use crate::{Store, access};
 
 impl From<Failure> for Error {
@@ -75,6 +74,37 @@ pub(crate) fn listed<T>(
     Ok(Listed { items, more })
 }
 
+/// Says that whoever asks for a change may make it, judged in its own transaction, and that their
+/// organization makes no other meanwhile. Only [`Store::change`] and [`Store::take_away`] give one.
+pub struct Judged(Role);
+
+/// The same from [`Store::take_away`] and from nothing else. So what asks for one cannot be made to wait
+/// behind the changes of whoever is to be kept out, and the apps are told.
+pub struct TakingAway(Judged);
+
+impl Judged {
+    /// Whether the role they have now reaches as far as another.
+    pub(crate) fn reaches(&self, role: Role) -> bool {
+        self.0.reaches(role)
+    }
+}
+
+impl std::ops::Deref for TakingAway {
+    type Target = Judged;
+
+    fn deref(&self) -> &Judged {
+        &self.0
+    }
+}
+
+#[cfg(test)]
+impl TakingAway {
+    /// For a test of what is done with one, without what comes before and after it.
+    pub(crate) fn untold(role: Role) -> Self {
+        Self(Judged(role))
+    }
+}
+
 impl Store {
     /// Every organization of the installation, for whoever is at the machine itself.
     pub async fn organizations(&self) -> Result<Vec<Mention<OrganizationId>>> {
@@ -88,7 +118,7 @@ impl Store {
         .await
     }
 
-    async fn read<'a, T, W, F>(&self, by: &'a Acting, work: W) -> Result<T>
+    pub(crate) async fn read<'a, T, W, F>(&self, by: &'a Acting, work: W) -> Result<T>
     where
         W: Fn(Tx<InOrganization>) -> F + 'a,
         F: Future<Output = Result<(Tx<InOrganization>, T)>>,
@@ -118,42 +148,45 @@ impl Store {
         found
     }
 
-    /// A change by someone who may make it when it is made. `work` is given the role they have then.
-    /// For what takes something away from someone there is [`Store::take_away`].
-    async fn change<T, W, F>(&self, by: &Acting, permission: Permission, work: W) -> Result<T>
+    /// A change by someone who may make it when it is made. For what takes something away from someone
+    /// there is [`Store::take_away`].
+    pub(crate) async fn change<T, W, F>(
+        &self,
+        by: &Acting,
+        permission: Permission,
+        work: W,
+    ) -> Result<T>
     where
-        W: Fn(Tx<InOrganization>, Role) -> F,
+        W: Fn(Tx<InOrganization>, Judged) -> F,
         F: Future<Output = Result<(Tx<InOrganization>, T)>>,
     {
-        self.change_as(by, None, permission, work).await
+        let work = &work;
+        self.change_in(by.organization(), None, |mut tx| async move {
+            let role = tx.still_may(by, permission).await?;
+            work(tx, Judged(role)).await
+        })
+        .await
     }
 
     /// The same for ending a key, an agent, a membership or a role, for taking access, for turning an
     /// app off and for a new secret. It goes before every change that waits, because those can come from
     /// whoever is to be kept out.
-    async fn take_away<T, W, F>(&self, by: &Acting, permission: Permission, work: W) -> Result<T>
-    where
-        W: Fn(Tx<InOrganization>, Role) -> F,
-        F: Future<Output = Result<(Tx<InOrganization>, T)>>,
-    {
-        self.change_as(by, Some(by.into()), permission, work).await
-    }
-
-    async fn change_as<T, W, F>(
+    pub(crate) async fn take_away<T, W, F>(
         &self,
         by: &Acting,
-        end: Option<Caller>,
         permission: Permission,
         work: W,
     ) -> Result<T>
     where
-        W: Fn(Tx<InOrganization>, Role) -> F,
+        W: Fn(Tx<InOrganization>, TakingAway) -> F,
         F: Future<Output = Result<(Tx<InOrganization>, T)>>,
     {
         let work = &work;
-        self.change_in(by.organization(), end, |mut tx| async move {
+        self.change_in(by.organization(), Some(by.into()), |mut tx| async move {
             let role = tx.still_may(by, permission).await?;
-            work(tx, role).await
+            let (mut tx, done) = work(tx, TakingAway(Judged(role))).await?;
+            tx.tell_apps_of_ends().await?;
+            Ok((tx, done))
         })
         .await
     }
@@ -162,7 +195,7 @@ impl Store {
 impl Tx<InOrganization> {
     /// Notes that a request is about to create `id`. When it was sent before, this gives what it
     /// created then, and nothing is to be created. Of two at once, the second waits here.
-    async fn once(
+    pub(crate) async fn once(
         &mut self,
         by: &Acting,
         once: Option<&Once>,
@@ -223,7 +256,7 @@ impl Tx<InOrganization> {
 }
 
 /// What was created before can have been removed since.
-fn before<T>(found: Result<T>) -> Result<Made<T>> {
+pub(crate) fn before<T>(found: Result<T>) -> Result<Made<T>> {
     match found {
         Err(Error::Management(Failure::NotFound(_))) => Err(Failure::OnceGone.into()),
         found => found.map(Made::Before),
@@ -436,8 +469,7 @@ impl Management for Store {
         change: &AppChange,
         now: OffsetDateTime,
     ) -> Result<App> {
-        let end = (change.enabled == Some(false)).then(|| by.into());
-        self.change_as(by, end, Permission::ManageApps, |mut tx, _| async move {
+        let work = |mut tx: Tx<InOrganization>| async move {
             let was = tx.app_to_change(app, version).await?;
             let (becomes, changes) = was.changed(change);
             if changes.is_empty() {
@@ -454,8 +486,13 @@ impl Management for Store {
             tx.record(by.actor(), &event).await?;
             let app = tx.app(&Ref::Id(was.id)).await?;
             Ok((tx, app))
-        })
-        .await
+        };
+        let permission = Permission::ManageApps;
+        if change.enabled == Some(false) {
+            self.take_away(by, permission, |tx, _| work(tx)).await
+        } else {
+            self.change(by, permission, |tx, _| work(tx)).await
+        }
     }
 
     async fn remove_app(&self, by: &Acting, app: &Ref<AppId>, version: Option<i64>) -> Result<App> {
@@ -667,7 +704,7 @@ impl Management for Store {
     }
 }
 
-fn group_named(group: &Group) -> Mention<GroupId> {
+pub(crate) fn group_named(group: &Group) -> Mention<GroupId> {
     Mention {
         id: group.id,
         name: group.name.clone(),
@@ -675,7 +712,7 @@ fn group_named(group: &Group) -> Mention<GroupId> {
     }
 }
 
-fn app_named(app: &App) -> Mention<AppId> {
+pub(crate) fn app_named(app: &App) -> Mention<AppId> {
     Mention {
         id: app.id,
         name: app.name.clone(),
@@ -700,7 +737,7 @@ pub(crate) fn role_in(row: &PgRow, column: &str) -> Result<Role> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use hallkeep_core::{
         Maker, ProofRow, Proven, SecondStep, SessionId, Sessions, SignedInBy, decide_inside,
         decide_key,
@@ -710,7 +747,8 @@ mod tests {
     use tokio::task::JoinSet;
 
     use super::*;
-    use crate::testing::{Fixture, Member as Person, Side};
+    use crate::changes::Walk;
+    use crate::testing::{Fixture, Member as Person, Side, end_membership};
 
     const HASH: [u8; 32] = [0xcd; 32];
     const PAGE: Page<KeyId> = Page {
@@ -727,6 +765,10 @@ mod tests {
             redirect_addresses: vec!["https://wiki.example.com/callback".to_owned()],
             logout_addresses: Vec::new(),
             groups_in_id_token: false,
+            launch_address: Some("https://notes.example.com/".to_owned()),
+            offline_access: false,
+            outlasts_sign_out: false,
+            tell_sign_out_address: None,
         }
     }
 
@@ -746,7 +788,12 @@ mod tests {
     }
 
     /// The agent `name`, with a key made for it now.
-    async fn agent(store: &Store, side: &Side, name: &str, hash: [u8; 32]) -> (Acting, KeyId) {
+    pub(crate) async fn agent(
+        store: &Store,
+        side: &Side,
+        name: &str,
+        hash: [u8; 32],
+    ) -> (Acting, KeyId) {
         let (now, operator) = (
             OffsetDateTime::now_utc(),
             Acting::operator(side.organization),
@@ -756,7 +803,7 @@ mod tests {
         (agent, made.unwrap().into_inner().id)
     }
 
-    async fn inside(store: &Store, side: &Side, person: &Person) -> Acting {
+    pub(crate) async fn inside(store: &Store, side: &Side, person: &Person) -> Acting {
         let (now, session) = (OffsetDateTime::now_utc(), person.session);
         let by = decide_inside(store, person.person, side.organization, session, now).await;
         by.unwrap().unwrap()
@@ -777,61 +824,81 @@ mod tests {
         holder
     }
 
-    /// Every change there is, and what became of it.
-    async fn every_change(store: &Store, by: &Acting, side: &Side) -> Vec<Result<()>> {
+    fn enabled(enabled: bool) -> AppChange {
+        AppChange {
+            enabled: Some(enabled),
+            ..AppChange::default()
+        }
+    }
+
+    /// This part's share of the changes that [`crate::changes`] makes.
+    pub(crate) async fn every_change(walk: &mut Walk<'_>) {
+        let (store, by, side) = (walk.store, walk.by, walk.side);
         let now = OffsetDateTime::now_utc();
+        let operator = Acting::operator(side.organization);
+        let (app_ref, group) = (Ref::Id(side.app), Ref::Id(side.group));
+        let (to, person) = (Holder::Group(group.clone()), side.member.membership);
+        let of_group = GrantFilter {
+            app: Some(side.app),
+            group: Some(side.group),
+            person: None,
+        };
         let first = Page {
             after: None,
             limit: 1,
         };
-        let operator = Acting::operator(side.organization);
-        let any = GrantFilter::default();
-        let grants = store.grants(&operator, &any, first).await.unwrap();
+        let grants = store.grants(&operator, &of_group, first).await.unwrap();
         let access = grants.items[0].id;
-        let keys = store
-            .keys(
-                &operator,
-                Page {
-                    after: None,
-                    limit: 1,
-                },
-            )
-            .await;
-        let one = keys.unwrap().items[0].id;
-        let (app_ref, group) = (Ref::Id(side.app), Ref::Id(side.group));
-        let (to, person) = (Holder::Group(group.clone()), side.member.membership);
-        let title = AppChange {
-            title: Some("Other".to_owned()),
-            ..AppChange::default()
-        };
+        let one = store.keys(&operator, PAGE).await.unwrap().items[0].id;
         let new_group = NewGroup {
             name: "sales".to_owned(),
             title: "Sales".to_owned(),
             external_id: None,
         };
-        vec![
-            store.add_group(by, &new_group, None, now).await.map(drop),
-            store.add_app(by, &app(), None, now).await.map(drop),
-            store
-                .add_key(by, &key("new", [2; 32]), None, now)
-                .await
-                .map(drop),
-            store
-                .change_app(by, &app_ref, None, &title, now)
-                .await
-                .map(drop),
-            store
-                .new_app_secret(by, &app_ref, None, [3; 32])
-                .await
-                .map(drop),
-            store.remove_grant(by, access).await.map(drop),
-            store.grant(by, &app_ref, &to, None, now).await.map(drop),
-            store.remove_from_group(by, &group, person).await.map(drop),
-            store.add_to_group(by, &group, person).await.map(drop),
-            store.end_key(by, one, now).await.map(drop),
-            store.remove_group(by, &group).await.map(drop),
-            store.remove_app(by, &app_ref, None).await.map(drop),
-        ]
+        let done = store.add_group(by, &new_group, None, now).await;
+        walk.did("add_group", done).await;
+        let done = store.add_app(by, &app(), None, now).await;
+        walk.did("add_app", done).await;
+        let done = store.add_key(by, &key("new", [2; 32]), None, now).await;
+        walk.did("add_key", done).await;
+        let change = titled("Other");
+        let changed = store.change_app(by, &app_ref, None, &change, now);
+        walk.did("change_app title", changed.await).await;
+        let change = enabled(false);
+        let off = store.change_app(by, &app_ref, None, &change, now);
+        walk.did("change_app off", off.await).await;
+        let change = enabled(true);
+        let on = store.change_app(by, &app_ref, None, &change, now);
+        walk.did("change_app on", on.await).await;
+        let done = store.new_app_secret(by, &app_ref, None, [3; 32]).await;
+        walk.did("new_app_secret", done).await;
+        let done = store.remove_grant(by, access).await;
+        walk.did("remove_grant", done).await;
+        let done = store.grant(by, &app_ref, &to, None, now).await;
+        walk.did("grant", done).await;
+        let done = store.remove_from_group(by, &group, person).await;
+        walk.did("remove_from_group", done).await;
+        let done = store.add_to_group(by, &group, person).await;
+        walk.did("add_to_group", done).await;
+        let done = store.end_key(by, one, now).await;
+        walk.did("end_key", done).await;
+        let done = store.remove_group(by, &group).await;
+        walk.did("remove_group", done).await;
+        let done = store.remove_app(by, &app_ref, None).await;
+        walk.did("remove_app", done).await;
+    }
+
+    /// An agent whose key was ended and a person who signed out, both let in just before.
+    pub(crate) async fn two_who_ended(fixture: &Fixture) -> (Acting, Acting) {
+        let (store, a) = (&fixture.store, &fixture.a);
+        let now = OffsetDateTime::now_utc();
+        let (agent, id) = agent(store, a, "ops", HASH).await;
+        let person = inside(store, a, &a.admin).await;
+        let operator = Acting::operator(a.organization);
+        store.end_key(&operator, id, now).await.unwrap();
+        let (who, session) = (a.admin.person, a.admin.session);
+        store.end_session(who, session, now).await.unwrap();
+        (agent, person)
     }
 
     /// Whoever signs in to an app holds on to its row, and there is always someone.
@@ -845,10 +912,7 @@ mod tests {
             a.app
         );
         signs_in.execute(AssertSqlSafe(hold)).await.unwrap();
-        let off = AppChange {
-            enabled: Some(false),
-            ..AppChange::default()
-        };
+        let off = enabled(false);
         let (by, app) = (Acting::operator(a.organization), Ref::Id(a.app));
         // Less than a lock is waited for.
         let store = fixture
@@ -857,82 +921,6 @@ mod tests {
         let now = OffsetDateTime::now_utc();
         let turned_off = store.change_app(&by, &app, None, &off, now).await;
         assert!(!turned_off.unwrap().enabled);
-    }
-
-    /// Someone with a stolen key can fill the line, and does not stay in by it.
-    #[tokio::test]
-    async fn what_takes_something_away_goes_past_a_full_line() {
-        let fixture = Fixture::create().await;
-        let (store, a) = (&fixture.store, &fixture.a);
-        let by = inside(store, a, &a.admin).await;
-        let full = store.turns.keep_full(a.organization.as_uuid());
-        let off = AppChange {
-            enabled: Some(false),
-            ..AppChange::default()
-        };
-        let on = AppChange {
-            enabled: Some(true),
-            ..AppChange::default()
-        };
-        let (app, now) = (Ref::Id(a.app), OffsetDateTime::now_utc());
-        let changes = async {
-            let off = store.change_app(&by, &app, None, &off, now).await;
-            assert!(off.is_ok());
-            let on = store.change_app(&by, &app, None, &on, now).await;
-            assert_eq!(on.err(), Some(Error::Busy));
-            every_change(store, &by, a).await
-        };
-        let done = tokio::select! {
-            () = full => unreachable!(),
-            done = changes => done,
-        };
-        let busy: Vec<_> = done.iter().map(|done| *done == Err(Error::Busy)).collect();
-        let ends = [4, 5, 7, 9, 10, 11];
-        for (number, done) in done.iter().enumerate() {
-            let expected = if ends.contains(&number) {
-                Ok(())
-            } else {
-                Err(Error::Busy)
-            };
-            assert_eq!(*done, expected, "{number} {busy:?}");
-        }
-    }
-
-    /// Whoever was let in a moment before changes nothing once that has ended, by any way there is.
-    #[tokio::test]
-    async fn no_change_is_made_by_someone_who_stands_there_no_more() {
-        let fixture = Fixture::create().await;
-        let (store, a) = (&fixture.store, &fixture.a);
-        let now = OffsetDateTime::now_utc();
-        let operator = Acting::operator(a.organization);
-        let (agent, id) = agent(store, a, "ops", HASH).await;
-        let admin = &a.admin;
-        let person = inside(store, a, admin).await;
-        store.end_key(&operator, id, now).await.unwrap();
-        fixture
-            .database
-            .run(format!(
-                "UPDATE sessions SET revoked_at = now() WHERE id = '{}'",
-                admin.session.as_uuid()
-            ))
-            .await;
-
-        let log = "SELECT count(*) FROM audit_log";
-        let before = fixture.database.value(log).await;
-        for by in [&agent, &person] {
-            for refused in every_change(store, by, a).await {
-                assert_eq!(refused, Err(Error::NotAllowed(NotAllowed::Permission)));
-            }
-        }
-        assert_eq!(fixture.database.value(log).await, before);
-        // The same changes are good ones for someone who does stand there.
-        for (at, done) in every_change(store, &operator, a).await.iter().enumerate() {
-            let there = Err(Failure::AlreadyHasAccess.into());
-            assert!(
-                *done == Ok(()) || at == 6 && *done == there,
-                "{at} {done:?}"
-            );
-        }
     }
 
     /// The ways to lose what lets someone act.
@@ -965,7 +953,7 @@ mod tests {
         let change = other.change_app(&by, &app, None, &change, now);
         let ending = async {
             database.until_one_waits().await;
-            let organization = a.organization;
+            let by_operator = &operator;
             match end {
                 End::Key => store.end_key(&operator, key, now).await.map(drop),
                 End::Agent => {
@@ -974,20 +962,15 @@ mod tests {
                     Ok(())
                 }
                 End::Role => {
-                    let take = store.in_organization(organization, |mut tx| async {
-                        tx.take_role(&operator, admin.membership, Role::Admin)
+                    let may = Permission::ManagePeople;
+                    let take = store.take_away(&operator, may, |mut tx, taking| async move {
+                        tx.take_role(&taking, by_operator, admin.membership, Role::Admin)
                             .await?;
                         Ok((tx, ()))
                     });
                     take.await
                 }
-                End::Membership => {
-                    let leave = store.in_organization(organization, |tx| async {
-                        let tx = tx.end_membership(&operator, admin.membership, now).await?;
-                        Ok((tx, ()))
-                    });
-                    leave.await
-                }
+                End::Membership => end_membership(store, &operator, admin.membership).await,
                 End::Disabled => {
                     let id = admin.person.as_uuid();
                     let sql = format!("UPDATE people SET disabled_at = now() WHERE id = '{id}'");
@@ -1107,11 +1090,7 @@ mod tests {
             let store = store.clone();
             tasks.spawn(async move {
                 let operator = Acting::operator(organization);
-                let leave = store.in_organization(organization, |tx| async {
-                    let tx = tx.end_membership(&operator, membership, now).await?;
-                    Ok((tx, ()))
-                });
-                leave.await
+                end_membership(&store, &operator, membership).await
             });
         }
         assert_eq!(tasks.len(), 24);

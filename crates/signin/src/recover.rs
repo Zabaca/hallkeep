@@ -4,7 +4,7 @@
 use axum::Extension;
 use axum::extract::State;
 use axum::response::Response;
-use hallkeep_core::PersonId;
+use hallkeep_core::{PersonId, SignedInBy, Try};
 use hallkeep_keys::{TokenHash, TokenKind};
 use time::OffsetDateTime;
 use webauthn_rs::prelude::RegisterPublicKeyCredential;
@@ -22,12 +22,16 @@ const OVER: Problem = Problem::LinkOver {
 /// The hash of a link that still works, and whose it is.
 async fn working<S: Storage>(
     app: &App<S>,
+    here: &Here,
     link: &str,
 ) -> Result<([u8; 32], PersonId, String), Problem> {
     let hash = TokenHash::of_presented(TokenKind::Recovery, link).map_err(|_| OVER)?;
     let hash = *hash.as_bytes();
+    let attempt = here.attempt(Try::Link, Some(&hash));
+    app.may_try(attempt).await?;
     let found = app.storage.recovering(hash, OffsetDateTime::now_utc());
     let (person, name) = found.await.map_err(Problem::stored::<S>)?.ok_or(OVER)?;
+    app.it_worked(attempt).await?;
     Ok((hash, person, name))
 }
 
@@ -36,7 +40,7 @@ pub async fn page<S: Storage>(
     Extension(here): Extension<Here>,
     Part(link): Part<String>,
 ) -> Result<Response, Problem> {
-    let (_, _, name) = working(&app, &link).await?;
+    let (_, _, name) = working(&app, &here, &link).await?;
     show(&RecoverPage {
         frame: Frame::of(&here),
         link,
@@ -49,7 +53,7 @@ pub async fn start<S: Storage>(
     Part(link): Part<String>,
     Sent(here, ()): Sent<()>,
 ) -> Result<Response, Problem> {
-    let (link, person, name) = working(&app, &link).await?;
+    let (link, person, name) = working(&app, &here, &link).await?;
     let have = app.storage.passkey_ids(person, &here.site.domain);
     let have = have.await.map_err(Problem::stored::<S>)?;
     let (options, state) = here.site.passkeys.ask_new(person, &name, have)?;
@@ -66,7 +70,7 @@ pub async fn finish<S: Storage>(
     Part(link): Part<String>,
     Sent(here, answer): Sent<Answer<RegisterPublicKeyCredential>>,
 ) -> Result<Response, Problem> {
-    let (used, ..) = working(&app, &link).await?;
+    let (used, ..) = working(&app, &here, &link).await?;
     let step = app.step(&here, answer.step).await?;
     let Step::Recover {
         state,
@@ -90,6 +94,6 @@ pub async fn finish<S: Storage>(
     if !done.await.map_err(Problem::stored::<S>)? {
         return Err(OVER);
     }
-    let session = here.start_session(&app, person).await?;
-    Ok(go(&here.link("/"), session))
+    let session = here.start_session(&app, person, SignedInBy::Passkey);
+    Ok(go(&here.link("/"), session.await?.ok()))
 }

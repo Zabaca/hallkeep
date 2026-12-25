@@ -4,7 +4,7 @@
 use axum::Extension;
 use axum::extract::State;
 use axum::response::Response;
-use hallkeep_core::{NewInstallation, PersonId};
+use hallkeep_core::{NewInstallation, PersonId, SignedInBy, Try};
 use hallkeep_keys::{TokenHash, TokenKind};
 use serde::Deserialize;
 use time::OffsetDateTime;
@@ -32,17 +32,19 @@ pub struct Fields {
 }
 
 /// The hash of a link that still works.
-async fn working<S: Storage>(app: &App<S>, link: &str) -> Result<[u8; 32], Problem> {
+async fn working<S: Storage>(app: &App<S>, here: &Here, link: &str) -> Result<[u8; 32], Problem> {
     let hash = TokenHash::of_presented(TokenKind::Setup, link).map_err(|_| OVER)?;
     let hash = *hash.as_bytes();
+    let attempt = here.attempt(Try::Link, Some(&hash));
+    app.may_try(attempt).await?;
     let works = app
         .storage
         .setup_link_works(hash, OffsetDateTime::now_utc());
-    if works.await.map_err(Problem::stored::<S>)? {
-        Ok(hash)
-    } else {
-        Err(OVER)
+    if !works.await.map_err(Problem::stored::<S>)? {
+        return Err(OVER);
     }
+    app.it_worked(attempt).await?;
+    Ok(hash)
 }
 
 pub async fn page<S: Storage>(
@@ -50,7 +52,7 @@ pub async fn page<S: Storage>(
     Extension(here): Extension<Here>,
     Part(link): Part<String>,
 ) -> Result<Response, Problem> {
-    working(&app, &link).await?;
+    working(&app, &here, &link).await?;
     show(&SetupPage {
         frame: Frame::of(&here),
         link,
@@ -62,7 +64,7 @@ pub async fn start<S: Storage>(
     Part(link): Part<String>,
     Sent(here, fields): Sent<Fields>,
 ) -> Result<Response, Problem> {
-    let link = working(&app, &link).await?;
+    let link = working(&app, &here, &link).await?;
     let mut wrong = Vec::new();
     let mut read = |name, value: &str, check: fn(&str) -> Option<&'static str>| {
         let value = value.trim();
@@ -95,7 +97,7 @@ pub async fn finish<S: Storage>(
     Part(link): Part<String>,
     Sent(here, answer): Sent<Answer<RegisterPublicKeyCredential>>,
 ) -> Result<Response, Problem> {
-    let used = working(&app, &link).await?;
+    let used = working(&app, &here, &link).await?;
     let Step::SetUp {
         state,
         link,
@@ -129,8 +131,8 @@ pub async fn finish<S: Storage>(
         return Err(OVER);
     }
     app.set_up.notify_one();
-    let session = here.start_session(&app, person).await?;
-    Ok(go(&here.link("/"), session))
+    let session = here.start_session(&app, person, SignedInBy::Passkey);
+    Ok(go(&here.link("/"), session.await?.ok()))
 }
 
 /// What is wrong with a name that people will read.

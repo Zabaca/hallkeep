@@ -4,11 +4,11 @@
 
 **Read:** ADR 0006; the Model Context Protocol's authorization specification, as it stands today.
 
-**Owns:** `crates/mcp`, its modules in `api`, `cli` and `store`; refusal R26.
+**Owns:** `crates/mcp`; `approvals.rs` in `core`, `store`, `api` and `cli`; `keys.rs` in `store` and `api`; `roles.rs` in `core`, `manage.rs` in `store`, `route.rs` in `api`, the commands for keys in `cli/src/commands.rs` and `run.rs`; `crates/hallkeep/tests/parts/approvals.rs`; refusal R26. Whether a change waits is asked from `waits` in `api/src/approvals.rs`, which every change passes. That it is made only when it may is held in the store.
 
 ## Build
 
-- **Approval:** a risky change by an agent (making an owner or an admin, a key with such a role, changing the sign-in rules, adding an outside login, opening an app to another organization, removing more than ten people's access) waits. The answer is not an error: it says that it waits, for whom, and where to look. A person with the right role says yes or no at a page that shows the change in plain words, after a fresh sign-in. It is judged again when it happens, and what waits ends after a day. No agent says yes, turns this off, or changes what counts as risky.
+- **Approval:** a risky change by an agent (making an owner or an admin, a key with such a role, changing the sign-in rules, adding an outside login, opening an app to another organization, removing more than ten people's access) waits. The answer is not an error: it says that it waits, for whom, and where to look. A person with the right role says yes or no (a no goes through `take_away`) at a page that shows the change in plain words, after a fresh sign-in. It is judged again when it happens, and what waits ends after a day. No agent says yes, turns this off, or changes what counts as risky.
 - **MCP over HTTP,** signed in to through Hallkeep itself by its own OIDC, and **over stdio** with `hallkeep mcp` and a key. Both do no more than the key or the person may.
 - **Tools, few and shaped as jobs:** what is here, add an app, who can use this, give or end access, invite someone, explain this sign-in (18), plan, apply, offboard (34), search the audit log. Each says what it will do, takes names as well as ids, and answers with what to do next. What changes something is marked so.
 - **Text that others wrote** (names, addresses, an app's messages) comes back marked as data, with its length cut and its control characters taken out. A test puts instructions in each such field.

@@ -4,7 +4,7 @@
 
 **Read:** ADRs 0004, 0007; `docs/research/architecture-from-rivals.md` section 4; `docs/research/proving-it.md`.
 
-**Owns:** `crates/front-check`, its modules in `store` and `api`, examples under `docs/front-check`; refusals R15, R16.
+**Owns:** `crates/front-check`; `front_check.rs` in `core`, `store`, `api` and `cli`; `crates/hallkeep/tests/parts/front_check.rs`; examples under `docs/front-check`, `.github/workflows/containers.yml`, `scripts/test-containers`; refusals R15, R16.
 
 ## Build
 
@@ -13,7 +13,8 @@
 - **Every request** asks the decision again. Measure what that costs behind each proxy; nothing about access is cached unless the measurement says it must, and then for the lead to decide.
 - **What the app receives:** headers for the person's id, name, address, groups and roles, and one signed token. The examples remove the same headers when a visitor sends them, and a setting checks that a proxy really does so.
 - **No path is exempt, and every error refuses.** Two of a rival's holes were here (see the research). What must be open to everyone is left out of the check in the proxy's own configuration, where the proxy alone reads the path; the examples show how. Something that asks for JSON gets 401 and not a redirect. WebSockets work.
-- A header that says which proxy may be believed is wrong by default: the operator names the proxy's address or gives it a key.
+- A header that says which proxy may be believed is wrong by default: the operator names the proxy's address or gives it a key. The address to hold against `proxy_networks` is `ConnectedFrom`, which is with each request, and never `CameFrom`, which can be the visitor's.
+- Ending a front check, a new key for its proxy and a change of `proxy_networks` count as taking something away (`FrontCheckEnded`, `ProxyKeyMade`, `FrontCheckChanged` with that field), so they go through `take_away`. The type of the signed token is there (`TokenType::FrontCheck`).
 
 ## Done when
 

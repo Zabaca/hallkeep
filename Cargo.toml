@@ -14,23 +14,45 @@ publish = false
 [workspace.dependencies]
 hallkeep-api = { path = "crates/api" }
 hallkeep-cli = { path = "crates/cli" }
+hallkeep-config = { path = "crates/config" }
 hallkeep-console = { path = "crates/console" }
 hallkeep-core = { path = "crates/core" }
+hallkeep-front-check = { path = "crates/front-check" }
 hallkeep-keys = { path = "crates/keys" }
+hallkeep-mcp = { path = "crates/mcp" }
 hallkeep-oidc = { path = "crates/oidc" }
 hallkeep-signin = { path = "crates/signin" }
 hallkeep-store = { path = "crates/store" }
 
+argon2 = { version = "0.6.0", features = ["zeroize"] }
 askama = "0.16.1"
 aws-lc-rs = "1.20.0"
 axum = "0.8.9"
 base64 = "0.23.1"
+bcrypt = "0.19.3"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs", "use_pem"] }
 hyper = { version = "1.13.1", features = ["http1", "server"] }
 hyper-util = { version = "0.1.22", features = ["http1", "server", "server-graceful", "service", "tokio"] }
+ipnet = { version = "2.12.3", features = ["serde"] }
+lettre = { version = "0.11.26", default-features = false, features = [
+    "aws-lc-rs",
+    "builder",
+    "hostname",
+    "rustls-native-certs",
+    "smtp-transport",
+    "tokio1-rustls",
+] }
 proptest = "1.12.0"
+qrcodegen = "1.8.0"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
+rmcp = { version = "3.17.0", default-features = false, features = [
+    "macros",
+    "server",
+    "transport-io",
+    "transport-streamable-http-server",
+] }
+schemars = "1.2.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sqlx = { version = "0.9.1", default-features = false, features = [
@@ -48,6 +70,8 @@ tempfile = "3.27.0"
 thiserror = "2.0.24"
 time = { version = "0.3.55", features = ["formatting", "macros", "parsing", "serde"] }
 tokio = { version = "1.55.0", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+toml = "1.2.3"
+totp-rs = { version = "6.0.0", features = ["otpauth", "zeroize"] }
 tower-http = { version = "0.7.1", features = ["catch-panic", "limit", "set-header", "timeout", "trace"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter", "json"] }

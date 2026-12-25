@@ -6,14 +6,20 @@
 //! What has to be remembered is returned as values to store, and handed back the same way. The
 //! time is always an argument.
 
+use std::sync::Arc;
+
+use tokio::sync::watch;
+
 mod cookies;
 mod hashes;
+mod passwords;
 mod random;
 mod ring;
+mod second_step;
 mod signed;
 mod signing_key;
 
-pub use cookies::Cookies;
+pub use cookies::{Cookies, KeptFor, sent_by_own_page};
 pub use hashes::{code_challenge, token_half_hash};
 pub use random::{RandomToken, TokenHash, TokenKind, WrongToken, new_reference};
 pub use ring::{
@@ -24,6 +30,17 @@ pub use signing_key::{
     ACTIVE_FOR, Algorithm, Change, KeySet, PUBLISHED_AHEAD, PublicKey, READ_AGAIN_WITHIN,
     RETIRED_FOR, Signer, SigningKey, SigningKeyError, StaleKeys, State, rotate,
 };
+
+/// The issuer's keys as they were last read.
+#[derive(Debug)]
+pub struct Keys {
+    pub signer: Signer,
+    pub published: KeySet,
+}
+
+/// The keys as they are now, which whoever reads them again replaces. None until there are any.
+/// Each way in that signs or checks tokens gets one.
+pub type KeysNow = watch::Receiver<Option<Arc<Keys>>>;
 
 /// The cryptography library could not do its work, such as finding no randomness. Nothing the
 /// caller passed in causes this.

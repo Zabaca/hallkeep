@@ -11,6 +11,10 @@ use hallkeep_signin::PublicAddress;
 use hallkeep_store::{FEWEST_CONNECTIONS, USUAL_CONNECTIONS};
 use zeroize::Zeroizing;
 
+use crate::mail::{MailSettings, Mailer};
+use crate::outgoing::{Outgoing, OutgoingSettings};
+use crate::proxies::{Proxies, ProxySettings};
+
 /// Far more than any Postgres is well with.
 const MOST_CONNECTIONS: u32 = 1000;
 
@@ -69,6 +73,12 @@ pub struct ServeSettings {
     pub address: AddressSetting,
     #[command(flatten)]
     listen: ListenSetting,
+    #[command(flatten)]
+    proxies: ProxySettings,
+    #[command(flatten)]
+    mail: MailSettings,
+    #[command(flatten)]
+    outgoing: OutgoingSettings,
     /// How logs are written.
     #[arg(long, env = "HALLKEEP_LOG_FORMAT", default_value = "text")]
     pub log_format: LogFormat,
@@ -89,6 +99,9 @@ pub struct ServeConfig {
     pub ring_warning: Option<RingWarning>,
     pub address: PublicAddress,
     pub listen: SocketAddr,
+    pub proxies: Proxies,
+    pub mailer: Mailer,
+    pub outgoing: Outgoing,
 }
 
 /// Every setting that is missing or wrong. None of them is shown, since any of them can hold a
@@ -166,7 +179,7 @@ impl Setting<'_> {
 }
 
 impl Faults {
-    fn add(&mut self, fault: String) {
+    pub fn add(&mut self, fault: String) {
         self.0.push(fault);
     }
 
@@ -244,14 +257,28 @@ impl ServeSettings {
             .ok();
         let address = self.address.read(&mut faults);
         let listen = self.listen.read(&mut faults);
+        let proxies = self.proxies.read(&mut faults);
+        let mailer = self.mail.read(&mut faults);
+        let outgoing = self.outgoing.read(&mut faults);
         if let (
             Some(database_url),
             Some(connections),
             Some((ring, ring_warning)),
             Some(address),
             Some(listen),
-        ) = (database_url, connections, ring, address, listen)
-        {
+            Some(proxies),
+            Some(mailer),
+            Some(outgoing),
+        ) = (
+            database_url,
+            connections,
+            ring,
+            address,
+            listen,
+            proxies,
+            mailer,
+            outgoing,
+        ) {
             Ok(ServeConfig {
                 database_url,
                 connections,
@@ -259,6 +286,9 @@ impl ServeSettings {
                 ring_warning,
                 address,
                 listen,
+                proxies,
+                mailer,
+                outgoing,
             })
         } else {
             Err(faults)

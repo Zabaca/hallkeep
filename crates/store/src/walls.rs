@@ -1,7 +1,7 @@
 //! Tests that the walls hold, for every table the database has. They read the list of tables from the
 //! database, so a new one is tested, or fails here, without anybody thinking of it.
 
-use hallkeep_core::{OrganizationId, PersonId};
+use hallkeep_core::{MembershipId, OrganizationId, PersonId};
 use sqlx::{AssertSqlSafe, Executor, PgConnection, Row};
 use uuid::Uuid;
 
@@ -19,20 +19,30 @@ const WHO_MAY: &str = "
 table             | a    | in a | was  | join | system
 access            | siud | s    |      |      |
 agents            | siud |      |      |      |
+app_offers        | siud |      |      |      |
 app_organizations | siud | s    |      |      | find_app s
 app_sessions      | su   | siu  | su   |      | find_token s
+approvals         | siu  |      |      |      |
 apps              | siud | s    |      |      | find_app s
 audit_log         | si   | i    | i    |      | operator si, upkeep si
 audit_log_about   | si   | i    | i    |      |
 auth_codes        | su   | siu  | su   |      | find_token s
 created_once      | siud |      |      |      |
+email_codes       |      |      |      |      | sign_in siu
+first_steps       |      |      |      |      | sign_in sid
+front_checks      | siud |      |      |      | find_app s
+front_sessions    | s    | si   | s    |      | find_token s
 group_members     | siud | s    |      |      |
 groups            | siud | s    |      |      |
+invitation_groups | siud |      |      |      |
 invitations       | siud |      |      |      | find_invitation s
 issuers           | s    | s    | s    |      | setup si, others s
 jobs              | siud | i    | i    |      | jobs siu
+key_apps          | siud |      |      |      |
 key_ring_checks   |      |      |      |      | signing siud
 keys              | siud |      |      |      | find_key s
+mail_settings     | siud |      |      |      | jobs s
+managed           | siud |      |      |      |
 membership_roles  | siud | s    |      |      | operator s
 memberships       | su   | s    | s    | i    | operator s
 oidc_connections  | siud |      |      |      | find_app s
@@ -42,16 +52,19 @@ passkeys          |      | siud | siud |      | find_person s
 passwords         |      | siud | siud |      |
 pending_requests  |      |      |      |      | sign_in sid
 people            |      | siu  | siu  |      | operator su
-person_emails     |      | siud | siud |      | operator s, find_person s
-recovery_links    |      | su   | su   |      | operator i, find_person s
+person_emails     |      | siud | siud |      | operator su, find_person s
+plans             | siu  |      |      |      |
+recovery_links    |      | su   | su   |      | operator i, find_person s, jobs i
 refresh_tokens    | su   | siu  | su   |      | find_token s, upkeep s
 roles             | siud | s    |      |      | operator s
 second_steps      |      | siud | siud |      |
 session_proofs    |      | si   | si   |      |
 sessions          |      | siu  | siu  |      | find_session s
 setup_links       |      |      |      |      | setup siu
+sign_in_steps     | si   | i    |      |      |
 signing_keys      |      |      |      |      | signing siud
 subjects          | s    | si   | s    |      |
+tries             |      |      |      |      | tries siud
 ";
 
 #[derive(Debug)]
@@ -511,6 +524,7 @@ async fn a_policy_that_forgets_the_organization_is_noticed() {
         ("person_creates", "app_sessions"),
         ("person_creates", "auth_codes"),
         ("person_creates", "refresh_tokens"),
+        ("person_creates", "front_sessions"),
         ("person_creates", "subjects"),
         ("person_creates", "jobs"),
     ] {
@@ -713,7 +727,11 @@ async fn an_ended_membership_holds_nothing_and_begins_again_only_by_joining() {
     }
     let own = person(a.admin.person);
     let wall = Err(WALL.to_owned());
-    let old = [add_code(&a.admin), add_token(&a.admin)];
+    let old = [
+        add_code(&a.admin),
+        add_token(&a.admin),
+        add_front_session(&a.admin),
+    ];
     for sql in [sign_in_to_app(&a.admin)].iter().chain(&old) {
         assert_eq!(attempt(store, own, sql.clone()).await, wall, "{sql}");
     }
@@ -773,6 +791,17 @@ fn add_code(member: &Member) -> String {
     )
 }
 
+fn add_front_session(member: &Member) -> String {
+    format!(
+        "INSERT INTO front_sessions (cookie_hash, organization_id, person_id, app_id,
+            app_session_id, host, expires_at)
+        SELECT pg_catalog.sha256('new'), organization_id, person_id, app_id, id, 'app.example.com',
+            now() + interval '1 day'
+        FROM app_sessions WHERE id = '{}'",
+        member.app_session
+    )
+}
+
 fn add_token(member: &Member) -> String {
     format!(
         "INSERT INTO refresh_tokens (hash, organization_id, person_id, app_id, app_session_id,
@@ -810,8 +839,10 @@ async fn what_is_being_ended_is_given_nothing_meanwhile() {
         (&membership, me, sign_in_to_app(&a.member)),
         (&membership, me, add_code(&a.member)),
         (&membership, me, add_token(&a.member)),
+        (&membership, me, add_front_session(&a.member)),
         (&app_session, me, add_code(&a.member)),
         (&app_session, me, add_token(&a.member)),
+        (&app_session, me, add_front_session(&a.member)),
         (&agent, org, add_key(a)),
     ] {
         assert_eq!(attempt(store, scope, add.clone()).await, Ok(1), "{add}");
@@ -867,7 +898,7 @@ async fn work_that_is_done_is_forgotten_and_can_be_removed() {
     let store = &fixture.store;
     let (jobs, upkeep) = (system(System::Jobs), system(System::Upkeep));
     let mut superuser = fixture.database.superuser().await;
-    let secret = r#"UPDATE jobs SET data = '{"code": "123456"}'"#;
+    let secret = r#"UPDATE jobs SET data = '{"code": "123456"}', sealed = 'sealed'"#;
     superuser.execute(secret).await.unwrap();
     let remove = "DELETE FROM jobs";
     assert_eq!(attempt(store, upkeep, remove.into()).await, Ok(0));
@@ -878,10 +909,11 @@ async fn work_that_is_done_is_forgotten_and_can_be_removed() {
     assert!(done > 0);
     tx.commit().await.unwrap();
     // Nor is it written down again.
-    let again = "UPDATE jobs SET data = '{\"code\": \"123456\"}' WHERE done_at IS NOT NULL";
+    let again =
+        "UPDATE jobs SET data = '{\"code\": \"123456\"}', sealed = 'x' WHERE done_at IS NOT NULL";
     superuser.execute(again).await.unwrap();
-    let kept = "SELECT DISTINCT (done_at IS NULL) || ' ' || data FROM jobs ORDER BY 1";
-    let expected = ["false {}", r#"true {"code": "123456"}"#];
+    let kept = "SELECT DISTINCT (done_at IS NULL) || ' ' || data || ' ' || (sealed IS NULL) FROM jobs ORDER BY 1";
+    let expected = ["false {} true", r#"true {"code": "123456"} false"#];
     assert_eq!(text(&mut superuser, kept.into()).await, expected);
 
     assert_eq!(attempt(store, jobs, remove.into()).await, Ok(0));
@@ -949,6 +981,10 @@ async fn keys_do_not_reach_across_organizations() {
     // Unique in the installation, although an organization owns the row: ids and hashes that
     // Hallkeep makes, which nobody runs into. For `app_organizations_pkey` that takes naming another
     // organization's app and one it is open to, both by their ids.
+    //
+    // The one name among them is the host of a front check: a proxy asks for a host, and it can
+    // lead to one app only. Whoever is told that it is taken knew the host, which is public as any
+    // is.
     let unique = text(
         &mut superuser,
         "SELECT i.indexrelid::regclass::text FROM pg_index i
@@ -963,6 +999,8 @@ async fn keys_do_not_reach_across_organizations() {
         "app_organizations_pkey",
         "app_sessions_sid_key",
         "auth_codes_pkey",
+        "front_checks_host_key",
+        "front_sessions_pkey",
         "invitations_token_hash_key",
         "keys_hash_key",
         "oidc_connections_client_id_key",
@@ -1081,6 +1119,103 @@ async fn an_app_opened_to_an_organization_shows_it_the_app_and_nothing_else() {
     assert_eq!(attempt(store, in_b, theirs).await, Ok(0));
 }
 
+/// Neither side opens an app alone: the owner offers it, and only the one it is offered to takes
+/// it.
+#[tokio::test]
+async fn an_app_is_opened_to_another_organization_only_by_an_offer_it_takes() {
+    let fixture = Fixture::create().await;
+    let (a, b, store) = (&fixture.a, &fixture.b, &fixture.store);
+    let (in_a, in_b) = (organization(a.organization), organization(b.organization));
+    let (app, owner, other) = (a.app, a.organization, b.organization);
+    let take = format!(
+        "INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+        VALUES ('{owner}', '{app}', '{other}')"
+    );
+    let wall = Err(WALL.to_owned());
+    assert_eq!(attempt(store, in_b, take.clone()).await, wall);
+    let offer = format!(
+        "INSERT INTO app_offers
+            (organization_id, app_id, served_organization_id, app_title, organization_title)
+        VALUES ('{owner}', '{app}', '{other}', 'Wiki', 'Organization a')"
+    );
+    assert_eq!(attempt(store, in_b, offer.clone()).await, wall);
+    let mut superuser = fixture.database.superuser().await;
+    superuser.execute(AssertSqlSafe(offer)).await.unwrap();
+
+    let of_a = format!("FROM app_offers WHERE organization_id = '{owner}'");
+    assert_eq!(
+        attempt(store, in_b, format!("SELECT {of_a}")).await,
+        Ok(1),
+        "and not what is offered to others"
+    );
+    let rename = "UPDATE app_offers SET app_title = 'Mine'".to_owned();
+    assert_eq!(
+        attempt(store, in_b, rename).await,
+        Ok(1),
+        "only its own offer"
+    );
+    assert_eq!(attempt(store, in_b, take.clone()).await, Ok(1));
+    let elsewhere = take.replace(&format!("'{app}'"), "gen_random_uuid()");
+    assert_eq!(attempt(store, in_b, elsewhere).await, wall);
+    assert_eq!(
+        attempt(store, person(b.member.person), take.clone()).await,
+        wall
+    );
+    assert_eq!(
+        attempt(store, in_b, format!("DELETE {of_a}")).await,
+        Ok(1),
+        "no is an answer too"
+    );
+    // The owner can take it back.
+    assert_eq!(attempt(store, in_a, format!("DELETE {of_a}")).await, Ok(2));
+}
+
+/// A step names someone as the organization that it belongs to knows them. Otherwise one of them
+/// could read that they have a membership elsewhere.
+#[tokio::test]
+async fn a_step_of_a_sign_in_names_a_membership_of_its_own_organization() {
+    let fixture = Fixture::create().await;
+    let (a, b, store) = (&fixture.a, &fixture.b, &fixture.store);
+    let step = |of: &Side, membership: MembershipId| {
+        format!(
+            "INSERT INTO sign_in_steps (id, organization_id, app_id, sign_in_id, membership_id,
+                kind, expires_at)
+            VALUES (gen_random_uuid(), '{}', '{}', gen_random_uuid(), '{membership}', 'opened',
+                now() + interval '1 day')",
+            of.organization, of.app
+        )
+    };
+    let shared = person(fixture.shared);
+    let (here, there) = (a.shared.membership, b.shared.membership);
+    let not_there = || Err(FOREIGN_KEY.to_owned());
+    for (scope, sql, expected) in [
+        (shared, step(a, here), Ok(1)),
+        (shared, step(b, there), Ok(1)),
+        (shared, step(a, there), not_there()),
+        (shared, step(b, here), not_there()),
+        (organization(a.organization), step(a, here), Ok(1)),
+        (organization(a.organization), step(a, there), not_there()),
+        // Nor does someone write for an organization they do not belong to, or for a colleague.
+        (
+            person(a.member.person),
+            step(b, a.member.membership),
+            not_there(),
+        ),
+        (
+            person(a.member.person),
+            step(a, a.admin.membership),
+            Err(WALL.to_owned()),
+        ),
+        (
+            person(a.ended.person),
+            step(a, a.ended.membership),
+            Err(WALL.to_owned()),
+        ),
+    ] {
+        assert_eq!(attempt(store, scope, sql.clone()).await, expected, "{sql}");
+    }
+}
+
 /// An admin who could do this would read, through the walls, what follows from the membership.
 #[tokio::test]
 async fn an_organization_cannot_make_someone_its_member_by_itself() {
@@ -1136,6 +1271,9 @@ async fn rules_hold_whatever_the_program_does() {
         ("a second role owner", org, format!("INSERT INTO roles (id, organization_id, key, title) VALUES ({new}, '{id}', 'owner', 'Owner')"), UNIQUE),
         ("an app with neither a secret nor PKCE", org, "UPDATE oidc_connections SET client_secret_hash = NULL, pkce_required = false".into(), CHECK),
         ("an audit log kept for a day", org, "UPDATE organizations SET audit_retention_days = 1".into(), CHECK),
+        ("rules without a way to sign in", org, r#"UPDATE organizations SET rules = '{"methods": []}'"#.into(), CHECK),
+        ("rules by which everyone is away too long at once", org, r#"UPDATE organizations SET rules = '{"idle_minutes": 0}'"#.into(), CHECK),
+        ("rules by which no sign-in lasts", org, r#"UPDATE organizations SET rules = '{"longest_hours": 0}'"#.into(), CHECK),
         ("a name with a slash", org, format!("UPDATE groups SET name = 'a/b' WHERE id = '{group}'"), CHECK),
         ("an address already verified, in other letters", me, format!("INSERT INTO person_emails (id, person_id, address, verified_at) VALUES ({new}, '{myself}', 'ADMIN-A@example.com', now())"), UNIQUE),
         ("a disabled person enabling themself", me, "UPDATE people SET disabled_at = NULL WHERE disabled_at IS NOT NULL".into(), TRIGGER),
@@ -1291,6 +1429,12 @@ async fn a_purpose_finds_only_what_it_is_for() {
         "passkey_steps",
         "pending_requests",
         "created_once",
+        "email_codes",
+        "first_steps",
+        "front_sessions",
+        "plans",
+        "approvals",
+        "sign_in_steps",
     ];
     for table in expired {
         let sql = format!("DELETE FROM {table}");
@@ -1304,6 +1448,27 @@ async fn a_purpose_finds_only_what_it_is_for() {
         let sql = format!("DELETE FROM {table}");
         assert_eq!(attempt(store, system(System::Upkeep), sql).await, Ok(1));
     }
+
+    // These have another name for their end, or another end.
+    for (table, over) in [
+        ("tries", "kept_until = now() - interval '1 second'"),
+        ("second_steps", "created_at = now() - interval '25 hours'"),
+    ] {
+        let sql = format!("DELETE FROM {table}");
+        assert_eq!(
+            attempt(store, system(System::Upkeep), sql.clone()).await,
+            Ok(0)
+        );
+        let past =
+            format!("UPDATE {table} SET {over} WHERE ctid = (SELECT min(ctid) FROM {table})");
+        superuser.execute(AssertSqlSafe(past)).await.unwrap();
+        assert_eq!(attempt(store, system(System::Upkeep), sql).await, Ok(1));
+    }
+    // One that is in use stays, however old.
+    let old = "UPDATE second_steps SET created_at = '2026-01-01', confirmed_at = now()";
+    superuser.execute(old).await.unwrap();
+    let sql = "DELETE FROM second_steps".to_owned();
+    assert_eq!(attempt(store, system(System::Upkeep), sql).await, Ok(0));
 
     // An address that its owner has not confirmed leads to nobody.
     let find = |address: &str| format!("SELECT FROM person_emails WHERE address = '{address}'");

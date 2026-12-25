@@ -29,10 +29,12 @@ use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Router, routing::post};
-use hallkeep_core::{AccessStorage, ConnectedApp, Connections, OidcAddresses, Sessions, SignIns};
-use hallkeep_keys::{KeySet, Signer, new_reference};
+use hallkeep_core::{
+    AccessStorage, ConnectedApp, Connections, Explains, OidcAddresses, Sessions, SignIns, Tokens,
+    Tries, Waiting,
+};
+use hallkeep_keys::{Keys, KeysNow, new_reference};
 use time::{Duration, OffsetDateTime};
-use tokio::sync::watch;
 
 mod authorize;
 mod claims;
@@ -44,6 +46,7 @@ mod parameters;
 mod problem;
 mod redirect;
 mod token;
+mod tries;
 mod userinfo;
 mod wanted;
 
@@ -62,9 +65,33 @@ const TOKEN_LASTS: Duration = Duration::minutes(5);
 const CODE_LASTS: Duration = Duration::seconds(60);
 
 /// What this needs of the database.
-pub trait Storage: Connections + SignIns + Sessions + AccessStorage + Clone + 'static {}
+pub trait Storage:
+    Connections
+    + SignIns
+    + Waiting
+    + Sessions
+    + AccessStorage
+    + Tries
+    + Tokens
+    + Explains
+    + Clone
+    + 'static
+{
+}
 
-impl<S: Connections + SignIns + Sessions + AccessStorage + Clone + 'static> Storage for S {}
+impl<S> Storage for S where
+    S: Connections
+        + SignIns
+        + Waiting
+        + Sessions
+        + AccessStorage
+        + Tries
+        + Tokens
+        + Explains
+        + Clone
+        + 'static
+{
+}
 
 /// The pages that a person can see on the way, which are drawn elsewhere so that all of Hallkeep's
 /// look the same. `asked` is the headers of whoever is to read it.
@@ -74,16 +101,6 @@ pub trait Pages: Clone + Send + Sync + 'static {
     /// Asks through which of their organizations someone opens an app.
     fn choose(&self, choosing: Choosing) -> Response;
 }
-
-/// The issuer's keys as they were last read.
-#[derive(Debug)]
-pub struct Keys {
-    pub signer: Signer,
-    pub published: KeySet,
-}
-
-/// The keys as they are now, which whoever reads them again replaces. None until there are any.
-pub type KeysNow = watch::Receiver<Option<Arc<Keys>>>;
 
 #[derive(Clone)]
 struct App<S, P> {

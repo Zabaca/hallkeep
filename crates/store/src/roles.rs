@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use crate::access::role;
 use crate::error::{Error, Result};
+use crate::manage::{Judged, TakingAway};
 use crate::scope::{InOrganization, Tx};
 use crate::sessions::{hold, open_now};
 
@@ -25,7 +26,13 @@ struct Whom {
 }
 
 impl Tx<InOrganization> {
-    pub async fn give_role(&mut self, by: &Acting, to: MembershipId, role: Role) -> Result<()> {
+    pub async fn give_role(
+        &mut self,
+        _: &Judged,
+        by: &Acting,
+        to: MembershipId,
+        role: Role,
+    ) -> Result<()> {
         let whom = self.may_change(by, to, RoleChange::Give(role)).await?;
         let given = sqlx::query(
             "INSERT INTO membership_roles (organization_id, membership_id, role_id)
@@ -42,7 +49,13 @@ impl Tx<InOrganization> {
             .await
     }
 
-    pub async fn take_role(&mut self, by: &Acting, from: MembershipId, role: Role) -> Result<()> {
+    pub async fn take_role(
+        &mut self,
+        _: &TakingAway,
+        by: &Acting,
+        from: MembershipId,
+        role: Role,
+    ) -> Result<()> {
         let whom = self.may_change(by, from, RoleChange::Take(role)).await?;
         let taken = sqlx::query(
             "DELETE FROM membership_roles h USING roles r
@@ -60,13 +73,14 @@ impl Tx<InOrganization> {
     }
 
     /// Ends a membership with all that rests on it: the sign-ins to apps, their codes and refresh
-    /// tokens, what the organization's outside login proved, and the sessions of someone who belongs to no other organization. The organization is
-    /// not told whether there were others.
+    /// tokens, what the organization's outside login proved, and the sessions of someone who belongs to
+    /// no other organization. The organization is not told whether there were others.
     ///
     /// Roles, groups and access go too, so that someone who comes back begins with nothing. The
     /// database sees to all of this but the sessions.
     pub async fn end_membership(
         mut self,
+        _: &TakingAway,
         by: &Acting,
         id: MembershipId,
         now: OffsetDateTime,
@@ -145,7 +159,10 @@ impl Tx<InOrganization> {
                     let member = self.member(id).await?;
                     member.map(|by| by.held.last().copied().unwrap_or(Role::Member))
                 }
-                (Actor::Agent(_), Through::Key(key)) => self.role_by_key(key).await?,
+                (Actor::Agent(_), Through::Key(key)) => {
+                    self.word.key = Some(key);
+                    self.role_by_key(key).await?
+                }
                 (Actor::Operator, Through::Machine) => Some(by.role()),
                 _ => None,
             }
@@ -246,10 +263,12 @@ mod tests {
         let now = OffsetDateTime::now_utc();
         store
             .in_organization(organization, |mut tx| async move {
+                // Each judges by itself as well.
+                let taking = TakingAway::untold(Role::Owner);
                 match what {
-                    Give(role) => tx.give_role(by, to, role).await?,
-                    Take(role) => tx.take_role(by, to, role).await?,
-                    End => tx = tx.end_membership(by, to, now).await?,
+                    Give(role) => tx.give_role(&taking, by, to, role).await?,
+                    Take(role) => tx.take_role(&taking, by, to, role).await?,
+                    End => tx = tx.end_membership(&taking, by, to, now).await?,
                 }
                 Ok((tx, ()))
             })
@@ -526,7 +545,12 @@ mod tests {
             .await
             .unwrap();
         let first = first
-            .end_membership(&by_a, a.shared.membership, now)
+            .end_membership(
+                &TakingAway::untold(Role::Owner),
+                &by_a,
+                a.shared.membership,
+                now,
+            )
             .await
             .unwrap();
         let second = change(store, b.organization, &by_b, b.shared.membership, End);

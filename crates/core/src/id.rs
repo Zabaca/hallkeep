@@ -105,6 +105,23 @@ shown_id!(
     KeyId
 );
 
+// Tickets 11 to 17, each with its own.
+shown_id!(
+    /// Work that waits to be done. What is sealed for it is sealed for this id.
+    JobId
+);
+id!(
+    /// Six digits that were sent to an address.
+    EmailCodeId
+);
+id!(
+    /// What someone has proven while they are asked for the second step.
+    FirstStepId
+);
+shown_id!(InvitationId);
+shown_id!(PlanId);
+shown_id!(ApprovalId);
+
 #[cfg(test)]
 mod tests {
     use super::*;

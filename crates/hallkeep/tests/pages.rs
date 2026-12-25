@@ -5,7 +5,7 @@
 
 mod support;
 
-use hallkeep_core::{AppId, Mention, PendingRequest, SignIns};
+use hallkeep_core::{AppId, Mention, PendingRequest, Visitor, Waiting};
 use serde_json::json;
 use support::{BROWSER, Browser, ISSUER, POLICY, Page, SESSION, Server, link_in, run};
 use time::OffsetDateTime;
@@ -315,9 +315,16 @@ async fn pending(server: &Server, browser: &mut Browser, app: Option<Mention<App
         data: r#"{"state": "a secret of the app"}"#.to_owned(),
     };
     let now = OffsetDateTime::now_utc();
-    let kept = server
-        .store
-        .keep_request(browser.hash(), &[], &request, now);
+    let kept = server.store.keep_request(
+        Visitor {
+            browser: browser.hash(),
+            also: &[],
+            from: None,
+            person: None,
+        },
+        &request,
+        now,
+    );
     kept.await.unwrap().to_string()
 }
 

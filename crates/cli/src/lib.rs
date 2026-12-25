@@ -1,9 +1,15 @@
 //! The commands that talk to a running Hallkeep over its API, as any other program would: adding an
 //! app, giving access, reading the audit log. The `hallkeep` program offers them beside the
-//! commands that run on the server's own machine. It depends on no other
-//! crate of ours, so it can do nothing the API does not allow.
+//! commands that run on the server's own machine. Of our crates it uses `config` and `mcp`, and never
+//! `store`, so it can do nothing the API does not allow.
 
+mod approvals;
 mod commands;
+mod config_files;
+mod explain;
+mod front_check;
+mod organization;
+mod people;
 mod place;
 mod problem;
 mod profiles;

@@ -5,7 +5,9 @@ use axum::extract::{Query, State};
 use axum::http::header::SET_COOKIE;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form};
-use hallkeep_core::{OrganizationId, PendingRequest, PersonId, RequestId, SignInRefusal};
+use hallkeep_core::{
+    OrganizationId, PendingRequest, PersonId, RequestId, SignInRefusal, SignedInBy, Try,
+};
 use hallkeep_keys::{TokenKind, new_reference};
 use serde::Deserialize;
 use time::OffsetDateTime;
@@ -67,7 +69,7 @@ impl<S: Storage> App<S> {
     }
 
     /// Writes a refused sign-in down, and gives the number it is found by.
-    async fn refused(
+    pub async fn refused(
         &self,
         person: Option<PersonId>,
         why: SignInRefusal,
@@ -104,6 +106,7 @@ pub async fn start<S: Storage>(
     State(app): State<App<S>>,
     Sent(here, asked): Sent<Asked>,
 ) -> Result<Response, Problem> {
+    app.may_try(here.attempt(Try::PasskeyAsked, None)).await?;
     let request = app.request(&here, asked.request.as_deref()).await?;
     let (options, state) = here.site.passkeys.ask()?;
     let step = Step::SignIn {
@@ -120,6 +123,9 @@ pub async fn finish<S: Storage>(
     State(app): State<App<S>>,
     Sent(here, answer): Sent<Answer<PublicKeyCredential>>,
 ) -> Result<Response, Problem> {
+    let id = answer.credential.get_credential_id();
+    let attempt = here.attempt(Try::PasskeyAnswered, Some(id));
+    app.may_try(attempt).await?;
     let step = app.step(&here, answer.step).await?;
     let Step::SignIn {
         state,
@@ -134,7 +140,6 @@ pub async fn finish<S: Storage>(
     let named = credential.get_user_unique_id();
     let named = named.and_then(|id| Uuid::from_slice(id).ok());
     let person = PersonId::from_uuid(named.unwrap_or_default());
-    let id = credential.get_credential_id();
     let known = app.storage.passkey(person, &here.site.domain, id);
     let known = known.await.map_err(Problem::stored::<S>)?;
 
@@ -156,10 +161,16 @@ pub async fn finish<S: Storage>(
         return Err(Problem::StepOver);
     }
 
-    let Some(session) = here.start_session(&app, person).await? else {
-        let why = SignInRefusal::PersonDisabled;
-        let reference = app.refused(Some(person), why).await?;
-        return Err(Problem::PersonDisabled { reference });
+    app.it_worked(attempt).await?;
+
+    let by = SignedInBy::Passkey;
+    let session = match here.start_session(&app, person, by).await? {
+        Ok(session) => session,
+        // Someone with a passkey that works is refused only for being disabled.
+        Err(why) => {
+            let reference = app.refused(Some(person), why).await?;
+            return Err(Problem::PersonDisabled { reference });
+        }
     };
     let id = request.map(|id| id.to_string());
     let onward = match app.request(&here, id.as_deref()).await? {

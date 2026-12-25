@@ -84,28 +84,40 @@
 //!
 //! What a crate needs of the database is a trait here that extends [`Storage`], and `store`
 //! implements it. The trait comes with the first crate that calls it.
+//!
+//! What a ticket of stage 2 adds goes into its own module, all of which is re-exported, so that
+//! this file is not changed for it.
 
 mod access;
+mod approvals;
 mod audit;
+mod explain;
+mod front_check;
 mod id;
+mod invitations;
+mod jobs;
+mod mail;
 mod manage;
+mod means;
 mod oidc;
+mod organization;
+mod plans;
 mod record;
 mod roles;
 mod rules;
 mod session;
 mod signin;
+mod tokens;
+mod tries;
+mod waiting;
 
 pub use access::{
     AccessRows, AccessStorage, AppRow, AppSessionRows, Choice, Decision, FullySignedIn, Granted,
     MembershipRow, Missing, OrganizationRow, Place, Reason, Refused, decide_access, decide_again,
     decide_fully_signed_in, decide_inside,
 };
-pub use audit::{Actor, Change, Entry, EntryActor, EntryFilter, Event, Named, RequestFault};
-pub use id::{
-    AccessId, AgentId, AppId, AppSessionId, EntryId, GroupId, IssuerId, KeyId, MembershipId,
-    OrganizationId, PersonId, RequestId, RoleId, SessionId, StepId,
-};
+pub use audit::{Actor, Change, Entry, EntryActor, EntryFilter, Event, Named, RequestFault, Word};
+pub use id::*;
 pub use manage::{
     App, AppChange, Failure, Grant, GrantFilter, Holder, Key, Listed, MOST_KEYS,
     MOST_KEYS_OF_AGENT, Made, Maker, Management, Member, MemberFilter, Mention, NewApp, NewKey,
@@ -120,15 +132,28 @@ pub use roles::{
     Acting, KeyRefused, KeyRow, KeyStorage, NotAllowed, Permission, Role, RoleChange, Standing,
     Through, decide_key,
 };
-pub use rules::Rules;
+pub use rules::{Rules, RulesFault};
 pub use session::{
     AppSessionRow, Method, ProofRow, Proven, RulesRow, SecondStep, Session, SessionRow, Sessions,
     SignedInBy, session_ends_at,
 };
 pub use signin::{
-    Home, HomePlace, Installation, LINK_LASTS, NewInstallation, NewPasskey, PendingRequest,
-    REQUEST_LASTS, REQUESTS_IN_ALL, REQUESTS_OF_A_BROWSER, STEP_LASTS, SignInRefusal, SignIns,
+    Home, HomeApp, HomePlace, Installation, LINK_LASTS, NewInstallation, NewPasskey, SignInRefusal,
+    SignIns,
 };
+
+pub use approvals::*;
+pub use explain::*;
+pub use front_check::*;
+pub use invitations::*;
+pub use jobs::*;
+pub use mail::*;
+pub use means::*;
+pub use organization::*;
+pub use plans::*;
+pub use tokens::*;
+pub use tries::*;
+pub use waiting::*;
 
 /// The database, to a crate that does not know it.
 pub trait Storage: Send + Sync {

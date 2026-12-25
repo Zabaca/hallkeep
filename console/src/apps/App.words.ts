@@ -40,6 +40,10 @@ export const words = {
     "oidc.logout_addresses": "where people are sent after signing out",
     "oidc.pkce_required": "whether PKCE is needed",
     "oidc.groups_in_id_token": "whether the ID token names groups and roles",
+    "oidc.offline_access": "whether it gets a refresh token",
+    "oidc.outlasts_sign_out": "whether its refresh token goes on after signing out",
+    "oidc.tell_sign_out_address": "where it is told that someone signed out",
+    launch_address: "where the page of apps leads",
   },
   fixes: {
     app_not_found: "It may have been removed meanwhile. Look in the list of apps.",

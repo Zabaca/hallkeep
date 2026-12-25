@@ -4,7 +4,7 @@
 
 **Read:** tickets 06, 11, 14 and their results; `docs/research/console-and-pages.md`.
 
-**Owns:** its modules in `api`, `cli`, `store` and `oidc`.
+**Owns:** `explain.rs` in `core`, `store`, `api` and `cli`; `crates/oidc`; `crates/hallkeep/tests/parts/explain.rs`.
 
 ## Build
 

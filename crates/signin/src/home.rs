@@ -5,8 +5,8 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    Decision, FullySignedIn, Home, Missing, PendingRequest, PersonId, Reason, Role, Session,
-    decide_access, decide_fully_signed_in,
+    Decision, FullySignedIn, Home, Missing, PendingRequest, PersonId, Reason, Role, Session, Try,
+    Visitor, decide_access, decide_fully_signed_in,
 };
 use hallkeep_keys::new_reference;
 use serde::Deserialize;
@@ -70,6 +70,7 @@ pub async fn no_access<S: Storage>(
     asked: Result<Query<Asked>, QueryRejection>,
 ) -> Result<Response, Problem> {
     let to = |path: &str| Ok(Redirect::to(&here.link(path)).into_response());
+    app.may_try(here.attempt(Try::NoAccessPage, None)).await?;
     let asked = Asked::of(asked);
     let Some((id, request)) = app.request(&here, asked.request.as_deref()).await? else {
         return to("/apps");
@@ -143,13 +144,20 @@ pub async fn passkey_page<S: Storage>(
     Extension(here): Extension<Here>,
 ) -> Result<Response, Problem> {
     if fresh(&app, &here).await?.is_none() {
+        app.may_try(here.attempt(Try::SignInBegun, None)).await?;
         let back = PendingRequest {
             app: None,
             continue_at: "/passkeys/new".to_owned(),
             data: "{}".to_owned(),
         };
         let now = OffsetDateTime::now_utc();
-        let kept = app.storage.keep_request(here.browser(), &[], &back, now);
+        let visitor = Visitor {
+            browser: here.browser(),
+            also: &[],
+            from: here.from,
+            person: here.session(&app).await?.map(|session| session.person),
+        };
+        let kept = app.storage.keep_request(visitor, &back, now);
         let id = kept.await.map_err(Problem::stored::<S>)?;
         let sign_in = here.link(&onward("/sign-in", id, None));
         return Ok(Redirect::to(&sign_in).into_response());

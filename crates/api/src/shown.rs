@@ -137,6 +137,8 @@ pub enum RoleShown {
     Member,
     /// Reads everything.
     Auditor,
+    /// Reads everything, and starts the recovery of someone who cannot sign in.
+    Helper,
     /// Changes everything, but for who is an owner.
     Admin,
     /// Also changes who is an owner.
@@ -148,6 +150,7 @@ impl From<Role> for RoleShown {
         match role {
             Role::Member => Self::Member,
             Role::Auditor => Self::Auditor,
+            Role::Helper => Self::Helper,
             Role::Admin => Self::Admin,
             Role::Owner => Self::Owner,
         }

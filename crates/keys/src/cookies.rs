@@ -5,7 +5,60 @@ use std::collections::BTreeMap;
 use time::Duration;
 use uuid::Uuid;
 
-use crate::{RandomToken, TokenKind};
+use crate::{LibraryFailed, RandomToken, TokenKind};
+
+/// Whether the browser says that a page of `issuer` sent this. All of today's say so with every
+/// change, so what says nothing is refused too. `origins` and `sites` are the values of all headers
+/// `Origin` and `Sec-Fetch-Site`.
+pub fn sent_by_own_page<'a>(
+    issuer: &str,
+    origins: impl IntoIterator<Item = &'a [u8]>,
+    sites: impl IntoIterator<Item = &'a [u8]>,
+) -> bool {
+    let mut origins = origins.into_iter();
+    let same_origin = origins.next() == Some(issuer.as_bytes()) && origins.next().is_none();
+    same_origin && sites.into_iter().all(|site| site == b"same-origin")
+}
+
+/// The browser that a request is to be kept for while someone signs in.
+///
+/// One that shows no cookie gets one for this request alone. It may be opening several tabs at
+/// once, and with one cookie for all of them the last would take the others' requests away. Such
+/// cookies are as few as the requests that a browser may have: the oldest go with theirs.
+pub struct KeptFor {
+    cookies: Cookies,
+    browser: [u8; 32],
+    each: Vec<(Uuid, [u8; 32])>,
+    new: Option<RandomToken>,
+}
+
+impl KeptFor {
+    /// The hash that the request is kept under.
+    pub fn browser(&self) -> [u8; 32] {
+        self.browser
+    }
+
+    /// Those that the same browser's other requests are kept under.
+    pub fn also(&self) -> Vec<[u8; 32]> {
+        self.each.iter().map(|(_, browser)| *browser).collect()
+    }
+
+    /// The values of `Set-Cookie` to send once it is kept. `most` is how many a browser may have.
+    pub fn set(&self, request: Uuid, lasts: Duration, most: usize) -> Vec<String> {
+        const KIND: TokenKind = TokenKind::Browser;
+        let Some(new) = &self.new else {
+            return Vec::new();
+        };
+        // With the new one.
+        let too_many = (self.each.len() + 1).saturating_sub(most);
+        let oldest = self.each.iter().take(too_many);
+        let mut all: Vec<_> = oldest
+            .map(|(oldest, _)| self.cookies.clear_for(KIND, *oldest))
+            .collect();
+        all.push(self.cookies.set_for(KIND, request, new, lasts));
+        all
+    }
+}
 
 /// How an installation's cookies are written, which its issuer decides.
 #[derive(Clone, Copy, Debug)]
@@ -107,6 +160,31 @@ impl Cookies {
         found.into_iter().filter_map(read).collect()
     }
 
+    /// The browser that sent these values of `Cookie`, to keep a request for.
+    pub fn keep_for<'a>(
+        self,
+        headers: impl IntoIterator<Item = &'a str>,
+    ) -> Result<KeptFor, LibraryFailed> {
+        const KIND: TokenKind = TokenKind::Browser;
+        let headers: Vec<_> = headers.into_iter().collect();
+        let (browser, new) = match self.read(headers.iter().copied(), KIND) {
+            Some(known) => (*known.hash().as_bytes(), None),
+            None => {
+                let new = RandomToken::new(KIND)?;
+                (*new.hash().as_bytes(), Some(new))
+            }
+        };
+        let each = self.read_each(headers, KIND).into_iter();
+        Ok(KeptFor {
+            cookies: self,
+            browser,
+            each: each
+                .map(|(what, token)| (what, *token.hash().as_bytes()))
+                .collect(),
+            new,
+        })
+    }
+
     fn name_for(self, kind: TokenKind, what: Uuid) -> String {
         format!("{}_{}", self.name(kind), what.simple())
     }
@@ -174,6 +252,61 @@ mod tests {
         assert!(!cookies.clear(KIND).contains("Secure"));
         let browser = cookies.clear(TokenKind::Browser);
         assert!(browser.starts_with("hk_browser=;"));
+    }
+
+    /// Refusal R23.
+    #[test]
+    fn only_our_own_page_is_our_own() {
+        const OURS: &str = "https://login.example.com";
+        let sent = |origins: &[&'static str], sites: &[&'static str]| {
+            let bytes =
+                |all: &[&'static str]| all.iter().map(|one| one.as_bytes()).collect::<Vec<_>>();
+            sent_by_own_page(OURS, bytes(origins), bytes(sites))
+        };
+        assert!(sent(&[OURS], &[]));
+        assert!(sent(&[OURS], &["same-origin"]));
+        for (origins, sites) in [
+            (&[][..], &[][..]),
+            (&[], &["same-origin"]),
+            (&["null"], &[]),
+            (&["https://login.example.com.evil.example"], &[]),
+            (&["https://login.example.com:8443"], &[]),
+            (&[OURS, OURS], &[]),
+            (&[OURS], &["same-site"]),
+            (&[OURS], &["cross-site"]),
+            (&[OURS], &["same-origin", "cross-site"]),
+        ] {
+            assert!(!sent(origins, sites), "{origins:?} {sites:?}");
+        }
+    }
+
+    #[test]
+    fn a_browser_without_a_cookie_gets_one_for_each_request_and_the_oldest_goes() {
+        let cookies = Cookies::of("https://login.example.com");
+        let of_all = RandomToken::new(TokenKind::Browser).unwrap();
+        let shown = cookies.set(TokenKind::Browser, &of_all);
+        let known = cookies.keep_for([shown.as_str()]).unwrap();
+        assert_eq!(known.browser(), *of_all.hash().as_bytes());
+        assert_eq!(
+            known.set(Uuid::from_u128(9), Duration::HOUR, 1),
+            Vec::<String>::new()
+        );
+
+        let mut sent = Vec::new();
+        for at in 1..=3 {
+            let kept = cookies.keep_for(sent.iter().map(String::as_str)).unwrap();
+            assert_eq!(kept.also().len(), sent.len());
+            assert!(!kept.also().contains(&kept.browser()));
+            let set = kept.set(Uuid::from_u128(at), Duration::HOUR, 2);
+            assert_eq!(set.len(), if at == 3 { 2 } else { 1 });
+            if let [cleared, _] = &set[..] {
+                assert_eq!(
+                    *cleared,
+                    cookies.clear_for(TokenKind::Browser, Uuid::from_u128(1))
+                );
+            }
+            sent.extend(set);
+        }
     }
 
     #[test]

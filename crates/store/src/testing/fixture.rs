@@ -4,7 +4,7 @@ use hallkeep_core::{
 };
 use sqlx::postgres::PgArguments;
 use sqlx::query::Query;
-use sqlx::{Connection, PgConnection, Postgres};
+use sqlx::{AssertSqlSafe, Connection, PgConnection, Postgres};
 use uuid::Uuid;
 
 use super::TestDatabase;
@@ -49,6 +49,7 @@ pub struct Side {
 pub struct Roles {
     pub owner: RoleId,
     pub admin: RoleId,
+    pub helper: RoleId,
     pub auditor: RoleId,
     pub member: RoleId,
 }
@@ -119,6 +120,13 @@ impl Fixture {
             &mut db,
             sqlx::query("INSERT INTO pending_requests (id, browser_hash, continue_at, expires_at) VALUES ($1, $2, '/continue', now() + interval '1 hour')")
                 .bind(Uuid::now_v7())
+                .bind(hash().to_vec()),
+        )
+        .await;
+
+        insert(
+            &mut db,
+            sqlx::query("INSERT INTO tries (kind, what, kept_until) VALUES ('person', $1, now() + interval '1 day')")
                 .bind(hash().to_vec()),
         )
         .await;
@@ -226,7 +234,25 @@ async fn person(db: &mut PgConnection, name: &str) -> (PersonId, SessionId) {
     .await;
     insert(
         db,
-        sqlx::query("INSERT INTO recovery_links (token_hash, person_id, expires_at) VALUES ($1, $2, now() + interval '1 hour')")
+        sqlx::query("INSERT INTO recovery_links (token_hash, person_id, sent_to, expires_at) VALUES ($1, $2, $3, now() + interval '1 hour')")
+            .bind(hash().to_vec())
+            .bind(id)
+            .bind(format!("{name}@example.com")),
+    )
+    .await;
+    insert(
+        db,
+        sqlx::query("INSERT INTO email_codes (id, browser_hash, person_id, address, purpose, sealed, expires_at) VALUES ($1, $2, $3, $4, 'sign_in', 'sealed', now() + interval '10 minutes')")
+            .bind(Uuid::now_v7())
+            .bind(hash().to_vec())
+            .bind(id)
+            .bind(format!("{name}@example.com")),
+    )
+    .await;
+    insert(
+        db,
+        sqlx::query("INSERT INTO first_steps (id, browser_hash, person_id, method, proven_at, expires_at) VALUES ($1, $2, $3, 'password', now(), now() + interval '10 minutes')")
+            .bind(Uuid::now_v7())
             .bind(hash().to_vec())
             .bind(id),
     )
@@ -284,6 +310,7 @@ async fn side(
     let roles = Roles {
         owner: role(db, organization, None, "owner").await,
         admin: role(db, organization, None, "admin").await,
+        helper: role(db, organization, None, "helper").await,
         auditor: role(db, organization, None, "auditor").await,
         member: role(db, organization, None, "member").await,
     };
@@ -372,10 +399,11 @@ async fn side(
             .bind(id),
     )
     .await;
+    let invitation = Uuid::now_v7();
     insert(
         db,
         sqlx::query("INSERT INTO invitations (id, organization_id, address, role_id, token_hash, expires_at) VALUES ($1, $2, 'invited@example.com', $3, $4, now() + interval '1 day')")
-            .bind(Uuid::now_v7())
+            .bind(invitation)
             .bind(id)
             .bind(roles.member.as_uuid())
             .bind(hash().to_vec()),
@@ -390,15 +418,50 @@ async fn side(
             .bind(roles.admin.as_uuid()),
     )
     .await;
+    let key = Uuid::now_v7();
     insert(
         db,
         sqlx::query("INSERT INTO keys (id, organization_id, agent_id, hash, expires_at) VALUES ($1, $2, $3, $4, now() + interval '1 day')")
-            .bind(Uuid::now_v7())
+            .bind(key)
             .bind(id)
             .bind(agent.as_uuid())
             .bind(hash().to_vec()),
     )
     .await;
+    // One of everything that the tickets of stage 2 keep. $1 is the organization, $2 the app, $3
+    // the agent, $4 its key, $5 the group, $6 the invitation, $7 the member's membership and $8 a
+    // hash.
+    for sql in [
+        "INSERT INTO invitation_groups (organization_id, invitation_id, group_id) VALUES ($1, $6, $5)",
+        "INSERT INTO mail_settings (organization_id, host, port, sender) VALUES ($1, 'mail.example.com', 587, 'login@example.com')",
+        // To itself, as in `app_organizations`: what one organization offers another, a test of its
+        // own shows.
+        "INSERT INTO app_offers (organization_id, app_id, served_organization_id, app_title, organization_title) VALUES ($1, $2, $1, 'Wiki', 'Organization')",
+        "INSERT INTO front_checks (organization_id, app_id, host, proxy_key_hash) VALUES ($1, $2, right($2::text, 12) || '.example.com', $8)",
+        "INSERT INTO plans (id, organization_id, actor_id, file, seen, changes, expires_at) VALUES (gen_random_uuid(), $1, $3, 'main', '[]', '[]', now() + interval '1 hour')",
+        "INSERT INTO managed (organization_id, kind, object_id, file) VALUES ($1, 'app', $2, 'main')",
+        "INSERT INTO approvals (id, organization_id, agent_id, key_id, kind, change, expires_at) VALUES (gen_random_uuid(), $1, $3, $4, 'key_made', '{}', now() + interval '1 day')",
+        "INSERT INTO key_apps (organization_id, key_id, app_id) VALUES ($1, $4, $2)",
+        "INSERT INTO sign_in_steps (id, organization_id, app_id, sign_in_id, membership_id, kind, expires_at) VALUES (gen_random_uuid(), $1, $2, gen_random_uuid(), $7, 'asked', now() + interval '1 day')",
+    ] {
+        // Postgres wants to know the type of a parameter that a statement leaves out.
+        let sql = format!(
+            "WITH given AS (SELECT $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, $7::uuid, $8::bytea) {sql}"
+        );
+        insert(
+            db,
+            sqlx::query(AssertSqlSafe(sql))
+                .bind(id)
+                .bind(app.as_uuid())
+                .bind(agent.as_uuid())
+                .bind(key)
+                .bind(group.as_uuid())
+                .bind(invitation)
+                .bind(ordinary.membership.as_uuid())
+                .bind(hash().to_vec()),
+        )
+        .await;
+    }
     insert(
         db,
         sqlx::query("INSERT INTO created_once (organization_id, actor_id, key, request_hash, created_id, expires_at) VALUES ($1, $2, 'add-wiki', $3, $4, now() + interval '1 day')")
@@ -517,6 +580,16 @@ async fn member(
     insert(
         db,
         sqlx::query("INSERT INTO refresh_tokens (hash, organization_id, person_id, app_id, app_session_id, scopes, expires_at) VALUES ($1, $2, $3, $4, $5, '{openid}', now() + interval '1 day')")
+            .bind(hash().to_vec())
+            .bind(organization)
+            .bind(person.as_uuid())
+            .bind(place.app.as_uuid())
+            .bind(app_session.as_uuid()),
+    )
+    .await;
+    insert(
+        db,
+        sqlx::query("INSERT INTO front_sessions (cookie_hash, organization_id, person_id, app_id, app_session_id, host, expires_at) VALUES ($1, $2, $3, $4, $5, 'wiki.example.com', now() + interval '1 day')")
             .bind(hash().to_vec())
             .bind(organization)
             .bind(person.as_uuid())

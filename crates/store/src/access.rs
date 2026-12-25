@@ -86,16 +86,16 @@ pub(crate) fn role(name: &str) -> Result<Role, SqlError> {
 
 /// Rules of one organization that this version cannot read shut that one, and must not keep its
 /// people out of their others.
-fn rules(organization: OrganizationId, stored: Value) -> Rules {
-    serde_json::from_value(stored).unwrap_or_else(|_| {
-        // The error's own text could repeat what is stored.
+fn rules(organization: OrganizationId, stored: &Value) -> Rules {
+    let rules = Rules::read(stored);
+    if rules.are_unread() {
         tracing::error!(
             code = "rules_unreadable",
             %organization,
             "The sign-in rules of an organization cannot be read, so nobody gets in there. Run the version of Hallkeep that wrote them, or a later one."
         );
-        Rules::unreadable()
-    })
+    }
+    rules
 }
 
 struct Read<T>(T);
@@ -113,7 +113,7 @@ impl FromRow<'_, PgRow> for Read<MembershipRow> {
             ended_at: row.try_get("ended_at")?,
             shown: title.zip(stored).map(|(title, stored)| OrganizationRow {
                 title,
-                rules: rules(organization, stored),
+                rules: rules(organization, &stored),
             }),
             inside: inside
                 .iter()
@@ -174,7 +174,7 @@ impl Tx<AsPerson> {
             let organization = OrganizationId::from_uuid(id);
             RulesRow {
                 organization,
-                rules: rules(organization, stored),
+                rules: rules(organization, &stored),
             }
         };
         Ok(rows.into_iter().map(read).collect())
@@ -519,8 +519,13 @@ mod tests {
 
         // The rules of today hold for a sign-in of before.
         let at_a = vec![place(a, &a.member)];
+        // It was two hours ago. Nothing but a test can say so of one that is there.
+        let earlier = "ALTER TABLE app_sessions DISABLE TRIGGER USER;
+            UPDATE app_sessions SET auth_time = now() - interval '2 hours';
+            ALTER TABLE app_sessions ENABLE TRIGGER USER";
+        database.run(earlier).await;
         for (rules, missing) in [
-            (r#"{"longest_hours":0}"#, Missing::SignIn),
+            (r#"{"longest_hours":1}"#, Missing::SignIn),
             (
                 r#"{"methods":["outside_login"]}"#,
                 Missing::Method(BTreeSet::from([Method::OutsideLogin])),

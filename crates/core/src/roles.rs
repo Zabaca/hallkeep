@@ -17,6 +17,8 @@ pub enum Role {
     Member,
     /// Reads everything and changes nothing.
     Auditor,
+    /// Reads everything, and starts the recovery of someone who cannot sign in.
+    Helper,
     /// Changes everything, but for who is an owner.
     Admin,
     /// An admin whom only another owner can change. There is always one.
@@ -31,6 +33,8 @@ pub enum Permission {
     /// The organization, its people, groups, apps, access and agents.
     Read,
     ReadAuditLog,
+    /// Starting a recovery for someone. Whoever does never sees the link.
+    StartRecovery,
     /// The organization's settings, with its sign-in rules.
     ChangeOrganization,
     /// Invitations, memberships and the roles inside Hallkeep.
@@ -44,16 +48,24 @@ pub enum Permission {
 }
 
 impl Role {
-    pub const ALL: [Self; 4] = [Self::Member, Self::Auditor, Self::Admin, Self::Owner];
+    pub const ALL: [Self; 5] = [
+        Self::Member,
+        Self::Auditor,
+        Self::Helper,
+        Self::Admin,
+        Self::Owner,
+    ];
 
     pub fn permissions(self) -> &'static [Permission] {
         use Permission::*;
         match self {
             Self::Member => &[],
             Self::Auditor => &[Read, ReadAuditLog],
+            Self::Helper => &[Read, ReadAuditLog, StartRecovery],
             Self::Admin | Self::Owner => &[
                 Read,
                 ReadAuditLog,
+                StartRecovery,
                 ChangeOrganization,
                 ManagePeople,
                 ManageGroups,
@@ -78,6 +90,7 @@ impl Role {
         match self {
             Self::Member => "member",
             Self::Auditor => "auditor",
+            Self::Helper => "helper",
             Self::Admin => "admin",
             Self::Owner => "owner",
         }
@@ -324,6 +337,8 @@ mod tests {
         for permission in Role::Owner.permissions() {
             let reads = matches!(permission, Permission::Read | Permission::ReadAuditLog);
             assert_eq!(Role::Auditor.may(*permission), reads, "{permission:?}");
+            let helps = reads || *permission == Permission::StartRecovery;
+            assert_eq!(Role::Helper.may(*permission), helps, "{permission:?}");
             assert!(!Role::Member.may(*permission));
             assert!(Role::Admin.may(*permission));
         }
@@ -349,7 +364,7 @@ mod tests {
     fn nobody_changes_a_role_above_their_own_and_an_owner_stays() {
         let mut allowed = 0;
         for by in Role::ALL {
-            for held in 0..16_u8 {
+            for held in 0..32_u8 {
                 let held: BTreeSet<Role> = Role::ALL
                     .into_iter()
                     .filter(|role| held & (1 << *role as u8) != 0)

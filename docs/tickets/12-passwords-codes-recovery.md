@@ -4,7 +4,7 @@
 
 **Read:** ADRs 0002, 0007, 0008; `docs/research/console-and-pages.md`; `docs/design.md`; NIST SP 800-63B-4 for passwords.
 
-**Owns:** the module for sign-in methods in `crates/signin` and `store`; refusals R10, R24, R25 as far as passwords and codes go.
+**Owns:** in `signin`: `means.rs`, `sign_in.rs`, `recover.rs`, `home.rs`, `steps.rs`, `passkeys.rs`, `pages.rs` and their templates; `means.rs` and `signin.rs` in `core` and `store`; in `keys`: `passwords.rs`, `second_step.rs`; `crates/hallkeep/src/jobs/recovery.rs`, `tests/passkeys.rs`, `tests/pages.rs`; refusals R8, R10, R13, R24, R25 as far as passwords and codes go. A code that verifies an address (`email_codes`, purpose `verify`) is written here with the other codes.
 
 ## Build
 

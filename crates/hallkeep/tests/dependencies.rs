@@ -15,8 +15,17 @@ const MAY_USE: &[(&str, &[&str])] = &[
     ("hallkeep-keys", &["hallkeep-core"]),
     ("hallkeep-oidc", &["hallkeep-core", "hallkeep-keys"]),
     ("hallkeep-signin", &["hallkeep-core", "hallkeep-keys"]),
-    ("hallkeep-api", &["hallkeep-core", "hallkeep-keys"]),
-    ("hallkeep-cli", &["hallkeep-core"]),
+    ("hallkeep-front-check", &["hallkeep-core", "hallkeep-keys"]),
+    ("hallkeep-mcp", &["hallkeep-core", "hallkeep-keys"]),
+    ("hallkeep-config", &["hallkeep-core"]),
+    (
+        "hallkeep-api",
+        &["hallkeep-config", "hallkeep-core", "hallkeep-keys"],
+    ),
+    (
+        "hallkeep-cli",
+        &["hallkeep-config", "hallkeep-core", "hallkeep-mcp"],
+    ),
     ("hallkeep-console", &["hallkeep-core", "hallkeep-keys"]),
     (
         "hallkeep",
@@ -24,8 +33,11 @@ const MAY_USE: &[(&str, &[&str])] = &[
             "hallkeep-api",
             "hallkeep-cli",
             "hallkeep-console",
+            "hallkeep-config",
             "hallkeep-core",
+            "hallkeep-front-check",
             "hallkeep-keys",
+            "hallkeep-mcp",
             "hallkeep-oidc",
             "hallkeep-signin",
             "hallkeep-store",
@@ -123,12 +135,25 @@ fn implements_judged(text: &str) -> bool {
     words.windows(2).any(implements)
 }
 
-/// Whether anything but the tests at a file's end poses as the operator, under whatever name the
-/// type goes there.
+/// Whether anything outside of tests poses as the operator, under whatever name the type goes
+/// there. A module of tests ends at the bracket below its first letter, as `cargo fmt` writes it,
+/// and what comes after it is read again.
 fn makes_an_operator(text: &str) -> bool {
-    let code = text.split("#[cfg(test)]\nmod ").next().unwrap();
-    let mut lines = code.lines().map(str::trim_start);
-    lines.any(|line| !line.starts_with("//") && line.contains("::operator"))
+    let mut lines = text.lines().peekable();
+    while let Some(line) = lines.next() {
+        let code = line.trim_start();
+        let opens = |next: &&str| {
+            let next = next.trim_start().trim_start_matches("pub(crate) ");
+            next.starts_with("mod ") && next.ends_with('{')
+        };
+        if code == "#[cfg(test)]" && lines.next_if(opens).is_some() {
+            let end = format!("{}}}", line.split_at(line.len() - code.len()).0);
+            lines.find(|line| *line == end);
+        } else if !code.starts_with("//") && code.contains("::operator") {
+            return true;
+        }
+    }
+    false
 }
 
 #[test]
@@ -151,10 +176,18 @@ fn only_the_program_itself_acts_as_the_operator() {
         .collect();
     assert_eq!(elsewhere, Vec::<String>::new());
 
-    let tests = "#[cfg(test)]\nmod tests { fn f() { Acting::operator(id) } }";
+    let tests = "#[cfg(test)]\nmod tests {\n    fn f() {\n        Acting::operator(id)\n    }\n}\n";
     let commented = format!("/// Not `Acting::operator`.\n{tests}");
     assert!(!makes_an_operator(&commented));
-    assert!(makes_an_operator(&format!(
-        "let by = Acting::operator(id);\n{tests}"
-    )));
+    let code = "let by = Acting::operator(id);\n";
+    for found in [
+        format!("{code}{tests}"),
+        format!("{tests}{code}"),
+        format!("{tests}{tests}{code}"),
+        format!("#[cfg(test)]\nmod tests;\n{code}"),
+        format!("#[cfg(test)]\nuse a::b;\n{code}"),
+        format!("mod inner {{\n    #[cfg(test)]\n    mod tests {{\n    }}\n    {code}}}\n"),
+    ] {
+        assert!(makes_an_operator(&found), "{found}");
+    }
 }

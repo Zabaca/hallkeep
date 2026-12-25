@@ -10,8 +10,10 @@ use std::future::Future;
 use time::OffsetDateTime;
 
 use crate::{
-    AccessId, Acting, AgentId, AppId, Change, Entry, EntryFilter, EntryId, GroupId, KeyId,
-    MembershipId, Named, NewGroup, NotAllowed, OrganizationId, Role, Session, Storage,
+    AccessId, Acting, AgentId, AppId, ApprovalFailure, Change, Entry, EntryFilter, EntryId,
+    ExplainFailure, FrontCheckFailure, GroupId, InvitationFailure, KeyId, MailFailure,
+    MembershipId, Named, NewGroup, NotAllowed, OrganizationFailure, OrganizationId, PlanFailure,
+    Role, Session, Storage,
 };
 
 /// How something is pointed at: by its id, or by the short name it has in its organization.
@@ -95,6 +97,8 @@ pub struct App {
     /// How many times access to it was given, to a person or a group.
     pub grants: i64,
     pub created_at: OffsetDateTime,
+    /// Where the page with a person's apps leads. Without one the app is not on it.
+    pub launch_address: Option<String>,
     pub oidc: OidcConnection,
 }
 
@@ -107,6 +111,12 @@ pub struct OidcConnection {
     pub redirect_addresses: Vec<String>,
     pub logout_addresses: Vec<String>,
     pub groups_in_id_token: bool,
+    /// Whether it gets a refresh token when it asks for one.
+    pub offline_access: bool,
+    /// Whether that token goes on working when the person signs out of Hallkeep.
+    pub outlasts_sign_out: bool,
+    /// Where it is told that someone signed out.
+    pub tell_sign_out_address: Option<String>,
 }
 
 /// An app to add, with its connection.
@@ -120,9 +130,13 @@ pub struct NewApp {
     pub redirect_addresses: Vec<String>,
     pub logout_addresses: Vec<String>,
     pub groups_in_id_token: bool,
+    pub launch_address: Option<String>,
+    pub offline_access: bool,
+    pub outlasts_sign_out: bool,
+    pub tell_sign_out_address: Option<String>,
 }
 
-/// What to change of an app. What is None stays as it is.
+/// What to change of an app. What is None stays as it is, and `Some(None)` takes an address away.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AppChange {
     pub name: Option<String>,
@@ -132,6 +146,10 @@ pub struct AppChange {
     pub redirect_addresses: Option<Vec<String>>,
     pub logout_addresses: Option<Vec<String>>,
     pub groups_in_id_token: Option<bool>,
+    pub launch_address: Option<Option<String>>,
+    pub offline_access: Option<bool>,
+    pub outlasts_sign_out: Option<bool>,
+    pub tell_sign_out_address: Option<Option<String>>,
 }
 
 impl App {
@@ -143,6 +161,8 @@ impl App {
         set.text("name", &mut becomes.name, &change.name);
         set.text("title", &mut becomes.title, &change.title);
         set.switch("enabled", &mut becomes.enabled, change.enabled);
+        let address = &mut becomes.launch_address;
+        set.maybe("launch_address", address, &change.launch_address);
         let oidc = &mut becomes.oidc;
         let pkce = &mut oidc.pkce_required;
         set.switch("oidc.pkce_required", pkce, change.pkce_required);
@@ -156,12 +176,22 @@ impl App {
         set.list("oidc.logout_addresses", addresses, &change.logout_addresses);
         let groups = &mut oidc.groups_in_id_token;
         set.switch("oidc.groups_in_id_token", groups, change.groups_in_id_token);
+        let offline = &mut oidc.offline_access;
+        set.switch("oidc.offline_access", offline, change.offline_access);
+        let outlasts = &mut oidc.outlasts_sign_out;
+        set.switch("oidc.outlasts_sign_out", outlasts, change.outlasts_sign_out);
+        let address = &mut oidc.tell_sign_out_address;
+        set.maybe(
+            "oidc.tell_sign_out_address",
+            address,
+            &change.tell_sign_out_address,
+        );
         (becomes, changes)
     }
 }
 
 /// Sets what was given, and notes it where that made a difference.
-struct Setter<'a>(&'a mut Vec<Change>);
+pub(crate) struct Setter<'a>(pub &'a mut Vec<Change>);
 
 impl Setter<'_> {
     fn set<T: PartialEq + Clone>(
@@ -181,15 +211,27 @@ impl Setter<'_> {
         }
     }
 
-    fn text(&mut self, field: &str, now: &mut String, becomes: &Option<String>) {
+    pub fn text(&mut self, field: &str, now: &mut String, becomes: &Option<String>) {
         self.set(field, now, becomes.as_ref(), String::clone);
     }
 
-    fn switch(&mut self, field: &str, now: &mut bool, becomes: Option<bool>) {
+    /// What can be without a value. Then the log says nothing there.
+    pub fn maybe(
+        &mut self,
+        field: &str,
+        now: &mut Option<String>,
+        becomes: &Option<Option<String>>,
+    ) {
+        self.set(field, now, becomes.as_ref(), |text| {
+            text.clone().unwrap_or_default()
+        });
+    }
+
+    pub fn switch(&mut self, field: &str, now: &mut bool, becomes: Option<bool>) {
         self.set(field, now, becomes.as_ref(), bool::to_string);
     }
 
-    fn list(&mut self, field: &str, now: &mut Vec<String>, becomes: &Option<Vec<String>>) {
+    pub fn list(&mut self, field: &str, now: &mut Vec<String>, becomes: &Option<Vec<String>>) {
         self.set(field, now, becomes.as_ref(), |list| list.join(" "));
     }
 }
@@ -295,6 +337,25 @@ pub enum Thing {
     App,
     Access,
     Key,
+
+    // 13
+    Invitation,
+
+    // 14
+    /// A role in an app.
+    Role,
+    /// An app that was offered to another organization.
+    Offer,
+
+    // 16
+    Plan,
+
+    // 17
+    Agent,
+    Approval,
+
+    // 18
+    SignIn,
 }
 
 /// How many keys of one organization work at once. Each can ask for as much as any other, so whoever
@@ -346,6 +407,15 @@ pub enum Failure {
     Interrupted,
     /// A fault in Hallkeep. The log says which.
     Fault,
+
+    // What only one part of the API can run into is listed with that part.
+    Invitation(InvitationFailure),
+    Mail(MailFailure),
+    Organization(OrganizationFailure),
+    FrontCheck(FrontCheckFailure),
+    Plan(PlanFailure),
+    Approval(ApprovalFailure),
+    Explain(ExplainFailure),
 }
 
 /// What the API needs of the database.
@@ -538,6 +608,7 @@ mod tests {
             version: 3,
             grants: 0,
             created_at: OffsetDateTime::UNIX_EPOCH,
+            launch_address: None,
             oidc: OidcConnection {
                 client_id: "wiki".to_owned(),
                 public: false,
@@ -545,6 +616,9 @@ mod tests {
                 redirect_addresses: vec!["https://a.example.com".to_owned()],
                 logout_addresses: vec![],
                 groups_in_id_token: false,
+                offline_access: false,
+                outlasts_sign_out: false,
+                tell_sign_out_address: Some("https://a.example.com/out".to_owned()),
             },
         }
     }
@@ -561,6 +635,10 @@ mod tests {
             redirect_addresses: Some(app.oidc.redirect_addresses.clone()),
             logout_addresses: Some(vec![]),
             groups_in_id_token: Some(false),
+            launch_address: Some(None),
+            offline_access: Some(false),
+            outlasts_sign_out: Some(false),
+            tell_sign_out_address: Some(app.oidc.tell_sign_out_address.clone()),
         };
         assert_eq!(app.changed(&same), (app.clone(), vec![]));
 
@@ -573,16 +651,24 @@ mod tests {
             redirect_addresses: Some(two.to_vec()),
             logout_addresses: Some(two.to_vec()),
             groups_in_id_token: Some(true),
+            launch_address: Some(Some("https://b.example.com/".to_owned())),
+            offline_access: Some(true),
+            outlasts_sign_out: Some(true),
+            tell_sign_out_address: Some(None),
         });
         let expected = App {
             name: "notes".to_owned(),
             title: "Notes".to_owned(),
             enabled: false,
+            launch_address: Some("https://b.example.com/".to_owned()),
             oidc: OidcConnection {
                 pkce_required: false,
                 redirect_addresses: two.to_vec(),
                 logout_addresses: two.to_vec(),
                 groups_in_id_token: true,
+                offline_access: true,
+                outlasts_sign_out: true,
+                tell_sign_out_address: None,
                 ..app.oidc.clone()
             },
             ..app
@@ -598,10 +684,14 @@ mod tests {
                 "name: wiki -> notes",
                 "title: Wiki -> Notes",
                 "enabled: true -> false",
+                "launch_address:  -> https://b.example.com/",
                 "oidc.pkce_required: true -> false",
                 "oidc.redirect_addresses: https://a.example.com -> https://b.example.com https://c.example.com",
                 "oidc.logout_addresses:  -> https://b.example.com https://c.example.com",
                 "oidc.groups_in_id_token: false -> true",
+                "oidc.offline_access: false -> true",
+                "oidc.outlasts_sign_out: false -> true",
+                "oidc.tell_sign_out_address: https://a.example.com/out -> ",
             ]
         );
     }

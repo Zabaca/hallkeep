@@ -6,7 +6,7 @@
 
 mod support;
 
-use hallkeep_core::{PendingRequest, SignIns};
+use hallkeep_core::{PendingRequest, Visitor, Waiting};
 use support::{BROWSER, CONSOLE_POLICY, SESSION, Server};
 use time::OffsetDateTime;
 
@@ -202,7 +202,16 @@ async fn nobody_is_sent_from_the_sign_in_to_where_another_chose() {
         data: r#"{"to": "/console/acme"}"#.to_owned(),
     };
     let now = OffsetDateTime::now_utc();
-    let kept = server.store.keep_request(browser.hash(), &[], &kept, now);
+    let kept = server.store.keep_request(
+        Visitor {
+            browser: browser.hash(),
+            also: &[],
+            from: None,
+            person: None,
+        },
+        &kept,
+        now,
+    );
     let kept = kept.await.unwrap();
     let page = browser.get(&format!("/console/_back?request={kept}")).await;
     assert_eq!(page.onward_or_console(), "/console");

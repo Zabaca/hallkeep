@@ -16,6 +16,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::{Acting, Once, Page, Permission, Ref, Thing, Words};
+use hallkeep_keys::KeyRing;
 use serde::Serialize;
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
@@ -28,7 +29,7 @@ use crate::caller::{self, Caller};
 use crate::description::Shape;
 use crate::fields::{Fields, Read, shortened, unknown_field, wrong};
 use crate::problem::{Code, Fault, MOST_FAULTS, Problem};
-use crate::{App, Storage, json, me, rules};
+use crate::{App, Storage, approvals, json, me, plans, rules};
 
 /// Under the server's own limit, so that whoever waits is told in the form they can read.
 const ANSWERED_WITHIN: Duration = Duration::from_secs(15);
@@ -241,7 +242,7 @@ impl<S: Storage> Route<S> {
     ) -> Result<Answer, Problem> {
         let now = OffsetDateTime::now_utc();
         let issuer = app.issuer().await?;
-        let caller = caller::find(app, &issuer, &self.method, &parts.headers, now).await?;
+        let caller = caller::find(app, &issuer, &parts, now).await?;
         let (needs, run) = match &self.does {
             Does::Me => {
                 self.query(&parts)?;
@@ -267,6 +268,7 @@ impl<S: Storage> Route<S> {
         let version = self.version(&parts)?;
         let call = Call {
             storage: app.storage.clone(),
+            ring: app.ring.clone(),
             by,
             issuer,
             names: names.clone(),
@@ -276,7 +278,15 @@ impl<S: Storage> Route<S> {
             version,
             now,
         };
-        run(call).await
+        if self.method == Method::GET {
+            return run(call).await;
+        }
+        if let Some(waits) = approvals::waits(self.id, &call).await? {
+            return Ok(waits);
+        }
+        let warning = plans::warning(self.id, &call).await?;
+        let answer = run(call).await?;
+        Ok(Answer { warning, ..answer })
     }
 
     /// The parameters, of which each is one that the route declares and is there once.
@@ -370,7 +380,7 @@ impl<S: Storage> Route<S> {
             return Err(Fault::new(
                 NAME,
                 Code::HeaderNotTaken,
-                "Only a change to an app can be tied to a version, and this is none. Nothing was done.",
+                "This cannot be tied to a version. Nothing was done.",
                 "Leave the header out. If it matters what is there now, read it first.",
             )
             .into());
@@ -459,6 +469,9 @@ async fn read_body(parts: &Parts, body: Body) -> Result<Map<String, Value>, Prob
 /// A request that may be done, as a handler gets it.
 pub struct Call<S> {
     pub storage: S,
+    /// For what is kept sealed, such as the password of a mail server.
+    #[allow(dead_code, reason = "ticket 13 seals with it")]
+    pub ring: Arc<KeyRing>,
     pub by: Acting,
     pub issuer: Arc<str>,
     names: BTreeMap<String, String>,
@@ -593,6 +606,8 @@ pub struct Answer {
     version: Option<i64>,
     /// Whether the same request had done it before.
     before: bool,
+    /// That a file sets what was changed here, so that the next plan changes it back.
+    warning: Option<HeaderValue>,
 }
 
 impl Answer {
@@ -602,6 +617,7 @@ impl Answer {
             body: serde_json::to_string(shown),
             version: None,
             before: false,
+            warning: None,
         }
     }
 
@@ -644,6 +660,9 @@ impl IntoResponse for Answer {
         }
         if self.before {
             headers.insert("idempotent-replay", HeaderValue::from_static("true"));
+        }
+        if let Some(warning) = self.warning {
+            headers.insert("hallkeep-warning", warning);
         }
         response
     }

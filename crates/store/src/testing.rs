@@ -10,13 +10,28 @@
 use std::str::FromStr;
 use std::thread;
 
+use hallkeep_core::{Acting, MembershipId, Permission};
 use sqlx::postgres::{PgConnectOptions, PgPool};
 use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Executor, PgConnection};
+use time::OffsetDateTime;
 use uuid::Uuid;
+
+use crate::{Result, Store};
 
 mod fixture;
 
 pub use fixture::{Fixture, Member, Roles, Side};
+
+/// Ends a membership as whoever may do so does.
+pub async fn end_membership(store: &Store, by: &Acting, membership: MembershipId) -> Result<()> {
+    let now = OffsetDateTime::now_utc();
+    store
+        .take_away(by, Permission::ManagePeople, |tx, taking| async move {
+            let tx = tx.end_membership(&taking, by, membership, now).await?;
+            Ok((tx, ()))
+        })
+        .await
+}
 
 /// The Postgres server tests use. `scripts/check` sets it.
 const SERVER: &str = "HALLKEEP_TEST_DATABASE_URL";

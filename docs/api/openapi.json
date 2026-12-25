@@ -27,7 +27,7 @@
             }
           }
         },
-        "description": "Something was not done.\n\n| code | status | |\n|---|---|---|\n| `not_signed_in` | 401 | Nobody is signed in |\n| `key_malformed` | 401 | That is not a whole key |\n| `key_unknown` | 401 | There is no such key |\n| `key_ended` | 401 | The key was ended |\n| `key_expired` | 401 | The key has expired |\n| `sign_in_missing` | 401 | The session is over |\n| `sign_in_method_missing` | 403 | The organization asks for another way to sign in |\n| `second_step_missing` | 403 | The organization asks for a second step |\n| `person_disabled` | 403 | This person's sign-in is turned off |\n| `request_from_elsewhere` | 403 | This did not come from Hallkeep's own page |\n| `not_permitted` | 403 | The caller's role does not allow this |\n| `role_above_own` | 403 | This is about a role above the caller's |\n| `last_owner` | 409 | An organization always has an owner |\n| `too_many_requests` | 429 | Too many requests |\n| `route_not_found` | 404 | The API has no such address |\n| `method_not_allowed` | 405 | This address does not take that method |\n| `organization_not_found` | 404 | There is no such organization here |\n| `person_not_found` | 404 | There is no such person here |\n| `group_not_found` | 404 | There is no such group here |\n| `app_not_found` | 404 | There is no such app here |\n| `access_not_found` | 404 | There is no such access here |\n| `key_not_found` | 404 | There is no such key here |\n| `content_type_wrong` | 415 | The body has to be JSON |\n| `body_too_long` | 413 | The body is too long |\n| `body_unreadable` | 400 | The body is not JSON |\n| `request_wrong` | 422 | The request cannot be taken as it is |\n| `field_unknown` | 422 | There is no such field |\n| `field_missing` | 422 | A field is missing |\n| `field_twice` | 422 | A field was sent twice |\n| `value_wrong` | 422 | A value cannot be taken |\n| `header_not_taken` | 422 | The header means nothing here |\n| `too_much_to_read` | 422 | This would take too long to find |\n| `name_taken` | 409 | The name is in use |\n| `already_in_group` | 409 | The person is in the group already |\n| `not_in_group` | 404 | The person is not in the group |\n| `already_has_access` | 409 | The access was given before |\n| `app_is_public` | 409 | The app has no secret |\n| `agent_needs_role` | 422 | A new agent needs a role |\n| `agent_has_another_role` | 409 | The agent has another role |\n| `outlives_own_key` | 403 | The key would outlive the caller's own |\n| `too_many_keys` | 409 | There are too many keys that work |\n| `version_old` | 412 | It was changed since you read it |\n| `removed_meanwhile` | 409 | Something this names was removed a moment ago |\n| `idempotency_key_reused` | 409 | The Idempotency-Key was used for something else |\n| `made_and_removed` | 409 | This was done before, and what it made was removed since |\n| `not_set_up` | 503 | Hallkeep is not set up yet |\n| `took_too_long` | 503 | Hallkeep could not answer in time |\n| `database_unavailable` | 503 | The database cannot be reached |\n| `database_busy` | 503 | Hallkeep is doing as much as it can |\n| `database_interrupted` | 503 | The database went away in the middle |\n| `failed` | 500 | Something went wrong in Hallkeep |",
+        "description": "Something was not done.\n\n| code | status | |\n|---|---|---|\n| `not_signed_in` | 401 | Nobody is signed in |\n| `key_malformed` | 401 | That is not a whole key |\n| `key_unknown` | 401 | There is no such key |\n| `key_ended` | 401 | The key was ended |\n| `key_expired` | 401 | The key has expired |\n| `sign_in_missing` | 401 | The session is over |\n| `sign_in_method_missing` | 403 | The organization asks for another way to sign in |\n| `second_step_missing` | 403 | The organization asks for a second step |\n| `person_disabled` | 403 | This person's sign-in is turned off |\n| `request_from_elsewhere` | 403 | This did not come from Hallkeep's own page |\n| `not_permitted` | 403 | The caller's role does not allow this |\n| `role_above_own` | 403 | This is about a role above the caller's |\n| `last_owner` | 409 | An organization always has an owner |\n| `too_many_requests` | 429 | Too many requests |\n| `route_not_found` | 404 | The API has no such address |\n| `method_not_allowed` | 405 | This address does not take that method |\n| `organization_not_found` | 404 | There is no such organization here |\n| `person_not_found` | 404 | There is no such person here |\n| `group_not_found` | 404 | There is no such group here |\n| `app_not_found` | 404 | There is no such app here |\n| `access_not_found` | 404 | There is no such access here |\n| `key_not_found` | 404 | There is no such key here |\n| `invitation_not_found` | 404 | There is no such invitation here |\n| `role_not_found` | 404 | The app has no such role |\n| `offer_not_found` | 404 | There is no such offer here |\n| `plan_not_found` | 404 | There is no such plan here |\n| `agent_not_found` | 404 | There is no such agent here |\n| `approval_not_found` | 404 | There is no such approval here |\n| `sign_in_not_found` | 404 | There is no such sign-in here |\n| `content_type_wrong` | 415 | The body has to be JSON |\n| `body_too_long` | 413 | The body is too long |\n| `body_unreadable` | 400 | The body is not JSON |\n| `request_wrong` | 422 | The request cannot be taken as it is |\n| `field_unknown` | 422 | There is no such field |\n| `field_missing` | 422 | A field is missing |\n| `field_twice` | 422 | A field was sent twice |\n| `value_wrong` | 422 | A value cannot be taken |\n| `header_not_taken` | 422 | The header means nothing here |\n| `too_much_to_read` | 422 | This would take too long to find |\n| `name_taken` | 409 | The name is in use |\n| `already_in_group` | 409 | The person is in the group already |\n| `not_in_group` | 404 | The person is not in the group |\n| `already_has_access` | 409 | The access was given before |\n| `app_is_public` | 409 | The app has no secret |\n| `agent_needs_role` | 422 | A new agent needs a role |\n| `agent_has_another_role` | 409 | The agent has another role |\n| `outlives_own_key` | 403 | The key would outlive the caller's own |\n| `too_many_keys` | 409 | There are too many keys that work |\n| `version_old` | 412 | It was changed since you read it |\n| `removed_meanwhile` | 409 | Something this names was removed a moment ago |\n| `idempotency_key_reused` | 409 | The Idempotency-Key was used for something else |\n| `made_and_removed` | 409 | This was done before, and what it made was removed since |\n| `not_set_up` | 503 | Hallkeep is not set up yet |\n| `took_too_long` | 503 | Hallkeep could not answer in time |\n| `database_unavailable` | 503 | The database cannot be reached |\n| `database_busy` | 503 | Hallkeep is doing as much as it can |\n| `database_interrupted` | 503 | The database went away in the middle |\n| `failed` | 500 | Something went wrong in Hallkeep |",
         "headers": {
           "Retry-After": {
             "description": "After how many seconds to try again, where waiting helps.",
@@ -222,6 +222,14 @@
             "format": "uuid",
             "type": "string"
           },
+          "launch_address": {
+            "description": "Where the page with a person's apps leads. Without one the app is not on that page.\nNot yet: it is saved, and nothing comes of it.",
+            "example": "https://grafana.example.com/",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "example": "grafana-prod",
             "type": "string"
@@ -247,6 +255,7 @@
           "enabled",
           "version",
           "grants",
+          "launch_address",
           "created_at",
           "oidc"
         ],
@@ -315,6 +324,11 @@
           "title": "Grafana"
         },
         "properties": {
+          "launch_address": {
+            "description": "Where the page with a person's apps leads. Without one the app is not on that page.\nNot yet: it is saved, and nothing comes of it.",
+            "maxLength": 2000,
+            "type": "string"
+          },
           "name": {
             "description": "Unique among the apps, for addresses, files and commands: small letters, digits and hyphens.",
             "maxLength": 63,
@@ -349,6 +363,14 @@
             "description": "With false, nobody can sign in to it, and nothing else about it is lost.",
             "type": "boolean"
           },
+          "launch_address": {
+            "description": "Null takes the app off the page with a person's apps.\nNot yet: it is saved, and nothing comes of it.",
+            "maxLength": 2000,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "description": "Files and commands that use the old name no longer find it.",
             "maxLength": 63,
@@ -368,6 +390,12 @@
       "AuditDetails": {
         "description": "What the entry is about, with the names of that time. Which of these are there depends on the kind.",
         "properties": {
+          "accepted": {
+            "type": "boolean"
+          },
+          "address": {
+            "type": "string"
+          },
           "agent": {
             "$ref": "#/components/schemas/Who"
           },
@@ -381,15 +409,35 @@
           "app": {
             "$ref": "#/components/schemas/Short"
           },
+          "approval": {
+            "description": "The id of the approval, and what was answered.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "approved": {
+            "type": "boolean"
+          },
+          "by": {
+            "$ref": "#/components/schemas/Short",
+            "description": "The organization that answered an offer, and what it said."
+          },
           "changes": {
             "items": {
               "$ref": "#/components/schemas/Changed"
             },
             "type": "array"
           },
+          "count": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "expires_at": {
             "description": "Until when the key was made to work.",
             "format": "date-time",
+            "type": "string"
+          },
+          "file": {
             "type": "string"
           },
           "from": {
@@ -399,6 +447,17 @@
           "group": {
             "$ref": "#/components/schemas/Short"
           },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/Short"
+            },
+            "type": "array"
+          },
+          "invitation": {
+            "description": "The id of the invitation, whom it is for, and what comes with it.",
+            "format": "uuid",
+            "type": "string"
+          },
           "key": {
             "description": "The id of the key.",
             "format": "uuid",
@@ -406,7 +465,7 @@
           },
           "member": {
             "$ref": "#/components/schemas/Who",
-            "description": "Who was put in the group or taken out of it, or whose membership ended."
+            "description": "Who was put in the group or taken out of it, whose membership ended, or who it is about."
           },
           "organization": {
             "$ref": "#/components/schemas/Short"
@@ -415,13 +474,19 @@
             "$ref": "#/components/schemas/Who",
             "description": "Who the link was made for."
           },
+          "plan": {
+            "description": "The id of the plan, and the name of its file.",
+            "format": "uuid",
+            "type": "string"
+          },
           "reason": {
             "description": "Why the app was refused.",
             "type": "string"
           },
           "role": {
-            "$ref": "#/components/schemas/Role",
-            "description": "The role inside Hallkeep that was given or taken, or that the new agent has."
+            "description": "The role inside Hallkeep that was given or taken, or that the new agent or the invitation\nhas. For what is done with an app's own roles, the name of that role.",
+            "example": "admin",
+            "type": "string"
           },
           "roles": {
             "description": "Those that the member had until then.",
@@ -456,6 +521,11 @@
             "$ref": "#/components/schemas/Holding",
             "description": "Who was given the role or the access."
           },
+          "what": {
+            "description": "What was tried too often, and how many of the tries were not looked at.",
+            "example": "password",
+            "type": "string"
+          },
           "why": {
             "description": "What was wrong with what an app sent, or why nobody was signed in.",
             "example": "redirect_address",
@@ -479,6 +549,7 @@
             "kind": "agent",
             "name": "deploy-agent"
           },
+          "approval": null,
           "at": "2027-01-10T09:30:00Z",
           "details": {
             "app": {
@@ -488,7 +559,9 @@
             }
           },
           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+          "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
           "kind": "app_added",
+          "plan": null,
           "reference": null,
           "sentence": "deploy-agent added the app Grafana."
         },
@@ -496,6 +569,15 @@
           "actor": {
             "$ref": "#/components/schemas/Actor",
             "description": "Who did it, with the name they had then."
+          },
+          "approval": {
+            "description": "The approval that a person gave for it.",
+            "example": null,
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "at": {
             "example": "2027-01-10T09:30:00Z",
@@ -509,6 +591,15 @@
             "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
             "format": "uuid",
             "type": "string"
+          },
+          "key": {
+            "description": "The key that the agent used. The list of keys says who made it.",
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "kind": {
             "description": "A kind never changes its name, so programs can decide by it. Later versions add others.",
@@ -543,12 +634,57 @@
               "signing_key_added",
               "signing_key_activated",
               "signing_key_retired",
-              "signing_key_removed"
+              "signing_key_removed",
+              "tries_refused",
+              "app_signed_out",
+              "refresh_replayed",
+              "sign_out_not_told",
+              "passkey_removed",
+              "password_set",
+              "password_removed",
+              "second_step_set",
+              "second_step_removed",
+              "recovery_codes_made",
+              "recovery_started",
+              "recovered",
+              "invitation_made",
+              "invitation_ended",
+              "invitation_accepted",
+              "member_changed",
+              "address_vouched",
+              "mail_settings_changed",
+              "mail_settings_removed",
+              "organization_changed",
+              "sign_in_rules_changed",
+              "group_changed",
+              "app_role_added",
+              "app_role_changed",
+              "app_role_removed",
+              "app_offered",
+              "app_offer_answered",
+              "app_closed_to",
+              "front_check_added",
+              "front_check_changed",
+              "proxy_key_made",
+              "front_check_ended",
+              "plan_applied",
+              "approval_asked",
+              "approval_answered",
+              "agent_ended"
             ],
             "examples": [
               "app_added"
             ],
             "type": "string"
+          },
+          "plan": {
+            "description": "The plan that this was a part of.",
+            "example": null,
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "reference": {
             "description": "What a person was shown to quote, when something went wrong for them.",
@@ -571,7 +707,10 @@
           "actor",
           "sentence",
           "details",
-          "reference"
+          "reference",
+          "key",
+          "plan",
+          "approval"
         ],
         "type": "object"
       },
@@ -652,6 +791,13 @@
           "app_not_found",
           "access_not_found",
           "key_not_found",
+          "invitation_not_found",
+          "role_not_found",
+          "offer_not_found",
+          "plan_not_found",
+          "agent_not_found",
+          "approval_not_found",
+          "sign_in_not_found",
           "content_type_wrong",
           "body_too_long",
           "body_unreadable",
@@ -826,6 +972,10 @@
               "group"
             ],
             "type": "object"
+          },
+          {
+            "$ref": "#/components/schemas/Short",
+            "description": "The organization that an app was offered to."
           }
         ]
       },
@@ -1071,6 +1221,7 @@
               "enum": [
                 "read",
                 "read_audit_log",
+                "start_recovery",
                 "change_organization",
                 "manage_people",
                 "manage_groups",
@@ -1156,6 +1307,16 @@
             },
             "type": "array"
           },
+          "offline_access": {
+            "description": "Whether the app gets a refresh token when it asks for one (`offline_access`).\nNot yet: it is saved, and nothing comes of it.",
+            "example": false,
+            "type": "boolean"
+          },
+          "outlasts_sign_out": {
+            "description": "Whether that token goes on working when the person signs out of Hallkeep.\nNot yet: it is saved, and nothing comes of it.",
+            "example": false,
+            "type": "boolean"
+          },
           "pkce_required": {
             "example": true,
             "type": "boolean"
@@ -1174,6 +1335,14 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "tell_sign_out_address": {
+            "description": "Where the app is told that someone signed out, without their browser (back-channel logout).\nNot yet: it is saved, and nothing comes of it.",
+            "example": null,
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -1182,7 +1351,10 @@
           "pkce_required",
           "redirect_addresses",
           "logout_addresses",
-          "groups_in_id_token"
+          "groups_in_id_token",
+          "offline_access",
+          "outlasts_sign_out",
+          "tell_sign_out_address"
         ],
         "type": "object"
       },
@@ -1201,6 +1373,14 @@
             "maxItems": 50,
             "type": "array"
           },
+          "offline_access": {
+            "description": "Whether it gets a refresh token when it asks for one. Without this, false.\nNot yet: it is saved, and nothing comes of it.",
+            "type": "boolean"
+          },
+          "outlasts_sign_out": {
+            "description": "Whether that token goes on working when the person signs out of Hallkeep. Without this,\nfalse.\nNot yet: it is saved, and nothing comes of it.",
+            "type": "boolean"
+          },
           "pkce_required": {
             "description": "Turn it off only for an app that cannot do PKCE. Without this, true.",
             "type": "boolean"
@@ -1217,6 +1397,11 @@
             "maxItems": 50,
             "minItems": 1,
             "type": "array"
+          },
+          "tell_sign_out_address": {
+            "description": "Where it is told that someone signed out, which its documentation calls back-channel logout.\nNot yet: it is saved, and nothing comes of it.",
+            "maxLength": 2000,
+            "type": "string"
           }
         },
         "required": [
@@ -1238,6 +1423,14 @@
             "maxItems": 50,
             "type": "array"
           },
+          "offline_access": {
+            "description": "Not yet: it is saved, and nothing comes of it.",
+            "type": "boolean"
+          },
+          "outlasts_sign_out": {
+            "description": "Not yet: it is saved, and nothing comes of it.",
+            "type": "boolean"
+          },
           "pkce_required": {
             "type": "boolean"
           },
@@ -1249,6 +1442,14 @@
             "maxItems": 50,
             "minItems": 1,
             "type": "array"
+          },
+          "tell_sign_out_address": {
+            "description": "With null it is no longer told.\nNot yet: it is saved, and nothing comes of it.",
+            "maxLength": 2000,
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -1420,6 +1621,7 @@
         "enum": [
           "member",
           "auditor",
+          "helper",
           "admin",
           "owner"
         ],
@@ -1579,7 +1781,7 @@
     }
   },
   "info": {
-    "description": "Everything that can be done in Hallkeep can be done here.\n\n**Who calls.** Send a key as `Authorization: Bearer hk_key_...`. It belongs to one organization, and `GET /api/v1/me` says which, and what it may do.\n\n**When something is wrong**, the answer is `application/problem+json`. Decide by its `code`. `fix` says what to do, and `faults` names every field that is wrong, all at once. A field or a parameter that does not exist is refused, never passed over.\n\n**Not there.** What belongs to another organization is answered exactly as what does not exist.\n\n**Names.** Groups and apps have a short name, which can be used wherever their id can. People, access and keys go by their id.\n\n**Lists** give up to 200 at a time. While `next` is not null there are more: send it as `after`.\n\n**Sending twice.** What creates something takes an `Idempotency-Key`, and a change to an app takes `If-Match`. Where one of these headers means nothing it is refused.\n\n**How fast.** A key may send 100 requests at once and 10 a second after that. Beyond that the answer is `too_many_requests`, with `Retry-After`.",
+    "description": "Everything that can be done in Hallkeep can be done here.\n\n**Who calls.** Send a key as `Authorization: Bearer hk_key_...`. It belongs to one organization, and `GET /api/v1/me` says which, and what it may do.\n\n**When something is wrong**, the answer is `application/problem+json`. Decide by its `code`. `fix` says what to do, and `faults` names every field that is wrong, all at once. A field or a parameter that does not exist is refused, never passed over.\n\n**Not there.** What belongs to another organization is answered exactly as what does not exist.\n\n**Names.** Groups and apps have a short name, which can be used wherever their id can. People, access and keys go by their id.\n\n**Lists** give up to 200 at a time. While `next` is not null there are more: send it as `after`.\n\n**Sending twice.** What creates something takes an `Idempotency-Key`, and a change to what has a `version` takes `If-Match`. Where one of these headers means nothing it is refused.\n\n**How fast.** A key may send 100 requests at once and 10 a second after that. Beyond that the answer is `too_many_requests`, with `Retry-After`.",
     "license": {
       "identifier": "Apache-2.0",
       "name": "Apache-2.0"
@@ -2023,16 +2225,20 @@
                       "enabled": true,
                       "grants": 0,
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "launch_address": "https://grafana.example.com/",
                       "name": "grafana-prod",
                       "oidc": {
                         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                         "groups_in_id_token": false,
                         "logout_addresses": [],
+                        "offline_access": false,
+                        "outlasts_sign_out": false,
                         "pkce_required": true,
                         "public": false,
                         "redirect_addresses": [
                           "https://grafana.example.com/login/generic_oauth"
-                        ]
+                        ],
+                        "tell_sign_out_address": null
                       },
                       "title": "Grafana",
                       "version": 1
@@ -2106,6 +2312,7 @@
                   "enabled": true,
                   "grants": 0,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "launch_address": "https://grafana.example.com/",
                   "name": "grafana-prod",
                   "notes": [
                     {
@@ -2118,11 +2325,14 @@
                     "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "groups_in_id_token": false,
                     "logout_addresses": [],
+                    "offline_access": false,
+                    "outlasts_sign_out": false,
                     "pkce_required": true,
                     "public": false,
                     "redirect_addresses": [
                       "https://grafana.example.com/login/generic_oauth"
-                    ]
+                    ],
+                    "tell_sign_out_address": null
                   },
                   "settings": {
                     "authorization_address": "https://login.example.com/oauth/authorize",
@@ -2187,6 +2397,7 @@
                   "enabled": true,
                   "grants": 0,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "launch_address": "https://grafana.example.com/",
                   "name": "grafana-prod",
                   "notes": [
                     {
@@ -2199,11 +2410,14 @@
                     "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "groups_in_id_token": false,
                     "logout_addresses": [],
+                    "offline_access": false,
+                    "outlasts_sign_out": false,
                     "pkce_required": true,
                     "public": false,
                     "redirect_addresses": [
                       "https://grafana.example.com/login/generic_oauth"
-                    ]
+                    ],
+                    "tell_sign_out_address": null
                   },
                   "settings": {
                     "authorization_address": "https://login.example.com/oauth/authorize",
@@ -2280,7 +2494,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When the app has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -2299,16 +2513,20 @@
                   "enabled": true,
                   "grants": 0,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "launch_address": "https://grafana.example.com/",
                   "name": "grafana-prod",
                   "oidc": {
                     "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "groups_in_id_token": false,
                     "logout_addresses": [],
+                    "offline_access": false,
+                    "outlasts_sign_out": false,
                     "pkce_required": true,
                     "public": false,
                     "redirect_addresses": [
                       "https://grafana.example.com/login/generic_oauth"
-                    ]
+                    ],
+                    "tell_sign_out_address": null
                   },
                   "title": "Grafana",
                   "version": 1
@@ -2359,6 +2577,7 @@
                   "enabled": true,
                   "grants": 0,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "launch_address": "https://grafana.example.com/",
                   "name": "grafana-prod",
                   "notes": [
                     {
@@ -2371,11 +2590,14 @@
                     "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "groups_in_id_token": false,
                     "logout_addresses": [],
+                    "offline_access": false,
+                    "outlasts_sign_out": false,
                     "pkce_required": true,
                     "public": false,
                     "redirect_addresses": [
                       "https://grafana.example.com/login/generic_oauth"
-                    ]
+                    ],
+                    "tell_sign_out_address": null
                   },
                   "settings": {
                     "authorization_address": "https://login.example.com/oauth/authorize",
@@ -2450,7 +2672,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When the app has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -2485,6 +2707,7 @@
                   "enabled": true,
                   "grants": 0,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "launch_address": "https://grafana.example.com/",
                   "name": "grafana-prod",
                   "notes": [
                     {
@@ -2497,11 +2720,14 @@
                     "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "groups_in_id_token": false,
                     "logout_addresses": [],
+                    "offline_access": false,
+                    "outlasts_sign_out": false,
                     "pkce_required": true,
                     "public": false,
                     "redirect_addresses": [
                       "https://grafana.example.com/login/generic_oauth"
-                    ]
+                    ],
+                    "tell_sign_out_address": null
                   },
                   "settings": {
                     "authorization_address": "https://login.example.com/oauth/authorize",
@@ -2578,7 +2804,7 @@
             }
           },
           {
-            "description": "The `version` that you read, in quotes, as `ETag` has it. When the app has been changed since, nothing happens and the answer is `version_old`.",
+            "description": "The `version` that you read, in quotes, as `ETag` has it. When it has been changed since, nothing happens and the answer is `version_old`.",
             "example": "\"3\"",
             "in": "header",
             "name": "If-Match",
@@ -2597,6 +2823,7 @@
                   "enabled": true,
                   "grants": 0,
                   "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                  "launch_address": "https://grafana.example.com/",
                   "name": "grafana-prod",
                   "notes": [
                     {
@@ -2609,11 +2836,14 @@
                     "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                     "groups_in_id_token": false,
                     "logout_addresses": [],
+                    "offline_access": false,
+                    "outlasts_sign_out": false,
                     "pkce_required": true,
                     "public": false,
                     "redirect_addresses": [
                       "https://grafana.example.com/login/generic_oauth"
-                    ]
+                    ],
+                    "tell_sign_out_address": null
                   },
                   "settings": {
                     "authorization_address": "https://login.example.com/oauth/authorize",
@@ -2718,7 +2948,43 @@
                 "signing_key_added",
                 "signing_key_activated",
                 "signing_key_retired",
-                "signing_key_removed"
+                "signing_key_removed",
+                "tries_refused",
+                "app_signed_out",
+                "refresh_replayed",
+                "sign_out_not_told",
+                "passkey_removed",
+                "password_set",
+                "password_removed",
+                "second_step_set",
+                "second_step_removed",
+                "recovery_codes_made",
+                "recovery_started",
+                "recovered",
+                "invitation_made",
+                "invitation_ended",
+                "invitation_accepted",
+                "member_changed",
+                "address_vouched",
+                "mail_settings_changed",
+                "mail_settings_removed",
+                "organization_changed",
+                "sign_in_rules_changed",
+                "group_changed",
+                "app_role_added",
+                "app_role_changed",
+                "app_role_removed",
+                "app_offered",
+                "app_offer_answered",
+                "app_closed_to",
+                "front_check_added",
+                "front_check_changed",
+                "proxy_key_made",
+                "front_check_ended",
+                "plan_applied",
+                "approval_asked",
+                "approval_answered",
+                "agent_ended"
               ],
               "type": "string"
             }
@@ -2812,6 +3078,7 @@
                         "kind": "agent",
                         "name": "deploy-agent"
                       },
+                      "approval": null,
                       "at": "2027-01-10T09:30:00Z",
                       "details": {
                         "app": {
@@ -2821,7 +3088,9 @@
                         }
                       },
                       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                      "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
                       "kind": "app_added",
+                      "plan": null,
                       "reference": null,
                       "sentence": "deploy-agent added the app Grafana."
                     }

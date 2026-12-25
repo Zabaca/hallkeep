@@ -185,6 +185,20 @@ impl Fields {
         }
     }
 
+    /// A field that may be left out, and with null takes away what is there.
+    pub fn may_end<T>(
+        &mut self,
+        name: &str,
+        read: impl FnOnce(&Value) -> Read<T>,
+    ) -> Option<Option<T>> {
+        if self.left.get(name).is_some_and(Value::is_null) {
+            self.left.remove(name);
+            self.known.push(format!("{}{name}", self.at));
+            return Some(None);
+        }
+        self.may(name, read).map(Some)
+    }
+
     /// The fields of an object in this one. When it is not there, each of them is missing, and not
     /// it.
     pub fn part<T>(&mut self, name: &str, read: impl FnOnce(&mut Self) -> T) -> T {

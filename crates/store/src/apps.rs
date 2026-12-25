@@ -17,6 +17,7 @@ macro_rules! select_apps {
             "SELECT a.id, a.name::text, a.title::text, a.disabled_at IS NULL AS enabled, a.version,
                 a.created_at, c.client_id, c.client_secret_hash IS NULL AS public, c.pkce_required,
                 c.redirect_addresses, c.logout_addresses, c.groups_in_id_token,
+                a.launch_address, c.offline_access, c.outlasts_sign_out, c.tell_sign_out_address,
                 (SELECT count(*) FROM access g
                     WHERE g.organization_id = a.organization_id AND g.app_id = a.id) AS grants
             FROM apps a
@@ -36,6 +37,7 @@ fn read(row: &PgRow) -> Result<App> {
         version: row.try_get("version")?,
         grants: row.try_get("grants")?,
         created_at: row.try_get("created_at")?,
+        launch_address: row.try_get("launch_address")?,
         oidc: OidcConnection {
             client_id: row.try_get("client_id")?,
             public: row.try_get("public")?,
@@ -43,6 +45,9 @@ fn read(row: &PgRow) -> Result<App> {
             redirect_addresses: row.try_get("redirect_addresses")?,
             logout_addresses: row.try_get("logout_addresses")?,
             groups_in_id_token: row.try_get("groups_in_id_token")?,
+            offline_access: row.try_get("offline_access")?,
+            outlasts_sign_out: row.try_get("outlasts_sign_out")?,
+            tell_sign_out_address: row.try_get("tell_sign_out_address")?,
         },
     })
 }
@@ -109,13 +114,14 @@ impl Tx<InOrganization> {
     /// With its connection, and open to the organization itself. The client id is the app's own.
     pub(crate) async fn create_app(&mut self, id: AppId, new: &NewApp) -> Result<()> {
         sqlx::query(
-            "INSERT INTO apps (organization_id, id, issuer_id, name, title)
-            VALUES ($1, $2, (SELECT id FROM issuers ORDER BY id LIMIT 1), $3, $4)",
+            "INSERT INTO apps (organization_id, id, issuer_id, name, title, launch_address)
+            VALUES ($1, $2, (SELECT id FROM issuers ORDER BY id LIMIT 1), $3, $4, $5)",
         )
         .bind(self.organization())
         .bind(id.as_uuid())
         .bind(&new.name)
         .bind(&new.title)
+        .bind(&new.launch_address)
         .execute(self.connection())
         .await?;
         sqlx::query(
@@ -128,8 +134,9 @@ impl Tx<InOrganization> {
         .await?;
         sqlx::query(
             "INSERT INTO oidc_connections (organization_id, app_id, client_id, client_secret_hash,
-                pkce_required, redirect_addresses, logout_addresses, groups_in_id_token)
-            VALUES ($1, $2, $2::text, $3, $4, $5, $6, $7)",
+                pkce_required, redirect_addresses, logout_addresses, groups_in_id_token,
+                offline_access, outlasts_sign_out, tell_sign_out_address)
+            VALUES ($1, $2, $2::text, $3, $4, $5, $6, $7, $8, $9, $10)",
         )
         .bind(self.organization())
         .bind(id.as_uuid())
@@ -138,6 +145,9 @@ impl Tx<InOrganization> {
         .bind(&new.redirect_addresses)
         .bind(&new.logout_addresses)
         .bind(new.groups_in_id_token)
+        .bind(new.offline_access)
+        .bind(new.outlasts_sign_out)
+        .bind(&new.tell_sign_out_address)
         .execute(self.connection())
         .await?;
         Ok(())
@@ -154,7 +164,7 @@ impl Tx<InOrganization> {
             .execute(self.connection())
             .await?;
         sqlx::query(
-            "UPDATE apps SET title = $3, version = version + 1,
+            "UPDATE apps SET title = $3, version = version + 1, launch_address = $6,
                 disabled_at = CASE WHEN $4 THEN NULL ELSE coalesce(disabled_at, $5) END
             WHERE organization_id = $1 AND id = $2",
         )
@@ -163,11 +173,13 @@ impl Tx<InOrganization> {
         .bind(&app.title)
         .bind(app.enabled)
         .bind(now)
+        .bind(&app.launch_address)
         .execute(self.connection())
         .await?;
         sqlx::query(
             "UPDATE oidc_connections SET pkce_required = $3, redirect_addresses = $4,
-                logout_addresses = $5, groups_in_id_token = $6
+                logout_addresses = $5, groups_in_id_token = $6, offline_access = $7,
+                outlasts_sign_out = $8, tell_sign_out_address = $9
             WHERE organization_id = $1 AND app_id = $2",
         )
         .bind(self.organization())
@@ -176,6 +188,9 @@ impl Tx<InOrganization> {
         .bind(&app.oidc.redirect_addresses)
         .bind(&app.oidc.logout_addresses)
         .bind(app.oidc.groups_in_id_token)
+        .bind(app.oidc.offline_access)
+        .bind(app.oidc.outlasts_sign_out)
+        .bind(&app.oidc.tell_sign_out_address)
         .execute(self.connection())
         .await?;
         Ok(())
@@ -201,6 +216,7 @@ impl Tx<InOrganization> {
 
     /// Everything that hangs on it goes too, but for the audit log.
     pub(crate) async fn delete_app(&mut self, id: AppId) -> Result<()> {
+        self.tell_before_removal(id, None).await?;
         sqlx::query("DELETE FROM apps WHERE organization_id = $1 AND id = $2")
             .bind(self.organization())
             .bind(id.as_uuid())

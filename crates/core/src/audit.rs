@@ -7,8 +7,8 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
-    AgentId, AppId, EntryId, GroupId, Holder, KeyId, MembershipId, Mention, OrganizationId, Proven,
-    Reason, Role, SignInRefusal, SignedInBy,
+    AgentId, AppId, ApprovalId, EntryId, GroupId, Holder, InvitationId, KeyId, MembershipId,
+    Mention, OrganizationId, PlanId, Proven, Reason, Role, SignInRefusal, SignedInBy,
 };
 
 /// Who did something.
@@ -51,6 +51,18 @@ pub struct Entry {
     pub reference: Option<String>,
     /// The rest of the [`Event`], as JSON.
     pub details: String,
+    pub word: Word,
+}
+
+/// On what word a change was made, besides that of whoever made it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Word {
+    /// The key that the agent used, which leads to who made that.
+    pub key: Option<KeyId>,
+    /// The plan that was applied.
+    pub plan: Option<PlanId>,
+    /// The approval that a person gave.
+    pub approval: Option<ApprovalId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -217,6 +229,163 @@ pub enum Event {
     SigningKeyRemoved {
         key: Uuid,
     },
+
+    // Below, each ticket of stage 2 has the kinds that it writes, and only it changes them. What can
+    // be ended has a kind for its end, or one that says so in a field: see `takes_away`.
+
+    // 10b
+    /// Tries that were not looked at any more, counted into one entry.
+    TriesRefused {
+        what: String,
+        count: u32,
+    },
+
+    // 11
+    /// The sign-in to the app ended, and what the app was given for it.
+    AppSignedOut {
+        app: Mention<AppId>,
+    },
+    /// A refresh token was used again after it was replaced, so it may be stolen. The sign-in to
+    /// the app ended.
+    RefreshReplayed {
+        app: Mention<AppId>,
+    },
+    /// The app could not be told for a day that a sign-in had ended.
+    SignOutNotTold {
+        app: Mention<AppId>,
+    },
+
+    // 12
+    PasskeyRemoved,
+    /// One that there was before stopped working.
+    PasswordSet,
+    PasswordRemoved,
+    /// The six digits of an app. One that it takes the place of has its own
+    /// [`Event::SecondStepRemoved`].
+    SecondStepSet,
+    SecondStepRemoved,
+    /// The ones before stopped working.
+    RecoveryCodesMade,
+    /// Whoever started it does not see the link.
+    RecoveryStarted {
+        member: Named<MembershipId>,
+    },
+    /// Someone came back by a recovery link or a recovery code.
+    Recovered,
+
+    // 13
+    InvitationMade {
+        invitation: InvitationId,
+        address: String,
+        role: Role,
+        groups: Vec<Mention<GroupId>>,
+    },
+    /// Also when it is sent again, because that makes another.
+    InvitationEnded {
+        invitation: InvitationId,
+        address: String,
+    },
+    InvitationAccepted {
+        invitation: InvitationId,
+        member: Named<MembershipId>,
+    },
+    /// What the organization shows of a person.
+    MemberChanged {
+        member: Named<MembershipId>,
+        changes: Vec<Change>,
+    },
+    /// Whoever runs the machine said that the address is theirs.
+    AddressVouched {
+        member: Named<MembershipId>,
+    },
+    MailSettingsChanged {
+        changes: Vec<Change>,
+    },
+    /// Its letters go through the installation's own server again, if there is one.
+    MailSettingsRemoved,
+
+    // 14
+    /// Its settings, but for its sign-in rules.
+    OrganizationChanged {
+        changes: Vec<Change>,
+    },
+    /// Which can end sessions and ways to sign in, and counts as that whichever way they changed.
+    SignInRulesChanged {
+        changes: Vec<Change>,
+    },
+    GroupChanged {
+        group: Mention<GroupId>,
+        changes: Vec<Change>,
+    },
+    /// A role in an app is the app's own and is no [`Role`].
+    AppRoleAdded {
+        app: Mention<AppId>,
+        role: String,
+    },
+    AppRoleChanged {
+        app: Mention<AppId>,
+        role: String,
+        changes: Vec<Change>,
+    },
+    AppRoleRemoved {
+        app: Mention<AppId>,
+        role: String,
+    },
+    /// To another organization, which has not answered.
+    AppOffered {
+        app: Mention<AppId>,
+        to: Mention<OrganizationId>,
+    },
+    AppOfferAnswered {
+        app: Mention<AppId>,
+        by: Mention<OrganizationId>,
+        accepted: bool,
+    },
+    /// The app is no longer open to the other organization, or no longer offered.
+    AppClosedTo {
+        app: Mention<AppId>,
+        organization: Mention<OrganizationId>,
+    },
+
+    // 15
+    FrontCheckAdded {
+        app: Mention<AppId>,
+    },
+    /// The field `proxy_networks` is where a proxy may ask from. One that is not among them any more
+    /// is believed no longer.
+    FrontCheckChanged {
+        app: Mention<AppId>,
+        changes: Vec<Change>,
+    },
+    /// The one before stopped working.
+    ProxyKeyMade {
+        app: Mention<AppId>,
+    },
+    FrontCheckEnded {
+        app: Mention<AppId>,
+    },
+
+    // 16
+    /// Each thing that it changed has an entry of its own.
+    PlanApplied {
+        plan: PlanId,
+        file: String,
+    },
+
+    // 17
+    /// An agent asked for something that a person has to allow.
+    ApprovalAsked {
+        approval: ApprovalId,
+        what: String,
+    },
+    ApprovalAnswered {
+        approval: ApprovalId,
+        approved: bool,
+    },
+    /// Its keys ended with it.
+    AgentEnded {
+        agent: Named<AgentId>,
+    },
 }
 
 /// What is wrong with what an app sent.
@@ -259,6 +428,99 @@ pub enum RequestFault {
 }
 
 impl Event {
+    /// Whether it ends or narrows what someone or something could do. A change that writes one of
+    /// these goes before every other in its organization, or whoever is to be kept out could keep
+    /// it waiting (05b). A test in `store` makes every change there is, and holds it to this.
+    pub fn takes_away(&self) -> bool {
+        match self {
+            Self::AppChanged { changes, .. } => changes
+                .iter()
+                .any(|change| change.field == "enabled" && change.to == "false"),
+            Self::FrontCheckChanged { changes, .. } => {
+                changes.iter().any(|change| change.field == "proxy_networks")
+            }
+            Self::AppOfferAnswered { accepted, .. } => !accepted,
+            Self::ApprovalAnswered { approved, .. } => !approved,
+            Self::SessionEnded
+            | Self::RoleTaken { .. }
+            | Self::MembershipEnded { .. }
+            | Self::GroupRemoved { .. }
+            | Self::GroupMemberRemoved { .. }
+            | Self::AppRemoved { .. }
+            | Self::AppSecretMade { .. }
+            | Self::AccessTaken { .. }
+            | Self::KeyEnded { .. }
+            // 11
+            | Self::AppSignedOut { .. }
+            | Self::RefreshReplayed { .. }
+            // 12
+            | Self::PasskeyRemoved
+            | Self::PasswordSet
+            | Self::PasswordRemoved
+            | Self::SecondStepRemoved
+            | Self::RecoveryCodesMade
+            // 13
+            | Self::InvitationEnded { .. }
+            | Self::MailSettingsRemoved
+            // 14
+            | Self::SignInRulesChanged { .. }
+            | Self::AppRoleRemoved { .. }
+            | Self::AppClosedTo { .. }
+            // 15
+            | Self::ProxyKeyMade { .. }
+            | Self::FrontCheckEnded { .. }
+            // 17
+            | Self::AgentEnded { .. } => true,
+            Self::SessionStarted { .. }
+            | Self::SessionSteppedUp { .. }
+            | Self::SignInRefused { .. }
+            | Self::PasskeyAdded
+            | Self::AppOpened { .. }
+            | Self::AppRefused { .. }
+            | Self::AppRequestRefused { .. }
+            | Self::OrganizationMade { .. }
+            | Self::RecoveryLinkMade { .. }
+            | Self::RoleGiven { .. }
+            | Self::GroupAdded { .. }
+            | Self::GroupMemberAdded { .. }
+            | Self::AppAdded { .. }
+            | Self::AccessGiven { .. }
+            | Self::AgentAdded { .. }
+            | Self::KeyMade { .. }
+            | Self::RingKeyAdded
+            | Self::SigningKeyAdded { .. }
+            | Self::SigningKeyActivated { .. }
+            | Self::SigningKeyRetired { .. }
+            | Self::SigningKeyRemoved { .. }
+            // 10b
+            | Self::TriesRefused { .. }
+            // 11
+            | Self::SignOutNotTold { .. }
+            // 12
+            | Self::SecondStepSet
+            | Self::RecoveryStarted { .. }
+            | Self::Recovered
+            // 13
+            | Self::InvitationMade { .. }
+            | Self::InvitationAccepted { .. }
+            | Self::MemberChanged { .. }
+            | Self::AddressVouched { .. }
+            | Self::MailSettingsChanged { .. }
+            // 14
+            | Self::OrganizationChanged { .. }
+            | Self::GroupChanged { .. }
+            | Self::AppRoleAdded { .. }
+            | Self::AppRoleChanged { .. }
+            | Self::AppOffered { .. }
+            // 15
+            | Self::FrontCheckAdded { .. }
+            // 16. What it takes away has an entry of its own.
+            | Self::PlanApplied { .. }
+            // 17
+            | Self::ApprovalAsked { .. } => false,
+        }
+    }
+
     /// The name of every kind there is.
     pub const KINDS: &[&str] = &[
         "session_started",
@@ -292,6 +554,50 @@ impl Event {
         "signing_key_activated",
         "signing_key_retired",
         "signing_key_removed",
+        // 10b
+        "tries_refused",
+        // 11
+        "app_signed_out",
+        "refresh_replayed",
+        "sign_out_not_told",
+        // 12
+        "passkey_removed",
+        "password_set",
+        "password_removed",
+        "second_step_set",
+        "second_step_removed",
+        "recovery_codes_made",
+        "recovery_started",
+        "recovered",
+        // 13
+        "invitation_made",
+        "invitation_ended",
+        "invitation_accepted",
+        "member_changed",
+        "address_vouched",
+        "mail_settings_changed",
+        "mail_settings_removed",
+        // 14
+        "organization_changed",
+        "sign_in_rules_changed",
+        "group_changed",
+        "app_role_added",
+        "app_role_changed",
+        "app_role_removed",
+        "app_offered",
+        "app_offer_answered",
+        "app_closed_to",
+        // 15
+        "front_check_added",
+        "front_check_changed",
+        "proxy_key_made",
+        "front_check_ended",
+        // 16
+        "plan_applied",
+        // 17
+        "approval_asked",
+        "approval_answered",
+        "agent_ended",
     ];
 }
 
@@ -337,6 +643,21 @@ mod tests {
         let key = KeyId::from_uuid(id);
         let staff = json!({ "id": id, "name": "staff", "title": "Staff" });
         let ops = json!({ "id": id, "name": "ops" });
+        let (invitation, approval) = (InvitationId::from_uuid(id), ApprovalId::from_uuid(id));
+        let organization = || Mention {
+            id: OrganizationId::from_uuid(id),
+            name: "northwind".to_owned(),
+            title: "Northwind".to_owned(),
+        };
+        let northwind = json!({ "id": id, "name": "northwind", "title": "Northwind" });
+        let changes = || {
+            vec![Change {
+                field: "enabled".to_owned(),
+                from: "true".to_owned(),
+                to: "false".to_owned(),
+            }]
+        };
+        let changed = json!([{ "field": "enabled", "from": "true", "to": "false" }]);
         let mut kinds = Vec::new();
         for (event, stored) in [
             (
@@ -372,17 +693,18 @@ mod tests {
                 },
                 json!({ "kind": "sign_in_refused", "why": "person_disabled" }),
             ),
+            (
+                Event::SignInRefused {
+                    why: SignInRefusal::NotAMember,
+                },
+                json!({ "kind": "sign_in_refused", "why": "not_a_member" }),
+            ),
             (Event::PasskeyAdded, json!({ "kind": "passkey_added" })),
             (
                 Event::OrganizationMade {
-                    organization: Mention {
-                        id: OrganizationId::from_uuid(id),
-                        name: "northwind".to_owned(),
-                        title: "Northwind".to_owned(),
-                    },
+                    organization: organization(),
                 },
-                json!({ "kind": "organization_made",
-                    "organization": { "id": id, "name": "northwind", "title": "Northwind" } }),
+                json!({ "kind": "organization_made", "organization": northwind }),
             ),
             (
                 Event::RecoveryLinkMade {
@@ -495,14 +817,9 @@ mod tests {
             (
                 Event::AppChanged {
                     app: app.clone(),
-                    changes: vec![Change {
-                        field: "enabled".to_owned(),
-                        from: "true".to_owned(),
-                        to: "false".to_owned(),
-                    }],
+                    changes: changes(),
                 },
-                json!({ "kind": "app_changed", "app": wiki,
-                    "changes": [{ "field": "enabled", "from": "true", "to": "false" }] }),
+                json!({ "kind": "app_changed", "app": wiki, "changes": changed }),
             ),
             (
                 Event::AppRemoved { app: app.clone() },
@@ -543,7 +860,10 @@ mod tests {
                     "expires_at": "2027-01-10T12:00:00Z" }),
             ),
             (
-                Event::KeyEnded { agent, key },
+                Event::KeyEnded {
+                    agent: agent.clone(),
+                    key,
+                },
                 json!({ "kind": "key_ended", "agent": ops, "key": id }),
             ),
             (Event::RingKeyAdded, json!({ "kind": "ring_key_added" })),
@@ -563,6 +883,215 @@ mod tests {
                 Event::SigningKeyRemoved { key: id },
                 json!({ "kind": "signing_key_removed", "key": id }),
             ),
+            // 10b
+            (
+                Event::TriesRefused {
+                    what: "password".to_owned(),
+                    count: 40,
+                },
+                json!({ "kind": "tries_refused", "what": "password", "count": 40 }),
+            ),
+            // 11
+            (
+                Event::AppSignedOut { app: app.clone() },
+                json!({ "kind": "app_signed_out", "app": wiki }),
+            ),
+            (
+                Event::RefreshReplayed { app: app.clone() },
+                json!({ "kind": "refresh_replayed", "app": wiki }),
+            ),
+            (
+                Event::SignOutNotTold { app: app.clone() },
+                json!({ "kind": "sign_out_not_told", "app": wiki }),
+            ),
+            // 12
+            (Event::PasskeyRemoved, json!({ "kind": "passkey_removed" })),
+            (Event::PasswordSet, json!({ "kind": "password_set" })),
+            (
+                Event::PasswordRemoved,
+                json!({ "kind": "password_removed" }),
+            ),
+            (Event::SecondStepSet, json!({ "kind": "second_step_set" })),
+            (
+                Event::SecondStepRemoved,
+                json!({ "kind": "second_step_removed" }),
+            ),
+            (
+                Event::RecoveryCodesMade,
+                json!({ "kind": "recovery_codes_made" }),
+            ),
+            (
+                Event::RecoveryStarted {
+                    member: member.clone(),
+                },
+                json!({ "kind": "recovery_started", "member": robin }),
+            ),
+            (Event::Recovered, json!({ "kind": "recovered" })),
+            // 13
+            (
+                Event::InvitationMade {
+                    invitation,
+                    address: "robin@example.com".to_owned(),
+                    role: Role::Member,
+                    groups: vec![group.clone()],
+                },
+                json!({ "kind": "invitation_made", "invitation": id, "address": "robin@example.com",
+"role": "member", "groups": [staff] }),
+            ),
+            (
+                Event::InvitationEnded {
+                    invitation,
+                    address: "robin@example.com".to_owned(),
+                },
+                json!({ "kind": "invitation_ended", "invitation": id,
+"address": "robin@example.com" }),
+            ),
+            (
+                Event::InvitationAccepted {
+                    invitation,
+                    member: member.clone(),
+                },
+                json!({ "kind": "invitation_accepted", "invitation": id, "member": robin }),
+            ),
+            (
+                Event::MemberChanged {
+                    member: member.clone(),
+                    changes: changes(),
+                },
+                json!({ "kind": "member_changed", "member": robin,
+"changes": changed }),
+            ),
+            (
+                Event::AddressVouched {
+                    member: member.clone(),
+                },
+                json!({ "kind": "address_vouched", "member": robin }),
+            ),
+            (
+                Event::MailSettingsChanged { changes: changes() },
+                json!({ "kind": "mail_settings_changed", "changes": changed }),
+            ),
+            (
+                Event::MailSettingsRemoved,
+                json!({ "kind": "mail_settings_removed" }),
+            ),
+            // 14
+            (
+                Event::OrganizationChanged { changes: changes() },
+                json!({ "kind": "organization_changed", "changes": changed }),
+            ),
+            (
+                Event::SignInRulesChanged { changes: changes() },
+                json!({ "kind": "sign_in_rules_changed", "changes": changed }),
+            ),
+            (
+                Event::GroupChanged {
+                    group: group.clone(),
+                    changes: changes(),
+                },
+                json!({ "kind": "group_changed", "group": staff,
+"changes": changed }),
+            ),
+            (
+                Event::AppRoleAdded {
+                    app: app.clone(),
+                    role: "editor".to_owned(),
+                },
+                json!({ "kind": "app_role_added", "app": wiki, "role": "editor" }),
+            ),
+            (
+                Event::AppRoleChanged {
+                    app: app.clone(),
+                    role: "editor".to_owned(),
+                    changes: changes(),
+                },
+                json!({ "kind": "app_role_changed", "app": wiki, "role": "editor",
+"changes": changed }),
+            ),
+            (
+                Event::AppRoleRemoved {
+                    app: app.clone(),
+                    role: "editor".to_owned(),
+                },
+                json!({ "kind": "app_role_removed", "app": wiki, "role": "editor" }),
+            ),
+            (
+                Event::AppOffered {
+                    app: app.clone(),
+                    to: organization(),
+                },
+                json!({ "kind": "app_offered", "app": wiki, "to": northwind }),
+            ),
+            (
+                Event::AppOfferAnswered {
+                    app: app.clone(),
+                    by: organization(),
+                    accepted: true,
+                },
+                json!({ "kind": "app_offer_answered", "app": wiki,
+"by": northwind, "accepted": true }),
+            ),
+            (
+                Event::AppClosedTo {
+                    app: app.clone(),
+                    organization: organization(),
+                },
+                json!({ "kind": "app_closed_to", "app": wiki,
+"organization": northwind }),
+            ),
+            // 15
+            (
+                Event::FrontCheckAdded { app: app.clone() },
+                json!({ "kind": "front_check_added", "app": wiki }),
+            ),
+            (
+                Event::FrontCheckChanged {
+                    app: app.clone(),
+                    changes: changes(),
+                },
+                json!({ "kind": "front_check_changed", "app": wiki,
+"changes": changed }),
+            ),
+            (
+                Event::ProxyKeyMade { app: app.clone() },
+                json!({ "kind": "proxy_key_made", "app": wiki }),
+            ),
+            (
+                Event::FrontCheckEnded { app: app.clone() },
+                json!({ "kind": "front_check_ended", "app": wiki }),
+            ),
+            // 16
+            (
+                Event::PlanApplied {
+                    plan: PlanId::from_uuid(id),
+                    file: "logins.toml".to_owned(),
+                },
+                json!({ "kind": "plan_applied", "plan": id,
+"file": "logins.toml" }),
+            ),
+            // 17
+            (
+                Event::ApprovalAsked {
+                    approval,
+                    what: "role_given".to_owned(),
+                },
+                json!({ "kind": "approval_asked", "approval": id,
+"what": "role_given" }),
+            ),
+            (
+                Event::ApprovalAnswered {
+                    approval,
+                    approved: false,
+                },
+                json!({ "kind": "approval_answered", "approval": id,
+"approved": false }),
+            ),
+            (
+                Event::AgentEnded {
+                    agent: agent.clone(),
+                },
+                json!({ "kind": "agent_ended", "agent": ops }),
+            ),
         ] {
             assert_eq!(serde_json::to_value(&event).unwrap(), stored);
             kinds.push(stored["kind"].as_str().unwrap().to_owned());
@@ -571,5 +1100,110 @@ mod tests {
         kinds.dedup();
         assert_eq!(kinds, Event::KINDS);
         assert!(serde_json::from_value::<Event>(Value::Null).is_err());
+    }
+
+    /// Whatever can be ended, by any ticket, so that none finds itself without a way past a full line.
+    #[test]
+    fn each_end_there_is_counts_as_taking_away() {
+        let id = Uuid::from_u128(7);
+        let named = json!({ "id": id, "name": "robin" });
+        let mention = json!({ "id": id, "name": "wiki", "title": "Wiki" });
+        let changed =
+            |field: &str, to: &str| json!([{ "field": field, "from": "before", "to": to }]);
+        let ends = |kind: &str, mut told: Value| {
+            told["kind"] = kind.into();
+            serde_json::from_value::<Event>(told).unwrap().takes_away()
+        };
+        let app = json!({ "app": mention });
+        for (kind, told) in [
+            ("session_ended", json!({})),
+            ("role_taken", json!({ "from": named, "role": "admin" })),
+            ("membership_ended", json!({ "member": named, "roles": [] })),
+            ("group_removed", json!({ "group": mention })),
+            (
+                "group_member_removed",
+                json!({ "group": mention, "member": named }),
+            ),
+            (
+                "app_changed",
+                json!({ "app": mention, "changes": changed("enabled", "false") }),
+            ),
+            ("app_removed", app.clone()),
+            ("app_secret_made", app.clone()),
+            (
+                "access_taken",
+                json!({ "app": mention, "from": { "group": mention } }),
+            ),
+            ("key_ended", json!({ "agent": named, "key": id })),
+            ("app_signed_out", app.clone()),
+            ("refresh_replayed", app.clone()),
+            ("passkey_removed", json!({})),
+            ("password_set", json!({})),
+            ("password_removed", json!({})),
+            ("second_step_removed", json!({})),
+            ("recovery_codes_made", json!({})),
+            (
+                "invitation_ended",
+                json!({ "invitation": id, "address": "a@example.com" }),
+            ),
+            ("mail_settings_removed", json!({})),
+            (
+                "sign_in_rules_changed",
+                json!({ "changes": changed("methods", "passkey") }),
+            ),
+            (
+                "app_role_removed",
+                json!({ "app": mention, "role": "editor" }),
+            ),
+            (
+                "app_offer_answered",
+                json!({ "app": mention, "by": mention, "accepted": false }),
+            ),
+            (
+                "app_closed_to",
+                json!({ "app": mention, "organization": mention }),
+            ),
+            (
+                "front_check_changed",
+                json!({ "app": mention,
+                "changes": changed("proxy_networks", "192.0.2.0/24") }),
+            ),
+            ("proxy_key_made", app.clone()),
+            ("front_check_ended", app.clone()),
+            (
+                "approval_answered",
+                json!({ "approval": id, "approved": false }),
+            ),
+            ("agent_ended", json!({ "agent": named })),
+        ] {
+            assert!(ends(kind, told), "{kind}");
+        }
+        for (kind, told) in [
+            (
+                "app_changed",
+                json!({ "app": mention, "changes": changed("enabled", "true") }),
+            ),
+            (
+                "app_changed",
+                json!({ "app": mention, "changes": changed("title", "false") }),
+            ),
+            (
+                "app_offer_answered",
+                json!({ "app": mention, "by": mention, "accepted": true }),
+            ),
+            ("front_check_added", app.clone()),
+            (
+                "front_check_changed",
+                json!({ "app": mention, "changes": changed("host", "b") }),
+            ),
+            (
+                "approval_answered",
+                json!({ "approval": id, "approved": true }),
+            ),
+            // What it takes away has an entry of its own.
+            ("plan_applied", json!({ "plan": id, "file": "logins.toml" })),
+        ] {
+            assert!(!ends(kind, told), "{kind}");
+        }
     }
 }

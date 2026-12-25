@@ -25,12 +25,12 @@ git diff --merge-base "$base" >target/mutants.diff
 code=0
 cargo mutants --in-diff target/mutants.diff --output target "$@" || code=$?
 
-# 3 means a mutant ran into the time limit, usually in an endless loop. That is noticed, not
-# survived. But 3 also hides survivors, so those are read from the list.
-if [ "$code" -eq 3 ] && [ ! -s target/mutants.out/missed.txt ]; then code=0; fi
+# A line that ran into the time limit was judged by no test: either the change loops without end, or
+# the tests have outgrown the limit, and then every survivor hides behind it. So it fails as well.
 if [ -s target/mutants.out/timeout.txt ]; then
-  echo "scripts/mutants: these ran into the time limit. Look whether each is an endless loop; if not, no test has judged it:" >&2
+  echo "scripts/mutants: these ran into the time limit, so no test has judged them. One that is an endless loop goes in .cargo/mutants.toml, with the reason. If the tests take longer than minimum_test_timeout there, raise it:" >&2
   cat target/mutants.out/timeout.txt >&2
+  [ "$code" -ne 0 ] || code=3
 fi
 if [ "$code" -ne 0 ]; then
   echo "scripts/mutants: failed. A survivor needs a test that notices it, or a line in .cargo/mutants.toml that says why not." >&2

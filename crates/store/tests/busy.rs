@@ -11,10 +11,10 @@ use std::time::Duration;
 use hallkeep_core::{
     Acting, AppChange, AppId, ClaimsAsked, CodeIssued, CodeTaken, Connections, Decision,
     EntryFilter, Granted, Key, KeyId, Management, NewCode, NewKey, NotAllowed, Page,
-    PendingRequest, PersonId, Ref, Role, SessionId, Sessions, SignIns, SignedInBy, Through,
+    PendingRequest, PersonId, Ref, Role, SessionId, Sessions, SignedInBy, Through, Waiting,
     decide_access, decide_again, decide_inside, decide_key,
 };
-use hallkeep_store::testing::{Fixture, Side};
+use hallkeep_store::testing::{Fixture, Side, end_membership};
 use hallkeep_store::{Error, Result, Store};
 use sqlx::{AssertSqlSafe, Executor};
 use time::OffsetDateTime;
@@ -77,7 +77,18 @@ async fn give_code(
         continue_at: "/oauth/continue".to_owned(),
         data: "{}".to_owned(),
     };
-    let request = store.keep_request(browser, &[], &request, now).await?;
+    let request = store
+        .keep_request(
+            hallkeep_core::Visitor {
+                browser,
+                also: &[],
+                from: None,
+                person: None,
+            },
+            &request,
+            now,
+        )
+        .await?;
     let code = NewCode {
         hash,
         expires_at: now + time::Duration::minutes(1),
@@ -493,14 +504,7 @@ async fn used_session_is_over(how: &str) -> bool {
     let ended = if how == "signing out" {
         store.end_session(thief.person, thief.session, now).await
     } else {
-        let ended = store.in_organization(a.organization, |tx| {
-            let by = &by;
-            async move {
-                let tx = tx.end_membership(by, a.member.membership, now).await?;
-                Ok((tx, ()))
-            }
-        });
-        ended.await
+        end_membership(&store, &by, a.member.membership).await
     };
     let took = started.elapsed();
     println!("{how} while the session opens apps without a pause: {took:?}");
@@ -595,7 +599,7 @@ async fn whoever_makes_a_change_that_hangs_signs_in_and_out_meanwhile() {
         let pages = pages.clone();
         browsers.spawn(async move {
             let new = pages.start_session(admin.person, SignedInBy::Passkey, cookie(), now);
-            assert!(new.await?.is_some());
+            assert!(new.await?.is_ok());
             pages.end_session(admin.person, before, now).await
         });
     }

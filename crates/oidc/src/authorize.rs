@@ -1,13 +1,14 @@
 //! Where an app sends someone to sign in, and where they come back to when they have.
 
+use axum::Extension;
 use axum::extract::rejection::{QueryRejection, RawFormRejection};
 use axum::extract::{Query, RawForm, RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::{
-    CodeIssued, ConnectedApp, Decision, Granted, Missing, NewCode, OrganizationId, PendingRequest,
-    PersonId, REQUEST_LASTS, REQUESTS_OF_A_BROWSER, Reason, Refused, RequestFault, RequestId,
-    Session, decide_access,
+    Attempt, CameFrom, CodeIssued, ConnectedApp, Decision, Granted, Missing, NewCode,
+    OrganizationId, PendingRequest, PersonId, REQUEST_LASTS, REQUESTS_OF_A_BROWSER, Reason,
+    Refused, RequestFault, RequestId, Session, Try, Visitor, decide_access,
 };
 use hallkeep_keys::{Cookies, RandomToken, TokenKind, new_reference};
 use serde::{Deserialize, Serialize};
@@ -66,6 +67,9 @@ struct Turn {
     asked: Asked,
     now: OffsetDateTime,
     returned: Option<Return>,
+    from: Option<CameFrom>,
+    /// Who is signed in, once that is known.
+    person: Option<PersonId>,
 }
 
 /// Either a request to go on with, or an answer to the app that something is wrong with it.
@@ -73,11 +77,12 @@ type Judged = Result<Turn, Response>;
 
 pub async fn by_get<S: Storage, P: Pages>(
     State(app): State<App<S, P>>,
+    from: Option<Extension<CameFrom>>,
     RawQuery(sent): RawQuery,
     headers: HeaderMap,
 ) -> Response {
     let answer = async {
-        match app.judge(sent.unwrap_or_default().as_bytes()).await? {
+        match app.judge(sent.unwrap_or_default().as_bytes(), from).await? {
             Ok(turn) => app.answer(&headers, turn).await,
             Err(wrong) => Ok(wrong),
         }
@@ -89,6 +94,7 @@ pub async fn by_get<S: Storage, P: Pages>(
 /// who it is. The request is kept, and they come with the next one.
 pub async fn by_post<S: Storage, P: Pages>(
     State(app): State<App<S, P>>,
+    from: Option<Extension<CameFrom>>,
     headers: HeaderMap,
     sent: Result<RawForm, RawFormRejection>,
 ) -> Response {
@@ -98,7 +104,7 @@ pub async fn by_post<S: Storage, P: Pages>(
             let reference = app.note(None, &wrong).await?;
             return Err(PageProblem::Unreadable { reference });
         };
-        match app.judge(&sent).await? {
+        match app.judge(&sent, from).await? {
             Ok(turn) => app.send_on(&headers, &turn, CONTINUE).await,
             Err(wrong) => Ok(wrong),
         }
@@ -205,7 +211,11 @@ impl<S: Storage, P: Pages> App<S, P> {
     }
 
     /// Reads what an app sent.
-    async fn judge(&self, sent: &[u8]) -> Result<Judged, PageProblem> {
+    async fn judge(
+        &self,
+        sent: &[u8],
+        from: Option<Extension<CameFrom>>,
+    ) -> Result<Judged, PageProblem> {
         let issuer = self.issuer().await?.ok_or(PageProblem::NotSetUp)?;
         let sent = Parameters::read(sent, PARAMETERS);
         let address = sent.get("redirect_uri").unwrap_or_default();
@@ -252,6 +262,8 @@ impl<S: Storage, P: Pages> App<S, P> {
             asked,
             now,
             returned: None,
+            from: from.map(|Extension(from)| from),
+            person: None,
         }))
     }
 
@@ -275,6 +287,9 @@ impl<S: Storage, P: Pages> App<S, P> {
             asked,
             now: OffsetDateTime::now_utc(),
             returned: Some(returned),
+            // Nothing more is kept for it.
+            from: None,
+            person: None,
         }))
     }
 
@@ -340,7 +355,7 @@ impl<S: Storage, P: Pages> App<S, P> {
     }
 
     /// Lets the person in to the app, or sends them to what is missing.
-    async fn answer(&self, headers: &HeaderMap, turn: Turn) -> Result<Response, PageProblem> {
+    async fn answer(&self, headers: &HeaderMap, mut turn: Turn) -> Result<Response, PageProblem> {
         let cookie = Cookies::of(&turn.issuer).read(cookies(headers), TokenKind::Session);
         let session = match cookie {
             Some(cookie) => {
@@ -352,6 +367,7 @@ impl<S: Storage, P: Pages> App<S, P> {
         let Some(session) = session else {
             return self.sign_in(headers, &turn).await;
         };
+        turn.person = Some(session.person);
         let wanted = &turn.asked.wanted;
         let asked_at = turn.returned.map(|_| turn.asked.at);
         // Before they are asked to choose anything, which they would be asked again after signing in.
@@ -515,10 +531,6 @@ impl<S: Storage, P: Pages> App<S, P> {
 
     /// Sends the person to a page of ours with the request that they came with, which is kept unless
     /// it is already.
-    ///
-    /// A browser that shows no cookie gets one for this request alone. It may be opening several tabs
-    /// at once, and with one cookie for all of them the last would take the others' requests away.
-    /// Such cookies are as few as the requests that a browser may have: the oldest go with theirs.
     async fn send_on(
         &self,
         headers: &HeaderMap,
@@ -531,38 +543,32 @@ impl<S: Storage, P: Pages> App<S, P> {
             let to = to(returned.request);
             return redirect(&format!("{to}{}", through.unwrap_or_default()));
         }
-        let (ours, kind) = (Cookies::of(&turn.issuer), TokenKind::Browser);
-        let known = ours.read(cookies(headers), kind);
-        let new = match &known {
-            Some(_) => None,
-            None => Some(RandomToken::new(kind).map_err(Failed::new)?),
+        let attempt = Attempt {
+            what: Try::SignInBegun,
+            about: None,
+            from: turn.from,
         };
-        let Some(browser) = known.as_ref().or(new.as_ref()) else {
-            return Err(Failed::new("a browser without a cookie got none").into());
-        };
-        let each = ours.read_each(cookies(headers), kind);
-        let also = each.iter().map(|(_, browser)| *browser.hash().as_bytes());
-        let also: Vec<_> = also.collect();
+        if let Some(wait) = self.has_to_wait(attempt).await? {
+            return Err(PageProblem::TooManyTries { wait });
+        }
+        let kept_for = Cookies::of(&turn.issuer).keep_for(cookies(headers));
+        let kept_for = kept_for.map_err(Failed::new)?;
         let request = PendingRequest {
             app: Some(turn.app.app.clone()),
             continue_at: CONTINUE.to_owned(),
             data: serde_json::to_string(&turn.asked).map_err(Failed::new)?,
         };
-        let browser = *browser.hash().as_bytes();
-        let kept = self
-            .storage
-            .keep_request(browser, &also, &request, turn.now)
-            .await;
+        let visitor = Visitor {
+            browser: kept_for.browser(),
+            also: &kept_for.also(),
+            from: turn.from,
+            person: turn.person,
+        };
+        let kept = self.storage.keep_request(visitor, &request, turn.now).await;
         let request = kept.map_err(Failed::stored::<S>)?;
         let mut response = redirect(&to(request))?;
-        if let Some(new) = &new {
-            // With the new one.
-            let too_many = (each.len() + 1).saturating_sub(REQUESTS_OF_A_BROWSER);
-            for (oldest, _) in each.iter().take(too_many) {
-                set_cookie(&mut response, &ours.clear_for(kind, *oldest))?;
-            }
-            let set = ours.set_for(kind, request.as_uuid(), new, REQUEST_LASTS);
-            set_cookie(&mut response, &set)?;
+        for cookie in kept_for.set(request.as_uuid(), REQUEST_LASTS, REQUESTS_OF_A_BROWSER) {
+            set_cookie(&mut response, &cookie)?;
         }
         Ok(response)
     }

@@ -9,15 +9,19 @@ use std::path::Path;
 
 use hallkeep_api::{Code, Route, description, routes, table};
 use hallkeep_core::{
-    Acting, GroupId, KeyId, Management, NewKey, OrganizationId, PersonId, Role, Sessions,
+    Acting, Event, GroupId, KeyId, Management, NewKey, OrganizationId, PersonId, Role, Sessions,
     SignedInBy,
 };
-use hallkeep_keys::{RandomToken, TokenKind};
+use hallkeep_keys::{KeyRing, RandomToken, TokenKind};
 use hallkeep_store::Store;
 use hallkeep_store::testing::{Fixture, Side};
 use reqwest::{Method, RequestBuilder};
 use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime};
+
+use parts::PARTS;
+
+mod parts;
 
 const ISSUER: &str = "https://login.example.com";
 
@@ -93,7 +97,8 @@ struct Asked {
 impl Api {
     async fn start() -> Self {
         let fixture = Fixture::create().await;
-        let router = routes(fixture.store.clone());
+        let ring = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
+        let router = routes(fixture.store.clone(), ring.into());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async { axum::serve(listener, router).await.unwrap() });
@@ -207,14 +212,19 @@ impl Api {
             .items
             .remove(0)
             .id;
-        BTreeMap::from([
+        let mut ids = BTreeMap::from([
             ("organization", side.organization.to_string()),
             ("app", side.app.to_string()),
             ("group", side.group.to_string()),
             ("person", side.admin.membership.to_string()),
             ("access", access.to_string()),
             ("key", key.to_string()),
-        ])
+        ]);
+        for (name, sql) in PARTS.iter().flat_map(|part| part.ids) {
+            let sql = sql.replace("{organization}", &ids["organization"]);
+            ids.insert(name, self.fixture.database.value(&sql).await);
+        }
+        ids
     }
 
     /// Everything that can be read of an organization, by whoever may read it.
@@ -251,6 +261,11 @@ fn asked(route: &Route<Store>, ids: &BTreeMap<&str, String>, organization: &str)
         if route.id == "add_group" {
             fields["name"] = json!("sales");
         }
+        for (id, field, text) in PARTS.iter().flat_map(|part| part.instead) {
+            if route.id == *id {
+                fields[*field] = json!(text);
+            }
+        }
     }
     Asked {
         path,
@@ -258,7 +273,8 @@ fn asked(route: &Route<Store>, ids: &BTreeMap<&str, String>, organization: &str)
     }
 }
 
-/// What each route needs, written a second time: whoever changes one has to mean it.
+/// What each route needs, written a second time: whoever changes one has to mean it. The routes of
+/// the tickets of stage 2 are in `parts`.
 const NEEDS: &str = "
 GET    /api/v1/me                                                         -
 GET    /api/v1/organizations/{organization}                               read
@@ -295,7 +311,8 @@ fn each_route_needs_the_permission_it_should() {
         let needs = needs.as_ref().map_or("-", |needs| needs.as_str().unwrap());
         format!("{} {} {needs}", route.method, route.whole_path())
     });
-    let written = NEEDS.lines().filter(|line| !line.is_empty());
+    let written = PARTS.iter().flat_map(|part| part.needs.lines());
+    let written = NEEDS.lines().chain(written).filter(|line| !line.is_empty());
     let words = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
     assert_eq!(
         needs.collect::<Vec<_>>(),
@@ -371,7 +388,8 @@ async fn no_route_reaches_another_organization() {
             assert_eq!(said.status, 404, "{path}: {}", said.text);
         }
     }
-    assert_eq!(held, 2 * 13);
+    let others: usize = PARTS.iter().map(|part| part.held).sum();
+    assert_eq!(held, 2 * (13 + others));
     let admin_b = api.admin(b).await;
     let about = format!(
         "/api/v1/organizations/org-b/audit-log?about={}",
@@ -555,7 +573,8 @@ async fn a_change_with_the_consoles_session_comes_from_our_own_page() {
         }
     }
     // Removing the group first leaves nobody to take out of it, and the app takes its access along.
-    let left = ["access_not_found", "group_not_found", "already_has_access"];
+    let mut left = vec!["access_not_found", "group_not_found", "already_has_access"];
+    left.extend(PARTS.iter().flat_map(|part| part.left));
     assert!(
         ended.iter().all(|code| left.contains(&code.as_str())),
         "{ended:?}"
@@ -874,18 +893,34 @@ async fn a_header_is_taken_or_refused_and_never_ignored() {
         }
     }
     taken.sort();
-    assert_eq!(
-        taken,
-        [
-            "add_app Idempotency-Key",
-            "add_group Idempotency-Key",
-            "add_key Idempotency-Key",
-            "change_app If-Match",
-            "grant_access Idempotency-Key",
-            "new_app_secret If-Match",
-            "remove_app If-Match",
-        ]
-    );
+    let mut expected = vec![
+        "add_app Idempotency-Key",
+        "add_group Idempotency-Key",
+        "add_key Idempotency-Key",
+        "change_app If-Match",
+        "grant_access Idempotency-Key",
+        "new_app_secret If-Match",
+        "remove_app If-Match",
+    ];
+    expected.extend(PARTS.iter().flat_map(|part| part.headers));
+    expected.sort_unstable();
+    assert_eq!(taken, expected);
+}
+
+/// The console saves by the version, so that nobody undoes what another did meanwhile without
+/// knowing.
+#[test]
+fn whatever_can_be_changed_has_a_version_and_a_change_can_be_tied_to_it() {
+    let all = table::<Store>();
+    let mut changes = 0;
+    for change in all.iter().filter(|route| route.method == Method::PATCH) {
+        changes += 1;
+        assert!(change.versioned && change.tells_version, "{}", change.id);
+        let mut same = all.iter().filter(|route| route.path == change.path);
+        let shows = same.find(|route| route.method == Method::GET);
+        assert!(shows.is_some_and(|it| it.tells_version), "{}", change.id);
+    }
+    assert!(changes > 0);
 }
 
 /// A key bounds whoever holds it: none that it makes works longer.
@@ -1090,15 +1125,13 @@ async fn the_description_is_true() {
     let mut routes = table::<Store>();
     // First what reads and adds, then what takes away: the smaller things before what holds them.
     routes.sort_by_key(|route| {
-        let last = [
+        let mut last = PARTS.iter().flat_map(|part| part.last).chain(&[
             "remove_access",
             "remove_group_member",
             "remove_group",
             "remove_app",
-        ];
-        last.iter()
-            .position(|id| *id == route.id)
-            .map_or(0, |at| at + 1)
+        ]);
+        last.position(|id| *id == route.id).map_or(0, |at| at + 1)
     });
     for route in &routes {
         let place = &all["paths"][route.whole_path()][route.method.as_str().to_lowercase()];
@@ -1138,10 +1171,19 @@ async fn the_description_is_true() {
     let robin = json!({ "id": id, "name": "Robin" });
     let wiki = json!({ "id": id, "name": "wiki", "title": "Wiki" });
     let mut entries = String::new();
+    let of_parts = PARTS.iter().flat_map(|part| part.entries);
+    let of_parts = of_parts.map(|(kind, details)| {
+        let details = details.replace("{id}", &id.to_string());
+        (*kind, serde_json::from_str(&details).unwrap())
+    });
     for (kind, details) in [
         ("organization_made", json!({ "organization": wiki })),
         ("recovery_link_made", json!({ "owner": robin })),
         ("app_opened", json!({ "app": wiki })),
+        (
+            "app_request_refused",
+            json!({ "app": wiki, "why": "redirect_address", "sign_in": id, "sent": "a", "allowed": ["b"] }),
+        ),
         (
             "app_refused",
             json!({ "app": wiki, "reason": { "proof_missing": { "method": ["passkey"] } } }),
@@ -1160,7 +1202,10 @@ async fn the_description_is_true() {
             "key_made",
             json!({ "agent": robin, "key": id, "expires_at": now }),
         ),
-    ] {
+    ]
+    .into_iter()
+    .chain(of_parts)
+    {
         entries += &format!(
             "INSERT INTO audit_log (id, organization_id, kind, actor, details)
             VALUES (gen_random_uuid(), '{}', '{kind}', 'operator', '{details}');",
@@ -1176,9 +1221,42 @@ async fn the_description_is_true() {
     let refused = entries.iter().find(|entry| entry["kind"] == "app_refused");
     let reason = &refused.unwrap()["details"]["reason"];
     assert_eq!(reason, "sign_in_method_missing");
-    let kinds: BTreeSet<_> = entries.iter().map(|entry| entry["kind"].as_str()).collect();
-    // All but those about a person's own sign-in and the installation's keys.
-    assert_eq!(kinds.len(), 21, "{kinds:?}");
+    let kinds: BTreeSet<_> = entries
+        .iter()
+        .map(|one| one["kind"].as_str().unwrap())
+        .collect();
+    let missing: Vec<_> = Event::KINDS
+        .iter()
+        .filter(|kind| !kinds.contains(*kind))
+        .collect();
+    // Those about a person's own sign-in and the installation's keys.
+    let of_nobody_else = [
+        "session_started",
+        "session_stepped_up",
+        "sign_in_refused",
+        "passkey_added",
+        "ring_key_added",
+        "signing_key_added",
+        "signing_key_activated",
+        "signing_key_retired",
+        "signing_key_removed",
+        "passkey_removed",
+        "password_set",
+        "password_removed",
+        "second_step_set",
+        "second_step_removed",
+        "recovery_codes_made",
+        "recovered",
+    ];
+    assert_eq!(missing, of_nobody_else.iter().collect::<Vec<_>>());
+    // None is told in the words for a kind that this version does not know.
+    for entry in entries {
+        let sentence = entry["sentence"].as_str().unwrap();
+        assert!(
+            !sentence.contains(entry["kind"].as_str().unwrap()),
+            "{sentence}"
+        );
+    }
     let problem = &all["components"]["responses"]["Problem"]["content"]["application/problem+json"];
     assert_eq!(
         fits(&problem["example"], &problem["schema"], &all, "problem"),

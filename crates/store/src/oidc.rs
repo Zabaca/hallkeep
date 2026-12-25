@@ -417,7 +417,7 @@ mod tests {
 
     use hallkeep_core::{
         AccessId, Acting, Decision, Management, PendingRequest, Proven, RequestFault, SecondStep,
-        SessionId, Sessions, SignIns, decide_access, decide_again,
+        SessionId, Sessions, Visitor, Waiting, decide_access, decide_again,
     };
     use sqlx::{AssertSqlSafe, Executor};
     use time::Duration;
@@ -463,7 +463,18 @@ mod tests {
             continue_at: "/oauth/continue".to_owned(),
             data: "{}".to_owned(),
         };
-        let kept = store.keep_request(BROWSER, &[], &request, now()).await;
+        let kept = store
+            .keep_request(
+                Visitor {
+                    browser: BROWSER,
+                    also: &[],
+                    from: None,
+                    person: None,
+                },
+                &request,
+                now(),
+            )
+            .await;
         kept.unwrap()
     }
 
@@ -689,11 +700,7 @@ mod tests {
                     Ok(())
                 }
                 Self::Membership => {
-                    let end = store.in_organization(a.organization, |tx| async {
-                        let tx = tx.end_membership(&operator, me.membership, now()).await?;
-                        Ok((tx, ()))
-                    });
-                    end.await
+                    crate::testing::end_membership(store, &operator, me.membership).await
                 }
                 Self::Access => {
                     let id = format!("SELECT id FROM access WHERE group_id = '{}'", a.group);

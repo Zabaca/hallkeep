@@ -4,7 +4,7 @@
 
 **Read:** ticket 10's result, the results of 05b and 06, ADR 0007, refusal R25.
 
-**Owns:** the module for tries in `store`, the rows of waiting requests and passkey first steps, the look-up of keys, `crates/hallkeep/src/server.rs`. Two reviewers, because it decides who is let in under attack.
+**Owns:** in `core` and `store`: `tries.rs`, `waiting.rs`; in `store`: `keys.rs`, `turns.rs`, `tests/busy.rs`; in `api`: `caller.rs`, `limits.rs`; `crates/signin/src/tries.rs`; in `hallkeep`: `server.rs`, `proxies.rs`; refusals R20, R25. The way to end every key of a person or an organization goes into `approvals.rs` of `core` and `store`, where 17 goes on. The calls at each place that takes a try are there (ticket 10's result). Two reviewers, because it decides who is let in under attack.
 
 ## Build
 
@@ -12,7 +12,7 @@
 - One machine without cookies filled all 20,000 places for waiting sign-ins in 34 seconds, and then nobody could begin to sign in to any app for up to 70 minutes. The limits on tries (R25) hold here too: a share for each network, only what has not expired counts, and people who are signed in or already waiting are never turned away. Done when one machine, trying for as long as it likes, keeps nobody else out.
 - Made-up keys need no key at all and delay an admin who wants to end a stolen one: 2 s with 2000 requests at once, 20 s with 30,000. Sessions are looked up before keys nobody knows, and unknown keys are limited by where they come from (R25). Done when an admin's end stays under a second with 30,000.
 - Someone with 190 stolen admin keys makes new ones as fast as an owner makes room under the limit of 200. An owner can end every key of a person, or of the organization, in one step that no new key slips past (17 gives it a face).
-- **Where a request comes from** is the address of the connection, unless the operator has named a proxy that may say otherwise. Many people can share one address: an office must not shut itself out. IPv6 counts by its /64.
+- **Where a request comes from** (`CameFrom`, given by `Proxies::came_from`) is the address of the connection, unless the operator has named a proxy that may say otherwise. The connection's own address (`ConnectedFrom`) goes with each request beside it and stays what it is: 15 knows its proxies by it. Many people can share one address: an office must not shut itself out. IPv6 counts by its /64.
 
 ## Done when
 

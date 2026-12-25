@@ -69,6 +69,18 @@ codes! {
     AppNotFound "app_not_found" NOT_FOUND "There is no such app here",
     AccessNotFound "access_not_found" NOT_FOUND "There is no such access here",
     KeyNotFound "key_not_found" NOT_FOUND "There is no such key here",
+    // 13
+    InvitationNotFound "invitation_not_found" NOT_FOUND "There is no such invitation here",
+    // 14
+    RoleNotFound "role_not_found" NOT_FOUND "The app has no such role",
+    OfferNotFound "offer_not_found" NOT_FOUND "There is no such offer here",
+    // 16
+    PlanNotFound "plan_not_found" NOT_FOUND "There is no such plan here",
+    // 17
+    AgentNotFound "agent_not_found" NOT_FOUND "There is no such agent here",
+    ApprovalNotFound "approval_not_found" NOT_FOUND "There is no such approval here",
+    // 18
+    SignInNotFound "sign_in_not_found" NOT_FOUND "There is no such sign-in here",
 
     // What was sent.
     ContentTypeWrong "content_type_wrong" UNSUPPORTED_MEDIA_TYPE "The body has to be JSON",
@@ -104,6 +116,21 @@ codes! {
     DatabaseBusy "database_busy" SERVICE_UNAVAILABLE "Hallkeep is doing as much as it can",
     DatabaseInterrupted "database_interrupted" SERVICE_UNAVAILABLE "The database went away in the middle",
     Failed "failed" INTERNAL_SERVER_ERROR "Something went wrong in Hallkeep",
+
+    // Each ticket of stage 2 adds its own under its number.
+    // 13
+
+    // 14
+
+    // 15
+
+    // 16
+
+    // 17
+
+    // 18
+
+    // The end.
 }
 
 /// How many things that are wrong with a request are told. The rest are counted.
@@ -282,10 +309,29 @@ impl Problem {
             Thing::App => (Code::AppNotFound, "app", "apps"),
             Thing::Access => (Code::AccessNotFound, "access", "access"),
             Thing::Key => (Code::KeyNotFound, "key", "keys"),
+            // 13
+            Thing::Invitation => (Code::InvitationNotFound, "invitation", "invitations"),
+            // 14
+            Thing::Role => (Code::RoleNotFound, "role", "apps/{app}/roles"),
+            Thing::Offer => (Code::OfferNotFound, "offer", "offers"),
+            // 16
+            Thing::Plan => (Code::PlanNotFound, "plan", "plans"),
+            // 17
+            Thing::Agent => (Code::AgentNotFound, "agent", "agents"),
+            Thing::Approval => (Code::ApprovalNotFound, "approval", "approvals"),
+            // 18
+            Thing::SignIn => (Code::SignInNotFound, "sign-in", "sign-ins"),
         };
         let by = match thing {
-            Thing::App | Thing::Group => "id or short name",
-            Thing::Person | Thing::Access | Thing::Key => "id",
+            Thing::App | Thing::Group | Thing::Role | Thing::Agent => "id or short name",
+            Thing::Person
+            | Thing::Access
+            | Thing::Key
+            | Thing::Invitation
+            | Thing::Offer
+            | Thing::Plan
+            | Thing::Approval
+            | Thing::SignIn => "id",
         };
         Self::new(
             code,
@@ -580,6 +626,13 @@ impl From<Failure> for Problem {
                 "Look whether it was done before you send it again. With the same Idempotency-Key, sending it again is safe.",
             ),
             Failure::Fault => Self::failed("the store refused what it was asked"),
+            Failure::Invitation(why) => why.into(),
+            Failure::Mail(why) => why.into(),
+            Failure::Organization(why) => why.into(),
+            Failure::FrontCheck(why) => why.into(),
+            Failure::Plan(why) => why.into(),
+            Failure::Approval(why) => why.into(),
+            Failure::Explain(why) => why.into(),
         }
     }
 }

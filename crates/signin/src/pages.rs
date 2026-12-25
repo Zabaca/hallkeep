@@ -164,7 +164,7 @@ fn letter(title: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{HomePlace, Role};
+    use hallkeep_core::{HomeApp, HomePlace, Role};
 
     use super::*;
 
@@ -172,6 +172,10 @@ mod tests {
         let place = |(organization, role): &(&str, Role)| HomePlace {
             organization: (*organization).to_owned(),
             role: *role,
+        };
+        let app = HomeApp {
+            title: "Wiki".to_owned(),
+            launch_address: None,
         };
         AppsPage {
             frame: Frame {
@@ -183,7 +187,7 @@ mod tests {
             home: Home {
                 name: "Robin".to_owned(),
                 places: places.iter().map(place).collect(),
-                apps: vec!["Wiki".to_owned(); apps],
+                apps: vec![app; apps],
             },
         }
     }

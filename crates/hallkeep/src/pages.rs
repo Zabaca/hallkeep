@@ -18,6 +18,7 @@ impl Pages for Drawn {
             }
             PageProblem::Unreadable { reference } => Problem::AppRequest { reference },
             PageProblem::RequestOver => Problem::RequestOver,
+            PageProblem::TooManyTries { wait } => Problem::TooManyTries { wait },
             PageProblem::NotSetUp => Problem::NotSetUp,
             PageProblem::Failed {
                 outage: Some(outage),

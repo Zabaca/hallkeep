@@ -2,8 +2,9 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    AppId, Entry, EntryFilter, EntryId, Event, GroupId, Holder, MembershipId, Mention, Named,
-    Permission, Proven, RequestFault, SecondStep, SignInRefusal, SignedInBy,
+    AppId, ApprovalId, Change, Entry, EntryFilter, EntryId, Event, GroupId, Holder, KeyId,
+    MembershipId, Mention, Named, Permission, PlanId, Proven, RequestFault, SecondStep,
+    SignInRefusal, SignedInBy,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -91,7 +92,10 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
         "name": "grafana-prod",
         "title": "Grafana"
     } },
-    "reference": null
+    "reference": null,
+    "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+    "plan": null,
+    "approval": null
 }))]
 pub struct EntryShown {
     #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
@@ -111,6 +115,15 @@ pub struct EntryShown {
     /// What a person was shown to quote, when something went wrong for them.
     #[schema(required = true, example = json!(null))]
     reference: Option<String>,
+    /// The key that the agent used. The list of keys says who made it.
+    #[schema(required = true, example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61")]
+    key: Option<Uuid>,
+    /// The plan that this was a part of.
+    #[schema(required = true, example = json!(null))]
+    plan: Option<Uuid>,
+    /// The approval that a person gave for it.
+    #[schema(required = true, example = json!(null))]
+    approval: Option<Uuid>,
 }
 
 fn kinds() -> Schema {
@@ -135,7 +148,7 @@ pub struct Details {
     group: Option<Short>,
     #[schema(nullable = false)]
     organization: Option<Short>,
-    /// Who was put in the group or taken out of it, or whose membership ended.
+    /// Who was put in the group or taken out of it, whose membership ended, or who it is about.
     #[schema(nullable = false)]
     member: Option<Who>,
     /// Who the link was made for.
@@ -155,9 +168,10 @@ pub struct Details {
     /// Who lost the role or the access.
     #[schema(nullable = false)]
     from: Option<Holding>,
-    /// The role inside Hallkeep that was given or taken, or that the new agent has.
-    #[schema(nullable = false)]
-    role: Option<RoleShown>,
+    /// The role inside Hallkeep that was given or taken, or that the new agent or the invitation
+    /// has. For what is done with an app's own roles, the name of that role.
+    #[schema(nullable = false, example = "admin")]
+    role: Option<String>,
     /// Those that the member had until then.
     #[schema(nullable = false)]
     roles: Option<Vec<RoleShown>>,
@@ -182,6 +196,38 @@ pub struct Details {
     /// What it asked for and was not told: `email`, when the person has shown no address to be theirs.
     #[schema(nullable = false)]
     without: Option<Vec<String>>,
+    // 10b
+    /// What was tried too often, and how many of the tries were not looked at.
+    #[schema(nullable = false, example = "password")]
+    what: Option<String>,
+    #[schema(nullable = false)]
+    count: Option<u32>,
+    // 13
+    /// The id of the invitation, whom it is for, and what comes with it.
+    #[schema(nullable = false)]
+    invitation: Option<Uuid>,
+    #[schema(nullable = false)]
+    address: Option<String>,
+    #[schema(nullable = false)]
+    groups: Option<Vec<Short>>,
+    // 14
+    /// The organization that answered an offer, and what it said.
+    #[schema(nullable = false)]
+    by: Option<Short>,
+    #[schema(nullable = false)]
+    accepted: Option<bool>,
+    // 16
+    /// The id of the plan, and the name of its file.
+    #[schema(nullable = false)]
+    plan: Option<Uuid>,
+    #[schema(nullable = false)]
+    file: Option<String>,
+    // 17
+    /// The id of the approval, and what was answered.
+    #[schema(nullable = false)]
+    approval: Option<Uuid>,
+    #[schema(nullable = false)]
+    approved: Option<bool>,
 }
 
 /// With a role it is the person, and with access it is one of the two others.
@@ -190,8 +236,14 @@ pub struct Details {
 #[allow(dead_code, reason = "it describes what the log holds")]
 pub enum Holding {
     Themselves(Who),
-    Person { person: Who },
-    Group { group: Short },
+    Person {
+        person: Who,
+    },
+    Group {
+        group: Short,
+    },
+    /// The organization that an app was offered to.
+    Organization(Short),
 }
 
 /// A setting as it was and as it became, as text.
@@ -238,6 +290,9 @@ impl From<Entry> for EntryShown {
             },
             details,
             reference: entry.reference,
+            key: entry.word.key.map(KeyId::as_uuid),
+            plan: entry.word.plan.map(PlanId::as_uuid),
+            approval: entry.word.approval.map(ApprovalId::as_uuid),
         }
     }
 }
@@ -263,6 +318,11 @@ fn holder(holder: &Holder<Named<MembershipId>, Mention<GroupId>>) -> String {
     }
 }
 
+fn fields(changes: &[Change]) -> String {
+    let fields: Vec<_> = changes.iter().map(|one| one.field.as_str()).collect();
+    fields.join(", ")
+}
+
 /// What someone did, after their name.
 fn did(event: &Event) -> String {
     let app = |app: &Mention<AppId>| format!("the app {}", app.title);
@@ -283,6 +343,8 @@ fn did(event: &Event) -> String {
                 SignInRefusal::PasskeyUnknown => "the passkey is not known",
                 SignInRefusal::PasskeyFailed => "the passkey's answer was wrong",
                 SignInRefusal::PersonDisabled => "their sign-in is turned off",
+                SignInRefusal::NotAMember =>
+                    "they are no member of the organization whose login it was",
             }
         ),
         Event::PasskeyAdded => "added a passkey".to_owned(),
@@ -356,8 +418,7 @@ fn did(event: &Event) -> String {
         }
         Event::AppAdded { app: one } => format!("added {}", app(one)),
         Event::AppChanged { app: one, changes } => {
-            let fields: Vec<_> = changes.iter().map(|one| one.field.as_str()).collect();
-            format!("changed {} of {}", fields.join(", "), app(one))
+            format!("changed {} of {}", fields(changes), app(one))
         }
         Event::AppRemoved { app: one } => format!("removed {} and all access to it", app(one)),
         Event::AppSecretMade { app: one } => {
@@ -386,6 +447,119 @@ fn did(event: &Event) -> String {
         Event::SigningKeyActivated { .. } => "began to sign with another signing key".to_owned(),
         Event::SigningKeyRetired { .. } => "stopped signing with a signing key".to_owned(),
         Event::SigningKeyRemoved { .. } => "removed a signing key".to_owned(),
+        // 10b
+        Event::TriesRefused { what, count } => {
+            format!("did not look at {count} tries ({})", what.replace('_', " "))
+        }
+        // 11
+        Event::AppSignedOut { app: one } => format!("was signed out of {}", app(one)),
+        Event::RefreshReplayed { app: one } => format!(
+            "was signed out of {}, which sent a refresh token that had been replaced, so it may be stolen",
+            app(one)
+        ),
+        Event::SignOutNotTold { app: one } => {
+            format!("was signed out, and {} could not be told", app(one))
+        }
+        // 12
+        Event::PasskeyRemoved => "removed a passkey".to_owned(),
+        Event::PasswordSet => "set a password".to_owned(),
+        Event::PasswordRemoved => "removed their password".to_owned(),
+        Event::SecondStepSet => "set up a second step".to_owned(),
+        Event::SecondStepRemoved => "removed their second step".to_owned(),
+        Event::RecoveryCodesMade => "made new recovery codes".to_owned(),
+        Event::RecoveryStarted { member } => format!("started a recovery for {}", member.name),
+        Event::Recovered => "came back by a recovery".to_owned(),
+        // 13
+        Event::InvitationMade { address, role, .. } => {
+            format!("invited {address} with the role {}", role.as_str())
+        }
+        Event::InvitationEnded { address, .. } => format!("ended the invitation of {address}"),
+        Event::InvitationAccepted { member, .. } => {
+            format!("accepted an invitation as {}", member.name)
+        }
+        Event::MemberChanged { member, changes } => {
+            format!("changed {} of {}", fields(changes), member.name)
+        }
+        Event::AddressVouched { member } => {
+            format!("vouched for the address of {}", member.name)
+        }
+        Event::MailSettingsChanged { changes } => {
+            format!("changed {} of the mail settings", fields(changes))
+        }
+        Event::MailSettingsRemoved => "removed the mail settings".to_owned(),
+        // 14
+        Event::OrganizationChanged { changes } => {
+            format!("changed {} of the organization", fields(changes))
+        }
+        Event::SignInRulesChanged { changes } => {
+            format!("changed {} of the sign-in rules", fields(changes))
+        }
+        Event::GroupChanged { group, changes } => {
+            format!("changed {} of the group {}", fields(changes), group.title)
+        }
+        Event::AppRoleAdded { app: one, role } => {
+            format!("added the role {role} to {}", app(one))
+        }
+        Event::AppRoleChanged {
+            app: one,
+            role,
+            changes,
+        } => format!(
+            "changed {} of the role {role} in {}",
+            fields(changes),
+            app(one)
+        ),
+        Event::AppRoleRemoved { app: one, role } => {
+            format!("removed the role {role} from {}", app(one))
+        }
+        Event::AppOffered { app: one, to } => {
+            format!("offered {} to the organization {}", app(one), to.title)
+        }
+        Event::AppOfferAnswered {
+            app: one,
+            by,
+            accepted,
+        } => format!(
+            "{} {} for the organization {}",
+            if *accepted { "accepted" } else { "declined" },
+            app(one),
+            by.title
+        ),
+        Event::AppClosedTo {
+            app: one,
+            organization,
+        } => format!(
+            "closed {} to the organization {}",
+            app(one),
+            organization.title
+        ),
+        // 15
+        Event::FrontCheckAdded { app: one } => format!("put a front check before {}", app(one)),
+        Event::ProxyKeyMade { app: one } => format!(
+            "made a new key for the proxy of {}, in place of the one before",
+            app(one)
+        ),
+        Event::FrontCheckEnded { app: one } => format!("ended the front check of {}", app(one)),
+        Event::FrontCheckChanged { app: one, changes } => {
+            format!(
+                "changed {} of the front check of {}",
+                fields(changes),
+                app(one)
+            )
+        }
+        // 16
+        Event::PlanApplied { file, .. } => format!("applied a plan from the file {file}"),
+        // 17
+        Event::ApprovalAsked { what, .. } => {
+            format!("asked for an approval ({})", what.replace('_', " "))
+        }
+        Event::ApprovalAnswered { approved, .. } => if *approved {
+            "approved what an agent asked for"
+        } else {
+            "refused what an agent asked for"
+        }
+        .to_owned(),
+        Event::AgentEnded { agent } => format!("ended the agent {} and its keys", agent.name),
     }
 }
 
@@ -472,8 +646,6 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{Change, RequestFault};
-
     use super::*;
 
     #[test]

@@ -76,7 +76,10 @@ const KNOWN = [
   ...["client_id", "public", "pkce_required", "redirect_addresses", "logout_addresses"].map(
     (name) => `oidc.${name}`,
   ),
-  "oidc.groups_in_id_token",
+  ...["groups_in_id_token", "offline_access", "outlasts_sign_out", "tell_sign_out_address"].map(
+    (name) => `oidc.${name}`,
+  ),
+  "launch_address",
 ];
 
 const IN_TOKEN = "oidc.groups_in_id_token";

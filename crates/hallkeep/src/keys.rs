@@ -9,7 +9,7 @@ use hallkeep_keys::{
     Algorithm, Change, KeyRing, KeySet, LibraryFailed, RingCheck, RingError, Sealed, SigningKey,
     State, rotate,
 };
-use hallkeep_oidc::{Keys, KeysNow};
+use hallkeep_keys::{Keys, KeysNow};
 use hallkeep_store::{SetupError, SigningKeyChange, SigningKeyRow, Store};
 use time::OffsetDateTime;
 use tokio::sync::{Notify, watch};
@@ -70,7 +70,7 @@ impl KeysError {
 /// key ring that lacks a ring key the database was used with, nothing starts.
 pub struct Opened {
     store: Store,
-    ring: KeyRing,
+    ring: Arc<KeyRing>,
     /// The keys as they were last read, for whoever signs.
     keys: watch::Sender<Option<Arc<Keys>>>,
 }
@@ -97,7 +97,16 @@ impl Opened {
             .await?
             .map_err(StartError::Ring)?;
         let keys = watch::Sender::new(None);
-        Ok(Self { store, ring, keys })
+        Ok(Self {
+            store,
+            ring: Arc::new(ring),
+            keys,
+        })
+    }
+
+    /// For whoever seals or opens what is private.
+    pub fn ring(&self) -> Arc<KeyRing> {
+        self.ring.clone()
     }
 
     /// The signing keys as they are now, always.

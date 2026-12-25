@@ -4,11 +4,11 @@ use std::sync::Arc;
 
 use axum::extract::{FromRequestParts, MatchedPath, Path, Query, Request, State};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, HeaderValue, header};
+use axum::http::{HeaderValue, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use hallkeep_core::{PersonId, Session, SignedInBy};
-use hallkeep_keys::{Cookies, RandomToken, TokenKind};
+use hallkeep_core::{CameFrom, PersonId, Session, SignInRefusal, SignedInBy};
+use hallkeep_keys::{Cookies, RandomToken, TokenKind, sent_by_own_page};
 use serde::de::DeserializeOwned;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -45,6 +45,7 @@ pub struct Here {
     /// The one that what is asked for here belongs to.
     browser: Arc<RandomToken>,
     visitor: Arc<Visitor>,
+    pub from: Option<CameFrom>,
 }
 
 impl Here {
@@ -84,30 +85,31 @@ impl Here {
     }
 
     /// Starts a session for someone who has just proven who they are, and ends the one the browser
-    /// had. Gives the cookie, or None when the person is disabled.
+    /// had. Gives the cookie, or why there is no session for them.
     pub async fn start_session<S: Storage>(
         &self,
         app: &App<S>,
         person: PersonId,
-    ) -> Result<Option<HeaderValue>, Problem> {
+        by: SignedInBy,
+    ) -> Result<Result<HeaderValue, SignInRefusal>, Problem> {
         let now = OffsetDateTime::now_utc();
         let before = self.session(app).await?;
         let token = RandomToken::new(TokenKind::Session).map_err(Problem::failed)?;
         let hash = *token.hash().as_bytes();
         let started = app
             .storage
-            .start_session(person, SignedInBy::Passkey, hash, now)
+            .start_session(person, by, hash, now)
             .await
             .map_err(Problem::stored::<S>)?;
-        if started.is_none() {
-            return Ok(None);
+        if let Err(why) = started {
+            return Ok(Err(why));
         }
         if let Some(before) = before {
             let ended = app.storage.end_session(before.person, before.id, now);
             ended.await.map_err(Problem::stored::<S>)?;
         }
         let cookie = self.site.cookies.set(TokenKind::Session, &token);
-        secret_value(&cookie).map(Some)
+        secret_value(&cookie).map(Ok)
     }
 }
 
@@ -180,7 +182,12 @@ async fn prepare<S: Storage>(app: &App<S>, request: &Parts) -> Result<(Here, boo
         None => return Err(Problem::NotSetUp),
         Some(_) => return Err(Problem::NotFound),
     };
-    if !request.method.is_safe() && !sent_by(&issuer, &request.headers) {
+    let all = |name: &'static str| {
+        let all = request.headers.get_all(name).into_iter();
+        all.map(HeaderValue::as_bytes)
+    };
+    if !request.method.is_safe() && !sent_by_own_page(&issuer, all("origin"), all("sec-fetch-site"))
+    {
         return Err(Problem::FromElsewhere);
     }
     let cookies = Cookies::of(&issuer);
@@ -224,16 +231,7 @@ async fn prepare<S: Storage>(app: &App<S>, request: &Parts) -> Result<(Here, boo
         site: Arc::new(site),
         browser,
         visitor: Arc::new(visitor),
+        from: request.extensions.get().copied(),
     };
     Ok((here, new))
-}
-
-/// Whether the browser says that one of our own pages sent this. All of today's say so with every
-/// POST, so what says nothing is refused too.
-fn sent_by(issuer: &str, headers: &HeaderMap) -> bool {
-    let mut origins = headers.get_all(header::ORIGIN).into_iter();
-    let same_origin =
-        origins.next().is_some_and(|origin| origin == issuer) && origins.next().is_none();
-    let mut sites = headers.get_all("sec-fetch-site").into_iter();
-    same_origin && sites.all(|site| site == "same-origin")
 }
