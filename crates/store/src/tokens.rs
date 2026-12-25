@@ -394,13 +394,13 @@ impl Tx<InOrganization> {
     /// looks at no one of them, so it is quick for any number.
     pub(crate) async fn tell_before_removal(
         &mut self,
-        app: AppId,
+        apps: &[AppId],
         at: Option<OrganizationId>,
     ) -> Result<Ended> {
         self.confirm_before_ends().await?;
         // This transaction does not see what is other organizations'.
-        sqlx::query("SELECT queue_ends_to_own($1, $2)")
-            .bind(app.as_uuid())
+        sqlx::query("SELECT queue_ends_to_own(app, $2) FROM unnest($1::uuid[]) AS app")
+            .bind(each(apps, |app| app.as_uuid()))
             .bind(at.map(OrganizationId::as_uuid))
             .execute(self.connection())
             .await?;
@@ -1444,7 +1444,7 @@ mod tests {
         };
         let end = async |by, app, at| {
             let mut tx = store.begin(InOrganization::from(by)).await.unwrap();
-            let _ = tx.tell_before_removal(app, at).await.unwrap();
+            let _ = tx.tell_before_removal(&[app], at).await.unwrap();
             let close = match at {
                 Some(at) => format!(
                     "DELETE FROM app_organizations

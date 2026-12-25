@@ -416,27 +416,27 @@ impl Tx<InOrganization> {
         Ok((becomes, Ended::by_the_database()))
     }
 
-    pub(crate) async fn remove_app(
+    /// Whoever calls this has held them already.
+    pub(crate) async fn remove_apps(
         &mut self,
         _: &TakingAway,
         by: &Acting,
-        app: &Ref<AppId>,
-        version: Option<i64>,
-    ) -> Result<(App, Ended)> {
-        let app = self.app_to_change(app, version).await?;
-        // Its people there lose it as well.
-        let others = self.others_served(app.id).await?.into_iter();
-        let closed = others.map(|(there, organization)| {
-            let app = app_named(&app);
-            (there, Event::AppClosedTo { app, organization })
+        apps: &[Mention<AppId>],
+    ) -> Result<Ended> {
+        let ids = each(apps, |app| app.id);
+        // Their people there lose them as well.
+        let others = self.others_served(&ids).await?.into_iter();
+        let closed = others.filter_map(|(id, there, organization)| {
+            let app = apps.iter().find(|app| app.id == id)?.clone();
+            Some((there, Event::AppClosedTo { app, organization }))
         });
         self.record_there(&closed.collect::<Vec<_>>()).await?;
-        let ended = self.delete_app(app.id).await?;
-        let event = Event::AppRemoved {
-            app: app_named(&app),
-        };
-        self.record(by.actor(), &event).await?;
-        Ok((app, ended))
+        let ended = self.delete_apps(&ids).await?;
+        for app in apps {
+            let app = app.clone();
+            self.record(by.actor(), &Event::AppRemoved { app }).await?;
+        }
+        Ok(ended)
     }
 
     pub(crate) async fn new_app_secret(
@@ -692,7 +692,8 @@ impl Management for Store {
 
     async fn remove_app(&self, by: &Acting, app: &Ref<AppId>, version: Option<i64>) -> Result<App> {
         self.take_away(by, Permission::ManageApps, |mut tx, taking| async move {
-            let (app, ended) = tx.remove_app(&taking, by, app, version).await?;
+            let app = tx.app_to_change(app, version).await?;
+            let ended = tx.remove_apps(&taking, by, &[app_named(&app)]).await?;
             Ok((tx, app, ended))
         })
         .await

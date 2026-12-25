@@ -264,7 +264,10 @@ impl<'a> Work<'a> {
             return Err(NotAllowed::Permission.into());
         }
         for some in steps.chunks(ROWS_AT_ONCE) {
-            if !self.adding(&mut tx, some).await? && !self.taking_ways(&mut tx, some).await? {
+            if !self.adding(&mut tx, some).await?
+                && !self.taking_ways(&mut tx, some).await?
+                && !self.removing_apps(&mut tx, some).await?
+            {
                 for step in some {
                     tx = self.step(tx, step.clone()).await?;
                 }
@@ -403,6 +406,24 @@ impl<'a> Work<'a> {
         Ok(true)
     }
 
+    /// Whole apps. False, and nothing is done, when these are of another kind.
+    async fn removing_apps(&mut self, tx: &mut Tx<InOrganization>, steps: &[Step]) -> Result<bool> {
+        let mut apps = Vec::new();
+        for step in steps {
+            let Step::RemoveApp(id) = step else {
+                return Ok(false);
+            };
+            apps.push(self.app(*id)?);
+        }
+        let Some(taking) = self.judged.taking() else {
+            return Err(PlanFailure::Changed(Vec::new()).into());
+        };
+        tx.hold_apps(&each(&apps, |app| app.id)).await?;
+        self.ended
+            .push(tx.remove_apps(taking, self.by, &apps).await?);
+        Ok(true)
+    }
+
     async fn step(&mut self, tx: Tx<InOrganization>, step: Step) -> Result<Tx<InOrganization>> {
         // A plan that said that it takes nothing away is not in the line of those that do, and whatever
         // takes something away is refused there.
@@ -428,10 +449,6 @@ impl<'a> Work<'a> {
                     ..SettingsChange::default()
                 };
                 tx.change_settings(self.judged, by, None, &change).await?;
-            }
-            Step::RemoveApp(id) => {
-                let (_, ended) = tx.remove_app(taking, by, &Ref::Id(id), None).await?;
-                self.ended.push(ended);
             }
             Step::EndFrontCheck(id) => {
                 tx.end_front_check(taking, by, &Ref::Id(id), None).await?;

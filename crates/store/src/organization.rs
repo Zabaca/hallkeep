@@ -342,7 +342,7 @@ impl Organizations for Store {
             let served = served
                 .or(offered)
                 .ok_or(OrganizationFailure::NotOpenThere)?;
-            let ended = tx.tell_before_removal(app.id, Some(to)).await?;
+            let ended = tx.tell_before_removal(&[app.id], Some(to)).await?;
             tx.close(app.id, to).await?;
             let event = Event::AppClosedTo {
                 app,
@@ -412,8 +412,8 @@ impl Organizations for Store {
             }
             let opened = tx.opened_app(app).await?;
             let known_there = tx.known_to_owner(app).await?;
-            let ended = tx.tell_before_removal(app, Some(by.organization()));
-            let ended = ended.await?;
+            let own = Some(by.organization());
+            let ended = tx.tell_before_removal(&[app], own).await?;
             tx.close(app, by.organization()).await?;
             let organization = tx.settings(None).await?.organization;
             let event = |organization| Event::AppClosedTo {
@@ -1180,19 +1180,26 @@ impl Tx<InOrganization> {
         row.as_ref().map(read_served).transpose()
     }
 
-    /// The other organizations that an app is open to, with what they are called here.
+    /// The other organizations that each of these apps is open to, with what they are called here.
     pub(crate) async fn others_served(
         &mut self,
-        app: AppId,
-    ) -> Result<Vec<(OrganizationId, Mention<OrganizationId>)>> {
-        let rows = sqlx::query(select_served!("WHERE s.open AND s.id <> $1 ORDER BY s.id"))
-            .bind(self.organization())
-            .bind(app.as_uuid())
-            .fetch_all(self.connection())
-            .await?;
+        apps: &[AppId],
+    ) -> Result<Vec<(AppId, OrganizationId, Mention<OrganizationId>)>> {
+        let rows = sqlx::query(
+            "SELECT app_id, served_organization_id AS id, served_name::text AS name,
+                served_title::text AS title, true AS open, created_at AS since
+            FROM app_organizations
+            WHERE organization_id = $1 AND app_id = ANY ($2) AND served_organization_id <> $1
+            ORDER BY app_id, served_organization_id",
+        )
+        .bind(self.organization())
+        .bind(each(apps, |app| app.as_uuid()))
+        .fetch_all(self.connection())
+        .await?;
         let read = |row| {
             let served = read_served(row)?;
-            Ok((served.organization, called(&served)))
+            let app = AppId::from_uuid(row.try_get("app_id")?);
+            Ok((app, served.organization, called(&served)))
         };
         rows.iter().map(read).collect()
     }
@@ -1205,8 +1212,8 @@ impl Tx<InOrganization> {
         app: AppId,
         role: Option<RoleId>,
     ) -> Result<impl Iterator<Item = OrganizationId> + use<>> {
-        let others = self.others_served(app).await?;
-        let others: Vec<Uuid> = others.iter().map(|(there, _)| there.as_uuid()).collect();
+        let others = self.others_served(&[app]).await?;
+        let others: Vec<Uuid> = each(&others, |(_, there, _)| there.as_uuid());
         let with_access: Vec<Uuid> = sqlx::query_scalar("SELECT others_with_access($1, $2, $3)")
             .bind(app.as_uuid())
             .bind(role.map(RoleId::as_uuid))

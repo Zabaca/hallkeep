@@ -749,3 +749,25 @@ pub enum Pointed {
     /// The app that this access is to.
     AppOfAccess(AccessId),
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A sign-in looks at a grant, its role, its group and the place in that, and waits at each for whoever
+    /// takes it. A plan with another order could wait for something that the sign-in has.
+    #[test]
+    fn ways_in_are_taken_in_the_order_in_which_a_sign_in_looks_at_them() {
+        let (app, group) = (AppId::new(), GroupId::new());
+        let mut steps = [
+            Step::TakeMembers(group, vec![MembershipId::new(); 3]),
+            Step::RemoveGroup(group),
+            Step::RemoveAppRole(app, RoleId::new()),
+            Step::TakeAccess(app, vec![AccessId::new(); 2]),
+        ];
+        steps.sort_by_key(Step::place);
+        assert_eq!(steps.each_ref().map(Step::ways), [2, 1, 1, 3]);
+        assert!(matches!(steps[1], Step::RemoveAppRole(..)));
+        assert_eq!(Step::RemoveApp(app).ways(), 0);
+    }
+}

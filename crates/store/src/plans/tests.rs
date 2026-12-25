@@ -78,13 +78,14 @@ async fn whoever_loses_an_app_by_a_plan_is_signed_out_and_the_app_is_told() {
             ..app("wiki")
         };
         let (before, wanted, out) = match case {
+            // Two grants that let one person in, both in one statement...
             0 => (
-                String::new(),
+                a_way_of_their_own,
                 of_app(who_opens(vec![])),
                 "admin member shared",
             ),
             1 => (String::new(), of_group(members(&[])), "member shared"),
-            // Both ways of one person in one plan, and one of two.
+            // ...a grant and a place in a group, in two, and one of the two alone.
             2 => {
                 let wanted = Wanted {
                     groups: vec![members(&[a.shared.membership])],

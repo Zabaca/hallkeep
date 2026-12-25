@@ -77,6 +77,8 @@ Give the same secret to the app, and all is ready the moment the plan is applied
 - All of it is done or nothing. If the answer to `apply` is lost, send it again: it says `plan_applied` if it was done.
 - Whether a host or an owner's way to sign in fits is known only when it is applied. It is refused then with the reason, and nothing is done.
 - Whoever ends a key, takes access or removes someone meanwhile goes first. A plan that is in the way of that makes room and answers `database_busy`: apply it again. Every other change in the organization waits until it is done. One that takes longer than 8 seconds is refused as `plan_too_long`: apply a part of the file first, without `--allow-remove`, and then the whole file under the same name. (200 new apps and 5000 people in 200 groups took about 2.5 seconds, and about 3 with a database that answers 4 milliseconds later.)
+- Whoever loses an app by it is signed out of that app when it is applied, and the app is told if it has a `tell_sign_out_address`. Whoever still has the app in another way at the end stays signed in.
+- One plan takes away at most 1000 grants, places in groups, groups and roles in apps, taken together. A whole group counts once, however many are in it, and an app that goes does not count. More is refused as `plan_too_large`: leave a part of them in the file, plan and apply it, and take out the rest after that.
 - A file is at most 1 MiB. A few are worked on at a time, one for each caller and each organization. The others wait up to 5 seconds and are then told `plans_busy`: try again.
 
 Each change has its own entry in the audit log, by whoever applied it and with the plan's id.
@@ -101,7 +103,7 @@ jq --raw-output '.changes[].says, .effects[].says, (.left[] | "Not done: " + .sa
 hallkeep apply "$(jq --raw-output .id plan.json)"
 ```
 
-With `--json`, `empty` says whether anything changes, `takes_away` whether someone loses something or something stops working, `needs_role` who can apply it, and `effects` who can open what from then on. `left` is what the file has otherwise and what stays all the same, and `notes` is what comes with the changes and does not show in them, such as that apps are told the new name of a group. The answer to `apply` has `new_apps`: each app that it added, with the `client_id` and the `issuer` that its own settings ask for next. An error has a `code` that never changes, and in `faults` each thing that is wrong with its `line`, its `column` and what to write there. The exit codes are in `hallkeep --help`.
+With `--json`, `empty` says whether anything changes, `takes_away` whether someone loses something or something stops working, `needs_role` who can apply it, and `effects` who can open what from then on. `left` is what the file has otherwise and what stays all the same, and `notes` is what comes with the changes and does not show in them, such as that apps are told the new name of a group. The answer to `apply` has `new_apps`: each app that it added, with the `client_id` and the `issuer` that its own settings ask for next. An error has a `code` that never changes, `done` when something was done all the same, and in `faults` each thing that is wrong with its `line`, its `column` and what to write there. The exit codes are in `hallkeep --help`.
 
 ## What is not in a file
 
