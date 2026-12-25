@@ -995,6 +995,15 @@ mod tests {
             ..stranger
         };
         assert_eq!(use_up(store, known, at).await, OWN_TRIES.at_once);
+        // Nor are two people who both signed in counted together.
+        let colleague = fixture.a.admin.person;
+        let session = store.start_session(colleague, SignedInBy::Passkey, [7; 32], at);
+        session.await.unwrap().unwrap();
+        let colleague = Attempt {
+            session: Some([7; 32]),
+            ..stranger
+        };
+        assert_eq!(use_up(store, colleague, at).await, OWN_TRIES.at_once);
         let made_up = Attempt {
             session: Some([8; 32]),
             ..stranger
