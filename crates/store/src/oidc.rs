@@ -412,7 +412,7 @@ impl Tx<AsPerson> {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Instant;
 
     use hallkeep_core::{
@@ -741,6 +741,21 @@ mod tests {
         fixture.database.value(open).await
     }
 
+    /// Looks again and again, for much longer than anything takes on a slow machine.
+    async fn until(what: &str, is_so: impl AsyncFn() -> bool) {
+        let started = Instant::now();
+        while !is_so().await {
+            assert!(started.elapsed().as_secs() < 60, "never came: {what}");
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+
+    async fn two_wait(fixture: &Fixture) -> bool {
+        let waiting = "SELECT count(*) >= 2 FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'";
+        fixture.database.value(waiting).await == "true"
+    }
+
     /// The code is halfway when it happens: the session was found open, and the app's request is
     /// still to be answered.
     async fn ends_while_a_code_is_given_out(end: End) {
@@ -766,11 +781,13 @@ mod tests {
             answered.store(true, Ordering::SeqCst);
         };
         let release = async {
-            fixture.database.until_one_waits().await;
-            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
             // Access is looked at when the code comes back, so nobody waits to take it.
-            let is_answered = answered.load(Ordering::SeqCst);
-            assert_eq!(is_answered, end == End::Access, "{end:?}");
+            let is_answered = || answered.load(Ordering::SeqCst);
+            until("the end waits or is answered", async || {
+                is_answered() || two_wait(&fixture).await
+            })
+            .await;
+            assert_eq!(is_answered(), end == End::Access, "{end:?}");
             holder.execute("ROLLBACK").await.unwrap();
         };
         let (issued, (), ()) = tokio::join!(issue, ending, release);
@@ -822,7 +839,12 @@ mod tests {
 
     /// Opens the app without a pause until it is over. Every other code is sent twice at once, of which
     /// one at most counts.
-    async fn open_without_a_pause(store: Store, of: Browser, over: Arc<AtomicBool>) -> Seen {
+    async fn open_without_a_pause(
+        store: Store,
+        of: Browser,
+        over: Arc<AtomicBool>,
+        tokens: Arc<AtomicUsize>,
+    ) -> Seen {
         let mut seen = Seen::default();
         for round in 0.. {
             let asked = Instant::now();
@@ -839,6 +861,7 @@ mod tests {
                 break;
             }
             seen.codes.push((code.hash, asked));
+            let counted = seen.tokens.len();
             let take = async || {
                 let asked = Instant::now();
                 let taken = store.take_code(of.app, of.owner, code.hash, now()).await;
@@ -856,6 +879,8 @@ mod tests {
                 assert!(one.is_none() || two.is_none());
                 seen.tokens.extend(one.or(two));
             }
+            let new = seen.tokens.len() - counted;
+            tokens.fetch_add(new, Ordering::SeqCst);
             if over.load(Ordering::SeqCst) {
                 break;
             }
@@ -878,22 +903,19 @@ mod tests {
             owner: fixture.a.organization,
         };
         let begun = "SELECT count(*) FROM app_sessions";
-        let before = fixture.database.value(begun).await;
         let over = Arc::new(AtomicBool::new(false));
+        let tokens = Arc::new(AtomicUsize::new(0));
         let mut browsers = JoinSet::new();
         for number in 0..8 {
             let store = copies[number % 2].clone();
-            browsers.spawn(open_without_a_pause(store, browser, over.clone()));
+            let (over, tokens) = (over.clone(), tokens.clone());
+            browsers.spawn(open_without_a_pause(store, browser, over, tokens));
         }
         let ending = async {
-            // Once all of them are at it, however long that takes on a slow machine.
-            let many = format!("SELECT ({begun}) >= {before} + 24");
-            for _ in 0..1000 {
-                if fixture.database.value(&many).await == "true" {
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            }
+            until("24 codes were exchanged for tokens", async || {
+                tokens.load(Ordering::SeqCst) >= 24
+            })
+            .await;
             end.happens(&fixture, &copies[2]).await;
             let answered = Instant::now();
             let begun = fixture.database.value(begun).await;
@@ -907,7 +929,7 @@ mod tests {
         let codes: Vec<_> = seen.iter().flat_map(|seen| &seen.codes).collect();
         let tokens: Vec<_> = seen.iter().flat_map(|seen| &seen.tokens).collect();
         println!("{end:?}: {} codes and {} tokens", codes.len(), tokens.len());
-        assert!(codes.len() >= 16 && tokens.len() >= 8, "{end:?}");
+        assert!(codes.len() > 8 && tokens.len() > 8, "{end:?}");
         assert!(codes.iter().all(|(_, asked)| *asked < answered), "{end:?}");
         // Nothing is begun after the answer, whatever was under way.
         if end != End::Access {
@@ -967,8 +989,7 @@ mod tests {
             End::Membership.happens(&fixture, &copies[1]).await;
         };
         let release = async {
-            fixture.database.until_one_waits().await;
-            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            until("both wait", async || two_wait(&fixture).await).await;
             first.execute("COMMIT").await.unwrap();
         };
         let (second, (), ()) = tokio::join!(second, ending, release);
