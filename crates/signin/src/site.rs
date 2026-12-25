@@ -84,8 +84,8 @@ impl Here {
         session.await.map_err(Problem::stored::<S>)
     }
 
-    /// Starts a session for someone who has just proven who they are, and ends the one the browser
-    /// had. Gives the cookie, or why there is no session for them.
+    /// Starts a session for someone who has just proven who they are, in the place of the one the
+    /// browser had. Gives the cookie, or why there is no session for them.
     pub async fn start_session<S: Storage>(
         &self,
         app: &App<S>,
@@ -93,20 +93,20 @@ impl Here {
         by: SignedInBy,
     ) -> Result<Result<HeaderValue, SignInRefusal>, Problem> {
         let now = OffsetDateTime::now_utc();
-        let before = self.session(app).await?;
         let token = RandomToken::new(TokenKind::Session).map_err(Problem::failed)?;
         let hash = *token.hash().as_bytes();
-        let started = app
-            .storage
-            .start_session(person, by, hash, now)
-            .await
-            .map_err(Problem::stored::<S>)?;
-        if let Err(why) = started {
+        let started = match &self.visitor.session {
+            Some(before) => {
+                let before = *before.hash().as_bytes();
+                let storage = &app.storage;
+                storage
+                    .start_session_after(before, person, by, hash, now)
+                    .await
+            }
+            None => app.storage.start_session(person, by, hash, now).await,
+        };
+        if let Err(why) = started.map_err(Problem::stored::<S>)? {
             return Ok(Err(why));
-        }
-        if let Some(before) = before {
-            let ended = app.storage.end_session(before.person, before.id, now);
-            ended.await.map_err(Problem::stored::<S>)?;
         }
         let cookie = self.site.cookies.set(TokenKind::Session, &token);
         secret_value(&cookie).map(Ok)

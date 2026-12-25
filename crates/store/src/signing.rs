@@ -28,11 +28,21 @@ pub struct SigningKeyRow {
     pub private_key: Vec<u8>,
 }
 
+/// The public half of a key that was removed, which stays for good. A key signs for three months, so
+/// there are four a year.
+#[derive(Clone, Debug, PartialEq, FromRow)]
+pub struct PastKeyRow {
+    pub id: Uuid,
+    pub algorithm: String,
+    pub public_key: Value,
+}
+
 #[derive(Debug)]
 pub enum SigningKeyChange {
     Add(SigningKeyRow),
     Activate(Uuid),
     Retire(Uuid),
+    /// Its private half goes, and it is among the [`Store::past_signing_keys`].
     Remove(Uuid),
 }
 
@@ -105,6 +115,21 @@ impl Store {
         })
         .await
     }
+
+    /// What is left of the issuer's keys that were removed.
+    pub async fn past_signing_keys(&self, issuer: IssuerId) -> Result<Vec<PastKeyRow>> {
+        self.system(System::Signing, |mut tx| async move {
+            let keys = sqlx::query_as(
+                "SELECT id, algorithm, public_key FROM signing_keys
+                WHERE issuer_id = $1 AND state = 'past' ORDER BY id",
+            )
+            .bind(issuer.as_uuid())
+            .fetch_all(tx.connection())
+            .await?;
+            Ok((tx, keys))
+        })
+        .await
+    }
 }
 
 impl Tx<System> {
@@ -120,7 +145,7 @@ impl Tx<System> {
     async fn signing_keys(&mut self, issuer: IssuerId) -> Result<Vec<SigningKeyRow>> {
         let keys = sqlx::query_as(
             "SELECT id, issuer_id, algorithm, state, since, public_key, private_key
-            FROM signing_keys WHERE issuer_id = $1 ORDER BY id",
+            FROM signing_keys WHERE issuer_id = $1 AND state <> 'past' ORDER BY id",
         )
         .bind(issuer.as_uuid())
         .fetch_all(self.connection())
@@ -136,7 +161,7 @@ impl Tx<System> {
         now: OffsetDateTime,
     ) -> Result<Option<Event>> {
         let enter = "UPDATE signing_keys SET state = $3, since = $4
-            WHERE issuer_id = $1 AND id = $2";
+            WHERE issuer_id = $1 AND id = $2 AND state <> 'past'";
         let (query, event) = match change {
             SigningKeyChange::Add(key) => (
                 sqlx::query(
@@ -170,9 +195,13 @@ impl Tx<System> {
                 Event::SigningKeyRetired { key },
             ),
             SigningKeyChange::Remove(key) => (
-                sqlx::query("DELETE FROM signing_keys WHERE issuer_id = $1 AND id = $2")
-                    .bind(issuer.as_uuid())
-                    .bind(key),
+                sqlx::query(
+                    "UPDATE signing_keys SET state = 'past', since = $3, private_key = NULL
+                    WHERE issuer_id = $1 AND id = $2 AND state <> 'past'",
+                )
+                .bind(issuer.as_uuid())
+                .bind(key)
+                .bind(now),
                 Event::SigningKeyRemoved { key },
             ),
         };
@@ -328,6 +357,32 @@ mod tests {
         let nothing = |_: &[SigningKeyRow]| Ok::<_, ()>(vec![]);
         let keys = store.change_signing_keys(issuer, now, nothing).await;
         assert_eq!(keys.unwrap(), Ok(after));
+
+        // What is left of the one that was removed, which comes back to no other state.
+        let past = PastKeyRow {
+            id: id(1),
+            algorithm: "ES256".to_owned(),
+            public_key: json!({ "id": "1" }),
+        };
+        let again = |_: &[SigningKeyRow]| {
+            let changes = [
+                SigningKeyChange::Activate,
+                SigningKeyChange::Retire,
+                SigningKeyChange::Remove,
+            ];
+            Ok::<_, ()>(changes.map(|change| change(id(1))).into())
+        };
+        store
+            .change_signing_keys(issuer, now, again)
+            .await
+            .unwrap()
+            .unwrap();
+        let kept = store.past_signing_keys(issuer).await.unwrap();
+        assert_eq!(kept, [past]);
+        let none = store.past_signing_keys(IssuerId::new()).await.unwrap();
+        assert_eq!(none, []);
+        let private = "SELECT count(private_key) FROM signing_keys WHERE state = 'past'";
+        assert_eq!(fixture.database.value(private).await, "0");
 
         let kinds: Vec<_> = log(&fixture.database)
             .await

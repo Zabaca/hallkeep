@@ -270,8 +270,9 @@ pub async fn decide_access<S: AccessStorage>(
 /// Whether a sign-in to an app still holds: for a code, a token or a refresh token that rests on it.
 ///
 /// It does not ask for the browser's session, which may be long gone. The organization's rules are
-/// held against what the sign-in to the app says was proven, and when. Signing out of Hallkeep does
-/// not end it; what does is its own end, that of the membership or the access, or the rules.
+/// held against what the sign-in to the app says was proven, and when. That the session went by itself
+/// does not end it. What does is its own end, which signing out of Hallkeep brings too, the end of the
+/// membership or the access, or the rules.
 pub async fn decide_again<S: AccessStorage>(
     storage: &S,
     person: PersonId,

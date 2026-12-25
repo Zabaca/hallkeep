@@ -21,13 +21,13 @@ mod signing_key;
 
 pub use cookies::{Cookies, KeptFor, sent_by_own_page};
 pub use hashes::{code_challenge, token_half_hash};
-pub use random::{RandomToken, TokenHash, TokenKind, WrongToken, new_reference};
+pub use random::{RandomToken, TokenHash, TokenKind, WrongToken, new_reference, new_salt};
 pub use ring::{
     KeyRing, OpenError, Place, Purpose, RingCheck, RingError, RingWarning, Sealed, Secret,
 };
-pub use signed::{Binding, CheckError, LONGEST_TOKEN, SignError, TokenType};
+pub use signed::{Binding, CheckError, KnownKeys, LONGEST_TOKEN, SignError, TokenType};
 pub use signing_key::{
-    ACTIVE_FOR, Algorithm, Change, KeySet, PUBLISHED_AHEAD, PublicKey, READ_AGAIN_WITHIN,
+    ACTIVE_FOR, Algorithm, Change, KeySet, PUBLISHED_AHEAD, PastKey, PublicKey, READ_AGAIN_WITHIN,
     RETIRED_FOR, Signer, SigningKey, SigningKeyError, StaleKeys, State, rotate,
 };
 
@@ -36,6 +36,8 @@ pub use signing_key::{
 pub struct Keys {
     pub signer: Signer,
     pub published: KeySet,
+    /// For an ID token that an app shows again, long after it got it.
+    pub known: KnownKeys,
 }
 
 /// The keys as they are now, which whoever reads them again replaces. None until there are any.

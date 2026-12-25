@@ -41,6 +41,59 @@ impl Sessions for Store {
         .await
     }
 
+    async fn start_session_after(
+        &self,
+        before: [u8; 32],
+        person: PersonId,
+        by: SignedInBy,
+        cookie_hash: [u8; 32],
+        now: OffsetDateTime,
+    ) -> Result<Result<SessionId, SignInRefusal>> {
+        let find = self.system(System::FindSession, |mut tx| async move {
+            let found = tx.find_session(&before).await?;
+            Ok((tx, found))
+        });
+        let before = match find.await? {
+            Some((before, whose)) if whose == person => before,
+            other => {
+                let started = self.start_session(person, by, cookie_hash, now).await?;
+                // Only once there is somebody new.
+                if let (Some((before, whose)), Ok(_)) = (other, &started) {
+                    self.end_session(whose, before, now).await?;
+                }
+                return Ok(started);
+            }
+        };
+        self.as_person(person, |mut tx| async move {
+            // As when something more is proven: nobody opens an app with the old session meanwhile.
+            hold(person).fetch_optional(tx.connection()).await?;
+            let enabled = not_disabled(person).fetch_optional(tx.connection()).await?;
+            if enabled != Some(true) {
+                return Ok((tx, Err(SignInRefusal::PersonDisabled)));
+            }
+            let (proven, belongs_to) = (Proven::SignIn(by), tx.belongs_to().await?);
+            if !proven.counts_in(&belongs_to) {
+                return Ok((tx, Err(SignInRefusal::NotAMember)));
+            }
+            // In another tab it may have been replaced already, and then that one is.
+            let last = tx.last_session(before).await?;
+            let new = New {
+                proofs: vec![ProofRow::new(proven, now)],
+                belongs_to,
+                replaces: last,
+            };
+            let id = tx.create_session(&new, &cookie_hash, now).await?;
+            if let Some(last) = last {
+                tx.move_app_sessions(last, id).await?;
+                tx.revoke_session(last, now).await?;
+            }
+            let event = Event::SessionStarted { by };
+            tx.record(None, None, &event).await?;
+            Ok((tx, Ok(id)))
+        })
+        .await
+    }
+
     async fn step_up(
         &self,
         person: PersonId,
@@ -75,14 +128,14 @@ impl Sessions for Store {
 
     async fn session(&self, cookie_hash: [u8; 32], now: OffsetDateTime) -> Result<Option<Session>> {
         self.system(System::FindSession, |mut tx| async move {
-            let found: Option<(Uuid, Uuid)> =
-                sqlx::query_as("SELECT id, person_id FROM sessions WHERE cookie_hash = $1")
-                    .bind(cookie_hash.as_slice())
-                    .fetch_optional(tx.connection())
-                    .await?;
+            let nobody = || {
+                (
+                    SessionId::from_uuid(Uuid::nil()),
+                    PersonId::from_uuid(Uuid::nil()),
+                )
+            };
             // Without a session there is no person either, and none has the id zero.
-            let (id, person) = found.unwrap_or_default();
-            let (id, person) = (SessionId::from_uuid(id), PersonId::from_uuid(person));
+            let (id, person) = tx.find_session(&cookie_hash).await?.unwrap_or_else(nobody);
             let mut tx = tx.as_person(person).await?;
             let (Some(row), _) = tx.open_session(id, now).await? else {
                 return Ok((tx, None));
@@ -116,6 +169,18 @@ impl Sessions for Store {
             Ok((tx, ()))
         })
         .await
+    }
+}
+
+impl Tx<System> {
+    /// The session with this cookie, over or not, and whose it is.
+    async fn find_session(&mut self, cookie: &[u8; 32]) -> Result<Option<(SessionId, PersonId)>> {
+        let found: Option<(Uuid, Uuid)> =
+            sqlx::query_as("SELECT id, person_id FROM sessions WHERE cookie_hash = $1")
+                .bind(cookie.as_slice())
+                .fetch_optional(self.connection())
+                .await?;
+        Ok(found.map(|(id, person)| (SessionId::from_uuid(id), PersonId::from_uuid(person))))
     }
 }
 
@@ -432,8 +497,11 @@ impl Tx<AsPerson> {
     /// What was signed in to with the old session goes on with the new one, which says that it takes
     /// the old one's place. The database allows no other exchange.
     async fn move_app_sessions(&mut self, old: SessionId, new: SessionId) -> Result<()> {
+        // In the order of their ids, as whoever ends several takes them.
         sqlx::query(
-            "UPDATE app_sessions SET session_id = $3 WHERE person_id = $1 AND session_id = $2",
+            "UPDATE app_sessions SET session_id = $3 WHERE id IN (
+                SELECT id FROM app_sessions WHERE person_id = $1 AND session_id = $2
+                ORDER BY id FOR NO KEY UPDATE)",
         )
         .bind(self.person())
         .bind(old.as_uuid())
@@ -809,6 +877,11 @@ mod tests {
         for granted in [&granted, &last] {
             assert_eq!(write(granted, person).await, Ok(None));
         }
+        // What was begun with it ended too, though it was begun before they proved something more.
+        let ended = decide_again(store, person, id, later).await.unwrap();
+        assert_eq!(ended.unwrap_err().reason, Missing::SignIn.into());
+        // One whose session is gone lets nobody begin another.
+        let id = a.member.app_session;
         let rests_on_no_session =
             format!("UPDATE app_sessions SET session_id = NULL WHERE id = '{id}'");
         fixture.database.run(rests_on_no_session).await;

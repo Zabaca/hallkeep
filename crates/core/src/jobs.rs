@@ -74,25 +74,36 @@ pub struct Job {
     pub sealed: Option<Vec<u8>>,
     /// How often it was taken, this time included.
     pub attempts: u32,
+    /// When it was queued.
+    pub created_at: OffsetDateTime,
+    /// The same for all that goes to the same place, such as an app, or the mail server of an
+    /// organization.
+    pub line: String,
 }
 
 pub trait Jobs: Storage {
-    /// Takes work whose time has come, so that no other copy of the program does it for a while.
+    /// Takes work whose time has come, so that no other copy of the program does it for two minutes.
+    /// Of one line it takes a few, and none of the lines in `busy`, so that a place that does not
+    /// answer holds up only what goes there.
     fn take_jobs(
         &self,
+        up_to: u32,
+        busy: &[String],
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Vec<Job>, Self::Error>> + Send;
 
+    /// Nothing comes of this, nor of [`Jobs::job_failed`], when the job was taken again meanwhile.
     fn job_done(
         &self,
-        id: JobId,
+        job: &Job,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
-    /// `why` is for the operator and holds no secret. Without `again_at` it is given up.
+    /// `why` is for the operator and holds no secret. Without `again_at` it is given up. An app that
+    /// was not told that someone signed out is then in the log of that person's organization.
     fn job_failed(
         &self,
-        id: JobId,
+        job: &Job,
         why: &str,
         again_at: Option<OffsetDateTime>,
         now: OffsetDateTime,

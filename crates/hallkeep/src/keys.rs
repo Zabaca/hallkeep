@@ -6,11 +6,11 @@ use std::time::Duration;
 
 use hallkeep_core::IssuerId;
 use hallkeep_keys::{
-    Algorithm, Change, KeyRing, KeySet, LibraryFailed, RingCheck, RingError, Sealed, SigningKey,
-    State, rotate,
+    Algorithm, Change, KeyRing, KeySet, KnownKeys, LibraryFailed, PastKey, RingCheck, RingError,
+    Sealed, SigningKey, State, rotate,
 };
 use hallkeep_keys::{Keys, KeysNow};
-use hallkeep_store::{SetupError, SigningKeyChange, SigningKeyRow, Store};
+use hallkeep_store::{PastKeyRow, SetupError, SigningKeyChange, SigningKeyRow, Store};
 use time::OffsetDateTime;
 use tokio::sync::{Notify, watch};
 use tokio::time::timeout;
@@ -151,9 +151,15 @@ impl Opened {
             tracing::error!(code = error.code(), "{error}");
         }
         let active = rows.iter().find(|key| key.state == State::Active);
+        let past = self.store.past_signing_keys(issuer).await?;
+        let past = past.iter().map(read_past).collect::<Result<Vec<_>, _>>()?;
         // Without one that signs, what was read before goes on until it is too old.
         if let Some(Ok(signer)) = active.map(|key| key.open(&self.ring, now)) {
-            let keys = Arc::new(Keys { signer, published });
+            let keys = Arc::new(Keys {
+                signer,
+                known: KnownKeys::new(&published, &past),
+                published,
+            });
             self.keys.send_replace(Some(keys));
         }
         Ok(())
@@ -188,6 +194,17 @@ fn read(rows: &[SigningKeyRow]) -> Result<Vec<SigningKey>, KeysError> {
     rows.iter()
         .map(|row| read(row).ok_or(KeysError::Unknown { id: row.id }))
         .collect()
+}
+
+fn read_past(row: &PastKeyRow) -> Result<PastKey, KeysError> {
+    let read = || {
+        Some(PastKey {
+            id: row.id,
+            algorithm: Algorithm::from_name(&row.algorithm)?,
+            public_key: serde_json::from_value(row.public_key.clone()).ok()?,
+        })
+    };
+    read().ok_or(KeysError::Unknown { id: row.id })
 }
 
 fn stored(change: Change) -> Result<SigningKeyChange, KeysError> {
@@ -287,6 +304,20 @@ mod tests {
         database.value(sql).await
     }
 
+    const ISSUER: &str = "https://login.example.com";
+
+    fn signed(signer: &hallkeep_keys::Signer, now: OffsetDateTime) -> String {
+        let binding = hallkeep_keys::Binding {
+            token_type: hallkeep_keys::TokenType::Id,
+            issuer: ISSUER,
+            audience: "wiki",
+        };
+        let claims = serde_json::json!({ "sub": "ann" });
+        signer
+            .sign(&binding, &claims, now, time::Duration::MINUTE)
+            .unwrap()
+    }
+
     #[tokio::test]
     async fn signing_keys_follow_their_calendar_whichever_copy_looks() {
         let database = TestDatabase::create().await;
@@ -316,11 +347,12 @@ mod tests {
         database
             .run("INSERT INTO issuers (id, origin, passkey_domain) VALUES (gen_random_uuid(), 'https://login.example.com', 'login.example.com')")
             .await;
+        let mut first = None;
         for (after, expected) in [
             (time::Duration::ZERO, "active"),
             (ACTIVE_FOR - PUBLISHED_AHEAD, "active next"),
             (ACTIVE_FOR, "retired active"),
-            (ACTIVE_FOR + RETIRED_FOR, "active"),
+            (ACTIVE_FOR + RETIRED_FOR, "past active"),
         ] {
             assert_eq!(look(start + after).await, EVERY);
             assert_eq!(states(&database).await, expected, "after {after}");
@@ -329,7 +361,15 @@ mod tests {
                 let keys = keys.borrow().clone().unwrap();
                 assert!(keys.signer.is_fresh(start + after));
                 let shown = keys.published.jwks(start + after).unwrap();
-                assert_eq!(shown.keys.len(), expected.split(' ').count());
+                let published = expected.split(' ').filter(|state| *state != "past");
+                assert_eq!(shown.keys.len(), published.count());
+                // What the first of them signed is known by it for good.
+                let hint = keys.known.check_hint::<serde_json::Value>(
+                    first.get_or_insert_with(|| signed(&keys.signer, start)),
+                    ISSUER,
+                    start + after,
+                );
+                assert!(hint.is_ok(), "{hint:?} after {after}");
             }
         }
 

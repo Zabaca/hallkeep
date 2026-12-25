@@ -511,8 +511,8 @@ mod tests {
         assert_eq!(refused(&mixed).await, over);
         assert_eq!(refused(&a.ended).await, over);
 
-        // It outlasts the browser's session, also when that is gone with its proofs.
-        database.run("UPDATE sessions SET revoked_at = now()").await;
+        // It outlasts the time of the browser's session, also when that is gone with its proofs.
+        database.run("UPDATE sessions SET expires_at = now()").await;
         drop(again(&fixture, &a.member).await.unwrap());
         database.run("DELETE FROM sessions").await;
         assert_eq!(again(&fixture, &a.member).await.unwrap().session(), None);

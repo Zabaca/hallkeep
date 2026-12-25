@@ -124,8 +124,8 @@ pub use manage::{
     ONCE_LASTS, OidcConnection, Once, Page, Ref, Thing, Whoami, Words,
 };
 pub use oidc::{
-    ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp, Connections, NewCode,
-    OidcAddresses, Profile,
+    AppSignIn, ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp, Connections,
+    NewCode, OidcAddresses, Profile,
 };
 pub use record::{Group, NewGroup};
 pub use roles::{

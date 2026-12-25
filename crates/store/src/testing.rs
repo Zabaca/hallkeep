@@ -101,15 +101,22 @@ impl TestDatabase {
     /// can put two things in the order it is about.
     #[cfg(test)]
     pub(crate) async fn until_one_waits(&self) {
+        self.until_waiting(1).await;
+    }
+
+    /// The same until so many of them wait.
+    #[cfg(test)]
+    pub(crate) async fn until_waiting(&self, count: usize) {
         let waiting = "SELECT count(*) FROM pg_stat_activity
             WHERE datname = current_database() AND wait_event_type = 'Lock'";
         for _ in 0..300 {
-            if self.value(waiting).await != "0" {
+            let waiting: usize = self.value(waiting).await.parse().expect("a count");
+            if waiting >= count {
                 return;
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
-        panic!("nothing waits for a lock");
+        panic!("too few wait for a lock");
     }
 
     /// The address of this database, for a program that connects by itself.

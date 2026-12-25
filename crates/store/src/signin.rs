@@ -358,6 +358,9 @@ impl Store {
                 "DELETE FROM auth_codes WHERE expires_at < now()",
                 // 10b
                 "DELETE FROM tries WHERE kept_until < now()",
+                // 11
+                "DELETE FROM refresh_tokens WHERE expires_at < now()",
+                "DELETE FROM jobs WHERE done_at < now() - interval '30 days'",
                 // 12
                 "DELETE FROM email_codes WHERE expires_at < now()",
                 "DELETE FROM first_steps WHERE expires_at < now()",
@@ -1039,13 +1042,19 @@ mod tests {
             .run(
                 "UPDATE setup_links SET expires_at = now(); UPDATE recovery_links SET
                 expires_at = now(); UPDATE passkey_steps SET expires_at = now();
-                UPDATE pending_requests SET expires_at = now()",
+                UPDATE pending_requests SET expires_at = now();
+                UPDATE refresh_tokens SET expires_at = now() WHERE hash = (SELECT min(hash::text)::bytea
+                    FROM refresh_tokens);
+                UPDATE jobs SET done_at = now() - interval '29 days' WHERE person_id IS NOT NULL;
+                UPDATE jobs SET done_at = now() - interval '31 days'
+                    WHERE organization_id = (SELECT min(id::text)::uuid FROM organizations)",
             )
             .await;
         store.keep_step(BROWSER, None, "{}", now()).await.unwrap();
         let people = fixture.database.value("SELECT count(*) FROM people").await;
         let removed = store.remove_expired().await.unwrap();
-        assert_eq!(removed, 3 + people.parse::<u64>().unwrap());
+        // One refresh token and one job among them.
+        assert_eq!(removed, 5 + people.parse::<u64>().unwrap());
         let steps = "SELECT count(*) FROM passkey_steps";
         assert_eq!(fixture.database.value(steps).await, "1");
     }

@@ -7,6 +7,11 @@ use uuid::Uuid;
 
 use crate::{LibraryFailed, RandomToken, TokenKind};
 
+/// How many cookies one answer takes away at most. A browser can hold very many, whoever made it, and
+/// a proxy in front gives up on an answer with too many headers. The next answer takes more, so they
+/// go faster than they come.
+const CLEARED_AT_ONCE: usize = 5;
+
 /// Whether the browser says that a page of `issuer` sent this. All of today's say so with every
 /// change, so what says nothing is refused too. `origins` and `sites` are the values of all headers
 /// `Origin` and `Sec-Fetch-Site`.
@@ -51,7 +56,7 @@ impl KeptFor {
         };
         // With the new one.
         let too_many = (self.each.len() + 1).saturating_sub(most);
-        let oldest = self.each.iter().take(too_many);
+        let oldest = self.each.iter().take(too_many.min(CLEARED_AT_ONCE));
         let mut all: Vec<_> = oldest
             .map(|(oldest, _)| self.cookies.clear_for(KIND, *oldest))
             .collect();
@@ -307,6 +312,34 @@ mod tests {
             }
             sent.extend(set);
         }
+    }
+
+    #[test]
+    fn a_browser_with_very_many_cookies_is_told_to_drop_a_few_at_a_time() {
+        let cookies = Cookies::of("https://login.example.com");
+        let mut sent: Vec<String> = (1..=100)
+            .map(|at| {
+                let token = RandomToken::new(TokenKind::Browser).unwrap();
+                cookies.set_for(
+                    TokenKind::Browser,
+                    Uuid::from_u128(at),
+                    &token,
+                    Duration::HOUR,
+                )
+            })
+            .collect();
+        for (at, left) in (101..=130).zip((20..=96).rev().step_by(4)) {
+            let kept = cookies.keep_for(sent.iter().map(String::as_str)).unwrap();
+            let set = kept.set(Uuid::from_u128(at), Duration::HOUR, 20);
+            assert_eq!(set.len(), 6);
+            for cleared in set.iter().take(5) {
+                let (name, _) = cleared.split_once('=').unwrap();
+                sent.retain(|cookie| !cookie.starts_with(name));
+            }
+            sent.extend(set.last().cloned());
+            assert_eq!(sent.len(), left);
+        }
+        assert_eq!(sent.len(), 20);
     }
 
     #[test]

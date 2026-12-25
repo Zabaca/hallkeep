@@ -79,9 +79,23 @@ pub trait Sessions: Storage {
     /// Starts a session for someone who has just signed in. Refused when the person is disabled, or
     /// came through the outside login of an organization they do not belong to.
     ///
-    /// This never continues a session the browser had before: end that one.
+    /// For a browser that had no session. See [`Sessions::start_session_after`].
     fn start_session(
         &self,
+        person: PersonId,
+        by: SignedInBy,
+        cookie_hash: [u8; 32],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Result<SessionId, SignInRefusal>, Self::Error>> + Send;
+
+    /// The same in a browser that holds the cookie of another session, `before`, whether that is still
+    /// open or not. Nothing that was proven in it counts in the new one.
+    ///
+    /// Signing in again is not signing out: when it was the same person's, the sign-ins to apps that
+    /// were begun with it go on with the new one. When it was somebody else's, they are signed out.
+    fn start_session_after(
+        &self,
+        before: [u8; 32],
         person: PersonId,
         by: SignedInBy,
         cookie_hash: [u8; 32],
@@ -109,7 +123,9 @@ pub trait Sessions: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<Session>, Self::Error>> + Send;
 
-    /// Signs out of Hallkeep. The apps keep the sessions they have.
+    /// Signs out of Hallkeep. The sign-ins to apps that were begun with the session end with it, and
+    /// apps that want to be told are. An app that is set to outlast this, and holds a refresh token,
+    /// is told and keeps it.
     fn end_session(
         &self,
         person: PersonId,
@@ -352,6 +368,15 @@ impl SessionRow {
 }
 
 impl AppSessionRow {
+    /// When it is over by its organization's rules, for whatever is given out for it to end by itself.
+    /// The rules can change: [`crate::decide_again`] judges by those of the moment.
+    pub fn ends_at(&self, belongs_to: &[RulesRow]) -> OffsetDateTime {
+        let mut belongs_to = belongs_to.iter();
+        let own = belongs_to.find(|row| row.organization == self.organization);
+        let longest = own.map_or(Duration::ZERO, |row| row.rules.or_usual().longest());
+        self.auth_time + longest
+    }
+
     /// Like [`SessionRow::proofs_for`], from what was written down at the sign-in to the app. How
     /// long the person has been away since cannot be known here: an app renews on its own.
     pub(crate) fn proofs_for(

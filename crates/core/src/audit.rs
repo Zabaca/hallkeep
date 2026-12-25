@@ -425,6 +425,21 @@ pub enum RequestFault {
     VerifierWrong,
     /// PKCE's verifier came although nothing was sent for it at the start.
     VerifierNotExpected,
+    /// The app is not set to have refresh tokens, or is not any more.
+    RefreshNotAllowed,
+    RefreshUnknown,
+    RefreshOfAnotherApp,
+    RefreshExpired,
+    /// The sign-in that the refresh token was for had ended.
+    RefreshOver,
+    /// More than the app was given.
+    RefreshScope,
+    /// An app wanted to revoke a token that another one was given.
+    TokenOfAnotherApp,
+    /// To send the person to once they have signed out, and not one of the app's.
+    SignOutAddress,
+    /// The ID token that says who signs out is not one of ours, or another app's.
+    SignOutHint,
 }
 
 impl Event {
