@@ -7,7 +7,7 @@ use sqlx::Row;
 use sqlx::postgres::PgRow;
 
 use crate::error::{Error, Result, Taken};
-use crate::manage::{id_and_name, listed, missing, rows_of};
+use crate::manage::{each, id_and_name, listed, missing, rows_of};
 use crate::scope::{InOrganization, Tx};
 
 fn read(row: &PgRow) -> Result<Group> {
@@ -33,20 +33,24 @@ fn outside_id(error: sqlx::Error) -> Error {
 /// two refusals, and the walls are the second.
 impl Tx<InOrganization> {
     pub(crate) async fn create_group(&mut self, id: GroupId, new: &NewGroup) -> Result<Group> {
-        let row = sqlx::query(
+        self.create_groups(&[(id, new)]).await?;
+        self.group(&Ref::Id(id)).await
+    }
+
+    pub(crate) async fn create_groups(&mut self, new: &[(GroupId, &NewGroup)]) -> Result<()> {
+        sqlx::query(
             "INSERT INTO groups (organization_id, id, name, title, external_id)
-            VALUES ($1, $2, $3, $4, $5)
-            RETURNING id, name::text, title::text, external_id, version, created_at",
+            SELECT $1, new.* FROM unnest($2::uuid[], $3::text[], $4::text[], $5::text[]) AS new",
         )
         .bind(self.organization())
-        .bind(id.as_uuid())
-        .bind(&new.name)
-        .bind(&new.title)
-        .bind(&new.external_id)
-        .fetch_one(self.connection())
+        .bind(each(new, |(id, _)| id.as_uuid()))
+        .bind(each(new, |(_, new)| new.name.clone()))
+        .bind(each(new, |(_, new)| new.title.clone()))
+        .bind(each(new, |(_, new)| new.external_id.clone()))
+        .execute(self.connection())
         .await
         .map_err(outside_id)?;
-        read(&row)
+        Ok(())
     }
 
     /// Not found when there is no such group here, also when another organization has it.

@@ -1098,7 +1098,7 @@ async fn long_plans_make_room_for_new_ones() {
     // More than half of the room for each, which nothing makes shorter.
     let long = format!(
         "UPDATE plans SET seen = (SELECT jsonb_build_object('a', string_agg(gen_random_uuid()::text, ''))
-            FROM generate_series(1, 700000)) WHERE id IN ('{}', '{}')",
+            FROM generate_series(1, 900000)) WHERE id IN ('{}', '{}')",
         made[0], made[1]
     );
     fixture.database.run(long).await;

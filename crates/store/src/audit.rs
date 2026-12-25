@@ -13,10 +13,16 @@ use uuid::Uuid;
 use crate::Store;
 use crate::error::{Error, Result};
 use crate::manage::{listed, rows_of};
-use crate::scope::{AsPerson, InOrganization, System, Tx};
+use crate::scope::{AsPerson, InOrganization, ROWS_AT_ONCE, System, Tx};
 
 impl Tx<InOrganization> {
+    /// What a plan does is written down all at once in the end, by [`Tx::write_entries`]: a trip to the
+    /// database for each took longer than a large plan may.
     pub async fn record(&mut self, actor: Actor, event: &Event) -> Result<()> {
+        if self.word.plan.is_some() {
+            self.entries.push((actor, event.clone()));
+            return Ok(());
+        }
         let entry = Entry {
             organization: Some(self.organization()),
             word: self.word,
@@ -25,15 +31,27 @@ impl Tx<InOrganization> {
         entry.write(self.connection()).await
     }
 
-    /// The same for many at once, in one statement.
-    pub(crate) async fn record_all(&mut self, actor: Actor, events: &[Event]) -> Result<()> {
-        let Some(first) = events.first() else {
+    /// Whoever saves a plan calls this first.
+    pub(crate) async fn write_entries(&mut self) -> Result<()> {
+        let entries = std::mem::take(&mut self.entries);
+        for some in entries.chunk_by(|(one, _), (next, _)| one == next) {
+            for some in some.chunks(ROWS_AT_ONCE) {
+                self.write_some(some).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Of one actor.
+    async fn write_some(&mut self, entries: &[(Actor, Event)]) -> Result<()> {
+        let Some((actor, first)) = entries.first() else {
             return Ok(());
         };
-        let of = Entry::by(actor, first);
-        let ids: Vec<Uuid> = events.iter().map(|_| Uuid::now_v7()).collect();
-        let entries = events.iter().map(stored).collect::<Result<Vec<_>>>()?;
-        let (kinds, details): (Vec<String>, Vec<Value>) = entries.into_iter().unzip();
+        let of = Entry::by(*actor, first);
+        let ids: Vec<Uuid> = entries.iter().map(|_| Uuid::now_v7()).collect();
+        let entries = entries.iter().map(|(_, event)| stored(event));
+        let (kinds, details): (Vec<String>, Vec<Value>) =
+            entries.collect::<Result<Vec<_>>>()?.into_iter().unzip();
         let word = self.word;
         sqlx::query(
             "INSERT INTO audit_log
@@ -624,6 +642,7 @@ mod tests {
                 tx.word.plan = Some(plan);
                 tx.word.approval = Some(approval);
                 tx.record(by.actor(), event).await?;
+                tx.write_entries().await?;
                 Ok((tx, ()))
             }
         });

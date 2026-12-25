@@ -1,6 +1,7 @@
 //! Plans, and which file sets what (ticket 16).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::mem::discriminant;
 use std::time::Duration;
 
 use hallkeep_core::{
@@ -19,8 +20,8 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::error::{Error, Result};
-use crate::manage::{ByPlan, app_named, group_named, id_and_name, missing};
-use crate::scope::{InOrganization, Tx};
+use crate::manage::{ByPlan, app_named, each, group_named, id_and_name, missing};
+use crate::scope::{InOrganization, ROWS_AT_ONCE, Tx};
 
 mod setup;
 
@@ -109,8 +110,9 @@ impl Plans for Store {
             tx.expects_many_rows().await?;
             let marks = planned.marks;
             let mut work = Work::new(by, &judged, &was, now);
-            for step in tx.own_role_last(by, planned.steps).await? {
-                tx = work.step(tx, step).await?;
+            let steps = tx.own_role_last(by, planned.steps).await?;
+            for run in steps.chunk_by(|one, next| discriminant(one) == discriminant(next)) {
+                tx = work.run(tx, run).await?;
             }
             tx.save_marks(&wanted, &marks).await?;
             let event = Event::PlanApplied {
@@ -178,6 +180,19 @@ struct Saved {
     tells: String,
 }
 
+/// What each of these steps holds, which are all of one kind.
+macro_rules! of_kind {
+    ($steps:expr, $kind:pat => $what:expr) => {{
+        let mut all = Vec::with_capacity($steps.len());
+        for step in $steps {
+            if let $kind = step {
+                all.push($what);
+            }
+        }
+        all
+    }};
+}
+
 /// The plan's steps, each done as the same change by itself is, and written down as that.
 struct Work<'a> {
     by: &'a Acting,
@@ -234,10 +249,111 @@ impl<'a> Work<'a> {
         })
     }
 
-    async fn step(&mut self, tx: Tx<InOrganization>, step: Step) -> Result<Tx<InOrganization>> {
-        if !self.judged.role().may(step.needs()) {
+    /// Steps of one kind. What is new is made in few statements, and the rest one by one.
+    async fn run(
+        &mut self,
+        mut tx: Tx<InOrganization>,
+        steps: &[Step],
+    ) -> Result<Tx<InOrganization>> {
+        if !steps
+            .iter()
+            .all(|step| self.judged.role().may(step.needs()))
+        {
             return Err(NotAllowed::Permission.into());
         }
+        for some in steps.chunks(ROWS_AT_ONCE) {
+            if !self.adding(&mut tx, some).await? {
+                for step in some {
+                    tx = self.step(tx, step.clone()).await?;
+                }
+            }
+        }
+        Ok(tx)
+    }
+
+    /// False, and nothing is done, when these are of another kind.
+    async fn adding(&mut self, tx: &mut Tx<InOrganization>, steps: &[Step]) -> Result<bool> {
+        let by = self.by;
+        match steps.first() {
+            Some(Step::AddGroup(..)) => {
+                let new = of_kind!(steps, Step::AddGroup(id, new) => (*id, new));
+                tx.create_groups(&new).await?;
+                for (id, new) in new {
+                    let group = Mention {
+                        id,
+                        name: new.name.clone(),
+                        title: new.title.clone(),
+                    };
+                    self.groups.insert(id, group.clone());
+                    tx.record(by.actor(), &Event::GroupAdded { group }).await?;
+                }
+            }
+            Some(Step::AddApp(..)) => {
+                let new = of_kind!(steps, Step::AddApp(id, new) => (*id, new));
+                tx.add_apps(by, &new).await?;
+                for (id, new) in new {
+                    let app = Mention {
+                        id,
+                        name: new.name.clone(),
+                        title: new.title.clone(),
+                    };
+                    self.apps.insert(id, app);
+                }
+            }
+            Some(Step::AddAppRole(..)) => {
+                let new =
+                    of_kind!(steps, Step::AddAppRole(app, id, new) => (self.app(*app)?, *id, new));
+                tx.add_app_roles(by, &new).await?;
+                let names = new.into_iter().map(|(_, id, new)| (id, new.name.clone()));
+                self.roles.extend(names);
+            }
+            Some(Step::AddFrontCheck(..)) => {
+                let new = of_kind!(steps, Step::AddFrontCheck(id, new) => (self.app(*id)?, new));
+                tx.add_front_checks(by, &new).await?;
+            }
+            Some(Step::AddMembers(..)) => {
+                let new = of_kind!(steps, Step::AddMembers(id, people) => (*id, people));
+                let one = |(group, people): (GroupId, &Vec<MembershipId>)| {
+                    let people = people.clone();
+                    people.into_iter().map(move |person| (group, person))
+                };
+                let new: Vec<_> = new.into_iter().flat_map(one).collect();
+                for some in new.chunks(ROWS_AT_ONCE) {
+                    tx.add_members(some).await?;
+                }
+                for (group, person) in new {
+                    let event = Event::GroupMemberAdded {
+                        group: self.group(group)?,
+                        member: self.person(person)?,
+                    };
+                    tx.record(by.actor(), &event).await?;
+                }
+            }
+            Some(Step::GiveAccess(..)) => {
+                let new = of_kind!(steps, Step::GiveAccess(id, grants) => (*id, grants));
+                let one = |(app, grants): (AppId, &Vec<(AccessId, GrantThere)>)| {
+                    let grants = grants.clone();
+                    grants.into_iter().map(move |(id, grant)| (app, id, grant))
+                };
+                let new: Vec<_> = new.into_iter().flat_map(one).collect();
+                for some in new.chunks(ROWS_AT_ONCE) {
+                    tx.give_access(some).await?;
+                }
+                for (app, _, grant) in new {
+                    let event = Event::AccessGiven {
+                        app: self.app(app)?,
+                        to: self.holder(&grant.to)?,
+                        role: grant.role.and_then(|role| self.roles.get(&role).cloned()),
+                    };
+                    tx.record(by.actor(), &event).await?;
+                }
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    async fn step(&mut self, tx: Tx<InOrganization>, step: Step) -> Result<Tx<InOrganization>> {
         // A plan that said that it takes nothing away is not in the line of those that do, and whatever
         // takes something away is refused there.
         match self.judged.taking() {
@@ -282,29 +398,27 @@ impl<'a> Work<'a> {
             Step::TakeAccess(app, ids) => {
                 let there = self.was.apps.get(&app).ok_or(missing(Thing::App))?;
                 let app = self.app(app)?;
-                let mut events = Vec::with_capacity(ids.len());
+                tx.take_grants(taking, &ids).await?;
                 for id in &ids {
                     let grant = there.grants.get(id).ok_or(missing(Thing::Access))?;
-                    events.push(Event::AccessTaken {
+                    let event = Event::AccessTaken {
                         app: app.clone(),
                         from: self.holder(&grant.to)?,
                         role: grant.role.and_then(|role| self.roles.get(&role).cloned()),
-                    });
+                    };
+                    tx.record(by.actor(), &event).await?;
                 }
-                tx.take_grants(taking, &ids).await?;
-                tx.record_all(by.actor(), &events).await?;
             }
             Step::TakeMembers(id, people) => {
                 let group = self.group(id)?;
-                let mut events = Vec::with_capacity(people.len());
-                for person in &people {
-                    events.push(Event::GroupMemberRemoved {
-                        group: group.clone(),
-                        member: self.person(*person)?,
-                    });
-                }
                 tx.take_members(taking, id, &people).await?;
-                tx.record_all(by.actor(), &events).await?;
+                for person in people {
+                    let event = Event::GroupMemberRemoved {
+                        group: group.clone(),
+                        member: self.person(person)?,
+                    };
+                    tx.record(by.actor(), &event).await?;
+                }
             }
             Step::RemoveAppRole(app, role) => {
                 let app = self.app(app)?;
@@ -347,12 +461,6 @@ impl<'a> Work<'a> {
             }
             // Each of these is changed or removed further on, and the log says it there.
             Step::FreeOutsideIds(groups) => tx.free_outside_ids(&groups).await?,
-            Step::AddGroup(id, new) => {
-                let group = tx.create_group(id, &new).await?;
-                self.groups.insert(id, group_named(&group));
-                let group = group_named(&group);
-                tx.record(by.actor(), &Event::GroupAdded { group }).await?;
-            }
             Step::ChangeGroup(id, change) => {
                 // As it was before the plan, or the log would not say which outside id it had.
                 let was = self.was.groups.get(&id).ok_or(missing(Thing::Group))?;
@@ -360,60 +468,31 @@ impl<'a> Work<'a> {
                 let (becomes, _) = was.group.changed(&change);
                 self.groups.insert(id, group_named(&becomes));
             }
-            Step::AddApp(id, new) => {
-                let app = tx.add_app(by, id, &new).await?;
-                self.apps.insert(id, app_named(&app));
-            }
             Step::ChangeApp(id, change) => {
                 let app = Ref::Id(id);
                 let app = tx.change_app(None, by, &app, None, &change, now);
                 self.apps.insert(id, app_named(&app.await?));
             }
-            Step::AddAppRole(app, id, new) => {
-                tx.add_app_role(by, self.app(app)?, id, &new).await?;
-                self.roles.insert(id, new.name);
-            }
             Step::ChangeAppRole(app, id, change) => {
+                let was = self.was.apps.get(&app).and_then(|app| app.roles.get(&id));
+                let was = was.ok_or(missing(Thing::Role))?;
                 let app = self.app(app)?;
-                let was = tx.app_role(app.id, &Ref::Id(id)).await?;
-                tx.change_app_role(by, app, &was, &change).await?;
+                tx.change_app_role(by, app, was, &change).await?;
                 self.roles.insert(id, was.changed(&change).0.name);
             }
             Step::ChangeFrontCheck(id, change) => {
                 tx.change_front_check(None, by, &Ref::Id(id), None, &change)
                     .await?;
             }
-            Step::AddFrontCheck(id, new) => {
-                tx.add_front_check(by, &Ref::Id(id), None, &new).await?;
-            }
-            Step::AddMembers(id, people) => {
-                let group = self.group(id)?;
-                let mut events = Vec::with_capacity(people.len());
-                for person in &people {
-                    events.push(Event::GroupMemberAdded {
-                        group: group.clone(),
-                        member: self.person(*person)?,
-                    });
-                }
-                tx.add_members(id, &people).await?;
-                tx.record_all(by.actor(), &events).await?;
-            }
-            Step::GiveAccess(id, grants) => {
-                let app = self.app(id)?;
-                let mut events = Vec::with_capacity(grants.len());
-                for (_, grant) in &grants {
-                    events.push(Event::AccessGiven {
-                        app: app.clone(),
-                        to: self.holder(&grant.to)?,
-                        role: grant.role.and_then(|role| self.roles.get(&role).cloned()),
-                    });
-                }
-                tx.give_access(id, &grants).await?;
-                tx.record_all(by.actor(), &events).await?;
-            }
             Step::GiveRole(person, role) => tx.give_role(self.judged, by, person, role).await?,
-            // Those that take something away, which `taking` does.
-            Step::RemoveApp(_)
+            // What is new, which `adding` makes, and what takes something away, which `taking` does.
+            Step::AddGroup(..)
+            | Step::AddApp(..)
+            | Step::AddAppRole(..)
+            | Step::AddFrontCheck(..)
+            | Step::AddMembers(..)
+            | Step::GiveAccess(..)
+            | Step::RemoveApp(_)
             | Step::EndFrontCheck(_)
             | Step::NewSecret(..)
             | Step::NewProxyKey(..)
@@ -452,15 +531,14 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
-    async fn add_members(&mut self, group: GroupId, people: &[MembershipId]) -> Result<()> {
-        let people: Vec<_> = people.iter().map(|id| id.as_uuid()).collect();
+    async fn add_members(&mut self, new: &[(GroupId, MembershipId)]) -> Result<()> {
         sqlx::query(
             "INSERT INTO group_members (organization_id, group_id, membership_id)
-            SELECT $1, $2, unnest($3::uuid[])",
+            SELECT $1, new.* FROM unnest($2::uuid[], $3::uuid[]) AS new",
         )
         .bind(self.organization())
-        .bind(group.as_uuid())
-        .bind(people)
+        .bind(each(new, |(group, _)| group.as_uuid()))
+        .bind(each(new, |(_, person)| person.as_uuid()))
         .execute(self.connection())
         .await?;
         Ok(())
@@ -485,25 +563,23 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
-    async fn give_access(&mut self, app: AppId, grants: &[(AccessId, GrantThere)]) -> Result<()> {
-        let ids: Vec<_> = grants.iter().map(|(id, _)| id.as_uuid()).collect();
-        let to = grants.iter().map(|(_, grant)| match grant.to {
+    async fn give_access(&mut self, new: &[(AppId, AccessId, GrantThere)]) -> Result<()> {
+        let to = new.iter().map(|(.., grant)| match grant.to {
             Holder::Person(id) => (Some(id.as_uuid()), None),
             Holder::Group(id) => (None, Some(id.as_uuid())),
         });
         let (people, groups): (Vec<Option<Uuid>>, Vec<Option<Uuid>>) = to.unzip();
-        let roles = grants.iter().map(|(_, grant)| grant.role);
-        let roles: Vec<Option<Uuid>> = roles.map(|role| role.map(RoleId::as_uuid)).collect();
         sqlx::query(
             "INSERT INTO access (organization_id, app_id, id, membership_id, group_id, role_id)
-            SELECT $1, $2, a.* FROM unnest($3::uuid[], $4::uuid[], $5::uuid[], $6::uuid[]) AS a",
+            SELECT $1, new.*
+            FROM unnest($2::uuid[], $3::uuid[], $4::uuid[], $5::uuid[], $6::uuid[]) AS new",
         )
         .bind(self.organization())
-        .bind(app.as_uuid())
-        .bind(ids)
+        .bind(each(new, |(app, ..)| app.as_uuid()))
+        .bind(each(new, |(_, id, _)| id.as_uuid()))
         .bind(people)
         .bind(groups)
-        .bind(roles)
+        .bind(each(new, |(.., grant)| grant.role.map(RoleId::as_uuid)))
         .execute(self.connection())
         .await?;
         Ok(())

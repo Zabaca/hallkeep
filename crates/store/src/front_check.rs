@@ -2,17 +2,18 @@
 
 use hallkeep_core::{
     Acting, AppId, AppSessionId, Event, Failure, FrontCheck, FrontCheckChange, FrontCheckFailure,
-    FrontChecks, FrontSession, Guarded, Made, NewFrontCheck, NewFrontSession, NotAllowed, Once,
-    OrganizationId, Permission, PersonId, Ref, SessionId, back_address,
+    FrontChecks, FrontSession, Guarded, Made, Mention, NewFrontCheck, NewFrontSession, NotAllowed,
+    Once, OrganizationId, Permission, PersonId, Ref, SessionId, back_address,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
+use sqlx::types::Json;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
 use crate::error::{Error, Result};
-use crate::manage::{TakingAway, before};
+use crate::manage::{TakingAway, app_named, before, each};
 use crate::scope::{AsPerson, InOrganization, Mode, System, Tx};
 use crate::sessions::open_now;
 
@@ -176,15 +177,24 @@ impl Tx<InOrganization> {
         version: Option<i64>,
         new: &NewFrontCheck,
     ) -> Result<FrontCheck> {
-        let id = self.app_to_change(app, version).await?.id;
-        self.create_front_check(id, new).await?;
-        self.send_back_to(id, None, Some(&new.host)).await?;
-        let made = self.front_check(id).await?;
-        let event = Event::FrontCheckAdded {
-            app: made.app.clone(),
-        };
-        self.record(by.actor(), &event).await?;
-        Ok(made)
+        let app = app_named(&self.app_to_change(app, version).await?);
+        let id = app.id;
+        self.add_front_checks(by, &[(app, new)]).await?;
+        self.front_check(id).await
+    }
+
+    pub(crate) async fn add_front_checks(
+        &mut self,
+        by: &Acting,
+        new: &[(Mention<AppId>, &NewFrontCheck)],
+    ) -> Result<()> {
+        self.create_front_checks(new).await?;
+        for (app, _) in new {
+            let app = app.clone();
+            self.record(by.actor(), &Event::FrontCheckAdded { app })
+                .await?;
+        }
+        Ok(())
     }
 
     /// Another host or other networks keep a proxy from asking that could, and need `taking`.
@@ -306,22 +316,47 @@ impl Tx<InOrganization> {
         })
     }
 
-    async fn create_front_check(&mut self, app: AppId, new: &NewFrontCheck) -> Result<()> {
+    /// People are sent back to each host from signing in.
+    async fn create_front_checks(
+        &mut self,
+        new: &[(Mention<AppId>, &NewFrontCheck)],
+    ) -> Result<()> {
+        let apps = each(new, |(app, _)| app.id.as_uuid());
+        sqlx::query(
+            "UPDATE apps SET version = version + 1 WHERE organization_id = $1 AND id = ANY($2)",
+        )
+        .bind(self.organization())
+        .bind(&apps)
+        .execute(self.connection())
+        .await?;
         sqlx::query(
             "INSERT INTO front_checks (organization_id, app_id, host, proxy_key_hash,
                 proxy_networks, refuse_sent_headers)
-            VALUES ($1, $2, $3, $4, $5, $6)",
+            SELECT $1, app, host, key, ARRAY(SELECT jsonb_array_elements_text(networks)), refuse
+            FROM unnest($2::uuid[], $3::text[], $4::bytea[], $5::jsonb[], $6::bool[])
+                AS new (app, host, key, networks, refuse)",
         )
         .bind(self.organization())
-        .bind(app.as_uuid())
-        .bind(&new.host)
-        .bind(new.proxy_key.as_slice())
-        .bind(&new.proxy_networks)
-        .bind(new.refuse_sent_headers)
+        .bind(&apps)
+        .bind(each(new, |(_, new)| new.host.clone()))
+        .bind(each(new, |(_, new)| Vec::from(new.proxy_key)))
+        .bind(each(new, |(_, new)| Json(new.proxy_networks.clone())))
+        .bind(each(new, |(_, new)| new.refuse_sent_headers))
         .execute(self.connection())
         .await
         .map_err(host_taken)?;
-        self.count_change(app).await
+        sqlx::query(
+            "UPDATE oidc_connections c
+            SET redirect_addresses = array_append(array_remove(redirect_addresses, address), address)
+            FROM unnest($2::uuid[], $3::text[]) AS new (app, address)
+            WHERE c.organization_id = $1 AND c.app_id = new.app",
+        )
+        .bind(self.organization())
+        .bind(&apps)
+        .bind(each(new, |(_, new)| back_address(&new.host)))
+        .execute(self.connection())
+        .await?;
+        Ok(())
     }
 
     async fn save_front_check(&mut self, front_check: &FrontCheck) -> Result<()> {

@@ -23,7 +23,7 @@ use crate::Store;
 use crate::apps::read_here;
 use crate::error::{Error, Result, Taken};
 use crate::manage::{
-    Judged, TakingAway, before, group_named, id_and_name, listed, mention, missing, rows_of,
+    Judged, TakingAway, before, each, group_named, id_and_name, listed, mention, missing, rows_of,
 };
 use crate::scope::{InOrganization, Tx};
 
@@ -156,8 +156,9 @@ impl Organizations for Store {
                 let role = tx.app_role(app.id, &Ref::Id(RoleId::from_uuid(id))).await;
                 return Ok((tx, before(role)?));
             }
-            tx.add_app_role(by, app.clone(), id, new).await?;
-            let role = tx.app_role(app.id, &Ref::Id(id)).await?;
+            let of = app.id;
+            tx.add_app_roles(by, &[(app, id, new)]).await?;
+            let role = tx.app_role(of, &Ref::Id(id)).await?;
             Ok((tx, Made::Now(role)))
         })
         .await
@@ -841,17 +842,20 @@ impl Tx<InOrganization> {
             .await
     }
 
-    pub(crate) async fn add_app_role(
+    pub(crate) async fn add_app_roles(
         &mut self,
         by: &Acting,
-        app: Mention<AppId>,
-        id: RoleId,
-        new: &NewAppRole,
+        new: &[(Mention<AppId>, RoleId, &NewAppRole)],
     ) -> Result<()> {
-        self.create_app_role(app.id, id, new).await?;
-        let role = new.name.clone();
-        self.record(by.actor(), &Event::AppRoleAdded { app, role })
-            .await
+        self.create_app_roles(new).await?;
+        for (app, _, new) in new {
+            let event = Event::AppRoleAdded {
+                app: app.clone(),
+                role: new.name.clone(),
+            };
+            self.record(by.actor(), &event).await?;
+        }
+        Ok(())
     }
 
     pub(crate) async fn change_app_role(
@@ -950,16 +954,19 @@ impl Tx<InOrganization> {
         read_role(&row.ok_or(missing(Thing::Role))?)
     }
 
-    async fn create_app_role(&mut self, app: AppId, id: RoleId, new: &NewAppRole) -> Result<()> {
+    async fn create_app_roles(
+        &mut self,
+        new: &[(Mention<AppId>, RoleId, &NewAppRole)],
+    ) -> Result<()> {
         sqlx::query(
             "INSERT INTO roles (organization_id, app_id, id, key, title)
-            VALUES ($1, $2, $3, $4, $5)",
+            SELECT $1, new.* FROM unnest($2::uuid[], $3::uuid[], $4::text[], $5::text[]) AS new",
         )
         .bind(self.organization())
-        .bind(app.as_uuid())
-        .bind(id.as_uuid())
-        .bind(&new.name)
-        .bind(&new.title)
+        .bind(each(new, |(app, ..)| app.id.as_uuid()))
+        .bind(each(new, |(_, id, _)| id.as_uuid()))
+        .bind(each(new, |(.., new)| new.name.clone()))
+        .bind(each(new, |(.., new)| new.title.clone()))
         .execute(self.connection())
         .await?;
         Ok(())

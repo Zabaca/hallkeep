@@ -269,11 +269,16 @@ impl Store {
         let work = &work;
         self.plan_in(by, takes_away, |mut tx| async move {
             let judged = Judged(tx.still_may(by, permission).await?);
-            if !takes_away {
-                return work(tx, ByPlan::Changing(judged)).await;
+            let judged = if takes_away {
+                ByPlan::Taking(TakingAway(judged))
+            } else {
+                ByPlan::Changing(judged)
+            };
+            let (mut tx, done) = work(tx, judged).await?;
+            tx.write_entries().await?;
+            if takes_away {
+                tx.tell_apps_of_ends().await?;
             }
-            let (mut tx, done) = work(tx, ByPlan::Taking(TakingAway(judged))).await?;
-            tx.tell_apps_of_ends().await?;
             Ok((tx, done))
         })
         .await
@@ -347,13 +352,21 @@ impl Tx<InOrganization> {
 /// written down here, so that neither way in can do what the other may not.
 impl Tx<InOrganization> {
     pub(crate) async fn add_app(&mut self, by: &Acting, id: AppId, new: &NewApp) -> Result<App> {
-        self.create_app(id, new).await?;
-        let app = self.app(&Ref::Id(id)).await?;
-        let event = Event::AppAdded {
-            app: app_named(&app),
-        };
-        self.record(by.actor(), &event).await?;
-        Ok(app)
+        self.add_apps(by, &[(id, new)]).await?;
+        self.app(&Ref::Id(id)).await
+    }
+
+    pub(crate) async fn add_apps(&mut self, by: &Acting, new: &[(AppId, &NewApp)]) -> Result<()> {
+        self.create_apps(new).await?;
+        for (id, new) in new {
+            let app = Mention {
+                id: *id,
+                name: new.name.clone(),
+                title: new.title.clone(),
+            };
+            self.record(by.actor(), &Event::AppAdded { app }).await?;
+        }
+        Ok(())
     }
 
     /// Turning it off is taking something away, and needs `taking`.
@@ -378,7 +391,11 @@ impl Tx<InOrganization> {
         if off && taking.is_none() {
             return Err(Error::NotAllowed(NotAllowed::Permission));
         }
-        self.save_app(&becomes, now).await?;
+        self.save_app(&was, &becomes, now).await?;
+        let becomes = App {
+            version: was.version + 1,
+            ..becomes
+        };
         if off {
             // Whoever was given access elsewhere loses it as well. What else was changed is not told
             // there.
@@ -396,7 +413,7 @@ impl Tx<InOrganization> {
             changes,
         };
         self.record(by.actor(), &event).await?;
-        self.app(&Ref::Id(was.id)).await
+        Ok(becomes)
     }
 
     pub(crate) async fn remove_app(
@@ -441,6 +458,11 @@ impl Tx<InOrganization> {
         self.record(by.actor(), &event).await?;
         self.app(&Ref::Id(app.id)).await
     }
+}
+
+/// One column of rows to write.
+pub(crate) fn each<T, V>(rows: &[T], value: impl Fn(&T) -> V) -> Vec<V> {
+    rows.iter().map(value).collect()
 }
 
 /// What was created before can have been removed since.

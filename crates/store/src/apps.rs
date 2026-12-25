@@ -7,10 +7,11 @@ use hallkeep_core::{
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
+use sqlx::types::Json;
 use time::OffsetDateTime;
 
 use crate::error::Result;
-use crate::manage::{id_and_name, listed, mention, missing, rows_of};
+use crate::manage::{each, id_and_name, listed, mention, missing, rows_of};
 use crate::scope::{InOrganization, Tx};
 
 /// $1 is the organization.
@@ -158,58 +159,75 @@ impl Tx<InOrganization> {
         Ok(app)
     }
 
-    /// With its connection, and open to the organization itself. The client id is the app's own.
-    pub(crate) async fn create_app(&mut self, id: AppId, new: &NewApp) -> Result<()> {
+    /// Each with its connection, and open to the organization itself. The client id is the app's own.
+    pub(crate) async fn create_apps(&mut self, new: &[(AppId, &NewApp)]) -> Result<()> {
+        let ids: Vec<_> = new.iter().map(|(id, _)| id.as_uuid()).collect();
+        let new: Vec<_> = new.iter().map(|(_, new)| *new).collect();
         sqlx::query(
             "INSERT INTO apps (organization_id, id, issuer_id, name, title, launch_address)
-            VALUES ($1, $2, (SELECT id FROM issuers ORDER BY id LIMIT 1), $3, $4, $5)",
+            SELECT $1, id, (SELECT id FROM issuers ORDER BY id LIMIT 1), name, title, launch_address
+            FROM unnest($2::uuid[], $3::text[], $4::text[], $5::text[])
+                AS new (id, name, title, launch_address)",
         )
         .bind(self.organization())
-        .bind(id.as_uuid())
-        .bind(&new.name)
-        .bind(&new.title)
-        .bind(&new.launch_address)
+        .bind(&ids)
+        .bind(each(&new, |new| new.name.clone()))
+        .bind(each(&new, |new| new.title.clone()))
+        .bind(each(&new, |new| new.launch_address.clone()))
         .execute(self.connection())
         .await?;
         sqlx::query(
             "INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
-            VALUES ($1, $2, $1)",
+            SELECT $1, unnest($2::uuid[]), $1",
         )
         .bind(self.organization())
-        .bind(id.as_uuid())
+        .bind(&ids)
         .execute(self.connection())
         .await?;
+        // A list of lists has to be even in Postgres, so each of these comes as JSON.
         sqlx::query(
             "INSERT INTO oidc_connections (organization_id, app_id, client_id, client_secret_hash,
                 pkce_required, redirect_addresses, logout_addresses, groups_in_id_token,
                 offline_access, outlasts_sign_out, tell_sign_out_address)
-            VALUES ($1, $2, $2::text, $3, $4, $5, $6, $7, $8, $9, $10)",
+            SELECT $1, id, id::text, secret, pkce,
+                ARRAY(SELECT jsonb_array_elements_text(redirect)),
+                ARRAY(SELECT jsonb_array_elements_text(logout)),
+                groups, offline, outlasts, tell
+            FROM unnest($2::uuid[], $3::bytea[], $4::bool[], $5::jsonb[], $6::jsonb[], $7::bool[],
+                    $8::bool[], $9::bool[], $10::text[])
+                AS new (id, secret, pkce, redirect, logout, groups, offline, outlasts, tell)",
         )
         .bind(self.organization())
-        .bind(id.as_uuid())
-        .bind(new.secret.as_ref().map(<[u8; 32]>::as_slice))
-        .bind(new.pkce_required)
-        .bind(&new.redirect_addresses)
-        .bind(&new.logout_addresses)
-        .bind(new.groups_in_id_token)
-        .bind(new.offline_access)
-        .bind(new.outlasts_sign_out)
-        .bind(&new.tell_sign_out_address)
+        .bind(&ids)
+        .bind(each(&new, |new| new.secret.map(Vec::from)))
+        .bind(each(&new, |new| new.pkce_required))
+        .bind(each(&new, |new| Json(new.redirect_addresses.clone())))
+        .bind(each(&new, |new| Json(new.logout_addresses.clone())))
+        .bind(each(&new, |new| new.groups_in_id_token))
+        .bind(each(&new, |new| new.offline_access))
+        .bind(each(&new, |new| new.outlasts_sign_out))
+        .bind(each(&new, |new| new.tell_sign_out_address.clone()))
         .execute(self.connection())
         .await?;
         Ok(())
     }
 
-    pub(crate) async fn save_app(&mut self, app: &App, now: OffsetDateTime) -> Result<()> {
+    /// The app as it becomes, of which only what differs from what it was is written.
+    pub(crate) async fn save_app(
+        &mut self,
+        was: &App,
+        app: &App,
+        now: OffsetDateTime,
+    ) -> Result<()> {
         // On its own, because an update that names it, changed or not, waits for whoever signs in.
-        let rename =
-            "UPDATE apps SET name = $3 WHERE organization_id = $1 AND id = $2 AND name <> $3";
-        sqlx::query(rename)
-            .bind(self.organization())
-            .bind(app.id.as_uuid())
-            .bind(&app.name)
-            .execute(self.connection())
-            .await?;
+        if app.name != was.name {
+            sqlx::query("UPDATE apps SET name = $3 WHERE organization_id = $1 AND id = $2")
+                .bind(self.organization())
+                .bind(app.id.as_uuid())
+                .bind(&app.name)
+                .execute(self.connection())
+                .await?;
+        }
         sqlx::query(
             "UPDATE apps SET title = $3, version = version + 1, launch_address = $6,
                 disabled_at = CASE WHEN $4 THEN NULL ELSE coalesce(disabled_at, $5) END
@@ -223,6 +241,9 @@ impl Tx<InOrganization> {
         .bind(&app.launch_address)
         .execute(self.connection())
         .await?;
+        if app.oidc == was.oidc {
+            return Ok(());
+        }
         sqlx::query(
             "UPDATE oidc_connections SET pkce_required = $3, redirect_addresses = $4,
                 logout_addresses = $5, groups_in_id_token = $6, offline_access = $7,

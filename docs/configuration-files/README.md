@@ -71,7 +71,8 @@ Give the same secret to the app, and all is ready the moment the plan is applied
 - It is refused as `plan_outdated` when anything that it rests on was changed since, also by another plan. Plan again and read what is different.
 - All of it is done or nothing. If the answer to `apply` is lost, send it again: it says `plan_applied` if it was done.
 - Whether a host or an owner's way to sign in fits is known only when it is applied. It is refused then with the reason, and nothing is done.
-- Whoever ends a key, takes access or removes someone meanwhile goes first. A plan that is in the way of that makes room and answers `database_busy`: apply it again. Every other change in the organization waits until it is done. One that takes longer than 8 seconds is refused as `plan_too_long`; split the file. (200 new apps and 5000 people in 51 groups took between 4 and 5 seconds.)
+- Whoever ends a key, takes access or removes someone meanwhile goes first. A plan that is in the way of that makes room and answers `database_busy`: apply it again. Every other change in the organization waits until it is done. One that takes longer than 8 seconds is refused as `plan_too_long`: apply a part of the file first, without `--allow-remove`, and then the whole file under the same name. (200 new apps and 5000 people in 200 groups took 2.2 seconds, and 2.8 with a database that answers 4 milliseconds later.)
+- A file is at most 1 MiB. A few are worked on at a time, one for each caller and each organization. The others wait up to 5 seconds and are then told `plans_busy`: try again.
 
 Each change has its own entry in the audit log, by whoever applied it and with the plan's id.
 

@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
-use hallkeep_core::{Acting, NotAllowed, OrganizationId, PersonId, PlanFailure, SessionId, Word};
+use hallkeep_core::{
+    Acting, Actor, Event, NotAllowed, OrganizationId, PersonId, PlanFailure, SessionId, Word,
+};
 use sqlx::postgres::PgArguments;
 use sqlx::query::QueryScalar;
 use sqlx::{AssertSqlSafe, Executor, PgConnection, Postgres, Transaction};
@@ -59,6 +61,9 @@ const PLAN_ALONE: Duration = Duration::from_millis(500);
 /// there has this and a little more.
 const PLAN_LONGEST: Duration = Duration::from_secs(8);
 const LOOKS_WHO_WAITS: Duration = Duration::from_millis(20);
+/// How many rows one statement of a plan writes. The database ends a statement before it hears that
+/// whoever sent it has given up.
+pub(crate) const ROWS_AT_ONCE: usize = 1000;
 
 /// The rows of one organization.
 #[derive(Clone, Copy, Debug)]
@@ -230,6 +235,8 @@ pub struct Tx<S> {
     by: Option<(PersonId, Option<SessionId>)>,
     /// On what word it is made, for every entry of the audit log that it writes.
     pub(crate) word: Word,
+    /// What a plan did so far. It is written down in the end: see [`Tx::record`].
+    pub(crate) entries: Vec<(Actor, Event)>,
 }
 
 /// Counts as an open transaction until it is dropped.
@@ -282,6 +289,7 @@ impl<S> Tx<S> {
             open: self.open,
             by: self.by,
             word: self.word,
+            entries: self.entries,
         })
     }
 
@@ -641,6 +649,7 @@ impl Store {
             open: Open::new(&self.open),
             by: None,
             word: Word::default(),
+            entries: Vec::new(),
         })
     }
 }

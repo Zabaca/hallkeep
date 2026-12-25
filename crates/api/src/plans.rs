@@ -38,6 +38,8 @@ pub const NAMES: &[(&str, &str)] = &[("plan", "The id of a plan, from the answer
 const LONGEST_BODY: usize = 2 * LONGEST + 1024 * 1024;
 /// As many as a file can refer to.
 const MOST_SECRETS: usize = 10_000;
+/// What to do with a file that is too much at once.
+const PART_FIRST: &str = "Plan and apply a part of the file first, such as its groups and half of its apps, without allow_remove, and then the whole file under the same name.";
 /// How long a file is read. One that is as long as any may be takes a small part of this.
 const READS_LONGEST: Duration = Duration::from_secs(2);
 
@@ -791,7 +793,7 @@ impl From<PlanFailure> for Problem {
             PlanFailure::TooMuch => Self::new(
                 Code::PlanTooLarge,
                 "What the file asks for is more than Hallkeep works out in one plan, or says in one. Nothing was done.",
-                "Plan and apply a part of the file first, such as its groups and half of its apps, and then the whole file under the same name.",
+                PART_FIRST,
             ),
             PlanFailure::AlreadyApplied(at) => {
                 let at = at.replace_nanosecond(0).unwrap_or(at);
@@ -829,7 +831,7 @@ impl From<PlanFailure> for Problem {
             PlanFailure::TooLong => Self::new(
                 Code::PlanTooLong,
                 "The plan would hold up everyone else in the organization for too long. Nothing of it was done.",
-                "Split the file into several that each set a part, and apply one after the other.",
+                PART_FIRST,
             ),
         }
     }
