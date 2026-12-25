@@ -424,6 +424,9 @@ impl Teller<'_> {
             ));
         }
         notes.extend(self.notes(by_reference, attempt, &cause));
+        // Whose code it was says nothing of who came here.
+        let is_theirs = !attempt.is_some_and(is_of_another_app);
+        let opens = self.found.opens.as_ref().filter(|_| is_theirs);
         let is_about_now = attempt.is_none();
         let outcome = match (&cause, is_about_now) {
             (Cause::Opened, false) => Outcome::Opened,
@@ -434,7 +437,7 @@ impl Teller<'_> {
         Some(Explanation {
             code: cause.code(),
             outcome,
-            title: self.title(outcome, stopped),
+            title: self.title(outcome, stopped, attempt),
             at: attempt.map(|attempt| attempt.at),
             reference: attempt.and_then(|attempt| attempt.reference.clone()),
             app: self
@@ -459,7 +462,7 @@ impl Teller<'_> {
             why,
             mended,
             fix,
-            now: self.found.opens.as_ref().map(|opens| Now {
+            now: opens.map(|opens| Now {
                 opens: opens.is_ok(),
                 roles: opens.iter().flatten().cloned().collect(),
                 reason: opens.as_ref().err().map(Reason::code),
@@ -526,15 +529,34 @@ impl Teller<'_> {
         }
     }
 
-    fn title(&self, outcome: Outcome, stopped: Option<Step>) -> String {
-        let (who, app) = (self.who(), self.app());
+    fn title(
+        &self,
+        outcome: Outcome,
+        stopped: Option<Step>,
+        attempt: Option<&Attempted>,
+    ) -> String {
+        let app = self.app();
+        let is_known = self.found.person.is_some() && !attempt.is_some_and(is_of_another_app);
+        let who = if is_known {
+            self.who()
+        } else {
+            "Someone".to_owned()
+        };
         match outcome {
             Outcome::Opened => format!("{who} opened {app}."),
             Outcome::WouldOpen => format!("{who} can open {app}."),
             Outcome::WouldStop => format!("{who} cannot open {app}."),
             Outcome::Stopped => match stopped {
+                // It is about the app, whoever comes.
+                Some(Step::Request) if !is_known => format!("Nobody gets into {app} this way."),
+                Some(Step::Renewed) if !is_known => {
+                    format!("{} could not go on with a sign-in.", self.the_app())
+                }
                 Some(Step::Renewed) => {
                     format!("{who} was in {app}, and their sign-in there did not go on.")
+                }
+                Some(Step::SignedOut) if !is_known => {
+                    format!("Nobody gets back to {app} from signing out this way.")
                 }
                 Some(Step::SignedOut) => {
                     format!("{who} did not get back to {app} from signing out.")
@@ -684,7 +706,7 @@ impl Teller<'_> {
                     "{the_app} asked for the person who was signed in to it before, and in this browser {them} is signed in."
                 ),
                 RequestFault::WayOfSignIn => format!(
-                    "{the_app} asked for a stronger way to sign in than {them} had used, and {them} could not be asked for it."
+                    "{the_app} asked for a stronger way to sign in than {them} had used, and they could not be asked for it."
                 ),
                 RequestFault::CodeUnknown => {
                     format!(
@@ -692,7 +714,9 @@ impl Teller<'_> {
                     )
                 }
                 RequestFault::CodeOfAnotherApp => {
-                    format!("{the_app} came with a code that was given to another app.")
+                    format!(
+                        "{the_app} came with a code that was given to another app, for a sign-in there."
+                    )
                 }
                 RequestFault::CodeExpired => format!(
                     "{the_app} came for its tokens too late. A code can be exchanged for a minute."
@@ -719,11 +743,13 @@ impl Teller<'_> {
                     "{the_app} came with a refresh token that Hallkeep never gave it, or that is long over."
                 ),
                 RequestFault::RefreshOfAnotherApp => {
-                    format!("{the_app} came with a refresh token that was given to another app.")
+                    format!(
+                        "{the_app} came with a refresh token that was given to another app, for a sign-in there."
+                    )
                 }
-                RequestFault::RefreshExpired => {
-                    format!("The refresh token of {app} was not used for so long that it is over.")
-                }
+                RequestFault::RefreshExpired => format!(
+                    "{who} signed in to {app} longer ago than this organization takes, so {app} gets no new tokens for it."
+                ),
                 RequestFault::RefreshOver => format!(
                     "The sign-in to {app} has ended, as it does when {them} signs out, so it gets no new tokens for it."
                 ),
@@ -1218,7 +1244,8 @@ impl Teller<'_> {
     /// A step before the one where it stopped. Nothing is said of what was not looked at.
     fn step(&self, step: Step, attempt: Option<&Attempted>, cause: &Cause) -> (State, String) {
         let app = self.app();
-        let opened = attempt.and_then(|attempt| attempt.opened.as_ref());
+        let own = attempt.filter(|attempt| !is_of_another_app(attempt));
+        let opened = own.and_then(|attempt| attempt.opened.as_ref());
         // The decision was asked, and got as far as this.
         let was_decided = opened.is_some()
             || matches!(
@@ -1235,7 +1262,7 @@ impl Teller<'_> {
                     "They signed in with {}.",
                     listed(with.iter().map(proof))
                 )),
-                _ if attempt.is_some() && (was_decided || self.found.person.is_some()) => {
+                _ if own.is_some() && (was_decided || self.found.person.is_some()) => {
                     done("They were signed in to Hallkeep.".to_owned())
                 }
                 _ => unknown,
@@ -1255,6 +1282,7 @@ impl Teller<'_> {
             Step::Answered if opened.is_some() => {
                 done(format!("Hallkeep sent them back to {app} with a code."))
             }
+            Step::Fetched if own.is_none() && attempt.is_some() => unknown,
             Step::Fetched => match attempt.map(|attempt| attempt.fetched) {
                 Some(Fetched::Yes) => done(format!(
                     "{} exchanged the code for its tokens.",
@@ -1322,19 +1350,13 @@ impl Teller<'_> {
                         }
                 )
             });
-            notes.push(if is_someones {
-                Note::new(
+            if is_someones {
+                notes.push(Note::new(
                     "person_not_told",
                     "They did not come through this organization, so it is not told who they are.",
                     "Ask them which organization they belong to. Its admins find them under the same reference.",
-                )
-            } else {
-                Note::new(
-                    "person_not_known",
-                    format!("Nobody knows who it was, because {app} was stopped before that. It happens to everyone who opens it in this way."),
-                    "Nobody has to be asked. It is about the app.",
-                )
-            });
+                ));
+            }
         }
         if by_reference {
             return notes;
@@ -1397,6 +1419,19 @@ fn elsewhere(who: WhoFixes, detail: impl Into<String>) -> Fix {
         yours: false,
         requests: Vec::new(),
     }
+}
+
+/// Whether the sign-in that it is about was one to another app, whose code or token this one sent.
+fn is_of_another_app(attempt: &Attempted) -> bool {
+    matches!(
+        attempt.event,
+        Event::AppRequestRefused {
+            why: RequestFault::CodeOfAnotherApp
+                | RequestFault::RefreshOfAnotherApp
+                | RequestFault::TokenOfAnotherApp,
+            ..
+        }
+    )
 }
 
 /// What the app sent that was wrong, when it sent something.

@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::Command;
 
-use hallkeep_core::{Reason, RequestFault, SecondStep};
+use hallkeep_core::{Missing, OrganizationId, Reason, RequestFault};
 
 use super::ended::{OFFLINE, connect_offline};
 use super::*;
@@ -441,7 +441,7 @@ fn expected(why: RequestFault) -> (&'static str, bool, &'static [&'static str]) 
         RequestFault::RefreshNotAllowed => ("admin", true, &["--offline-access true"]),
         RequestFault::RefreshUnknown => ("app_keeper", false, &["never gave it"]),
         RequestFault::RefreshOfAnotherApp => ("app_keeper", false, &["given to another app"]),
-        RequestFault::RefreshExpired => ("person", false, &["not used for so long"]),
+        RequestFault::RefreshExpired => ("person", false, &["longer ago than"]),
         RequestFault::RefreshOver => ("person", false, &["has ended"]),
         RequestFault::RefreshScope => ("app_keeper", false, &["asked for more"]),
         RequestFault::TokenOfAnotherApp => ("app_keeper", false, &["given to another app"]),
@@ -564,4 +564,303 @@ async fn a_token_that_came_twice_and_a_code_nobody_fetched_are_explained() {
         .does_it_right(RequestFault::CodeUnknown, &Value::Null)
         .await;
     assert_eq!(world.helper.explain(asked).code(), "opened");
+}
+
+const ROBIN: &str = "--person robin@example.com --app wiki";
+
+/// One of each reason that the decision has. `World::is_refused` does not compile without a new one.
+fn reasons() -> [Reason; 9] {
+    [
+        Reason::Disabled,
+        Reason::AppOff,
+        Reason::NotAMember,
+        Reason::Ended,
+        Reason::NoAccess,
+        Reason::ProofMissing(Missing::SignIn),
+        Reason::ProofMissing(Missing::AnotherWay),
+        Reason::ProofMissing(Missing::Method(BTreeSet::new())),
+        Reason::ProofMissing(Missing::SecondStep),
+    ]
+}
+
+impl World {
+    async fn run(&self, sql: &str) {
+        self.server.database.run(sql).await;
+    }
+
+    async fn own_organization(&self) -> String {
+        let own = "SELECT id FROM organizations WHERE name <> 'southwind'";
+        self.server.database.value(own).await
+    }
+
+    /// The first person in a browser of their own, signed in by this alone.
+    async fn signed_in_by(&self, by: SignedInBy) -> Browser {
+        let person = "SELECT id FROM people WHERE name = 'Robin Vega'";
+        let person = self.server.database.value(person).await.parse().unwrap();
+        let token = RandomToken::new(TokenKind::Session).unwrap();
+        let (hash, now) = (*token.hash().as_bytes(), OffsetDateTime::now_utc());
+        let person = PersonId::from_uuid(person);
+        let started = self.server.store.start_session(person, by, hash, now);
+        started.await.unwrap().unwrap();
+        let mut browser = self.server.browser();
+        let cookie = token.expose().to_owned();
+        browser.cookies.insert(SESSION.to_owned(), cookie);
+        browser
+    }
+
+    /// Opens the app in a browser, and gives the page that says no.
+    async fn sees_no(&self, browser: &mut Browser) -> Page {
+        let to = browser.get(&self.wiki.asking(&[])).await.onward();
+        assert!(to.starts_with("/no-access?"), "{to}");
+        browser.get(&to).await
+    }
+
+    /// Has the first person refused for this reason, and gives what they or the app were shown.
+    async fn is_refused(&mut self, reason: &Reason) -> Page {
+        let mut browser = self.browser.clone();
+        match reason {
+            // It ends all that they had open, and is told once they show that it is them.
+            Reason::Disabled => {
+                self.run("UPDATE people SET disabled_at = now() WHERE name = 'Robin Vega'")
+                    .await;
+                let mut browser = self.server.browser();
+                browser.sign_in("/sign-in", &mut self.passkey).await
+            }
+            Reason::AppOff => {
+                self.helper.good("hallkeep app change wiki --enabled false");
+                self.sees_no(&mut browser).await
+            }
+            Reason::NotAMember => {
+                let own = self.own_organization().await;
+                self.helper
+                    .good(&format!("hallkeep app close wiki --to {own}"));
+                self.sees_no(&mut browser).await
+            }
+            Reason::Ended => {
+                self.run("UPDATE memberships SET ended_at = now() WHERE name = 'Robin Vega'")
+                    .await;
+                self.sees_no(&mut browser).await
+            }
+            Reason::NoAccess => {
+                self.run("DELETE FROM access").await;
+                self.sees_no(&mut browser).await
+            }
+            Reason::ProofMissing(missing) => match missing {
+                // Someone who comes themselves is asked to sign in again. An app that renews its
+                // tokens is told, once the organization takes only a sign-in of the last hour.
+                Missing::SignIn => {
+                    let tokens = self.tokens().await;
+                    self.run(
+                        r#"UPDATE organizations SET rules = '{"longest_hours": 1}';
+                        SET LOCAL session_replication_role = replica;
+                        UPDATE app_sessions SET auth_time = now() - interval '2 hours'"#,
+                    )
+                    .await;
+                    self.refresh(&tokens, &[]).await
+                }
+                // They belong to a second organization, and come through its login to an app that is
+                // open to the first alone.
+                Missing::AnotherWay => {
+                    let south = second_organization(&self.server, &self.wiki).await;
+                    self.helper
+                        .good(&format!("hallkeep app close wiki --to {south}"));
+                    let south = OrganizationId::from_uuid(south.parse().unwrap());
+                    let mut browser = self.signed_in_by(SignedInBy::OutsideLogin(south)).await;
+                    self.sees_no(&mut browser).await
+                }
+                Missing::Method(_) => {
+                    let mut browser = self.signed_in_by(SignedInBy::EmailCode).await;
+                    self.sees_no(&mut browser).await
+                }
+                Missing::SecondStep => {
+                    let mut browser = self.signed_in_by(SignedInBy::Password).await;
+                    self.sees_no(&mut browser).await
+                }
+            },
+        }
+    }
+}
+
+/// The Done line of the ticket for what the decision says no to.
+#[tokio::test]
+async fn each_reason_of_the_decision_is_explained_and_the_fix_mends_it() {
+    for reason in reasons() {
+        println!("== {}", reason.code());
+        let mut world = World::new().await;
+        let page = world.is_refused(&reason).await;
+        let reference = reference_in(&page).unwrap_or_else(|| panic!("{reason:?}: {}", page.body));
+        let told = |told: &Told, who: &str, says: &[&str]| {
+            assert_eq!((told.code(), told.who_mends()), (reason.code(), who));
+            told.has(says);
+        };
+        let explains = || world.helper.explain(&reference);
+        // In no organization's log: they are told of nobody that somebody is disabled everywhere, nor
+        // that they came through the login of another (ADR 0002).
+        let is_told_to_nobody = || {
+            let (good, said) = world.helper.types(&format!("hallkeep explain {reference}"));
+            assert!(!good && said.contains("[sign_in_not_found]"), "{said}");
+            assert!(
+                said.contains("give the reference to whoever runs Hallkeep"),
+                "{said}"
+            );
+            let asked = world.helper.explain(ROBIN);
+            assert!(
+                !asked.said.contains(&reference) && !asked.json.to_string().contains(reason.code())
+            );
+            assert_eq!(asked.json["now"]["opens"], true);
+            asked.has(&[
+                "disabled in the whole Hallkeep",
+                "ask for the reference on it",
+            ]);
+        };
+        match &reason {
+            Reason::Disabled => {
+                is_told_to_nobody();
+                world.run("UPDATE people SET disabled_at = NULL").await;
+            }
+            Reason::AppOff => {
+                told(
+                    &explains(),
+                    "admin",
+                    &["turned off", "app change wiki --enabled true"],
+                );
+                let asked = world.helper.explain(ROBIN);
+                told(&asked, "admin", &["Robin Vega cannot open Wiki"]);
+                world.helper.mends(&asked);
+                assert_eq!(explains().json["mended"], true);
+            }
+            Reason::NotAMember => {
+                let of_someone = explains();
+                told(
+                    &of_someone,
+                    "admin",
+                    &["offer make wiki --to TO", "not told who they are"],
+                );
+                assert_eq!(of_someone.json["person"], Value::Null);
+                let asked = world.helper.explain(ROBIN);
+                told(
+                    &asked,
+                    "admin",
+                    &["not open to the people", "offer accept OFFER"],
+                );
+                world.helper.mends(&asked);
+                // What was given went with it when the app was closed.
+                let next = world.helper.explain(ROBIN);
+                assert_eq!(next.code(), "no_access");
+                world.helper.mends(&next);
+            }
+            Reason::Ended => {
+                told(
+                    &explains(),
+                    "admin",
+                    &["membership of Robin Vega", "invite them again"],
+                );
+                assert_eq!(world.helper.explain(ROBIN).code(), reason.code());
+                // Joining again is ticket 13's, and the database lets nothing else do it.
+                world
+                    .run(
+                        "SET LOCAL session_replication_role = replica;
+                        UPDATE memberships SET ended_at = NULL",
+                    )
+                    .await;
+                // What was given went with the membership, and that is what stands in the way now.
+                let next = explains();
+                assert_eq!(next.json["mended"], false);
+                next.has(&[
+                    "As things are now it would stop at something else",
+                    "access grant",
+                ]);
+                world.helper.mends(&next);
+                assert_eq!(explains().json["mended"], true);
+            }
+            Reason::NoAccess => {
+                let explained = explains();
+                told(
+                    &explained,
+                    "admin",
+                    &[
+                        "Neither Robin Vega nor a group",
+                        "access grant --app wiki --person",
+                    ],
+                );
+                assert_eq!(
+                    explained.steps(),
+                    [
+                        ("request", "done"),
+                        ("signed_in", "done"),
+                        ("app", "done"),
+                        ("membership", "done"),
+                        ("access", "stopped")
+                    ]
+                );
+                world.helper.mends(&explained);
+                let after = explains();
+                assert_eq!(
+                    (&after.json["mended"], after.who_mends()),
+                    (&json!(true), "person")
+                );
+                after.has(&["open the app again"]);
+            }
+            Reason::ProofMissing(missing) => {
+                match missing {
+                    Missing::AnotherWay => is_told_to_nobody(),
+                    Missing::SignIn => told(&explains(), "person", &["longer ago than", "sign in"]),
+                    Missing::Method(_) => told(
+                        &explains(),
+                        "person",
+                        &[
+                            "sign in with a passkey",
+                            "choose to sign in as someone else",
+                        ],
+                    ),
+                    Missing::SecondStep => {
+                        told(&explains(), "person", &["second step", "with a passkey"])
+                    }
+                }
+                let mut again = world.elsewhere().await;
+                world.wiki.code(&again.get(&world.wiki.asking(&[])).await);
+                continue;
+            }
+        }
+        // The same person in the same browser. Whoever was disabled signs in anew.
+        let mut browser = match reason {
+            Reason::Disabled => world.elsewhere().await,
+            _ => world.browser.clone(),
+        };
+        let code = world.wiki.code(&browser.get(&world.wiki.asking(&[])).await);
+        world.wiki.tokens(&world.server, &code).await;
+        let last = world.helper.explain(ROBIN);
+        assert_eq!(
+            (last.code(), &last.json["now"]["opens"]),
+            ("opened", &json!(true))
+        );
+    }
+}
+
+/// When it is the rules that nobody can meet, nobody gets in, and signing in again would not help.
+#[tokio::test]
+async fn rules_that_nobody_can_meet_are_the_organizations_to_mend() {
+    let mut world = World::new().await;
+    world
+        .run(r#"UPDATE organizations SET rules = '{"methods": "all", "idle_minutes": 5}'"#)
+        .await;
+    let told = world.helper.explain(ROBIN);
+    assert_eq!(
+        (told.who_mends(), &told.json["outcome"]),
+        ("admin", &json!("would_stop"))
+    );
+    told.has(&[
+        "Nobody can meet the sign-in rules",
+        "hallkeep rules change ",
+        "--method passkey",
+    ]);
+    let page = world
+        .browser
+        .clone()
+        .get(&world.wiki.asking(&[("prompt", "none")]))
+        .await;
+    let told = world.helper.explain(&reference_in(&page).unwrap());
+    assert_eq!(told.who_mends(), "admin");
+    world.helper.mends(&told);
+    world.does_it_right(RequestFault::Scope, &Value::Null).await;
 }

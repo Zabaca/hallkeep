@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::place::Place;
 use crate::problem::with_commands;
-use crate::run::{Done, Said, named, person_id};
+use crate::run::{Done, Said, named, person_among};
 use crate::server::{Ask, Server};
 use crate::shown::{clean, flag, items, text, time};
 
@@ -50,7 +50,8 @@ pub async fn run(server: &Server, command: &Explain) -> Done {
         ..
     } = command;
     let person = match person {
-        Some(person) => Some(person_id(server, person).await?),
+        // Whoever has left is one of those who cannot get in.
+        Some(person) => Some(person_among(server, person, true).await?),
         None => None,
     };
     let app = app.as_deref().map(named).transpose()?;
@@ -79,7 +80,18 @@ fn explained(said: &Value) -> String {
         });
     }
     lines.push(String::new());
-    for step in items(said, "/steps") {
+    let steps = items(said, "/steps");
+    let is_unknown = |step: &Value| text(step, "/state") == "unknown";
+    let is_said_once = steps.iter().filter(|step| is_unknown(step)).count() > 2;
+    let mut unknown = 0;
+    for step in steps {
+        if is_unknown(step) && is_said_once {
+            unknown += 1;
+            if unknown == 1 {
+                lines.push(format!("  {:STATE$}What came then is not known.", "?"));
+            }
+            continue;
+        }
         let state = match text(step, "/state").as_str() {
             "done" => "done",
             "stopped" => "STOPPED",
@@ -97,7 +109,7 @@ fn explained(said: &Value) -> String {
         lines.extend(side_by_side(compared));
     }
     let told = text(said, "/told_app/detail");
-    if !told.is_empty() {
+    if !told.is_empty() && !text(said, "/fix/detail").contains(&told) {
         lines.push(format!(
             "\nThe app was told: {}: {told}",
             text(said, "/told_app/error")
