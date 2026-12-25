@@ -3,11 +3,12 @@
 //! all this in `hallkeep`.
 
 use hallkeep_core::{
-    AppChange, At, EntryFilter, Failure, GroupChange, Management, Method, NewKey,
+    AppChange, At, EntryFilter, Failure, GroupChange, MOST_WAYS, Management, Method, NewKey,
     OrganizationFailure, Organizations, Page, RulesChange, Sessions, SignedInBy, Spot,
     WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedOrganization,
     WantedRole, WantedRules, Who, decide_key,
 };
+use sqlx::{AssertSqlSafe, Executor};
 use tokio::task::JoinSet;
 
 use super::*;
@@ -36,6 +37,210 @@ fn file(name: &str) -> Wanted {
         allow_remove: true,
         ..Wanted::default()
     }
+}
+
+/// Whoever a plan takes the last way in from is signed out of the app, at once and however many ways it
+/// takes, and the app is told. Whoever has another way in at the end stays signed in.
+#[tokio::test]
+async fn whoever_loses_an_app_by_a_plan_is_signed_out_and_the_app_is_told() {
+    let to = |to: Holder<Who, String>| WantedAccess {
+        to,
+        ..access("", Some("editor"))
+    };
+    let staff = || access("staff", Some("editor"));
+    // `admin` has the app by themselves, `member` and `shared` through the group.
+    for case in 0..10 {
+        let fixture = unmanaged().await;
+        let (database, a) = (&fixture.database, &fixture.a);
+        let used = "UPDATE auth_codes SET used_at = now() WHERE used_at IS NULL;
+            UPDATE oidc_connections SET tell_sign_out_address = 'https://wiki.example.com/out'";
+        database.run(used).await;
+        let a_way_of_their_own = format!(
+            "INSERT INTO access (id, organization_id, app_id, membership_id)
+            VALUES (gen_random_uuid(), '{}', '{}', '{}')",
+            a.organization,
+            a.app,
+            a.member.membership.as_uuid()
+        );
+        let set_by_file = |kind: &str, id: Uuid| {
+            format!(
+                "INSERT INTO managed (organization_id, kind, object_id, file)
+                VALUES ('{}', '{kind}', '{id}', 'a.toml')",
+                a.organization
+            )
+        };
+        let members = |of: &[MembershipId]| WantedGroup {
+            members: Some(of.iter().map(|id| at(Who::Id(*id))).collect()),
+            ..group("staff")
+        };
+        let who_opens = |access: Vec<WantedAccess>| WantedApp {
+            access: Some(access),
+            ..app("wiki")
+        };
+        let (before, wanted, out) = match case {
+            0 => (
+                String::new(),
+                of_app(who_opens(vec![])),
+                "admin member shared",
+            ),
+            1 => (String::new(), of_group(members(&[])), "member shared"),
+            // Both ways of one person in one plan, and one of two.
+            2 => {
+                let wanted = Wanted {
+                    groups: vec![members(&[a.shared.membership])],
+                    ..of_app(who_opens(vec![staff()]))
+                };
+                (a_way_of_their_own, wanted, "admin member")
+            }
+            3 => (a_way_of_their_own, of_group(members(&[])), "shared"),
+            // Another way in place of the one that goes.
+            4 => {
+                let night = WantedGroup {
+                    title: some("Night"),
+                    members: Some(vec![at(Who::Id(a.member.membership))]),
+                    ..group("night")
+                };
+                let wanted = Wanted {
+                    groups: vec![night],
+                    ..of_app(who_opens(vec![access("night", Some("editor"))]))
+                };
+                (String::new(), wanted, "admin shared")
+            }
+            // The same people with another role.
+            5 => {
+                let admin = to(Holder::Person(Who::Id(a.admin.membership)));
+                let access = [staff(), admin].map(|one| WantedAccess { role: None, ..one });
+                (String::new(), of_app(who_opens(access.into())), "")
+            }
+            6 => {
+                let none = WantedApp {
+                    roles: Some(vec![]),
+                    ..app("wiki")
+                };
+                (String::new(), of_app(none), "admin member shared")
+            }
+            7 => {
+                let group = set_by_file("group", a.group.as_uuid());
+                (group, file("a.toml"), "member shared")
+            }
+            8 => {
+                let app = set_by_file("app", a.app.as_uuid());
+                (app, file("a.toml"), "admin member shared")
+            }
+            _ => {
+                let off = WantedApp {
+                    enabled: Some(false),
+                    ..app("wiki")
+                };
+                (String::new(), of_app(off), "admin member shared")
+            }
+        };
+        database.run(before).await;
+        let made = plan(&fixture, &wanted).await;
+        let by = Acting::operator(a.organization);
+        let applied = fixture.store.apply_plan(&by, made.id, now()).await;
+        assert!(applied.is_ok(), "{case}: {applied:?}");
+        let names = |from: &str| {
+            format!(
+                "SELECT coalesce(string_agg(m.name, ' ' ORDER BY m.name), '')
+                FROM app_sessions s JOIN memberships m ON m.id = s.membership_id {from}
+                    AND s.app_id = '{}' AND m.ended_at IS NULL",
+                a.app
+            )
+        };
+        let over = names("WHERE sign_in_is_over(s)");
+        assert_eq!(database.value(over).await, out, "{case}: signed out");
+        fixture.write_ends().await;
+        let told = "JOIN jobs j ON j.data ->> 'sign_in' = s.sid::text
+            WHERE j.kind = 'tell_signed_out'";
+        assert_eq!(database.value(names(told)).await, out, "{case}: told");
+    }
+}
+
+/// A sign-in that begins looks at the ways in one after the other, and the same ones go in a plan. Neither
+/// waits for the other for good, and none begins by a way that is gone.
+#[tokio::test]
+async fn nobody_comes_in_by_what_a_plan_takes() {
+    let fixture = unmanaged().await;
+    let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+    let none = Wanted {
+        groups: vec![WantedGroup {
+            members: Some(vec![]),
+            ..group("staff")
+        }],
+        ..of_app(WantedApp {
+            roles: Some(vec![]),
+            access: Some(vec![]),
+            ..app("wiki")
+        })
+    };
+    let made = plan(&fixture, &none).await;
+    let begins = format!(
+        "INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
+            session_id, issuer_id, auth_time, methods)
+        SELECT gen_random_uuid(), organization_id, app_id, membership_id, person_id, session_id,
+            issuer_id, auth_time, methods FROM app_sessions WHERE id = '{}'",
+        a.member.app_session
+    );
+    // One that has begun and is not saved yet.
+    let mut beginning = database.superuser().await;
+    let begun = AssertSqlSafe(format!("BEGIN; {begins}"));
+    beginning.execute(begun).await.unwrap();
+    let by = Acting::operator(a.organization);
+    let applies = store.apply_plan(&by, made.id, now());
+    let saves = async {
+        database.until_one_waits().await;
+        beginning.execute("COMMIT").await.unwrap();
+    };
+    let (applied, ()) = tokio::join!(applies, saves);
+    applied.unwrap();
+    let open = format!(
+        "SELECT count(*) FROM app_sessions s WHERE NOT sign_in_is_over(s) AND app_id = '{}'",
+        a.app
+    );
+    assert_eq!(database.value(open).await, "0");
+    let late = beginning.execute(AssertSqlSafe(begins)).await;
+    let late = late.unwrap_err();
+    assert!(late.to_string().contains("no access"), "{late}");
+}
+
+/// Each way that goes has a lock until the plan is done, and the database has only so many for all.
+#[tokio::test]
+async fn a_plan_takes_only_so_much_away() {
+    let fixture = unmanaged().await;
+    let (database, a) = (&fixture.database, &fixture.a);
+    let many = format!(
+        "WITH people AS (
+            INSERT INTO people (id, name) SELECT gen_random_uuid(), 'many ' || n
+            FROM generate_series(1, {MOST_WAYS} - 1) n RETURNING id, name),
+        members AS (
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+            SELECT gen_random_uuid(), '{}', id, name, 'many@example.com' FROM people RETURNING organization_id, id)
+        INSERT INTO group_members (organization_id, group_id, membership_id)
+            SELECT organization_id, '{}', id FROM members",
+        a.organization,
+        a.group.as_uuid()
+    );
+    database
+        .run(format!("SET session_replication_role = replica; {many}"))
+        .await;
+    let staff = |of: &[MembershipId]| {
+        of_group(WantedGroup {
+            members: Some(of.iter().map(|id| at(Who::Id(*id))).collect()),
+            ..group("staff")
+        })
+    };
+    let by = Acting::operator(a.organization);
+    let all = fixture.store.make_plan(&by, &staff(&[]), now()).await;
+    let too_much = PlanFailure::TakesTooMuch(MOST_WAYS + 1);
+    assert_eq!(all.err(), Some(too_much.into()));
+    let made = plan(&fixture, &staff(&[a.member.membership])).await;
+    fixture.store.apply_plan(&by, made.id, now()).await.unwrap();
+    let left = format!(
+        "SELECT count(*) FROM group_members WHERE group_id = '{}'",
+        a.group.as_uuid()
+    );
+    assert_eq!(database.value(left).await, "1");
 }
 
 fn group(name: &str) -> WantedGroup {
@@ -135,7 +340,7 @@ pub(crate) async fn every_change(walk: &mut Walk<'_>) {
         ..app("new")
     };
     // None of them needs one before it, since not all are made in every one of these walks.
-    let plans: [(&'static str, Wanted); 21] = [
+    let plans: [(&'static str, Wanted); 23] = [
         (
             "apply_plan settings",
             Wanted {
@@ -254,6 +459,13 @@ pub(crate) async fn every_change(walk: &mut Walk<'_>) {
             roles(&[(Admin, &[side.admin.membership]), (Helper, &[])]),
         ),
         (
+            "apply_plan removes a role in an app",
+            of_app(WantedApp {
+                roles: Some(Vec::new()),
+                ..app("wiki")
+            }),
+        ),
+        (
             "apply_plan turns an app off",
             of_app(WantedApp {
                 enabled: Some(false),
@@ -262,7 +474,24 @@ pub(crate) async fn every_change(walk: &mut Walk<'_>) {
         ),
         ("apply_plan ends a front check", of_app(app("wiki"))),
         ("apply_plan removes a group", file("a.toml")),
+        ("apply_plan removes an app", file("a.toml")),
     ];
+    // Someone has the app again, through the group and by themselves, whatever was taken above.
+    let (organization, app, staff) = (side.organization, side.app, side.group.as_uuid());
+    let role = format!("(SELECT id FROM roles WHERE app_id = '{app}' AND key = 'editor')");
+    let again = format!(
+        "DELETE FROM access WHERE organization_id = '{organization}' AND app_id = '{app}';
+        DELETE FROM roles WHERE app_id = '{app}' AND key <> 'editor';
+        INSERT INTO group_members (organization_id, group_id, membership_id)
+            SELECT organization_id, id, '{member}' FROM groups WHERE id = '{staff}'
+            ON CONFLICT DO NOTHING;
+        INSERT INTO access (id, organization_id, app_id, group_id, role_id)
+            SELECT gen_random_uuid(), organization_id, '{app}', id, {role}
+            FROM groups WHERE id = '{staff}';
+        INSERT INTO access (id, organization_id, app_id, membership_id, role_id)
+            VALUES (gen_random_uuid(), '{organization}', '{app}', '{}', {role})",
+        side.admin.membership.as_uuid(),
+    );
     for (name, wanted) in plans {
         let mark = |kind: &str, id: Uuid| {
             format!(
@@ -279,17 +508,26 @@ pub(crate) async fn every_change(walk: &mut Walk<'_>) {
             }
             "apply_plan removes a group" => {
                 let mark = mark("group", side.group.as_uuid());
-                fixture.database.run(mark).await;
+                let on = "UPDATE apps SET disabled_at = NULL";
+                walk.prepare(format!("{mark}; {on}; {again}")).await;
             }
-            // What was given above, if it was.
-            "apply_plan takes access" => {
-                let given = "DELETE FROM access WHERE role_id IS NULL";
-                fixture.database.run(given).await;
+            "apply_plan removes an app" => {
+                let mark = mark("app", side.app.as_uuid());
+                walk.prepare(format!("{mark}; {again}")).await;
             }
-            "apply_plan takes a member" => {
+            "apply_plan removes a role in an app" => {
+                walk.prepare(again.clone()).await;
+            }
+            "apply_plan turns an app off" => walk.prepare(again.clone()).await,
+            // What was given above, if it was. So the admin has the app by themselves alone, and then
+            // not at all.
+            "apply_plan takes access" | "apply_plan takes a member" => {
                 let admin = side.admin.membership;
-                let added = format!("DELETE FROM group_members WHERE membership_id = '{admin}'");
-                fixture.database.run(added).await;
+                let given = format!(
+                    "DELETE FROM access WHERE role_id IS NULL;
+                    DELETE FROM group_members WHERE membership_id = '{admin}'"
+                );
+                walk.prepare(given).await;
             }
             "apply_plan takes a role" => {
                 let give = format!(

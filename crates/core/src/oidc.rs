@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::{
     AccessStorage, AppId, AppSessionId, Event, Granted, Mention, OrganizationId, PersonId,
-    RequestId,
+    RequestId, SessionId,
 };
 
 /// The addresses under an issuer. Only the first is the standard's. The others are in what it answers,
@@ -22,6 +22,8 @@ pub struct OidcAddresses {
     pub userinfo: String,
     pub keys: String,
     pub sign_out: String,
+    pub revocation: String,
+    pub introspection: String,
 }
 
 impl OidcAddresses {
@@ -31,6 +33,8 @@ impl OidcAddresses {
     pub const USERINFO: &str = "/oauth/userinfo";
     pub const KEYS: &str = "/oauth/keys";
     pub const SIGN_OUT: &str = "/oauth/sign-out";
+    pub const REVOCATION: &str = "/oauth/revoke";
+    pub const INTROSPECTION: &str = "/oauth/introspect";
 
     /// `issuer` is the stored one, which has no slash at the end.
     pub fn of(issuer: &str) -> Self {
@@ -42,6 +46,8 @@ impl OidcAddresses {
             userinfo: at(Self::USERINFO),
             keys: at(Self::KEYS),
             sign_out: at(Self::SIGN_OUT),
+            revocation: at(Self::REVOCATION),
+            introspection: at(Self::INTROSPECTION),
         }
     }
 }
@@ -57,7 +63,11 @@ pub struct ConnectedApp {
     pub secret: Option<[u8; 32]>,
     pub pkce_required: bool,
     pub redirect_addresses: Vec<String>,
+    /// Where someone may be sent back to who signed out by way of the app.
+    pub logout_addresses: Vec<String>,
     pub groups_in_id_token: bool,
+    /// Whether it gets a refresh token when it asks for the scope `offline_access`.
+    pub offline_access: bool,
 }
 
 /// The names of the claims an app is to get in each place.
@@ -90,6 +100,10 @@ pub enum CodeIssued {
     SessionOver,
     /// The pending request was answered already.
     RequestOver,
+    /// What let them in was taken away in that moment: the app was removed or closed to their
+    /// organization, or their membership ended. Nothing was kept, and the decision asked again says
+    /// which it is.
+    Changed,
 }
 
 /// The sign-in to an app that a code is for.
@@ -102,18 +116,24 @@ pub struct CodeOf {
     pub sid: Uuid,
 }
 
-/// A code as it is stored, once it is used up. What was sent with it is still to be held against it.
+/// A sign-in to an app with what the app was given for it, which each token for it is made of.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CodeRow {
+pub struct AppSignIn {
     pub of: CodeOf,
     pub app_session: AppSessionId,
     /// Read in the same moment.
     pub profile: Profile,
+    pub scopes: Vec<String>,
+    pub claims: ClaimsAsked,
+}
+
+/// A code as it is stored, once it is used up. What was sent with it is still to be held against it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CodeRow {
+    pub sign_in: AppSignIn,
     pub redirect_address: String,
     pub code_challenge: Option<String>,
     pub nonce: Option<String>,
-    pub scopes: Vec<String>,
-    pub claims: ClaimsAsked,
 }
 
 /// What came of [`Connections::take_code`].
@@ -128,6 +148,16 @@ pub enum CodeTaken {
     Used(CodeOf),
     /// The sign-in that it was for had ended before.
     Over(CodeOf),
+}
+
+/// A sign-in to an app that was found by what the app knows it by, over or not.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KnownSignIn {
+    pub person: PersonId,
+    pub app_session: AppSessionId,
+    /// The session that it hangs on, or hung on when it ended. None when that is gone.
+    pub session: Option<SessionId>,
+    pub profile: Profile,
 }
 
 /// What an app can be told of a person beside their groups and roles.
@@ -190,7 +220,7 @@ pub trait Connections: AccessStorage {
         &self,
         sid: Uuid,
         owner: OrganizationId,
-    ) -> impl Future<Output = Result<Option<(PersonId, AppSessionId, Profile)>, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Option<KnownSignIn>, Self::Error>> + Send;
 
     /// `owner` is the organization that the app belongs to.
     fn profile(
@@ -199,9 +229,9 @@ pub trait Connections: AccessStorage {
         owner: OrganizationId,
     ) -> impl Future<Output = Result<Profile, Self::Error>> + Send;
 
-    /// Writes down an [`Event::AppRequestRefused`], in the log of the app's owner, or where the app
-    /// is not known, in no organization's. `person` is named in it if the owner knows them as a
-    /// member.
+    /// Writes down an [`Event::AppRequestRefused`] or an [`Event::RefreshReplayed`], in the log of the
+    /// app's owner, or where the app is not known, in no organization's. `person` is named in it if
+    /// the owner knows them as a member.
     fn app_request_refused(
         &self,
         owner: Option<OrganizationId>,
@@ -226,6 +256,8 @@ mod tests {
             userinfo: "https://login.example.com/oauth/userinfo".to_owned(),
             keys: "https://login.example.com/oauth/keys".to_owned(),
             sign_out: "https://login.example.com/oauth/sign-out".to_owned(),
+            revocation: "https://login.example.com/oauth/revoke".to_owned(),
+            introspection: "https://login.example.com/oauth/introspect".to_owned(),
         };
         assert_eq!(made, expected);
     }

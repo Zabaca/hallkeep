@@ -6,8 +6,8 @@ use std::time::Duration;
 use axum::http::{HeaderValue, Method};
 use hallkeep_config::{Faults, File, Kept, LONGEST, LONGEST_NAME, SecretKind, SecretRef};
 use hallkeep_core::{
-    AccessId, AppId, Effort, Failure, GroupId, Permission, Plan, PlanEntry, PlanFailure, PlanId,
-    Pointed, Ref, Role, Thing, Wanted,
+    AccessId, AppId, Effort, Failure, GroupId, MOST_WAYS, Permission, Plan, PlanEntry, PlanFailure,
+    PlanId, Pointed, Ref, Role, Thing, Wanted,
 };
 use hallkeep_keys::{RandomToken, TokenKind};
 use serde::Serialize;
@@ -860,6 +860,13 @@ impl From<PlanFailure> for Problem {
                 Code::PlanTooLarge,
                 "What the file asks for is more than Hallkeep works out in one plan, or says in one. Nothing was done.",
                 PART_FIRST,
+            ),
+            PlanFailure::TakesTooMuch(ways) => Self::new(
+                Code::PlanTooLarge,
+                format!(
+                    "The file takes away {ways} grants, places in groups, groups and roles in apps, and one plan takes at most {MOST_WAYS}. Nothing was done."
+                ),
+                "Take away a part of them first: leave the others in the file, plan and apply it, and then the next part. A whole group counts once, however many are in it, and an app that goes does not count.",
             ),
             PlanFailure::AlreadyApplied(at) => {
                 let at = at.replace_nanosecond(0).unwrap_or(at);

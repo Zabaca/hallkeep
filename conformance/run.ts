@@ -3,7 +3,16 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import expected from "./expected.json";
-import { addApps, go, ISSUER, openBrowser, type Shown, SUITE, setUp } from "./hallkeep.ts";
+import {
+  addApps,
+  go,
+  ISSUER,
+  openBrowser,
+  type Shown,
+  SUITE,
+  setUp,
+  tellSignOut,
+} from "./hallkeep.ts";
 import { type Expected, judge, type Ran } from "./judge.ts";
 import * as suite from "./suite.ts";
 
@@ -13,8 +22,18 @@ const PLANS = [
     name: "oidcc-basic-certification-test-plan",
     variant: { server_metadata: "discovery", client_registration: "static_client" },
   },
+  {
+    name: "oidcc-rp-initiated-logout-certification-test-plan",
+    variant: { client_registration: "static_client", response_type: "code" },
+  },
+  {
+    name: "oidcc-backchannel-rp-initiated-logout-certification-test-plan",
+    variant: { client_registration: "static_client", response_type: "code" },
+    told: true,
+  },
 ];
 const ALIAS = "hallkeep";
+const BASE = `${SUITE}/test/a/${ALIAS}`;
 const LONGEST = 3 * 60_000;
 const RESULTS = `${import.meta.dir}/results`;
 
@@ -68,11 +87,12 @@ const config = {
   alias: ALIAS,
   description: "Hallkeep",
   server: { discoveryUrl: `${ISSUER}/.well-known/openid-configuration` },
-  ...addApps(`${SUITE}/test/a/${ALIAS}/callback`),
+  ...addApps(BASE),
 };
 
 const ran: Ran[] = [];
-for (const { name, variant } of PLANS) {
+for (const { name, variant, told } of PLANS) {
+  if (told) tellSignOut(`${BASE}/backchannel_logout`);
   const plan = await suite.makePlan(name, variant, config);
   for (const module of plan.modules) {
     if (!module.testModule.includes(only)) continue;

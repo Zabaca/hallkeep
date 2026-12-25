@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::error::Error;
 use std::io::Write;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use reqwest::header::{CONTENT_TYPE, HeaderName, HeaderValue, LOCATION, RETRY_AFTER};
@@ -39,6 +39,8 @@ pub struct Server {
     organization: String,
     /// What it says beside an answer, as that a file sets what was changed.
     warning: OnceLock<String>,
+    /// The changes that it has done for this command.
+    done: Mutex<Vec<Value>>,
 }
 
 /// A request inside the organization.
@@ -84,6 +86,10 @@ impl<'a> Ask<'a> {
 
     pub fn delete(path: &[&'a str]) -> Self {
         Self::new(Method::DELETE, path)
+    }
+
+    fn changes(&self) -> bool {
+        self.method != Method::GET
     }
 
     /// For what can be sent again without harm, with what to say about it.
@@ -160,6 +166,7 @@ impl Server {
             me: Value::Null,
             organization: String::new(),
             warning: OnceLock::new(),
+            done: Mutex::default(),
         };
         let me = server.send(server.at(&["me"]), &Ask::get(&[])).await?;
         let mine = me.pointer("/organizations/0").cloned();
@@ -175,7 +182,11 @@ impl Server {
 
     /// What it answers to a request inside the organization.
     pub async fn ask(&self, ask: Ask<'_>) -> Result<Value, Problem> {
-        self.send(self.url(&ask), &ask).await
+        let answer = self.send(self.url(&ask), &ask).await;
+        answer.map_err(|problem| {
+            let done = self.done.lock().unwrap_or_else(PoisonError::into_inner);
+            problem.after(&done, self.warning())
+        })
     }
 
     /// Where something inside the organization is.
@@ -319,14 +330,33 @@ impl Server {
         let kind = header(CONTENT_TYPE).unwrap_or_else(|| "nothing it names".to_owned());
         let mut body = Vec::new();
         while let Some(part) = response.chunk().await.transpose() {
-            body.extend(part.map_err(|error| self.no_answer(&error, ask))?);
+            body.extend(part.map_err(|error| {
+                if !(status.is_success() && kind == "application/json" && ask.changes()) {
+                    return self.no_answer(&error, ask);
+                }
+                self.was_done(ask);
+                Problem::new(
+                    Exit::Failed,
+                    "answer_lost",
+                    format!(
+                        "This was done, and the answer of {} broke off: {}.",
+                        self.shown(),
+                        cause(&error)
+                    ),
+                    "Do not send it again. Look at what is there now. A new key or secret that was in the answer is lost: make another.",
+                )
+            })?);
             if body.len() > LONGEST_ANSWER {
                 return Err(self.not_hallkeep("more than any answer of Hallkeep has"));
             }
         }
         let answer = serde_json::from_slice(&body).ok();
         if status.is_success() {
-            answer.filter(Value::is_object)
+            let answer = answer.filter(Value::is_object);
+            if answer.is_some() && ask.changes() {
+                self.was_done(ask);
+            }
+            answer
         } else {
             if let Some(problem) =
                 answer.and_then(|said| Problem::from_server(status.as_u16(), said))
@@ -336,6 +366,12 @@ impl Server {
             None
         }
         .ok_or_else(|| self.not_hallkeep(&format!("{kind}, with the status {}", status.as_u16())))
+    }
+
+    fn was_done(&self, ask: &Ask<'_>) {
+        let one = json!({ "method": ask.method.as_str(), "path": self.url(ask).path() });
+        let mut done = self.done.lock().unwrap_or_else(PoisonError::into_inner);
+        done.push(one);
     }
 
     fn shown(&self) -> String {
@@ -364,7 +400,7 @@ impl Server {
                 "Nothing was done. Check the address, and whether Hallkeep runs there.",
             );
         }
-        if ask.method == Method::GET {
+        if !ask.changes() {
             return Problem::new(
                 Exit::Later,
                 "answer_lost",

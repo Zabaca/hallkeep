@@ -185,6 +185,8 @@ pub struct SignOut {
     form: String,
     /// Where they were going, for someone else to go on with.
     request: Option<String>,
+    /// Sent when they came here to sign out, and go on to where the request says without signing in.
+    back: Option<String>,
 }
 
 pub async fn out<S: Storage>(
@@ -194,12 +196,13 @@ pub async fn out<S: Storage>(
 ) -> Result<Response, Problem> {
     let Form(sent) = sent.map_err(|_| Problem::Unreadable)?;
     let here = here.of_form(&sent.form).ok_or(Problem::PageOver)?;
-    if let Some(session) = here.session(&app).await? {
+    if let Some(found) = here.to_sign_out(&app).await? {
         let now = OffsetDateTime::now_utc();
-        let ended = app.storage.end_session(session.person, session.id, now);
+        let ended = app.storage.end_session(found.person, found.session, now);
         ended.await.map_err(Problem::stored::<S>)?;
     }
     let to = match app.request(&here, sent.request.as_deref()).await? {
+        Some((id, request)) if sent.back.is_some() => onward(&request.continue_at, id, None),
         // What one chose says nothing of whoever comes next.
         Some((id, _)) => onward("/sign-in", id, None),
         None => "/sign-in?signed-out".to_owned(),

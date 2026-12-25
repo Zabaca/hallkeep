@@ -102,7 +102,7 @@ async fn a_refusal_keeps_the_cookie_and_the_methods() {
     assert!(cookie.starts_with("__Host-hk_browser="), "{cookie}");
     let mut browser = server.browser();
     browser.get("/sign-in").await;
-    let wrong = browser.get("/sign-out").await;
+    let wrong = browser.get("/sign-in/start").await;
     assert_eq!((wrong.status, wrong.header("allow")), (405, "POST"));
 }
 

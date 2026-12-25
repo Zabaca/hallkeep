@@ -11,13 +11,15 @@
 //!    address but its id.
 //! 2. They come back to [`CONTINUE`], where the kept request is held against the app again, as it is
 //!    set by then. It is answered once.
-//! 3. The app exchanges the code at `token`, and asks at `userinfo`.
+//! 3. The app exchanges the code at `token`, and asks at `userinfo`. One that keeps people signed in
+//!    exchanges a refresh token there each time its tokens expire.
+//! 4. The person signs out at the app, which sends them to `sign_out`.
 //!
 //! Someone is sent to an app's address only by [`redirect::Back`], which is made only for an address
 //! that the app has registered. Everything else that goes wrong ends on a page of our own.
 //!
-//! **The decision comes last.** At `token` and `userinfo`, whether the person may still open the app is
-//! the last thing that is read before the answer. So nobody gets a token or an answer once it was said
+//! **The decision comes last.** Wherever an app gets tokens or is told of someone, whether the person
+//! may still open the app is the last thing that is read before the answer. So nobody gets a token or an answer once it was said
 //! elsewhere that their access is gone: whatever is asked after that is not decided by what was
 //! read before it.
 
@@ -42,9 +44,12 @@ mod cors;
 mod discovery;
 #[cfg(any(test, feature = "fuzz"))]
 pub mod fuzz;
+mod held;
 mod parameters;
 mod problem;
 mod redirect;
+mod refresh;
+mod sign_out;
 mod token;
 mod tries;
 mod userinfo;
@@ -52,12 +57,16 @@ mod wanted;
 
 pub use authorize::{Choose, Choosing};
 pub use problem::PageProblem;
+pub use sign_out::SignedOut;
 
 use authorize::no_head;
 use problem::{Failed, Wrong};
 
 /// Where a person comes back to from the sign-in pages.
 pub const CONTINUE: &str = "/oauth/continue";
+
+/// Where a person comes back to from the page that asks whether to sign out.
+const SIGNED_OUT: &str = "/oauth/signed-out";
 
 /// How long an ID token and an access token are good for (ADR 0007).
 const TOKEN_LASTS: Duration = Duration::minutes(5);
@@ -100,6 +109,9 @@ pub trait Pages: Clone + Send + Sync + 'static {
 
     /// Asks through which of their organizations someone opens an app.
     fn choose(&self, choosing: Choosing) -> Response;
+
+    /// Says that they are signed out, with the way back to the app if there is one.
+    fn signed_out(&self, signed_out: SignedOut) -> Response;
 }
 
 #[derive(Clone)]
@@ -132,6 +144,10 @@ pub fn routes<S: Storage, P: Pages>(storage: S, pages: P, keys: KeysNow) -> Rout
             post(token::exchange::<S, P>).fallback(cors::method),
         )
         .route(
+            OidcAddresses::REVOCATION,
+            post(held::revoke::<S, P>).fallback(cors::method),
+        )
+        .route(
             OidcAddresses::USERINFO,
             get(userinfo::get::<S, P>)
                 .post(userinfo::post::<S, P>)
@@ -149,6 +165,15 @@ pub fn routes<S: Storage, P: Pages>(storage: S, pages: P, keys: KeysNow) -> Rout
             CONTINUE,
             get(authorize::go_on::<S, P>).head(async || no_head("GET")),
         )
+        .route(
+            OidcAddresses::SIGN_OUT,
+            get(sign_out::by_get::<S, P>)
+                .post(sign_out::by_post::<S, P>)
+                .head(async || no_head("GET, POST")),
+        )
+        .route(SIGNED_OUT, get(sign_out::done::<S, P>))
+        // Not for a script: it needs the app's secret.
+        .route(OidcAddresses::INTROSPECTION, post(held::introspect::<S, P>))
         .merge(for_scripts)
         .layer(DefaultBodyLimit::max(parameters::LONGEST))
         .layer(from_fn(protect))

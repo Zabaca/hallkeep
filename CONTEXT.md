@@ -89,6 +89,10 @@ An admin trying an app's connection before anyone depends on it, shown step by s
 Whether a member may sign in to an app, granted to them directly or through a group.
 _Avoid_: Assignment, binding, policy
 
+**Admission**:
+That a member was let in to an app and has not lost access since. Their sign-ins to the app rest on it and are over when it has ended; access given back makes another.
+_Avoid_: Access (which is what they may do, whether or not they ever came)
+
 **Offer**:
 An organization's wish to open one of its apps to another organization. It takes effect when an admin there says yes.
 _Avoid_: Sharing, invitation (which is for a person)

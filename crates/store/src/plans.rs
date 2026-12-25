@@ -22,6 +22,7 @@ use crate::Store;
 use crate::error::{Error, Result};
 use crate::manage::{ByPlan, app_named, each, group_named, id_and_name, missing};
 use crate::scope::{InOrganization, ROWS_AT_ONCE, Tx};
+use crate::tokens::{Ended, Gives};
 
 mod setup;
 
@@ -122,7 +123,7 @@ impl Plans for Store {
             tx.record(by.actor(), &event).await?;
             let tells = Tells { made, ..tells };
             tx.plan_applied(id, &tells, now).await?;
-            Ok((tx, tells))
+            Ok((tx, tells, Ended::all(work.ended)))
         });
         Ok(Plan {
             tells: tells.await?,
@@ -203,6 +204,8 @@ struct Work<'a> {
     apps: HashMap<AppId, Mention<AppId>>,
     groups: HashMap<GroupId, Mention<GroupId>>,
     roles: HashMap<RoleId, String>,
+    /// What each step that takes something away shows for the sign-ins to apps.
+    ended: Vec<Ended>,
 }
 
 impl<'a> Work<'a> {
@@ -220,6 +223,7 @@ impl<'a> Work<'a> {
                 .map(|(id, one)| (*id, group_named(&one.group)))
                 .collect(),
             roles: roles.map(|role| (role.id, role.name.clone())).collect(),
+            ended: Vec::new(),
         }
     }
 
@@ -260,7 +264,7 @@ impl<'a> Work<'a> {
             return Err(NotAllowed::Permission.into());
         }
         for some in steps.chunks(ROWS_AT_ONCE) {
-            if !self.adding(&mut tx, some).await? {
+            if !self.adding(&mut tx, some).await? && !self.taking_ways(&mut tx, some).await? {
                 for step in some {
                     tx = self.step(tx, step.clone()).await?;
                 }
@@ -351,6 +355,54 @@ impl<'a> Work<'a> {
         Ok(true)
     }
 
+    /// What gives access to apps: grants, places in groups, and groups. False, and nothing is done, when
+    /// these are of another kind.
+    async fn taking_ways(&mut self, tx: &mut Tx<InOrganization>, steps: &[Step]) -> Result<bool> {
+        let (mut ways, mut events) = (Vec::new(), Vec::new());
+        for step in steps {
+            match step {
+                Step::TakeAccess(app, ids) => {
+                    let there = self.was.apps.get(app).ok_or(missing(Thing::App))?;
+                    for id in ids {
+                        let grant = there.grants.get(id).ok_or(missing(Thing::Access))?;
+                        ways.push(Gives::Grant(*id));
+                        events.push(Event::AccessTaken {
+                            app: self.app(*app)?,
+                            from: self.holder(&grant.to)?,
+                            role: grant.role.and_then(|role| self.roles.get(&role).cloned()),
+                        });
+                    }
+                }
+                Step::TakeMembers(id, people) => {
+                    for person in people {
+                        ways.push(Gives::GroupMember(*id, *person));
+                        events.push(Event::GroupMemberRemoved {
+                            group: self.group(*id)?,
+                            member: self.person(*person)?,
+                        });
+                    }
+                }
+                Step::RemoveGroup(id) => {
+                    ways.push(Gives::Group(*id));
+                    let group = self.group(*id)?;
+                    events.push(Event::GroupRemoved { group });
+                }
+                _ => return Ok(false),
+            }
+        }
+        if self.judged.taking().is_none() {
+            return Err(PlanFailure::Changed(Vec::new()).into());
+        }
+        for some in ways.chunks(ROWS_AT_ONCE) {
+            let ended = tx.take_ways(some).await?;
+            self.ended.push(ended.ok_or(Error::Reference)?);
+        }
+        for event in events {
+            tx.record(self.by.actor(), &event).await?;
+        }
+        Ok(true)
+    }
+
     async fn step(&mut self, tx: Tx<InOrganization>, step: Step) -> Result<Tx<InOrganization>> {
         // A plan that said that it takes nothing away is not in the line of those that do, and whatever
         // takes something away is refused there.
@@ -378,7 +430,8 @@ impl<'a> Work<'a> {
                 tx.change_settings(self.judged, by, None, &change).await?;
             }
             Step::RemoveApp(id) => {
-                tx.remove_app(taking, by, &Ref::Id(id), None).await?;
+                let (_, ended) = tx.remove_app(taking, by, &Ref::Id(id), None).await?;
+                self.ended.push(ended);
             }
             Step::EndFrontCheck(id) => {
                 tx.end_front_check(taking, by, &Ref::Id(id), None).await?;
@@ -394,49 +447,19 @@ impl<'a> Work<'a> {
             Step::ChangeApp(id, change) => {
                 let app = Ref::Id(id);
                 let app = tx.change_app(Some(taking), by, &app, None, &change, now);
-                self.apps.insert(id, app_named(&app.await?));
+                let (app, ended) = app.await?;
+                self.ended.push(ended);
+                self.apps.insert(id, app_named(&app));
             }
             Step::ChangeFrontCheck(id, change) => {
                 tx.change_front_check(Some(taking), by, &Ref::Id(id), None, &change)
                     .await?;
             }
-            Step::TakeAccess(app, ids) => {
-                let there = self.was.apps.get(&app).ok_or(missing(Thing::App))?;
-                let app = self.app(app)?;
-                tx.take_grants(taking, &ids).await?;
-                for id in &ids {
-                    let grant = there.grants.get(id).ok_or(missing(Thing::Access))?;
-                    let event = Event::AccessTaken {
-                        app: app.clone(),
-                        from: self.holder(&grant.to)?,
-                        role: grant.role.and_then(|role| self.roles.get(&role).cloned()),
-                    };
-                    tx.record(by.actor(), &event).await?;
-                }
-            }
-            Step::TakeMembers(id, people) => {
-                let group = self.group(id)?;
-                tx.take_members(taking, id, &people).await?;
-                for person in people {
-                    let event = Event::GroupMemberRemoved {
-                        group: group.clone(),
-                        member: self.person(person)?,
-                    };
-                    tx.record(by.actor(), &event).await?;
-                }
-            }
             Step::RemoveAppRole(app, role) => {
                 let app = self.app(app)?;
                 let role = tx.app_role(app.id, &Ref::Id(role)).await?;
-                tx.remove_app_role(taking, by, app, &role).await?;
-            }
-            Step::RemoveGroup(id) => {
-                let group = self.group(id)?;
-                if !tx.remove_group(id).await? {
-                    return Err(missing(Thing::Group));
-                }
-                tx.record(by.actor(), &Event::GroupRemoved { group })
-                    .await?;
+                self.ended
+                    .push(tx.remove_app_role(taking, by, app, &role).await?);
             }
             Step::TakeRole(person, role) => {
                 // Which keys do less by all of the plan is in what it tells.
@@ -473,7 +496,8 @@ impl<'a> Work<'a> {
             Step::ChangeApp(id, change) => {
                 let app = Ref::Id(id);
                 let app = tx.change_app(None, by, &app, None, &change, now);
-                self.apps.insert(id, app_named(&app.await?));
+                let (app, _) = app.await?;
+                self.apps.insert(id, app_named(&app));
             }
             Step::ChangeAppRole(app, id, change) => {
                 let was = self.was.apps.get(&app).and_then(|app| app.roles.get(&id));
@@ -547,25 +571,6 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
-    async fn take_members(
-        &mut self,
-        _: &crate::manage::TakingAway,
-        group: GroupId,
-        people: &[MembershipId],
-    ) -> Result<()> {
-        let people: Vec<_> = people.iter().map(|id| id.as_uuid()).collect();
-        sqlx::query(
-            "DELETE FROM group_members
-            WHERE organization_id = $1 AND group_id = $2 AND membership_id = ANY($3)",
-        )
-        .bind(self.organization())
-        .bind(group.as_uuid())
-        .bind(people)
-        .execute(self.connection())
-        .await?;
-        Ok(())
-    }
-
     async fn give_access(&mut self, new: &[(AppId, AccessId, GrantThere)]) -> Result<()> {
         let to = new.iter().map(|(.., grant)| match grant.to {
             Holder::Person(id) => (Some(id.as_uuid()), None),
@@ -585,20 +590,6 @@ impl Tx<InOrganization> {
         .bind(each(new, |(.., grant)| grant.role.map(RoleId::as_uuid)))
         .execute(self.connection())
         .await?;
-        Ok(())
-    }
-
-    async fn take_grants(
-        &mut self,
-        _: &crate::manage::TakingAway,
-        grants: &[AccessId],
-    ) -> Result<()> {
-        let grants: Vec<_> = grants.iter().map(|id| id.as_uuid()).collect();
-        sqlx::query("DELETE FROM access WHERE organization_id = $1 AND id = ANY($2)")
-            .bind(self.organization())
-            .bind(grants)
-            .execute(self.connection())
-            .await?;
         Ok(())
     }
 }

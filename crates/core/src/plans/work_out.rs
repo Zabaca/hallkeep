@@ -8,10 +8,10 @@ use super::effort::Effort;
 use super::opens::openers;
 use super::{
     About, AppMade, AppThere, At, Does, Effect, Elsewhere, FrontCheckThere, GrantThere, GroupThere,
-    KeyThere, Kind, MOST_NAMED, Mark, Misfit, Misfits, OwnApp, People, PlanEntry, PlanFailure,
-    PlanFault, Planned, Setup, Spot, Step, Tells, Wanted, WantedAccess, WantedApp, WantedAppRole,
-    WantedFrontCheck, WantedGroup, WantedOpenedApp, WantedOrganization, WantedRole, WantedRules,
-    Who,
+    KeyThere, Kind, MOST_NAMED, MOST_WAYS, Mark, Misfit, Misfits, OwnApp, People, PlanEntry,
+    PlanFailure, PlanFault, Planned, Setup, Spot, Step, Tells, Wanted, WantedAccess, WantedApp,
+    WantedAppRole, WantedFrontCheck, WantedGroup, WantedOpenedApp, WantedOrganization, WantedRole,
+    WantedRules, Who,
 };
 use crate::{
     AccessId, App, AppChange, AppId, AppRole, AppRoleChange, AppRow, Change, FrontCheck,
@@ -1678,6 +1678,10 @@ impl Work<'_> {
         }
         if self.said > MOST_SAID {
             return Err(PlanFailure::TooMuch);
+        }
+        let ways = self.steps.iter().map(Step::ways).sum();
+        if ways > MOST_WAYS {
+            return Err(PlanFailure::TakesTooMuch(ways));
         }
         self.steps.sort_by_key(Step::place);
         self.tells.takes_away = self.steps.iter().any(Step::takes_away);

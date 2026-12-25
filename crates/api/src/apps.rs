@@ -143,15 +143,12 @@ pub struct Oidc {
     #[schema(example = false)]
     groups_in_id_token: bool,
     /// Whether the app gets a refresh token when it asks for one (`offline_access`).
-    /// Not yet: it is saved, and nothing comes of it.
     #[schema(example = false)]
     offline_access: bool,
     /// Whether that token goes on working when the person signs out of Hallkeep.
-    /// Not yet: it is saved, and nothing comes of it.
     #[schema(example = false)]
     outlasts_sign_out: bool,
     /// Where the app is told that someone signed out, without their browser (back-channel logout).
-    /// Not yet: it is saved, and nothing comes of it.
     #[schema(required = true, example = json!(null))]
     tell_sign_out_address: Option<String>,
 }
@@ -347,16 +344,13 @@ pub struct OidcToAdd {
     #[schema(nullable = false)]
     groups_in_id_token: Option<bool>,
     /// Whether it gets a refresh token when it asks for one. Without this, false.
-    /// Not yet: it is saved, and nothing comes of it.
     #[schema(nullable = false)]
     offline_access: Option<bool>,
     /// Whether that token goes on working when the person signs out of Hallkeep. Without this,
     /// false.
-    /// Not yet: it is saved, and nothing comes of it.
     #[schema(nullable = false)]
     outlasts_sign_out: Option<bool>,
     /// Where it is told that someone signed out, which its documentation calls back-channel logout.
-    /// Not yet: it is saved, and nothing comes of it.
     #[schema(max_length = 2000, nullable = false)]
     tell_sign_out_address: Option<String>,
 }
@@ -399,14 +393,11 @@ pub struct OidcToChange {
     pkce_required: Option<bool>,
     #[schema(nullable = false)]
     groups_in_id_token: Option<bool>,
-    /// Not yet: it is saved, and nothing comes of it.
     #[schema(nullable = false)]
     offline_access: Option<bool>,
-    /// Not yet: it is saved, and nothing comes of it.
     #[schema(nullable = false)]
     outlasts_sign_out: Option<bool>,
     /// With null it is no longer told.
-    /// Not yet: it is saved, and nothing comes of it.
     #[schema(max_length = 2000)]
     tell_sign_out_address: Option<String>,
 }

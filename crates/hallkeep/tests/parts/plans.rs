@@ -500,6 +500,8 @@ title = "Night"
 [apps.lamp]
 title = "Lamp"
 redirect_addresses = ["https://lamp.example.com/a", "https://lamp.example.com/b"]
+offline_access = true
+tell_sign_out_address = "https://lamp.example.com/out"
 access = ["night"]
 [apps.lamp.roles]
 reader = "Reader"
@@ -518,6 +520,9 @@ renamed_from = "lamp"
 title = "Lamp"
 redirect_addresses = ["https://lamp.example.com/a"]
 pkce_required = false
+offline_access = false
+outlasts_sign_out = true
+tell_sign_out_address = ""
 access = ["late"]
 [apps.light.roles]
 viewer = { title = "Reader", renamed_from = "reader" }
@@ -535,6 +540,9 @@ refuse_sent_headers = false
             "\"https://lamp.example.com/b\" from \"Lamp\" (light)",
         ),
         ("pkce_not_required", "\"Lamp\" (light)"),
+        ("refresh_tokens_stop", "\"Lamp\" (light)"),
+        ("sign_out_outlasted", "\"Lamp\" (light)"),
+        ("sign_out_not_told", "\"Lamp\" (light)"),
         ("front_check_host_changed", "\"Lamp\" (light)"),
         ("proxy_networks_changed", "\"10.1.0.0/16\""),
         ("sent_headers_taken", "\"Lamp\" (light)"),

@@ -29,6 +29,8 @@ You build one ticket, prove it, and open a pull request. The ticket is the spec.
 - One plain command per Bash call: no loops, `$(...)` or heredocs. Write files with the file tools.
 - Wait for your own long commands in the foreground (up to ten minutes a call). You are not woken by a background job.
 - Mutants run in CI. On your machine try only the few lines you doubt: a run that is stopped leaves gigabytes behind in the temporary folder (`cargo-mutants-<worktree>-*.tmp`), so remove those with your worktree's name when you finish.
+- The test Postgres is shared by every worktree on the machine and has 2 GB, in memory. Mutants, floods, repeated runs under load and anything that fills in more than 200 MB get a container of your own (`docker create` as in `scripts/test-postgres`, named `hallkeep-<ticket>-postgres`, with `HALLKEEP_TEST_DATABASE_URL` set to it), removed when you finish. A test that is killed leaves its database behind, and a full server fails everybody's tests, or lets a mutant look caught that nobody judged. A flood of more than 500 connections at once runs with server, Postgres and client in containers on a network of their own: on the Mac itself it uses up the local ports, and then nothing else on it can connect, the owner's own work included.
+- A `target` folder grows past 20 GB in a day. Once your last push waits only for CI or a review, `rm -rf target` in your worktree: building it again costs less than a full disk.
 - Do not start agents of your own.
 
 ## Report

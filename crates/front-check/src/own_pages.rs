@@ -177,19 +177,19 @@ impl<S: Storage, P: Pages> App<S, P> {
             || code.code_challenge.as_deref() != Some(challenge.as_str())
         {
             // It was made for a sign-in that another browser began.
-            let ended = self
-                .storage
-                .end_app_session(code.of.person, code.app_session, now);
+            let ended =
+                self.storage
+                    .end_app_session(code.sign_in.of.person, code.sign_in.app_session, now);
             ended.await.map_err(Refusal::stored::<S>)?;
             return over();
         }
 
         let token = RandomToken::new(KIND).map_err(Refusal::failed)?;
         let new = NewFrontSession {
-            person: code.of.person,
-            organization: code.of.organization,
+            person: code.sign_in.of.person,
+            organization: code.sign_in.of.organization,
             app: guarded.app,
-            app_session: code.app_session,
+            app_session: code.sign_in.app_session,
             host: &guarded.host,
             cookie_hash: *token.hash().as_bytes(),
             expires_at: now + FRONT_SESSION_LASTS,

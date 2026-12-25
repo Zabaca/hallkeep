@@ -80,6 +80,7 @@ pub(super) fn openers(
                 organization: setup.settings.organization.id,
                 ended_at: None,
                 shown: Some(OrganizationRow {
+                    name: setup.settings.organization.name.clone(),
                     title: setup.settings.organization.title.clone(),
                     rules: rules.clone(),
                 }),

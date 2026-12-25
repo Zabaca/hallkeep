@@ -38,7 +38,8 @@ Exit codes:
   7  A value that was given cannot be taken.
   8  Nothing was done. Try the same again later.
 
-With --json an error is an object on standard error. Decide by its \"code\", which never changes.";
+With --json an error is an object on standard error. Decide by its \"code\", which never changes. When
+something was done all the same, \"done\" in it says what.";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Problem {
@@ -76,6 +77,18 @@ impl Problem {
     pub(crate) fn in_file(mut self, file: &str) -> Self {
         if let Some(said) = self.said.as_object_mut() {
             said.insert("file".to_owned(), file.into());
+        }
+        self
+    }
+
+    /// With what the command had done when it failed, and what the server said beside that. Whoever reads
+    /// this one object has to learn that something was done.
+    pub(crate) fn after(mut self, done: &[Value], warning: Option<&str>) -> Self {
+        if let Some(said) = self.said.as_object_mut() {
+            if !done.is_empty() {
+                said.insert("done".to_owned(), done.into());
+            }
+            said.extend(warning.map(|warning| ("warning".to_owned(), warning.into())));
         }
         self
     }

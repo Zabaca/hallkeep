@@ -14,7 +14,7 @@
 <div class="answer accent">
 <div>
 <p class="big">{{ shown.detail }}</p>
-{% if shown.code != "not_set_up" && shown.code != "link_over" %}<div class="stack"><a class="b yes" href="/apps">Go to my apps</a></div>{% endif %}
+{% if shown.code != "not_set_up" && shown.code != "link_over" %}<div class="stack">{% if shown.code == "sign_out_request" %}<a class="b yes" href="/sign-out">Sign out here</a>{% else %}<a class="b yes" href="/apps">Go to my apps</a>{% endif %}</div>{% endif %}
 </div>
 </div>
 </main>

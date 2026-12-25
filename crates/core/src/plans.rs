@@ -30,6 +30,11 @@ pub use work_out::work_out;
 /// How long a plan can be applied.
 pub const PLAN_LASTS: Duration = Duration::HOUR;
 
+/// The most ways in to apps that one plan takes away: grants, places in groups, groups, and roles in apps.
+/// Each has a lock in the database until the plan is done, so that nobody comes in by it meanwhile, and
+/// Postgres has some 6,400 of those for everyone, unless it is told otherwise.
+pub const MOST_WAYS: usize = 1000;
+
 /// How many plans of one person or agent wait at once. One more takes the place of the oldest.
 pub const MOST_PLANS: i64 = 20;
 
@@ -396,6 +401,16 @@ impl Step {
         }
     }
 
+    /// How many ways in to apps it takes, each of which holds a lock until the plan is done.
+    fn ways(&self) -> usize {
+        match self {
+            Self::TakeAccess(_, grants) => grants.len(),
+            Self::TakeMembers(_, people) => people.len(),
+            Self::RemoveAppRole(..) | Self::RemoveGroup(_) => 1,
+            _ => 0,
+        }
+    }
+
     /// Where it comes among the others. Whatever gives comes before what takes, so nobody loses in the
     /// middle what they have at the end. What frees a name that is there once comes before what needs
     /// it.
@@ -418,10 +433,12 @@ impl Step {
             Self::AddMembers(..) => 14,
             Self::GiveAccess(..) => 15,
             Self::GiveRole(..) => 16,
+            // In the order in which a sign-in that begins looks at them (`let_in` in the migrations), or
+            // the two could wait for each other.
             Self::TakeAccess(..) => 17,
-            Self::TakeMembers(..) => 18,
-            Self::RemoveAppRole(..) => 19,
-            Self::RemoveGroup(_) => 20,
+            Self::RemoveAppRole(..) => 18,
+            Self::RemoveGroup(_) => 19,
+            Self::TakeMembers(..) => 20,
             Self::ChangeRules(_) => 21,
             Self::TakeRole(..) => 22,
         }
@@ -671,6 +688,8 @@ pub enum PlanFailure {
     Misfits(Misfits),
     /// It takes more work than one file may, or says more than there is room for.
     TooMuch,
+    /// It takes away more grants, places in groups, groups and roles in apps than [`MOST_WAYS`]: so many.
+    TakesTooMuch(usize),
     /// It was applied before, at this time.
     AlreadyApplied(OffsetDateTime),
     /// These were changed since the plan was made. Empty when it is only that this version of Hallkeep

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use time::{Duration, OffsetDateTime};
 
-use crate::claims::{self, SCOPES};
+use crate::claims::{self, OFFLINE, SCOPES};
 use crate::parameters::Parameters;
 use crate::problem::Wrong;
 
@@ -31,6 +31,9 @@ pub const PARAMETERS: &[&str] = &[
     "request_uri",
     "registration",
 ];
+
+/// What `prompt` can say.
+pub const PROMPTS: [&str; 4] = ["none", "login", "consent", "select_account"];
 
 /// The length of a hash in base64.
 const CHALLENGE: usize = 43;
@@ -118,6 +121,9 @@ impl Wanted {
         let scopes: Vec<String> = SCOPES
             .into_iter()
             .filter(asked)
+            // An app that is not set to have a refresh token gets none, and reads that in the scopes
+            // it was given.
+            .filter(|scope| *scope != OFFLINE || app.offline_access)
             .map(str::to_owned)
             .collect();
         if !asked(&"openid") {
@@ -144,6 +150,7 @@ impl Wanted {
                     Wrong::unreadable("The parameter claims has to be a JSON object.")
                 })?,
         };
+        mean_something(&claims)?;
         let wanted = Self {
             claims: claims::asked(&scopes, &claims),
             scopes,
@@ -218,6 +225,43 @@ fn short_enough(sent: &Parameters) -> Result<(), Wrong> {
     Ok(())
 }
 
+/// Whether the parameter `claims` has the form that the standard gives it. An app that writes
+/// `"essential": "true"` insists on something, and would never hear that nobody understood.
+fn mean_something(claims: &Value) -> Result<(), Wrong> {
+    for place in ["id_token", "userinfo"] {
+        let asked = match claims.get(place) {
+            None | Some(Value::Null) => continue,
+            Some(Value::Object(asked)) => asked,
+            Some(_) => {
+                let detail = format!(
+                    "The parameter claims has an {place} that is no JSON object. Send an object with the names of the claims in it."
+                );
+                return Err(Wrong::unreadable(detail).sent(place));
+            }
+        };
+        for (name, how) in asked {
+            let fits = match how {
+                Value::Null => true,
+                Value::Object(how) => {
+                    how.get("essential").is_none_or(Value::is_boolean)
+                        && how.get("values").is_none_or(Value::is_array)
+                }
+                _ => false,
+            };
+            if !fits {
+                // What an app sent is not said back to it, but for the names that we have as well.
+                let known = claims::ALL.into_iter().find(|known| known == name);
+                let detail = format!(
+                    "The parameter claims asks for {} in a way that means nothing. Send null, or an object with essential as true or false, value, or a list in values.",
+                    known.unwrap_or("a claim")
+                );
+                return Err(Wrong::unreadable(detail).sent(name));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Whom the app means by the claim `sub`. It would be signed in as someone else if that were passed
 /// over, so what cannot be read is refused (OpenID Connect Core, 5.5.1).
 fn meant(claims: &Value) -> Result<Vec<String>, Wrong> {
@@ -285,8 +329,17 @@ fn pkce_missing() -> Wrong {
 /// choose who they are does so by signing in. A company's own apps need no consent, so nobody is
 /// asked for it.
 fn prompt(sent: &Parameters) -> Result<(bool, bool), Wrong> {
-    let prompts: Vec<&str> = sent.get("prompt").unwrap_or_default().split(' ').collect();
+    let prompts = sent.get("prompt").unwrap_or_default().split(' ');
+    let prompts: Vec<&str> = prompts.filter(|one| !one.is_empty()).collect();
     let has = |one: &str| prompts.contains(&one);
+    // An app that asks for something else would take it that the person was asked.
+    if let Some(other) = prompts.iter().find(|one| !PROMPTS.contains(one)) {
+        return Err(Wrong::unreadable(
+            "The parameter prompt has a value that Hallkeep does not know. Send none, login, consent or select_account.",
+        )
+        .sent(other)
+        .allowed(PROMPTS));
+    }
     if has("none") && prompts.len() > 1 {
         return Err(Wrong::unreadable(
             "The parameter prompt says none and something else. Send one or the other.",
@@ -338,7 +391,9 @@ mod tests {
             secret: secret.then_some([0; 32]),
             pkce_required,
             redirect_addresses: Vec::new(),
+            logout_addresses: Vec::new(),
             groups_in_id_token: false,
+            offline_access: false,
         }
     }
 
@@ -366,6 +421,19 @@ mod tests {
         let scopes = with("scope", "email+openid+offline_access+email").unwrap();
         assert_eq!(scopes.scopes, ["openid", "email"]);
         assert_eq!(scopes.claims.userinfo, ["email", "email_verified"]);
+        // Only for an app that is set to have it, and that asks.
+        let set = ConnectedApp {
+            offline_access: true,
+            ..app(true, true)
+        };
+        for (scope, given) in [
+            ("openid+offline_access", &["openid", "offline_access"][..]),
+            ("openid", &["openid"]),
+        ] {
+            let sent = GOOD.replace("scope=openid", &format!("scope={scope}"));
+            let sent = Parameters::read(sent.as_bytes(), PARAMETERS);
+            assert_eq!(Wanted::read(&sent, &set).unwrap().scopes, given);
+        }
         assert_eq!(with("nonce", "a%20b").unwrap().nonce.unwrap(), "a b");
         assert!(with("response_mode", "query").is_ok());
         let longest = with("max_age", "4294967295").unwrap().max_age;
@@ -418,12 +486,37 @@ mod tests {
             r#"{"id_token":{"acr":{"essential":true,"values":[]}}}"#,
             r#"{"id_token":{"acr":{"essential":true,"values":["phr",7]}}}"#,
             r#"{"id_token":{"acr":{"essential":true,"value":"phr","values":["phr"]}}}"#,
+            r#"{"id_token":{"acr":{"essential":"true","value":"phr"}}}"#,
+            r#"{"id_token":{"acr":{"essential":1,"value":"phr"}}}"#,
+            r#"{"id_token":{"acr":{"essential":null,"value":"phr"}}}"#,
+            r#"{"id_token":{"acr":["phr"]}}"#,
+            r#"{"id_token":{"acr":true}}"#,
+            r#"{"id_token":{"acr":{"values":"phr"}}}"#,
         ] {
             let wrong = with("claims", claims).unwrap_err();
             let of = if claims.contains("acr") { "acr" } else { "sub" };
             assert!(wrong.detail.contains(of), "{claims}: {}", wrong.detail);
             assert_eq!(wrong.error, "invalid_request", "{claims}");
         }
+        for claims in [
+            r#"{"id_token":[]}"#,
+            r#"{"id_token":["acr"]}"#,
+            r#"{"id_token":"acr"}"#,
+            r#"{"userinfo":true}"#,
+            r#"{"userinfo":{"email":"yes"}}"#,
+            r#"{"userinfo":{"email":{"essential":"false"}}}"#,
+        ] {
+            let wrong = with("claims", claims).unwrap_err();
+            assert_eq!(wrong.error, "invalid_request", "{claims}");
+        }
+        // The name of a claim that we do not have is the app's own text, and not for an answer.
+        let wrong = with("claims", r#"{"userinfo":{"a\"b":1}}"#).unwrap_err();
+        assert!(
+            wrong.detail.contains("asks for a claim in"),
+            "{}",
+            wrong.detail
+        );
+        assert!(with("claims", r#"{"userinfo":{"a\"b":null},"other":1}"#).is_ok());
         let insists = Wanted {
             ways: owned(&["phr", "mfa"]),
             ..Wanted::default()
@@ -558,10 +651,21 @@ mod tests {
             ("select_account", false, true),
             ("consent", false, false),
             ("consent+login", false, true),
-            ("other", false, false),
+            ("+login++consent", false, true),
         ] {
             let wanted = with("prompt", prompt).unwrap();
             assert_eq!((wanted.quietly, wanted.again), (quietly, again), "{prompt}");
+        }
+        for unknown in [
+            "other",
+            "Login",
+            "login+other",
+            "none+other",
+            "login,consent",
+        ] {
+            let wrong = with("prompt", unknown).unwrap_err();
+            assert_eq!(wrong.error, "invalid_request", "{unknown}");
+            assert!(wrong.detail.contains("prompt"), "{unknown}");
         }
     }
 }

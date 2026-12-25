@@ -10,9 +10,9 @@ use uuid::Uuid;
 
 use crate::session::Counted;
 use crate::{
-    Acting, AppId, AppSessionId, AppSessionRow, MembershipId, Mention, Method, OrganizationId,
-    PersonId, ProofRow, Proven, Role, Rules, SecondStep, SessionId, SessionRow, SignedInBy,
-    Storage, Through,
+    Acting, AppId, AppSessionId, AppSessionRow, MembershipId, Mention, Method, Named,
+    OrganizationId, PersonId, ProofRow, Proven, Role, Rules, SecondStep, SessionId, SessionRow,
+    SignedInBy, Storage, Through,
 };
 
 /// Where the decision reads. Only the `store` crate implements this.
@@ -73,6 +73,7 @@ pub struct MembershipRow {
 
 #[derive(Clone, Debug)]
 pub struct OrganizationRow {
+    pub name: String,
     pub title: String,
     pub rules: Rules,
 }
@@ -89,6 +90,10 @@ pub struct AppRow {
 /// Whether someone may open an app.
 #[derive(Debug)]
 #[must_use = "nobody gets in, or is told why not, without looking at this"]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "there is one for each request, and nobody keeps it"
+)]
 pub enum Decision {
     Granted(Granted),
     /// They have access through several of their organizations. Ask which one, and decide again with
@@ -106,6 +111,7 @@ pub struct Granted {
     person: PersonId,
     session: Option<SessionId>,
     place: Place,
+    organization: Named<OrganizationId>,
     roles: BTreeSet<String>,
     groups: BTreeSet<String>,
     auth_time: OffsetDateTime,
@@ -225,6 +231,12 @@ impl Granted {
         self.place
     }
 
+    /// The organization the access was given in, as its name is now, for the app to be told. What the
+    /// person belongs to besides is not told.
+    pub fn organization(&self) -> &Named<OrganizationId> {
+        &self.organization
+    }
+
     /// The person's roles in the app.
     pub fn roles(&self) -> &BTreeSet<String> {
         &self.roles
@@ -317,8 +329,9 @@ pub fn judge_opening(
 /// Whether a sign-in to an app still holds: for a code, a token or a refresh token that rests on it.
 ///
 /// It does not ask for the browser's session, which may be long gone. The organization's rules are
-/// held against what the sign-in to the app says was proven, and when. Signing out of Hallkeep does
-/// not end it; what does is its own end, that of the membership or the access, or the rules.
+/// held against what the sign-in to the app says was proven, and when. That the session went by itself
+/// does not end it. What does is its own end, which signing out of Hallkeep brings too, the end of the
+/// membership or the access, or the rules.
 pub async fn decide_again<S: AccessStorage>(
     storage: &S,
     person: PersonId,
@@ -422,6 +435,10 @@ impl Live {
             person,
             session,
             place: self.row.place(),
+            organization: Named {
+                id: self.row.organization,
+                name: self.organization.name,
+            },
             roles: self.row.access.into_iter().flatten().collect(),
             groups: self.row.groups,
             auth_time: proofs.since,
@@ -688,7 +705,9 @@ mod tests {
                 id: MembershipId::new(),
                 organization,
                 ended_at,
-                shown: rules.map(|rules| OrganizationRow { title: "Title".to_owned(), rules }),
+                shown: rules.map(|rules| OrganizationRow {
+                    name: "name".to_owned(), title: "Title".to_owned(), rules,
+                }),
                 inside,
                 groups: BTreeSet::from(["staff".to_owned()]),
                 access,
@@ -1060,6 +1079,7 @@ mod tests {
             organization: organization(number),
             ended_at: None,
             shown: Some(OrganizationRow {
+                name: format!("organization-{number}"),
                 title: format!("Organization {number}"),
                 rules: Rules::default(),
             }),

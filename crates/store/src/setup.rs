@@ -1094,6 +1094,70 @@ mod tests {
         assert_eq!(database.value(forced).await, "true");
     }
 
+    /// There was no admission that it could rest on, so whoever is signed in to an app signs in to it once
+    /// more, and the app hears nothing it could misunderstand. All else goes on, also where the login that
+    /// owns the tables is not let past their walls.
+    #[tokio::test]
+    async fn a_sign_in_to_an_app_from_before_admissions_is_over_and_the_next_is_not() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        migrate_before(9, &url).await;
+        let ids = [(); 9].map(|()| uuid::Uuid::now_v7());
+        let [
+            organization,
+            person,
+            member,
+            app,
+            issuer,
+            session,
+            sign_in,
+            later,
+            job,
+        ] = ids;
+        let signs_in = |id| {
+            format!(
+                "INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
+                    session_id, issuer_id, auth_time, methods)
+                VALUES ('{id}', '{organization}', '{app}', '{member}', '{person}', '{session}',
+                    '{issuer}', now(), '{{passkey}}')"
+            )
+        };
+        let rows = format!(
+            "SET session_replication_role = replica; SET search_path = hallkeep;
+            INSERT INTO issuers (id, origin, passkey_domain)
+                VALUES ('{issuer}', 'https://id.example.com', 'id.example.com');
+            INSERT INTO organizations (id, name, title) VALUES ('{organization}', 'org', 'Org');
+            INSERT INTO people (id, name) VALUES ('{person}', 'Robin Vega');
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                VALUES ('{member}', '{organization}', '{person}', 'Robin Vega', 'robin@example.com');
+            INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                VALUES ('{app}', '{organization}', '{issuer}', 'wiki', 'Wiki');
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                VALUES ('{organization}', '{app}', '{organization}');
+            INSERT INTO access (id, organization_id, app_id, membership_id)
+                VALUES (gen_random_uuid(), '{organization}', '{app}', '{member}');
+            INSERT INTO sessions (id, person_id, cookie_hash, expires_at)
+                VALUES ('{session}', '{person}', pg_catalog.sha256('x'), now() + interval '1 day');
+            INSERT INTO jobs (id, organization_id, kind, key)
+                VALUES ('{job}', '{organization}', 'send_mail', 'x');
+            {}",
+            signs_in(sign_in)
+        );
+        superuser(&database, rows).await;
+        assert!(open(&url).await.is_ok());
+        let is_over = async |id| {
+            let sql = format!("SELECT sign_in_is_over(s) FROM app_sessions s WHERE id = '{id}'");
+            database.value(sql).await
+        };
+        assert_eq!(is_over(sign_in).await, "true");
+        database.run(signs_in(later)).await;
+        assert_eq!(is_over(later).await, "false");
+        let waits = "SELECT concat_ws(' ', count(*), min(line), min(share)) FROM jobs";
+        let line = format!("send_mail {organization}");
+        assert_eq!(database.value(waits).await, format!("1 {line} {line}"));
+    }
+
     /// Refusal R19. What an agent made before it was written down whom its key goes back to is ended, and
     /// whoever left finds none of theirs when they come back, also where they left before that.
     #[tokio::test]

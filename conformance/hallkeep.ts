@@ -48,22 +48,33 @@ async function until<T>(what: () => T): Promise<T> {
   }
 }
 
+const key: string[] = [];
+
+/** The command, at the machine itself. */
+function run(...words: string[]): string {
+  return compose("exec", "-T", ...key, "hallkeep", "hallkeep", ...words);
+}
+
 /** Adds two apps that the person may open, and gives what the suite has to know of them. */
-export function addApps(redirect: string) {
-  const key: string[] = [];
-  const run = (...words: string[]) =>
-    compose("exec", "-T", ...key, "hallkeep", "hallkeep", ...words);
+export function addApps(base: string) {
   const { secret } = JSON.parse(run("key", "create", "--owner", "--json"));
   key.push("-e", `HALLKEEP_KEY=${secret}`);
   const add = (name: string) => {
     // The plan's apps have a secret and no PKCE.
-    const words = ["app", "add", name, "--redirect", redirect, "--no-pkce", "--json"];
+    const words = ["app", "add", name, "--redirect", `${base}/callback`, "--no-pkce", "--json"];
+    words.push("--offline-access", "--logout", `${base}/post_logout_redirect`);
     const { client_id, client_secret } = JSON.parse(run(...words)).settings;
     run("access", "grant", "--app", name, "--person", PERSON);
     return { client_id, client_secret };
   };
   const client = add("first");
   return { client, client_secret_post: client, client2: add("second") };
+}
+
+/** From now on the first app is told there when someone signs out. A module that does not ask for that
+ * takes it as a fault. */
+export function tellSignOut(address: string) {
+  run("app", "change", "first", "--tell-sign-out", address);
 }
 
 /** What Hallkeep showed the person last. */
@@ -75,19 +86,26 @@ export interface Shown {
 
 /**
  * Goes where the suite sends the browser, as a person would: they use their passkey when they are
- * asked for it. Ends back at the suite, or on a page of Hallkeep that leads nowhere.
+ * asked for it, and say yes when they are asked whether to sign out. Ends back at the suite, or on a
+ * page of Hallkeep that leads nowhere.
  */
 export async function go(page: Page, visit: Visit): Promise<Shown | undefined> {
   if (visit.method === "POST") await post(page, visit.url);
   else await page.goto(visit.url);
   let shown: Shown | undefined;
+  let signedOut = false;
   while (page.url().startsWith(ISSUER)) {
     const heading = await page.getByRole("heading", { level: 1 }).innerText();
     shown = { heading, picture: await page.screenshot(), at: Date.now() };
     const passkey = page.getByRole("button", { name: "Use your passkey" });
-    if (!(await passkey.isVisible())) return shown;
+    const signOut = page.getByRole("button", { name: "Yes, sign me out" });
+    const back = page.getByRole("link", { name: /^Go back to / });
+    // Whoever has just signed out does not sign in again on the page that says so.
+    const next = signedOut ? back : passkey.or(signOut);
+    if (!(await next.isVisible())) return shown;
+    signedOut ||= await signOut.isVisible();
     const from = page.url();
-    await passkey.click();
+    await next.click();
     await page.waitForURL((url) => url.href !== from);
   }
   // The suite's page tells the suite what came back.

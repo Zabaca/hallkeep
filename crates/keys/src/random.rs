@@ -43,6 +43,9 @@ pub enum TokenKind {
 /// same cookie.
 const FORM: &[u8] = b"hallkeep form";
 
+/// The same for a refresh token that is made of the last one.
+const REFRESH: &[u8] = b"hallkeep refresh";
+
 /// Letters and digits that are not taken for one another when read aloud: Crockford's base 32.
 const REFERENCE_LETTERS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
@@ -132,10 +135,30 @@ impl RandomToken {
         URL_SAFE_NO_PAD.encode(hmac::sign(&key, FORM))
     }
 
+    /// The refresh token that takes this one's place. It is made of this one and of a salt that is
+    /// stored beside its hash, so that an app that asks twice is given the same, and nobody can work
+    /// it out who has only one of the two.
+    pub fn next_refresh(&self, salt: &[u8; 32]) -> Self {
+        let key = hmac::Key::new(hmac::HMAC_SHA256, salt);
+        let mut made = hmac::Context::with_key(&key);
+        made.update(REFRESH);
+        made.update(self.0.as_bytes());
+        let made = Zeroizing::new(URL_SAFE_NO_PAD.encode(made.sign()));
+        let prefix = TokenKind::Refresh.prefix();
+        Self(Zeroizing::new(format!("{prefix}{}", made.as_str())))
+    }
+
     pub fn made_form_token(&self, presented: &str) -> bool {
         let made = self.form_token();
         constant_time::verify_slices_are_equal(made.as_bytes(), presented.as_bytes()).is_ok()
     }
+}
+
+/// What [`RandomToken::next_refresh`] takes, new for each token.
+pub fn new_salt() -> Result<[u8; 32], LibraryFailed> {
+    let mut salt = [0; 32];
+    rand::fill(&mut salt)?;
+    Ok(salt)
 }
 
 /// A number for a person to read out and an admin to find an entry by, such as `7F3K-20QX`. It is no
@@ -303,6 +326,29 @@ mod tests {
         // Nor is it what is stored of the cookie.
         assert_ne!(form, URL_SAFE_NO_PAD.encode(mine.hash().as_bytes()));
         assert!(RandomToken::presented(TokenKind::Session, mine.expose()).is_err());
+    }
+
+    #[test]
+    fn the_next_refresh_token_takes_both_the_last_one_and_its_salt() {
+        let new = || RandomToken::new(TokenKind::Refresh).unwrap();
+        let (mine, other) = (new(), new());
+        let (salt, another) = (new_salt().unwrap(), new_salt().unwrap());
+        assert_ne!(salt, another);
+        let next = mine.next_refresh(&salt);
+        assert_eq!(next.expose(), mine.next_refresh(&salt).expose());
+        let presented = TokenHash::of_presented(TokenKind::Refresh, next.expose());
+        assert_eq!(presented.unwrap(), next.hash());
+        for elsewhere in [
+            mine.next_refresh(&another),
+            other.next_refresh(&salt),
+            next.next_refresh(&salt),
+            new(),
+        ] {
+            assert_ne!(next.expose(), elsewhere.expose());
+        }
+        // Nor is it anything else that is made of a token.
+        assert!(!next.expose().ends_with(&mine.form_token()));
+        assert_ne!(next.expose(), mine.expose());
     }
 
     #[test]

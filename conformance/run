@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Has the OpenID Foundation's test suite judge Hallkeep, and prints what it found:
 #
-#   conformance/run              both plans
+#   conformance/run              all plans
 #   conformance/run userinfo     only the modules with this in their name
 #   KEEP=1 conformance/run       leaves everything running, to look at the suite's own pages
 #

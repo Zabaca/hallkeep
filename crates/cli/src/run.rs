@@ -58,7 +58,7 @@ pub async fn run<M: Args>(
                 }) if place.json => {
                     answer.insert("warning".to_owned(), warning.into());
                 }
-                // For a program there is one object in either place, and here it says what went wrong.
+                // For a program there is one object in either place, and the problem has it already.
                 Err(_) if place.json => {}
                 _ => {
                     let _ = writeln!(std::io::stderr(), "hallkeep: {warning}");

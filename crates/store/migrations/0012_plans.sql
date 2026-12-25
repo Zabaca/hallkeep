@@ -10,3 +10,34 @@ CREATE POLICY organization_removes ON plans FOR DELETE
     USING (organization_id = scope_organization());
 CREATE INDEX plans_of_actor ON plans (organization_id, actor_id, id);
 DROP INDEX plans_of_organization;
+
+-- What gives access and is taken by a plan, much of it at once: grants (`access`), whole groups
+-- (`group`), or members out of groups (`member`, each with their membership). One after the other, since
+-- who has two ways in is out only with the second, and each as when it is taken by itself. Gives how many
+-- were there.
+CREATE FUNCTION take_ways(what text, which uuid[], members uuid[]) RETURNS integer
+LANGUAGE plpgsql AS $$
+DECLARE
+    own uuid := hallkeep.scope_organization();
+    way record;
+    gone integer := 0;
+BEGIN
+    FOR way IN SELECT w.id, w.member FROM unnest(which, members) AS w (id, member) LOOP
+        PERFORM hallkeep.end_admissions_by(what, way.id, way.member);
+        CASE what
+            WHEN 'access' THEN
+                DELETE FROM hallkeep.access WHERE organization_id = own AND id = way.id;
+            WHEN 'group' THEN
+                DELETE FROM hallkeep.groups WHERE organization_id = own AND id = way.id;
+            WHEN 'member' THEN
+                DELETE FROM hallkeep.group_members WHERE organization_id = own
+                    AND group_id = way.id AND membership_id = way.member;
+        END CASE;
+        IF FOUND THEN
+            gone := gone + 1;
+        END IF;
+    END LOOP;
+    RETURN gone;
+END
+$$;
+ALTER FUNCTION take_ways(text, uuid[], uuid[]) SET enable_seqscan = off SET jit = off;

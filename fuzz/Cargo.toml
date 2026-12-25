@@ -4,6 +4,7 @@
 #   cargo install --locked cargo-fuzz
 #   cargo +nightly fuzz run oidc_authorize
 #   cargo +nightly fuzz run oidc_token
+#   cargo +nightly fuzz run oidc_sign_out
 [package]
 name = "hallkeep-fuzz"
 version = "0.0.0"
@@ -28,6 +29,13 @@ bench = false
 [[bin]]
 name = "oidc_token"
 path = "fuzz_targets/oidc_token.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "oidc_sign_out"
+path = "fuzz_targets/oidc_sign_out.rs"
 test = false
 doc = false
 bench = false

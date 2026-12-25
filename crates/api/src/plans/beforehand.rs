@@ -17,7 +17,7 @@ struct Warning {
     fix: &'static str,
 }
 
-const WARNINGS: [Warning; 9] = [
+const WARNINGS: [Warning; 12] = [
     Warning {
         code: "log_shortened",
         kind: Kind::Organization,
@@ -95,6 +95,41 @@ const WARNINGS: [Warning; 9] = [
             ".",
         ],
         fix: "Do this only for an app that cannot use it.",
+    },
+    Warning {
+        code: "refresh_tokens_stop",
+        kind: Kind::App,
+        field: "offline_access",
+        one: |entry, change| {
+            (change.to == "false" && !change.from.is_empty()).then(|| of_app(entry))
+        },
+        detail: [
+            "The refresh tokens that these apps hold work no more, so what they do while nobody is there stops: ",
+            ".",
+        ],
+        fix: "People have to sign in there again. If the app needs them, leave offline_access as it is.",
+    },
+    Warning {
+        code: "sign_out_outlasted",
+        kind: Kind::App,
+        field: "outlasts_sign_out",
+        one: |entry, change| (change.to == "true").then(|| of_app(entry)),
+        detail: [
+            "Whoever signs out of Hallkeep from then on is not signed out of these apps: ",
+            ".",
+        ],
+        fix: "Do this only for an app that works for people while they are away.",
+    },
+    Warning {
+        code: "sign_out_not_told",
+        kind: Kind::App,
+        field: "tell_sign_out_address",
+        one: |entry, change| change.to.is_empty().then(|| of_app(entry)),
+        detail: [
+            "These apps are no longer told that someone signed out or lost access, so people can stay in them until they ask Hallkeep again: ",
+            ".",
+        ],
+        fix: "Keep the address in the file if the app still takes them.",
     },
     Warning {
         code: "front_check_host_changed",

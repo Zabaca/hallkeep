@@ -501,6 +501,55 @@ fn a_change_whose_answer_is_lost_says_how_to_go_on() {
     assert!(said.contains("with the same --idempotency-key"));
 }
 
+/// A program that reads only the one object has to learn that something was done.
+#[test]
+fn a_command_that_fails_after_a_change_says_what_was_done() {
+    let (address, _heard) = answers_with(|request| {
+        let json = "content-type: application/json\r\nhallkeep-warning: A file sets this.";
+        let whole = answer("200 OK", json, "{\"organizations\": [{\"id\": \"a\"}]}");
+        if request.starts_with("GET") {
+            return whole;
+        }
+        // It breaks off in the middle.
+        whole.split_at(whole.len() - 9).0.to_owned()
+    });
+    let someone = Someone::with(&address, "hk_key_hunter2");
+    let heard = someone.types("group remove staff --json");
+    assert_eq!((heard.exit, heard.out.as_str()), (1, ""));
+    let said: Value = serde_json::from_str(&heard.err).unwrap();
+    let done = serde_json::json!([
+        { "method": "DELETE", "path": "/api/v1/organizations/a/groups/staff" }
+    ]);
+    assert_eq!(
+        (&said["code"], &said["done"]),
+        (&"answer_lost".into(), &done)
+    );
+    assert_eq!(said["warning"], "A file sets this.");
+    let detail = said["detail"].as_str().unwrap();
+    assert!(detail.starts_with("This was done"), "{detail}");
+    let said = someone.types("group remove staff").bad(1, "answer_lost");
+    assert!(said.contains("This was done"), "{said}");
+
+    // Nothing was done by a question, nor by a change that was refused.
+    for (method, line) in [
+        ("GET", "app list --json"),
+        ("DELETE", "group remove staff --json"),
+    ] {
+        let (address, _heard) = answers_with(move |request| {
+            let json = "content-type: application/json";
+            if request.starts_with(method) && !request.contains("/me ") {
+                let no = "{\"code\": \"name_taken\", \"detail\": \"No.\", \"fix\": \"\"}";
+                return answer("409 Conflict", json, no);
+            }
+            answer("200 OK", json, "{\"organizations\": [{\"id\": \"a\"}]}")
+        });
+        let someone = Someone::with(&address, "hk_key_hunter2");
+        let heard = someone.types(line);
+        let said: Value = serde_json::from_str(&heard.err).unwrap();
+        assert_eq!((heard.exit, said.get("done")), (6, None), "{said}");
+    }
+}
+
 #[test]
 fn what_is_no_hallkeep_is_told_apart_and_gets_no_key_from_another() {
     let html = "content-type: text/html";

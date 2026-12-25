@@ -1,0 +1,13 @@
+{% extends "door.html" %}
+{% block script %}{% endblock %}
+{% block title %}Sign out of {{ frame.place }}?{% endblock %}
+{% block question %}Do you want to sign out?{% endblock %}
+{% block note %}{% if let Some(app) = app %}{{ app }} sent you here. {% endif %}Nothing has ended yet.{% endblock %}
+{% block answer %}
+{% if let Some(name) = name %}<p class="big">You are signed in as <b>{{ name }}</b>. Signing out ends that in this browser, and for the apps you opened from here.</p>
+{% else %}<p class="big">Apps that were opened from this browser are still signed in, from the last time someone signed in here. Signing out ends that for those apps.</p>
+{% endif %}<div class="stack">
+<form method="post" action="{{ frame.issuer }}/sign-out"><input type="hidden" name="form" value="{{ frame.form }}">{% if let Some(request) = request %}<input type="hidden" name="request" value="{{ request }}"><input type="hidden" name="back" value="yes">{% endif %}<button class="b yes">Yes, sign me out</button></form>
+<a class="b" href="{{ frame.issuer }}/apps">No, stay signed in</a>
+</div>
+{% endblock %}
