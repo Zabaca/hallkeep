@@ -1,0 +1,88 @@
+# An app that has no sign-in of its own, behind Traefik and Hallkeep's front check, as
+# /etc/traefik/wiki.yaml. ../README.md says what each part is for and what goes wrong without it.
+# Traefik reads the proxy's key from the variable HALLKEEP_PROXY_KEY.
+
+http:
+  routers:
+    # The host of the front check. The order of the middlewares matters.
+    wiki:
+      rule: Host(`wiki.example.com`)
+      priority: 1
+      entryPoints: [websecure]
+      tls: {}
+      middlewares: [hallkeep-as-proxy, hallkeep-asks, hallkeep-key-stays-here]
+      service: wiki
+
+    # Hallkeep's own pages on this host, for signing in. They are not asked about.
+    wiki-hallkeep:
+      rule: Host(`wiki.example.com`) && PathPrefix(`/_hallkeep/`)
+      priority: 3
+      entryPoints: [websecure]
+      tls: {}
+      middlewares: [hallkeep-as-proxy]
+      service: hallkeep
+
+    # What everyone may have without signing in: one path, exactly, which the app gets as it is written
+    # here, whatever was sent. Leave this out when there is nothing.
+    wiki-open:
+      rule: Host(`wiki.example.com`) && Path(`/healthz`)
+      priority: 2
+      entryPoints: [websecure]
+      tls: {}
+      middlewares: [hallkeep-as-proxy, hallkeep-key-stays-here, wiki-healthz]
+      service: wiki
+
+  middlewares:
+    # Removes what a visitor says of who they are, and shows the key. Leave out one of the empty ones,
+    # and anyone can say it to the app.
+    hallkeep-as-proxy:
+      headers:
+        customRequestHeaders:
+          Hallkeep-Person: ""
+          Hallkeep-Name: ""
+          Hallkeep-Email: ""
+          Hallkeep-Groups: ""
+          Hallkeep-Roles: ""
+          Hallkeep-Organization: ""
+          Hallkeep-Organization-Name: ""
+          Hallkeep-Token: ""
+          Hallkeep-Proxy-Key: '{{ env "HALLKEEP_PROXY_KEY" }}'
+
+    hallkeep-asks:
+      forwardAuth:
+        address: http://hallkeep:8080/front-check/traefik
+        # What a visitor says of the host and the address is not passed on.
+        trustForwardHeader: false
+        maxResponseBodySize: 65536
+        authResponseHeaders:
+          - Hallkeep-Person
+          - Hallkeep-Name
+          - Hallkeep-Email
+          - Hallkeep-Groups
+          - Hallkeep-Roles
+          - Hallkeep-Organization
+          - Hallkeep-Organization-Name
+          - Hallkeep-Token
+
+    # The app has no use for the key, and with it could ask as the proxy.
+    hallkeep-key-stays-here:
+      headers:
+        customRequestHeaders:
+          Hallkeep-Proxy-Key: ""
+
+    wiki-healthz:
+      replacePath:
+        path: /healthz
+
+  services:
+    wiki:
+      loadBalancer:
+        servers: [{ url: "http://wiki:3000" }]
+    hallkeep:
+      loadBalancer:
+        servers: [{ url: "http://hallkeep:8080" }]
+
+tls:
+  certificates:
+    - certFile: /certs/wiki.example.com.crt
+      keyFile: /certs/wiki.example.com.key

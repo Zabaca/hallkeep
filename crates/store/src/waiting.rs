@@ -386,7 +386,8 @@ mod tests {
         let second = keep([4; 32], network(1), None, began).await;
         let theirs = "UPDATE pending_requests SET share = (SELECT share FROM pending_requests
             WHERE browser_hash = decode(repeat('03', 32), 'hex')) WHERE browser_hash = sha256('b'::bytea)";
-        fill(0..1, WAITING_OF_A_NETWORK - 2, "0").await;
+        // Later than the first by more than the clocks of Postgres and of this machine differ.
+        fill(0..1, WAITING_OF_A_NETWORK - 2, "1 minute").await;
         database.run(theirs).await;
         assert_eq!(count().await, WAITING_OF_A_NETWORK + 2);
         let last = keep([5; 32], network(1), None, now()).await;
@@ -455,7 +456,7 @@ mod tests {
         database
             .run(format!(
                 "INSERT INTO passkey_steps (id, browser_hash, data, expires_at, share)
-                SELECT uuidv7(), browser_hash, data, expires_at, share
+                SELECT uuidv7(interval '1 minute'), browser_hash, data, expires_at, share
                 FROM passkey_steps, generate_series(2, {WAITING_OF_A_NETWORK})
                 WHERE id = '{first}'"
             ))

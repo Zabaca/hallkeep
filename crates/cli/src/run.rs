@@ -76,7 +76,7 @@ async fn ask<M: Args>(server: &Server, command: &Command<M>) -> Done {
 
 /// A part of an address. Whatever is no id and no short name is told so here, for in an address it
 /// could mean another one.
-fn named(sent: &str) -> Result<&str, Problem> {
+pub(crate) fn named(sent: &str) -> Result<&str, Problem> {
     let sent = sent.trim();
     let whole = !sent.is_empty()
         && sent
@@ -113,7 +113,7 @@ fn whoami(me: &Value) -> String {
 
 /// What the server adds to an answer. For some there are better words here, where commands are what
 /// someone types.
-fn notes(answer: &Value) -> String {
+pub(crate) fn notes(answer: &Value) -> String {
     let name = text(answer, "/name");
     let mut said = String::new();
     for note in items(answer, "/notes") {

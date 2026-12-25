@@ -5,6 +5,7 @@ examine_globs = [
     # Only this of the console: it says where someone is sent after signing in.
     "crates/console/src/signing_in.rs",
     "crates/core/**",
+    "crates/front-check/**",
     # Only these of the program: they never lose a key ring, and say when Hallkeep can be used.
     "crates/hallkeep/src/key_ring.rs",
     "crates/hallkeep/src/ready.rs",

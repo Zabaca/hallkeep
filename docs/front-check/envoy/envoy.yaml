@@ -1,0 +1,119 @@
+# An app that has no sign-in of its own, behind Envoy and Hallkeep's front check, as
+# /etc/envoy/envoy.yaml. ../README.md says what each part is for and what goes wrong without it. Envoy
+# reads the proxy's key from the variable HALLKEEP_PROXY_KEY.
+
+static_resources:
+  listeners:
+    - name: https
+      address: { socket_address: { address: 0.0.0.0, port_value: 443 } }
+      filter_chains:
+        - transport_socket:
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+              common_tls_context:
+                alpn_protocols: [h2, http/1.1]
+                tls_certificates:
+                  - certificate_chain: { filename: /certs/wiki.example.com.crt }
+                    private_key: { filename: /certs/wiki.example.com.key }
+          filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: https
+                # Visitors connect to this Envoy themselves, so what they say in X-Forwarded-For and
+                # X-Forwarded-Proto is not believed.
+                use_remote_address: true
+                strip_matching_host_port: true
+                normalize_path: true
+                merge_slashes: true
+                common_http_protocol_options:
+                  # Many apps read Hallkeep_Person as Hallkeep-Person.
+                  headers_with_underscores_action: DROP_HEADER
+                upgrade_configs: [{ upgrade_type: websocket }]
+                # What a visitor says of who they are, removed before anything else is done. Leave
+                # this out, and anyone can say to the app that they are somebody else.
+                early_header_mutation_extensions:
+                  - name: envoy.http.early_header_mutation.header_mutation
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation
+                      mutations:
+                        - remove_on_match: { key_matcher: { prefix: hallkeep, ignore_case: true } }
+                http_filters:
+                  - name: envoy.filters.http.ext_authz
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz
+                      transport_api_version: V3
+                      # When Hallkeep does not answer, nobody is let through.
+                      failure_mode_allow: false
+                      status_on_error: { code: ServiceUnavailable }
+                      # What Hallkeep is told of the request. Host, method and path it gets always.
+                      allowed_headers:
+                        patterns:
+                          - { exact: cookie, ignore_case: true }
+                          - { exact: accept, ignore_case: true }
+                          - { exact: sec-fetch-mode, ignore_case: true }
+                          - { exact: upgrade, ignore_case: true }
+                          - { exact: x-requested-with, ignore_case: true }
+                          - { exact: x-forwarded-for, ignore_case: true }
+                          - { exact: x-forwarded-proto, ignore_case: true }
+                          # There are none left. If there are, Hallkeep refuses the request.
+                          - { prefix: hallkeep, ignore_case: true }
+                      http_service:
+                        server_uri: { uri: http://hallkeep:8080, cluster: hallkeep, timeout: 5s }
+                        path_prefix: /front-check/envoy
+                        authorization_request:
+                          headers_to_add:
+                            - { key: Hallkeep-Proxy-Key, value: "%ENVIRONMENT(HALLKEEP_PROXY_KEY)%" }
+                        authorization_response:
+                          allowed_upstream_headers:
+                            patterns: [{ prefix: hallkeep-, ignore_case: true }]
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+                route_config:
+                  virtual_hosts:
+                    # The host of the front check. Any other is answered with 404.
+                    - name: wiki
+                      domains: [wiki.example.com]
+                      routes:
+                        # Hallkeep's own pages on this host, for signing in. They are not asked about.
+                        - match: { prefix: /_hallkeep/ }
+                          route: { cluster: hallkeep }
+                          request_headers_to_add:
+                            - header: { key: Hallkeep-Proxy-Key, value: "%ENVIRONMENT(HALLKEEP_PROXY_KEY)%" }
+                              append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                            - header: { key: X-Forwarded-Host, value: wiki.example.com }
+                              append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                          typed_per_filter_config:
+                            envoy.filters.http.ext_authz:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                              disabled: true
+                        # What everyone may have without signing in: one path, exactly. Leave this out
+                        # when there is nothing.
+                        - match: { path: /healthz }
+                          route: { cluster: wiki }
+                          typed_per_filter_config:
+                            envoy.filters.http.ext_authz:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                              disabled: true
+                        - match: { prefix: / }
+                          route: { cluster: wiki, timeout: 0s }
+
+  clusters:
+    - name: hallkeep
+      type: STRICT_DNS
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: hallkeep
+        endpoints:
+          - lb_endpoints:
+              - endpoint: { address: { socket_address: { address: hallkeep, port_value: 8080 } } }
+    - name: wiki
+      type: STRICT_DNS
+      connect_timeout: 2s
+      load_assignment:
+        cluster_name: wiki
+        endpoints:
+          - lb_endpoints:
+              - endpoint: { address: { socket_address: { address: wiki, port_value: 3000 } } }
