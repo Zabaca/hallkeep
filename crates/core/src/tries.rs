@@ -98,8 +98,8 @@ pub struct TryLimits {
     pub of_network: Rate,
     /// About one person or thing from one network. Nobody elsewhere is held back by it.
     pub of_one: Option<Growing>,
-    /// About one person from everywhere together, against someone who has many networks. It does not
-    /// count in a browser in which that person signed in before, or they could be kept out by it.
+    /// About one person from everywhere together, where strangers cannot use it up or where there has
+    /// to be an end. It does not count in a browser in which that person signed in before.
     pub of_person: Option<Rate>,
 }
 
@@ -138,6 +138,15 @@ impl Try {
             }),
             ..network(300, every)
         };
+        let guessed = TryLimits {
+            of_one: Some(Growing {
+                free: 10,
+                first: Duration::seconds(10),
+                longest: Duration::minutes(15),
+                forgotten: Duration::DAY,
+            }),
+            ..network(300, Duration::seconds(20))
+        };
         match self {
             Self::PasskeyAsked | Self::SignInBegun => network(1000, Duration::milliseconds(200)),
             Self::NoAccessPage => network(300, Duration::seconds(2)),
@@ -146,6 +155,9 @@ impl Try {
             Self::Link => network(100, Duration::seconds(10)),
             Self::UnknownKey => secret(Duration::SECOND),
             Self::AppSecret | Self::ProxyKey => secret(Duration::seconds(10)),
+            // A letter is work for others and a nuisance to whoever gets it, so this has an end for all
+            // networks together. A stranger who has several can use it up, and then a new browser of
+            // that person has to wait, or use a passkey.
             Self::EmailCodeSent => TryLimits {
                 of_one: Some(Growing {
                     free: 5,
@@ -153,22 +165,33 @@ impl Try {
                     longest: Duration::minutes(15),
                     forgotten: Duration::HOUR,
                 }),
-                of_person: Some(rate(20, Duration::minutes(30))),
+                of_person: Some(rate(40, Duration::minutes(14))),
                 ..network(500, Duration::seconds(5))
             },
-            // What can be guessed. One network that never stops gets 24 a day, and `of_person` takes in
-            // six times that, so it takes several to use that up.
-            Self::Password | Self::EmailCode | Self::SecondStep | Self::RecoveryCode => TryLimits {
-                of_one: Some(Growing {
-                    free: 10,
-                    first: Duration::seconds(10),
-                    longest: Duration::HOUR,
-                    forgotten: Duration::DAY,
-                }),
+            // Only someone who has the first step gets here, so no stranger uses this up. It is six
+            // digits, so all networks together have so many. One that never stops gets 96 a day, and
+            // `of_person` takes in half as many again.
+            Self::SecondStep => TryLimits {
                 of_person: Some(rate(100, Duration::minutes(10))),
-                ..network(300, Duration::seconds(20))
+                ..guessed
             },
+            // Anybody can try these about anybody, so there is no limit for all networks together: it
+            // would shut out the person. A password is long, so is a recovery code, and of a code by
+            // email each has its own few tries.
+            Self::Password | Self::EmailCode | Self::RecoveryCode => guessed,
         }
+    }
+
+    /// Whether what it is about is a person, by their address or id.
+    pub fn is_about_a_person(self) -> bool {
+        matches!(
+            self,
+            Self::Password
+                | Self::EmailCodeSent
+                | Self::EmailCode
+                | Self::SecondStep
+                | Self::RecoveryCode
+        )
     }
 
     /// Whether what it is about is the hash of the secret itself. Whoever sent one that worked has it,
@@ -264,19 +287,27 @@ mod tests {
         assert!(names.is_sorted_by(|one, next| one < next), "{names:?}");
     }
 
-    /// What can be guessed is limited for a person, and what one network has in a day never uses that up.
+    /// What a stranger can try about somebody has no end for all networks together, but for letters.
     #[test]
-    fn one_network_never_uses_up_the_tries_of_a_person() {
-        use Try::{EmailCode, Password, RecoveryCode, SecondStep};
-        for what in [Password, EmailCode, SecondStep, RecoveryCode] {
+    fn no_stranger_uses_up_the_tries_of_a_person() {
+        use Try::{EmailCode, EmailCodeSent, Password, RecoveryCode, SecondStep};
+        for what in [Password, EmailCode, RecoveryCode] {
+            assert_eq!(what.limits().of_person, None);
+        }
+        for what in [Password, EmailCode, RecoveryCode, SecondStep, EmailCodeSent] {
+            assert!(what.is_about_a_person() && !what.is_about_the_secret());
+            assert!(what.limits().of_one.is_some());
+        }
+        // One network alone does not use up what there is an end to.
+        for what in [SecondStep, EmailCodeSent] {
             let limits = what.limits();
             let (of_one, of_person) = (limits.of_one.unwrap(), limits.of_person.unwrap());
-            assert!(of_one.free * 5 < of_person.at_once);
-            assert!(of_one.longest > of_person.every * 5);
-            assert!(!what.is_about_the_secret());
+            assert!(of_one.free * 4 <= of_person.at_once);
+            assert!(of_one.longest > of_person.every);
         }
         for what in [Try::PasskeyAsked, Try::PasskeyAnswered, Try::UnknownKey] {
-            assert_eq!(what.limits().of_person, None, "nobody loses their passkey");
+            assert!(!what.is_about_a_person());
+            assert_eq!(what.limits().of_person, None);
         }
         assert!(Try::UnknownKey.is_about_the_secret() && Try::ProxyKey.is_about_the_secret());
         // Anyone knows a client id.

@@ -268,7 +268,7 @@ impl Store {
         let Some(cookie) = attempt.session else {
             return Ok(None);
         };
-        let somebody = attempt.what.limits().of_person.is_some();
+        let somebody = attempt.what.is_about_a_person();
         let about = attempt.about.filter(|_| somebody).map(|about| {
             let id = Uuid::from_slice(about).ok();
             (id, String::from_utf8(plain(about)).unwrap_or_default())
@@ -492,5 +492,377 @@ impl Asking for Store {
         let given = given.await;
         turn.done();
         given
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::IpAddr;
+
+    use hallkeep_core::Sessions;
+    use hallkeep_core::SignedInBy;
+    use tokio::task::JoinSet;
+
+    use super::*;
+    use crate::testing::Fixture;
+
+    const NOW: MayTry = MayTry::Now;
+
+    fn now() -> OffsetDateTime {
+        // As exact as Postgres keeps it.
+        let now = OffsetDateTime::now_utc();
+        now.replace_microsecond(now.microsecond()).unwrap()
+    }
+
+    fn from(address: &str) -> Option<CameFrom> {
+        Some(CameFrom(address.parse::<IpAddr>().unwrap()))
+    }
+
+    fn about<'a>(what: Try, about: &'a str, address: &str) -> Attempt<'a> {
+        Attempt {
+            what,
+            about: Some(about.as_bytes()),
+            from: from(address),
+            session: None,
+        }
+    }
+
+    fn after(seconds: i64) -> MayTry {
+        MayTry::After(Duration::seconds(seconds + 1))
+    }
+
+    /// Another copy of the program, which remembers nothing of what this one was told.
+    async fn copy(fixture: &Fixture) -> Store {
+        Store::open(&fixture.database.url()).await.unwrap()
+    }
+
+    /// Tries over and over until it has to wait, at one moment. Says how many were good.
+    async fn use_up(store: &Store, attempt: Attempt<'_>, at: OffsetDateTime) -> u32 {
+        let mut good = 0;
+        while store.may_try(attempt, at).await.unwrap() == NOW {
+            good += 1;
+            assert!(good < 2_000, "this never ends");
+        }
+        good
+    }
+
+    #[tokio::test]
+    async fn of_50_at_once_over_two_copies_only_so_many_are_looked_at() {
+        let fixture = Fixture::create().await;
+        let copies = [copy(&fixture).await, copy(&fixture).await];
+        let mut all = JoinSet::new();
+        for turn in 0..50 {
+            let store = copies[turn % 2].clone();
+            all.spawn(async move {
+                let robin = about(Try::Password, "robin@example.com", "192.0.2.1");
+                store.may_try(robin, now()).await.unwrap()
+            });
+        }
+        let all = all.join_all().await;
+        let good = all.iter().filter(|one| **one == NOW).count();
+        // Ten that hold nothing back. The last of them makes the next one wait.
+        assert_eq!(good, 10);
+    }
+
+    #[tokio::test]
+    async fn each_that_does_not_work_holds_the_next_one_back_for_longer() {
+        let fixture = Fixture::create().await;
+        let store = &fixture.store;
+        let robin = about(Try::SecondStep, "robin", "192.0.2.1");
+        let mut at = now();
+        assert_eq!(use_up(store, robin, at).await, 10);
+        for wait in [10, 20, 40, 80, 160, 320, 640, 900, 900] {
+            assert_eq!(store.may_try(robin, at).await, Ok(after(wait)));
+            // Another copy says so too, and not a moment before it is over.
+            let other = copy(&fixture).await;
+            let soon = at + Duration::seconds(wait) - Duration::MICROSECOND;
+            assert_eq!(other.may_try(robin, soon).await, Ok(after(0)));
+            at += Duration::seconds(wait);
+            assert_eq!(other.may_try(robin, at).await, Ok(NOW));
+        }
+        // After a day without any, it begins anew.
+        at += Duration::minutes(15) + Duration::DAY;
+        assert_eq!(use_up(&copy(&fixture).await, robin, at).await, 10);
+        // One that works does that too.
+        store.it_worked(robin, at).await.unwrap();
+        assert_eq!(use_up(store, robin, at).await, 10);
+    }
+
+    #[tokio::test]
+    async fn nobody_makes_the_tries_of_someone_else_run_out() {
+        let fixture = Fixture::create().await;
+        let (store, at) = (&fixture.store, now());
+        let member = &fixture.a.member;
+        let cookie = [9; 32];
+        let by = SignedInBy::Passkey;
+        let session = store.start_session(member.person, by, cookie, at).await;
+        let session = session.unwrap().unwrap();
+        let address = "SELECT address FROM person_emails WHERE verified_at IS NOT NULL
+            AND person_id = ";
+        let address = format!("{address}'{}'", member.person.as_uuid());
+        let address = fixture.database.value(address).await;
+
+        // A stranger with as many networks as they need. A password is not held back by them.
+        let use_all = async |what, typed: &str| {
+            let mut good = 0;
+            for network in 0..12 {
+                let theirs = format!("198.51.100.{network}");
+                good += use_up(store, about(what, typed, &theirs), at).await;
+            }
+            good
+        };
+        assert_eq!(use_all(Try::Password, &address).await, 120);
+        let elsewhere = about(Try::Password, &address, "192.0.2.1");
+        assert_eq!(store.may_try(elsewhere, at).await, Ok(NOW));
+        store.it_worked(elsewhere, at).await.unwrap();
+        // Of what there is an end to, a new browser waits like anyone.
+        assert_eq!(use_all(Try::EmailCodeSent, &address).await, 40);
+        let letter = about(Try::EmailCodeSent, &address, "192.0.2.1");
+        assert_eq!(store.may_try(letter, at).await, Ok(after(14 * 60)));
+        // Where they signed in once they do not, however that session ended, and however the address
+        // is typed.
+        store.end_session(member.person, session, at).await.unwrap();
+        let capitals = format!(" {} ", address.to_uppercase());
+        for (what, typed) in [
+            (Try::Password, &address),
+            (Try::EmailCodeSent, &address),
+            (Try::EmailCodeSent, &capitals),
+        ] {
+            let there = Attempt {
+                session: Some(cookie),
+                ..about(what, typed, "198.51.100.1")
+            };
+            assert_eq!(store.may_try(there, at).await, Ok(NOW));
+            store.it_worked(there, at).await.unwrap();
+        }
+        let id = member.person.as_uuid();
+        let there = Attempt {
+            about: Some(id.as_bytes()),
+            session: Some(cookie),
+            ..elsewhere
+        };
+        assert_eq!(use_up(store, there, at).await, 10);
+        // Their cookie is worth nothing for anybody else's address, nor is one that nobody has.
+        for (typed, cookie) in [("other@example.com", cookie), (&address, [8; 32])] {
+            use_all(Try::EmailCodeSent, typed).await;
+            let there = Attempt {
+                session: Some(cookie),
+                ..about(Try::EmailCodeSent, typed, "192.0.2.1")
+            };
+            assert_ne!(store.may_try(there, at).await, Ok(NOW), "{typed}");
+        }
+    }
+
+    /// Whether the address is anybody's is never looked up, so there is nothing to tell apart.
+    #[tokio::test]
+    async fn the_answers_do_not_say_whether_a_person_exists() {
+        let fixture = Fixture::create().await;
+        let store = &fixture.store;
+        let at = now();
+        let mut said = Vec::new();
+        for (address, network) in [
+            ("shared@example.com", "192.0.2.1"),
+            ("nobody@example.com", "192.0.2.2"),
+        ] {
+            let mut answers = Vec::new();
+            for step in 0..14 {
+                let at = at + Duration::seconds(step * 5);
+                let attempt = about(Try::Password, address, network);
+                answers.push(store.may_try(attempt, at).await.unwrap());
+            }
+            said.push(answers);
+        }
+        assert!(
+            said[0].contains(&NOW) && said[0].contains(&after(5)),
+            "{said:?}"
+        );
+        assert_eq!(said[0], said[1]);
+    }
+
+    #[tokio::test]
+    async fn a_network_has_so_many_and_gets_more_with_time() {
+        let fixture = Fixture::create().await;
+        let store = &fixture.store;
+        let start = now();
+        let ask = |address: &str| Attempt {
+            what: Try::PasskeyAnswered,
+            about: None,
+            from: from(address),
+            session: None,
+        };
+        let rate = Try::PasskeyAnswered.limits().of_network;
+        // One customer of an internet provider, however many addresses they have.
+        for last in 0..rate.at_once {
+            let address = format!("2001:db8:1:2:{last:x}::{last:x}");
+            assert_eq!(store.may_try(ask(&address), start).await, Ok(NOW));
+        }
+        let same = ask("2001:db8:1:2:ffff::1");
+        assert_eq!(
+            store.may_try(same, start).await,
+            Ok(after(rate.every.whole_seconds()))
+        );
+        for other in ["2001:db8:1:3::1", "192.0.2.1"] {
+            assert_eq!(store.may_try(ask(other), start).await, Ok(NOW));
+        }
+        // IPv4 written as IPv6 is the same machine, and what nothing is known of is one network.
+        let ways = ["192.0.2.1", "::ffff:192.0.2.1"].map(|one| network(from(one)));
+        assert_eq!(ways[0], ways[1]);
+        assert_ne!(network(None), network(from("::")));
+
+        let later = start + rate.every * 3;
+        assert_eq!(use_up(store, same, later).await, 3);
+        // One that worked does not count.
+        store.it_worked(same, later).await.unwrap();
+        assert_eq!(use_up(store, same, later).await, 1);
+        // However long it was, there are never more.
+        let long = later + Duration::DAY;
+        assert_eq!(use_up(store, same, long).await, rate.at_once);
+    }
+
+    /// Where failures with one thing are many, another way in is open: a passkey is not held back by
+    /// failed passwords, not even from the same machine.
+    #[tokio::test]
+    async fn failed_passwords_do_not_hold_back_a_passkey() {
+        let fixture = Fixture::create().await;
+        let (store, at) = (&fixture.store, now());
+        for number in 0..300 {
+            let address = format!("person{number}@example.com");
+            let one = about(Try::Password, &address, "192.0.2.1");
+            assert_eq!(store.may_try(one, at).await, Ok(NOW));
+        }
+        let one = about(Try::Password, "robin@example.com", "192.0.2.1");
+        assert_ne!(store.may_try(one, at).await, Ok(NOW));
+        for what in [Try::PasskeyAsked, Try::PasskeyAnswered, Try::SignInBegun] {
+            let one = Attempt {
+                what,
+                about: None,
+                ..one
+            };
+            assert_eq!(store.may_try(one, at).await, Ok(NOW), "{what:?}");
+        }
+    }
+
+    /// Someone in the same office as a machine that never stops, in a browser that knows them.
+    #[tokio::test]
+    async fn who_signed_in_before_is_not_counted_with_their_neighbours() {
+        let fixture = Fixture::create().await;
+        let (store, at) = (&fixture.store, now());
+        let stranger = Attempt {
+            what: Try::SignInBegun,
+            about: None,
+            from: from("192.0.2.1"),
+            session: None,
+        };
+        let person = fixture.a.member.person;
+        let session = store.start_session(person, SignedInBy::Passkey, [9; 32], at);
+        session.await.unwrap().unwrap();
+        assert_eq!(use_up(store, stranger, at).await, 1000);
+        let known = Attempt {
+            session: Some([9; 32]),
+            ..stranger
+        };
+        assert_eq!(use_up(store, known, at).await, OWN_TRIES.at_once);
+        let made_up = Attempt {
+            session: Some([8; 32]),
+            ..stranger
+        };
+        assert_ne!(store.may_try(made_up, at).await, Ok(NOW));
+    }
+
+    #[tokio::test]
+    async fn a_key_that_worked_is_not_counted_until_it_works_no_more() {
+        let fixture = Fixture::create().await;
+        let (store, at) = (&fixture.store, now());
+        let key = "one key";
+        let good = about(Try::UnknownKey, key, "192.0.2.1");
+        let count = async || {
+            let count = "SELECT count(*) FROM tries WHERE kind = 'unknown_key' AND counted > 0";
+            fixture.database.value(count).await
+        };
+        assert_eq!(store.may_try(good, at).await, Ok(NOW));
+        assert_eq!(count().await, "1");
+        store.it_worked(good, at).await.unwrap();
+        for _ in 0..200 {
+            assert_eq!(store.may_try(good, at).await, Ok(NOW));
+            store.it_worked(good, at).await.unwrap();
+        }
+        assert_eq!(count().await, "0");
+        // For five minutes. A wrong one is held back in the meantime, and not this one.
+        for number in 0..300 {
+            let wrong = format!("wrong {number}");
+            let wrong = about(Try::UnknownKey, &wrong, "192.0.2.1");
+            assert_eq!(store.may_try(wrong, at).await, Ok(NOW));
+        }
+        let wrong = about(Try::UnknownKey, "wrong", "192.0.2.1");
+        assert_ne!(store.may_try(wrong, at).await, Ok(NOW));
+        let still = at + GOOD_FOR - Duration::MICROSECOND;
+        assert_eq!(store.may_try(good, still).await, Ok(NOW));
+        store.memory.forget(Try::UnknownKey, key.as_bytes());
+        assert_ne!(store.may_try(good, at).await, Ok(NOW));
+    }
+
+    #[tokio::test]
+    async fn refusals_are_one_entry_and_not_one_for_each() {
+        let fixture = Fixture::create().await;
+        let (store, at) = (&fixture.store, now());
+        fixture
+            .database
+            .run("DELETE FROM audit_log WHERE kind = 'none'")
+            .await;
+        let entries = "SELECT coalesce(string_agg(kind || ' ' || details::text, ',' ORDER BY details::text), '')
+            FROM audit_log WHERE kind = 'tries_refused'";
+        store.remove_expired().await.unwrap();
+        assert_eq!(fixture.database.value(entries).await, "");
+        let robin = about(Try::Password, "robin", "192.0.2.1");
+        use_up(store, robin, at).await;
+        for _ in 0..999 {
+            assert_ne!(store.may_try(robin, at).await, Ok(NOW));
+        }
+        use_up(store, about(Try::EmailCode, "robin", "192.0.2.1"), at).await;
+        store.remove_expired().await.unwrap();
+        let said = fixture.database.value(entries).await;
+        assert_eq!(said.matches("tries_refused").count(), 2, "{said}");
+        assert!(said.contains("1000") && !said.contains("robin"), "{said}");
+        store.remove_expired().await.unwrap();
+        assert_eq!(fixture.database.value(entries).await, said);
+    }
+
+    #[tokio::test]
+    async fn what_a_caller_of_the_api_may_ask_is_counted_over_all_copies() {
+        let fixture = Fixture::create().await;
+        let copies = [copy(&fixture).await, copy(&fixture).await];
+        let (caller, at) = ([1; 32], now());
+        let mut all = JoinSet::new();
+        for turn in 0..40 {
+            let store = copies[turn % 2].clone();
+            all.spawn(async move { store.take_requests(caller, 3, at).await.unwrap() });
+        }
+        let given = all.join_all().await.into_iter().map(|given| match given {
+            Given::Requests(given) => given,
+            Given::After(wait) => {
+                assert_eq!(wait, ASKS.every);
+                0
+            }
+        });
+        assert_eq!(given.sum::<u32>(), ASKS.at_once);
+        let [one, other] = &copies;
+        assert_eq!(
+            other.take_requests([2; 32], 0, at).await,
+            Ok(Given::Requests(1))
+        );
+        let soon = at + ASKS.every * 7;
+        assert_eq!(
+            one.take_requests(caller, 50, soon).await,
+            Ok(Given::Requests(7))
+        );
+        assert_eq!(
+            other.take_requests(caller, 1, soon).await,
+            Ok(Given::After(ASKS.every))
+        );
+        let long = at + Duration::DAY;
+        assert_eq!(
+            one.take_requests(caller, 500, long).await,
+            Ok(Given::Requests(100))
+        );
     }
 }
