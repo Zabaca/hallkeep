@@ -63,7 +63,7 @@ jobs:
       - run: scripts/check
 
   mutants:
-    # Not for a draft: they take sixteen machines up to an hour, and several tickets share those.
+    # Not for a draft: they take many machines for up to an hour each.
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     # The slowest of a large change took 58 minutes, and one did not finish in 60.
@@ -71,6 +71,8 @@ jobs:
     strategy:
       # One run names every survivor.
       fail-fast: false
+      # GitHub gives the owner twenty machines at once, for all repositories together.
+      max-parallel: 10
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     services:
