@@ -225,6 +225,12 @@ fn shown(setup: &Setup) -> String {
     write(setup)
 }
 
+/// Whether an app is on. Nobody loses one that is off, though the access to it goes.
+fn is_on(is: &Setup, name: &str) -> bool {
+    let mut apps = is.apps.values();
+    apps.any(|there| there.row.name.name == name && there.row.disabled_at.is_none())
+}
+
 /// An organization that some files made, each after the other. One that does not fit is left out.
 fn made(files: &[Vec<u8>]) -> Setup {
     let mut is = nothing();
@@ -316,6 +322,40 @@ proptest! {
             prop_assert!(again.steps.is_empty(), "{:#?}\n{text}", again.steps);
             prop_assert_eq!(again.tells.takes_up, 0);
             prop_assert!(again.tells.lets_go.is_empty());
+        }
+    }
+
+    /// What others lose is said, with what they are called, and only then.
+    #[test]
+    fn what_others_lose_is_said(
+        first in prop::collection::vec(any::<u8>(), 150),
+        last in prop::collection::vec(any::<u8>(), 150),
+        open in prop::collection::vec(any::<bool>(), 8),
+    ) {
+        let mut was = made(&[first]);
+        let mut others = ["Beta", "Gamma"].map(|title| Other {
+            title: title.to_owned(),
+            access: BTreeSet::new(),
+        });
+        let ids: Vec<_> = was.apps.keys().copied().collect();
+        for (number, _) in open.iter().enumerate().filter(|(_, open)| **open) {
+            if let Some(app) = ids.get(number / 2) {
+                others[number % 2].is_given(&mut was, *app);
+            }
+        }
+        let text = file(&mut Picks(last.iter()));
+        for wanted in [removing(&text), wanted(&text)] {
+            let Ok(planned) = work_out(&was, &wanted, NOW) else { continue };
+            let is = apply(&was, &wanted);
+            for other in &others {
+                let lost: BTreeSet<_> = other.loses(&was, &is).iter()
+                    .map(|app| was.apps[app].row.name.name.clone()).collect();
+                let said: BTreeSet<_> = planned.tells.elsewhere.iter()
+                    .filter(|one| one.first.contains(&other.title) && is_on(&was, &one.name))
+                    .map(|one| one.name.clone()).collect();
+                prop_assert_eq!(&said, &lost, "{}\n{}", other.title, text);
+                prop_assert!(lost.is_empty() || planned.tells.takes_away);
+            }
         }
     }
 

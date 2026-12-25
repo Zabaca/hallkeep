@@ -252,6 +252,7 @@ fn one_step(is: &mut Setup, step: &Step) {
                     app,
                     secret: new.secret,
                     front_check: None,
+                    open_to: Vec::new(),
                 }),
                 owner_title: None,
                 roles: BTreeMap::new(),
@@ -345,6 +346,49 @@ fn one_step(is: &mut Setup, step: &Step) {
             assert!(is.people.get_mut(&person).unwrap().roles.remove(&role));
         }
         Step::ChangeRules(change) => is.rules = is.rules.changed(&change).unwrap().0,
+    }
+}
+
+/// Another organization, with who has access there to the apps of this one, and in which role. This
+/// one knows its title and nothing else of it.
+#[derive(Clone, Debug)]
+pub struct Other {
+    pub title: String,
+    pub access: BTreeSet<(AppId, Option<RoleId>, u8)>,
+}
+
+impl Other {
+    /// Opens an app to it, where one of its people has it as it is and one in each of its roles.
+    pub fn is_given(&mut self, is: &mut Setup, app: AppId) {
+        let there = is.apps.get_mut(&app).unwrap();
+        let roles = there.roles.keys().copied().map(Some).chain([None]);
+        let all = roles.zip(0..).map(|(role, person)| (app, role, person));
+        self.access.extend(all);
+        let own = there.own.as_mut().unwrap();
+        let id = OrganizationId::from_uuid(uuid::Uuid::from_u128(1000 + own.open_to.len() as u128));
+        own.open_to.push(Mention {
+            id,
+            name: self.title.to_lowercase(),
+            title: self.title.clone(),
+        });
+    }
+
+    /// Who can open what of it.
+    fn opens(&self, is: &Setup) -> BTreeSet<(AppId, Option<RoleId>, u8)> {
+        let open = |(app, role, _): &&(AppId, Option<RoleId>, u8)| {
+            let there = is.apps.get(app);
+            there.is_some_and(|there| {
+                there.row.disabled_at.is_none()
+                    && role.is_none_or(|role| there.roles.contains_key(&role))
+            })
+        };
+        self.access.iter().filter(open).copied().collect()
+    }
+
+    /// The apps that anyone there loses.
+    pub fn loses(&self, was: &Setup, is: &Setup) -> BTreeSet<AppId> {
+        let (before, after) = (self.opens(was), self.opens(is));
+        before.difference(&after).map(|(app, ..)| *app).collect()
     }
 }
 

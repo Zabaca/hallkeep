@@ -348,6 +348,46 @@ fn each_change_is_told_with_what_it_means_for_people() {
     }
 }
 
+/// An app can be open to other organizations, whose people nobody here can count.
+#[test]
+fn what_others_lose_is_said_with_their_names() {
+    let mut was = small();
+    let wiki = was
+        .apps
+        .values_mut()
+        .find(|one| one.row.name.name == "wiki");
+    let wiki = wiki.unwrap().own.as_mut().unwrap();
+    wiki.open_to = (0..25)
+        .map(|number| Mention {
+            id: OrganizationId::from_uuid(uuid::Uuid::from_u128(1000 + number)),
+            name: format!("other-{number}"),
+            title: format!("Other {number}"),
+        })
+        .collect();
+    let said = |wanted: &Wanted| {
+        let tells = plan(&was, wanted).tells;
+        assert!(tells.takes_away || tells.elsewhere.is_empty());
+        let said = tells.elsewhere.into_iter();
+        let said = said.map(|one| (one.name, one.role, one.count, one.first.len()));
+        said.collect::<Vec<_>>()
+    };
+    let whole = [("wiki".to_owned(), None, 25, 20)];
+    let off = with("title = \"Wiki\"", "title = \"Wiki\"\nenabled = false");
+    assert_eq!(said(&wanted(&off)), whole);
+    let without = SMALL.split("[apps.wiki]").next().unwrap();
+    assert_eq!(said(&removing(without)), whole);
+    let no_admin = with("admin = \"Admin\", ", "").replace(", role = \"admin\"", "");
+    let role = [("wiki".to_owned(), Some("admin".to_owned()), 25, 20)];
+    assert_eq!(said(&removing(&no_admin)), role);
+    // Nothing goes, or it is open to nobody else.
+    assert_eq!(said(&wanted(&no_admin)), []);
+    assert_eq!(said(&wanted(without)), []);
+    assert_eq!(
+        said(&removing(&with("access = [\"ops\"]", "enabled = false"))),
+        []
+    );
+}
+
 fn own(lines: &[&str]) -> Vec<String> {
     lines.iter().map(|line| (*line).to_owned()).collect()
 }

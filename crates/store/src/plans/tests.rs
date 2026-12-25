@@ -1096,6 +1096,13 @@ async fn other_organizations_are_told_what_a_plan_takes_from_them() {
     fixture
         .open_app(a.app, a.organization, b.organization)
         .await;
+    // It may be called something else by now, which is not this one's to know.
+    let known = format!(
+        "UPDATE app_organizations SET served_name = 'beta', served_title = 'Beta'
+        WHERE app_id = '{}' AND served_organization_id = '{}'",
+        a.app, b.organization
+    );
+    fixture.database.run(known).await;
     let there = Acting::operator(b.organization);
     let to = Holder::Person(b.member.membership);
     store
@@ -1107,6 +1114,10 @@ async fn other_organizations_are_told_what_a_plan_takes_from_them() {
         ..app("wiki")
     });
     let made = plan(&fixture, &off).await;
+    let [said] = &made.tells.elsewhere[..] else {
+        panic!("{:?}", made.tells);
+    };
+    assert_eq!((said.count, &said.first[..]), (1, &["Beta".to_owned()][..]));
     let by = Acting::operator(a.organization);
     store.apply_plan(&by, made.id, now()).await.unwrap();
     let there = store.entries(&there, &EntryFilter::default(), PAGE).await;

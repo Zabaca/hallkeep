@@ -6,10 +6,10 @@ use time::OffsetDateTime;
 
 use super::opens::openers;
 use super::{
-    About, AppThere, At, Does, Effect, FrontCheckThere, GrantThere, GroupThere, Kind, MOST_NAMED,
-    Mark, Misfit, OwnApp, People, PlanEntry, PlanFault, Planned, Setup, Spot, Step, Tells, Wanted,
-    WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedOpenedApp,
-    WantedOrganization, WantedRole, WantedRules, Who,
+    About, AppThere, At, Does, Effect, Elsewhere, FrontCheckThere, GrantThere, GroupThere, Kind,
+    MOST_NAMED, Mark, Misfit, OwnApp, People, PlanEntry, PlanFault, Planned, Setup, Spot, Step,
+    Tells, Wanted, WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup,
+    WantedOpenedApp, WantedOrganization, WantedRole, WantedRules, Who,
 };
 use crate::{
     AccessId, App, AppChange, AppId, AppRole, AppRoleChange, AppRow, Change, FrontCheck,
@@ -468,6 +468,7 @@ impl Work<'_> {
         let entry = entry(Does::Remove, Kind::App, at.clone(), name, title);
         self.goes(Step::RemoveApp(id), entry);
         if self.wanted.allow_remove {
+            self.gone_elsewhere(id, None);
             self.is.apps.remove(&id);
         } else {
             self.let_go(Mark::App(id), at);
@@ -504,6 +505,25 @@ impl Work<'_> {
         } else {
             self.let_go(Mark::FrontCheck(id), at);
         }
+    }
+
+    /// Says that others lose this app, or this role in it, when it is open to any.
+    fn gone_elsewhere(&mut self, id: AppId, role: Option<&str>) {
+        let Some(there) = self.was.apps.get(&id) else {
+            return;
+        };
+        let open_to = there.own.as_ref().map_or(&[][..], |own| &own.open_to);
+        if open_to.is_empty() {
+            return;
+        }
+        let first = open_to.iter().take(MOST_NAMED);
+        self.tells.elsewhere.push(Elsewhere {
+            name: there.row.name.name.clone(),
+            title: there.row.name.title.clone(),
+            role: role.map(str::to_owned),
+            count: open_to.len(),
+            first: first.map(|one| one.title.clone()).collect(),
+        });
     }
 
     fn own(&mut self, id: AppId) -> Option<&mut OwnApp> {
@@ -839,6 +859,9 @@ impl Work<'_> {
             };
             if becomes.enabled != app.enabled {
                 self.turned_off(id, !becomes.enabled);
+                if !becomes.enabled {
+                    self.gone_elsewhere(id, None);
+                }
             }
             if let Some(there) = self.is.apps.get_mut(&id) {
                 there.row.name.name.clone_from(&name);
@@ -919,6 +942,9 @@ impl Work<'_> {
                 ..entry(Does::Remove, Kind::AppRole, at, &was.name, &was.title)
             };
             self.goes(Step::RemoveAppRole(id, was.id), entry);
+            if self.wanted.allow_remove {
+                self.gone_elsewhere(id, Some(&was.name));
+            }
             if self.wanted.allow_remove
                 && let Some(there) = self.is.apps.get_mut(&id)
             {
@@ -1498,6 +1524,7 @@ fn added(id: AppId, new: &NewApp, here: OrganizationId, now: OffsetDateTime) -> 
             app,
             secret: new.secret,
             front_check: None,
+            open_to: Vec::new(),
         }),
         owner_title: None,
         roles: BTreeMap::new(),

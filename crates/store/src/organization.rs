@@ -433,7 +433,7 @@ fn expected(version: Option<i64>, is: i64) -> Result<()> {
 }
 
 /// An organization of which nothing is known here but its id.
-fn known_by_id(id: OrganizationId) -> Mention<OrganizationId> {
+pub(crate) fn known_by_id(id: OrganizationId) -> Mention<OrganizationId> {
     Mention {
         id,
         name: id.to_string(),

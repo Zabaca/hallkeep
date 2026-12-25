@@ -146,7 +146,8 @@ pub struct PlanShown {
     applied_at: Option<OffsetDateTime>,
     /// All that it does.
     changes: Vec<PlannedChange>,
-    /// What that means for who can open which app.
+    /// What that means for who can open which app in this organization. A note names the others that an
+    /// app is open to, when they lose it too.
     effects: Vec<EffectShown>,
     /// What stays, and would be removed with `allow_remove`.
     left: Vec<PlannedChange>,
@@ -333,6 +334,13 @@ impl PlanShown {
                     tells.lets_go.join(", ")
                 ),
                 "To remove them, make this plan again with \"allow_remove\" before you apply it. Afterwards they are only removed by themselves.",
+            ));
+        }
+        for lost in &tells.elsewhere {
+            notes.push(Note::new(
+                "other_organizations_lose",
+                words::of_elsewhere(lost),
+                "How many they are is theirs to know. Tell someone in each before you apply this, so that they can say what they need.",
             ));
         }
         let of_rules = |entry: &PlanEntry| entry.kind == hallkeep_core::Kind::SignInRules;

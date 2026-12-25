@@ -3,7 +3,7 @@
 
 use hallkeep_config::values::is_unseen;
 use hallkeep_core::{
-    About, Change, Does, Effect, Kind, Misfit, People, PlanEntry, PlanFault, Spot,
+    About, Change, Does, Effect, Elsewhere, Kind, Misfit, People, PlanEntry, PlanFault, Spot,
 };
 
 use crate::problem::{Code, Fault};
@@ -182,6 +182,29 @@ pub fn of_effect(effect: &Effect) -> String {
         ),
     ];
     parts.into_iter().flatten().collect::<Vec<_>>().join(" ")
+}
+
+/// What it means for the people of others, of whom only the organizations are known here.
+pub fn of_elsewhere(lost: &Elsewhere) -> String {
+    let app = called(&lost.title, &lost.name);
+    let mut others: Vec<_> = lost
+        .first
+        .iter()
+        .take(NAMED)
+        .map(|one| quoted(one))
+        .collect();
+    let more = lost.count.saturating_sub(others.len());
+    if more > 0 {
+        others.push(format!("{more} more"));
+    }
+    let others = listed(&others);
+    let lose = match &lost.role {
+        None => "Its people there lose it too".to_owned(),
+        Some(role) => {
+            format!("Its people there lose the access that they have with the role {role} too")
+        }
+    };
+    format!("The app {app} is also open to {others}. {lose}, and are not counted here.")
 }
 
 fn names(names: &[String]) -> String {

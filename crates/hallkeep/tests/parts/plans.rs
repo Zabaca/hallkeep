@@ -418,6 +418,48 @@ async fn a_secret_of_a_file_is_kept_nowhere() {
     assert_eq!(plan["takes_away"], true);
 }
 
+/// Whoever is asked to agree to a plan is told whom it reaches beyond those who are counted.
+#[tokio::test]
+async fn what_a_plan_takes_from_other_organizations_is_noted() {
+    let api = Api::start().await;
+    let (a, b) = (&api.fixture.a, &api.fixture.b);
+    let owner = api.owner().await;
+    api.fixture
+        .open_app(a.app, a.organization, b.organization)
+        .await;
+    api.fixture
+        .database
+        .run(format!(
+            "UPDATE app_organizations SET served_name = 'beta', served_title = 'Be\"ta'
+            WHERE app_id = '{}' AND served_organization_id = '{}'",
+            a.app, b.organization
+        ))
+        .await;
+    let noted = async |text: &str, allow_remove| {
+        let more = json!({ "allow_remove": allow_remove, "takes_over": "main" });
+        let plan = api.plan("a.toml", text, more, &owner).await.good();
+        let notes = plan["notes"].as_array().unwrap().iter();
+        let of = notes.filter(|note| note["code"] == "other_organizations_lose");
+        let said: Vec<_> = of
+            .map(|note| note["detail"].as_str().unwrap().to_owned())
+            .collect();
+        assert!(said.is_empty() || plan["takes_away"] == true, "{plan}");
+        said
+    };
+    let off = noted("[apps.wiki]\nenabled = false", false).await;
+    assert_eq!(off.len(), 1, "{off:?}");
+    assert!(
+        off[0].contains("also open to \"Be\\\"ta\". Its people there lose it too"),
+        "{off:?}"
+    );
+    let no_role = noted("[apps.wiki]\nroles = {}\naccess = []", true).await;
+    assert!(
+        no_role[0].contains("with the role editor too"),
+        "{no_role:?}"
+    );
+    assert!(noted("[apps.wiki]\nroles = {}", false).await.is_empty());
+}
+
 /// What others wrote stands in quotes in a sentence, begins no line and moves no letters about, and in
 /// a file it is one value.
 #[tokio::test]

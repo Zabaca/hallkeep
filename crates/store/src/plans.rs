@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use hallkeep_core::{
     AccessId, Acting, Actor, AppId, AppRole, AppThere, Applied, Event, FrontCheck, FrontCheckThere,
     GrantThere, Group, GroupId, GroupThere, Holder, KeyId, KeyLowered, MOST_PLANS, Mark,
-    MembershipId, Mention, Named, NotAllowed, OwnApp, PLAN_LASTS, Permission, PersonThere, Plan,
-    PlanFailure, PlanId, Plans, Pointed, Ref, RoleId, Setup, Step, Tells, Thing, Through, Wanted,
-    work_out,
+    MembershipId, Mention, Named, NotAllowed, OrganizationId, OwnApp, PLAN_LASTS, Permission,
+    PersonThere, Plan, PlanFailure, PlanId, Plans, Pointed, Ref, RoleId, Setup, Step, Tells, Thing,
+    Through, Wanted, work_out,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -19,6 +19,7 @@ use crate::Store;
 use crate::access::role;
 use crate::error::{Error, Result};
 use crate::manage::{ByPlan, app_named, group_named, id_and_name, missing};
+use crate::organization::known_by_id;
 use crate::scope::{InOrganization, Tx};
 
 impl Plans for Store {
@@ -792,6 +793,7 @@ impl Tx<InOrganization> {
                         app,
                         secret: hash(row, "client_secret_hash")?,
                         front_check: front_check(row, &name.name)?,
+                        open_to: Vec::new(),
                     }),
                     None => None,
                 },
@@ -800,6 +802,29 @@ impl Tx<InOrganization> {
                 grants: BTreeMap::new(),
             };
             apps.insert(id, there);
+        }
+        // As the owner knows them, which is what each was called when it said yes.
+        let rows = sqlx::query(
+            "SELECT app_id, served_organization_id AS id, served_name::text AS name,
+                served_title::text AS title
+            FROM app_organizations
+            WHERE organization_id = $1 AND served_organization_id <> $1
+            ORDER BY served_title, served_organization_id",
+        )
+        .bind(self.organization())
+        .fetch_all(self.connection())
+        .await?;
+        for row in &rows {
+            let there = apps.get_mut(&AppId::from_uuid(row.try_get("app_id")?));
+            let id = OrganizationId::from_uuid(row.try_get("id")?);
+            let name: Option<String> = row.try_get("name")?;
+            let called = match name.zip(row.try_get("title")?) {
+                Some((name, title)) => Mention { id, name, title },
+                None => known_by_id(id),
+            };
+            if let Some(own) = there.and_then(|there| there.own.as_mut()) {
+                own.open_to.push(called);
+            }
         }
         let ids: Vec<_> = apps.keys().map(|id| id.as_uuid()).collect();
         // A role in an app of another organization is that one's, and is given here with access.

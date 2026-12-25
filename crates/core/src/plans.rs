@@ -14,9 +14,9 @@ use uuid::Uuid;
 
 use crate::{
     AccessId, Acting, App, AppChange, AppId, AppRole, AppRoleChange, AppRow, Change, FrontCheck,
-    FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyLowered, MembershipId, NewApp,
-    NewAppRole, NewFrontCheck, NewGroup, OrganizationId, Permission, PlanId, Role, RoleId, Rules,
-    RulesChange, RulesFault, Settings, SettingsChange, Storage,
+    FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyLowered, MembershipId, Mention,
+    NewApp, NewAppRole, NewFrontCheck, NewGroup, OrganizationId, Permission, PlanId, Role, RoleId,
+    Rules, RulesChange, RulesFault, Settings, SettingsChange, Storage,
 };
 
 mod opens;
@@ -216,6 +216,9 @@ pub struct OwnApp {
     /// The hash of its secret.
     pub secret: Option<[u8; 32]>,
     pub front_check: Option<FrontCheckThere>,
+    /// The other organizations that it is open to, as this one knows them. Who has access there is
+    /// theirs to know.
+    pub open_to: Vec<Mention<OrganizationId>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -491,6 +494,20 @@ pub struct Effect {
     pub other_roles: People,
 }
 
+/// What others lose with an app of this organization, or with a role in it. How many they are is
+/// theirs to know.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Elsewhere {
+    /// The app.
+    pub name: String,
+    pub title: String,
+    /// The role that goes, when it is not the whole app.
+    pub role: Option<String>,
+    /// How many organizations it is open to, and the titles of the first of them.
+    pub count: usize,
+    pub first: Vec<String>,
+}
+
 /// What came of [`work_out`].
 #[derive(Clone, Debug)]
 pub struct Planned {
@@ -509,6 +526,9 @@ pub struct Planned {
 pub struct Tells {
     pub changes: Vec<PlanEntry>,
     pub effects: Vec<Effect>,
+    /// The same for other organizations, of what it takes from them.
+    #[serde(default)]
+    pub elsewhere: Vec<Elsewhere>,
     /// What would go if removing were allowed, and stays.
     pub left: Vec<PlanEntry>,
     /// How many things the file sets that no file set until now.
