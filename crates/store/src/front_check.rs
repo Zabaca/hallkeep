@@ -191,7 +191,7 @@ impl FrontChecks for Store {
             .bind(new.expires_at)
             .execute(tx.connection())
             .await
-            .map_err(|error| Error::from(error).of_a_sign_in())?;
+            .map_err(Error::of_a_sign_in)?;
             Ok((tx, true))
         });
         match started.await {

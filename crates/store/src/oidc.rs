@@ -130,6 +130,7 @@ impl Connections for Store {
                 return Ok((tx, CodeTaken::Over(of)));
             }
             let taken = if tx.use_auth_code(&hash, now).await?.is_some() {
+                tx.make_room_beside(app_session).await?;
                 let profile = tx.profile(owner).await?;
                 let sign_in = sign_in(&row, of, app_session, profile)?;
                 CodeTaken::Taken(Box::new(code_row(&row, sign_in)?))
@@ -384,7 +385,8 @@ impl Tx<AsPerson> {
         .bind(&code.claims.userinfo)
         .bind(code.expires_at)
         .execute(self.connection())
-        .await?;
+        .await
+        .map_err(Error::of_a_sign_in)?;
         Ok(())
     }
 
@@ -450,13 +452,15 @@ impl Tx<AsPerson> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Instant;
 
     use hallkeep_core::{
-        AccessId, Acting, Decision, Management, PendingRequest, Proven, Refreshed, RequestFault,
-        SecondStep, SessionId, Sessions, Tokens, Visitor, Waiting, decide_access, decide_again,
+        AccessId, Acting, Decision, Management, PendingRequest, Proven, Ref, Refreshed,
+        RequestFault, SecondStep, SessionId, Sessions, Tokens, Visitor, Waiting, decide_access,
+        decide_again,
     };
     use sqlx::{AssertSqlSafe, Executor};
     use time::Duration;
@@ -494,6 +498,156 @@ mod tests {
             Decision::Granted(granted) => granted,
             other => panic!("{other:?}"),
         }
+    }
+
+    /// Whoever was let in and finds the app gone before they have the code is told that something changed,
+    /// whichever of the two is first and however close they are. It is no fault of ours.
+    #[tokio::test]
+    async fn an_app_that_is_removed_while_someone_opens_it_is_no_fault() {
+        let fixture = Fixture::create().await;
+        let (a, me) = (&fixture.a, &fixture.a.member);
+        let copies = [
+            fixture.store.clone(),
+            Store::open(&fixture.database.url()).await.unwrap(),
+        ];
+        let mut seen = BTreeSet::new();
+        for round in 0..60_u8 {
+            let app = AppId::new();
+            let add = format!(
+                "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                    SELECT '{app}', '{0}', id, 'app-{round}', 'App' FROM issuers LIMIT 1;
+                INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                    VALUES ('{0}', '{app}', '{0}');
+                INSERT INTO oidc_connections (organization_id, app_id, client_id, redirect_addresses)
+                    VALUES ('{0}', '{app}', 'app-{round}', '{{https://app.example.com/callback}}');
+                INSERT INTO access (id, organization_id, app_id, membership_id)
+                    VALUES (gen_random_uuid(), '{0}', '{app}', '{1}')",
+                a.organization, me.membership
+            );
+            fixture.database.run(add).await;
+            let one = granted(&copies[0], app, me).await;
+            let code = new_code(round, None);
+            let by = Acting::operator(a.organization);
+            let gone = Ref::Id(app);
+            let remove = async {
+                // Before it begins, and later and later while it is under way.
+                tokio::time::sleep(std::time::Duration::from_micros(200 * u64::from(round))).await;
+                copies[1].remove_app(&by, &gone, None).await
+            };
+            let (issued, removed) = tokio::join!(copies[0].issue_code(one, &code, now()), remove);
+            assert!(removed.is_ok(), "{removed:?}");
+            let issued = issued.unwrap();
+            assert!(
+                matches!(issued, CodeIssued::Issued | CodeIssued::Changed),
+                "{issued:?}"
+            );
+            seen.insert(format!("{issued:?}"));
+            let taken = copies[0].take_code(app, a.organization, code.hash, now());
+            assert!(!matches!(taken.await.unwrap(), CodeTaken::Taken(_)));
+        }
+        assert_eq!(seen.len(), 2, "{seen:?}");
+
+        // And when it is gone all the time.
+        let one = granted(&copies[0], a.app, me).await;
+        let by = Acting::operator(a.organization);
+        copies[1]
+            .remove_app(&by, &Ref::Id(a.app), None)
+            .await
+            .unwrap();
+        let issued = copies[0].issue_code(one, &new_code(255, None), now()).await;
+        assert_eq!(issued, Ok(CodeIssued::Changed));
+    }
+
+    /// Another site can have somebody's browser open an app as often as it likes. That costs nobody the
+    /// sign-in they work with, in that app or behind a front check, which exchanges its codes as well.
+    #[tokio::test]
+    async fn sign_ins_that_no_app_took_up_make_room_for_each_other_only() {
+        let fixture = Fixture::create().await;
+        let (store, a, me) = (&fixture.store, &fixture.a, &fixture.a.member);
+        let mut number = 0_u32;
+        let mut begin = async || {
+            number += 1;
+            let mut code = new_code(0, None);
+            code.hash[..4].copy_from_slice(&number.to_be_bytes());
+            let one = granted(store, a.app, me).await;
+            let issued = store.issue_code(one, &code, now()).await;
+            assert_eq!(issued, Ok(CodeIssued::Issued));
+            code.hash
+        };
+        let exchange = async |hash| {
+            let taken = store.take_code(a.app, a.organization, hash, now()).await;
+            matches!(taken, Ok(CodeTaken::Taken(_)))
+        };
+        let open = async |which: &str| {
+            let sql = format!(
+                "SELECT count(*) FROM app_sessions s WHERE session_id = '{}' AND ended_at IS NULL
+                    AND {which} EXISTS (SELECT FROM auth_codes c
+                        WHERE c.app_session_id = s.id AND c.used_at IS NULL)",
+                me.session.as_uuid()
+            );
+            fixture.database.value(sql).await
+        };
+        // The fixture has one that is open already, with a code or without.
+        let clear = "UPDATE app_sessions SET ended_at = now() WHERE ended_at IS NULL";
+        fixture.database.run(clear.to_owned()).await;
+
+        let working = begin().await;
+        assert!(exchange(working).await);
+        let mut begun = Vec::new();
+        for _ in 0..53 {
+            begun.push(begin().await);
+        }
+        assert_eq!(
+            (open("").await, open("NOT").await),
+            ("50".into(), "1".into())
+        );
+        // The oldest of them are over, and the others are as good as ever.
+        assert!(!exchange(begun[2]).await);
+        assert!(exchange(begun[3]).await);
+        assert_eq!(
+            (open("").await, open("NOT").await),
+            ("49".into(), "2".into())
+        );
+
+        // Of those that an app took up it is the oldest as well, and only when it is one too many.
+        let more = format!(
+            "INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
+                session_id, issuer_id, auth_time, methods)
+            SELECT overlay(id::text PLACING lpad(to_hex(number), 12, '0') FROM 25)::uuid,
+                organization_id, app_id, membership_id, person_id, session_id, issuer_id,
+                auth_time, methods
+            FROM (SELECT * FROM app_sessions WHERE session_id = '{}' AND ended_at IS NULL
+                ORDER BY id DESC LIMIT 1) newest, generate_series(1, 497) number",
+            me.session.as_uuid()
+        );
+        fixture.database.run(more).await;
+        let is_working = async || {
+            let sql = "SELECT s.ended_at IS NULL FROM app_sessions s
+                JOIN auth_codes c ON c.app_session_id = s.id WHERE c.hash = $1";
+            let open: bool = sqlx::query_scalar(sql)
+                .bind(working.as_slice())
+                .fetch_one(&mut fixture.database.superuser().await)
+                .await
+                .unwrap();
+            open
+        };
+        assert_eq!(open("NOT").await, "499");
+        for (count, stays) in [("500", true), ("500", false)] {
+            let next = begin().await;
+            assert!(exchange(next).await);
+            assert_eq!(
+                (open("NOT").await.as_str(), is_working().await),
+                (count, stays)
+            );
+        }
+        // Somebody else's are counted for themselves.
+        let one = granted(store, a.app, &a.admin).await;
+        let code = new_code(255, None);
+        assert_eq!(
+            store.issue_code(one, &code, now()).await,
+            Ok(CodeIssued::Issued)
+        );
+        assert!(exchange(code.hash).await);
     }
 
     async fn pending(store: &Store) -> RequestId {

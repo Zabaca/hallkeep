@@ -121,11 +121,12 @@ test("a line is held against all that it names, and not only its condition", () 
 });
 
 test("of an ID token in a line the names of its claims count, and not what they say", () => {
-  const line = { ...WARNING, supplied: ["sub", "exp", "organization"] };
+  const src = "EnsureIdTokenDoesNotContainNonRequestedClaims";
+  const line = { ...WARNING, src, supplied: ["sub", "exp", "organization"] };
   const why = "Made up, and long enough.";
   const wanted: Expected = { basic: { server: { result: "WARNING", lines: [line], why } } };
   const told = (supplied: unknown) => {
-    const log = [entry({ ...WARNING, supplied })];
+    const log = [entry({ ...line, supplied })];
     const ran = run("server", { result: "WARNING", log }).filter((one) => one.module === "server");
     return judge(wanted, ran).flatMap((row) => row.wrong);
   };
@@ -134,6 +135,20 @@ test("of an ID token in a line the names of its claims count, and not what they 
   expect(told({ exp: 2, organization: {}, sub: "d", email: "e" })).toHaveLength(2);
   expect(told({ exp: 2, sub: "d" })).toHaveLength(2);
   expect(told(undefined)).toHaveLength(2);
+});
+
+test("in the line of any other condition what is supplied counts as it is", () => {
+  const why = "Made up, and long enough.";
+  const told = (supplied: unknown) => {
+    const line = { ...WARNING, supplied: { sub: "a" } };
+    const wanted: Expected = { basic: { server: { result: "WARNING", lines: [line], why } } };
+    const log = [entry({ ...WARNING, supplied })];
+    const ran = run("server", { result: "WARNING", log }).filter((one) => one.module === "server");
+    return judge(wanted, ran).flatMap((row) => row.wrong);
+  };
+  expect(told({ sub: "a" })).toEqual([]);
+  expect(told({ sub: "b" })).toHaveLength(2);
+  expect(told(["sub"])).toHaveLength(2);
 });
 
 test("a line more than expected is wrong, also in a module that passed", () => {

@@ -13,7 +13,23 @@ use crate::error::{Error, Result};
 use crate::scope::{AsPerson, Question, System, Tx};
 
 /// How many sign-ins to one app may be open that were begun with the same session.
-const OPEN_FOR_EACH_APP: i64 = 50;
+#[derive(Clone, Copy)]
+pub(crate) enum Open {
+    /// The app has not exchanged the code. Any page can have a browser begin such, so they make room
+    /// only for each other and never cost anybody the sign-in that they work with.
+    Begun,
+    /// The app knows of it. Some keep one for a browser and some for a tab.
+    Exchanged,
+}
+
+impl Open {
+    pub(crate) const fn at_most(self) -> i64 {
+        match self {
+            Self::Begun => 50,
+            Self::Exchanged => 500,
+        }
+    }
+}
 
 impl Sessions for Store {
     async fn start_session(
@@ -297,7 +313,9 @@ impl Tx<AsPerson> {
         let Some(session) = self.last_session(session).await? else {
             return Ok(None);
         };
-        self.make_room(session, granted.app().id).await?;
+        let begun = Open::Begun;
+        self.keep_newest(begun, begun.at_most() - 1, session, granted.app().id)
+            .await?;
         let methods = granted.proofs().iter().map(|proof| method(proof.proven).0);
         let id = AppSessionId::new();
         let written = sqlx::query(
@@ -314,36 +332,73 @@ impl Tx<AsPerson> {
         .bind(granted.auth_time())
         .bind(methods.collect::<Vec<_>>())
         .execute(self.connection())
-        .await?;
+        .await
+        .map_err(Error::of_a_sign_in)?;
         if written.rows_affected() == 0 {
             return Err(Error::Reference);
         }
         Ok(Some(id))
     }
 
-    /// Ends the oldest sign-ins of a session to an app when there are as many as may be, so that one
-    /// more can begin. An app keeps one or a few for a browser, whatever the number of its tabs, and
-    /// has long put others in the place of the oldest of so many.
-    async fn make_room(&mut self, session: SessionId, app: AppId) -> Result<()> {
+    /// Ends all but the newest sign-ins of a session to an app that are open in this way.
+    async fn keep_newest(
+        &mut self,
+        open: Open,
+        count: i64,
+        session: SessionId,
+        app: AppId,
+    ) -> Result<()> {
+        let is_begun = matches!(open, Open::Begun);
         // Their ids are in the order in which they began. One that is held is being ended, or used, and
         // is left to the next time.
-        sqlx::query(
-            "UPDATE app_sessions SET ended_at = now() WHERE id IN (
-                SELECT id FROM app_sessions
-                WHERE person_id = $1 AND session_id = $2 AND app_id = $3 AND ended_at IS NULL
-                    AND id <= (SELECT id FROM app_sessions
-                        WHERE person_id = $1 AND session_id = $2 AND app_id = $3
-                            AND ended_at IS NULL
-                        ORDER BY id DESC OFFSET $4 LIMIT 1)
-                ORDER BY id FOR NO KEY UPDATE SKIP LOCKED)",
+        let oldest: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM app_sessions WHERE id IN (
+                SELECT s.id FROM app_sessions s
+                WHERE s.person_id = $1 AND s.session_id = $2 AND s.app_id = $3
+                    AND s.ended_at IS NULL AND $5 = EXISTS (
+                        SELECT FROM auth_codes c WHERE c.app_session_id = s.id AND c.used_at IS NULL)
+                ORDER BY s.id DESC OFFSET $4)
+            ORDER BY id FOR NO KEY UPDATE SKIP LOCKED",
         )
         .bind(self.person())
         .bind(session.as_uuid())
         .bind(app.as_uuid())
-        .bind(OPEN_FOR_EACH_APP - 1)
+        .bind(count)
+        .bind(is_begun)
+        .fetch_all(self.connection())
+        .await?;
+        if oldest.is_empty() {
+            return Ok(());
+        }
+        // Asked again now that they are held: a code can have been exchanged right before.
+        sqlx::query(
+            "UPDATE app_sessions s SET ended_at = now()
+            WHERE s.person_id = $1 AND s.id = ANY($2) AND s.ended_at IS NULL AND $3 = EXISTS (
+                SELECT FROM auth_codes c WHERE c.app_session_id = s.id AND c.used_at IS NULL)",
+        )
+        .bind(self.person())
+        .bind(oldest)
+        .bind(is_begun)
         .execute(self.connection())
         .await?;
         Ok(())
+    }
+
+    /// For whoever has just exchanged the code of this sign-in, which counts among those by now.
+    pub(crate) async fn make_room_beside(&mut self, id: AppSessionId) -> Result<()> {
+        let begun_with: Option<(Option<Uuid>, Uuid)> = sqlx::query_as(
+            "SELECT session_id, app_id FROM app_sessions WHERE person_id = $1 AND id = $2",
+        )
+        .bind(self.person())
+        .bind(id.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        let Some((Some(session), app)) = begun_with else {
+            return Ok(());
+        };
+        let (session, app) = (SessionId::from_uuid(session), AppId::from_uuid(app));
+        let open = Open::Exchanged;
+        self.keep_newest(open, open.at_most(), session, app).await
     }
 
     /// Whether a sign-in to an app that was begun with this session, which is over by its time, goes on.

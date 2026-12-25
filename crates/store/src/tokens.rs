@@ -222,7 +222,7 @@ impl Tx<AsPerson> {
         .bind(ends_at)
         .execute(self.connection())
         .await
-        .map_err(|error| Error::from(error).of_a_sign_in())?;
+        .map_err(Error::of_a_sign_in)?;
         Ok(())
     }
 
@@ -399,8 +399,8 @@ mod tests {
     use std::time::Instant;
 
     use hallkeep_core::{
-        Acting, AppChange, ClaimsAsked, Connections, Decision, Management, Proven, Ref, SecondStep,
-        Sessions, SignedInBy, decide_access, decide_again, decide_inside,
+        Acting, AppChange, ClaimsAsked, Connections, Management, Proven, Ref, SecondStep, Sessions,
+        SignedInBy, decide_again, decide_inside,
     };
     use sqlx::{AssertSqlSafe, Executor};
     use time::Duration;
@@ -1257,45 +1257,6 @@ mod tests {
         }
         let others = signed_in(&fixture, a, &a.shared).await;
         assert!(rests(&others).await && is_open(&fixture, &others).await);
-    }
-
-    /// The oldest makes room, as it does for an honest browser that somehow opens an app so often.
-    #[tokio::test]
-    async fn a_session_has_no_more_than_50_open_sign_ins_to_an_app() {
-        let fixture = Fixture::create().await;
-        let (store, a, me) = (&fixture.store, &fixture.a, &fixture.a.member);
-        tell_all(&fixture).await;
-        let first = signed_in(&fixture, a, me).await;
-        let mut begun = vec![me.app_session];
-        for _ in 0..52 {
-            let session = decide_access(store, me.person, a.app, None, me.session, now()).await;
-            let Decision::Granted(granted) = session.unwrap() else {
-                panic!("they have access");
-            };
-            let granted = &granted;
-            let id = store.as_person(me.person, |mut tx| async move {
-                let id = tx.start_app_session(granted).await?;
-                Ok((tx, id))
-            });
-            begun.push(id.await.unwrap().unwrap());
-        }
-        let open = format!(
-            "SELECT string_agg(id::text, ' ' ORDER BY id) FROM app_sessions
-            WHERE session_id = '{}' AND ended_at IS NULL",
-            me.session.as_uuid()
-        );
-        let newest: Vec<_> = begun[3..].iter().map(AppSessionId::to_string).collect();
-        assert_eq!(newest.len(), 50);
-        assert_eq!(fixture.database.value(open).await, newest.join(" "));
-        // The others never exchanged a code, but for the first.
-        assert_eq!(
-            told(&fixture).await.split(' ').next().unwrap(),
-            first.of.sid.to_string()
-        );
-        for other in [&a.admin, &a.shared] {
-            let sign_in = signed_in(&fixture, a, other).await;
-            assert!(is_open(&fixture, &sign_in).await);
-        }
     }
 
     #[tokio::test]

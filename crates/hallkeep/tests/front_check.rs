@@ -441,6 +441,22 @@ async fn an_app_is_told_through_which_organization_someone_came() {
     }
 }
 
+/// Another site can send their browser on its way to the app without end. It costs them nothing.
+#[tokio::test]
+async fn whoever_works_behind_a_proxy_is_not_signed_out_by_sign_ins_that_nobody_finished() {
+    let server = Server::start().await;
+    let (mut here, _) = server.set_up().await;
+    let wiki = Api::of(&server).guard("wiki").await;
+    let cookie = wiki.signed_in(&server, &mut here).await;
+    for _ in 0..52 {
+        let mut there = wiki.browser(&server);
+        wiki.begun(&server, &mut here, &mut there, "/").await;
+    }
+    assert_eq!(wiki.status(&server, &cookie).await, 200);
+    let ended = "SELECT count(*) FROM app_sessions WHERE ended_at IS NOT NULL";
+    assert_eq!(server.database.value(ended).await, "2");
+}
+
 /// A script cannot sign in, and is told so in a way that it can read.
 #[tokio::test]
 async fn whoever_is_not_signed_in_is_sent_to_sign_in_or_told_so() {

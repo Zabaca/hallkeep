@@ -139,7 +139,7 @@ impl Jobs for Store {
             // A last try is no turn of its line's: it says nothing of how long the pause is to be.
             let last_try = waiting.iter().filter(|one| one.is_last_try);
             let last_try: BTreeSet<_> = last_try.map(|one| one.line.name.as_str()).collect();
-            let needs_turn = |line: &Line| line.is_failing && !last_try.contains(&line.name[..]);
+            let needs_turn = |line: &Line| line.is_failing && !last_try.contains(line.name.as_str());
             let failing = lines.iter().filter(|(line, _)| needs_turn(line));
             let failing: Vec<_> = failing.map(|(line, _)| line.name.as_str()).collect();
             let turns = tx.take_turns(&failing, now).await?;
