@@ -106,8 +106,8 @@ pub struct Job {
     pub sealed: Option<Vec<u8>>,
     /// How often it was taken, this time included.
     pub attempts: u32,
-    /// Whether its place has answered before that it does not take it.
-    pub was_refused: bool,
+    /// How often its place has answered before that it does not take it.
+    pub refusals: u32,
     /// When it was queued.
     pub created_at: OffsetDateTime,
     pub line: Line,
@@ -245,11 +245,21 @@ impl Held {
 const FIRST_PAUSE: Duration = Duration::seconds(10);
 /// So this is the longest that a place which works again waits for what it missed.
 const LONGEST_PAUSE: Duration = Duration::minutes(15);
+/// Unless something waits there that was never tried. It says more of the place than what failed before,
+/// which can be at fault itself: an app may answer that it is broken to all that it cannot read.
+const LONGEST_PAUSE_FOR_NEW: Duration = Duration::minutes(1);
 /// How old work can get when its place is silent. An app that was away for a day has forgotten its
 /// sign-ins, or never comes back. It is tried once all the same.
 pub const GIVEN_UP_AFTER: Duration = Duration::days(1);
-/// When a place that refused something is asked once more.
-pub const REFUSED_UNTIL: Duration = Duration::hours(1);
+/// When a place that refused something is asked again, from one time to the next: after a minute, an hour,
+/// six hours and a day. What answers for an app that is away, such as the proxy before it, may say that
+/// there is no such page, or send whoever asks somewhere else.
+pub const ASKED_AGAIN_AFTER: [Duration; 4] = [
+    Duration::minutes(1),
+    Duration::hours(1),
+    Duration::hours(5),
+    Duration::hours(18),
+];
 
 /// How work came to nothing, which says whom that concerns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -267,6 +277,11 @@ pub fn pause_after(failures: u32) -> Duration {
     pause.min(LONGEST_PAUSE)
 }
 
+/// The same for what was never tried, which goes before all else.
+pub fn pause_for_new_after(failures: u32) -> Duration {
+    pause_after(failures).min(LONGEST_PAUSE_FOR_NEW)
+}
+
 impl Job {
     /// When its turn comes again after this. None when it is given up.
     ///
@@ -275,7 +290,11 @@ impl Job {
     pub fn again_at(&self, met: Met, now: OffsetDateTime) -> Option<OffsetDateTime> {
         let (at, is_over) = match met {
             Met::Silence => (now, now >= self.created_at + GIVEN_UP_AFTER),
-            Met::Refusal => (now + REFUSED_UNTIL, self.was_refused),
+            Met::Refusal => {
+                let before = usize::try_from(self.refusals).unwrap_or(usize::MAX);
+                let pause = ASKED_AGAIN_AFTER.get(before).copied();
+                (now + pause.unwrap_or(LONGEST_PAUSE), pause.is_none())
+            }
         };
         (!is_over || !self.work.can_be_given_up()).then_some(at)
     }
@@ -311,11 +330,11 @@ pub trait Jobs: Storage {
     ///
     /// After a silence the whole line waits for a while, so that each job in it does not find out by
     /// itself. What is too old is given up, with all in the line that is as old and was tried. A refusal
-    /// is the job's own, which is tried once more and then given up; the line goes on.
+    /// is the job's own, which is tried some more times in a day and then given up; the line goes on.
     ///
     /// That an app cannot be told that people signed out is in the log of the organization that it
-    /// belongs to as soon as it was silent twice. When it is given up, it is also in the log of each
-    /// organization whose people they were.
+    /// belongs to as soon as it was silent twice. When it is given up, that is counted, see
+    /// [`Jobs::note_given_up`].
     ///
     /// None when the job was taken again meanwhile.
     fn job_failed(
@@ -325,6 +344,14 @@ pub trait Jobs: Storage {
         why: &str,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<NotDoneYet>, Self::Error>> + Send;
+
+    /// Writes that apps were not told of ends in the logs of the organizations that they belong to, and of
+    /// those whose people signed out: one entry for an app and an hour, with how many it were. An app can
+    /// refuse a hundred thousand.
+    fn note_given_up(
+        &self,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
 
 #[cfg(test)]
@@ -513,7 +540,7 @@ mod tests {
             work,
             sealed: None,
             attempts: 0,
-            was_refused: false,
+            refusals: 0,
             created_at: OffsetDateTime::UNIX_EPOCH,
             line: line("mail", 0, 0),
         }
@@ -526,10 +553,12 @@ mod tests {
         assert_eq!(pauses.collect::<Vec<_>>(), expected);
         assert_eq!(pause_after(u32::MAX), LONGEST_PAUSE);
         assert_eq!(pause_after(0), FIRST_PAUSE);
+        let for_new = (1..6).map(|failures| pause_for_new_after(failures).whole_seconds());
+        assert_eq!(for_new.collect::<Vec<_>>(), [10, 30, 60, 60, 60]);
     }
 
     #[test]
-    fn work_is_given_up_after_a_day_of_silence_or_a_second_refusal() {
+    fn work_is_given_up_after_a_day_of_silence_or_of_refusals() {
         let mut job = job(Work::SendMail);
         let day = job.created_at + GIVEN_UP_AFTER;
         let before = day - Duration::SECOND;
@@ -538,12 +567,18 @@ mod tests {
         assert_eq!(job.again_at(Met::Silence, before), Some(before));
         assert_eq!(job.again_at(Met::Silence, day), None);
         // A place that answers late has answered.
-        let hour = Duration::hours(1);
-        for at in [before, day] {
-            assert_eq!(job.again_at(Met::Refusal, at), Some(at + hour));
+        for start in [job.created_at, day] {
+            let mut at = start;
+            for (refusals, hours) in [(0, 0), (1, 1), (2, 6), (3, 24)] {
+                job.refusals = refusals;
+                at = job.again_at(Met::Refusal, at).unwrap();
+                assert_eq!(at - start, Duration::hours(hours) + Duration::minutes(1));
+            }
+            for refusals in [4, 5, u32::MAX] {
+                job.refusals = refusals;
+                assert_eq!(job.again_at(Met::Refusal, at), None);
+            }
         }
-        job.was_refused = true;
-        assert_eq!(job.again_at(Met::Refusal, before), None);
         assert_eq!(job.again_at(Met::Silence, before), Some(before));
     }
 
@@ -558,10 +593,10 @@ mod tests {
             },
         ] {
             let mut job = job(work);
-            job.was_refused = true;
+            job.refusals = 9;
             let late = job.created_at + Duration::days(9);
             assert_eq!(job.again_at(Met::Silence, late), Some(late));
-            assert_eq!(job.again_at(Met::Refusal, late), Some(late + REFUSED_UNTIL));
+            assert!(job.again_at(Met::Refusal, late).is_some_and(|at| at > late));
         }
         for work in [Work::SendRecovery, Work::SendMail] {
             assert!(work.can_be_given_up());

@@ -838,7 +838,8 @@ async fn until_value(server: &Server, sql: &str, expected: &str) {
 const WAITS: &str = "SELECT count(*) FROM jobs WHERE done_at IS NULL";
 
 /// No pause is waited for: neither the job's nor that of the place it goes to.
-const NOW: &str = "UPDATE jobs SET next_at = now(); UPDATE silent_lines SET next_at = now()";
+const NOW: &str = "UPDATE jobs SET next_at = now();
+    UPDATE silent_lines SET next_at = now(), new_at = now()";
 
 /// The app checks what it is told as the standard says, and tries again when it could not take it.
 #[tokio::test]
@@ -925,10 +926,13 @@ async fn an_app_is_told_of_the_next_end_whatever_became_of_the_last() {
     let refused = "SELECT count(*) FROM jobs WHERE refused_at IS NOT NULL AND done_at IS NULL";
     until_value(&server, refused, "5").await;
     assert_eq!(server.database.value(silent).await, "0");
+    // They are asked about again in a minute, which a slow machine may take for the rest of this.
+    let later = "UPDATE jobs SET next_at = now() + interval '1 hour' WHERE done_at IS NULL";
+    server.database.run(later).await;
     told.answer.store(200, Ordering::SeqCst);
     end(&mut browser).await;
     told.until(6).await;
-    // The others are asked about once more, in an hour.
+    // The others are asked about again.
     until_value(&server, WAITS, "5").await;
     server.database.run(NOW).await;
     told.until(11).await;
@@ -1031,11 +1035,14 @@ async fn an_address_inside_is_not_reached_unless_the_operator_allows_it() {
         server.database.run(NOW).await;
         until_value(&server, WAITS, "0").await;
     }
-    let noted = "SELECT count(*) || ' ' || bool_and((details -> 'given_up')::boolean
-            AND details ->> 'why' LIKE '%not public%' AND details -> 'since' IS NOT NULL)
+    // Both within an hour, so they are one entry.
+    let hour = "UPDATE not_told SET given_up_at = now() - interval '1 hour'";
+    server.database.run(hour).await;
+    let noted = "SELECT concat_ws(' ', count(*), bool_and(details -> 'given_up' = '2'
+            AND details ->> 'why' LIKE '%not public%' AND details -> 'since' IS NOT NULL))
         FROM audit_log WHERE kind = 'sign_out_not_told' AND organization_id IS NOT NULL
-            AND actor = 'system'";
-    until_value(&server, noted, "2 true").await;
+            AND actor = 'system' AND details -> 'given_up' <> '0'";
+    until_value(&server, noted, "1 t").await;
     // Whoever looks after the app reads there what is wrong, and no more about the network.
     let log = server
         .database

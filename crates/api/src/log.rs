@@ -521,10 +521,10 @@ fn did(event: &Event) -> String {
             given_up,
         } => {
             let since = since.format(&Rfc3339).unwrap_or_default();
-            let then = if *given_up {
-                "What was older than a day is given up"
-            } else {
-                "It is tried again for a day"
+            let then = match given_up {
+                0 => "It is tried again for a day".to_owned(),
+                1 => "One that it was to be told of is given up".to_owned(),
+                count => format!("{count} that it was to be told of are given up"),
             };
             format!(
                 "could not tell {} that people signed out, since {since}. {then}. {why}",

@@ -55,11 +55,16 @@ pub async fn tell(with: &With, end: &SignedOut) -> Result<(), NotDone> {
 }
 
 /// Whether the app itself answered, and so would take another. An app that says that something is wrong
-/// with it, or that it is asked too much, would not.
+/// with it, that it is asked too much, or that this was too slow or too early for it, would not.
 fn is_there(why: NotTaken) -> bool {
     match why {
         NotTaken::Refused(status) => {
-            !status.is_server_error() && status != StatusCode::TOO_MANY_REQUESTS
+            let is_later = [
+                StatusCode::REQUEST_TIMEOUT,
+                StatusCode::TOO_EARLY,
+                StatusCode::TOO_MANY_REQUESTS,
+            ];
+            !status.is_server_error() && !is_later.contains(&status)
         }
         NotTaken::Redirect(_) | NotTaken::TooMuch => true,
         NotTaken::Address | NotTaken::NotPublic | NotTaken::TooSlow | NotTaken::NotReached => false,
@@ -76,7 +81,7 @@ mod tests {
             let status = StatusCode::from_u16(status).unwrap();
             assert!(is_there(NotTaken::Refused(status)), "{status}");
         }
-        for status in [429, 500, 502, 503, 504] {
+        for status in [408, 425, 429, 500, 502, 503, 504] {
             let status = StatusCode::from_u16(status).unwrap();
             assert!(!is_there(NotTaken::Refused(status)), "{status}");
         }

@@ -1,11 +1,12 @@
 //! Work that waits to be done (ticket 11): queued by whoever needs it, and taken by one copy of the
 //! program at a time.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use hallkeep_core::{
-    Actor, AppId, Doing, Event, GIVEN_UP_AFTER, Job, JobId, Jobs, Line, Met, NewJob, NotDoneYet,
-    OrganizationId, PersonId, SessionId, ToldAt, WaitingLine, Whose, Work, pause_after, share_out,
+    AppId, Doing, Event, GIVEN_UP_AFTER, Job, JobId, Jobs, Line, Mention, Met, NewJob, NotDoneYet,
+    OrganizationId, PersonId, SessionId, ToldAt, WaitingLine, Whose, Work, pause_after,
+    pause_for_new_after, share_out,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -16,7 +17,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::error::{Error, Result};
-use crate::scope::{System, Tx};
+use crate::scope::{InOrganization, System, Tx};
 
 /// How long a job that was taken is nobody else's. A copy of the program that stops in the middle
 /// holds it up for no longer. Whoever does it takes less, or it is done twice.
@@ -25,6 +26,8 @@ const TAKEN_FOR: Duration = Duration::minutes(2);
 /// How many sign-ins are ended, or jobs given up, in one transaction. Nothing waits for long behind so
 /// many.
 const PORTION: i32 = 500;
+/// For how long the ends that an app is not told of any more are counted into one entry.
+const COUNTED_FOR: Duration = Duration::hours(1);
 
 /// The names of [`Work`]. What a later version queued is left to it.
 const KINDS: [&str; 5] = [
@@ -199,9 +202,9 @@ impl Jobs for Store {
             let Some(refused_at) = not_done.await? else {
                 return Ok((tx, None));
             };
-            let mut lost = BTreeSet::new();
+            let mut lost = Vec::new();
             if let (None, Whose::Organization(own)) = (again_at, job.whose) {
-                lost.insert(own);
+                lost.push(own);
             }
             let (since, failures) = match met {
                 Met::Silence => {
@@ -218,26 +221,53 @@ impl Jobs for Store {
                 }
             };
             if let Work::TellSignedOut(end) = &job.work {
-                let given_up = !lost.is_empty();
-                // The second silence in a row is the first that is no accident.
-                if given_up || failures == Some(2) {
-                    lost.insert(end.told.owner);
+                for (organization, count) in counts(&lost, end.told.owner) {
+                    let lost = Lost {
+                        job: job.id,
+                        app: &end.told.app,
+                        why,
+                        since,
+                        count,
+                    };
+                    let organization = OrganizationId::from_uuid(organization);
+                    let mut there = tx.in_organization(organization).await?;
+                    there.count_lost(&lost, now).await?;
+                    tx = there.enter(System::Jobs).await?;
                 }
-                for organization in lost {
+                // The second silence in a row is the first that is no accident.
+                if failures == Some(2) {
                     let event = Event::SignOutNotTold {
                         app: end.told.app.clone(),
                         why: why.to_owned(),
                         since,
-                        given_up,
+                        given_up: 0,
                     };
-                    let mut there = tx.in_organization(organization).await?;
-                    there.record(Actor::System, &event).await?;
+                    let mut there = tx.in_organization(end.told.owner).await?;
+                    there.record_own(&job.id.to_string(), &event).await?;
                     tx = there.enter(System::Jobs).await?;
                 }
             }
             Ok((tx, Some(NotDoneYet { again_at, since })))
         })
         .await
+    }
+
+    async fn note_given_up(&self, now: OffsetDateTime) -> Result<()> {
+        let mut is_more = true;
+        while is_more {
+            is_more = self
+                .system(System::Jobs, |mut tx| async move {
+                    let counted = tx.counted(now).await?;
+                    for (organization, app) in &counted {
+                        let mut there = tx.in_organization(*organization).await?;
+                        there.note_lost(*app, now).await?;
+                        tx = there.enter(System::Jobs).await?;
+                    }
+                    Ok((tx, !counted.is_empty()))
+                })
+                .await?;
+        }
+        Ok(())
     }
 }
 
@@ -247,7 +277,7 @@ struct Silence {
     /// How often in a row that was found. None when it is not counted: of several that were under way
     /// at once, only one is.
     failures: Option<u32>,
-    /// Nothing is taken from the line before this, but for a last try.
+    /// Nothing that was tried is taken from the line before this.
     until: OffsetDateTime,
 }
 
@@ -258,8 +288,8 @@ fn attempts(job: &Job) -> i32 {
 
 impl Tx<System> {
     /// The lines in which something can be done now. It goes from each line to the next, and reads one
-    /// job of each, however many wait. That is the one that would be taken. In a line that has to wait,
-    /// what was never tried and is too old is before all else, because what was tried goes behind.
+    /// job of each, however many wait. That is the one that would be taken: what was never tried is before
+    /// all else.
     async fn waiting_lines(&mut self, now: OffsetDateTime) -> Result<Vec<WaitingLine>> {
         let rows = sqlx::query(
             "WITH RECURSIVE lines AS (
@@ -269,14 +299,19 @@ impl Tx<System> {
                     ORDER BY j.line LIMIT 1)
                 FROM lines WHERE lines.line IS NOT NULL)
             SELECT lines.line, first.kind, first.share, first.next_at, s.line IS NOT NULL AS failing,
-                coalesce(s.next_at > $1, false) AS is_last_try
+                first.tried = 0 AND coalesce(s.new_at > $1, false) AS is_last_try
             FROM lines
-            CROSS JOIN LATERAL (SELECT kind, share, next_at, attempts, created_at FROM jobs j
-                WHERE j.done_at IS NULL AND j.line = lines.line AND j.next_at <= $1
-                ORDER BY j.next_at, j.id LIMIT 1) first
+            CROSS JOIN LATERAL (
+                SELECT due.* FROM (VALUES (0), (1)) AS own (tried)
+                CROSS JOIN LATERAL (
+                    SELECT j.kind, j.share, j.next_at, j.tried, j.created_at FROM jobs j
+                    WHERE j.done_at IS NULL AND j.line = lines.line AND j.tried = own.tried
+                        AND j.next_at <= $1
+                    ORDER BY j.next_at, j.id LIMIT 1) due
+                LIMIT 1) first
             LEFT JOIN silent_lines s ON s.line = lines.line
             WHERE first.kind = ANY($2) AND (s.line IS NULL OR s.next_at <= $1
-                OR (first.attempts = 0 AND first.created_at <= $3))",
+                OR (first.tried = 0 AND (s.new_at <= $1 OR first.created_at <= $3)))",
         )
         .bind(now)
         .bind(KINDS.as_slice())
@@ -302,8 +337,9 @@ impl Tx<System> {
     /// it has said what came of it, or for as long as a job can be taken.
     async fn take_turns(&mut self, lines: &[&str], now: OffsetDateTime) -> Result<Vec<String>> {
         let turns = sqlx::query_scalar(
-            "UPDATE silent_lines SET next_at = $2 + $3, trying = true WHERE line IN (
-                SELECT line FROM silent_lines WHERE line = ANY($1) AND next_at <= $2
+            "UPDATE silent_lines SET next_at = $2 + $3, new_at = $2 + $3, trying = true
+            WHERE line IN (
+                SELECT line FROM silent_lines WHERE line = ANY($1) AND new_at <= $2
                 ORDER BY line FOR UPDATE SKIP LOCKED)
             RETURNING line",
         )
@@ -334,12 +370,16 @@ impl Tx<System> {
         let rows = sqlx::query(
             "UPDATE jobs SET attempts = attempts + 1, next_at = $1 + $4 WHERE id = ANY (ARRAY(
                 SELECT due.id FROM unnest($2::text[], $3::bigint[]) AS own (line, places)
-                CROSS JOIN LATERAL (SELECT j.id FROM jobs j
-                    WHERE j.done_at IS NULL AND j.line = own.line AND j.next_at <= $1
-                    ORDER BY j.next_at, j.id LIMIT own.places
-                    FOR NO KEY UPDATE SKIP LOCKED) due))
+                CROSS JOIN LATERAL (
+                    SELECT one.id FROM (VALUES (0), (1)) AS which (tried)
+                    CROSS JOIN LATERAL (SELECT j.id FROM jobs j
+                        WHERE j.done_at IS NULL AND j.line = own.line AND j.tried = which.tried
+                            AND j.next_at <= $1
+                        ORDER BY j.next_at, j.id LIMIT own.places
+                        FOR NO KEY UPDATE SKIP LOCKED) one
+                    LIMIT own.places) due))
             RETURNING id, organization_id, person_id, kind, app_id, data, sealed, attempts,
-                refused_at IS NOT NULL AS was_refused, created_at, line",
+                refusals, created_at, line",
         )
         .bind(now)
         .bind(names)
@@ -364,7 +404,8 @@ impl Tx<System> {
         let refused_at = sqlx::query_scalar(
             "UPDATE jobs SET next_at = coalesce($3, next_at), last_error = $4,
                 done_at = CASE WHEN $3 IS NULL THEN $5 END,
-                refused_at = CASE WHEN $6 THEN coalesce(refused_at, $5) ELSE refused_at END
+                refused_at = CASE WHEN $6 THEN coalesce(refused_at, $5) ELSE refused_at END,
+                refusals = refusals + $6::integer
             WHERE id = $1 AND attempts = $2 AND done_at IS NULL
             RETURNING refused_at",
         )
@@ -392,12 +433,13 @@ impl Tx<System> {
     async fn note_silence(&mut self, line: &Line, now: OffsetDateTime) -> Result<Silence> {
         let until = now + pause_after(1);
         let first = sqlx::query(
-            "INSERT INTO silent_lines (line, since, next_at) VALUES ($1, $2, $3)
+            "INSERT INTO silent_lines (line, since, next_at, new_at) VALUES ($1, $2, $3, $4)
             ON CONFLICT DO NOTHING",
         )
         .bind(&line.name)
         .bind(now)
         .bind(until)
+        .bind(now + pause_for_new_after(1))
         .execute(self.connection())
         .await?;
         if first.rows_affected() == 1 {
@@ -431,11 +473,13 @@ impl Tx<System> {
         let failures = failures.saturating_add(1);
         let until = now + pause_after(failures.unsigned_abs());
         sqlx::query(
-            "UPDATE silent_lines SET failures = $2, next_at = $3, trying = false WHERE line = $1",
+            "UPDATE silent_lines SET failures = $2, next_at = $3, new_at = $4, trying = false
+            WHERE line = $1",
         )
         .bind(&line.name)
         .bind(failures)
         .bind(until)
+        .bind(now + pause_for_new_after(failures.unsigned_abs()))
         .execute(self.connection())
         .await?;
         Ok(Silence {
@@ -446,17 +490,17 @@ impl Tx<System> {
     }
 
     /// Gives up what waits in a line where nobody answers, is too old and was tried before: each would
-    /// only find that out by itself, one after another. Says whose that was.
+    /// only find that out by itself, one after another. Says whose each was.
     async fn give_up_old(
         &mut self,
         line: &Line,
         why: &str,
         now: OffsetDateTime,
-    ) -> Result<BTreeSet<OrganizationId>> {
+    ) -> Result<Vec<OrganizationId>> {
         let whose: Vec<Option<Uuid>> = sqlx::query_scalar(
             "UPDATE jobs SET done_at = $2, last_error = $3 WHERE id IN (
                 SELECT id FROM jobs WHERE line = $1 AND done_at IS NULL AND created_at <= $4
-                    AND attempts > 0 AND next_at <= $2
+                    AND tried = 1 AND next_at <= $2
                 ORDER BY next_at, id LIMIT $5 FOR NO KEY UPDATE SKIP LOCKED)
             RETURNING organization_id",
         )
@@ -470,6 +514,92 @@ impl Tx<System> {
         let whose = whose.into_iter().flatten();
         Ok(whose.map(OrganizationId::from_uuid).collect())
     }
+
+    /// Which organizations have a count whose hour is over, and for which app.
+    async fn counted(&mut self, now: OffsetDateTime) -> Result<Vec<(OrganizationId, AppId)>> {
+        let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(
+            "SELECT organization_id, app_id FROM not_told WHERE given_up_at <= $1
+            ORDER BY organization_id, app_id LIMIT $2",
+        )
+        .bind(now - COUNTED_FOR)
+        .bind(PORTION)
+        .fetch_all(self.connection())
+        .await?;
+        let row = |(id, app)| (OrganizationId::from_uuid(id), AppId::from_uuid(app));
+        Ok(rows.into_iter().map(row).collect())
+    }
+}
+
+/// Ends that an app is not told of any more.
+struct Lost<'a> {
+    /// Of the first of them.
+    job: JobId,
+    app: &'a Mention<AppId>,
+    why: &'a str,
+    since: OffsetDateTime,
+    count: i32,
+}
+
+impl Tx<InOrganization> {
+    async fn count_lost(&mut self, lost: &Lost<'_>, now: OffsetDateTime) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO not_told AS n
+                (organization_id, app_id, app, job_id, why, since, given_up_at, count)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            ON CONFLICT (organization_id, app_id) DO UPDATE SET count = n.count + EXCLUDED.count",
+        )
+        .bind(self.organization())
+        .bind(lost.app.id.as_uuid())
+        .bind(Json(lost.app))
+        .bind(lost.job.as_uuid())
+        .bind(lost.why)
+        .bind(lost.since)
+        .bind(now)
+        .bind(lost.count)
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// Writes a count down, unless another copy of the program just did.
+    async fn note_lost(&mut self, app: AppId, now: OffsetDateTime) -> Result<()> {
+        let row = sqlx::query(
+            "DELETE FROM not_told WHERE organization_id = $1 AND app_id = $2 AND given_up_at <= $3
+            RETURNING app, job_id, why, since, count",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .bind(now - COUNTED_FOR)
+        .fetch_optional(self.connection())
+        .await?;
+        let Some(row) = row else {
+            return Ok(());
+        };
+        let app: Json<Mention<AppId>> = row.try_get("app")?;
+        let event = Event::SignOutNotTold {
+            app: app.0,
+            why: row.try_get("why")?,
+            since: row.try_get("since")?,
+            given_up: row.try_get::<i32, _>("count")?.unsigned_abs(),
+        };
+        let first = JobId::from_uuid(row.try_get("job_id")?);
+        self.record_own(&first.to_string(), &event).await
+    }
+}
+
+/// How many each organization lost, in an order that is the same for all that count, so that no two wait
+/// for each other. The one that the app belongs to has the count of all.
+fn counts(lost: &[OrganizationId], owner: OrganizationId) -> BTreeMap<Uuid, i32> {
+    let mut counts = BTreeMap::new();
+    if lost.is_empty() {
+        return counts;
+    }
+    for organization in lost {
+        *counts.entry(organization.as_uuid()).or_insert(0) += 1;
+    }
+    let all = i32::try_from(lost.len()).unwrap_or(i32::MAX);
+    counts.insert(owner.as_uuid(), all);
+    counts
 }
 
 /// None when this version cannot read it.
@@ -496,7 +626,7 @@ fn job(row: &PgRow, id: JobId, work: Work, line: Line) -> Result<Job, sqlx::Erro
         work,
         sealed: row.try_get("sealed")?,
         attempts: attempts.unsigned_abs(),
-        was_refused: row.try_get("was_refused")?,
+        refusals: row.try_get::<i32, _>("refusals")?.unsigned_abs(),
         created_at: row.try_get("created_at")?,
         line,
     })
@@ -505,10 +635,11 @@ fn job(row: &PgRow, id: JobId, work: Work, line: Line) -> Result<Job, sqlx::Erro
 #[cfg(test)]
 mod tests {
 
-    use hallkeep_core::{Mention, REFUSED_UNTIL, SignedOut};
+    use hallkeep_core::{ASKED_AGAIN_AFTER, SignedOut};
 
     use super::*;
-    use crate::scope::InOrganization;
+    use hallkeep_core::{Acting, Management, Ref};
+
     use crate::testing::Fixture;
 
     /// Work waits from when the database says it was queued, and its clock can be a little ahead.
@@ -762,7 +893,8 @@ mod tests {
             assert!(is_at(failed.since, start));
         }
         let mut at = pause_after(1);
-        for failures in 2..5 {
+        // Five of them were never tried, and from then on all of them were.
+        for failures in 2..9 {
             assert!(take(at - Duration::SECOND).await.is_empty(), "{failures}");
             let (one, two) = tokio::join!(take(at), take(at));
             let taken = [one, two].concat_jobs();
@@ -771,7 +903,12 @@ mod tests {
             let failed = store.job_failed(&taken[0], Met::Silence, "It is silent.", start + at);
             let failed = failed.await.unwrap().unwrap();
             assert!(is_at(failed.since, start));
-            at += pause_after(failures);
+            assert_eq!(taken[0].attempts == 1, failures < 7, "{failures}");
+            at += if failures < 6 {
+                pause_for_new_after(failures)
+            } else {
+                pause_after(failures)
+            };
         }
         let one = take(at).await;
         assert_eq!(one.len(), 1);
@@ -790,9 +927,10 @@ mod tests {
         let own = (a.app, a.organization);
         let last = queue_telling(&fixture, a.organization, own, "last").await;
         let sql = format!(
-            "INSERT INTO silent_lines (line, since, next_at)
-                SELECT line, now(), CASE WHEN id = '{0}' THEN now() ELSE now() + interval '1 hour' END
-                FROM jobs WHERE kind = 'tell_signed_out';
+            "INSERT INTO silent_lines (line, since, next_at, new_at)
+                SELECT line, now(), at, at FROM jobs, LATERAL (SELECT now()
+                    + CASE WHEN id = '{0}' THEN interval '0' ELSE interval '1 hour' END) x (at)
+                WHERE kind = 'tell_signed_out';
             UPDATE jobs SET next_at = now() - interval '1 hour' WHERE id <> '{0}'",
             last.as_uuid()
         );
@@ -904,7 +1042,7 @@ mod tests {
             // Once, and not at each failure after it.
             assert_eq!(
                 not_told(&fixture, a.organization).await,
-                "system Wiki It is silent. false"
+                "system Wiki It is silent. 0"
             );
             at += pause_after(failures);
         }
@@ -917,15 +1055,27 @@ mod tests {
             .job_failed(&taken[0], Met::Silence, "It is silent.", late)
             .await;
         assert_eq!(failed.unwrap().unwrap().again_at, None);
-        // With it all the others that are as old, and each organization reads of it once.
+        // With it all the others that are as old, and each organization reads of it once, when the hour is
+        // over in which there can be more.
+        let hour = late + COUNTED_FOR;
+        store.note_given_up(hour - Duration::SECOND).await.unwrap();
+        assert_eq!(not_told(&fixture, b.organization).await, "");
+        let (one, two) = tokio::join!(store.note_given_up(hour), store.note_given_up(hour));
+        assert_eq!((one, two), (Ok(()), Ok(())));
         assert_eq!(
             not_told(&fixture, a.organization).await,
-            "system Wiki It is silent. false, system Wiki It is silent. true"
+            "system Wiki It is silent. 0, system Wiki It is silent. 3"
         );
         assert_eq!(
             not_told(&fixture, b.organization).await,
-            "system Wiki It is silent. true"
+            "system Wiki It is silent. 2"
         );
+        let reference = format!(
+            "SELECT count(*) FROM audit_log WHERE kind = 'sign_out_not_told'
+                AND details -> 'given_up' <> '0' AND reference = '{}'",
+            taken[0].id
+        );
+        assert_eq!(fixture.database.value(reference).await, "2");
         let given_up = "SELECT count(*) FROM jobs WHERE kind = 'tell_signed_out'
             AND done_at IS NOT NULL AND last_error = 'It is silent.'";
         assert_eq!(fixture.database.value(given_up).await, "3");
@@ -934,7 +1084,7 @@ mod tests {
     /// Whatever one app answers about the sign-ins that it does not know, it is told of those that it
     /// does.
     #[tokio::test]
-    async fn a_refusal_holds_up_nothing_and_is_asked_once_more() {
+    async fn a_refusal_holds_up_nothing_and_is_asked_again_for_a_day() {
         let fixture = Fixture::create().await;
         let (store, a) = (&fixture.store, &fixture.a);
         let told = (a.app, a.organization);
@@ -946,10 +1096,10 @@ mod tests {
         let mut at = start;
         let mut is_told = None;
         let mut asked = 0;
-        while at < start + Duration::hours(2) {
+        while at < start + Duration::hours(25) {
             let taken = store.take_jobs(&nothing(), at).await.unwrap();
             if taken.is_empty() {
-                at += Duration::seconds(10);
+                at += Duration::minutes(1);
             }
             for job in taken {
                 at += Duration::SECOND;
@@ -961,19 +1111,20 @@ mod tests {
                 asked += 1;
                 let failed = store.job_failed(&job, Met::Refusal, "400", at).await;
                 let failed = failed.unwrap().unwrap();
-                let again_at = (job.attempts == 1).then_some(at + REFUSED_UNTIL);
-                assert_eq!(failed.again_at, again_at);
-                if again_at.is_none() {
-                    assert!(at - failed.since >= REFUSED_UNTIL);
+                let pause = ASKED_AGAIN_AFTER.get(usize::try_from(job.attempts).unwrap() - 1);
+                assert_eq!(failed.again_at, pause.map(|pause| at + *pause));
+                if pause.is_none() {
+                    assert!(at - failed.since >= Duration::DAY);
                 }
             }
         }
         let is_told = is_told.unwrap();
         assert!(is_told < Duration::minutes(1), "{is_told}");
-        assert_eq!(asked, 40);
+        assert_eq!(asked, 100);
+        store.note_given_up(at + COUNTED_FOR).await.unwrap();
         // Each was a person who is signed in there still, for all that anybody knows.
         let log = not_told(&fixture, a.organization).await;
-        assert_eq!(log.matches("system Wiki 400 true").count(), 20);
+        assert_eq!(log, "system Wiki 400 20");
         let waits = "SELECT count(*) FROM jobs WHERE kind = 'tell_signed_out' AND done_at IS NULL";
         assert_eq!(fixture.database.value(waits).await, "0");
     }
@@ -1027,14 +1178,155 @@ mod tests {
             at += Duration::SECOND;
         }
         assert_eq!(count, 21);
+    }
 
-        // An app that wants no word gets none, and of one that is gone there is only what was known.
-        let known = told_at(a.app, a.organization);
-        tell_at("NULL").await;
-        assert_eq!(store.told_now(&known).await, Ok(None));
-        let removed = format!("DELETE FROM apps WHERE id = '{}'", a.app);
-        fixture.database.run(removed).await;
-        assert_eq!(store.told_now(&known).await, Ok(Some(known.clone())));
+    /// The end is told where the app wanted it last, which can be somewhere else than when it was queued.
+    #[tokio::test]
+    async fn an_app_that_was_removed_is_told_where_it_said_last() {
+        for last in [Some("https://wiki.example.com/new"), None] {
+            let fixture = Fixture::create().await;
+            let (store, a) = (&fixture.store, &fixture.a);
+            let known = told_at(a.app, a.organization);
+            let address = last.map_or("NULL".to_owned(), |last| format!("'{last}'"));
+            let moved = format!(
+                "UPDATE oidc_connections SET tell_sign_out_address = {address} WHERE app_id = '{}'",
+                a.app
+            );
+            fixture.database.run(moved).await;
+            let is_there = store.told_now(&known).await.unwrap();
+            assert_eq!(is_there.map(|told| told.address).as_deref(), last);
+            let (by, app) = (Acting::operator(a.organization), Ref::Id(a.app));
+            store.remove_app(&by, &app, None).await.unwrap();
+            let is_gone = store.told_now(&known).await.unwrap();
+            assert_eq!(is_gone.map(|told| told.address).as_deref(), last);
+            // When that is forgotten too, there is only what was known.
+            store.remove_expired().await.unwrap();
+            assert_ne!(store.told_now(&known).await, Ok(Some(known.clone())));
+            let long = "UPDATE removed_apps SET removed_at = now() - interval '31 days'";
+            fixture.database.run(long).await;
+            store.remove_expired().await.unwrap();
+            assert_eq!(store.told_now(&known).await, Ok(Some(known)));
+        }
+    }
+
+    /// While an app is away, the proxy before it may say that there is no such page. That is no answer of
+    /// the app's.
+    #[tokio::test]
+    async fn an_app_that_was_away_behind_its_proxy_is_told_when_it_is_back() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        queue_telling(&fixture, a.organization, (a.app, a.organization), "told").await;
+        let start = now();
+        let back = start + Duration::minutes(70);
+        let mut at = start;
+        loop {
+            for job in store.take_jobs(&nothing(), at).await.unwrap() {
+                if at >= back {
+                    assert!(at < start + Duration::hours(7), "{}", at - start);
+                    return;
+                }
+                let refused = store.job_failed(&job, Met::Refusal, "404", at).await;
+                assert!(refused.unwrap().unwrap().again_at.is_some());
+            }
+            at += Duration::minutes(1);
+            assert!(at < start + Duration::DAY);
+        }
+    }
+
+    /// An app that answers to some ends that it is broken, each time, is asked about each other one within
+    /// minutes. It does not matter whether those were tried before or only wait before it.
+    #[tokio::test]
+    async fn what_an_app_always_fails_at_holds_up_no_other_end_for_long() {
+        for (bad, were_tried) in [(20, false), (60, false), (20, true)] {
+            let fixture = Fixture::create().await;
+            let (store, a) = (&fixture.store, &fixture.a);
+            let told = (a.app, a.organization);
+            for number in 0..bad {
+                queue_telling(&fixture, a.organization, told, &format!("bad {number}")).await;
+            }
+            let mut at = now();
+            let mut good = None;
+            let mut since = at;
+            if !were_tried {
+                good = Some(queue_telling(&fixture, a.organization, told, "good").await);
+            }
+            'time: loop {
+                for job in store.take_jobs(&nothing(), at).await.unwrap() {
+                    if Some(job.id) == good {
+                        break 'time;
+                    }
+                    let silent = store.job_failed(&job, Met::Silence, "500", at);
+                    silent.await.unwrap();
+                }
+                at += Duration::seconds(10);
+                if good.is_none() && at - since > Duration::hours(3) {
+                    let id = queue_telling(&fixture, a.organization, told, "good").await;
+                    // Queued just now, as far as this test's time goes.
+                    let queued = "UPDATE jobs SET next_at = $1, created_at = $1 WHERE id = $2";
+                    let queued = sqlx::query(queued).bind(at).bind(id.as_uuid());
+                    let mut database = fixture.database.superuser().await;
+                    queued.execute(&mut database).await.unwrap();
+                    (good, since) = (Some(id), at);
+                }
+                assert!(at - since < Duration::hours(4), "{bad}, {were_tried}");
+            }
+            let most = if were_tried { 1 } else { bad };
+            let waited = at - since;
+            assert!(
+                waited <= Duration::minutes(most),
+                "{bad}, {were_tried}: {waited}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_app_that_takes_no_end_at_all_is_one_entry_for_an_hour() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        for number in 0..120 {
+            let whose = if number % 3 == 0 { a } else { b };
+            let told = (a.app, a.organization);
+            queue_telling(
+                &fixture,
+                whose.organization,
+                told,
+                &format!("told {number}"),
+            )
+            .await;
+        }
+        fixture.database.run("UPDATE jobs SET refusals = 4").await;
+        let start = now();
+        let mut at = start;
+        // Half of them in the first hour.
+        let mut of_b = [0; 2];
+        for given_up in 1..=120 {
+            let job = store.take_jobs(&nothing(), at).await.unwrap().remove(0);
+            if job.whose == Whose::Organization(b.organization) {
+                of_b[usize::from(given_up > 60)] += 1;
+            }
+            let refused = store.job_failed(&job, Met::Refusal, "400", at).await;
+            assert_eq!(refused.unwrap().unwrap().again_at, None);
+            fixture
+                .database
+                .run("UPDATE jobs SET next_at = created_at, attempts = 0 WHERE done_at IS NULL")
+                .await;
+            at += if given_up == 60 {
+                Duration::hours(1)
+            } else {
+                Duration::SECOND
+            };
+            store.note_given_up(at).await.unwrap();
+        }
+        store.note_given_up(at + COUNTED_FOR).await.unwrap();
+        let log = not_told(&fixture, a.organization).await;
+        assert_eq!(log, "system Wiki 400 60, system Wiki 400 60");
+        let log = not_told(&fixture, b.organization).await;
+        let [first, second] = of_b;
+        assert_eq!(
+            log,
+            format!("system Wiki 400 {first}, system Wiki 400 {second}")
+        );
+        assert_eq!(first + second, 80);
     }
 
     #[tokio::test]

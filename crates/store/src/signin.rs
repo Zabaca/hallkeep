@@ -280,7 +280,7 @@ impl SignIns for Store {
 
 /// What goes when its time is over, a thousand at a time where there can be many. What hangs on others
 /// is before them.
-const EXPIRED: [&str; 20] = [
+const EXPIRED: [&str; 21] = [
     "DELETE FROM setup_links WHERE expires_at < now()",
     "DELETE FROM recovery_links WHERE expires_at < now()",
     "DELETE FROM passkey_steps WHERE expires_at < now()",
@@ -305,6 +305,8 @@ const EXPIRED: [&str; 20] = [
     // 11
     "DELETE FROM jobs WHERE id IN (
         SELECT id FROM jobs WHERE done_at < now() - interval '30 days' LIMIT 1000)",
+    // What waited for the app was told or given up long ago.
+    "DELETE FROM removed_apps WHERE removed_at < now() - interval '30 days'",
     "DELETE FROM refresh_tokens WHERE hash IN (
         SELECT hash FROM refresh_tokens WHERE expires_at < now() ORDER BY expires_at LIMIT 1000)",
     // Sign-ins to apps, with all that hangs on them. A day after the end nobody asks about one.

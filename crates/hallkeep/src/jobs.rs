@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hallkeep_core::{Doing, Job, Jobs, Met, SessionId, Whose, Work};
 use hallkeep_keys::{KeyRing, KeysNow};
@@ -32,6 +32,10 @@ mod sign_out;
 const LOOKS_EVERY: Duration = Duration::from_secs(1);
 /// Less than the two minutes for which a job is this copy's.
 const LONGEST: Duration = Duration::from_secs(60);
+/// How often it is seen whether something that was counted is to be written down.
+const NOTES_EVERY: Duration = Duration::from_secs(10);
+/// For how long what goes wrong at one place is counted into one line of the log.
+const COUNTED_FOR: Duration = Duration::from_secs(60 * 60);
 
 /// Why work could not be done, for whoever looks after the place it goes to. It holds no secret and
 /// names nobody.
@@ -75,10 +79,73 @@ struct UnderWay {
     doing: Doing,
 }
 
+/// What goes wrong at one place, such as an app that takes none of a hundred thousand ends. The first is in
+/// the log at once, and how many there were after it when the hour is over.
+#[derive(Default)]
+struct Told {
+    /// By the line that it was in, and whether it was given up.
+    of: HashMap<(String, bool), Hour>,
+}
+
+struct Hour {
+    began: Instant,
+    after_the_first: u32,
+    job: Job,
+}
+
+impl Told {
+    /// Whether this is the first, which is to be told. Any other is counted.
+    fn is_first(&mut self, job: &Job, given_up: bool, now: Instant) -> bool {
+        let key = (job.line.name.clone(), given_up);
+        if let Some(hour) = self.of.get_mut(&key) {
+            hour.after_the_first = hour.after_the_first.saturating_add(1);
+            return false;
+        }
+        let hour = Hour {
+            began: now,
+            after_the_first: 0,
+            job: job.clone(),
+        };
+        self.of.insert(key, hour);
+        true
+    }
+
+    /// How many more there were in each hour that is over, after which first one, and whether they were
+    /// given up.
+    fn take_over(&mut self, now: Instant) -> Vec<(Job, bool, u32)> {
+        let is_over = |hour: &Hour| now.duration_since(hour.began) >= COUNTED_FOR;
+        let over = self.of.extract_if(|_, hour| is_over(hour));
+        let over = over.map(|((_, given_up), hour)| (hour.job, given_up, hour.after_the_first));
+        over.filter(|(_, _, count)| *count > 0).collect()
+    }
+}
+
+/// Writes down what was counted, here and in the logs of the organizations.
+async fn note(store: &Store, told: &mut Told) {
+    for (first, given_up, count) in told.take_over(Instant::now()) {
+        let (what, app) = what(&first.work);
+        let (first, kind) = (first.id.to_string(), &first.line.kind);
+        if given_up {
+            tracing::error!(first, kind, app, count, "{what}, and more were given up.");
+        } else {
+            tracing::warn!(first, kind, app, count, "{what}, and more are tried again.");
+        }
+    }
+    if let Err(error) = store.note_given_up(OffsetDateTime::now_utc()).await {
+        tracing::error!(code = error.code(), "{error}");
+    }
+}
+
 pub async fn keep_doing(with: Arc<With>) {
     let mut tasks = JoinSet::new();
     let mut under_way = UnderWay::default();
+    let mut told = Told::default();
+    let mut noted: Option<Instant> = None;
     loop {
+        if noted.is_none_or(|noted| noted.elapsed() >= NOTES_EVERY) {
+            note(&with.store, &mut told).await;
+            noted = Some(Instant::now());
+        }
         for job in take(&with, &under_way.doing).await {
             let (with, own) = (with.clone(), job.clone());
             let task = tasks.spawn(async move { do_one(&with, &own).await });
@@ -86,12 +153,14 @@ pub async fn keep_doing(with: Arc<With>) {
             under_way.jobs.insert(task.id(), job);
         }
         tokio::select! {
-            Some(ended) = tasks.join_next_with_id() => end(&with.store, ended, &mut under_way).await,
+            Some(ended) = tasks.join_next_with_id() => {
+                end(&with.store, ended, &mut under_way, &mut told).await;
+            }
             () = sleep(LOOKS_EVERY) => {}
         }
         // Those that ended with it, so that the database is asked once for all of them.
         while let Some(ended) = tasks.try_join_next_with_id() {
-            end(&with.store, ended, &mut under_way).await;
+            end(&with.store, ended, &mut under_way, &mut told).await;
         }
     }
 }
@@ -144,6 +213,7 @@ async fn end(
     store: &Store,
     ended: Result<(Id, Result<(), NotDone>), JoinError>,
     under_way: &mut UnderWay,
+    told: &mut Told,
 ) {
     let (id, done) = ended.unwrap_or_else(|error| {
         let why = "Something went wrong in Hallkeep while it did this. Its log says more.";
@@ -158,10 +228,14 @@ async fn end(
         Ok(()) => store.job_done(&job, now).await,
         Err(NotDone { met, why }) => match store.job_failed(&job, met, &why, now).await {
             Ok(Some(not_done)) => {
+                let given_up = not_done.again_at.is_none();
+                if !told.is_first(&job, given_up, Instant::now()) {
+                    return;
+                }
                 let since = not_done.since.format(&Rfc3339).unwrap_or_default();
                 let (what, app) = what(&job.work);
                 let (id, kind) = (job.id.to_string(), &job.line.kind);
-                if not_done.again_at.is_some() {
+                if !given_up {
                     tracing::warn!(id, kind, app, since, "{what}, and it is tried again. {why}");
                 } else {
                     tracing::error!(id, kind, app, since, "{what}, and it was given up. {why}");
@@ -191,5 +265,54 @@ fn what(work: &Work) -> (&'static str, Option<&str>) {
         ),
         Work::SendRecovery => ("A recovery link could not be sent", None),
         Work::SendMail => ("A letter could not be sent", None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hallkeep_core::{JobId, Line};
+
+    use super::*;
+
+    fn job(place: &str) -> Job {
+        Job {
+            id: JobId::new(),
+            whose: Whose::Nobody,
+            app: None,
+            work: Work::SendMail,
+            sealed: None,
+            attempts: 1,
+            refusals: 0,
+            created_at: OffsetDateTime::UNIX_EPOCH,
+            line: Line {
+                name: place.to_owned(),
+                kind: "send_mail".to_owned(),
+                share: place.to_owned(),
+                is_failing: false,
+            },
+        }
+    }
+
+    #[test]
+    fn what_goes_wrong_at_one_place_is_two_lines_for_an_hour() {
+        let mut told = Told::default();
+        let start = Instant::now();
+        let (first, other) = (job("one"), job("two"));
+        assert!(told.is_first(&first, false, start));
+        for second in 0..1000 {
+            let at = start + Duration::from_secs(second);
+            assert!(!told.is_first(&job("one"), false, at));
+        }
+        // Another place, and what became of it, are told of by themselves.
+        assert!(told.is_first(&other, false, start));
+        assert!(told.is_first(&first, true, start));
+        assert!(told.take_over(start + COUNTED_FOR / 2).is_empty());
+        let over = told.take_over(start + COUNTED_FOR);
+        let over = over
+            .iter()
+            .map(|(job, given_up, n)| (job.id, *given_up, *n));
+        assert_eq!(over.collect::<Vec<_>>(), [(first.id, false, 1000)]);
+        assert!(told.of.is_empty());
+        assert!(told.is_first(&first, false, start + COUNTED_FOR));
     }
 }

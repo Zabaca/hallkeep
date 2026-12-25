@@ -264,8 +264,9 @@ pub enum Event {
         why: String,
         #[serde(with = "time::serde::rfc3339")]
         since: OffsetDateTime,
-        /// Whether what the app was to be told is not tried again.
-        given_up: bool,
+        /// How many ends that it was to be told of are not tried again, all in one hour. None yet when it
+        /// is 0. The entry's reference is then what the program's own log has for the first of them.
+        given_up: u32,
     },
 
     // 12
@@ -945,14 +946,14 @@ mod tests {
                     app: app.clone(),
                     why: "The app answered with 500.".to_owned(),
                     since: OffsetDateTime::UNIX_EPOCH,
-                    given_up: true,
+                    given_up: 3,
                 },
                 json!({
                     "kind": "sign_out_not_told",
                     "app": wiki,
                     "why": "The app answered with 500.",
                     "since": "1970-01-01T00:00:00Z",
-                    "given_up": true,
+                    "given_up": 3,
                 }),
             ),
             // 12

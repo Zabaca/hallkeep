@@ -313,17 +313,51 @@ CREATE FUNCTION told_at(app uuid) RETURNS jsonb LANGUAGE sql STABLE AS $$
     WHERE a.id = app AND c.tell_sign_out_address IS NOT NULL
 $$;
 
--- The same for whoever tells an app, by now. While the app is there it says itself where it wants to be
--- told, and whether. What was known when the sign-in ended counts only once the app is gone.
+-- Where an app that was removed wanted to be told last, for as long as work about it can wait. That can
+-- be another place than when the sign-in ended, or none.
+CREATE TABLE removed_apps (
+    app_id uuid PRIMARY KEY,
+    told jsonb,
+    removed_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE removed_apps ENABLE ROW LEVEL SECURITY;
+ALTER TABLE removed_apps FORCE ROW LEVEL SECURITY;
+CREATE POLICY ending_reads ON removed_apps FOR SELECT USING (scope_purpose() = 'ending');
+CREATE POLICY ending_creates ON removed_apps FOR INSERT WITH CHECK (scope_purpose() = 'ending');
+CREATE POLICY upkeep_reads ON removed_apps FOR SELECT USING (scope_purpose() = 'upkeep');
+CREATE POLICY upkeep_removes ON removed_apps FOR DELETE USING (scope_purpose() = 'upkeep');
+
+CREATE FUNCTION remember_where_told() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    purpose text := current_setting('hallkeep.system', true);
+BEGIN
+    PERFORM set_config('hallkeep.system', 'ending', true);
+    INSERT INTO hallkeep.removed_apps (app_id, told) VALUES (OLD.id, hallkeep.told_at(OLD.id));
+    PERFORM set_config('hallkeep.system', coalesce(purpose, ''), true);
+    RETURN OLD;
+END
+$$;
+
+CREATE TRIGGER removed BEFORE DELETE ON apps
+    FOR EACH ROW EXECUTE FUNCTION remember_where_told();
+
+-- The same for whoever tells an app, by now: where it wants to be told, and whether, or wanted to when it
+-- was removed. What was known when the sign-in ended counts only when that is forgotten.
 CREATE FUNCTION told_now(app uuid, known jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE
     purpose text := current_setting('hallkeep.system', true);
-    told jsonb := known;
+    told jsonb;
 BEGIN
     PERFORM set_config('hallkeep.system', 'ending', true);
     PERFORM FROM hallkeep.apps WHERE id = app;
     IF FOUND THEN
         told := hallkeep.told_at(app);
+    ELSE
+        SELECT r.told INTO told FROM hallkeep.removed_apps r WHERE r.app_id = app;
+        IF NOT FOUND THEN
+            told := known;
+        END IF;
     END IF;
     PERFORM set_config('hallkeep.system', coalesce(purpose, ''), true);
     RETURN told;
@@ -759,11 +793,14 @@ ALTER TABLE jobs
         app_id::text, organization_id::text, person_id::text, key)) STORED,
     ADD COLUMN share text COLLATE "C" NOT NULL GENERATED ALWAYS AS (
         kind || ' ' || coalesce(data ->> 'owner', organization_id::text, '')) STORED,
-    -- When the place answered for the first time that it does not take this one.
-    ADD COLUMN refused_at timestamptz;
+    -- When the place answered for the first time that it does not take this one, and how often it did.
+    ADD COLUMN refused_at timestamptz,
+    ADD COLUMN refusals integer NOT NULL DEFAULT 0,
+    -- 0 for what was never tried, which goes first.
+    ADD COLUMN tried integer NOT NULL GENERATED ALWAYS AS (least(attempts, 1)) STORED;
 
 -- From one line to the next, without a look at all that waits in each.
-CREATE INDEX jobs_waiting_line ON jobs (line, next_at, id) WHERE done_at IS NULL;
+CREATE INDEX jobs_waiting_line ON jobs (line, tried, next_at, id) WHERE done_at IS NULL;
 DROP INDEX jobs_waiting;
 
 -- The lines whose place was silent the last time, each until it answers. It names no one but the place,
@@ -773,8 +810,10 @@ CREATE TABLE silent_lines (
     -- When it failed for the first time since something last got there.
     since timestamptz NOT NULL,
     failures integer NOT NULL DEFAULT 1 CHECK (failures > 0),
-    -- Nothing is taken from the line before this.
+    -- Nothing that was tried is taken from the line before this.
     next_at timestamptz NOT NULL,
+    -- And nothing that never was before this.
+    new_at timestamptz NOT NULL,
     -- Whether one was taken since, to see if it works again.
     trying boolean NOT NULL DEFAULT false
 );
@@ -784,6 +823,29 @@ ALTER TABLE silent_lines FORCE ROW LEVEL SECURITY;
 CREATE POLICY jobs ON silent_lines USING (scope_purpose() = 'jobs');
 CREATE POLICY ending_reads ON silent_lines FOR SELECT USING (scope_purpose() = 'ending');
 CREATE POLICY ending_removes ON silent_lines FOR DELETE USING (scope_purpose() = 'ending');
+
+-- The ends that an app was not told of and that are not tried again, until they are counted into one entry
+-- in the log of an organization: that of the app, and each whose people they were.
+CREATE TABLE not_told (
+    organization_id uuid NOT NULL REFERENCES organizations,
+    app_id uuid NOT NULL,
+    app jsonb NOT NULL,
+    -- Of the first of them.
+    job_id uuid NOT NULL,
+    why text NOT NULL,
+    since timestamptz NOT NULL,
+    given_up_at timestamptz NOT NULL,
+    count integer NOT NULL CHECK (count > 0),
+    PRIMARY KEY (organization_id, app_id)
+);
+
+CREATE INDEX not_told_since ON not_told (given_up_at);
+
+ALTER TABLE not_told ENABLE ROW LEVEL SECURITY;
+ALTER TABLE not_told FORCE ROW LEVEL SECURITY;
+CREATE POLICY organization ON not_told USING (organization_id = scope_organization());
+CREATE POLICY jobs_reads ON not_told FOR SELECT USING (scope_purpose() = 'jobs');
+CREATE TRIGGER one_way BEFORE UPDATE ON not_told FOR EACH ROW EXECUTE FUNCTION one_way();
 
 -- An app that is told at another address from now on is not kept waiting for the silence of the last.
 CREATE FUNCTION begin_line_anew() RETURNS trigger LANGUAGE plpgsql AS $$

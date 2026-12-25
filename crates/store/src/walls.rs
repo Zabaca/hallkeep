@@ -46,6 +46,7 @@ mail_settings     | siud |      |      |      | jobs s
 managed           | siud |      |      |      |
 membership_roles  | siud | s    |      |      | operator s
 memberships       | su   | s    | s    | i    | operator s
+not_told          | siud |      |      |      | jobs s
 oidc_connections  | siud |      |      |      | find_app s
 organizations     | su   | s    |      |      | setup si, operator si, upkeep s
 passkey_steps     |      |      |      |      | sign_in sid
@@ -57,6 +58,7 @@ person_emails     |      | siud | siud |      | operator su, find_person s
 plans             | siu  |      |      |      |
 recovery_links    |      | su   | su   |      | operator i, find_person s, jobs i
 refresh_tokens    | su   | siu  | su   |      | find_token s, upkeep s
+removed_apps      |      |      |      |      | upkeep sd
 roles             | siud | s    |      |      | operator s
 second_steps      |      | siud | siud |      |
 session_proofs    |      | si   | si   |      |
