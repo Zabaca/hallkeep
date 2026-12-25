@@ -166,6 +166,7 @@ for (const proxy of each) {
     expect(told(app, "hallkeep-name")).toEqual([name]);
     expect(told(app, "hallkeep-email")).toEqual(["robin@example.com"]);
     expect(told(app, "hallkeep-proxy-key")).toEqual([]);
+    expect(told(app, "hallkeep-organization")).toEqual([expect.stringMatching(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/)]);
 
     // The app can check for itself that it is Hallkeep that says so.
     const [head = "", claims = "", signature = ""] = (told(app, "hallkeep-token")[0] ?? "").split(".");
@@ -227,7 +228,10 @@ for (const proxy of each) {
 
   test(`${proxy}: nobody says to the app who they are`, async () => {
     const real = (await ask(proxy, "/", [good(proxy)])).app;
-    const names = ["Person", "Name", "Email", "Groups", "Roles", "Token", "Proxy-Key", "Of-Later"];
+    const names = [
+      "Person", "Name", "Email", "Groups", "Roles", "Organization", "Organization-Name",
+      "Token", "Proxy-Key", "Of-Later",
+    ];
     const written = names.flatMap((one) => [
       `Hallkeep-${one}`,
       `hallkeep_${one.replace("-", "_")}`,
@@ -240,7 +244,7 @@ for (const proxy of each) {
         const signedIn = await ask(proxy, "/", [good(proxy), ...lines]);
         // Refused, or without it. What is never there is what they said.
         if (signedIn.app) {
-          for (const known of ["person", "name", "email", "groups", "roles"]) {
+          for (const known of ["person", "name", "email", "groups", "roles", "organization", "organization-name"]) {
             const at = `hallkeep-${known}`;
             expect(told(signedIn.app, at), header).toEqual(told(real, at));
           }

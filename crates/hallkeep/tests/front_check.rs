@@ -20,12 +20,14 @@ const FRONT: &str = "__Host-hk_front";
 /// What a browser sends that opens a page.
 const OPENS: (&str, &str) = ("accept", "text/html,application/xhtml+xml,*/*;q=0.8");
 const JSON: (&str, &str) = ("accept", "application/json");
-const TOLD: [&str; 6] = [
+const TOLD: [&str; 8] = [
     "hallkeep-person",
     "hallkeep-name",
     "hallkeep-email",
     "hallkeep-groups",
     "hallkeep-roles",
+    "hallkeep-organization",
+    "hallkeep-organization-name",
     "hallkeep-token",
 ];
 
@@ -383,6 +385,56 @@ async fn whoever_may_open_the_app_is_let_through_and_the_app_is_told_who_it_is()
             assert_eq!(claims["host"], wiki.host);
             let number = |name: &str| claims[name].as_i64().unwrap();
             assert_eq!(number("exp") - number("iat"), 60);
+        }
+    }
+}
+
+/// An app is told through which organization someone came, and never of the groups of one that does not
+/// own it (refusal R21): another could make a group of the same name.
+#[tokio::test]
+async fn an_app_is_told_through_which_organization_someone_came() {
+    let server = Server::start().await;
+    let (mut here, _) = server.set_up().await;
+    let api = Api::of(&server);
+    let wiki = api.guard("wiki").await;
+    another_organization(&server).await;
+    let both = "INSERT INTO memberships (id, organization_id, person_id, name, address)
+        SELECT gen_random_uuid(), o.id, p.id, p.name, 'robin@example.com'
+        FROM organizations o, people p WHERE o.name = 'southwind' AND p.name = 'Robin Vega';
+        INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+        SELECT a.organization_id, a.id, o.id FROM apps a, organizations o
+        WHERE o.name = 'southwind';
+        INSERT INTO access (id, organization_id, app_id, membership_id)
+        SELECT gen_random_uuid(), m.organization_id, a.id, m.id
+        FROM apps a, memberships m JOIN organizations o ON o.id = m.organization_id
+        WHERE o.name = 'southwind' AND m.name = 'Robin Vega';
+        INSERT INTO groups (id, organization_id, name, title)
+        SELECT gen_random_uuid(), id, 'staff', 'Staff' FROM organizations;
+        INSERT INTO group_members (organization_id, group_id, membership_id)
+        SELECT g.organization_id, g.id, m.id FROM groups g
+        JOIN memberships m ON m.organization_id = g.organization_id AND m.name = 'Robin Vega'";
+    server.database.run(both).await;
+
+    for (name, groups) in [("northwind-dental", Some("staff")), ("southwind", None)] {
+        let id = format!("SELECT id FROM organizations WHERE name = '{name}'");
+        let id = server.database.value(id).await;
+        let asked = wiki.asked(&server, Way::Caddy, "/", &[OPENS]).await;
+        let mut there = wiki.browser(&server);
+        let asks = there.get(&wiki.onward(&asked)).await.onward();
+        let choose = here.get(&asks).await.onward();
+        let chosen = here.get(&format!("{choose}&through={id}")).await;
+        there.get(&wiki.onward(&chosen)).await;
+        let cookie = format!("{FRONT}={}", there.cookies[FRONT]);
+        for way in WAYS {
+            let page = wiki.asked(&server, way, "/", &[("cookie", &cookie)]).await;
+            assert_eq!(page.status, 200, "{}", page.body);
+            assert_eq!(page.header("hallkeep-organization"), id, "{name}");
+            let told = page.headers.get("hallkeep-groups");
+            assert_eq!(told.map(|told| told.to_str().unwrap()), groups, "{name}");
+            let token = page.header("hallkeep-token");
+            let claims = claims(&server, &wiki.client_id, token).await;
+            let told = claims.get("groups").map(Value::to_string);
+            assert_eq!(told, groups.map(|group| json!([group]).to_string()));
         }
     }
 }

@@ -41,9 +41,11 @@ If something does not work, Hallkeep's log says what about the question was wron
 | `Hallkeep-Name` | Their name, in UTF-8 |
 | `Hallkeep-Email` | Their address, only when it is verified. It can change, and go to someone else later |
 | `Hallkeep-Groups`, `Hallkeep-Roles` | The names, with commas between them |
+| `Hallkeep-Organization` | The id of the organization through which they came, which never changes. It need not be the one that the app belongs to. Go by this one |
+| `Hallkeep-Organization-Name` | Its short name, which can change. It is not sent yet, and the configurations are ready for it |
 | `Hallkeep-Token` | All of it signed by Hallkeep, as a JWT that is good for a minute |
 
-What there is nothing to say of is left out or empty.
+What there is nothing to say of is left out or empty. So are the groups of someone who came through another organization than the app's own, because a group's name means something only where it was made.
 
 An app that can check a token should go by that one alone, because no mistake in a proxy or a network can forge it. Hold it against the keys at Hallkeep's `/oauth/keys`. The `iss` has to be Hallkeep's address, `aud` the app's client id, `host` the app's host, the `typ` in its head `front-check+jwt`, and `exp` not past.
 

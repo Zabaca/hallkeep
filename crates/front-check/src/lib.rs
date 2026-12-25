@@ -61,6 +61,7 @@ const NAME: &str = "hallkeep-name";
 const EMAIL: &str = "hallkeep-email";
 const GROUPS: &str = "hallkeep-groups";
 const ROLES: &str = "hallkeep-roles";
+const ORGANIZATION: &str = "hallkeep-organization";
 const TOKEN: &str = "hallkeep-token";
 
 /// What it needs of the database.
@@ -358,6 +359,8 @@ fn tell(
         (EMAIL, profile.address.clone()),
         (GROUPS, granted.groups().map(list)),
         (ROLES, Some(list(granted.roles()))),
+        // The one in which it was decided. Its name comes with ticket 11, here and in the token.
+        (ORGANIZATION, Some(granted.place().organization.to_string())),
         (TOKEN, Some(token)),
     ] {
         if let Some(value) = value {

@@ -42,6 +42,8 @@ server {
         auth_request_set $hallkeep_email $upstream_http_hallkeep_email;
         auth_request_set $hallkeep_groups $upstream_http_hallkeep_groups;
         auth_request_set $hallkeep_roles $upstream_http_hallkeep_roles;
+        auth_request_set $hallkeep_organization $upstream_http_hallkeep_organization;
+        auth_request_set $hallkeep_organization_name $upstream_http_hallkeep_organization_name;
         auth_request_set $hallkeep_token $upstream_http_hallkeep_token;
         error_page 401 = @sign_in;
 
@@ -60,6 +62,8 @@ server {
         proxy_set_header Hallkeep-Email $hallkeep_email;
         proxy_set_header Hallkeep-Groups $hallkeep_groups;
         proxy_set_header Hallkeep-Roles $hallkeep_roles;
+        proxy_set_header Hallkeep-Organization $hallkeep_organization;
+        proxy_set_header Hallkeep-Organization-Name $hallkeep_organization_name;
         proxy_set_header Hallkeep-Token $hallkeep_token;
         proxy_set_header Hallkeep-Proxy-Key "";
     }

@@ -38,9 +38,9 @@ Built 2026-12-24. An app that knows nothing of sign-in is closed behind nginx, C
 
 | | |
 |---|---|
-| Behind the four proxies | 40 tests in containers with the shipped files, nine for each proxy and four for all. Among them 49 paths, 40 ways to write our headers in three forms each, 22 headers about the request, 13 hosts, 17 cookies, addresses of up to 2 MB, access and the app ended between two requests, the database away, Hallkeep away, a key that was replaced, and another organization with a front check at the same name and another port. The attacks were looked through by hand once, to see that they reach the app when someone is signed in and do not pass because all is refused |
-| Against the program | 12 tests in `hallkeep/tests/front_check.rs`, and one of the command as someone types it. Each test that the review brought was broken by hand once, and failed |
-| Mutants | 185 on this ticket's lines: 147 caught, 36 that do not compile, 2 survived and have a test now. The first run in CI was green and had not looked at `crates/front-check`, which was missing in `.cargo/mutants.toml` |
+| Behind the four proxies | 40 tests in containers with the shipped files, nine for each proxy and four for all. Among them 49 paths, 50 ways to write our headers in three forms each, 22 headers about the request, 13 hosts, 17 cookies, addresses of up to 2 MB, access and the app ended between two requests, the database away, Hallkeep away, a key that was replaced, and another organization with a front check at the same name and another port. The attacks were looked through by hand once, to see that they reach the app when someone is signed in and do not pass because all is refused |
+| Against the program | 13 tests in `hallkeep/tests/front_check.rs`, and one of the command as someone types it. Each test that the review brought was broken by hand once, and failed |
+| Mutants | After the review 184 on this ticket's lines: 148 caught, 36 that do not compile, none survived. Two had before, and have a test. The first run in CI was green and had not looked at `crates/front-check`, which was missing in `.cargo/mutants.toml` |
 | What it costs | Asked about, one at a time: 3.7 ms with nginx and Caddy, 4.6 with Traefik, 4.4 with Envoy, where the open path takes 0.5 to 0.9. So about 3 to 4 ms for each request. With 16 at once 9.4 to 10.4 ms against 4.6 to 6.8, and 1,480 to 1,660 requests a second. The question without a proxy: 3.4 ms, and 1,590 a second. Medians of 1,000, all on one busy laptop in Docker. Another run was up to a third slower with 16 at once |
 
 **What the review found**
@@ -63,6 +63,7 @@ Three smaller ones: of 50 that came back at once with one code some got a 500; a
 - *A question that can be read in two ways is refused:* a header that is missing, there twice or not in plain letters.
 - *Hallkeep decides nothing by the path,* but for refusing to be asked about its own.
 - *Who opens a page and may not open the app* is sent on to Hallkeep's page that says why. Everything else gets 401 or 403 as JSON.
+- *The app is told through which organization someone came,* by its id in `Hallkeep-Organization` (the lead, after review). The groups of an organization that does not own the app are not told.
 - *The cookie lasts a day,* for one app at one host. It is over at once when the session at Hallkeep is.
 - *An address that is not verified is not told to the app.*
 - *Nothing is cached.* The numbers do not ask for it.
@@ -76,6 +77,7 @@ Three smaller ones: of 50 that came back at once with one code some got a 500; a
 
 **Left**
 
+- When 11 is merged: `Hallkeep-Organization-Name`, and `"organization": {"id", "name"}` in the signed token, both from `Granted::organization()`. The configurations and the attacks have the header already.
 - A WebSocket that is open stays open when access ends.
 - The time after which an organization signs people out who do nothing is not counted at an app behind a front check: 15b. A day is the most.
 - Whoever registers a host first keeps others from it: 15b.

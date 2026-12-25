@@ -43,6 +43,8 @@ http:
           Hallkeep-Email: ""
           Hallkeep-Groups: ""
           Hallkeep-Roles: ""
+          Hallkeep-Organization: ""
+          Hallkeep-Organization-Name: ""
           Hallkeep-Token: ""
           Hallkeep-Proxy-Key: '{{ env "HALLKEEP_PROXY_KEY" }}'
 
@@ -58,6 +60,8 @@ http:
           - Hallkeep-Email
           - Hallkeep-Groups
           - Hallkeep-Roles
+          - Hallkeep-Organization
+          - Hallkeep-Organization-Name
           - Hallkeep-Token
 
     # The app has no use for the key, and with it could ask as the proxy.

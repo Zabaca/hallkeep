@@ -32,7 +32,16 @@ wiki.example.com {
 			forward_auth hallkeep:8080 {
 				uri /front-check/caddy
 				header_up Hallkeep-Proxy-Key "{$HALLKEEP_PROXY_KEY}"
-				copy_headers Hallkeep-Person Hallkeep-Name Hallkeep-Email Hallkeep-Groups Hallkeep-Roles Hallkeep-Token
+				copy_headers {
+					Hallkeep-Person
+					Hallkeep-Name
+					Hallkeep-Email
+					Hallkeep-Groups
+					Hallkeep-Roles
+					Hallkeep-Organization
+					Hallkeep-Organization-Name
+					Hallkeep-Token
+				}
 			}
 			reverse_proxy wiki:3000
 		}
