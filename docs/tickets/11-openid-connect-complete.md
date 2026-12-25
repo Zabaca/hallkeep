@@ -64,7 +64,7 @@ Built 2026-12-24. An app that is set to have refresh tokens keeps someone signed
 | 20 organizations with 20 silent apps each, and 20 with one app that takes 9.5 seconds | another organization's app was told after 10 seconds. Before, not in 200 and in 300 |
 | Taking access away from someone with 120,000 open sign-ins, eight ways at once (membership, access, group left, group removed, disabled, app turned off, app removed, signing out) | each answered in 8 to 25 ms, and nothing worked after it. Writing the ends down took a job 13 to 19 s |
 | Asking for work with 500,000 jobs waiting | about 20 ms, and 0.84 s before the review |
-| Mutants, in CI | 237 on this ticket's lines: 183 caught, 54 did not compile. In the first run four survived (whose a refused token is said to be, when scopes are compared, and the last moment of the 30 seconds), and at least six ran into the time limit, because a test waited without end for someone who never came. Each is noticed now |
+| Mutants, in CI | 237 on this ticket's lines: 183 caught, 54 did not compile. In the first run four survived (whose a refused token is said to be, when scopes are compared, and the last moment of the 30 seconds), and at least six ran into the time limit, because a test waited without end for someone who never came. Each is noticed now. In the third round one survived: it had upkeep ask a hundred times where once is enough, and the line is written so that this is noticed |
 
 **What it costs to take a grant away,** on a Mac, the first call on a fresh connection, in an organization with 40 apps, 50 groups, 5 of them for each person, and one group that everybody is in. Measured once, with 5, 10 and 40 apps opened by each person, each with fresh statistics and with none at all: the lowest and the highest of the six.
 
@@ -126,6 +126,7 @@ The other changes, measured in the second round with 10,000 and with 100,000 peo
 
 **Left**
 
+- To sign in and open an app twice costs Postgres about a quarter more than before this ticket: 78 people at once with one processor for Postgres took 6.2 to 6.5 s, and 4.8 to 5.1 s on main, each measured twice. It is what each decision asks of the admission, spread over some thirty statements, and no single one stands out. With processors to spare there is no difference (0.24 s in both).
 - Upkeep removes at most 100 portions of a kind in one go. What is left goes with the next, ten minutes later.
 - To ask for work with 50,000 lines waiting takes 0.7 s, since it looks at the first of each.
 - With very many organizations whose apps are slow the wait of another grows with their number. 13's spec has it, because 13 makes a second organization possible.
