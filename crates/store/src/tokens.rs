@@ -518,11 +518,16 @@ mod tests {
             assert!(give(&fixture.store, &sign_in).await);
             let other = Store::open(&fixture.database.url()).await.unwrap();
             let start = now();
+            if late {
+                // Used before, so that whoever is late is so whichever of them comes first.
+                let used = send(&fixture.store, a, FIRST, 99, start).await;
+                assert!(matches!(used, Refreshed::Given(..)), "{used:?}");
+            }
             let mut tasks = JoinSet::new();
             for number in 0..50_u8 {
                 let store = [&fixture.store, &other][usize::from(number % 2)].clone();
                 let (app, owner) = (a.app, a.organization);
-                // Half of them long after the others, in one case.
+                // Half of them long after that, in one case.
                 let at = if late && number % 4 < 2 {
                     start + Duration::MINUTE
                 } else {
@@ -550,7 +555,7 @@ mod tests {
             );
             let alive = fixture.database.value(alive).await;
             if late {
-                assert!(given > 0 && replayed == 1, "{given} {replayed} {over}");
+                assert_eq!(replayed, 1, "{given} {over}");
                 assert_eq!(
                     (alive.as_str(), is_open(&fixture, &sign_in).await),
                     ("0", false)

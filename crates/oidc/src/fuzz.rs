@@ -93,9 +93,9 @@ pub fn sign_out(sent: &str) {
     assert_eq!(to.is_some(), REGISTERED.contains(&address));
     let Some(to) = to else { return };
     assert!(HeaderValue::from_str(&to).is_ok());
-    let (Ok(to), Ok(registered)) = (Url::parse(&to), Url::parse(address)) else {
-        panic!("{to} is no address");
-    };
+    let read = Url::parse(&to).ok().zip(Url::parse(address).ok());
+    assert!(read.is_some(), "{to}");
+    let Some((to, registered)) = read else { return };
     assert_eq!(to.origin(), registered.origin());
     assert_eq!(to.path(), registered.path());
     let back = to.query_pairs().find(|(name, _)| name == "state");
