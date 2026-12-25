@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::{
     AccessStorage, AppId, AppSessionId, Event, Granted, Mention, OrganizationId, PersonId,
-    RequestId,
+    RequestId, SessionId,
 };
 
 /// The addresses under an issuer. Only the first is the standard's. The others are in what it answers,
@@ -150,6 +150,16 @@ pub enum CodeTaken {
     Over(CodeOf),
 }
 
+/// A sign-in to an app that was found by what the app knows it by, over or not.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KnownSignIn {
+    pub person: PersonId,
+    pub app_session: AppSessionId,
+    /// The session that it hangs on, or hung on when it ended. None when that is gone.
+    pub session: Option<SessionId>,
+    pub profile: Profile,
+}
+
 /// What an app can be told of a person beside their groups and roles.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Profile {
@@ -210,7 +220,7 @@ pub trait Connections: AccessStorage {
         &self,
         sid: Uuid,
         owner: OrganizationId,
-    ) -> impl Future<Output = Result<Option<(PersonId, AppSessionId, Profile)>, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Option<KnownSignIn>, Self::Error>> + Send;
 
     /// `owner` is the organization that the app belongs to.
     fn profile(

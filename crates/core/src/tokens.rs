@@ -10,17 +10,12 @@ use crate::{AppId, AppSessionId, AppSignIn, CodeOf, OrganizationId, PersonId, St
 /// in that answer was not used. An app that lost the answer asks once more, mostly when it has waited
 /// for ten seconds or so. After that, whoever sends it is taken for a thief or for a victim of one.
 ///
-/// It gives a thief nothing that lasts. They and the app then have the same next token, and whichever
-/// of them uses it more than a moment after the other is found out.
+/// It has a price. A thief who always sends a token within this time after the app has, and before the
+/// app uses the next, gets what the app gets, and nobody finds out for as long as the sign-in lasts. A
+/// thief who is later than that even once ends it. To answer only once would not find them either
+/// without signing out honest apps: two workers of one app that refresh at the same moment look the
+/// same.
 pub const ASKED_TWICE_WITHIN: Duration = Duration::seconds(30);
-
-/// A refresh token to keep. The token itself is with the app alone.
-#[derive(Clone, Copy, Debug)]
-pub struct NewRefresh {
-    pub hash: [u8; 32],
-    /// What the one after it is made with.
-    pub salt: [u8; 32],
-}
 
 /// What came of [`Tokens::refresh`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,7 +30,7 @@ pub enum Refreshed {
     /// It was used before, and not a moment ago. The sign-in, with all that was given for it, has now
     /// ended.
     Replayed(CodeOf),
-    /// The sign-in had ended before.
+    /// The sign-in was over before.
     Over(CodeOf),
 }
 
@@ -47,24 +42,28 @@ pub struct RefreshRow {
     pub app_session: AppSessionId,
     pub scopes: Vec<String>,
     pub expires_at: OffsetDateTime,
-    /// Whether it was not used, and its sign-in has not ended.
+    /// Whether it was not used, and the end of its sign-in was not written down.
     pub is_unused: bool,
 }
 
 /// What `oidc` needs of the database for them.
 pub trait Tokens: Storage {
-    /// Keeps the first refresh token of a sign-in to an app. False when the sign-in has ended since,
-    /// and then there is none.
+    /// Keeps the first refresh token of a sign-in to an app, of which only the hash is told. False when
+    /// the sign-in has ended since, and then there is none.
     fn give_refresh_token(
         &self,
         sign_in: &AppSignIn,
-        new: NewRefresh,
+        hash: [u8; 32],
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
 
     /// Uses up a refresh token that this app sent, and keeps the one that takes its place, whose hash
-    /// `next` makes of the salt of the one that was sent. `salt` is for the new one. `owner` is the
-    /// organization that the app belongs to, for the profile.
+    /// `next` makes of a salt: of this one, or of the one that was taken a moment ago for the same
+    /// token. `owner` is the organization that the app belongs to, for the profile.
+    ///
+    /// The salt is forgotten when the next token is used, and otherwise by
+    /// [`Tokens::forget_salts`]. Without it, nothing that is stored leads from a used token to the one
+    /// that works.
     ///
     /// As with [`Connections::take_code`](crate::Connections::take_code), ask
     /// [`decide_again`](crate::decide_again) last of all.
@@ -78,8 +77,14 @@ pub trait Tokens: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Refreshed, Self::Error>> + Send;
 
+    /// Forgets each salt that is older than [`ASKED_TWICE_WITHIN`], and says how many there were.
+    fn forget_salts(
+        &self,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<u64, Self::Error>> + Send;
+
     /// Ends a sign-in to an app because the app says so, and writes that down for the organization that
-    /// the person came through. False when it had ended before.
+    /// the person came through. False when it was over before.
     fn sign_out_of_app(
         &self,
         person: PersonId,

@@ -37,7 +37,7 @@ struct Noted {
     events: Vec<Event>,
     /// Whether the apps were told of what it ended.
     told: bool,
-    /// Whether they were told before any sign-in was removed. None when none was.
+    /// Whether they were told before an app was closed to anyone. None when none was.
     told_first: Option<bool>,
 }
 
@@ -71,7 +71,7 @@ impl<'a> Walk<'a> {
             CREATE CONSTRAINT TRIGGER walk AFTER INSERT ON audit_log
                 DEFERRABLE INITIALLY DEFERRED
                 FOR EACH ROW EXECUTE FUNCTION public.walk();
-            CREATE OR REPLACE TRIGGER walk BEFORE DELETE ON app_sessions
+            CREATE OR REPLACE TRIGGER walk BEFORE DELETE ON app_organizations
                 FOR EACH ROW EXECUTE FUNCTION public.remove()";
         fixture.database.run(beside).await;
         let walk = Self {
@@ -180,7 +180,7 @@ async fn what_takes_something_away_goes_past_a_full_line() {
         assert_ne!(
             noted.told_first,
             Some(false),
-            "{name}: apps are told before the sign-ins are removed, or nobody knows whom to tell"
+            "{name}: apps are told before they are closed, or nobody knows whom to tell"
         );
     }
     let removes = |change: &&Done| change.noted.told_first.is_some();

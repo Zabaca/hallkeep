@@ -786,10 +786,10 @@ mod tests {
     /// Everything changes in the middle of reading, and the answer is as before all of it.
     #[tokio::test]
     async fn the_rows_for_a_decision_are_from_one_moment() {
-        let fixture = Fixture::create().await;
-        let (database, store, a) = (&fixture.database, &fixture.store, &fixture.a);
-        let member = &a.member;
         for of_app in [false, true] {
+            let fixture = Fixture::create().await;
+            let (database, store, a) = (&fixture.database, &fixture.store, &fixture.a);
+            let member = &a.member;
             let read = async || {
                 if of_app {
                     let rows = store

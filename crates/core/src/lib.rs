@@ -125,7 +125,7 @@ pub use manage::{
 };
 pub use oidc::{
     AppSignIn, ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp, Connections,
-    NewCode, OidcAddresses, Profile,
+    KnownSignIn, NewCode, OidcAddresses, Profile,
 };
 pub use record::{Group, NewGroup};
 pub use roles::{
@@ -135,7 +135,7 @@ pub use roles::{
 pub use rules::{Rules, RulesFault};
 pub use session::{
     AppSessionRow, Method, ProofRow, Proven, RulesRow, SecondStep, Session, SessionRow, Sessions,
-    SignedInBy, session_ends_at,
+    SignedInBy, ToSignOut, session_ends_at,
 };
 pub use signin::{
     Home, HomeApp, HomePlace, Installation, LINK_LASTS, NewInstallation, NewPasskey, SignInRefusal,

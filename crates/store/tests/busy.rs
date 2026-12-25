@@ -130,13 +130,13 @@ async fn sign_in(store: &Store, who: Visitor) -> Result<()> {
         };
         // For the tokens, and when the app asks with them.
         let found = store.app_session(code.sign_in.of.sid, owner).await?;
-        let (person, app_session, _) = found.unwrap();
+        let found = found.unwrap();
         assert_eq!(
-            (person, app_session),
+            (found.person, found.app_session),
             (who.person, code.sign_in.app_session)
         );
         for _ in 0..2 {
-            let again = decide_again(store, who.person, app_session, later).await?;
+            let again = decide_again(store, who.person, found.app_session, later).await?;
             assert!(again.is_ok());
         }
     }

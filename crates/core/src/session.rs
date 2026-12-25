@@ -73,6 +73,16 @@ fn signed_in_for(proofs: &[ProofRow], organization: OrganizationId) -> bool {
     proofs.any(|proof| proof.is_sign_in() && proof.proven.counts_for(organization))
 }
 
+/// What there is to sign out of in a browser.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ToSignOut {
+    pub session: SessionId,
+    pub person: PersonId,
+    /// Whether the session is open. When it is not, whoever is there now need not be the person whose
+    /// it was, and is not to be told who that is.
+    pub is_open: bool,
+}
+
 /// Sessions as the store keeps them. The cookie holds a random token of which the store sees only
 /// the hash, and each of these that makes a session takes the hash of a new one.
 pub trait Sessions: Storage {
@@ -123,9 +133,19 @@ pub trait Sessions: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<Session>, Self::Error>> + Send;
 
-    /// Signs out of Hallkeep. The sign-ins to apps that were begun with the session end with it, and
-    /// apps that want to be told are. An app that is set to outlast this, and holds a refresh token,
-    /// is told and keeps it.
+    /// What signing out would end in the browser with this cookie, also when the session itself is over
+    /// because its time was up: apps may have kept the person signed in since. None when that has
+    /// nothing left, or was signed out of.
+    fn to_sign_out(
+        &self,
+        cookie_hash: [u8; 32],
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Option<ToSignOut>, Self::Error>> + Send;
+
+    /// Signs out of Hallkeep, also when the time of the session was up. The sign-ins to apps that were
+    /// begun with the session are over with it, and apps that want to be told are, soon after. An app
+    /// that was set to outlast this when the person signed in to it, and holds a refresh token, is told
+    /// and keeps it.
     fn end_session(
         &self,
         person: PersonId,
@@ -165,6 +185,7 @@ pub struct AppSessionRow {
     /// None when the session is gone.
     pub session: Option<SessionId>,
     pub person_disabled_at: Option<OffsetDateTime>,
+    /// When it ended, or this moment for one that is over and whose end was not written down yet.
     pub ended_at: Option<OffsetDateTime>,
     pub auth_time: OffsetDateTime,
     pub methods: Vec<Proven>,

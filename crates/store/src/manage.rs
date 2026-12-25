@@ -478,6 +478,9 @@ impl Management for Store {
             if becomes.oidc.public && !becomes.oidc.pkce_required {
                 return Err(Failure::PublicNeedsPkce.into());
             }
+            if was.enabled && !becomes.enabled {
+                tx.tell_before_removal(was.id, None).await?;
+            }
             tx.save_app(&becomes, now).await?;
             let event = Event::AppChanged {
                 app: app_named(&becomes),

@@ -250,9 +250,16 @@ pub enum Event {
     RefreshReplayed {
         app: Mention<AppId>,
     },
-    /// The app could not be told for a day that a sign-in had ended.
+    /// The app cannot be told that sign-ins to it have ended.
     SignOutNotTold {
         app: Mention<AppId>,
+        /// In plain words, for whoever looks after the app. No secret, and nothing about the network
+        /// that Hallkeep stands in.
+        why: String,
+        #[serde(with = "time::serde::rfc3339")]
+        since: OffsetDateTime,
+        /// Whether what the app was to be told is not tried again.
+        given_up: bool,
     },
 
     // 12
@@ -916,8 +923,19 @@ mod tests {
                 json!({ "kind": "refresh_replayed", "app": wiki }),
             ),
             (
-                Event::SignOutNotTold { app: app.clone() },
-                json!({ "kind": "sign_out_not_told", "app": wiki }),
+                Event::SignOutNotTold {
+                    app: app.clone(),
+                    why: "The app answered with 500.".to_owned(),
+                    since: OffsetDateTime::UNIX_EPOCH,
+                    given_up: true,
+                },
+                json!({
+                    "kind": "sign_out_not_told",
+                    "app": wiki,
+                    "why": "The app answered with 500.",
+                    "since": "1970-01-01T00:00:00Z",
+                    "given_up": true,
+                }),
             ),
             // 12
             (Event::PasskeyRemoved, json!({ "kind": "passkey_removed" })),

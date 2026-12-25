@@ -707,6 +707,7 @@ mod tests {
             assert!(store.session(cookie, now).await.unwrap().is_some());
             let ended = change(store, org, &admin, member.membership, End).await;
             assert_eq!(ended, Ok(()));
+            fixture.write_ends().await;
 
             let (id, app_session) = (member.membership, member.app_session);
             for left in [
