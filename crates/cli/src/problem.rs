@@ -231,6 +231,18 @@ fn command_for(request: &str) -> Option<String> {
         ("GET", ["groups"]) => "hallkeep group list".to_owned(),
         ("GET", ["groups", group, "members"]) => format!("hallkeep group show {group}"),
         ("GET", ["apps"]) => "hallkeep app list".to_owned(),
+        ("GET", ["apps", app]) => format!("hallkeep app show {app}"),
+        ("GET", [asked]) if asked.starts_with("explanation?") => {
+            let (_, asked) = asked.split_once('?')?;
+            match asked.split_once('&') {
+                None => format!("hallkeep explain {}", asked.strip_prefix("reference=")?),
+                Some((person, app)) => format!(
+                    "hallkeep explain --person {} --app {}",
+                    person.strip_prefix("person=")?,
+                    app.strip_prefix("app=")?
+                ),
+            }
+        }
         ("GET", ["access"]) => "hallkeep access list".to_owned(),
         ("GET", ["people", person]) => format!("hallkeep person show {person}"),
         ("PATCH", ["apps", app]) => format!("hallkeep app change {app}"),
@@ -281,6 +293,18 @@ mod tests {
             (
                 "Send \"idle_minutes\" with a value that can be met.",
                 "Send \"--idle-minutes\" with a value that can be met.",
+            ),
+            (
+                "\"GET /api/v1/organizations/northwind/explanation?reference=7F3K-20QX\" explains it.",
+                "\"hallkeep explain 7F3K-20QX\" explains it.",
+            ),
+            (
+                "Ask: \"GET /api/v1/organizations/northwind/explanation?person=PERSON&app=APP\".",
+                "Ask: \"hallkeep explain --person PERSON --app APP\".",
+            ),
+            (
+                "\"GET /api/v1/organizations/northwind/apps/APP\" shows it.",
+                "\"hallkeep app show APP\" shows it.",
             ),
             ("\"GET /api/v1/unheard-of\"", "\"GET /api/v1/unheard-of\""),
             ("Leave it out.", "Leave it out."),

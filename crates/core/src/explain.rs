@@ -339,6 +339,11 @@ impl RequestFault {
     }
 }
 
+/// What stands in a stored address where something was cut out of it.
+pub const LEFT_OUT: &str = "...";
+/// What stands at the end of what was too long to be stored.
+pub const CUT: &str = " (cut)";
+
 /// An address that an app sent beside the nearest of those that it has.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Compared {
@@ -424,21 +429,24 @@ pub fn compare(sent: &str, registered: &[String]) -> Option<Compared> {
 
 impl Compared {
     /// Whether the address leads to a place that the app has another address at, over the same kind of
-    /// connection, and is written as an address is. Any other is not one to add.
+    /// connection, and is written as an address is. Any other is not one to add, and neither is one of
+    /// which something was left out.
     pub fn is_at_the_same_place(&self) -> bool {
-        self.differences.iter().all(|one| match one.what {
-            Differs::Path | Differs::SlashAtEnd | Differs::Query => true,
-            Differs::UpperCase => one.sent.starts_with('/'),
-            Differs::EncodedTwice
-            | Differs::Incomplete
-            | Differs::Scheme
-            | Differs::BeforeHost
-            | Differs::Host
-            | Differs::Port
-            | Differs::Encoded
-            | Differs::Fragment
-            | Differs::Hidden => false,
-        })
+        let is_whole = !self.sent.contains(LEFT_OUT) && !self.sent.ends_with(CUT);
+        is_whole
+            && self.differences.iter().all(|one| match one.what {
+                Differs::Path | Differs::SlashAtEnd | Differs::Query => true,
+                Differs::UpperCase => one.sent.starts_with('/'),
+                Differs::EncodedTwice
+                | Differs::Incomplete
+                | Differs::Scheme
+                | Differs::BeforeHost
+                | Differs::Host
+                | Differs::Port
+                | Differs::Encoded
+                | Differs::Fragment
+                | Differs::Hidden => false,
+            })
     }
 }
 
@@ -748,6 +756,10 @@ mod tests {
             ("https://wiki.example.com/callback/", true),
             ("https://wiki.example.com/Callback", true),
             ("https://wiki.example.com/other", true),
+            ("https://wiki.example.com/callback?a=b", true),
+            // Something was left out of these.
+            ("https://wiki.example.com/callback?a=...", false),
+            ("https://wiki.example.com/other (cut)", false),
             ("http://wiki.example.com/callback", false),
             ("https://WIKI.example.com/callback", false),
             ("https://other.example.com/callback", false),

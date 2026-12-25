@@ -320,11 +320,12 @@ impl<S: Storage, P: Pages> App<S, P> {
     /// Writes down what was wrong, and says it to the app.
     pub async fn wrong(&self, app: Option<&ConnectedApp>, wrong: Wrong) -> AppProblem {
         // Anyone can make up a token for an app that has no secret, as fast as they like, and there is
-        // nothing to say of one that belongs to nobody but that.
+        // nothing to say of one that belongs to nobody but that. An app that has one has shown it by
+        // now, and whoever looks after it is told.
         let is_made_up = matches!(
             wrong.why,
             RequestFault::CodeUnknown | RequestFault::RefreshUnknown
-        );
+        ) && app.is_none_or(|app| app.secret.is_none());
         let reference = if is_made_up {
             None
         } else {

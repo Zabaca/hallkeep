@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use hallkeep_core::{CUT, LEFT_OUT};
 use url::form_urlencoded;
 
 use crate::problem::Wrong;
@@ -89,13 +90,10 @@ pub fn cleaned(sent: &str) -> String {
         .take(SHOWN)
         .collect();
     if sent.chars().nth(SHOWN).is_some() {
-        shown.push_str(" (cut)");
+        shown.push_str(CUT);
     }
     shown
 }
-
-/// What stands where something was cut out of an address.
-const LEFT_OUT: &str = "...";
 
 /// An address that is not one of these, as the audit log may hold it. What stands before an `@`, after
 /// a `#`, or behind a name in the query can be somebody's password or token, and says nothing of why the

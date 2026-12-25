@@ -12,10 +12,10 @@ use tokio::time::sleep;
 
 use super::*;
 
-const OFFLINE: &str = "openid email groups offline_access";
+pub const OFFLINE: &str = "openid email groups offline_access";
 
 /// An app that keeps people signed in, and that people come back to after signing out.
-async fn connect_offline(server: &Server, name: &str, secret: bool) -> App {
+pub async fn connect_offline(server: &Server, name: &str, secret: bool) -> App {
     let app = connect(server, name, secret).await;
     let set = format!(
         "UPDATE oidc_connections SET offline_access = true,
@@ -33,12 +33,12 @@ fn bye(app: &App) -> String {
 
 impl App {
     /// Signs in someone who is signed in to Hallkeep, with a refresh token.
-    async fn open(&self, server: &Server, browser: &mut Browser) -> Value {
+    pub async fn open(&self, server: &Server, browser: &mut Browser) -> Value {
         let page = browser.get(&self.asking(&[("scope", OFFLINE)])).await;
         self.tokens(server, &self.code(&page)).await
     }
 
-    async fn refresh(&self, server: &Server, token: &Value, changes: &[(&str, &str)]) -> Page {
+    pub async fn refresh(&self, server: &Server, token: &Value, changes: &[(&str, &str)]) -> Page {
         self.post(server, "/oauth/token", {
             let mut fields = vec![
                 ("grant_type", "refresh_token"),
@@ -51,7 +51,7 @@ impl App {
     }
 
     /// One that has to go well.
-    async fn next(&self, server: &Server, tokens: &Value) -> Value {
+    pub async fn next(&self, server: &Server, tokens: &Value) -> Value {
         let page = self.refresh(server, &tokens["refresh_token"], &[]).await;
         assert_eq!(page.status, 200, "{}", page.body);
         page.json()
@@ -79,13 +79,13 @@ impl App {
         page.json()
     }
 
-    async fn revoke(&self, server: &Server, token: &str) -> Page {
+    pub async fn revoke(&self, server: &Server, token: &str) -> Page {
         self.post(server, "/oauth/revoke", vec![("token", token)])
             .await
     }
 
     /// Where the app sends someone who signs out there.
-    fn signing_out(&self, tokens: &Value, changes: &[(&str, &str)]) -> String {
+    pub fn signing_out(&self, tokens: &Value, changes: &[(&str, &str)]) -> String {
         let fields = vec![
             ("id_token_hint", tokens["id_token"].as_str().unwrap().into()),
             ("post_logout_redirect_uri", bye(self)),

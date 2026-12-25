@@ -9,7 +9,7 @@ use futures_util::stream;
 use hallkeep_core::{
     Acting, Actor, AppId, ApprovalId, Change, Entry, EntryFilter, EntryId, Event, GroupId, Holder,
     KeyId, Listed, MembershipId, Mention, Named, NotAllowed, OrganizationId, Page, Permission,
-    PlanId, Proven, RequestFault, SecondStep, SignInRefusal, SignedInBy, Through, decide_inside,
+    PlanId, Proven, RequestFault, SecondStep, SignInRefusal, Through, ToldApp, decide_inside,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -262,15 +262,23 @@ pub struct Details {
 }
 
 /// What the app was answered.
-#[derive(ToSchema)]
+#[derive(Serialize, ToSchema)]
 #[schema(as = ToldApp)]
-#[allow(dead_code, reason = "it describes what the log holds")]
 pub struct ToldAppShown {
     /// The standard's name for it.
     #[schema(example = "invalid_request")]
     error: String,
     #[schema(example = "This redirect_uri is not one of the app's.")]
     detail: String,
+}
+
+impl From<ToldApp> for ToldAppShown {
+    fn from(told: ToldApp) -> Self {
+        Self {
+            error: told.error,
+            detail: told.detail,
+        }
+    }
 }
 
 /// With a role it is the person, and with access it is one of the two others.
@@ -397,15 +405,10 @@ fn with(role: &Option<String>) -> String {
 fn did(event: &Event) -> String {
     let app = |app: &Mention<AppId>| format!("the app {}", app.title);
     match event {
-        Event::SessionStarted { by } => format!("signed in with {}", way(*by)),
-        Event::SessionSteppedUp { with } => format!(
-            "also proved who they are with {}",
-            match with {
-                Proven::SignIn(by) => way(*by),
-                Proven::SecondStep(SecondStep::Totp) => "a code from their phone",
-                Proven::SecondStep(SecondStep::RecoveryCode) => "a recovery code",
-            }
-        ),
+        Event::SessionStarted { by } => format!("signed in with {}", way_in(by.method())),
+        Event::SessionSteppedUp { with } => {
+            format!("also proved who they are with {}", proof(with))
+        }
         Event::SessionEnded => "signed out".to_owned(),
         Event::SignInRefused { why } => format!(
             "was not signed in: {}",
@@ -670,12 +673,22 @@ fn did(event: &Event) -> String {
     }
 }
 
-fn way(by: SignedInBy) -> &'static str {
+/// What somebody proved who they are with.
+pub(crate) fn proof(with: &Proven) -> &'static str {
+    match with {
+        Proven::SignIn(by) => way_in(by.method()),
+        Proven::SecondStep(SecondStep::Totp) => "a code from their phone",
+        Proven::SecondStep(SecondStep::RecoveryCode) => "a recovery code",
+    }
+}
+
+pub(crate) fn way_in(by: hallkeep_core::Method) -> &'static str {
+    use hallkeep_core::Method;
     match by {
-        SignedInBy::Passkey => "a passkey",
-        SignedInBy::Password => "a password",
-        SignedInBy::EmailCode => "a code from an email",
-        SignedInBy::OutsideLogin(_) => "an outside login",
+        Method::Passkey => "a passkey",
+        Method::Password => "a password",
+        Method::EmailCode => "a code from an email",
+        Method::OutsideLogin => "an outside login",
     }
 }
 
@@ -693,7 +706,7 @@ fn kind(value: &Value) -> Read<String> {
 
 /// As somebody types it who was told it: in small letters, without the hyphen, or with one of the
 /// letters that a reference never has because they look like a digit.
-fn reference(value: &Value) -> Read<String> {
+pub(crate) fn reference(value: &Value) -> Read<String> {
     let sent = text(value)?.trim().replace('-', "").to_ascii_uppercase();
     let mut sent = sent.replace('O', "0").replace(['I', 'L'], "1");
     if sent.len() == 8 && sent.bytes().all(|byte| byte.is_ascii_alphanumeric()) {

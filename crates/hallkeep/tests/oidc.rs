@@ -5,6 +5,7 @@
 #![allow(clippy::string_slice, reason = "a test may panic")]
 
 mod ended;
+mod explained;
 mod support;
 
 use std::collections::BTreeMap;

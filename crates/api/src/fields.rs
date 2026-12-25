@@ -234,6 +234,10 @@ impl Fields {
             .push(Fault::new(field, Code::ValueWrong, detail, fix));
     }
 
+    pub fn has_fault(&self) -> bool {
+        !self.faults.is_empty()
+    }
+
     /// What is still here was never asked for.
     fn leave(&mut self) {
         let left = std::mem::take(&mut self.left);

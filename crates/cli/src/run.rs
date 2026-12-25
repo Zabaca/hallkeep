@@ -374,7 +374,7 @@ fn in_full(app: &Value, begins: &str) -> String {
 
 /// The id of a person given by id or by email address. Two people can share an address, and then it
 /// does not say who is meant.
-async fn person_id(server: &Server, sent: &str) -> Result<String, Problem> {
+pub(crate) async fn person_id(server: &Server, sent: &str) -> Result<String, Problem> {
     let sent = sent.trim();
     if !sent.contains('@') {
         let is_id = sent.len() == 36

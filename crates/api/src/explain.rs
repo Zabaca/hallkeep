@@ -1,19 +1,1506 @@
 //! Explaining a sign-in and trying one (ticket 18).
+//!
+//! What is told here was decided elsewhere: by the decision when somebody came, or by it now. This
+//! puts it into words, says what mends it and who may do that. Each `match` over the reasons and the
+//! faults names every one, so a new one does not compile before it has its words and its fix.
 
-use hallkeep_core::ExplainFailure;
+use std::collections::BTreeSet;
 
-use crate::problem::Problem;
-use crate::{Route, Storage};
+use axum::http::Method;
+use hallkeep_core::{
+    Acting, App, AppFound, AppId, AppState, AskedAt, Attempted, Cause, Compared, Difference,
+    Differs, Event, ExplainFailure, Fetched, MembershipId, Missing, Permission, Reason, Ref,
+    RequestFault, Role, Rules, SignInFound, Step, compare,
+};
+use serde::Serialize;
+use serde_json::{Value, json};
+use time::{Duration, OffsetDateTime};
+use utoipa::ToSchema;
+
+use crate::Storage;
+use crate::caller::failed;
+use crate::description::Shape;
+use crate::log::{ToldAppShown, proof, reference, way_in};
+use crate::problem::{Code, Problem};
+use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, an_id};
+use crate::shown::{Note, Short, Who};
 
 /// What the names in its paths stand for.
 pub const NAMES: &[(&str, &str)] = &[];
 
+/// How long a code can be exchanged, as `oidc` has it. What an app asks for later is for tokens anew.
+const CODE_LASTS: Duration = Duration::seconds(60);
+
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
-    Vec::new()
+    vec![
+        Route::inside(
+            Method::GET,
+            "/explanation",
+            "explain_sign_in",
+            "Says what happened when somebody opened an app, or what would, and what to do about it.",
+            Permission::ReadAuditLog,
+            Shape::of::<Explanation>(),
+            explain_sign_in,
+        )
+        .more("Ask with the \"reference\" from the page that somebody was shown, or from what the app was answered. Without one, ask with a \"person\" and an \"app\": that tells of the last time they came, or what would happen if they came now. Nothing is made and nobody is signed in. \"requests\" in the fix can be sent as they are.")
+        .filtered(&[
+            Parameter {
+                name: "reference",
+                what: "The reference that somebody was shown. Small letters and a missing hyphen do not matter.",
+                example: "7F3K-20QX",
+                takes: Takes::Text,
+            },
+            Parameter {
+                name: "person",
+                what: "Their id. It goes with \"app\", and not with \"reference\".",
+                example: "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                takes: Takes::Id,
+            },
+            Parameter {
+                name: "app",
+                what: "The app's id or its short name. It goes with \"person\".",
+                example: "grafana-prod",
+                takes: Takes::Text,
+            },
+        ]),
+    ]
 }
 
 impl From<ExplainFailure> for Problem {
     fn from(why: ExplainFailure) -> Self {
         match why {}
+    }
+}
+
+/// A sign-in to an app, from what the app asked for to its tokens.
+#[derive(Serialize, ToSchema)]
+pub struct Explanation {
+    /// Why it stopped. It never changes, so programs can decide by it. When nothing stopped it, this is
+    /// `opened`.
+    #[schema(example = "no_access")]
+    code: &'static str,
+    outcome: Outcome,
+    /// All of it in one sentence.
+    #[schema(example = "Robin Vega did not get into Wiki.")]
+    title: String,
+    /// When it happened. Null when it is about what would happen.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(required = true, value_type = Option<String>, format = DateTime, example = "2027-01-10T09:30:00Z")]
+    at: Option<OffsetDateTime>,
+    /// What the person or the app was shown for it.
+    #[schema(required = true, example = "7F3K-20QX")]
+    reference: Option<String>,
+    /// Null when it is not known which app it was.
+    #[schema(required = true)]
+    app: Option<Short>,
+    /// Null when it is not known who it was, or when they came through another organization.
+    #[schema(required = true)]
+    person: Option<Who>,
+    /// Where on the way it stopped. Null when it did not.
+    #[schema(required = true)]
+    stopped_at: Option<StepName>,
+    /// Why, in plain words.
+    #[schema(example = "Neither Robin Vega nor a group they are in was given access to Wiki.")]
+    why: String,
+    /// What happened, in the order in which it did.
+    steps: Vec<StepShown>,
+    /// The address that the app sent beside the nearest one that it has. Null when it is not about one.
+    #[schema(required = true)]
+    compared: Option<ComparedShown>,
+    /// What the app was answered. Null when it was told nothing, or that is not known.
+    #[schema(required = true)]
+    told_app: Option<ToldAppShown>,
+    /// Whether what stopped it is mended by now.
+    mended: bool,
+    /// What to do. Null when there is nothing to do.
+    #[schema(required = true)]
+    fix: Option<Fix>,
+    /// What the decision says now, if the person proved all that they are asked for. Null when it is not
+    /// known who it was.
+    #[schema(required = true)]
+    now: Option<Now>,
+    /// What else there is to know.
+    notes: Vec<Note>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(example = "stopped")]
+pub enum Outcome {
+    /// The app was sent a code.
+    Opened,
+    /// Something was wrong on the way.
+    Stopped,
+    /// Nobody tried, and it would open.
+    WouldOpen,
+    /// It would not open now.
+    WouldStop,
+}
+
+/// A step on the way to an app, or after it.
+#[derive(Clone, Copy, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(example = "access")]
+pub enum StepName {
+    /// The app sends the person, and says what it wants.
+    Request,
+    /// They sign in.
+    SignedIn,
+    /// The app is turned on.
+    App,
+    /// They belong to an organization that the app is open to.
+    Membership,
+    /// They have access to it.
+    Access,
+    /// How and when they signed in is enough.
+    Rules,
+    /// The app is sent a code.
+    Answered,
+    /// The app exchanges the code for its tokens.
+    Fetched,
+    /// The app does something with a token that it has.
+    Renewed,
+    /// The app sends them to sign out.
+    SignedOut,
+}
+
+impl From<Step> for StepName {
+    fn from(step: Step) -> Self {
+        match step {
+            Step::Request => Self::Request,
+            Step::SignedIn => Self::SignedIn,
+            Step::App => Self::App,
+            Step::Membership => Self::Membership,
+            Step::Access => Self::Access,
+            Step::Rules => Self::Rules,
+            Step::Answered => Self::Answered,
+            Step::Fetched => Self::Fetched,
+            Step::Renewed => Self::Renewed,
+            Step::SignedOut => Self::SignedOut,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(example = "done")]
+pub enum State {
+    Done,
+    /// It ended here.
+    Stopped,
+    /// It ended before this.
+    NotReached,
+    /// It cannot be said.
+    Unknown,
+}
+
+#[derive(Serialize, ToSchema)]
+#[schema(as = SignInStep)]
+pub struct StepShown {
+    step: StepName,
+    state: State,
+    #[schema(example = "They signed in with a passkey.")]
+    detail: String,
+}
+
+/// Two addresses that are not the same, with what differs.
+#[derive(Serialize, ToSchema)]
+#[schema(as = AddressCompared)]
+pub struct ComparedShown {
+    /// Without what could be a secret in it: `...` stands where something was left out.
+    #[schema(example = "https://wiki.example.com/callback/")]
+    sent: String,
+    #[schema(example = "https://wiki.example.com/callback")]
+    registered: String,
+    /// In the order they are in an address.
+    differences: Vec<DifferenceShown>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[schema(as = AddressDifference)]
+pub struct DifferenceShown {
+    /// A name for programs, which never changes: `encoded_twice`, `incomplete`, `scheme`, `before_host`,
+    /// `host`, `port`, `path`, `slash_at_end`, `upper_case`, `encoded`, `query`, `fragment` or `hidden`.
+    #[schema(value_type = String, example = "slash_at_end")]
+    what: Differs,
+    /// That part of what was sent.
+    #[schema(example = "/callback/")]
+    sent: String,
+    /// The same part of what is registered.
+    #[schema(example = "/callback")]
+    registered: String,
+    #[schema(
+        example = "What was sent has a slash at the end, and the registered address has none."
+    )]
+    detail: String,
+}
+
+/// What mends it.
+#[derive(Serialize, ToSchema)]
+#[schema(as = SignInFix)]
+pub struct Fix {
+    #[schema(example = "Give them access, or put them in a group that has it.")]
+    detail: String,
+    who: WhoFixes,
+    /// Whether the caller may send all of the requests.
+    yours: bool,
+    /// What does it, one after the other. Empty when it is not done in Hallkeep.
+    requests: Vec<RequestShown>,
+}
+
+/// Who can do it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(example = "admin")]
+pub enum WhoFixes {
+    /// An admin or an owner of this organization.
+    Admin,
+    /// An admin of the organization that the app belongs to.
+    OtherOrganization,
+    /// Whoever looks after the app, in the app's own settings.
+    AppKeeper,
+    /// The person themselves.
+    Person,
+    /// Whoever runs this Hallkeep.
+    Operator,
+}
+
+/// A request to this API.
+#[derive(Serialize, ToSchema)]
+#[schema(as = RequestToSend)]
+pub struct RequestShown {
+    #[schema(example = "POST")]
+    method: &'static str,
+    #[schema(example = "/api/v1/organizations/northwind/access")]
+    path: String,
+    /// Null when it takes none.
+    #[schema(required = true, value_type = Option<Object>, example = json!({ "app": "wiki", "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e" }))]
+    body: Option<Value>,
+    /// What still has to be put in the place of a name in braces. Mostly there is nothing.
+    fill_in: Vec<FillIn>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct FillIn {
+    /// As it stands in the path or the body, in braces.
+    #[schema(example = "offer")]
+    name: &'static str,
+    /// Where to find it.
+    #[schema(example = "The \"id\" in the answer to the request before.")]
+    detail: &'static str,
+}
+
+/// What would happen if they came now.
+#[derive(Serialize, ToSchema)]
+#[schema(as = SignInNow)]
+pub struct Now {
+    #[schema(example = false)]
+    opens: bool,
+    /// What the app would be told that they are.
+    #[schema(example = json!([]))]
+    roles: Vec<String>,
+    /// The code of why not. Null when it opens.
+    #[schema(required = true, example = "no_access")]
+    reason: Option<&'static str>,
+}
+
+async fn explain_sign_in<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let organization = call.organization().to_owned();
+    let sent = call.query.may("reference", reference);
+    let person = call.query.may("person", |value| {
+        an_id(value, MembershipId::from_uuid, "the list of people")
+    });
+    let app = call
+        .query
+        .may("app", |value| a_reference(value, AppId::from_uuid));
+    let asked = match (sent, person, app) {
+        (Some(sent), None, None) => Some(Asked::Reference(sent)),
+        (None, Some(person), Some(app)) => Some(Asked::Of(person, app)),
+        (sent, person, app) => {
+            const ONE: &str = "Give either a reference, or a person and an app.";
+            // What was there and could not be read is told already.
+            let missing = match (&sent, &person, &app) {
+                (Some(_), ..) => {
+                    Some(("reference", "This says already which person and which app."))
+                }
+                (None, Some(_), None) => Some(("app", "This says to which app the person came.")),
+                (None, None, Some(_)) => Some(("person", "This says who came to the app.")),
+                _ => Some(("reference", "This says which sign-in it is about.")),
+            };
+            if let Some((name, detail)) = missing
+                && !call.query.has_fault()
+            {
+                call.query.fault(name, detail, ONE);
+            }
+            None
+        }
+    };
+    let asked = call.query.done(asked)?;
+    let (found, by_reference) = match &asked {
+        Asked::Reference(sent) => {
+            let found = call.storage.sign_in_by_reference(&call.by, sent, call.now);
+            let found = found.await.map_err(failed)?;
+            (found.ok_or_else(no_such_sign_in)?, true)
+        }
+        Asked::Of(person, app) => {
+            let found = call.storage.sign_in_of(&call.by, *person, app, call.now);
+            let found = found.await.map_err(|error| {
+                let problem = failed(error);
+                match problem.code {
+                    Code::PersonNotFound => problem.at("person"),
+                    Code::AppNotFound => problem.at("app"),
+                    _ => problem,
+                }
+            })?;
+            (found, false)
+        }
+    };
+    let teller = Teller {
+        found: &found,
+        by: &call.by,
+        organization: &organization,
+        issuer: &call.issuer,
+    };
+    let told = teller.tell(by_reference).ok_or_else(no_such_sign_in)?;
+    Ok(Answer::of(&told))
+}
+
+enum Asked {
+    Reference(String),
+    Of(MembershipId, Ref<AppId>),
+}
+
+/// The same for one that never was and for one that is another organization's, or nobody's.
+fn no_such_sign_in() -> Problem {
+    Problem::new(
+        Code::SignInNotFound,
+        "This organization's log has no sign-in with this reference.",
+        "Ask by the person and the app: \"GET /api/v1/organizations/{organization}/explanation?person=PERSON&app=APP\". If the page said that Hallkeep does not know the app, the app was set up with another client_id than the one that \"GET /api/v1/organizations/{organization}/apps/APP\" shows. If it was about signing out, the app sent neither its client_id nor an id_token_hint that says which app it is. If it said anything else, give the reference to whoever runs Hallkeep.",
+    )
+}
+
+/// Puts what was found into words.
+struct Teller<'a> {
+    found: &'a SignInFound,
+    by: &'a Acting,
+    /// As the caller wrote it.
+    organization: &'a str,
+    issuer: &'a str,
+}
+
+impl Teller<'_> {
+    /// None when the entry is about something else.
+    fn tell(&self, by_reference: bool) -> Option<Explanation> {
+        let (attempt, cause) = self.about(by_reference)?;
+        let stopped = self.stopped_at(attempt, &cause);
+        let mended = attempt.is_some() && self.is_mended(&cause, attempt);
+        let mut why = self.why(&cause, attempt);
+        let mut fix = self.fix(&cause, attempt);
+        let mut notes = Vec::new();
+        let later = match (&self.found.opens, &cause) {
+            (Some(Err(now)), Cause::Refused(then)) if now.code() == then.code() => None,
+            (Some(Err(now)), _) => Some(Cause::Refused(now.clone())),
+            _ => None,
+        };
+        if let Some(later) = &later {
+            let fix_now = self.fix(later, None);
+            notes.push(Note::new(
+                later.code(),
+                format!(
+                    "As things are now it would stop at something else. {}",
+                    self.why(later, None)
+                ),
+                fix_now.as_ref().map_or("", |fix| &fix.detail),
+            ));
+            // The other is what stands in the way now.
+            if matches!(cause, Cause::Refused(_)) {
+                fix = fix_now;
+            }
+        } else if mended {
+            why.push_str(" That is mended by now.");
+            fix = Some(elsewhere(
+                WhoFixes::Person,
+                "There is nothing left to do here. Ask them to open the app again.",
+            ));
+        }
+        notes.extend(self.notes(by_reference, attempt, &cause));
+        let is_about_now = attempt.is_none();
+        let outcome = match (&cause, is_about_now) {
+            (Cause::Opened, false) => Outcome::Opened,
+            (Cause::Opened, true) => Outcome::WouldOpen,
+            (_, false) => Outcome::Stopped,
+            (_, true) => Outcome::WouldStop,
+        };
+        Some(Explanation {
+            code: cause.code(),
+            outcome,
+            title: self.title(outcome, stopped),
+            at: attempt.map(|attempt| attempt.at),
+            reference: attempt.and_then(|attempt| attempt.reference.clone()),
+            app: self
+                .found
+                .app
+                .as_ref()
+                .map(|app| Short::of(app.name.clone(), AppId::as_uuid)),
+            person: self
+                .found
+                .person
+                .clone()
+                .map(|person| Who::of(person, MembershipId::as_uuid)),
+            stopped_at: stopped.map(StepName::from),
+            steps: self.steps(attempt, &cause, stopped, &why),
+            compared: self.compared(attempt).map(ComparedShown::from),
+            told_app: attempt.and_then(|attempt| match &attempt.event {
+                Event::AppRequestRefused { told_app, .. } => {
+                    told_app.clone().map(ToldAppShown::from)
+                }
+                _ => None,
+            }),
+            why,
+            mended,
+            fix,
+            now: self.found.opens.as_ref().map(|opens| Now {
+                opens: opens.is_ok(),
+                roles: opens.iter().flatten().cloned().collect(),
+                reason: opens.as_ref().err().map(Reason::code),
+            }),
+            notes,
+        })
+    }
+
+    /// Which of the things that are known answers the question.
+    fn about(&self, by_reference: bool) -> Option<(Option<&Attempted>, Cause)> {
+        let cause_of = |one: &Attempted| Cause::of(&one.event, one.fetched);
+        let attempt = self.found.attempt.as_ref();
+        let cause = attempt.and_then(cause_of);
+        if by_reference {
+            return Some((attempt, cause?));
+        }
+        // What would stop them now comes before what once did.
+        if let Some(Err(now)) = &self.found.opens {
+            let is_same = |cause: &Cause| cause.code() == now.code();
+            let attempt = attempt.filter(|_| cause.as_ref().is_some_and(is_same));
+            return Some((attempt, Cause::Refused(now.clone())));
+        }
+        // An app that is set up wrong stops everyone before it is known who they are.
+        let of_nobody = self.found.of_nobody.as_ref();
+        let of_nobody = of_nobody.and_then(|one| Some((one, cause_of(one)?)));
+        let of_nobody = of_nobody.filter(|(one, cause)| !self.is_mended(cause, Some(one)));
+        match (cause, of_nobody) {
+            (None | Some(Cause::Opened), Some((one, cause))) => Some((Some(one), cause)),
+            (Some(cause), _) => Some((attempt, cause)),
+            (None, None) => Some((None, Cause::Opened)),
+        }
+    }
+
+    fn app(&self) -> String {
+        let app = self.found.app.as_ref();
+        app.map_or_else(|| "the app".to_owned(), |app| app.name.title.clone())
+    }
+
+    /// The app at the beginning of a sentence.
+    fn the_app(&self) -> String {
+        let app = self.found.app.as_ref();
+        app.map_or_else(|| "The app".to_owned(), |app| app.name.title.clone())
+    }
+
+    fn who(&self) -> String {
+        let person = self.found.person.as_ref();
+        person.map_or_else(|| "Someone".to_owned(), |person| person.name.clone())
+    }
+
+    /// The person in the middle of a sentence.
+    fn them(&self) -> String {
+        let person = self.found.person.as_ref();
+        person.map_or_else(|| "the person".to_owned(), |person| person.name.clone())
+    }
+
+    /// The app with all its settings, when it is this organization's own.
+    fn own_app(&self) -> Option<&App> {
+        match &self.found.app {
+            Some(AppFound {
+                state: AppState::Own(app),
+                ..
+            }) => Some(app),
+            _ => None,
+        }
+    }
+
+    fn title(&self, outcome: Outcome, stopped: Option<Step>) -> String {
+        let (who, app) = (self.who(), self.app());
+        match outcome {
+            Outcome::Opened => format!("{who} opened {app}."),
+            Outcome::WouldOpen => format!("{who} can open {app}."),
+            Outcome::WouldStop => format!("{who} cannot open {app}."),
+            Outcome::Stopped => match stopped {
+                Some(Step::Renewed) => {
+                    format!("{who} was in {app}, and their sign-in there did not go on.")
+                }
+                Some(Step::SignedOut) => {
+                    format!("{who} did not get back to {app} from signing out.")
+                }
+                _ => format!("{who} did not get into {app}."),
+            },
+        }
+    }
+
+    /// Where it stopped. Someone whom the decision turned away when the app came for tokens had got as
+    /// far as that.
+    fn stopped_at(&self, attempt: Option<&Attempted>, cause: &Cause) -> Option<Step> {
+        let opened = attempt.and_then(|one| Some((one.at, one.opened.as_ref()?.0)));
+        match (cause, opened) {
+            (Cause::Refused(_), Some((at, opened_at))) if at - opened_at > CODE_LASTS => {
+                Some(Step::Renewed)
+            }
+            (Cause::Refused(_), Some(_)) => Some(Step::Fetched),
+            _ => cause.step(),
+        }
+    }
+
+    /// Whether what stopped it would not stop it now, as far as that can be known.
+    fn is_mended(&self, cause: &Cause, attempt: Option<&Attempted>) -> bool {
+        let own = self.own_app();
+        let has = |addresses: fn(&App) -> &Vec<String>| {
+            let sent = attempt.and_then(sent);
+            own.is_some_and(|app| {
+                sent.is_some_and(|sent| addresses(app).iter().any(|one| one == sent))
+            })
+        };
+        match cause {
+            Cause::Refused(reason) => match reason {
+                Reason::AppOff => match &self.found.opens {
+                    Some(opens) => opens.is_ok(),
+                    None => own.is_some_and(|app| app.enabled),
+                },
+                Reason::NotAMember | Reason::Ended | Reason::NoAccess => {
+                    matches!(self.found.opens, Some(Ok(_)))
+                }
+                // Neither is known before they sign in again.
+                Reason::Disabled | Reason::ProofMissing(_) => false,
+            },
+            Cause::Request(why, _) => match why {
+                RequestFault::RedirectAddress => has(|app| &app.oidc.redirect_addresses),
+                RequestFault::SignOutAddress => has(|app| &app.oidc.logout_addresses),
+                RequestFault::PkceMissing => own.is_some_and(|app| !app.oidc.pkce_required),
+                RequestFault::RefreshNotAllowed => own.is_some_and(|app| app.oidc.offline_access),
+                // What the app sends next is not known.
+                RequestFault::AppUnknown
+                | RequestFault::AppNotProven
+                | RequestFault::Unreadable
+                | RequestFault::NotSupported
+                | RequestFault::Scope
+                | RequestFault::PkceMethod
+                | RequestFault::SomeoneElse
+                | RequestFault::WayOfSignIn
+                | RequestFault::CodeUnknown
+                | RequestFault::CodeOfAnotherApp
+                | RequestFault::CodeExpired
+                | RequestFault::CodeUsed
+                | RequestFault::CodeOver
+                | RequestFault::CodeRedirectAddress
+                | RequestFault::VerifierWrong
+                | RequestFault::VerifierNotExpected
+                | RequestFault::RefreshUnknown
+                | RequestFault::RefreshOfAnotherApp
+                | RequestFault::RefreshExpired
+                | RequestFault::RefreshOver
+                | RequestFault::RefreshScope
+                | RequestFault::TokenOfAnotherApp
+                | RequestFault::SignOutHint => false,
+            },
+            Cause::Replayed | Cause::Opened | Cause::NotFetched => false,
+        }
+    }
+
+    /// The address that was sent beside the nearest that is registered now, or was when it is mended.
+    fn compared(&self, attempt: Option<&Attempted>) -> Option<Compared> {
+        let attempt = attempt?;
+        let Event::AppRequestRefused { why, allowed, .. } = &attempt.event else {
+            return None;
+        };
+        let own = self.own_app();
+        let now = match why {
+            RequestFault::RedirectAddress => own.map(|app| &app.oidc.redirect_addresses),
+            RequestFault::SignOutAddress => own.map(|app| &app.oidc.logout_addresses),
+            RequestFault::CodeRedirectAddress => None,
+            _ => return None,
+        };
+        let sent = sent(attempt)?;
+        let now = now.filter(|now| !now.iter().any(|one| one == sent));
+        compare(sent, now.unwrap_or(allowed))
+    }
+
+    fn why(&self, cause: &Cause, attempt: Option<&Attempted>) -> String {
+        let (app, the_app, who, them) = (self.app(), self.the_app(), self.who(), self.them());
+        let sent = attempt.and_then(sent);
+        match cause {
+            Cause::Refused(reason) => {
+                let why = self.why_refused(reason);
+                match attempt.and_then(|attempt| attempt.opened.as_ref()) {
+                    Some(_) => format!(
+                        "They had signed in, and by the time {app} came for its tokens they were not let in any more. {why}"
+                    ),
+                    None => why,
+                }
+            }
+            Cause::Request(why, _) => match why {
+                RequestFault::AppUnknown => {
+                    "An app came with a client_id that Hallkeep does not have.".to_owned()
+                }
+                RequestFault::AppNotProven => format!(
+                    "{the_app} came {}. So Hallkeep could not know that it was {app}, and gave it nothing.",
+                    // In the words of `oidc`.
+                    match sent {
+                        Some(with) => format!("with {with}"),
+                        None => "without showing that it was".to_owned(),
+                    }
+                ),
+                RequestFault::RedirectAddress => match sent {
+                    None => format!("{the_app} did not say where to send people back to."),
+                    Some(_) => format!(
+                        "{the_app} asked to have people sent back to an address that it does not have here."
+                    ),
+                },
+                RequestFault::Unreadable => {
+                    format!("Something in what {app} sent was missing or could not be read.")
+                }
+                RequestFault::NotSupported => {
+                    format!("{the_app} asked for something that Hallkeep does not do.")
+                }
+                RequestFault::Scope => {
+                    format!(
+                        "{the_app} did not ask for the scope openid, without which there is no sign-in."
+                    )
+                }
+                RequestFault::PkceMissing => format!(
+                    "{the_app} has to use PKCE, which protects a sign-in on its way, and sent no code_challenge."
+                ),
+                RequestFault::PkceMethod => {
+                    format!(
+                        "{the_app} used PKCE with another method than S256, which protects nothing."
+                    )
+                }
+                RequestFault::SomeoneElse => format!(
+                    "{the_app} asked for the person who was signed in to it before, and in this browser {them} is signed in."
+                ),
+                RequestFault::WayOfSignIn => format!(
+                    "{the_app} asked for a stronger way to sign in than {them} had used, and {them} could not be asked for it."
+                ),
+                RequestFault::CodeUnknown => {
+                    format!(
+                        "{the_app} came with a code that Hallkeep never gave it, or that is long over."
+                    )
+                }
+                RequestFault::CodeOfAnotherApp => {
+                    format!("{the_app} came with a code that was given to another app.")
+                }
+                RequestFault::CodeExpired => format!(
+                    "{the_app} came for its tokens too late. A code can be exchanged for a minute."
+                ),
+                RequestFault::CodeUsed => format!(
+                    "{the_app} came twice with the same code. A code that is seen twice may have been stolen, so Hallkeep ended the sign-in that came of it."
+                ),
+                RequestFault::CodeOver => format!(
+                    "The sign-in had ended before {app} came for its tokens, as when {them} signs out in between."
+                ),
+                RequestFault::CodeRedirectAddress => format!(
+                    "When it came for its tokens, {app} named another address than the one that the code was sent to."
+                ),
+                RequestFault::VerifierWrong => format!(
+                    "The code_verifier that {app} sent for its tokens does not belong to the code_challenge that it began with."
+                ),
+                RequestFault::VerifierNotExpected => format!(
+                    "{the_app} sent a code_verifier for its tokens, and had begun without a code_challenge."
+                ),
+                RequestFault::RefreshNotAllowed => format!(
+                    "{the_app} came with a refresh token, to stay signed in without {them}, and is not set to get one."
+                ),
+                RequestFault::RefreshUnknown => format!(
+                    "{the_app} came with a refresh token that Hallkeep never gave it, or that is long over."
+                ),
+                RequestFault::RefreshOfAnotherApp => {
+                    format!("{the_app} came with a refresh token that was given to another app.")
+                }
+                RequestFault::RefreshExpired => {
+                    format!("The refresh token of {app} was not used for so long that it is over.")
+                }
+                RequestFault::RefreshOver => format!(
+                    "The sign-in to {app} has ended, as it does when {them} signs out, so it gets no new tokens for it."
+                ),
+                RequestFault::RefreshScope => format!(
+                    "{the_app} asked for more with its refresh token than it was given when {them} signed in."
+                ),
+                RequestFault::TokenOfAnotherApp => {
+                    format!("{the_app} tried to end a token that was given to another app.")
+                }
+                RequestFault::SignOutAddress => format!(
+                    "{the_app} asked to have people sent back, after signing out, to an address that it does not have here."
+                ),
+                RequestFault::SignOutHint => format!(
+                    "What {app} sent to say who is signing out is not a token that it got from this Hallkeep."
+                ),
+            },
+            Cause::Replayed => format!(
+                "{the_app} used a refresh token a second time. One that is seen twice may have been stolen, so Hallkeep ended the sign-in."
+            ),
+            Cause::Opened => match attempt {
+                None => format!("Nothing here stands in the way of {them}."),
+                Some(Attempted {
+                    fetched: Fetched::Yes,
+                    ..
+                }) => format!(
+                    "Hallkeep let {them} in, and {app} came for its tokens. If it still says no, that is for a reason of its own."
+                ),
+                Some(_) => format!("Hallkeep let {them} in and sent them back to {app}."),
+            },
+            Cause::NotFetched => format!(
+                "Hallkeep let {who} in and sent them back to {app} with a code, and {app} never came to exchange it for its tokens."
+            ),
+        }
+    }
+
+    fn why_refused(&self, reason: &Reason) -> String {
+        let (app, the_app, who) = (self.app(), self.the_app(), self.who());
+        match reason {
+            Reason::Disabled => format!("{who} is disabled in this whole Hallkeep."),
+            Reason::AppOff => match self.found.app.as_ref().map(|app| &app.state) {
+                Some(AppState::Gone) => format!(
+                    "{the_app} was turned off or removed, or is not open to this organization any more."
+                ),
+                Some(AppState::OfAnother) => format!(
+                    "{the_app} is turned off by the organization that it belongs to, so nobody gets in."
+                ),
+                Some(AppState::Own(_)) | None => {
+                    format!("{the_app} was turned off, so nobody gets in.")
+                }
+            },
+            Reason::NotAMember => match &self.found.person {
+                Some(_) => format!("{the_app} is not open to the people of this organization."),
+                None => format!("They do not belong to an organization that {app} is open to."),
+            },
+            Reason::Ended => format!("The membership of {who} in this organization has ended."),
+            Reason::NoAccess => {
+                format!("Neither {who} nor a group they are in was given access to {app}.")
+            }
+            Reason::ProofMissing(_) if self.nobody_gets_in() => {
+                "Nobody can meet the sign-in rules of this organization, so nobody gets in."
+                    .to_owned()
+            }
+            Reason::ProofMissing(missing) => match missing {
+                Missing::SignIn => format!(
+                    "{who} signed in longer ago than this organization takes, and did not sign in again."
+                ),
+                Missing::AnotherWay => format!(
+                    "{who} came through the login of an organization, which counts there and nowhere else."
+                ),
+                Missing::Method(ways) => format!(
+                    "This organization asks people to sign in with {}, and {who} signed in another way.",
+                    listed(ways.iter().map(|way| way_in(*way)))
+                ),
+                Missing::SecondStep => format!(
+                    "This organization asks for a second step after the password, and {who} has not done one."
+                ),
+            },
+        }
+    }
+
+    /// Whether the decision says now that the rules can be met by nobody.
+    fn nobody_gets_in(&self) -> bool {
+        matches!(self.found.opens, Some(Err(Reason::ProofMissing(_))))
+    }
+
+    fn fix(&self, cause: &Cause, attempt: Option<&Attempted>) -> Option<Fix> {
+        let (app, the_app, them) = (self.app(), self.the_app(), self.them());
+        let keeper = |detail: String| Some(elsewhere(WhoFixes::AppKeeper, detail));
+        let again = "Then open the app again, from its beginning.";
+        match cause {
+            Cause::Refused(reason) => Some(self.fix_refused(reason)),
+            // Only the organization that the app belongs to sees what it sent, and can change it.
+            Cause::Request(..) if self.is_anothers() => Some(elsewhere(
+                WhoFixes::OtherOrganization,
+                format!(
+                    "Ask the organization that {app} belongs to. Under the same reference it sees what the app sent, and what to do."
+                ),
+            )),
+            Cause::Request(why, asked_at) => match why {
+                RequestFault::AppUnknown => keeper(
+                    "Set the app's client_id to the one that Hallkeep shows for it. It is made when the app is added, and is another one in each Hallkeep.".to_owned(),
+                ),
+                RequestFault::AppNotProven => Some(self.fix_secret(attempt)),
+                RequestFault::RedirectAddress => {
+                    Some(self.fix_address(attempt, "redirect_addresses", |app| &app.oidc.redirect_addresses))
+                }
+                RequestFault::SignOutAddress => {
+                    Some(self.fix_address(attempt, "logout_addresses", |app| &app.oidc.logout_addresses))
+                }
+                RequestFault::Unreadable | RequestFault::NotSupported => {
+                    let told = attempt.and_then(|attempt| match &attempt.event {
+                        Event::AppRequestRefused { told_app, .. } => told_app.as_ref(),
+                        _ => None,
+                    });
+                    let told = told.map_or("", |told| &told.detail);
+                    keeper(format!("{told} This is set in {app} itself, or in the library it signs in with.").trim_start().to_owned())
+                }
+                RequestFault::Scope => keeper(format!(
+                    "Set the scopes that {app} asks for to at least \"openid\". Most apps want \"openid profile email\"."
+                )),
+                RequestFault::PkceMissing => Some(self.fix_pkce()),
+                RequestFault::PkceMethod => keeper(format!(
+                    "Set the PKCE method in {app} to S256. {again}"
+                )),
+                RequestFault::SomeoneElse => Some(elsewhere(
+                    WhoFixes::Person,
+                    format!("Sign out of Hallkeep at {}, then open {app} again and sign in as who it should be.", self.issuer),
+                )),
+                RequestFault::WayOfSignIn => Some(elsewhere(
+                    WhoFixes::Person,
+                    format!("Sign in to {app} again with a passkey, or with a password and a second step. Whoever looks after {app} sets which it asks for, as acr_values."),
+                )),
+                RequestFault::CodeUnknown => keeper(format!(
+                    "{the_app} has to send the code just as it came, once, and to the Hallkeep that gave it: {}. {again}", self.issuer
+                )),
+                RequestFault::CodeOfAnotherApp | RequestFault::RefreshOfAnotherApp | RequestFault::TokenOfAnotherApp => keeper(format!(
+                    "Look whether {app} and another app share their settings or the place where they keep what they were given. Each needs its own client_id and its own place. {again}"
+                )),
+                RequestFault::CodeExpired => keeper(format!(
+                    "{the_app} has to exchange the code as soon as it comes. Look what takes it so long, such as a server that has to start first. {again}"
+                )),
+                RequestFault::CodeUsed => keeper(format!(
+                    "Open the app again, from its beginning. That is all when the page was loaded a second time. If it goes on, {app} sends each code twice: look for a request that is tried again, or for two servers that both answer."
+                )),
+                RequestFault::CodeOver | RequestFault::RefreshOver | RequestFault::RefreshExpired => {
+                    Some(elsewhere(WhoFixes::Person, format!("Open {app} again and sign in. Nothing is set up wrong.")))
+                }
+                RequestFault::CodeRedirectAddress => keeper(format!(
+                    "{the_app} has to name the same address both times, letter for letter: when it sends people to sign in, and when it comes for its tokens. {again}"
+                )),
+                RequestFault::VerifierWrong => keeper(format!(
+                    "{the_app} has to keep the code_verifier with the browser that it sent, and send that one. It is often lost when someone signs in from two tabs, or when {app} runs on several servers that do not share it. {again}"
+                )),
+                RequestFault::VerifierNotExpected => keeper(format!(
+                    "{the_app} has to send its code_challenge at the beginning too, with code_challenge_method=S256. If it does, something took it out on the way. {again}"
+                )),
+                RequestFault::RefreshNotAllowed => Some(self.admin(
+                    Permission::ManageApps,
+                    format!("If {app} is meant to stay signed in without {them}, let it have refresh tokens. Then sign in to it again, because it gets one only with a new sign-in. If it is not, turn that off in {app}."),
+                    self.change_app(json!({ "oidc": { "offline_access": true } })),
+                )),
+                RequestFault::RefreshUnknown => keeper(format!(
+                    "{the_app} has to send the refresh token that it was given last, just as it came. Sign in to it again."
+                )),
+                RequestFault::RefreshScope => keeper(format!(
+                    "Leave out the scope when {app} asks for new tokens, or ask for all of them when people sign in. Then sign in to it again."
+                )),
+                RequestFault::SignOutHint => keeper(match asked_at {
+                    Some(AskedAt::SignOut) | None => format!(
+                        "{the_app} has to send the id_token that it was given when they signed in, as id_token_hint, with its own client_id."
+                    ),
+                    Some(_) => format!("{the_app} has to send a token that it was given here."),
+                }),
+            },
+            Cause::Replayed => keeper(format!(
+                "Sign in to {app} again. If it goes on, {app} has to keep the new refresh token that comes with each answer and never use the old one, also when several of its servers ask at once."
+            )),
+            Cause::Opened if attempt.is_none() => None,
+            Cause::Opened => {
+                let roles = match &self.found.opens {
+                    Some(Ok(roles)) if !roles.is_empty() => {
+                        format!(" It is told these roles: {}.", listed(roles.iter().map(String::as_str)))
+                    }
+                    _ => " It is told no role, because none was given.".to_owned(),
+                };
+                keeper(format!("If {app} does not let them in, look in its own log at that time.{roles}"))
+            }
+            Cause::NotFetched => keeper(format!(
+                "Look in the log of {app} at that time. Most often its server cannot reach Hallkeep: from there, open {}/.well-known/openid-configuration. {again}",
+                self.issuer
+            )),
+        }
+    }
+
+    fn is_anothers(&self) -> bool {
+        let app = self.found.app.as_ref();
+        app.is_some_and(|app| !matches!(app.state, AppState::Own(_)))
+    }
+
+    fn fix_refused(&self, reason: &Reason) -> Fix {
+        let (app, the_app, them) = (self.app(), self.the_app(), self.them());
+        match reason {
+            Reason::Disabled => elsewhere(
+                WhoFixes::Operator,
+                format!("Only whoever runs this Hallkeep can enable {them} again."),
+            ),
+            Reason::AppOff => match self.found.app.as_ref().map(|app| &app.state) {
+                Some(AppState::Own(_)) => self.admin(
+                    Permission::ManageApps,
+                    format!("Turn {app} on. Someone turned it off, and the audit log says who."),
+                    self.change_app(json!({ "enabled": true })),
+                ),
+                Some(AppState::OfAnother) => elsewhere(
+                    WhoFixes::OtherOrganization,
+                    format!("Ask the organization that {app} belongs to to turn it on."),
+                ),
+                Some(AppState::Gone) | None => elsewhere(
+                    WhoFixes::Admin,
+                    format!(
+                        "If {app} was yours and is still needed, add it again. If it belongs to another organization, ask there."
+                    ),
+                ),
+            },
+            Reason::NotAMember => self.fix_closed(),
+            Reason::Ended => elsewhere(
+                WhoFixes::Admin,
+                format!("If {them} should be here, invite them again."),
+            ),
+            Reason::NoAccess => {
+                let person = self.found.person.as_ref().map(|person| person.id.as_uuid());
+                self.admin(
+                    Permission::ManageAccess,
+                    "Give them access, as here, or put them in a group that has it.".to_owned(),
+                    vec![self.request(
+                        "POST",
+                        "/access",
+                        Some(json!({ "app": self.app_name(), "person": person })),
+                    )],
+                )
+            }
+            Reason::ProofMissing(_) if self.nobody_gets_in() => {
+                let usual = Rules::default();
+                let rules = json!({
+                    "methods": usual.methods, "second_step": usual.second_step,
+                    "idle_minutes": usual.idle_minutes, "longest_hours": usual.longest_hours,
+                });
+                self.admin(
+                    Permission::ChangeOrganization,
+                    format!("Set rules that can be met. These are the usual ones, and \"GET {}/rules\" says what is wrong with the ones there are.", self.at()),
+                    vec![self.request("PATCH", "/rules", Some(rules))],
+                )
+            }
+            Reason::ProofMissing(missing) => {
+                let detail = match missing {
+                    Missing::SignIn => {
+                        format!("Open {app} again and sign in. Nothing is set up wrong.")
+                    }
+                    Missing::AnotherWay => format!(
+                        "Open {app} again, choose to sign in as someone else, and use a passkey or a password of your own."
+                    ),
+                    Missing::Method(ways) => format!(
+                        "Open {app} again, choose to sign in as someone else, and use {}.",
+                        either(ways.iter().map(|way| way_in(*way)))
+                    ),
+                    Missing::SecondStep => format!(
+                        "{the_app} opens after a second step: open it again and use an authenticator app or a recovery code, or sign in with a passkey, which needs no second step."
+                    ),
+                };
+                elsewhere(WhoFixes::Person, detail)
+            }
+        }
+    }
+
+    /// The app is not open to whoever came.
+    fn fix_closed(&self) -> Fix {
+        let app = self.app();
+        let Some(own) = self.own_app() else {
+            return elsewhere(
+                WhoFixes::OtherOrganization,
+                format!("Ask the organization that {app} belongs to to offer it to this one."),
+            );
+        };
+        let offers = format!("/apps/{}/offers", own.name);
+        if self.found.person.is_none() {
+            let to = FillIn {
+                name: "to",
+                detail: "The id of the organization that the person belongs to. \"GET /api/v1/me\" shows it to someone there.",
+            };
+            let offer = RequestShown {
+                fill_in: vec![to],
+                ..self.request("POST", &offers, Some(json!({ "to": "{to}" })))
+            };
+            return self.admin(
+                Permission::ManageApps,
+                format!("Only if they should be let in: invite them to an organization that {app} is open to, or offer {app} to the one they belong to, which has to accept it."),
+                vec![offer],
+            );
+        }
+        let offer = FillIn {
+            name: "offer",
+            detail: "The \"id\" in the answer to the request before.",
+        };
+        self.admin(
+            Permission::ManageApps,
+            format!("Open {app} to this organization: offer it, then accept the offer."),
+            vec![
+                self.request(
+                    "POST",
+                    &offers,
+                    Some(json!({ "to": self.by.organization().as_uuid() })),
+                ),
+                RequestShown {
+                    fill_in: vec![offer],
+                    ..self.request("POST", "/offers/{offer}/accept", None)
+                },
+            ],
+        )
+    }
+
+    fn fix_secret(&self, attempt: Option<&Attempted>) -> Fix {
+        let app = self.app();
+        let is_public = self.own_app().is_some_and(|app| app.oidc.public);
+        if is_public {
+            return elsewhere(
+                WhoFixes::AppKeeper,
+                format!(
+                    "Take the secret out of the settings of {app}. It was added as an app that cannot keep one, and sends its client_id alone."
+                ),
+            );
+        }
+        let sent = attempt.and_then(sent).unwrap_or_default();
+        let first = if sent == "no secret" {
+            format!("Put the secret into the settings of {app}, where it goes with the client_id.")
+        } else {
+            format!(
+                "Copy the secret into the settings of {app} once more, without a space or a line end."
+            )
+        };
+        self.admin(
+            Permission::ManageApps,
+            format!("{first} If nobody has it, make a new one, as here, and put that in. The old one stops working at once."),
+            vec![self.request("POST", &format!("/apps/{}/secret", self.app_name()), None)],
+        )
+    }
+
+    fn fix_pkce(&self) -> Fix {
+        let app = self.app();
+        let turn_on = format!("Turn on PKCE in {app}, with the method S256.");
+        if self.own_app().is_none_or(|app| app.oidc.public) {
+            return elsewhere(
+                WhoFixes::AppKeeper,
+                format!("{turn_on} An app without a secret cannot do without it."),
+            );
+        }
+        self.admin(
+            Permission::ManageApps,
+            format!("{turn_on} Only if it has no such setting, let it do without, as here: it still has its secret."),
+            self.change_app(json!({ "oidc": { "pkce_required": false } })),
+        )
+    }
+
+    /// An address is changed in the app itself, unless it is another one of the same app.
+    fn fix_address(
+        &self,
+        attempt: Option<&Attempted>,
+        field: &str,
+        addresses: fn(&App) -> &Vec<String>,
+    ) -> Fix {
+        let app = self.app();
+        let Some(compared) = self.compared(attempt) else {
+            let has = self.own_app().map(addresses).filter(|has| !has.is_empty());
+            return elsewhere(
+                WhoFixes::AppKeeper,
+                match has {
+                    Some(has) => format!(
+                        "Set the address to return to in {app} to {}.",
+                        either(has.iter().map(String::as_str))
+                    ),
+                    None => format!(
+                        "{} has no such address here. If the one that it sent is its own, change the app and give that one.",
+                        self.the_app()
+                    ),
+                },
+            );
+        };
+        let first = format!(
+            "Set the address in {app} to {}, letter for letter.",
+            compared.registered
+        );
+        let own = self.own_app().filter(|_| compared.is_at_the_same_place());
+        let Some(own) = own else {
+            let is_elsewhere = |one: &Difference| matches!(one.what, Differs::Host | Differs::Port);
+            let detail = if compared.differences.iter().any(is_elsewhere) {
+                format!(
+                    "{first} If {app} is at the other place too, that address can be added with \"PATCH {}/apps/{}\". Look at it twice first: whoever answers there can sign in to {app} as your people.",
+                    self.at(),
+                    self.app_name()
+                )
+            } else {
+                first
+            };
+            return elsewhere(WhoFixes::AppKeeper, detail);
+        };
+        let mut all = addresses(own).clone();
+        all.push(compared.sent);
+        self.admin(
+            Permission::ManageApps,
+            format!(
+                "{first} If the one that it sent is right, let {app} have that one too, as here."
+            ),
+            self.change_app(json!({ "oidc": { field: all } })),
+        )
+    }
+
+    fn app_name(&self) -> &str {
+        self.found.app.as_ref().map_or("", |app| &app.name.name)
+    }
+
+    /// Where the routes of the organization begin.
+    fn at(&self) -> String {
+        format!("/api/v1/organizations/{}", self.organization)
+    }
+
+    fn request(&self, method: &'static str, path: &str, body: Option<Value>) -> RequestShown {
+        RequestShown {
+            method,
+            path: format!("{}{path}", self.at()),
+            body,
+            fill_in: Vec::new(),
+        }
+    }
+
+    fn change_app(&self, body: Value) -> Vec<RequestShown> {
+        vec![self.request("PATCH", &format!("/apps/{}", self.app_name()), Some(body))]
+    }
+
+    /// Something that takes a permission here. Whoever does not have it is told who does.
+    fn admin(&self, needs: Permission, detail: String, requests: Vec<RequestShown>) -> Fix {
+        let yours = self.by.may(needs);
+        let detail = if yours {
+            detail
+        } else {
+            let roles = Role::ALL.into_iter().filter(|role| role.may(needs));
+            format!(
+                "{detail} Your role here is {}, which may not do this. Ask someone who is {}.",
+                self.by.role().as_str(),
+                either(roles.map(Role::as_str))
+            )
+        };
+        Fix {
+            detail,
+            who: WhoFixes::Admin,
+            yours,
+            requests,
+        }
+    }
+
+    /// Each step on the way in, and the one after it where it stopped.
+    fn steps(
+        &self,
+        attempt: Option<&Attempted>,
+        cause: &Cause,
+        stopped: Option<Step>,
+        why: &str,
+    ) -> Vec<StepShown> {
+        let shown = Step::ALL
+            .into_iter()
+            .filter(|step| step.is_on_the_way_in() || stopped == Some(*step));
+        shown
+            .map(|step| {
+                let (state, detail) = if stopped == Some(step) {
+                    (State::Stopped, why.to_owned())
+                } else if stopped.is_some_and(|stopped| stopped < step) {
+                    (State::NotReached, String::new())
+                } else {
+                    self.step(step, attempt, cause)
+                };
+                let detail = if detail.is_empty() {
+                    self.not_known(step)
+                } else {
+                    detail
+                };
+                StepShown {
+                    step: step.into(),
+                    state,
+                    detail,
+                }
+            })
+            .collect()
+    }
+
+    /// A step before the one where it stopped. Nothing is said of what was not looked at.
+    fn step(&self, step: Step, attempt: Option<&Attempted>, cause: &Cause) -> (State, String) {
+        let app = self.app();
+        let opened = attempt.and_then(|attempt| attempt.opened.as_ref());
+        // The decision was asked, and got as far as this.
+        let was_decided = opened.is_some()
+            || matches!(
+                cause,
+                Cause::Refused(_) | Cause::Request(RequestFault::WayOfSignIn, _)
+            );
+        let done = |detail: String| (State::Done, detail);
+        let unknown = (State::Unknown, String::new());
+        match step {
+            Step::Request if attempt.is_none() => unknown,
+            Step::Request => done(format!("{} sent them to Hallkeep.", self.the_app())),
+            Step::SignedIn => match opened.map(|(_, with)| with) {
+                Some(with) if !with.is_empty() => done(format!(
+                    "They signed in with {}.",
+                    listed(with.iter().map(proof))
+                )),
+                _ if attempt.is_some() && (was_decided || self.found.person.is_some()) => {
+                    done("They were signed in to Hallkeep.".to_owned())
+                }
+                _ => unknown,
+            },
+            Step::App if was_decided || attempt.is_none() => {
+                done(format!("{} is turned on.", self.the_app()))
+            }
+            Step::Membership if was_decided || attempt.is_none() => done(format!(
+                "They belong to an organization that {app} is open to."
+            )),
+            Step::Access if was_decided || attempt.is_none() => {
+                done(format!("They have access to {app}."))
+            }
+            Step::Rules if was_decided => {
+                done("How they signed in is enough for the organization.".to_owned())
+            }
+            Step::Answered if opened.is_some() => {
+                done(format!("Hallkeep sent them back to {app} with a code."))
+            }
+            Step::Fetched => match attempt.map(|attempt| attempt.fetched) {
+                Some(Fetched::Yes) => done(format!(
+                    "{} exchanged the code for its tokens.",
+                    self.the_app()
+                )),
+                Some(Fetched::NotYet) => (
+                    State::NotReached,
+                    format!(
+                        "{} has not come for its tokens yet. It has a minute.",
+                        self.the_app()
+                    ),
+                ),
+                None => (State::NotReached, String::new()),
+                Some(Fetched::Never | Fetched::NotKnown) => unknown,
+            },
+            Step::Answered if attempt.is_none() => (State::NotReached, String::new()),
+            Step::App
+            | Step::Membership
+            | Step::Access
+            | Step::Rules
+            | Step::Answered
+            | Step::Renewed
+            | Step::SignedOut => unknown,
+        }
+    }
+
+    /// What a step would tell, for one that was not reached or is not known.
+    fn not_known(&self, step: Step) -> String {
+        let app = self.app();
+        match step {
+            Step::Request => format!("What {app} asks for."),
+            Step::SignedIn => "Who signs in, and how.".to_owned(),
+            Step::App => format!("Whether {app} is turned on."),
+            Step::Membership => {
+                format!("Whether they belong to an organization that {app} is open to.")
+            }
+            Step::Access => format!("Whether they have access to {app}."),
+            Step::Rules => "Whether how they signed in is enough for the organization.".to_owned(),
+            Step::Answered => format!("Hallkeep sends them back to {app} with a code."),
+            Step::Fetched => format!("{} exchanges the code for its tokens.", self.the_app()),
+            Step::Renewed => format!("{} uses a token that it has.", self.the_app()),
+            Step::SignedOut => format!("{} sends them to sign out.", self.the_app()),
+        }
+    }
+
+    fn notes(&self, by_reference: bool, attempt: Option<&Attempted>, cause: &Cause) -> Vec<Note> {
+        let mut notes = Vec::new();
+        let app = self.app();
+        let link = |one: &Attempted| match &one.reference {
+            Some(reference) => format!(
+                "\"GET {}/explanation?reference={reference}\" explains it.",
+                self.at()
+            ),
+            None => String::new(),
+        };
+        if self.found.person.is_none() && attempt.is_some() {
+            let is_someones = attempt.is_some_and(|attempt| {
+                matches!(
+                    attempt.event,
+                    Event::AppRefused { .. }
+                        | Event::RefreshReplayed { .. }
+                        | Event::AppRequestRefused {
+                            sign_in: Some(_),
+                            ..
+                        }
+                )
+            });
+            notes.push(if is_someones {
+                Note::new(
+                    "person_not_told",
+                    "They did not come through this organization, so it is not told who they are.",
+                    "Ask them which organization they belong to. Its admins find them under the same reference.",
+                )
+            } else {
+                Note::new(
+                    "person_not_known",
+                    format!("Nobody knows who it was, because {app} was stopped before that. It happens to everyone who opens it in this way."),
+                    "Nobody has to be asked. It is about the app.",
+                )
+            });
+        }
+        if by_reference {
+            return notes;
+        }
+        let is_told = |one: &Attempted| attempt.is_some_and(|told| std::ptr::eq(told, one));
+        let last = self.found.attempt.as_ref().filter(|one| !is_told(one));
+        if let Some(last) = last
+            && let Some(cause) = Cause::of(&last.event, last.fetched)
+        {
+            notes.push(Note::new(
+                "last_sign_in",
+                match cause {
+                    Cause::Opened => format!(
+                        "The last time that {} came, {app} opened: {}.",
+                        self.them(),
+                        at(last.at)
+                    ),
+                    _ => format!(
+                        "The last time that {} came, at {}, something else was wrong ({}).",
+                        self.them(),
+                        at(last.at),
+                        cause.code()
+                    ),
+                },
+                link(last),
+            ));
+        }
+        let of_nobody = self.found.of_nobody.as_ref().filter(|one| !is_told(one));
+        if let Some(one) = of_nobody
+            && let Some(cause) = Cause::of(&one.event, one.fetched)
+            && !self.is_mended(&cause, Some(one))
+        {
+            notes.push(Note::new(
+                "app_asked_wrongly",
+                format!(
+                    "At {} {app} itself sent something wrong ({}), before it was known who came.",
+                    at(one.at),
+                    cause.code()
+                ),
+                link(one),
+            ));
+        }
+        if *cause == Cause::Opened {
+            // An organization is not told that someone is disabled everywhere (ADR 0002).
+            notes.push(Note::new(
+                "not_seen_from_here",
+                "What happens before they are signed in is not in this organization's log, and neither is whether they are disabled in the whole Hallkeep.",
+                "If they were shown a page that says no, ask for the reference on it, and what it says.",
+            ));
+        }
+        notes
+    }
+}
+
+/// Something that is not done with a request here, or not by whoever asks.
+fn elsewhere(who: WhoFixes, detail: impl Into<String>) -> Fix {
+    Fix {
+        detail: detail.into(),
+        who,
+        yours: false,
+        requests: Vec::new(),
+    }
+}
+
+/// What the app sent that was wrong, when it sent something.
+fn sent(attempt: &Attempted) -> Option<&str> {
+    match &attempt.event {
+        Event::AppRequestRefused { sent, .. } => sent.as_deref().filter(|sent| !sent.is_empty()),
+        _ => None,
+    }
+}
+
+/// To the minute, in UTC.
+fn at(time: OffsetDateTime) -> String {
+    let time = time.to_offset(time::UtcOffset::UTC);
+    let (hour, minute) = (time.hour(), time.minute());
+    format!("{} {hour:02}:{minute:02} UTC", time.date())
+}
+
+/// `a, b and c`.
+fn listed<'a>(all: impl Iterator<Item = &'a str>) -> String {
+    with_word(all, "and")
+}
+
+/// `a, b or c`.
+fn either<'a>(all: impl Iterator<Item = &'a str>) -> String {
+    with_word(all, "or")
+}
+
+fn with_word<'a>(all: impl Iterator<Item = &'a str>, word: &str) -> String {
+    let all: BTreeSet<_> = all.collect();
+    let mut all: Vec<_> = all.into_iter().collect();
+    let last = all.pop().unwrap_or("nothing");
+    if all.is_empty() {
+        last.to_owned()
+    } else {
+        format!("{} {word} {last}", all.join(", "))
+    }
+}
+
+impl From<Compared> for ComparedShown {
+    fn from(compared: Compared) -> Self {
+        let differences = compared.differences.into_iter();
+        Self {
+            sent: compared.sent,
+            registered: compared.registered,
+            differences: differences
+                .map(|one| DifferenceShown {
+                    detail: difference(&one),
+                    what: one.what,
+                    sent: one.sent,
+                    registered: one.registered,
+                })
+                .collect(),
+        }
+    }
+}
+
+fn difference(one: &Difference) -> String {
+    let (sent, registered) = (&one.sent, &one.registered);
+    let or_none = |part: &str, what: &str| {
+        if part.is_empty() {
+            format!("no {what}")
+        } else {
+            format!("the {what} {}", part.trim_start_matches([':', '?']))
+        }
+    };
+    let both = |what: &str| {
+        format!(
+            "What was sent has {}, and the registered address has {}.",
+            or_none(sent, what),
+            or_none(registered, what)
+        )
+    };
+    match one.what {
+        Differs::EncodedTwice => {
+            "What was sent was encoded twice: the app encodes it, and then its library does so again.".to_owned()
+        }
+        Differs::Incomplete => {
+            format!("What was sent is no whole address. It has to begin as the registered one does: {registered}")
+        }
+        Differs::Scheme => format!(
+            "What was sent begins with {sent}, and the registered address with {registered}. An app behind a proxy often does not know that it is reached by https."
+        ),
+        Differs::BeforeHost => "Something stands before the host in what was sent, up to an @.".to_owned(),
+        Differs::Host => both("host"),
+        Differs::Port => both("port"),
+        Differs::Path => both("path"),
+        Differs::SlashAtEnd if sent.len() > registered.len() => {
+            "What was sent has a slash at the end, and the registered address has none.".to_owned()
+        }
+        Differs::SlashAtEnd => {
+            "What was sent has no slash at the end, and the registered address has one.".to_owned()
+        }
+        Differs::UpperCase => format!(
+            "Capital and small letters differ: {sent} was sent, and {registered} is registered."
+        ),
+        Differs::Encoded => format!(
+            "The same letters are written in another way: {sent} was sent, and {registered} is registered."
+        ),
+        Differs::Query => both("query"),
+        Differs::Fragment => {
+            "What was sent has something after a #, which no address to return to may have.".to_owned()
+        }
+        Differs::Hidden => {
+            "They look the same, and what was sent has something in it that cannot be seen, such as a space at the end.".to_owned()
+        }
     }
 }
