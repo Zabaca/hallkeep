@@ -467,11 +467,16 @@ impl Store {
     }
 
     /// For what is asked for someone who is signed in, with each page and with each request to an app.
-    /// Whoever never stops asking waits for themselves, and leaves half of the connections to those who
-    /// sign in.
-    pub(crate) async fn for_person(&self, person: PersonId) -> Result<(Self, Turn)> {
+    /// Whoever never stops asking leaves half of the connections to those who sign in. Their browsers go
+    /// in turn, so that one that was stolen does not keep the person out of the others.
+    pub(crate) async fn for_person(
+        &self,
+        person: PersonId,
+        browser: Caller,
+    ) -> Result<(Self, Turn)> {
         let (id, lane) = (person.as_uuid(), self.own_lane());
-        self.turn(&self.people, id, None, &lane, self.limits).await
+        self.turn(&self.people, id, Some(browser), &lane, self.limits)
+            .await
     }
 
     /// For what somebody in an organization reads. The others there who read go in turn, see

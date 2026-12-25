@@ -27,10 +27,13 @@ R25 has its tests: 50 tries at once over two copies of the program, and one mach
 - *A flood is cheap.* What has to wait is refused from memory for up to ten seconds (ADR 0007, amended). What comes at the same moment for the same count is one statement, and so are the look-ups that every page makes: the installation, an app by its client id, whose a cookie is. Counting has half of the connections for signing in, and each network goes in turn.
 - *Places for those who wait to sign in:* 3000 for a network, 100 for a person who is signed in, 20,000 in all. Nobody is turned away. The oldest of the same share goes, and when all are taken, 100 of whoever has the most.
 - *Made-up keys* are counted by network, and all that are sent at one moment are looked for with one question. A key that there is then goes on in a line of its own. So all 200 agents of an organization can come back at once to a copy that was just started.
+- *A secret that we made is looked at first,* and only a wrong one is counted: a key, an app's secret, a proxy's key. So a right one is never held back, whatever a stranger does at the same address. What people choose or read off a screen is still counted first.
+- *What a stranger asks is counted, or is one question with all others of that moment.* Two tests walk through it and fail for what is new: `strangers` in `store` finds every function that asks as the program itself, and `strangers` in `hallkeep` finds every address in the source, sends 100 made-up requests at once to each, and counts the transactions that begin. It is 0 to 3 for each of them.
+- *What holds someone who is signed in:* a line for each person (`Store::for_person`), over half of the connections for signing in at most, with their browsers and apps in turn, and 100 waiting for each of these. That is for the look-ups of their session, their access to an app, a code, and the front check. In the API it is 100 requests at once and ten more each second (`ASKS`). Several people who do it together have a line each.
 - *Every key of an organization, or of a person, ends in one step:* `Approvals::end_keys`. A person's are those they made, those made with one of these, and so on. It has no way in yet; 17 gives it one.
-- *Refusals are one entry* for each kind and copy, `tries_refused`, written every ten minutes. What apps send wrong makes 300 entries at once and one more each 10 s, for each organization and for each person who is signed in; the rest is counted into that entry.
-- *Connections:* 4000 at most, or what the system allows less 256. When there are more, whoever has the most gives way, one that asks for nothing first. 15 s to say something, 60 s to read an answer.
-- *`HALLKEEP_PROXIES`* names the proxies whose `X-Forwarded-For` is believed, read from its end. Without it nobody is. IPv6 counts by its /64.
+- *Refusals are one entry* for each kind, app and copy, `tries_refused`, written every ten minutes and when the program stops. What was about an app is in the log of its organization, with the app's name. What apps send wrong makes 300 entries at once and one more each 10 s, for each organization and for each person who is signed in; the rest is counted into that entry.
+- *Connections:* 4000 at most, or what the system allows less 256. When there are more, whoever has the most gives way, one that asks for nothing first. A connection of a believed proxy counts as the visitor's while it works for them, so one visitor does not use up a proxy's. 15 s to say something, 60 s to read an answer.
+- *`HALLKEEP_PROXIES`* names the proxies whose `X-Forwarded-For` is believed, read from its end. Without it nobody is. IPv6 counts by its /64. The header is read as bytes, so nothing that a visitor writes spoils what the proxy adds. A network written as IPv4 inside IPv6 is taken as the IPv4 one, and a very wide one is warned of (`proxies_wide`).
 
 **Measured**
 
@@ -50,6 +53,18 @@ On a Mac that other builds kept busy (load 16 to 21), against the tests' Postgre
 | 30,000 made-up keys at once from one network: the longest of 5 ends | 48 to 54 ms (300 keys were looked up) | 38 to 145 ms |
 | The same from 3000 networks | 59 to 67 ms (7457 to 9186 were looked up) | 47 to 142 ms |
 
+- *Floods that nothing counts* (after the first review; the real program, two copies, release build, 1200 connections from one address, 16 passkey sign-ins with the page of apps, from that same address):
+
+| | The median | The longest | The reviewer saw before |
+|---|---|---|---|
+| Quiet | 15 ms | 30 ms | 10 to 38 ms |
+| `GET /oauth/keys` with a made-up `Origin` | 159 ms | 204 ms | 1.7 to 9.4 s |
+| `GET /sign-in?request=` with a made-up request | 122 ms | 152 ms | 0.7 to 1.7 s |
+| `POST /oauth/token` with a made-up code | 107 ms | 123 ms | 0.6 to 2.4 s |
+| `GET /apps` with a session, by the same person | 159 ms | 183 ms | not measured |
+| `GET /oauth/authorize` with a session, by the same person | 97 ms | 121 ms | not measured |
+
+- *Someone signed in who never stops,* 1000 tasks over two copies, in the store: 78 sign-ins of others took 227 to 337 ms at the longest (235 to 316 ms quiet), and an app in another browser of theirs opened in 71 ms at most. Without the line for each person the others waited 12 s.
 - *An office:* **500 people behind one address, all at the same moment,** 6 tries each over two copies: nobody was refused, and all were done in 247 to 285 ms. That is counting alone, in the store. 500 real browsers were not tried. With more than 500 at the same moment, some are told to wait, for 20 seconds at most.
 - *The log:* 545,000 wrong requests of apps made 1208 entries.
 - *Before the look-ups were put together,* the same kind of flood made a new sign-in take 2.6 to 4.7 s. The limits were right by then; what a page asks before it gets to them was not cheap.
@@ -63,12 +78,13 @@ On a Mac that other builds kept busy (load 16 to 21), against the tests' Postgre
 - *Counts do not wait for the disk.* If Postgres itself crashes, those of the last moment are forgotten.
 - *The tests ask for an end in under a second, or as soon as on a quiet server at the same moment.* On CI's machines a sign-in takes 6 s while 78 others do the same, with nobody trying anything.
 - *Whoever tries is told something within 20 seconds.* That is twice as long as a lost database is waited for: once for the round of counting under way, and once for their own. Then the database counts as away.
+- *A good try does not wait for its count.* Whoever was right goes on after a quarter of a second at most, and the count is put right behind them, tried again for a minute.
 - *`Error::TooManyWaiting` is gone,* since nobody is turned away for want of a place.
 
 **Changed outside this ticket's files**
 
 - `store`: migration 0008; `together.rs` is new; `oidc.rs`, `signin.rs` and `sessions.rs` look up with it; `scope.rs`, `setup.rs`, `error.rs`, `manage.rs`, `lib.rs`, `Cargo.toml`.
-- `hallkeep`: `connections.rs` is new; `config.rs`, `serve.rs`, `main.rs`, `Cargo.toml`, and tests. `api`: `lib.rs`. `oidc`: the session in the tries of `authorize.rs`, `token.rs` and `tries.rs`. `signin`: `site.rs`. `console`: `signing_in.rs`. The README, ADR 0007, and `rustix` in the workspace, for the limit on open files.
+- `hallkeep`: `connections.rs` is new; `config.rs`, `serve.rs`, `main.rs`, `Cargo.toml`, and tests. `api`: `lib.rs`. `oidc`: the session in the tries of `authorize.rs`, `token.rs` and `tries.rs`. `signin`: `site.rs`. `console`: `signing_in.rs`. `front-check`: whose app a wrong key was for. `core` `audit.rs` and `api` `log.rs`: the app in `tries_refused`. `store` `strangers.rs` and `hallkeep` `strangers.rs` are new, `store` `changes.rs` shares how functions are found, and `access.rs` and `front_check.rs` look up in a person's line. The README, ADR 0007, and `rustix` in the workspace, for the limit on open files.
 
 **Left**
 
@@ -77,5 +93,6 @@ On a Mac that other builds kept busy (load 16 to 21), against the tests' Postgre
 - Behind a proxy that was not named, everyone is one address, and a stranger is in the way of all who are new to their browser. The log says so once.
 - One machine with many /64 networks counts as many.
 - With made-up keys from thousands of networks at once, a good key that is new to that copy can be told to come back in a second.
+- A proxy that takes `X-Forwarded-For` out because the visitor named it in `Connection` makes that visitor count as the proxy itself. Not tried with real proxies. It holds back no right key or secret.
 - When an app's wrong requests are over the limit of the log, the reference that the visitor is shown has no entry.
 - Whoever can read the database can find out by trying which IPv4 address a count is for: the hash has no secret in it. Counts go with the upkeep once they are over.

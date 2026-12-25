@@ -17,6 +17,7 @@ use crate::error::{Error, Result};
 use crate::manage::before;
 use crate::scope::{AsPerson, InOrganization, Mode, System, Tx};
 use crate::sessions::open_now;
+use crate::turns::Caller;
 
 impl From<FrontCheckFailure> for Error {
     fn from(why: FrontCheckFailure) -> Self {
@@ -165,10 +166,11 @@ impl FrontChecks for Store {
             .await
         };
         let (guarded, there) = tokio::try_join!(guarded, there)?;
-        let (Some(_), Some(whose)) = (&guarded, there) else {
+        let (Some(_), Some(whose), Some(cookie)) = (&guarded, there, cookie_hash) else {
             return Ok(guarded.map(|guarded| (guarded, None)));
         };
-        let (store, turn) = self.for_person(whose).await?;
+        let browser = Caller::with_cookie(cookie);
+        let (store, turn) = self.for_person(whose, browser).await?;
         let found = store.run(Mode::OneMoment, System::FindApp, |mut tx| async move {
             let guarded = tx.guarded(&[host.to_owned()]).await?.remove(host);
             // Without a cookie there is no person, and none has the id zero.

@@ -986,7 +986,8 @@ async fn one_who_is_signed_in_never_stops() -> bool {
     let copies = copies(&fixture, 2).await;
     let them = &fixture.a.shared;
     let mut cookies = Vec::new();
-    for _ in 0..10 {
+    // The last is in a browser of theirs that does nothing of the kind.
+    for _ in 0..11 {
         let (cookie, now) = (cookie(), OffsetDateTime::now_utc());
         let started = copies[0].start_session(them.person, SignedInBy::Passkey, cookie, now);
         started.await.unwrap().unwrap();
@@ -1016,13 +1017,20 @@ async fn one_who_is_signed_in_never_stops() -> bool {
             }
         });
     }
-    let good = compare(
-        "one who is signed in",
-        here,
-        &copies,
-        sleep(Duration::from_secs(3)),
-    )
-    .await;
+    let own = async {
+        let mut longest = Duration::ZERO;
+        for _ in 0..20 {
+            sleep(Duration::from_millis(100)).await;
+            let (started, now) = (Instant::now(), OffsetDateTime::now_utc());
+            let session = copies[0].session(cookies[10], now).await.unwrap().unwrap();
+            let decided = decide_access(&copies[0], person, app, None, session.id, now);
+            assert!(matches!(decided.await, Ok(Decision::Granted(_))));
+            longest = longest.max(started.elapsed());
+        }
+        println!("in another browser of theirs an app opens in {longest:?} at most");
+        assert!(longest < Duration::from_secs(1));
+    };
+    let good = compare("one who is signed in", here, &copies, own).await;
     done.store(true, Ordering::Relaxed);
     all.join_all().await;
     println!("they were let in {} times", asked.load(Ordering::Relaxed));

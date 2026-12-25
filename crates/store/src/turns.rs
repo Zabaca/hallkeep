@@ -72,6 +72,8 @@ pub(crate) enum Caller {
     },
     /// Someone who tries something where they signed in before.
     Person(PersonId),
+    /// One of the browsers or apps in which a person is signed in, by its session.
+    SignedIn(Uuid),
     /// Whoever sent a key that is being looked up. Those are looked up before more are counted.
     Unknown,
     /// Anybody from one network, by its hash.
@@ -88,6 +90,11 @@ impl From<&Acting> for Caller {
 }
 
 impl Caller {
+    pub fn with_cookie(hash: [u8; 32]) -> Self {
+        let (half, _) = hash.split_at(16);
+        Self::SignedIn(Uuid::from_slice(half).unwrap_or_default())
+    }
+
     pub fn key(id: KeyId, role: Role) -> Self {
         Self::Acting {
             through: Through::Key(id),
@@ -98,7 +105,7 @@ impl Caller {
     fn rank(self) -> (Option<Role>, bool) {
         match self {
             Self::Acting { through, role } => (Some(role), !matches!(through, Through::Key(_))),
-            Self::Person(_) | Self::Unknown => (None, true),
+            Self::Person(_) | Self::SignedIn(_) | Self::Unknown => (None, true),
             Self::Network(_) => (None, false),
         }
     }

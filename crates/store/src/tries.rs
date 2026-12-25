@@ -826,6 +826,17 @@ mod tests {
         good
     }
 
+    /// Waits for what somebody else does.
+    async fn until(is_so: impl AsyncFn() -> bool) {
+        for _ in 0..3000 {
+            if is_so().await {
+                return;
+            }
+            sleep(Pause::from_millis(10)).await;
+        }
+        panic!("it did not come to that");
+    }
+
     #[tokio::test]
     async fn of_50_at_once_over_two_copies_only_so_many_are_looked_at() {
         let fixture = Fixture::create().await;
@@ -1135,7 +1146,9 @@ mod tests {
         while let Ok(tx) = hurried.begin(System::Upkeep).await {
             taken.push(tx);
         }
-        assert_eq!(hurried.note_refused().await, Err(Error::Busy));
+        for _ in 0..3 {
+            assert_eq!(hurried.note_refused().await, Err(Error::Busy));
+        }
         drop(taken);
         assert_eq!(store.note_refused().await, Ok(()));
         assert_eq!(store.note_refused().await, Ok(()));
@@ -1272,9 +1285,8 @@ mod tests {
         // The count is put right when there is one again: for the one, and for the whole network.
         let database = &fixture.database;
         let one = "SELECT count(*) FROM tries WHERE kind = 'password' AND held_until = '-infinity'";
-        while database.value(one).await != "0" || database.value(network).await == before {
-            sleep(Pause::from_millis(10)).await;
-        }
+        until(async || database.value(one).await == "0" && database.value(network).await != before)
+            .await;
     }
 
     /// Whatever became of those who should have counted it, whoever tries is told something.
@@ -1361,9 +1373,7 @@ mod tests {
             .value("SELECT count(*) FROM public.written");
         let written: u32 = written.await.parse().unwrap();
         assert!(written < 50, "{written}");
-        while !store.memory.lock().together.is_empty() {
-            sleep(Pause::from_millis(10)).await;
-        }
+        until(async || store.memory.lock().together.is_empty()).await;
         // All of them were given back.
         let office = Attempt {
             what: Try::SignInBegun,

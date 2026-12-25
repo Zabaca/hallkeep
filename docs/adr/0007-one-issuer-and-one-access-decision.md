@@ -39,7 +39,7 @@ Nine login servers published 309 security advisories in three years. The largest
 
 ## Amended 2026-12-24: what is remembered of limits on tries
 
-"Lockout and access are never cached" holds for access without exception. Of the limits on tries (ticket 10b) each copy of the program remembers two things, because asking the database about each of a million refusals would be the way to make Hallkeep slow:
+"Lockout and access are never cached" holds for access without exception. Of the limits on tries (ticket 10b) each copy of the program remembers one thing, because asking the database about each of a million refusals would be the way to make Hallkeep slow:
 
 - **That something has to wait,** for ten seconds at most. So someone whom another copy has let off meanwhile can be told to wait for up to ten seconds more. That something may be tried is asked of the database each time.
-- **That a key worked,** for five minutes, and only so that it is not counted as a made-up one. Whether it still opens anything is looked up with each request, and one that does not is counted again from then on.
+- **A secret that Hallkeep made is not among it:** a key, the secret of an app, the key of a proxy. Nobody guesses one, so it is looked at first, each time, and only a wrong one is counted (amended 2026-12-25). So a right one is never held back by what others send from the same address.

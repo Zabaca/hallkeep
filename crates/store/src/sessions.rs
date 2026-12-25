@@ -11,6 +11,7 @@ use uuid::Uuid;
 use crate::Store;
 use crate::error::{Error, Result};
 use crate::scope::{AsPerson, Question, System, Tx};
+use crate::turns::Caller;
 
 impl Sessions for Store {
     async fn start_session(
@@ -79,7 +80,9 @@ impl Sessions for Store {
         let Some(whose) = self.whose(cookie_hash).await? else {
             return Ok(None);
         };
-        let (store, turn) = self.for_person(whose).await?;
+        let (store, turn) = self
+            .for_person(whose, Caller::with_cookie(cookie_hash))
+            .await?;
         let found = store.system(System::FindSession, |mut tx| async move {
             let found: Option<(Uuid, Uuid)> =
                 sqlx::query_as("SELECT id, person_id FROM sessions WHERE cookie_hash = $1")

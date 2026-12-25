@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use hallkeep_core::{
     AppId, AppSessionId, ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp,
     Connections, Event, Granted, Mention, NewCode, OrganizationId, PersonId, Profile, RequestId,
+    SessionId,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -15,6 +16,7 @@ use uuid::Uuid;
 use crate::Store;
 use crate::error::{Error, Result};
 use crate::scope::{AsPerson, InOrganization, System, Tx};
+use crate::turns::Caller;
 
 impl Store {
     async fn connected_apps(self, ids: Vec<String>) -> Result<HashMap<String, ConnectedApp>> {
@@ -96,7 +98,9 @@ impl Connections for Store {
         now: OffsetDateTime,
     ) -> Result<CodeIssued> {
         let granted = &granted;
-        let (store, turn) = self.for_person(granted.person()).await?;
+        let session = granted.session().map(SessionId::as_uuid);
+        let browser = Caller::SignedIn(session.unwrap_or_default());
+        let (store, turn) = self.for_person(granted.person(), browser).await?;
         let issued = store.as_person(granted.person(), |mut tx| async move {
             // First what can turn out to be over, so that nothing has to be taken back.
             if !tx.holds_session(granted).await? {
