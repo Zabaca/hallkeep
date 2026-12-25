@@ -7,8 +7,8 @@ Rewritten by the lead at each step. Git wins where they disagree.
 | Ticket | Branch | Worktree | Agent | State |
 |---|---|---|---|---|
 | 10b | `10b-limits`, PR 19 | `../hallkeep-wt/10b` | hk-b10b; two reviewers | CI |
-| 11 | `11-oidc-complete`, PR 18 | `../hallkeep-wt/11` | hk-b11; two reviewers (it decides what a sign-out ends) | CI |
-| 14 | `14-organization-api`, PR 16 | `../hallkeep-wt/14` | hk-b14; two reviewers (roles) | CI |
+| 11 | `11-oidc-complete`, PR 18 | `../hallkeep-wt/11` | hk-b11, also asked for a claim `organization` (which one the person came through; 15 may need it as a header); two reviewers (it decides what a sign-out ends) | CI |
+| 14 | `14-organization-api`, PR 16 at dbd9089 | `../hallkeep-wt/14` | built by hk-b14, green; hk-r14-1 reads roles and rules, hk-r14-2 the walls | review |
 | 15 | `15-front-check`, PR 17 | `../hallkeep-wt/15` | hk-b15, first fix round. Review 1 (outside): merge. Review 2 (inside): hold, another organization got in through an app's own proxy when a front check is known by network only. Decided: a proxy always has a key. Then hk-r15-2 looks again | fixing |
 
 **Next:** review each as it comes, merge one at a time, and tell the others that main moved. Whoever merges second makes `openapi.json` and `schema.ts` again. 11 takes its "Not yet" sentences out of two files that 14 owns. 15 and 10b together: whoever goes second adds `session: None` in `of_a_proxy` (`crates/front-check/src/lib.rs`), which git does not flag, and keeps the rows of both in `docs/refusals.md`. Second wave: 12, 13, 16, 17; then 18 and 15b. 22 to 24 build on 21 and on those routes. The kit is at 143 KB of its 150 (`console/scripts/size.ts`): what one area alone needs is loaded with that area. All specs to the end are written; a spec is brought up to date before its builder starts.
