@@ -203,7 +203,8 @@ impl Connections for Store {
         event: &Event,
         reference: &str,
     ) -> Result<()> {
-        if !self.memory.is_noted(owner, OffsetDateTime::now_utc()) {
+        let now = OffsetDateTime::now_utc();
+        if !self.memory.is_noted(owner, person, now) {
             return Ok(());
         }
         let Some(owner) = owner else {

@@ -166,8 +166,9 @@ struct Remembered {
     /// How many tries of a secret were counted of which nobody has said how they went.
     open: HashMap<Count, u32>,
     refused: HashMap<&'static str, u32>,
-    /// Until when what is noted of requests that were refused is used up, by whose app it was.
-    noted: HashMap<Option<OrganizationId>, OffsetDateTime>,
+    /// Until when what is noted of requests that were refused is used up, by whose app it was and who
+    /// was signed in. All strangers are one, so they use up nobody else's.
+    noted: HashMap<(Option<OrganizationId>, Option<PersonId>), OffsetDateTime>,
     /// What waits to be counted together. It is there for as long as someone sees to it.
     together: HashMap<Count, Waiting>,
 }
@@ -231,10 +232,15 @@ impl Memory {
     }
 
     /// Whether a request of an app that was refused gets an entry of its own. If not, it is counted.
-    pub fn is_noted(&self, owner: Option<OrganizationId>, now: OffsetDateTime) -> bool {
+    pub fn is_noted(
+        &self,
+        owner: Option<OrganizationId>,
+        person: Option<PersonId>,
+        now: OffsetDateTime,
+    ) -> bool {
         let remembered = &mut *self.lock();
         let at_first = now - NOTED.every * NOTED.at_once.saturating_sub(1);
-        let until = remembered.noted.entry(owner).or_insert(at_first);
+        let until = remembered.noted.entry((owner, person)).or_insert(at_first);
         if now < *until {
             remembered.count_refused("app_request");
             return false;
@@ -1072,15 +1078,18 @@ mod tests {
         let fixture = Fixture::create().await;
         let (store, start) = (&fixture.store, now());
         let owner = Some(fixture.a.organization);
-        let noted = |owner, at| {
+        let person = Some(fixture.a.member.person);
+        let noted = |owner, person, at| {
             (0..1000)
-                .filter(|_| store.memory.is_noted(owner, at))
+                .filter(|_| store.memory.is_noted(owner, person, at))
                 .count()
         };
-        assert_eq!(noted(None, start), 300);
-        assert_eq!(noted(owner, start), 300);
-        assert_eq!(noted(None, start + NOTED.every * 2), 2);
-        assert_eq!(noted(None, start + Duration::DAY), 300);
+        assert_eq!(noted(None, None, start), 300);
+        assert_eq!(noted(owner, None, start), 300);
+        // Strangers do not use up what is noted of someone who is signed in.
+        assert_eq!(noted(owner, person, start), 300);
+        assert_eq!(noted(None, None, start + NOTED.every * 2), 2);
+        assert_eq!(noted(None, None, start + Duration::DAY), 300);
         let event = Event::SessionEnded;
         let count = async || {
             let count = "SELECT count(*) FROM audit_log WHERE reference = 'one'";
@@ -1094,7 +1103,7 @@ mod tests {
         assert_eq!(count().await, "300");
         store.remove_expired().await.unwrap();
         let entry = "SELECT details->>'count' FROM audit_log WHERE kind = 'tries_refused'";
-        assert_eq!(fixture.database.value(entry).await, "3100");
+        assert_eq!(fixture.database.value(entry).await, "3800");
     }
 
     /// Those that come at once are one statement, and not one each.

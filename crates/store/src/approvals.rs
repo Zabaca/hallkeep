@@ -95,7 +95,11 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use hallkeep_core::{Made, Management, MembershipId, NewKey, decide_key};
+    use tokio::task::JoinSet;
 
     use super::*;
     use crate::error::Error;
@@ -165,5 +169,62 @@ mod tests {
         assert_eq!(working(b.organization).await, "1");
         let noted = "SELECT count(*) FROM audit_log WHERE kind = 'key_ended'";
         assert_eq!(fixture.database.value(noted).await, "5");
+    }
+
+    /// Whoever has stolen a key makes others with it, and more with those, while an owner ends them all.
+    #[tokio::test]
+    async fn no_new_key_slips_past_the_end_of_all() {
+        const THIEVES: u8 = 8;
+        const EACH: u8 = 20;
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let now = OffsetDateTime::now_utc();
+        let owner = Acting::operator(a.organization);
+        let key = move |thief: u8, number: u8| {
+            let mut hash = [200; 32];
+            [hash[0], hash[1]] = [thief, number];
+            NewKey {
+                agent: format!("thief-{thief}-{number}"),
+                role: Some(Role::Admin),
+                expires_at: now + time::Duration::DAY,
+                hash,
+                may_end_sooner: false,
+            }
+        };
+        let made = Arc::new(AtomicUsize::new(0));
+        let mut thieves = JoinSet::new();
+        for thief in 0..THIEVES {
+            let stolen = key(thief, 0);
+            store.add_key(&owner, &stolen, None, now).await.unwrap();
+            let (store, made) = (store.clone(), made.clone());
+            thieves.spawn(async move {
+                let mut with = stolen.hash;
+                for number in 1..=EACH {
+                    let Ok(by) = decide_key(&store, with, now).await.unwrap() else {
+                        return true;
+                    };
+                    let new = key(thief, number);
+                    match store.add_key(&by, &new, None, now).await {
+                        Ok(_) => made.fetch_add(1, Ordering::Relaxed),
+                        Err(Error::NotAllowed(_)) => return true,
+                        Err(error) => panic!("{error}"),
+                    };
+                    with = new.hash;
+                }
+                false
+            });
+        }
+        while made.load(Ordering::Relaxed) < 10 {
+            tokio::task::yield_now().await;
+        }
+        let ended = store.end_keys(&owner, KeysOf::Organization, now).await;
+        assert!(ended.unwrap().len() >= 10 + usize::from(THIEVES));
+        // Each of them was in the middle of it.
+        assert!(thieves.join_all().await.into_iter().all(|refused| refused));
+        let working = format!(
+            "SELECT count(*) FROM keys WHERE ended_at IS NULL AND organization_id = '{}'",
+            a.organization
+        );
+        assert_eq!(fixture.database.value(working).await, "0");
     }
 }
