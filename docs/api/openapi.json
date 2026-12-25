@@ -2620,14 +2620,14 @@
             "type": "string"
           },
           "effects": {
-            "description": "What that means for who can open which app in this organization. A note names the others that an\napp is open to, when they lose it too.",
+            "description": "What that means for who can open which app in this organization. A note names the others that an\napp is open to, when they lose or gain it too.",
             "items": {
               "$ref": "#/components/schemas/EffectShown"
             },
             "type": "array"
           },
           "empty": {
-            "description": "Whether the organization is as the file says already.",
+            "description": "Whether the organization is as the file says already: nothing changes, and no setting of the file is\namong what is `left`. There can be more than the file names, which is in `left` too.",
             "example": false,
             "type": "boolean"
           },

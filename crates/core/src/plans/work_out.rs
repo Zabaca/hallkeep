@@ -9,9 +9,9 @@ use super::opens::openers;
 use super::{
     About, AppMade, AppThere, At, Does, Effect, Elsewhere, FrontCheckThere, GrantThere, GroupThere,
     KeyThere, Kind, MOST_NAMED, MOST_WAYS, Mark, Misfit, Misfits, OwnApp, People, PlanEntry,
-    PlanFailure, PlanFault, Planned, Setup, Spot, Step, Tells, Wanted, WantedAccess, WantedApp,
-    WantedAppRole, WantedFrontCheck, WantedGroup, WantedOpenedApp, WantedOrganization, WantedRole,
-    WantedRules, Who,
+    PlanFailure, PlanFault, Planned, Setup, Spot, Step, Tells, There, Wanted, WantedAccess,
+    WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedOpenedApp, WantedOrganization,
+    WantedRole, WantedRules, Who,
 };
 use crate::{
     AccessId, App, AppChange, AppId, AppRole, AppRoleChange, AppRow, Change, FrontCheck,
@@ -261,7 +261,11 @@ impl Work<'_> {
                 self.fault(spot, at, Misfit::SetByFile(file));
             }
             Some(file) if *file == self.wanted.file => {}
-            _ => self.tells.takes_up += 1,
+            Some(file) => {
+                let from = (file.clone(), 0);
+                self.tells.takes_from.get_or_insert(from).1 += 1;
+            }
+            None => self.tells.takes_up += 1,
         }
         self.marks.insert(mark);
     }
@@ -612,7 +616,6 @@ impl Work<'_> {
         let at = place_of_app(name);
         let entry = entry(Does::Remove, Kind::App, at, name, title);
         if self.is_removed(Mark::App(id), Step::RemoveApp(id), entry) {
-            self.gone_elsewhere(id, None);
             self.is.apps.remove(&id);
         }
     }
@@ -648,23 +651,83 @@ impl Work<'_> {
         }
     }
 
-    /// Says that others lose this app, or this role in it, when it is open to any.
-    fn gone_elsewhere(&mut self, id: AppId, role: Option<&str>) {
-        let Some(there) = self.was.apps.get(&id) else {
-            return;
-        };
-        let open_to = there.own.as_ref().map_or(&[][..], |own| &own.open_to);
-        if open_to.is_empty() {
-            return;
+    /// Says what all of it means for the people of the others that an app is open to.
+    fn elsewhere(&mut self) {
+        let mut changes = Vec::new();
+        for step in &self.steps {
+            let Some((id, what)) = self.means_elsewhere(step) else {
+                continue;
+            };
+            let Some(there) = self.was.apps.get(&id) else {
+                continue;
+            };
+            let open_to = there.own.as_ref().map_or(&[][..], |own| &own.open_to);
+            if open_to.is_empty() {
+                continue;
+            }
+            let first = open_to.iter().take(MOST_NAMED);
+            let one = Elsewhere {
+                name: there.row.name.name.clone(),
+                title: there.row.name.title.clone(),
+                what,
+                count: open_to.len(),
+                first: first.map(|one| one.title.clone()).collect(),
+            };
+            if one.what == There::SignInChanges {
+                changes.push(one);
+            } else {
+                self.tells.elsewhere.push(one);
+            }
         }
-        let first = open_to.iter().take(MOST_NAMED);
-        self.tells.elsewhere.push(Elsewhere {
-            name: there.row.name.name.clone(),
-            title: there.row.name.title.clone(),
-            role: role.map(str::to_owned),
-            count: open_to.len(),
-            first: first.map(|one| one.title.clone()).collect(),
-        });
+        // Once for each app, and not beside what says more.
+        let whole = |one: &Elsewhere| matches!(one.what, There::Lose | There::Gain);
+        let whole = self.tells.elsewhere.iter().filter(|one| whole(one));
+        let mut said: BTreeSet<_> = whole.map(|one| one.name.clone()).collect();
+        changes.retain(|one| said.insert(one.name.clone()));
+        self.tells.elsewhere.extend(changes);
+    }
+
+    /// Whoever adds a step says here what it gives or takes in the other organizations that have the app.
+    fn means_elsewhere(&self, step: &Step) -> Option<(AppId, There)> {
+        match step {
+            Step::RemoveApp(id) => Some((*id, There::Lose)),
+            Step::ChangeApp(id, change) => match change.enabled {
+                Some(false) => Some((*id, There::Lose)),
+                Some(true) => Some((*id, There::Gain)),
+                None => {
+                    let was = self.was.apps.get(id)?.own.as_ref()?;
+                    let is = self.is.apps.get(id)?.own.as_ref()?;
+                    (was.app.oidc != is.app.oidc).then_some((*id, There::SignInChanges))
+                }
+            },
+            Step::RemoveAppRole(id, role) => {
+                let role = self.was.apps.get(id)?.roles.get(role)?;
+                Some((*id, There::LoseRole(role.name.clone())))
+            }
+            Step::EndFrontCheck(id)
+            | Step::NewSecret(id, _)
+            | Step::ChangeFrontCheck(id, _)
+            | Step::AddFrontCheck(id, _)
+            | Step::NewProxyKey(id, _) => Some((*id, There::SignInChanges)),
+            // One that is new is open to nobody else yet. A role that is new was given to nobody, and
+            // whoever has one that gets another name keeps it.
+            Step::AddApp(..) | Step::AddAppRole(..) | Step::ChangeAppRole(..)
+            // Each organization gives access to its own people and groups alone, and has rules, roles and
+            // a log of its own.
+            | Step::ChangeSettings(_)
+            | Step::ShortenLog(_)
+            | Step::FreeOutsideIds(_)
+            | Step::AddGroup(..)
+            | Step::ChangeGroup(..)
+            | Step::AddMembers(..)
+            | Step::GiveAccess(..)
+            | Step::GiveRole(..)
+            | Step::TakeAccess(..)
+            | Step::TakeMembers(..)
+            | Step::RemoveGroup(_)
+            | Step::ChangeRules(_)
+            | Step::TakeRole(..) => None,
+        }
     }
 
     fn own(&mut self, id: AppId) -> Option<&mut OwnApp> {
@@ -999,9 +1062,6 @@ impl Work<'_> {
             };
             if becomes.enabled != app.enabled {
                 self.turned_off(id, !becomes.enabled);
-                if !becomes.enabled {
-                    self.gone_elsewhere(id, None);
-                }
             }
             if let Some(there) = self.is.apps.get_mut(&id) {
                 there.row.name.name.clone_from(&name);
@@ -1089,7 +1149,6 @@ impl Work<'_> {
             };
             self.goes(Step::RemoveAppRole(id, was.id), entry);
             if self.wanted.allow_remove {
-                self.gone_elsewhere(id, Some(&was.name));
                 gone.insert(was.id);
             }
         }
@@ -1679,6 +1738,7 @@ impl Work<'_> {
         if self.said > MOST_SAID {
             return Err(PlanFailure::TooMuch);
         }
+        self.elsewhere();
         let ways = self.steps.iter().map(Step::ways).sum();
         if ways > MOST_WAYS {
             return Err(PlanFailure::TakesTooMuch(ways));

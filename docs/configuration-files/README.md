@@ -68,7 +68,7 @@ hallkeep new-secret app        # what an app shows: its client secret
 hallkeep new-secret proxy      # what the proxy before an app shows
 ```
 
-Give the same secret to the app, and all is ready the moment the plan is applied. Without a `secret` line a new app gets one that nobody knows; `hallkeep app new-secret NAME` then makes one and shows it. When the secret in the variable is another than before, the plan says that it changes, and the one before stops working when you apply it.
+Give the same secret to the app. A new one also needs its client id and the issuer, which nobody knows before: the answer to `hallkeep apply` has both, and once the app has them too, people can sign in to it. Without a `secret` line a new app gets one that nobody knows; `hallkeep app new-secret NAME` then makes one and shows it. When the secret in the variable is another than before, the plan says that it changes, and the one before stops working when you apply it.
 
 ## What a plan is worth
 
@@ -77,6 +77,7 @@ Give the same secret to the app, and all is ready the moment the plan is applied
 - All of it is done or nothing. If the answer to `apply` is lost, send it again: it says `plan_applied` if it was done.
 - Whether a host or an owner's way to sign in fits is known only when it is applied. It is refused then with the reason, and nothing is done.
 - Whoever ends a key, takes access or removes someone meanwhile goes first. A plan that is in the way of that makes room and answers `database_busy`: apply it again. Every other change in the organization waits until it is done. One that takes longer than 8 seconds is refused as `plan_too_long`: apply a part of the file first, without `--allow-remove`, and then the whole file under the same name. (200 new apps and 5000 people in 200 groups took about 2.5 seconds, and about 3 with a database that answers 4 milliseconds later.)
+- An app of yours can be open to other organizations. The plan says which of them lose it, can open it again because the file turns it on, or sign in to it in another way. It does not say how many people that is, since that is theirs to know.
 - Whoever loses an app by it is signed out of that app when it is applied, and the app is told if it has a `tell_sign_out_address`. Whoever still has the app in another way at the end stays signed in.
 - One plan takes away at most 1000 grants, places in groups, groups and roles in apps, taken together. A whole group counts once, however many are in it, and an app that goes does not count. More is refused as `plan_too_large`: leave a part of them in the file, plan and apply it, and take out the rest after that.
 - A file is at most 1 MiB. A few are worked on at a time, one for each caller and each organization. The others wait up to 5 seconds and are then told `plans_busy`: try again.

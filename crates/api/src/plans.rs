@@ -6,8 +6,8 @@ use std::time::Duration;
 use axum::http::{HeaderValue, Method};
 use hallkeep_config::{Faults, File, Kept, LONGEST, LONGEST_NAME, SecretKind, SecretRef};
 use hallkeep_core::{
-    AccessId, AppId, Effort, Failure, GroupId, MOST_WAYS, Permission, Plan, PlanEntry, PlanFailure,
-    PlanId, Pointed, Ref, Role, Thing, Wanted,
+    AccessId, AppId, Does, Effort, Failure, GroupId, Kind, MOST_WAYS, Permission, Plan, PlanEntry,
+    PlanFailure, PlanId, Pointed, Ref, Role, Thing, Wanted,
 };
 use hallkeep_keys::{RandomToken, TokenKind};
 use serde::Serialize;
@@ -139,7 +139,8 @@ pub struct PlanShown {
     /// What the file is called.
     #[schema(example = "hallkeep.toml")]
     file: String,
-    /// Whether the organization is as the file says already.
+    /// Whether the organization is as the file says already: nothing changes, and no setting of the file is
+    /// among what is `left`. There can be more than the file names, which is in `left` too.
     #[schema(example = false)]
     empty: bool,
     /// Whether it takes something away from someone, or stops something that works.
@@ -162,7 +163,7 @@ pub struct PlanShown {
     /// All that it does.
     changes: Vec<PlannedChange>,
     /// What that means for who can open which app in this organization. A note names the others that an
-    /// app is open to, when they lose it too.
+    /// app is open to, when they lose or gain it too.
     effects: Vec<EffectShown>,
     /// What stays as it is, and is only done with `allow_remove`.
     left: Vec<PlannedChange>,
@@ -334,7 +335,7 @@ impl From<hallkeep_core::Effect> for EffectShown {
 }
 
 impl PlanShown {
-    fn of(plan: Plan, issuer: &str) -> Self {
+    fn of(plan: Plan, issuer: &str, asked_by: Role) -> Self {
         let tells = plan.tells;
         let needs = if tells.needs_owner {
             Role::Owner
@@ -350,14 +351,44 @@ impl PlanShown {
                 "Whoever changes one of them elsewhere is told so, and the next plan of the file changes back what the file says otherwise.",
             ));
         }
-        if !tells.left.is_empty() {
-            let things = words::count(tells.left.len(), "thing is", "things are");
+        if let Some((from, count)) = &tells.takes_from {
+            let things = words::count(*count, "thing", "things");
             notes.push(Note::new(
-                "not_removed",
-                format!("{things} otherwise than the file has it, or not in it any more, and would be taken away. That stays as it is, and each plan of the file says so again."),
-                "To take it away, make the plan again with \"allow_remove\", now or after this was applied. Or put it into the file. To keep what the file does not name any more, without this file, use \"let_go\".",
+                "file_takes_over",
+                format!("The file sets {things} from now on that the file {} set before.", words::quoted(from)),
+                "Once this was applied, the file before sets nothing of that any more. Do not plan it again.",
             ));
         }
+        // A setting that the file has otherwise is a shorter log, and all else is there beyond the file.
+        let (undone, beyond): (Vec<_>, Vec<_>) = tells
+            .left
+            .iter()
+            .partition(|entry| entry.does == Does::Change);
+        if !beyond.is_empty() {
+            let things = words::count(beyond.len(), "thing is", "things are");
+            // Only that is let go of, and not whoever is in a list beside those the file names.
+            let whole = |entry: &&PlanEntry| {
+                matches!(entry.kind, Kind::Group | Kind::App | Kind::FrontCheck)
+            };
+            let let_go = if beyond.iter().any(whole) {
+                " To keep the groups, apps and front checks that the file does not name any more, without this file, use \"let_go\"."
+            } else {
+                ""
+            };
+            notes.push(Note::new(
+                "not_removed",
+                format!("{things} there and not in the file. That stays as it is, and each plan of the file says so again."),
+                format!("To take it away, make the plan again with \"allow_remove\", now or after this was applied. Or put it into the file.{let_go}"),
+            ));
+        }
+        if !undone.is_empty() {
+            notes.push(Note::new(
+                "log_not_shortened",
+                "The file has the audit log kept for less time than it is now. That is not done yet, because what is older would go for good.",
+                "To shorten it, make the plan again with \"allow_remove\". Or give the longer time in the file.",
+            ));
+        }
+        let empty = tells.changes.is_empty() && undone.is_empty();
         if !tells.lets_go.is_empty() {
             notes.push(Note::new(
                 "file_lets_go",
@@ -369,13 +400,7 @@ impl PlanShown {
             ));
         }
         notes.extend(beforehand::warnings(&tells.changes));
-        for lost in &tells.elsewhere {
-            notes.push(Note::new(
-                "other_organizations_lose",
-                words::of_elsewhere(lost),
-                "How many they are is theirs to know. Tell someone in each beforehand, so that they can say what they need.",
-            ));
-        }
+        notes.extend(tells.elsewhere.iter().map(words::of_elsewhere));
         let of_rules = |entry: &PlanEntry| entry.kind == hallkeep_core::Kind::SignInRules;
         if tells.changes.iter().any(of_rules) {
             notes.push(Note::new(
@@ -409,7 +434,7 @@ impl PlanShown {
                 ),
             ));
         }
-        if tells.needs_owner && plan.applied_at.is_none() {
+        if tells.needs_owner && plan.applied_at.is_none() && asked_by != Role::Owner {
             notes.push(Note::new(
                 "owner_needed",
                 "Something in this only an owner may do.",
@@ -452,7 +477,7 @@ impl PlanShown {
         Self {
             id: plan.id.as_uuid(),
             file: plan.file,
-            empty: tells.changes.is_empty(),
+            empty,
             takes_away: tells.takes_away,
             needs_role: needs.as_str(),
             created_at: plan.created_at,
@@ -695,7 +720,8 @@ fn first_of(places: &[String]) -> String {
 /// A plan as it is shown. It can name everyone in the organization, so this too is done apart.
 async fn shown<S>(place: Place, call: &Call<S>, plan: Plan) -> Result<Answer, Problem> {
     let (organization, issuer) = (call.organization().to_owned(), call.issuer.clone());
-    let show = move || PlanShown::of(plan, &issuer).answer(&organization);
+    let asked_by = call.by.role();
+    let show = move || PlanShown::of(plan, &issuer, asked_by).answer(&organization);
     Ok(desk::apart(place, show).await?.1)
 }
 

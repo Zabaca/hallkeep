@@ -1243,7 +1243,27 @@ proxy_key = { file = \"proxy.key\" }
         .types(&format!("export {whole}"))
         .bad(7, "file_not_made");
     let said = agent.types(&format!("plan {whole} --takes-over hallkeep.toml"));
-    assert!(said.good().contains("There is nothing to change."));
+    let said = said.good();
+    for part in [
+        "There is nothing to change.",
+        "that the file \"hallkeep.toml\" set before",
+        "apply it all the same",
+    ] {
+        assert!(said.contains(part), "{part}\n{said}");
+    }
+
+    // A log for less time than now is asked for and not there, so nothing says that it is.
+    let shorter = agent.home.path().join("shorter.toml");
+    std::fs::write(&shorter, "[organization]\naudit_kept_days = 60\n").unwrap();
+    let shorter = format!("plan {} --takes-over hallkeep.toml", shorter.display());
+    let said = agent.types(&shorter).good();
+    for part in [
+        "The organization is not as shorter.toml says, and this plan changes nothing.",
+        "Not done without --allow-remove:",
+        "To shorten it, make the plan again with \"--allow-remove\".",
+    ] {
+        assert!(said.contains(part), "{part}\n{said}");
+    }
     let printed = agent.types("export").good();
     let written = std::fs::read_to_string(&whole).unwrap();
     assert_eq!(printed.trim(), written.trim());

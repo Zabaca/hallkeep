@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use hallkeep_config::write;
-use hallkeep_core::{Setup, Wanted};
+use hallkeep_core::{AppId, AppThere, Setup, There, Wanted};
 use proptest::prelude::*;
 
 use crate::model::*;
@@ -225,6 +225,17 @@ fn shown(setup: &Setup) -> String {
     write(setup)
 }
 
+/// All that has to do with signing in to an app, beside who may.
+fn signs_in_by(there: &AppThere) -> String {
+    let own = there.own.as_ref().unwrap();
+    let front_check = own.front_check.as_ref().map(|there| {
+        let check = &there.check;
+        let from = (&check.proxy_networks, check.refuse_sent_headers);
+        (&check.host, from, there.proxy_key)
+    });
+    format!("{:?} {:?} {front_check:?}", own.app.oidc, own.secret)
+}
+
 /// Whether an app is on. Nobody loses one that is off, though the access to it goes.
 fn is_on(is: &Setup, name: &str) -> bool {
     let mut apps = is.apps.values();
@@ -334,9 +345,10 @@ proptest! {
         }
     }
 
-    /// What others lose is said, with what they are called, and only then.
+    /// What others lose and gain is said, and that they sign in in another way, with what they are called,
+    /// and only then.
     #[test]
-    fn what_others_lose_is_said(
+    fn what_it_means_for_others_is_said(
         first in prop::collection::vec(any::<u8>(), 150),
         last in prop::collection::vec(any::<u8>(), 150),
         open in prop::collection::vec(any::<bool>(), 8),
@@ -357,13 +369,29 @@ proptest! {
             let Ok(planned) = try_plan(&was, &wanted) else { continue };
             let is = apply(&was, &wanted);
             for other in &others {
-                let lost: BTreeSet<_> = other.loses(&was, &is).iter()
-                    .map(|app| was.apps[app].row.name.name.clone()).collect();
-                let said: BTreeSet<_> = planned.tells.elsewhere.iter()
-                    .filter(|one| one.first.contains(&other.title) && is_on(&was, &one.name))
-                    .map(|one| one.name.clone()).collect();
-                prop_assert_eq!(&said, &lost, "{}\n{}", other.title, text);
+                let named = |apps: BTreeSet<AppId>| -> BTreeSet<String> {
+                    apps.iter().map(|app| was.apps[app].row.name.name.clone()).collect()
+                };
+                let said = |of: fn(&There) -> bool| -> BTreeSet<String> {
+                    let all = planned.tells.elsewhere.iter();
+                    let all = all.filter(|one| one.first.contains(&other.title) && of(&one.what));
+                    all.map(|one| one.name.clone()).collect()
+                };
+                let lost = named(other.loses(&was, &is));
+                let mut lose = said(|what| matches!(what, There::Lose | There::LoseRole(_)));
+                lose.retain(|name| is_on(&was, name));
+                prop_assert_eq!(&lose, &lost, "{}\n{}", other.title, text);
                 prop_assert!(lost.is_empty() || planned.tells.takes_away);
+                let gain = said(|what| *what == There::Gain);
+                prop_assert_eq!(gain, named(other.gains(&was, &is)), "{}\n{}", other.title, text);
+                let there = other.access.iter().map(|(app, ..)| *app);
+                let other_way = there.filter(|app| {
+                    let now = is.apps.get(app);
+                    now.is_some_and(|now| signs_in_by(now) != signs_in_by(&was.apps[app]))
+                });
+                let whole = said(|what| matches!(what, There::Lose | There::Gain));
+                let other_way = &named(other_way.collect()) - &whole;
+                prop_assert_eq!(said(|what| *what == There::SignInChanges), other_way, "{}", text);
             }
         }
     }

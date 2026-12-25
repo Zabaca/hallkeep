@@ -357,7 +357,7 @@ fn each_change_is_told_with_what_it_means_for_people() {
 
 /// An app can be open to other organizations, whose people nobody here can count.
 #[test]
-fn what_others_lose_is_said_with_their_names() {
+fn what_it_means_for_others_is_said_with_their_names() {
     let mut was = small();
     let wiki = was
         .apps
@@ -373,18 +373,18 @@ fn what_others_lose_is_said_with_their_names() {
         .collect();
     let said = |wanted: &Wanted| {
         let tells = plan(&was, wanted).tells;
-        assert!(tells.takes_away || tells.elsewhere.is_empty());
         let said = tells.elsewhere.into_iter();
-        let said = said.map(|one| (one.name, one.role, one.count, one.first.len()));
+        let said = said.map(|one| (one.name, one.what, one.count, one.first.len()));
         said.collect::<Vec<_>>()
     };
-    let whole = [("wiki".to_owned(), None, 25, 20)];
+    let whole = [("wiki".to_owned(), There::Lose, 25, 20)];
     let off = with("title = \"Wiki\"", "title = \"Wiki\"\nenabled = false");
     assert_eq!(said(&wanted(&off)), whole);
     let without = SMALL.split("[apps.wiki]").next().unwrap();
     assert_eq!(said(&removing(without)), whole);
     let no_admin = with("admin = \"Admin\", ", "").replace(", role = \"admin\"", "");
-    let role = [("wiki".to_owned(), Some("admin".to_owned()), 25, 20)];
+    let role = There::LoseRole("admin".to_owned());
+    let role = [("wiki".to_owned(), role, 25, 20)];
     assert_eq!(said(&removing(&no_admin)), role);
     // Nothing goes, or it is open to nobody else.
     assert_eq!(said(&wanted(&no_admin)), []);
@@ -393,6 +393,31 @@ fn what_others_lose_is_said_with_their_names() {
         said(&removing(&with("access = [\"ops\"]", "enabled = false"))),
         []
     );
+    // It is off, and the file turns it on.
+    let on = with("title = \"Wiki\"", "title = \"Wiki\"\nenabled = true");
+    assert_eq!(said(&wanted(&on)), []);
+    let wiki = was.apps.values_mut();
+    let wiki = { wiki }.find(|one| one.row.name.name == "wiki").unwrap();
+    wiki.own.as_mut().unwrap().app.enabled = false;
+    wiki.row.disabled_at = Some(time::OffsetDateTime::UNIX_EPOCH);
+    let tells = plan(&was, &wanted(&on)).tells;
+    let [there] = &tells.elsewhere[..] else {
+        panic!("{tells:?}");
+    };
+    assert_eq!((&there.what, there.count), (&There::Gain, 25));
+    assert!(!tells.takes_away);
+    // The proxy before it shows another key.
+    let mut was = small();
+    let docs = was.apps.values_mut();
+    let docs = { docs }.find(|one| one.row.name.name == "docs").unwrap();
+    docs.own.as_mut().unwrap().open_to.push(Mention {
+        id: OrganizationId::from_uuid(uuid::Uuid::from_u128(1000)),
+        name: "other".to_owned(),
+        title: "Other".to_owned(),
+    });
+    let tells = plan(&was, &wanted(&with("\"DOCS\"", "\"NEW\""))).tells;
+    let said: Vec<_> = tells.elsewhere.iter().map(|one| &one.what).collect();
+    assert_eq!(said, [&There::SignInChanges]);
 }
 
 fn own(lines: &[&str]) -> Vec<String> {
@@ -752,7 +777,8 @@ fn two_files_cannot_set_one_thing() {
         ..other(&format!("{SMALL}{new}"))
     };
     let tells = plan(&is, &follows).tells;
-    assert_eq!((tells.is_empty(), tells.takes_up), (true, 5));
+    assert_eq!((tells.is_empty(), tells.takes_up), (true, 0));
+    assert_eq!(tells.takes_from, Some(("a.toml".to_owned(), 5)));
     assert!(
         apply(&is, &follows)
             .marks

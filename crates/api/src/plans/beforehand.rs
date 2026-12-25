@@ -64,9 +64,9 @@ const WARNINGS: [Warning; 12] = [
         },
         detail: [
             "Apps are told the new name of a role from the next sign-in on: ",
-            ".",
+            ". Another file or a command that uses the old one does not find it any more, also in other organizations that the app is open to.",
         ],
-        fix: "Give the role the same name in the settings of the app itself.",
+        fix: "Give the role the same name in the settings of the app itself and in the other files, and tell the other organizations.",
     },
     Warning {
         code: "redirect_address_goes",

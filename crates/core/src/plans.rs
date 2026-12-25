@@ -535,15 +535,27 @@ pub struct Effect {
     pub other_roles: People,
 }
 
-/// What others lose with an app of this organization, or with a role in it. How many they are is
-/// theirs to know.
+/// What a plan does to the people of other organizations that an app of this one is open to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum There {
+    Lose,
+    /// What they have with this role in it.
+    LoseRole(String),
+    /// Whoever was given access there can open it from then on, and could not. It is giving access, as
+    /// [`Effect::gain`] is.
+    Gain,
+    /// They sign in to it in another way, or not until the app or its proxy was changed too.
+    SignInChanges,
+}
+
+/// That, for one app. How many they are is theirs to know.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Elsewhere {
     /// The app.
     pub name: String,
     pub title: String,
-    /// The role that goes, when it is not the whole app.
-    pub role: Option<String>,
+    pub what: There,
     /// How many organizations it is open to, and the titles of the first of them.
     pub count: usize,
     pub first: Vec<String>,
@@ -576,13 +588,16 @@ pub struct Planned {
 pub struct Tells {
     pub changes: Vec<PlanEntry>,
     pub effects: Vec<Effect>,
-    /// The same for other organizations, of what it takes from them.
+    /// The same for other organizations.
     #[serde(default)]
     pub elsewhere: Vec<Elsewhere>,
     /// What would go if removing were allowed, and stays. The file goes on setting it.
     pub left: Vec<PlanEntry>,
     /// How many things the file sets that no file set until now.
     pub takes_up: usize,
+    /// The file that this one takes the place of, and how many things it set that this one sets now.
+    #[serde(default)]
+    pub takes_from: Option<(String, usize)>,
     /// What the file set before and does not name, which no file sets from then on.
     pub lets_go: Vec<String>,
     /// Keys that do less from then on, because whoever they go back to loses a role.

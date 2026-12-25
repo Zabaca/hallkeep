@@ -62,7 +62,7 @@ The last three are with 11, and with 49,800 admissions: everybody had opened all
 - What a plan costs is counted in steps and bytes and not in seconds (`crates/config/tests/plans/size.rs`), and people are let in while as many files as can be are worked on.
 - The program itself, with one thread that answers: between the last byte of a file and its answer others are answered. When the file is read on that thread instead, it is 1, in six runs; as it is, 127 and more, and with every processor taken by something else at least 47. The test asks for more than 10.
 - Ten plans that take access away in different ways, two ways in of one person at once among them: who is signed out, and what the app is told. A sign-in that is under way while its way in goes.
-- What other organizations lose with an app or a role, for random organizations that it is open to.
+- What other organizations lose and gain with an app or a role, and when their people sign in to it in another way, for random organizations that it is open to.
 - By hand as an agent with the help and the guide alone: four apps, three groups, rules. What stopped me is mended: a fault for each usual wrong guess (`redirect_uris`, `group =`, `env =`, one address without a list), and notes for a new app that nobody can open or whose secret nobody knows.
 
 **Decided here**
@@ -74,6 +74,8 @@ The last three are with 11, and with 49,800 admissions: everybody had opened all
 - *The secrets are sent when planning,* and only their hashes kept. One that is the same as before is no change.
 - *An organization's short name* is not changed by a file. It says which one the file is for, and alone it marks nothing.
 - *What a plan warns of beforehand* is one table, `api/src/plans/beforehand.rs`: whatever the help of the same change by itself warns of. Keys that do less because their maker loses a role are named too, and a shorter audit log counts as taking away.
+- *What a step does in other organizations* is said by `means_elsewhere` in `core/src/plans/work_out.rs`, which names every step, so a new one does not build until it is answered there. An app that goes, is turned off or loses a role takes something there; one that is turned on gives (`other_organizations_gain`); a new secret, address or front check changes how they sign in (`other_organizations_sign_in`). Groups, access, roles and rules reach the organization's own people only.
+- *A file that asks for a shorter log* and may not have it is not `empty`, though its plan changes nothing.
 - *Work has a limit.* A plan is worked on away from the threads that answer requests, for 4 s at most: 2 at once are made and 4 applied, one for each caller and each organization. A file is at most 1 MiB, and 100 faults are told.
 - *One plan takes away at most 1000* grants, places in groups, groups and roles in apps. Each holds a lock until the plan is done, so that nobody comes in by it meanwhile, and Postgres has some 6,400 for everybody unless it is set otherwise. They go one after the other inside the database, because someone with two ways in is out only with the second, and in the order in which a sign-in looks at them, so that the two do not wait for each other.
 - *When it cannot be found out which file sets something,* the change is made all the same, without the warning.
@@ -81,6 +83,6 @@ The last three are with 11, and with 49,800 admissions: everybody had opened all
 **Left**
 
 - **For 12, 13 and 17:** the walk fails for each setting you add, and says what to do. A route that changes what a file sets also goes into `pointed` in `api/src/plans.rs`; `whoever_changes_what_a_file_sets_is_told` fails until it does. Mail is not in a file yet, since there is nothing to set.
-- **For 17:** a key for named apps only, or one that only reads, has to be judged in `Work::step` as well, where the steps' permissions are. A change that waits for approval should be the plan as a whole.
+- **For 17:** a key for named apps only, or one that only reads, has to be judged in `Work::step` as well, where the steps' permissions are. A change that waits for approval should be the plan as a whole. Turning on an app that is open to others gives access in those too: it is no `Effect`, but `There::Gain` in `Tells::elsewhere`. Count it wherever the gains of a plan count, for an approval as for what a key may do.
 - What only the database knows, such as a host that another organization has, or whether an owner has the means that new rules ask for, is said when the plan is applied and not before.
 - Changing or removing hundreds of things in one plan is still a trip or more for each. With a database 4 ms away, a change to each of 200 apps with a role in them comes close to the 8 s. The refusal says to apply a part first.

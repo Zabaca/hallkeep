@@ -410,8 +410,10 @@ fn planned(plan: &Value) -> String {
     let (id, file) = (text(plan, "/id"), text(plan, "/file"));
     let until = time(plan, "/expires_at");
     let apply = format!("hallkeep apply {id}");
-    if flag(plan, "/empty") {
-        let mut said = if items(plan, "/left").is_empty() {
+    if items(plan, "/changes").is_empty() {
+        let mut said = if !flag(plan, "/empty") {
+            format!("The organization is not as {file} says, and this plan changes nothing.")
+        } else if items(plan, "/left").is_empty() {
             format!("The organization is as {file} says. There is nothing to change.")
         } else {
             format!("All that {file} asks for is there. This plan changes nothing.")
@@ -421,7 +423,7 @@ fn planned(plan: &Value) -> String {
         let about_file = |note: &Value| {
             matches!(
                 text(note, "/code").as_str(),
-                "file_takes_up" | "file_lets_go"
+                "file_takes_up" | "file_takes_over" | "file_lets_go"
             )
         };
         if items(plan, "/notes").iter().any(about_file) {
@@ -440,7 +442,7 @@ fn planned(plan: &Value) -> String {
 
 fn applied(plan: &Value) -> String {
     let file = text(plan, "/file");
-    let mut said = if flag(plan, "/empty") {
+    let mut said = if items(plan, "/changes").is_empty() {
         format!("Applied. Nothing had to change for {file}.")
     } else {
         format!("Applied. This was changed for {file}:\n")

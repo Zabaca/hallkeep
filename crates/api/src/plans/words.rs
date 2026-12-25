@@ -3,10 +3,11 @@
 
 use hallkeep_config::values::{NO_EVERYONE, is_unseen, means_everyone};
 use hallkeep_core::{
-    About, Change, Does, Effect, Elsewhere, Kind, Misfit, People, PlanEntry, PlanFault, Spot,
+    About, Change, Does, Effect, Elsewhere, Kind, Misfit, People, PlanEntry, PlanFault, Spot, There,
 };
 
 use crate::problem::{Code, Fault};
+use crate::shown::Note;
 
 /// How many are named in a sentence. The entry itself has all of them.
 pub const NAMED: usize = 10;
@@ -191,27 +192,48 @@ pub fn of_effect(effect: &Effect) -> String {
 }
 
 /// What it means for the people of others, of whom only the organizations are known here.
-pub fn of_elsewhere(lost: &Elsewhere) -> String {
-    let app = called(&lost.title, &lost.name);
-    let mut others: Vec<_> = lost
+pub fn of_elsewhere(one: &Elsewhere) -> Note {
+    let app = called(&one.title, &one.name);
+    let mut others: Vec<_> = one
         .first
         .iter()
         .take(NAMED)
         .map(|one| quoted(one))
         .collect();
-    let more = lost.count.saturating_sub(others.len());
+    let more = one.count.saturating_sub(others.len());
     if more > 0 {
         others.push(format!("{more} more"));
     }
-    let others = listed(&others);
-    let lose = match &lost.role {
-        None => "Its people there lose it too".to_owned(),
-        Some(role) => {
-            format!("Its people there lose the access that they have with the role {role} too")
-        }
-    };
-    format!("The app {app} is also open to {others}. {lose}, and are not counted here.")
+    let open = format!("The app {app} is also open to {}.", listed(&others));
+    match &one.what {
+        There::Lose => Note::new(
+            "other_organizations_lose",
+            format!("{open} Its people there lose it too, and are not counted here."),
+            BEFOREHAND,
+        ),
+        There::LoseRole(role) => Note::new(
+            "other_organizations_lose",
+            format!(
+                "{open} Its people there lose the access that they have with the role {role} too, and are not counted here."
+            ),
+            BEFOREHAND,
+        ),
+        There::Gain => Note::new(
+            "other_organizations_gain",
+            format!(
+                "{open} This turns it on for them as well: whoever was given access there can open it from then on. They are not counted here."
+            ),
+            "How many they are is theirs to know. If it was turned off to keep them out, leave \"enabled\" out of the file, or close the app to them first.",
+        ),
+        There::SignInChanges => Note::new(
+            "other_organizations_sign_in",
+            format!("{open} What changes about signing in to it changes for its people there too."),
+            "Tell someone in each beforehand, as you do here.",
+        ),
+    }
 }
+
+const BEFOREHAND: &str = "How many they are is theirs to know. Tell someone in each beforehand, so that they can say what they need.";
 
 fn names(names: &[String]) -> String {
     if names.is_empty() {

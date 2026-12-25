@@ -2079,11 +2079,12 @@ export interface components {
             created_at: string;
             /**
              * @description What that means for who can open which app in this organization. A note names the others that an
-             *     app is open to, when they lose it too.
+             *     app is open to, when they lose or gain it too.
              */
             effects: components["schemas"]["EffectShown"][];
             /**
-             * @description Whether the organization is as the file says already.
+             * @description Whether the organization is as the file says already: nothing changes, and no setting of the file is
+             *     among what is `left`. There can be more than the file names, which is in `left` too.
              * @example false
              */
             empty: boolean;

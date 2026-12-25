@@ -685,7 +685,7 @@ async fn whoever_is_not_found_is_named() {
 
 /// Whoever is asked to agree to a plan is told whom it reaches beyond those who are counted.
 #[tokio::test]
-async fn what_a_plan_takes_from_other_organizations_is_noted() {
+async fn what_a_plan_means_for_other_organizations_is_noted() {
     let api = Api::start().await;
     let (a, b) = (&api.fixture.a, &api.fixture.b);
     let owner = api.owner().await;
@@ -700,29 +700,117 @@ async fn what_a_plan_takes_from_other_organizations_is_noted() {
             a.app, b.organization
         ))
         .await;
-    let noted = async |text: &str, allow_remove| {
+    let noted = async |text: &str, allow_remove, code: &str| {
         let more = json!({ "allow_remove": allow_remove, "takes_over": "main" });
         let plan = api.plan("a.toml", text, more, &owner).await.good();
         let notes = plan["notes"].as_array().unwrap().iter();
-        let of = notes.filter(|note| note["code"] == "other_organizations_lose");
+        let of = notes.filter(|note| note["code"] == code);
         let said: Vec<_> = of
             .map(|note| note["detail"].as_str().unwrap().to_owned())
             .collect();
-        assert!(said.is_empty() || plan["takes_away"] == true, "{plan}");
+        let loses = code == "other_organizations_lose" && !said.is_empty();
+        assert!(!loses || plan["takes_away"] == true, "{plan}");
         said
     };
-    let off = noted("[apps.wiki]\nenabled = false", false).await;
+    let lose = "other_organizations_lose";
+    let off = noted("[apps.wiki]\nenabled = false", false, lose).await;
     assert_eq!(off.len(), 1, "{off:?}");
     assert!(
         off[0].contains("also open to \"Be\\\"ta\". Its people there lose it too"),
         "{off:?}"
     );
-    let no_role = noted("[apps.wiki]\nroles = {}\naccess = []", true).await;
+    let no_role = noted("[apps.wiki]\nroles = {}\naccess = []", true, lose).await;
     assert!(
         no_role[0].contains("with the role editor too"),
         "{no_role:?}"
     );
-    assert!(noted("[apps.wiki]\nroles = {}", false).await.is_empty());
+    let nothing = noted("[apps.wiki]\nroles = {}", false, lose).await;
+    assert!(nothing.is_empty());
+    let changed = "[apps.wiki]\ngroups_in_id_token = true";
+    let changed = noted(changed, false, "other_organizations_sign_in").await;
+    assert!(
+        changed[0].contains("also open to \"Be\\\"ta\"."),
+        "{changed:?}"
+    );
+
+    // Whoever turned it off to keep them out is told that they are let in again, and whoever agrees.
+    let there = api.key(b.organization, Role::Admin).await.1;
+    let given = json!({ "app": a.app, "person": b.member.membership });
+    let path = "/api/v1/organizations/org-b/access";
+    api.post(path, given, &there).await.good();
+    let off = json!({ "enabled": false });
+    let wiki = format!("{HERE}/apps/wiki");
+    api.patch(&wiki, off, &owner).await.good();
+    let gain = "other_organizations_gain";
+    let on = noted("[apps.wiki]\nenabled = true", false, gain).await;
+    assert!(
+        on.len() == 1
+            && on[0].contains("also open to \"Be\\\"ta\". This turns it on for them as well"),
+        "{on:?}"
+    );
+    let same = noted("[apps.wiki]\ntitle = \"Wiki\"", false, gain).await;
+    assert!(same.is_empty(), "{same:?}");
+}
+
+/// What a note advises does something about what it tells, for the one who reads it.
+#[tokio::test]
+async fn a_note_advises_what_helps() {
+    let api = Api::start().await;
+    let owner = api.owner().await;
+    let admin = api.admin(&api.fixture.a).await;
+    let note = |plan: &Value, code: &str| -> Option<String> {
+        let mut notes = plan["notes"].as_array().unwrap().iter();
+        let note = notes.find(|note| note["code"] == code)?;
+        Some(format!("{} {}", note["detail"], note["fix"]).replace('\\', ""))
+    };
+    let both = "[groups.day]\n[groups.night]\nmembers = [\"member@example.com\"]\n";
+    api.have("a.toml", both, json!({}), &owner).await;
+
+    // Someone who is in a list beside those the file names is not let go of, and a group is.
+    let nobody = "[groups.day]\n[groups.night]\nmembers = []\n";
+    for let_go in [false, true] {
+        let more = json!({ "let_go": let_go });
+        let plan = api.plan("a.toml", nobody, more, &owner).await.good();
+        assert_eq!(
+            (&plan["empty"], &plan["changes"]),
+            (&json!(true), &json!([]))
+        );
+        let said = note(&plan, "not_removed").unwrap();
+        assert!(!said.contains("let_go"), "{said}");
+    }
+    let plan = api.plan("a.toml", "[groups.day]", json!({}), &owner).await;
+    let said = note(&plan.good(), "not_removed").unwrap();
+    assert!(said.contains("\"let_go\""), "{said}");
+
+    // The file asks for a shorter log, and has not got it.
+    let log = "[organization]\naudit_kept_days = 60\n[groups.day]\n[groups.night]\n";
+    let plan = api.plan("a.toml", log, json!({}), &admin).await.good();
+    assert_eq!(
+        (&plan["empty"], &plan["changes"]),
+        (&json!(false), &json!([]))
+    );
+    assert_eq!(note(&plan, "not_removed"), None);
+    let said = note(&plan, "log_not_shortened").unwrap();
+    assert!(said.contains("To shorten it"), "{said}");
+    let more = json!({ "allow_remove": true });
+    let plan = api.plan("a.toml", log, more.clone(), &admin).await.good();
+    assert_eq!(plan["needs_role"], "owner");
+    assert!(note(&plan, "owner_needed").is_some());
+    let plan = api.plan("a.toml", log, more, &owner).await.good();
+    assert_eq!(
+        (note(&plan, "owner_needed"), &plan["needs_role"]),
+        (None, &json!("owner"))
+    );
+
+    // What another file set was not set by none.
+    let over = json!({ "takes_over": "a.toml" });
+    let plan = api.plan("b.toml", both, over, &owner).await.good();
+    assert_eq!(note(&plan, "file_takes_up"), None);
+    let said = note(&plan, "file_takes_over").unwrap();
+    assert!(
+        said.contains("2 things from now on that the file \"a.toml\" set"),
+        "{said}"
+    );
 }
 
 /// What others wrote stands in quotes in a sentence, begins no line and moves no letters about, and in

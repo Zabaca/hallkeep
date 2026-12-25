@@ -399,6 +399,11 @@ impl Other {
         self.access.iter().filter(open).copied().collect()
     }
 
+    /// The apps that anyone there can open and could not.
+    pub fn gains(&self, was: &Setup, is: &Setup) -> BTreeSet<AppId> {
+        self.loses(is, was)
+    }
+
     /// The apps that anyone there loses.
     pub fn loses(&self, was: &Setup, is: &Setup) -> BTreeSet<AppId> {
         let (before, after) = (self.opens(was), self.opens(is));
