@@ -1,10 +1,10 @@
 //! Whatever the admins of one organization do, everyone signs in as if nothing were happening.
 //!
-//! These compare times, so they are a program of their own, and go one at a time. `cargo test` alone
-//! leaves them out (`test = false` in Cargo.toml): beside other tests they would measure those, and they
-//! are poor judges of a line that was broken on purpose, which is what `scripts/mutants` asks. There a
-//! machine that is slow for a moment looks like a fault, and each broken line took minutes longer.
-//! `scripts/check` runs them after all others, with `cargo test --package hallkeep-store --test busy`.
+//! These compare times, so they are a program of their own, and go one at a time. Each is ignored,
+//! so `cargo test` alone leaves them out: beside other tests they would measure those, and they are poor
+//! judges of a line that was broken on purpose, which is what `scripts/mutants` asks. There a machine
+//! that is slow for a moment looks like a fault, and each broken line took minutes longer.
+//! `scripts/check` runs them after all others: `cargo test -p hallkeep-store --test busy -- --ignored`.
 //! Whatever only these would notice has a test beside the code that counts, and measures nothing.
 
 #![cfg(test)]
@@ -355,11 +355,13 @@ async fn one_is_stuck(count: usize) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "it measures times"]
 async fn a_stuck_change_keeps_nobody_from_signing_in() {
     soon_enough(async || one_is_stuck(1).await).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "it measures times"]
 async fn stuck_changes_in_two_copies_keep_nobody_from_signing_in() {
     soon_enough(async || one_is_stuck(2).await).await;
 }
@@ -402,11 +404,13 @@ async fn many_change(count: usize) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "it measures times"]
 async fn a_flood_of_changes_keeps_nobody_from_signing_in() {
     soon_enough(async || many_change(1).await).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "it measures times"]
 async fn a_flood_of_changes_in_two_copies_keeps_nobody_from_signing_in() {
     soon_enough(async || many_change(2).await).await;
 }
@@ -498,11 +502,13 @@ async fn floods_are_ended(count: usize) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "it measures times"]
 async fn keys_that_flood_are_ended_at_once() {
     soon_enough(async || floods_are_ended(1).await).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "it measures times"]
 async fn keys_that_flood_two_copies_are_ended_at_once() {
     soon_enough(async || floods_are_ended(2).await).await;
 }
@@ -548,6 +554,7 @@ async fn used_session_is_over(how: &str) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "it measures times"]
 async fn a_session_is_over_however_much_it_is_used() {
     for how in ["signing out", "ending the membership"] {
         soon_enough(async || used_session_is_over(how).await).await;
@@ -557,6 +564,7 @@ async fn a_session_is_over_however_much_it_is_used() {
 /// The longest that an end can take: a change hangs in each copy, one behind the other in the database,
 /// and more come after them. Each gives up a lock after 2 seconds.
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "it measures times"]
 async fn a_key_is_ended_when_the_changes_under_way_give_up() {
     let _alone = ONE_AT_A_TIME.lock().await;
     let fixture = Fixture::create().await;
@@ -595,6 +603,7 @@ async fn a_key_is_ended_when_the_changes_under_way_give_up() {
 /// Twelve browsers of A's admin sign in, each with a session it had before, while a change that they are
 /// making hangs. Right after them someone signs in to B.
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "it measures times"]
 async fn whoever_makes_a_change_that_hangs_signs_in_and_out_meanwhile() {
     let _alone = ONE_AT_A_TIME.lock().await;
     let fixture = Fixture::create().await;
@@ -755,6 +764,7 @@ async fn ends_without_a_pause(count: usize) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "it measures times"]
 async fn as_many_keys_as_there_can_be_that_take_things_away_are_ended_at_once() {
     for count in [1, 2] {
         soon_enough(async || ends_without_a_pause(count).await).await;
@@ -840,6 +850,7 @@ async fn keys_that_read_are_ended() -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "it measures times"]
 async fn as_many_keys_as_there_can_be_that_read_are_ended_at_once() {
     soon_enough(async || keys_that_read_are_ended().await).await;
 }
@@ -847,6 +858,7 @@ async fn as_many_keys_as_there_can_be_that_read_are_ended_at_once() {
 /// After an update of Hallkeep all agents come back at once, to a copy that knows none of their keys,
 /// while someone sends it made-up ones.
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "it measures times"]
 async fn as_many_keys_as_there_can_be_are_found_by_a_new_copy_at_once() {
     let _alone = ONE_AT_A_TIME.lock().await;
     let fixture = Fixture::create().await;
@@ -1005,6 +1017,7 @@ async fn one_machine_tries_everything() -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "it measures times"]
 async fn one_machine_that_never_stops_trying_is_in_nobodys_way() {
     soon_enough(async || one_machine_tries_everything().await).await;
 }
@@ -1082,6 +1095,7 @@ async fn one_who_is_signed_in_never_stops() -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "it measures times"]
 async fn someone_signed_in_who_never_stops_asking_is_in_nobodys_way() {
     soon_enough(one_who_is_signed_in_never_stops).await;
 }
@@ -1120,6 +1134,7 @@ async fn made_up_keys(networks: usize) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "it measures times"]
 async fn made_up_keys_do_not_hold_up_an_admins_end() {
     for networks in [1, 3000] {
         soon_enough(async || made_up_keys(networks).await).await;
@@ -1129,6 +1144,7 @@ async fn made_up_keys_do_not_hold_up_an_admins_end() {
 /// 500 people behind one address, new to their browsers, who all come at the same moment, each on the
 /// way to two apps, and are asked for their passkey twice. Nobody is refused.
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "it measures times"]
 async fn an_office_behind_one_address_signs_in_at_once() {
     let _alone = ONE_AT_A_TIME.lock().await;
     let fixture = Fixture::create().await;

@@ -35,17 +35,13 @@ fi
 
 step cargo fmt --all --check
 step cargo clippy --quiet --locked --all-targets "${packages[@]}" -- -D warnings
-busy=(--package hallkeep-store --test busy)
-if [ -n "$store" ]; then
-  step cargo clippy --quiet --locked "${busy[@]}" -- -D warnings
-fi
 
 HALLKEEP_TEST_DATABASE_URL="${HALLKEEP_TEST_DATABASE_URL:-$(scripts/test-postgres)}"
 export HALLKEEP_TEST_DATABASE_URL
 step cargo test --quiet --locked "${packages[@]}"
 # These measure how long people wait, so nothing else runs beside them, and the mutants leave them out.
 if [ -n "$store" ]; then
-  step cargo test --quiet --locked "${busy[@]}"
+  step cargo test --quiet --locked --package hallkeep-store --test busy -- --ignored
 fi
 
 if [ $# -eq 0 ]; then
