@@ -92,6 +92,8 @@ pub enum System {
     Signing,
     /// The next job of any organization.
     Jobs,
+    /// How often something was tried, whoever it was.
+    Tries,
     /// Removing what has expired.
     Upkeep,
 }
@@ -110,6 +112,7 @@ impl System {
         Self::SignIn,
         Self::Signing,
         Self::Jobs,
+        Self::Tries,
         Self::Upkeep,
     ];
 
@@ -126,6 +129,7 @@ impl System {
             Self::SignIn => "sign_in",
             Self::Signing => "signing",
             Self::Jobs => "jobs",
+            Self::Tries => "tries",
             Self::Upkeep => "upkeep",
         }
     }
