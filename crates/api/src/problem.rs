@@ -147,6 +147,7 @@ codes! {
     HostTaken "host_taken" CONFLICT "The host is in use",
 
     // 16
+    TooManyAppRoles "too_many_app_roles" CONFLICT "The app has too many roles",
     FileWrong "file_wrong" UNPROCESSABLE_ENTITY "The file cannot be taken as it is",
     FileTooLong "file_too_long" UNPROCESSABLE_ENTITY "The file is too long",
     FileNotToml "file_not_toml" UNPROCESSABLE_ENTITY "The file is not TOML",

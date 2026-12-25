@@ -395,6 +395,15 @@ impl Tx<InOrganization> {
             .bind(app.as_uuid())
             .execute(self.connection())
             .await?;
+        // One that is made later by hand is not the file's.
+        sqlx::query(
+            "DELETE FROM managed
+            WHERE organization_id = $1 AND kind = 'front_check' AND object_id = $2",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .execute(self.connection())
+        .await?;
         self.count_change(app).await
     }
 

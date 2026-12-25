@@ -251,7 +251,7 @@ pub const SECTIONS: &[Section] = &[
             setting(
                 "roles",
                 Takes::AppRoles,
-                "The roles that the app knows, each with its title.",
+                "The roles that the app knows, each with its title. At most 1000.",
             ),
             setting(
                 "access",

@@ -3,7 +3,8 @@
 
 use hallkeep_config::values::{NO_EVERYONE, is_unseen, means_everyone};
 use hallkeep_core::{
-    About, Change, Does, Effect, Elsewhere, Kind, Misfit, People, PlanEntry, PlanFault, Spot, There,
+    About, Change, Does, Effect, Elsewhere, Kind, MOST_APP_ROLES, Misfit, People, PlanEntry,
+    PlanFault, Spot, There,
 };
 
 use crate::problem::{Code, Fault};
@@ -295,6 +296,11 @@ pub fn of_fault(fault: PlanFault) -> Fault {
             Code::RoleNotFound,
             format!("The app has no role {}. {}", quoted(&name), names(&there)),
             "Use one of its roles, or add this one to the roles of the app in the file.".to_owned(),
+        ),
+        Misfit::TooManyAppRoles(count) => (
+            Code::TooManyAppRoles,
+            format!("The app would have {count} roles, and an app has at most {MOST_APP_ROLES}."),
+            "Leave roles out that nobody needs. Those that are there and not in the file go with \"allow_remove\".".to_owned(),
         ),
         Misfit::SetByFile(file) => (
             Code::SetByAnotherFile,

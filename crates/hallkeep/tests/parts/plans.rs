@@ -5,7 +5,7 @@ use std::path::Path;
 
 use hallkeep_api::{description, table};
 use hallkeep_config::shape::{COVERED, LEFT_OUT};
-use hallkeep_core::{Role, Sessions, SignedInBy};
+use hallkeep_core::{MOST_APP_ROLES, Role, Sessions, SignedInBy};
 use hallkeep_keys::{RandomToken, TokenKind};
 use hallkeep_store::Store;
 use reqwest::Method;
@@ -852,4 +852,58 @@ async fn text_of_others_breaks_neither_a_sentence_nor_a_file() {
         !says.contains(['\n', '\u{1b}', '\u{202e}']) && says.contains("Pay\\\""),
         "{says}"
     );
+}
+
+/// Refusal: an app has an end of roles, whichever way one is added.
+#[tokio::test]
+async fn an_app_does_not_get_too_many_roles() {
+    let api = Api::start().await;
+    let owner = api.owner().await;
+    let a = &api.fixture.a;
+    let fill = format!(
+        "INSERT INTO roles (id, organization_id, app_id, key, title)
+        SELECT gen_random_uuid(), '{0}', '{1}', 'r' || n, 'R' FROM generate_series(1, {MOST_APP_ROLES} - 1
+            - (SELECT count(*) FROM roles WHERE app_id = '{1}')) n",
+        a.organization, a.app
+    );
+    api.fixture.database.run(fill).await;
+    let path = format!("{HERE}/apps/wiki/roles");
+    let add = async |name: &str| {
+        let new = json!({ "name": name, "title": "One" });
+        api.post(&path, new, &owner).await
+    };
+    add("one").await.good();
+    let said = add("two").await;
+    assert_eq!(
+        (said.status, said.json()["code"].as_str()),
+        (409, Some("too_many_app_roles"))
+    );
+    let text = "[apps.wiki]\n[apps.wiki.roles]\ntwo = \"Two\"\n";
+    let over = json!({ "takes_over": "main" });
+    let said = api.plan("a.toml", text, over, &owner).await.json();
+    assert_eq!(said["faults"][0]["code"], "too_many_app_roles", "{said}");
+    assert_eq!(said["faults"][0]["field"], "apps.wiki.roles", "{said}");
+    api.delete(&format!("{path}/one"), &owner).await.good();
+    add("two").await.good();
+}
+
+/// What was ended by hand and made again by hand is no file's, so no file removes it.
+#[tokio::test]
+async fn a_front_check_made_again_by_hand_is_not_the_files() {
+    let api = Api::start().await;
+    let owner = api.owner().await;
+    let app = "[apps.pages]\n";
+    let whole = format!("{app}[apps.pages.front_check]\nhost = \"pages.example.com\"\n");
+    api.have("a.toml", &whole, json!({}), &owner).await;
+    let path = format!("{HERE}/apps/pages/front-check");
+    api.delete(&path, &owner).await.good();
+    let new = json!({ "host": "pages.example.com" });
+    api.post(&path, new, &owner).await.good();
+    let text = "[apps.pages]\nredirect_addresses = [\"https://pages.example.com/a\"]\n";
+    for more in [json!({}), json!({ "allow_remove": true })] {
+        let plan = api.plan("a.toml", text, more, &owner).await.good();
+        assert_eq!(plan["left"], json!([]), "{plan}");
+        let all = plan["changes"].as_array().unwrap().iter();
+        assert!(all.clone().all(|one| one["does"] != "remove"), "{plan}");
+    }
 }

@@ -53,7 +53,7 @@ For an editor that knows JSON Schema, put this first in the file: `#:schema http
 
 ## Removing
 
-Taking something out of the file removes nothing by itself. Every plan of the file lists it under "Not done without --allow-remove" for as long as it is there, whether or not you applied one in between. To remove it, plan with `--allow-remove`, now or in a month: that removes what this file set before and does not name now, and whatever is in one of its lists there and not here. It never removes something that no file set.
+Taking something out of the file removes nothing by itself. Every plan of the file lists it under "Not done without --allow-remove" for as long as it is there, whether or not you applied one in between. To remove it, plan with `--allow-remove`, now or in a month: that removes what this file set before and does not name now, and whatever is in one of its lists there and not here. It never removes something that no file set. Whoever moves or removes many people at once needs several plans: one takes away at most 1000 grants and places in groups (see "What a plan is worth").
 
 To keep it without the file, plan with `--let-go` and apply that: it stays as it is, and no file sets it from then on. The rules, the roles inside Hallkeep, the organization and the access to an app of another organization cannot be removed, so leaving them out always lets go of them.
 
@@ -80,6 +80,7 @@ Give the same secret to the app. A new one also needs its client id and the issu
 - An app of yours can be open to other organizations. The plan says which of them lose it, can open it again because the file turns it on, or sign in to it in another way. It does not say how many people that is, since that is theirs to know.
 - Whoever loses an app by it is signed out of that app when it is applied, and the app is told if it has a `tell_sign_out_address`. Whoever still has the app in another way at the end stays signed in.
 - One plan takes away at most 1000 grants, places in groups, groups and roles in apps, taken together. A whole group counts once, however many are in it, and an app that goes does not count. More is refused as `plan_too_large`: leave a part of them in the file, plan and apply it, and take out the rest after that.
+- An app has at most 1000 roles, whichever way they are added.
 - A file is at most 1 MiB. A few are worked on at a time, one for each caller and each organization. The others wait up to 5 seconds and are then told `plans_busy`: try again.
 
 Each change has its own entry in the audit log, by whoever applied it and with the plan's id.

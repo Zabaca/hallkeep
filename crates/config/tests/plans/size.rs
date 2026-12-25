@@ -12,6 +12,11 @@ use crate::model::*;
 
 /// How many steps it takes to read a file and to work out what it does, and what comes of it.
 fn work(was: &Setup, text: &str) -> (usize, Result<Tells, PlanFailure>) {
+    let (effort, done) = effort(was, text);
+    (effort.spent(), done)
+}
+
+fn effort(was: &Setup, text: &str) -> (Effort, Result<Tells, PlanFailure>) {
     assert!(text.len() <= LONGEST, "{}", text.len());
     let mut effort = Effort::unlimited();
     let file = read_within(text, "a.toml", None, &mut effort).unwrap();
@@ -21,7 +26,7 @@ fn work(was: &Setup, text: &str) -> (usize, Result<Tells, PlanFailure>) {
         ..file.with_hashes(hash, |_| [2; 32])
     };
     let planned = work_out(was, &wanted, NOW, &mut effort);
-    (effort.spent(), planned.map(|planned| planned.tells))
+    (effort, planned.map(|planned| planned.tells))
 }
 
 /// As many of these as fit.
@@ -135,7 +140,7 @@ fn a_file_on_one_line_is_read_once() {
 /// Someone can have each of an app's roles, in as many entries.
 #[test]
 fn many_roles_of_one_person_are_not_copied_for_each() {
-    const ROLES: usize = 10_000;
+    const ROLES: usize = MOST_APP_ROLES;
     let mut text = "[apps.a]\nredirect_addresses = [\"https://a.example.com/\"]\n".to_owned();
     text += "access = [";
     for number in 0..ROLES {
@@ -148,6 +153,78 @@ fn many_roles_of_one_person_are_not_copied_for_each() {
     let (steps, done) = work(&nothing(), &text);
     assert!(steps < 20 * ROLES, "{steps}");
     assert_eq!(done.unwrap().effects[0].gain.count, 1);
+}
+
+/// Everyone can have each role of an app, and everyone in another way. What is kept for that grows with
+/// the people and their groups, and not with the roles as well.
+#[test]
+fn what_is_kept_does_not_grow_by_people_times_roles() {
+    const PEOPLE: usize = 1000;
+    const GROUPS: usize = 10;
+    let mut was = everyone(PEOPLE);
+    let people: Vec<_> = was.people.keys().copied().collect();
+    let all = was.groups.values().next().unwrap().clone();
+    for number in 0..GROUPS {
+        let id = GroupId::new();
+        let name = format!("g{number}");
+        let some = people.iter().enumerate();
+        let some = some.filter(|(at, _)| (at >> number) % 2 == 1);
+        let members = some.map(|(_, person)| *person).collect();
+        let group = Group {
+            id,
+            name,
+            ..all.group.clone()
+        };
+        was.groups.insert(id, GroupThere { group, members });
+    }
+    let kept = |roles: usize| {
+        let name = |number| format!("{}{number}", "r".repeat(50));
+        let mut text =
+            "[apps.a]\nredirect_addresses = [\"https://a.example.com/\"]\naccess = [".to_owned();
+        for number in 0..roles {
+            let _ = write!(text, "{{to=\"everyone\",role=\"{}\"}},", name(number));
+        }
+        for number in 0..GROUPS {
+            let _ = write!(text, "\"g{number}\",");
+        }
+        text += "]\n[apps.a.roles]\n";
+        for number in 0..roles {
+            let _ = writeln!(text, "{} = \"R\"", name(number));
+        }
+        let (effort, done) = effort(&was, &text);
+        assert_eq!(done.unwrap().effects[0].gain.count, people.len());
+        effort.kept_once()
+    };
+    let (few, many) = (kept(1), kept(MOST_APP_ROLES));
+    // They are counted, or there would be no end to them.
+    assert!(few > PEOPLE * size_of::<MembershipId>(), "{few}");
+    assert!(many < few + MOST_APP_ROLES, "{few} and {many}");
+}
+
+/// Refusal: more roles than an app can have, also together with those that are there and stay.
+#[test]
+fn an_app_has_an_end_of_roles() {
+    let file = |from: usize, to: usize| {
+        let roles = (from..to).map(|number| format!("r{number} = \"R\"\n"));
+        let begins =
+            "[apps.a]\nredirect_addresses = [\"https://a.example.com/\"]\n[apps.a.roles]\n";
+        begins.to_owned() + &roles.collect::<String>()
+    };
+    let most = file(0, MOST_APP_ROLES);
+    let was = applied(&nothing(), &most);
+    let faults = |was: &Setup, text: &str| match try_plan(was, &wanted(text)) {
+        Err(PlanFailure::Misfits(faults)) => faults.first.into_iter().map(|one| one.why).collect(),
+        other => {
+            other.unwrap();
+            Vec::new()
+        }
+    };
+    let more = [Misfit::TooManyAppRoles(MOST_APP_ROLES + 1)];
+    assert_eq!(faults(&nothing(), &file(0, MOST_APP_ROLES + 1)), more);
+    let one_other = file(1, MOST_APP_ROLES + 1);
+    assert_eq!(faults(&was, &one_other), more);
+    assert!(try_plan(&was, &removing(&one_other)).is_ok());
+    assert_eq!(faults(&was, &most), []);
 }
 
 /// Who can open each app is as much as there are people in all that has access to it. There is an end
@@ -165,7 +242,8 @@ fn people_are_named_as_long_as_there_is_room() {
     let text: String = (0..APPS).map(app).collect();
     let (steps, done) = work(&was, &text);
     assert!(
-        (APPS * PEOPLE..APPS * (PEOPLE + 100)).contains(&steps),
+        // Once in the group, and once to see what it comes to.
+        (2 * APPS * PEOPLE..2 * APPS * (PEOPLE + 100)).contains(&steps),
         "{steps}"
     );
     let effects = done.unwrap().effects;

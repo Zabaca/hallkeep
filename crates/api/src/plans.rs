@@ -29,8 +29,7 @@ mod beforehand;
 mod desk;
 mod words;
 
-pub use desk::Desks;
-use desk::Place;
+pub use desk::{Desks, Place, apart};
 
 /// What the names in its paths stand for.
 pub const NAMES: &[(&str, &str)] = &[("plan", "The id of a plan, from the answer that made it.")];
@@ -67,7 +66,8 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
         )
         .more("The plan is saved for an hour, and applied by its id. What the file does not say stays as it is. Something that this file set before and does not name any more, and whatever is in a list there and not in the file's, is removed only with \"allow_remove\"; without it, \"left\" says what that would be. The last 20 plans of each caller are kept.")
         .takes::<PlanToMake>()
-        .longest(LONGEST_BODY),
+        .longest(LONGEST_BODY)
+        .at_a_desk(),
         Route::inside(
             Method::GET,
             "/plans/{plan}",
@@ -510,7 +510,7 @@ async fn export<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
             files: files.into_iter().collect(),
         })
     };
-    Ok(desk::apart(place, write).await?.1)
+    Ok(apart(place, write).await?.1)
 }
 
 fn file_name(value: &Value) -> Read<String> {
@@ -632,7 +632,10 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let made = || Some((name?, sent?));
     let (name, sent) = body.done(made())?;
 
-    let place = call.desks.making.place(&call.by).await?;
+    let place = match call.place.take() {
+        Some(place) => place,
+        None => call.desks.making.place(&call.by).await?,
+    };
     let (mut effort, waits) = Effort::within(READS_LONGEST);
     let issuer = call.issuer.clone();
     let read = move || {
@@ -645,7 +648,7 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             ..wanted
         })
     };
-    let (place, wanted) = desk::apart(place, read).await?;
+    let (place, wanted) = apart(place, read).await?;
     drop(waits);
     let plan = call.storage.make_plan(&call.by, &wanted?, call.now).await;
     shown(place, &call, plan.map_err(not_planned)?).await
@@ -722,7 +725,7 @@ async fn shown<S>(place: Place, call: &Call<S>, plan: Plan) -> Result<Answer, Pr
     let (organization, issuer) = (call.organization().to_owned(), call.issuer.clone());
     let asked_by = call.by.role();
     let show = move || PlanShown::of(plan, &issuer, asked_by).answer(&organization);
-    Ok(desk::apart(place, show).await?.1)
+    Ok(apart(place, show).await?.1)
 }
 
 async fn show<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {

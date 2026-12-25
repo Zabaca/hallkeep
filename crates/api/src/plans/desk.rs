@@ -60,6 +60,16 @@ struct Line {
     there: usize,
 }
 
+/// Waits for its turn in a line.
+struct Waiting {
+    turn: Arc<Semaphore>,
+    in_line: InLine,
+}
+
+/// A caller who has one of the few places in their own line, and may send what they want to have worked
+/// on. See [`Desk::line`].
+pub struct Sender(Waiting);
+
 /// Someone in a line, until this is dropped.
 struct InLine {
     of: Of,
@@ -96,19 +106,31 @@ impl Desk {
         }
     }
 
-    /// Waits for a place. Refused when too many of the same wait already, or when it takes too long.
-    pub async fn place(&self, by: &Acting) -> Result<Place, Problem> {
-        let organization = by.organization().as_uuid();
+    /// The end of the caller's own line. Refused when too many of theirs are in it already. What they
+    /// send can be large, so it is read by those alone who are in the line.
+    pub fn line(&self, by: &Acting) -> Result<Sender, Problem> {
         let caller = match by.actor() {
             Actor::Person(id) => id.as_uuid(),
             Actor::Agent(id) => id.as_uuid(),
-            Actor::Operator | Actor::System => organization,
+            Actor::Operator | Actor::System => by.organization().as_uuid(),
         };
+        let line = self.enter(Of::Caller(caller), OF_ONE_CALLER);
+        line.map(Sender).ok_or_else(busy)
+    }
+
+    /// Waits for a place. Refused when too many of the same wait already, or when it takes too long.
+    pub async fn place(&self, by: &Acting) -> Result<Place, Problem> {
+        self.place_for(self.line(by)?, by).await
+    }
+
+    /// The same for someone who is in their line already.
+    pub async fn place_for(&self, sender: Sender, by: &Acting) -> Result<Place, Problem> {
+        let organization = Of::Organization(by.organization().as_uuid());
         let place = async {
             // The own line first, so that nobody's many are in the way of others.
-            let caller = self.turn(Of::Caller(caller), OF_ONE_CALLER).await?;
-            let organization = self.turn(Of::Organization(organization), OF_ORGANIZATION);
-            let turns = [caller, organization.await?];
+            let caller = sender.0.turn().await?;
+            let organization = self.enter(organization, OF_ORGANIZATION)?;
+            let turns = [caller, organization.turn().await?];
             let place = self.places.clone().acquire_owned().await.ok()?;
             Some(Place {
                 _place: place,
@@ -116,31 +138,41 @@ impl Desk {
             })
         };
         let place = timeout(WAITS, place).await.ok().flatten();
-        place.ok_or_else(|| Problem {
-            retry_after: Some(5),
-            ..Problem::new(
-                Code::PlansBusy,
-                "Hallkeep works on a few configuration files at a time, and on one for each caller and each organization. Nothing was done.",
-                "Wait for the answer to one before you send another, and try again in a moment.",
-            )
-        })
+        place.ok_or_else(busy)
     }
 
-    async fn turn(&self, of: Of, most: usize) -> Option<(OwnedSemaphorePermit, InLine)> {
-        let (turn, in_line) = {
-            let mut lines = locked(&self.lines);
-            let line = lines.entry(of).or_insert_with(|| Line {
-                turn: Arc::new(Semaphore::new(1)),
-                there: 0,
-            });
-            if line.there >= most {
-                return None;
-            }
-            line.there += 1;
-            let lines = self.lines.clone();
-            (line.turn.clone(), InLine { of, lines })
-        };
-        Some((turn.acquire_owned().await.ok()?, in_line))
+    fn enter(&self, of: Of, most: usize) -> Option<Waiting> {
+        let mut lines = locked(&self.lines);
+        let line = lines.entry(of).or_insert_with(|| Line {
+            turn: Arc::new(Semaphore::new(1)),
+            there: 0,
+        });
+        if line.there >= most {
+            return None;
+        }
+        line.there += 1;
+        let lines = self.lines.clone();
+        Some(Waiting {
+            turn: line.turn.clone(),
+            in_line: InLine { of, lines },
+        })
+    }
+}
+
+impl Waiting {
+    async fn turn(self) -> Option<(OwnedSemaphorePermit, InLine)> {
+        Some((self.turn.acquire_owned().await.ok()?, self.in_line))
+    }
+}
+
+fn busy() -> Problem {
+    Problem {
+        retry_after: Some(5),
+        ..Problem::new(
+            Code::PlansBusy,
+            "Hallkeep works on a few configuration files at a time, and on one for each caller and each organization. Nothing was done.",
+            "Wait for the answer to one before you send another, and try again in a moment.",
+        )
     }
 }
 

@@ -536,6 +536,126 @@ async fn others_are_answered_while_a_file_is_read() {
     assert!(answered > 10, "only {answered} were answered meanwhile");
 }
 
+/// Refusal: more files of one caller at once than wait in their line. What they send is large, and JSON
+/// takes many times that, so whoever is not in the line is told before any of it is read.
+#[tokio::test]
+async fn files_are_taken_from_a_few_at_a_time() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let key = owner_key(&server);
+    let me = reqwest::Client::new().get(format!("{}/api/v1/me", server.base));
+    let me = me.bearer_auth(&key).send().await.unwrap();
+    let me: Value = me.json().await.unwrap();
+    let id = me["organizations"][0]["id"].as_str().unwrap();
+    let address = server.base.trim_start_matches("http://");
+    // None of them sends what it said it would.
+    let begun = format!(
+        "POST /api/v1/organizations/{id}/plans HTTP/1.1\r\nhost: {address}\r\nauthorization: Bearer {key}\r\ncontent-type: application/json\r\ncontent-length: 3000000\r\n\r\n{{"
+    );
+    let mut answers = tokio::task::JoinSet::new();
+    for _ in 0..6 {
+        let mut one = TcpStream::connect(address).await.unwrap();
+        one.write_all(begun.as_bytes()).await.unwrap();
+        answers.spawn(async move {
+            let mut answer = [0; 4096];
+            let long = one.read(&mut answer).await.unwrap();
+            String::from_utf8_lossy(&answer[..long]).into_owned()
+        });
+    }
+    // The other five wait to be read on, and are told only after a while that they took too long.
+    let answer = answers.join_next().await.unwrap().unwrap();
+    assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
+    assert!(answer.contains("plans_busy"), "{answer}");
+}
+
+/// The same for what a plan does, when it is made and when it is applied. One more person in a group
+/// that has every app: that is one step, and all who can open each app are looked at for it.
+#[tokio::test]
+async fn others_are_answered_while_a_plan_is_worked_out() {
+    let mut server = Server::start().await;
+    server.set_up().await;
+    let key = owner_key(&server);
+    let people = "WITH new AS (INSERT INTO people (id, name)
+            SELECT gen_random_uuid(), 'Person ' || n FROM generate_series(1, 1500) n RETURNING id, name)
+        INSERT INTO memberships (id, organization_id, person_id, name, address)
+        SELECT gen_random_uuid(), (SELECT id FROM organizations), id, name,
+            replace(name, 'Person ', 'p') || '@example.com' FROM new;
+        INSERT INTO groups (id, organization_id, name, title)
+        SELECT gen_random_uuid(), (SELECT id FROM organizations), 'g' || n, 'Group'
+            FROM generate_series(0, 19) n;
+        INSERT INTO group_members (organization_id, group_id, membership_id)
+        SELECT g.organization_id, g.id, m.id FROM groups g, memberships m
+            WHERE m.address <> 'p1500@example.com'";
+    server.database.run(people).await;
+    let list = |all: Vec<String>| format!("[{}]", all.join(", "));
+    let access = list((0..20).map(|n| format!("\"g{n}\"")).collect());
+    let apps = (0..30).map(|n| {
+        format!(
+            "[apps.a{n}]\nredirect_addresses = [\"https://a.example.com/\"]\naccess = {access}\n"
+        )
+    });
+    let text = apps.collect::<String>();
+
+    // The server waits for connections that are kept when it stops.
+    let client = reqwest::Client::builder().pool_max_idle_per_host(0);
+    let client = client.build().unwrap();
+    let me = client.get(format!("{}/api/v1/me", server.base));
+    let me = me.bearer_auth(&key).send().await.unwrap();
+    let me: Value = me.json().await.unwrap();
+    let id = me["organizations"][0]["id"].as_str().unwrap().to_owned();
+    let ask = |base: &str, path: &str, body: Value| {
+        let ask = client.post(format!("{base}/api/v1/organizations/{id}/plans{path}"));
+        ask.bearer_auth(&key).json(&body).send()
+    };
+    let file = |text: &str| serde_json::json!({ "file": "a.toml", "text": text });
+    let apply = |plan: &Value| format!("/{}/apply", plan["id"].as_str().unwrap());
+    let plan: Value = ask(&server.base, "", file(&text))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let done = ask(&server.base, &apply(&plan), serde_json::json!({}))
+        .await
+        .unwrap();
+    assert_eq!(done.status(), 200, "{}", done.text().await.unwrap());
+    server.stop();
+    server.threads = Some(1);
+    server.start_again();
+    let mut browser = server.browser();
+    // Everything about these two is the same, but for how much there is to work out.
+    let title = "[groups.g0]\ntitle = \"First\"\n";
+    let one_more = "[groups.g0]\nmembers = [\"p1500@example.com\"]\n";
+    let mut answered = Vec::new();
+    for text in [title, one_more] {
+        let mut plan = Value::Null;
+        for what in ["made", "applied"] {
+            let (path, body) = match what {
+                "made" => (String::new(), file(text)),
+                _ => (apply(&plan), serde_json::json!({})),
+            };
+            let answer = tokio::spawn(ask(&server.base, &path, body));
+            let mut count = 0;
+            while !answer.is_finished() {
+                assert_eq!(browser.get("/sign-in").await.status, 200);
+                count += 1;
+            }
+            let answer = answer.await.unwrap().unwrap();
+            assert_eq!(answer.status(), 200);
+            plan = answer.json().await.unwrap();
+            println!("{count} were answered before the plan was {what}");
+            answered.push(count);
+        }
+        let effects = plan["effects"].as_array().unwrap().len();
+        assert_eq!(effects, if text == title { 0 } else { 30 });
+    }
+    let [little_made, little_applied, much_made, much_applied] = answered[..] else {
+        panic!("{answered:?}");
+    };
+    assert!(much_made > 2 * little_made, "made: {answered:?}");
+    assert!(much_applied > 2 * little_applied, "applied: {answered:?}");
+}
+
 /// Nothing is advised that the command does not take.
 #[test]
 fn a_change_whose_answer_is_lost_says_how_to_go_on() {

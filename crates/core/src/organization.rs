@@ -20,6 +20,10 @@ pub const AUDIT_KEPT_DAYS: std::ops::RangeInclusive<u16> = 30..=3660;
 /// How many offers of one organization can wait for the answer of another.
 pub const OFFERS_TO_ONE: i64 = 10;
 
+/// How many roles an app has at most. Everyone can have all of them, so what looks at everyone who can
+/// open an app has to have an end.
+pub const MOST_APP_ROLES: usize = 1000;
+
 /// How many offers can wait for the answer of one organization, whoever made them.
 pub const OFFERS_WAITING: i64 = 100;
 
@@ -466,6 +470,8 @@ pub enum OrganizationFailure {
     /// The organization refused an app of this one a short while ago. From this moment on it can be
     /// offered something again.
     OfferRefusedLately(OffsetDateTime),
+    /// The app has [`MOST_APP_ROLES`].
+    TooManyAppRoles,
     /// As many offers of this organization as there can be wait for the answer of that one.
     TooManyOffersToOne,
     /// As many offers as there can be wait there, whoever made them.

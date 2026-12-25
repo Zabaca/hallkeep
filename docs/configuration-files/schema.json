@@ -154,7 +154,7 @@
             },
             "roles": {
               "additionalProperties": false,
-              "description": "The roles that the app knows, each with its title.",
+              "description": "The roles that the app knows, each with its title. At most 1000.",
               "patternProperties": {
                 "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$": {
                   "oneOf": [

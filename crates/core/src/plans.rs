@@ -672,6 +672,8 @@ pub enum Misfit {
     GroupGoes,
     /// The app has no role with this name, and has those.
     NoAppRole(String, Vec<String>),
+    /// It would have so many, which is more than [`crate::MOST_APP_ROLES`].
+    TooManyAppRoles(usize),
     /// Another file sets it.
     SetByFile(String),
     /// There is nothing with the name before.

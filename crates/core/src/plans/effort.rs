@@ -8,6 +8,9 @@ use std::time::{Duration, Instant};
 /// So many things are looked at for one file at most: everyone whom each app is open to counts once
 /// for each way in which it is.
 const MOST_STEPS: usize = 40_000_000;
+/// So many bytes are kept for one file at once, beside the file and the organization themselves.
+/// Everything that can grow by more than those two is counted.
+const MOST_KEPT: usize = 128 * 1024 * 1024;
 /// After so many the clock is looked at.
 const LOOKS_AFTER: usize = 1024;
 
@@ -16,6 +19,10 @@ const LOOKS_AFTER: usize = 1024;
 pub struct Effort {
     spent: usize,
     most: usize,
+    kept: usize,
+    /// The most that was kept at any moment.
+    kept_once: usize,
+    most_kept: usize,
     looks_at: usize,
     until: Option<Instant>,
     given_up: Arc<AtomicBool>,
@@ -38,6 +45,9 @@ impl Effort {
         Self {
             spent: 0,
             most: usize::MAX,
+            kept: 0,
+            kept_once: 0,
+            most_kept: usize::MAX,
             looks_at: usize::MAX,
             until: None,
             given_up: Arc::default(),
@@ -49,6 +59,7 @@ impl Effort {
     pub fn within(longest: Duration) -> (Self, Waits) {
         let effort = Self {
             most: MOST_STEPS,
+            most_kept: MOST_KEPT,
             looks_at: 0,
             until: Instant::now().checked_add(longest),
             ..Self::unlimited()
@@ -67,6 +78,29 @@ impl Effort {
                 || self.given_up.load(Ordering::Relaxed);
         }
         !self.is_over
+    }
+
+    /// Says that so many bytes more are kept from now on, and whether to go on.
+    pub fn keep(&mut self, bytes: usize) -> bool {
+        self.kept = self.kept.saturating_add(bytes);
+        self.kept_once = self.kept_once.max(self.kept);
+        self.is_over |= self.kept > self.most_kept;
+        !self.is_over
+    }
+
+    /// How many bytes are kept now, for [`Effort::keep_only`].
+    pub fn kept(&self) -> usize {
+        self.kept
+    }
+
+    /// Says that what was kept since is not any more.
+    pub fn keep_only(&mut self, bytes: usize) {
+        self.kept = self.kept.min(bytes);
+    }
+
+    /// The most bytes that were kept at any moment.
+    pub fn kept_once(&self) -> usize {
+        self.kept_once
     }
 
     /// Whether it was stopped. What came of it until then is worth nothing.
@@ -99,7 +133,20 @@ mod tests {
         let (mut effort, _waits) = Effort::within(Duration::ZERO);
         assert!(!effort.spend(1));
 
+        // What was let go of makes room.
+        let (mut effort, _waits) = Effort::within(long);
+        assert!(effort.keep(1) && effort.keep(MOST_KEPT - 1));
+        effort.keep_only(1);
+        assert!(effort.keep(MOST_KEPT - 1) && effort.kept_once() == MOST_KEPT);
+        assert!(!effort.keep(1) && effort.is_over());
+        effort.keep_only(0);
+        assert!(
+            !effort.keep(1) && !effort.spend(1),
+            "it does not begin again"
+        );
+
         let mut effort = Effort::unlimited();
+        assert!(effort.keep(2 * MOST_KEPT));
         assert!(effort.spend(MOST_STEPS) && effort.spend(MOST_STEPS) && !effort.is_over());
         assert_eq!(effort.spent(), 2 * MOST_STEPS);
     }

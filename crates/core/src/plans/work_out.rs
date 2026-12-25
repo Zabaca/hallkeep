@@ -1,11 +1,12 @@
 //! From what a file asks for and what is there to what has to be done.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::fmt::Write;
 
 use time::OffsetDateTime;
 
 use super::effort::Effort;
-use super::opens::openers;
+use super::opens::openings;
 use super::{
     About, AppMade, AppThere, At, Does, Effect, Elsewhere, FrontCheckThere, GrantThere, GroupThere,
     KeyThere, Kind, MOST_NAMED, MOST_WAYS, Mark, Misfit, Misfits, OwnApp, People, PlanEntry,
@@ -15,10 +16,10 @@ use super::{
 };
 use crate::{
     AccessId, App, AppChange, AppId, AppRole, AppRoleChange, AppRow, Change, FrontCheck,
-    FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyLowered, MembershipId, Mention,
-    NewApp, NewAppRole, NewFrontCheck, NewGroup, OidcConnection, OrganizationFailure,
-    OrganizationId, Role, RoleId, RulesFault, Settings, SettingsChange, back_address, highest,
-    within_makers,
+    FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyLowered, MOST_APP_ROLES,
+    MembershipId, Mention, NewApp, NewAppRole, NewFrontCheck, NewGroup, OidcConnection,
+    OrganizationFailure, OrganizationId, Role, RoleId, RulesFault, Settings, SettingsChange,
+    back_address, highest, within_makers,
 };
 
 /// How many names a fault gives to choose from.
@@ -278,15 +279,25 @@ impl Work<'_> {
     /// Notes something that the plan rests on, as it is.
     fn looked_at(&mut self, at: String, what: Option<String>, mark: Option<Mark>) {
         let file = mark.and_then(|mark| self.was.marks.get(&mark));
-        self.seen.insert(at, format!("{what:?} {file:?}"));
+        let what = format!("{what:?} {file:?}");
+        self.effort.keep(AROUND + at.len() + what.len());
+        self.seen.insert(at, what);
     }
 
     fn look_at_group(&mut self, id: GroupId) {
         if self.looked.insert(Mark::Group(id))
             && let Some(there) = self.was.groups.get(&id)
         {
-            let (at, there) = (place_of_group(&there.group.name), format!("{there:?}"));
-            self.looked_at(at, Some(there), Some(Mark::Group(id)));
+            // There can be very many, so each is as short as it can be.
+            let mut is = format!("{:?} ", there.group);
+            for member in &there.members {
+                let _ = write!(is, "{:x}", member.as_uuid().as_simple());
+            }
+            self.looked_at(
+                place_of_group(&there.group.name),
+                Some(is),
+                Some(Mark::Group(id)),
+            );
         }
     }
 
@@ -673,6 +684,11 @@ impl Work<'_> {
                 count: open_to.len(),
                 first: first.map(|one| one.title.clone()).collect(),
             };
+            let titles = one.first.iter().map(|title| AROUND + title.len());
+            self.said += one.name.len() + one.title.len() + titles.sum::<usize>();
+            if self.said > MOST_SAID {
+                return;
+            }
             if one.what == There::SignInChanges {
                 changes.push(one);
             } else {
@@ -1152,10 +1168,17 @@ impl Work<'_> {
                 gone.insert(was.id);
             }
         }
+        let mut count = 0;
         if let Some(there) = self.is.apps.get_mut(&id) {
             there.roles.retain(|id, _| !gone.contains(id));
             let goes = |grant: &GrantThere| grant.role.is_some_and(|role| gone.contains(&role));
             there.grants.retain(|_, grant| !goes(grant));
+            count = there.roles.len();
+        }
+        // An app that has more already keeps them.
+        if count > MOST_APP_ROLES.max(roles.len()) {
+            let spot = wanted.first().map(|role| role.spot).unwrap_or_default();
+            self.fault(spot, at, Misfit::TooManyAppRoles(count));
         }
     }
 
@@ -1657,31 +1680,20 @@ impl Work<'_> {
     /// The same for one app. `room` is how many bytes are left to name people in.
     fn effect(&mut self, id: AppId, room: &mut usize) {
         let (was, is) = (self.was.apps.get(&id), self.is.apps.get(&id));
-        let (now, effort) = (self.now, &mut *self.effort);
-        let before = was.map(|app| openers(self.was, &self.was.rules, app, now, effort));
-        let after = is.map(|app| openers(&self.is, &self.is.rules, app, now, effort));
-        let (before, after) = (before.unwrap_or_default(), after.unwrap_or_default());
+        let (before, after) = (
+            was.map(|app| (self.was, app)),
+            is.map(|app| (&self.is, app)),
+        );
+        let comes = openings(before, after, self.now, self.effort);
         let name = is.or(was).map(|app| app.row.name.clone());
         if let (None, Some(new)) = (was, is)
-            && after.is_empty()
+            && !comes.any
             && new.row.disabled_at.is_none()
         {
             self.tells.without_access.push(new.row.name.name.clone());
         }
-        let gain: Vec<_> = after
-            .who()
-            .filter(|id| before.roles(id).is_none())
-            .collect();
-        let lose: Vec<_> = before
-            .who()
-            .filter(|id| after.roles(id).is_none())
-            .collect();
-        let other = |id: &&MembershipId| {
-            let (was, is) = (before.roles(id), after.roles(id));
-            was.is_some() && was != is
-        };
-        let other_roles: Vec<_> = after.who().filter(other).collect();
-        let [gain, lose, other_roles] = [gain, lose, other_roles].map(|who| self.some(&who, room));
+        let who = [comes.gain, comes.lose, comes.other_roles];
+        let [gain, lose, other_roles] = who.map(|who| self.some(&who, room));
         // What was read to know this counts as well.
         let grants = was
             .into_iter()
@@ -1710,10 +1722,10 @@ impl Work<'_> {
     }
 
     /// All of them by name when there is room, and otherwise the first few.
-    fn some(&self, who: &[&MembershipId], room: &mut usize) -> People {
+    fn some(&self, who: &[MembershipId], room: &mut usize) -> People {
         let named = |most: usize| {
             let who = who.iter().take(most);
-            who.map(|id| self.about_person(**id)).collect::<Vec<_>>()
+            who.map(|id| self.about_person(*id)).collect::<Vec<_>>()
         };
         // More than would fit without their names are not even looked at.
         let all = who.len() <= *room / AROUND;
@@ -1735,13 +1747,13 @@ impl Work<'_> {
             self.faults.first.sort_by_key(|fault| fault.spot);
             return Err(PlanFailure::Misfits(self.faults));
         }
-        if self.said > MOST_SAID {
-            return Err(PlanFailure::TooMuch);
-        }
-        self.elsewhere();
         let ways = self.steps.iter().map(Step::ways).sum();
         if ways > MOST_WAYS {
             return Err(PlanFailure::TakesTooMuch(ways));
+        }
+        self.elsewhere();
+        if self.effort.is_over() || self.said > MOST_SAID {
+            return Err(PlanFailure::TooMuch);
         }
         self.steps.sort_by_key(Step::place);
         self.tells.takes_away = self.steps.iter().any(Step::takes_away);

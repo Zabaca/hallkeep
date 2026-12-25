@@ -6,11 +6,12 @@ use std::collections::{BTreeSet, HashMap};
 
 use hallkeep_core::{
     AccessId, Acting, Actor, AppId, AppRole, AppRoleChange, AppRow, Event, Failure, Given, Group,
-    GroupChange, GroupId, KeyLowered, Listed, Made, Member, MembershipId, MembershipRow, Mention,
-    Method, Named, NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING, Offer, OfferId, Once, OpenedApp,
-    Opening, OpeningFilter, OrganizationFailure, OrganizationId, OrganizationRow, Organizations,
-    Page, Permission, PersonId, REFUSED_FOR, Ref, Role, RoleId, Rules, RulesChange, RulesNow,
-    Served, Settings, SettingsChange, Thing, Through, judge_opening, would_let_in,
+    GroupChange, GroupId, KeyLowered, Listed, MOST_APP_ROLES, Made, Member, MembershipId,
+    MembershipRow, Mention, Method, Named, NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING, Offer,
+    OfferId, Once, OpenedApp, Opening, OpeningFilter, OrganizationFailure, OrganizationId,
+    OrganizationRow, Organizations, Page, Permission, PersonId, REFUSED_FOR, Ref, Role, RoleId,
+    Rules, RulesChange, RulesNow, Served, Settings, SettingsChange, Thing, Through, judge_opening,
+    would_let_in,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -160,6 +161,9 @@ impl Organizations for Store {
                 return Ok((tx, before(role)?));
             }
             let of = app.id;
+            if tx.count_app_roles(of).await? >= MOST_APP_ROLES {
+                return Err(OrganizationFailure::TooManyAppRoles.into());
+            }
             tx.add_app_roles(by, &[(app, id, new)]).await?;
             let role = tx.app_role(of, &Ref::Id(id)).await?;
             Ok((tx, Made::Now(role)))
@@ -959,6 +963,17 @@ impl Tx<InOrganization> {
             .fetch_optional(self.connection())
             .await?;
         read_role(&row.ok_or(missing(Thing::Role))?)
+    }
+
+    async fn count_app_roles(&mut self, app: AppId) -> Result<usize> {
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM roles WHERE organization_id = $1 AND app_id = $2",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        Ok(usize::try_from(count).unwrap_or(usize::MAX))
     }
 
     async fn create_app_roles(
