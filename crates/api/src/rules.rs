@@ -160,9 +160,23 @@ pub fn some_addresses(value: &Value, public: bool) -> Read<Vec<String>> {
     Ok(list)
 }
 
-/// One address of a website.
+/// One address that a browser opens, or that Hallkeep itself asks.
 pub fn web_address(value: &Value) -> Read<String> {
+    const SECURE: &str = "Give an address that begins with https://. Only one on the same machine, such as http://localhost:3000, may do without.";
     let sent = text(value)?;
+    if let Ok(url) = Url::parse(sent) {
+        match url.scheme() {
+            "https" => {}
+            "http" if is_this_machine(&url) => {}
+            "http" => {
+                return wrong(
+                    "This begins with http://, so others on the way could read and change what goes there.",
+                    SECURE,
+                );
+            }
+            _ => return wrong("This is not an address of a website.", SECURE),
+        }
+    }
     address(sent, false).map(|()| sent.to_owned())
 }
 
@@ -347,6 +361,25 @@ mod tests {
             &format!("https://wiki.example.com/{}", "a".repeat(2000)),
         ] {
             assert!(!good(sent, false) && !good(sent, true), "{sent}");
+        }
+    }
+
+    #[test]
+    fn an_address_that_is_opened_or_asked_is_a_websites() {
+        let read = |sent: &str| web_address(&Value::from(sent));
+        for good in ["https://wiki.example.com/start", "http://localhost:3000/"] {
+            assert_eq!(read(good).unwrap(), good);
+        }
+        for bad in [
+            "javascript:alert(1)",
+            "data:text/html,x",
+            "com.example.app:/start",
+            "http://wiki.example.com/",
+            "https://admin@wiki.example.com/",
+            "//wiki.example.com/",
+            "",
+        ] {
+            assert!(read(bad).is_err(), "{bad}");
         }
     }
 
