@@ -10,7 +10,6 @@
 - **The honest list:** what is held, what is weak, what nobody has checked (an outside audit, real GitHub, Slack and Google, a real screen reader), what was decided for him and can still be changed, and what each would cost.
 - **The numbers** of 52 and 55.
 - What waits for his word: a release and a published image, an announcement, spending, a public address, moving other logins onto it.
-- **One address against a small server** (review of 10b): on two processors, 1200 connections that ask for a path that does not exist make a sign-in take up to 3 s, and 3500 up to 7 s. No line of ours is in the way, the processor is. Look for the cheapest way out for such a request, and say in the guide what a proxy in front should limit.
 
 ## Done when
 
