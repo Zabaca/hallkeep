@@ -358,6 +358,7 @@ mod tests {
             (422, "request_wrong", 7),
             (429, "too_many_requests", 8),
             (503, "database_busy", 8),
+            (503, "plans_busy", 8),
             // Whether these were done is not known, so the same must not just be sent again.
             (503, "database_interrupted", 1),
             (503, "took_too_long", 1),

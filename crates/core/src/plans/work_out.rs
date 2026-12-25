@@ -1,15 +1,16 @@
 //! From what a file asks for and what is there to what has to be done.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use time::OffsetDateTime;
 
+use super::effort::Effort;
 use super::opens::openers;
 use super::{
     About, AppThere, At, Does, Effect, Elsewhere, FrontCheckThere, GrantThere, GroupThere, Kind,
-    MOST_NAMED, Mark, Misfit, OwnApp, People, PlanEntry, PlanFault, Planned, Setup, Spot, Step,
-    Tells, Wanted, WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup,
-    WantedOpenedApp, WantedOrganization, WantedRole, WantedRules, Who,
+    MOST_NAMED, Mark, Misfit, Misfits, OwnApp, People, PlanEntry, PlanFailure, PlanFault, Planned,
+    Setup, Spot, Step, Tells, Wanted, WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck,
+    WantedGroup, WantedOpenedApp, WantedOrganization, WantedRole, WantedRules, Who,
 };
 use crate::{
     AccessId, App, AppChange, AppId, AppRole, AppRoleChange, AppRow, Change, FrontCheck,
@@ -20,33 +21,56 @@ use crate::{
 
 /// How many names a fault gives to choose from.
 const NAMES_TOLD: usize = 200;
+/// How many faults are kept. The others are counted: a file can have one for every few letters.
+const FAULTS_KEPT: usize = 100;
+/// How many bytes a plan says and keeps at most of what it does. One that sets up 200 apps for 5000
+/// people says a third of this.
+const MOST_SAID: usize = 4 * 1024 * 1024;
+/// How many bytes of it are for the people who gain or lose an app. Beyond that only the first few of
+/// each app are named.
+const ROOM_FOR_PEOPLE: usize = 1024 * 1024;
 
 /// What would make the organization as the file wants it. Everything is judged by how it is in the
 /// end, so a file can name an owner in the place of another. What the database alone knows is judged
 /// there: whether an owner has the means to come in, and whether another organization has a host.
 ///
-/// `now` is when it is worked out.
+/// `now` is when it is worked out. Whoever may read may ask for this with any file, so no step of it
+/// takes more than about the size of the file and of the organization, but for one: who can open each
+/// app takes as much as there are people in all that has access to it. `effort` is what ends that.
 pub fn work_out(
     was: &Setup,
     wanted: &Wanted,
     now: OffsetDateTime,
-) -> Result<Planned, Vec<PlanFault>> {
+    effort: &mut Effort,
+) -> Result<Planned, PlanFailure> {
     let mut by_address: HashMap<String, Vec<MembershipId>> = HashMap::new();
     for (id, person) in &was.people {
         let address = person.address.to_ascii_lowercase();
         by_address.entry(address).or_default().push(*id);
     }
+    let groups = was.groups.iter();
+    let own = was.apps.iter().filter(|(_, there)| there.own.is_some());
     let mut work = Work {
         was,
         wanted,
         now,
         by_address,
+        groups_there: groups
+            .map(|(id, there)| (&*there.group.name, *id))
+            .collect(),
+        apps_there: own
+            .map(|(id, there)| (&*there.row.name.name, *id))
+            .collect(),
+        groups_now: HashMap::new(),
         is: was.clone(),
         steps: Vec::new(),
         tells: Tells::default(),
         marks: BTreeSet::new(),
         seen: BTreeMap::new(),
-        faults: Vec::new(),
+        looked: BTreeSet::new(),
+        faults: Misfits::default(),
+        said: 0,
+        effort,
     };
     if let Some(organization) = &wanted.organization {
         work.organization(organization);
@@ -68,6 +92,8 @@ pub fn work_out(
         }
     }
     work.outside_ids();
+    let groups = work.is.groups.values().map(|there| &there.group);
+    work.groups_now = groups.map(|group| (group.name.clone(), group.id)).collect();
     for (app, id) in wanted.apps.iter().zip(apps) {
         if let Some(id) = id {
             work.app(app, id);
@@ -97,13 +123,23 @@ struct Work<'a> {
     wanted: &'a Wanted,
     now: OffsetDateTime,
     by_address: HashMap<String, Vec<MembershipId>>,
+    /// The groups and the organization's own apps by their names, as they are there...
+    groups_there: HashMap<&'a str, GroupId>,
+    apps_there: HashMap<&'a str, AppId>,
+    /// ...and the groups by the names that they have in the end.
+    groups_now: HashMap<String, GroupId>,
     /// As it becomes.
     is: Setup,
     steps: Vec<Step>,
     tells: Tells,
     marks: BTreeSet<Mark>,
     seen: BTreeMap<String, String>,
-    faults: Vec<PlanFault>,
+    /// The groups and the apps that were looked at already.
+    looked: BTreeSet<Mark>,
+    faults: Misfits,
+    /// How many bytes the plan says so far.
+    said: usize,
+    effort: &'a mut Effort,
 }
 
 /// An entry about something with a short name and a title.
@@ -119,6 +155,30 @@ fn entry(does: Does, kind: Kind, at: String, name: &str, title: &str) -> PlanEnt
         changes: Vec::new(),
         who: Vec::new(),
     }
+}
+
+/// What stands around a value when it is kept.
+const AROUND: usize = 40;
+
+fn size_of(about: &About) -> usize {
+    AROUND
+        + match about {
+            About::Group { title, name } => title.len() + name.len(),
+            About::Person { name, address } => name.len() + address.len(),
+        }
+}
+
+/// About how many bytes an entry takes.
+fn size(entry: &PlanEntry) -> usize {
+    let changes = entry.changes.iter();
+    let changes = changes.map(|one| AROUND + one.field.len() + one.from.len() + one.to.len());
+    let who = entry.who.iter().map(size_of).sum::<usize>();
+    2 * AROUND
+        + entry.at.len()
+        + entry.name.len()
+        + entry.title.len()
+        + changes.sum::<usize>()
+        + who
 }
 
 /// An address or an outside id as a file has it, where empty text takes it away.
@@ -149,16 +209,43 @@ fn place_of_opened(id: AppId) -> String {
 
 impl Work<'_> {
     fn fault(&mut self, spot: Spot, at: &str, why: Misfit) {
-        self.faults.push(PlanFault {
-            spot,
-            at: at.to_owned(),
-            why,
-        });
+        self.faults.count += 1;
+        if self.faults.first.len() < FAULTS_KEPT {
+            self.faults.first.push(PlanFault {
+                spot,
+                at: at.to_owned(),
+                why,
+            });
+        }
     }
 
     fn tell(&mut self, step: Step, entry: PlanEntry) {
         self.steps.push(step);
-        self.tells.changes.push(entry);
+        self.tell_of(entry);
+    }
+
+    fn tell_of(&mut self, entry: PlanEntry) {
+        if self.is_room_for(&entry) {
+            self.tells.changes.push(entry);
+        }
+    }
+
+    fn stays(&mut self, entry: PlanEntry) {
+        if self.is_room_for(&entry) {
+            self.tells.left.push(entry);
+        }
+    }
+
+    /// What there is no room for is left out, and in the end the plan is refused. What is wrong with the
+    /// file is found and told all the same.
+    fn is_room_for(&mut self, entry: &PlanEntry) -> bool {
+        self.said += size(entry);
+        self.said <= MOST_SAID
+    }
+
+    /// Whether to go on, after so many steps more.
+    fn goes_on(&mut self, steps: usize) -> bool {
+        self.effort.spend(steps)
     }
 
     /// Takes something for this file. Refused when another has it.
@@ -186,14 +273,18 @@ impl Work<'_> {
     }
 
     fn look_at_group(&mut self, id: GroupId) {
-        if let Some(there) = self.was.groups.get(&id) {
+        if self.looked.insert(Mark::Group(id))
+            && let Some(there) = self.was.groups.get(&id)
+        {
             let (at, there) = (place_of_group(&there.group.name), format!("{there:?}"));
             self.looked_at(at, Some(there), Some(Mark::Group(id)));
         }
     }
 
     fn look_at_app(&mut self, id: AppId) {
-        if let Some(there) = self.was.apps.get(&id) {
+        if self.looked.insert(Mark::App(id))
+            && let Some(there) = self.was.apps.get(&id)
+        {
             let name = &there.row.name.name;
             let (at, mark) = if there.own.is_some() {
                 (place_of_app(name), Mark::App(id))
@@ -230,10 +321,20 @@ impl Work<'_> {
 
     /// The person whom a file names.
     fn person(&mut self, who: &At<Who>, at: &str) -> Option<MembershipId> {
+        self.goes_on(1);
+        let one;
         let found = match &who.is {
-            Who::Id(id) => self.was.people.contains_key(id).then_some(vec![*id]),
-            Who::Address(address) => self.by_address.get(&address.to_ascii_lowercase()).cloned(),
+            Who::Id(id) => {
+                one = [*id];
+                self.was.people.contains_key(id).then_some(&one[..])
+            }
+            Who::Address(address) => {
+                let found = self.by_address.get(&address.to_ascii_lowercase());
+                // Two are too many already.
+                found.map(|found| found.get(..2).unwrap_or(found))
+            }
         };
+        let found = found.map(<[_]>::to_vec);
         let key = match &who.is {
             Who::Id(id) => format!("people.{id}"),
             Who::Address(address) => format!("people.{}", address.to_ascii_lowercase()),
@@ -365,12 +466,11 @@ impl Work<'_> {
     }
 
     fn find_group(&mut self, wanted: &WantedGroup) -> Option<Found<GroupId>> {
+        if !self.goes_on(1) {
+            return None;
+        }
         let at = place_of_group(&wanted.name);
-        let named = |name: &str| {
-            let mut all = self.was.groups.iter();
-            all.find(|(_, there)| there.group.name == name)
-                .map(|(id, _)| *id)
-        };
+        let named = |name: &str| self.groups_there.get(name).copied();
         let before = wanted.renamed_from.as_ref();
         let both = (named(&wanted.name), before.and_then(|name| named(&name.is)));
         self.looked_at(at.clone(), None, None);
@@ -382,12 +482,11 @@ impl Work<'_> {
     }
 
     fn find_app(&mut self, wanted: &WantedApp) -> Option<Found<AppId>> {
+        if !self.goes_on(1) {
+            return None;
+        }
         let at = place_of_app(&wanted.name);
-        let named = |name: &str| {
-            let mut all = self.was.apps.iter();
-            all.find(|(_, there)| there.own.is_some() && there.row.name.name == name)
-                .map(|(id, _)| *id)
-        };
+        let named = |name: &str| self.apps_there.get(name).copied();
         let before = wanted.renamed_from.as_ref();
         let both = (named(&wanted.name), before.and_then(|name| named(&name.is)));
         self.looked_at(at.clone(), None, None);
@@ -410,7 +509,11 @@ impl Work<'_> {
             .filter(|(mark, file)| self.is_ours(file) && !self.marks.contains(mark))
             .map(|(mark, _)| *mark)
             .collect();
+        let opened: BTreeSet<AppId> = self.wanted.opened_apps.iter().map(|one| one.app).collect();
         for mark in gone {
+            if !self.goes_on(1) {
+                return;
+            }
             match mark {
                 Mark::Group(id) => self.group_goes(id),
                 Mark::App(id) => self.app_goes(id),
@@ -419,9 +522,17 @@ impl Work<'_> {
                 Mark::Organization | Mark::Rules => self.let_go(mark, mark_place(mark)),
                 // The file names them further on.
                 Mark::Role(role) if self.wanted.roles.iter().any(|one| one.role == role) => {}
-                Mark::OpenedApp(id) if self.wanted.opened_apps.iter().any(|one| one.app == id) => {}
+                Mark::OpenedApp(id) if opened.contains(&id) => {}
                 Mark::Role(_) | Mark::OpenedApp(_) => self.let_go(mark, mark_place(mark)),
             }
+        }
+        // What those had goes with them.
+        let groups = &self.is.groups;
+        for app in self.is.apps.values_mut() {
+            app.grants.retain(|_, grant| match grant.to {
+                Holder::Group(id) => groups.contains_key(&id),
+                Holder::Person(_) => true,
+            });
         }
     }
 
@@ -435,7 +546,7 @@ impl Work<'_> {
         if self.wanted.allow_remove {
             self.tell(step, entry);
         } else {
-            self.tells.left.push(entry);
+            self.stays(entry);
         }
     }
 
@@ -450,9 +561,6 @@ impl Work<'_> {
         self.goes(Step::RemoveGroup(id), entry);
         if self.wanted.allow_remove {
             self.is.groups.remove(&id);
-            for app in self.is.apps.values_mut() {
-                app.grants.retain(|_, grant| grant.to != Holder::Group(id));
-            }
         } else {
             self.let_go(Mark::Group(id), at);
         }
@@ -633,33 +741,26 @@ impl Work<'_> {
                 holders.entry(outside).or_default().push(*id);
             }
         }
-        let twice: Vec<String> = holders
-            .iter()
-            .filter(|(_, groups)| groups.len() > 1)
-            .map(|(outside, _)| (*outside).to_owned())
-            .collect();
         let freed = self.was.groups.iter().filter(|(id, there)| {
             let outside = there.group.external_id.as_deref();
             let holds = outside.and_then(|outside| holders.get(outside));
             holds.is_some_and(|groups| !groups.contains(id))
         });
         let freed: Vec<GroupId> = freed.map(|(id, _)| *id).collect();
+        let mut taken = Vec::new();
         for group in &self.wanted.groups {
-            let Some(outside) = group
-                .external_id
-                .as_ref()
-                .filter(|id| twice.contains(&id.is))
-            else {
+            let Some(outside) = &group.external_id else {
                 continue;
             };
-            let other = self.is.groups.values().find(|there| {
-                there.group.name != group.name
-                    && there.group.external_id.as_ref() == Some(&outside.is)
-            });
-            let other = other.map(|there| there.group.name.clone());
-            let at = format!("{}.external_id", place_of_group(&group.name));
-            let why = Misfit::OutsideIdTaken(other.unwrap_or_default());
-            self.fault(outside.spot, &at, why);
+            let holders = holders.get(&*outside.is).into_iter().flatten();
+            let mut names = holders.filter_map(|id| Some(&self.is.groups.get(id)?.group.name));
+            if let Some(other) = names.find(|name| **name != group.name) {
+                taken.push((outside.spot, &group.name, other.clone()));
+            }
+        }
+        for (spot, name, other) in taken {
+            let at = format!("{}.external_id", place_of_group(name));
+            self.fault(spot, &at, Misfit::OutsideIdTaken(other));
         }
         if !freed.is_empty() {
             self.steps.push(Step::FreeOutsideIds(freed));
@@ -887,9 +988,14 @@ impl Work<'_> {
         };
         let app = there.row.name.title.clone();
         let roles = there.roles.clone();
-        let named = |name: &str| roles.values().find(|was| was.name == name);
+        let by_name: HashMap<&str, &AppRole> =
+            roles.values().map(|role| (&*role.name, role)).collect();
+        let named = |name: &str| by_name.get(name).copied();
         let mut kept = BTreeSet::new();
         for role in wanted {
+            if !self.goes_on(1) {
+                return;
+            }
             let at = format!("{at}.{}", role.name);
             let before = role.renamed_from.as_ref();
             let both = (named(&role.name), before.and_then(|name| named(&name.is)));
@@ -935,6 +1041,7 @@ impl Work<'_> {
                 self.keep_role(id, becomes);
             }
         }
+        let mut gone = BTreeSet::new();
         for was in roles.values().filter(|was| !kept.contains(&was.id)) {
             let at = format!("{at}.{}", was.name);
             let entry = PlanEntry {
@@ -944,13 +1051,13 @@ impl Work<'_> {
             self.goes(Step::RemoveAppRole(id, was.id), entry);
             if self.wanted.allow_remove {
                 self.gone_elsewhere(id, Some(&was.name));
+                gone.insert(was.id);
             }
-            if self.wanted.allow_remove
-                && let Some(there) = self.is.apps.get_mut(&id)
-            {
-                there.roles.remove(&was.id);
-                there.grants.retain(|_, grant| grant.role != Some(was.id));
-            }
+        }
+        if let Some(there) = self.is.apps.get_mut(&id) {
+            there.roles.retain(|id, _| !gone.contains(id));
+            let goes = |grant: &GrantThere| grant.role.is_some_and(|role| gone.contains(&role));
+            there.grants.retain(|_, grant| !goes(grant));
         }
     }
 
@@ -1037,21 +1144,32 @@ impl Work<'_> {
     /// No two apps have a front check at one host in the end. That another organization has the host is
     /// for the database to say, when it is applied.
     fn hosts(&mut self) {
+        self.effort
+            .spend(self.is.apps.len() + self.wanted.apps.len());
+        let mut by_host: HashMap<&str, Vec<&str>> = HashMap::new();
+        for there in self.is.apps.values() {
+            let own = there.own.as_ref();
+            if let Some(front_check) = own.and_then(|own| own.front_check.as_ref()) {
+                let apps = by_host.entry(&front_check.check.host).or_default();
+                // Of any two, one is another than the one that is asked about.
+                if apps.len() < 2 {
+                    apps.push(&there.row.name.name);
+                }
+            }
+        }
+        let mut taken = Vec::new();
         for wanted in &self.wanted.apps {
             let check = wanted.front_check.as_ref();
             let Some(host) = check.and_then(|check| check.host.as_ref()) else {
                 continue;
             };
-            let at_host = |there: &&AppThere| {
-                let own = there.own.as_ref();
-                let check = own.and_then(|own| own.front_check.as_ref());
-                there.row.name.name != wanted.name
-                    && check.is_some_and(|there| there.check.host == host.is)
-            };
-            let other = self.is.apps.values().find(at_host);
-            if let Some(other) = other.map(|there| there.row.name.name.clone()) {
-                self.host_taken(&wanted.name, host.spot, other);
+            let mut others = by_host.get(&*host.is).into_iter().flatten();
+            if let Some(other) = others.find(|name| **name != wanted.name) {
+                taken.push((&wanted.name, host.spot, (*other).to_owned()));
             }
+        }
+        for (name, spot, other) in taken {
+            self.host_taken(name, spot, other);
         }
         self.hosts_in_turn();
     }
@@ -1072,35 +1190,47 @@ impl Work<'_> {
             }
             _ => true,
         });
-        let was = |id: &AppId| {
-            let own = self.was.apps.get(id)?.own.as_ref()?;
-            let host = &own.front_check.as_ref()?.check.host;
-            Some((host.clone(), *id))
-        };
-        let mut held: BTreeMap<String, AppId> =
-            moves.iter().filter_map(|(id, _)| was(id)).collect();
-        while !moves.is_empty() {
-            let by = |change: &FrontCheckChange| {
-                let host = change.host.as_ref();
-                host.and_then(|host| held.get(host)).copied()
-            };
-            let free = moves.iter().position(|(_, change)| by(change).is_none());
-            let (id, change) = moves.remove(free.unwrap_or(0));
-            if free.is_none() {
-                let name = |id: AppId| {
-                    let there = self.is.apps.get(&id);
-                    there.map(|there| there.row.name.name.clone())
-                };
-                let (name, other) = (name(id), by(&change).and_then(name));
-                let mut apps = self.wanted.apps.iter();
-                let wanted = apps.find(|one| Some(&one.name) == name.as_ref());
-                let spot = wanted.map_or(Spot::default(), |one| one.spot);
-                self.host_taken(&name.unwrap_or_default(), spot, other.unwrap_or_default());
-                return;
+        // Who has each host before, of those that change something.
+        let mut held: HashMap<&str, usize> = HashMap::new();
+        for (number, (id, _)) in moves.iter().enumerate() {
+            let own = self.was.apps.get(id).and_then(|there| there.own.as_ref());
+            if let Some(there) = own.and_then(|own| own.front_check.as_ref()) {
+                held.insert(&there.check.host, number);
             }
-            held.retain(|_, by| *by != id);
-            self.steps.push(Step::ChangeFrontCheck(id, change));
         }
+        // Whom each waits for, and who waits for each.
+        let waits_for = |change: &FrontCheckChange| held.get(change.host.as_deref()?).copied();
+        let waits: Vec<_> = moves.iter().map(|(_, change)| waits_for(change)).collect();
+        let mut waiting: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut free = VecDeque::new();
+        for (number, by) in waits.iter().enumerate() {
+            match by {
+                Some(by) => waiting.entry(*by).or_default().push(number),
+                None => free.push_back(number),
+            }
+        }
+        let mut done = BTreeSet::new();
+        while let Some(number) = free.pop_front() {
+            self.effort.spend(1);
+            done.insert(number);
+            free.extend(waiting.remove(&number).into_iter().flatten());
+            if let Some((id, change)) = moves.get(number) {
+                self.steps.push(Step::ChangeFrontCheck(*id, change.clone()));
+            }
+        }
+        let Some(left) = (0..moves.len()).find(|number| !done.contains(number)) else {
+            return;
+        };
+        let name = |number: usize| {
+            let there = self.is.apps.get(&moves.get(number)?.0)?;
+            Some(there.row.name.name.clone())
+        };
+        let other = waits.get(left).copied().flatten().and_then(name);
+        let name = name(left);
+        let mut apps = self.wanted.apps.iter();
+        let wanted = apps.find(|one| Some(&one.name) == name.as_ref());
+        let spot = wanted.map_or(Spot::default(), |one| one.spot);
+        self.host_taken(&name.unwrap_or_default(), spot, other.unwrap_or_default());
     }
 
     fn opened_app(&mut self, wanted: &WantedOpenedApp) {
@@ -1119,20 +1249,27 @@ impl Work<'_> {
     }
 
     fn access(&mut self, id: AppId, wanted: &[WantedAccess], at: &str) {
-        let mut asked: Vec<GrantThere> = Vec::new();
+        let Some(there) = self.is.apps.get(&id) else {
+            return;
+        };
+        let roles = there.roles.values();
+        let roles: HashMap<_, _> = roles.map(|role| (role.name.clone(), role.id)).collect();
+        // In the order of the file, and once each.
+        let (mut asked, mut in_turn) = (BTreeSet::new(), Vec::new());
         for access in wanted {
-            if let Some(grant) = self.one_access(id, access, at)
-                && !asked.contains(&grant)
+            if let Some(grant) = self.one_access(&roles, access, at)
+                && asked.insert(grant.clone())
             {
-                asked.push(grant);
+                in_turn.push(grant);
             }
         }
         let Some(there) = self.is.apps.get(&id) else {
             return;
         };
         let closed = there.row.serves.is_empty();
-        let has = |grant: &GrantThere| there.grants.values().any(|one| one == grant);
-        let new: Vec<_> = asked.iter().filter(|grant| !has(grant)).cloned().collect();
+        let has: BTreeSet<_> = there.grants.values().collect();
+        in_turn.retain(|grant| !has.contains(grant));
+        let new = in_turn;
         let others: Vec<(AccessId, GrantThere)> = there
             .grants
             .iter()
@@ -1146,7 +1283,7 @@ impl Work<'_> {
         }
         if !new.is_empty() {
             for entry in self.access_entries(id, Does::Add, &new, at) {
-                self.tells.changes.push(entry);
+                self.tell_of(entry);
             }
             let new: Vec<_> = new.into_iter().map(|one| (AccessId::new(), one)).collect();
             if let Some(there) = self.is.apps.get_mut(&id) {
@@ -1159,18 +1296,27 @@ impl Work<'_> {
             let entries = self.access_entries(id, Does::Remove, &grants, at);
             let ids: Vec<_> = others.iter().map(|(id, _)| *id).collect();
             if self.wanted.allow_remove {
-                self.tells.changes.extend(entries);
+                entries.into_iter().for_each(|entry| self.tell_of(entry));
                 if let Some(there) = self.is.apps.get_mut(&id) {
-                    there.grants.retain(|id, _| !ids.contains(id));
+                    there.grants.retain(|_, grant| asked.contains(grant));
                 }
                 self.steps.push(Step::TakeAccess(id, ids));
             } else {
-                self.tells.left.extend(entries);
+                entries.into_iter().for_each(|entry| self.stays(entry));
             }
         }
     }
 
-    fn one_access(&mut self, app: AppId, wanted: &WantedAccess, at: &str) -> Option<GrantThere> {
+    /// `roles` are those of the app, by their names.
+    fn one_access(
+        &mut self,
+        roles: &HashMap<String, RoleId>,
+        wanted: &WantedAccess,
+        at: &str,
+    ) -> Option<GrantThere> {
+        if !self.goes_on(1) {
+            return None;
+        }
         let to = match &wanted.to {
             Holder::Person(who) => {
                 let who = At {
@@ -1179,49 +1325,47 @@ impl Work<'_> {
                 };
                 self.person(&who, at).map(Holder::Person)
             }
-            Holder::Group(name) => {
-                let mut groups = self.is.groups.values();
-                let group = groups.find(|there| there.group.name == *name);
-                let id = group.map(|there| there.group.id);
-                match id {
-                    Some(id) => {
-                        self.look_at_group(id);
-                        Some(Holder::Group(id))
-                    }
-                    None => {
-                        self.looked_at(place_of_group(name), None, None);
-                        let mut was = self.was.groups.iter();
-                        let goes = was.any(|(id, there)| {
-                            there.group.name == *name && !self.is.groups.contains_key(id)
-                        });
-                        let groups = self.is.groups.values().take(NAMES_TOLD);
-                        let names = groups.map(|there| there.group.name.clone()).collect();
-                        let why = if goes {
-                            Misfit::GroupGoes
-                        } else {
-                            Misfit::NoGroup(names)
-                        };
-                        self.fault(wanted.spot, at, why);
-                        None
-                    }
+            Holder::Group(name) => match self.groups_now.get(name).copied() {
+                Some(id) => {
+                    self.look_at_group(id);
+                    Some(Holder::Group(id))
                 }
-            }
+                None => {
+                    self.looked_at(place_of_group(name), None, None);
+                    let was = self.groups_there.get(&**name);
+                    let goes = was.is_some_and(|id| !self.is.groups.contains_key(id));
+                    let why = if goes {
+                        Misfit::GroupGoes
+                    } else {
+                        let groups = self.is.groups.values();
+                        Misfit::NoGroup(self.told(groups.map(|there| &there.group.name)))
+                    };
+                    self.fault(wanted.spot, at, why);
+                    None
+                }
+            },
         };
         let role = match &wanted.role {
             None => None,
             Some(name) => {
-                let there = self.is.apps.get(&app)?;
-                let role = there.roles.values().find(|role| role.name == *name);
-                let Some(role) = role else {
-                    let names = there.roles.values().take(NAMES_TOLD);
-                    let names = names.map(|role| role.name.clone()).collect();
+                let Some(role) = roles.get(name) else {
+                    let names = self.told(roles.keys());
                     self.fault(wanted.spot, at, Misfit::NoAppRole(names));
                     return None;
                 };
-                Some(role.id)
+                Some(*role)
             }
         };
         Some(GrantThere { to: to?, role })
+    }
+
+    /// The first names to choose from, for a fault that is kept.
+    fn told<'b>(&self, names: impl Iterator<Item = &'b String>) -> Vec<String> {
+        if self.faults.first.len() >= FAULTS_KEPT {
+            return Vec::new();
+        }
+        let all: BTreeSet<_> = names.collect();
+        all.into_iter().take(NAMES_TOLD).cloned().collect()
     }
 
     /// One entry for each role that the access comes with.
@@ -1287,7 +1431,7 @@ impl Work<'_> {
         let (gives_above, takes_above) = (above_admin(&new), above_admin(&others));
         if !new.is_empty() {
             self.tells.needs_owner |= gives_above;
-            self.tells.changes.push(gives);
+            self.tell_of(gives);
             for person in new {
                 self.steps.push(Step::GiveRole(person, role));
                 if let Some(person) = self.is.people.get_mut(&person) {
@@ -1299,11 +1443,11 @@ impl Work<'_> {
             return;
         }
         if !self.wanted.allow_remove {
-            self.tells.left.push(takes);
+            self.stays(takes);
             return;
         }
         self.tells.needs_owner |= takes_above;
-        self.tells.changes.push(takes);
+        self.tell_of(takes);
         for person in others {
             self.steps.push(Step::TakeRole(person, role));
             if let Some(person) = self.is.people.get_mut(&person) {
@@ -1326,7 +1470,7 @@ impl Work<'_> {
     /// Who gains and who loses an app, all of it taken together: someone who is taken out of a group
     /// and is in another that has the app loses nothing.
     fn effects(&mut self) {
-        if !self.faults.is_empty() {
+        if self.faults.count > 0 || self.said > MOST_SAID || !self.goes_on(0) {
             return;
         }
         let rules_open = self.was.rules.fault().is_some() != self.is.rules.fault().is_some();
@@ -1344,92 +1488,120 @@ impl Work<'_> {
             let mut to = app.grants.values().map(|grant| &grant.to);
             to.any(|to| matches!(to, Holder::Group(id) if changed.contains(id)))
         };
-        let ids: BTreeSet<AppId> = self
-            .was
-            .apps
-            .keys()
-            .chain(self.is.apps.keys())
-            .copied()
+        // By their names, because one that is new has another id each time this is worked out, and it
+        // has to come out the same.
+        let all = self.was.apps.iter().chain(&self.is.apps);
+        let ids: BTreeSet<_> = all.map(|(id, _)| *id).collect();
+        let called = |id: AppId| {
+            let there = self.is.apps.get(&id).or_else(|| self.was.apps.get(&id));
+            let name = there.map(|there| there.row.name.name.clone());
+            (name.unwrap_or_default(), id)
+        };
+        let mut apps: Vec<_> = ids.into_iter().map(called).collect();
+        apps.sort();
+        let touched = |(_, id): &(String, AppId)| {
+            let (Some(was), Some(is)) = (self.was.apps.get(id), self.is.apps.get(id)) else {
+                return true;
+            };
+            rules_open
+                || was.grants != is.grants
+                || was.row.disabled_at.is_some() != is.row.disabled_at.is_some()
+                || rests_on(was)
+                || rests_on(is)
+        };
+        apps.retain(touched);
+        let mut room = ROOM_FOR_PEOPLE;
+        for (_, id) in apps {
+            if !self.goes_on(1) {
+                return;
+            }
+            self.effect(id, &mut room);
+        }
+    }
+
+    /// The same for one app. `room` is how many bytes are left to name people in.
+    fn effect(&mut self, id: AppId, room: &mut usize) {
+        let (was, is) = (self.was.apps.get(&id), self.is.apps.get(&id));
+        let (now, effort) = (self.now, &mut *self.effort);
+        let before = was.map(|app| openers(self.was, &self.was.rules, app, now, effort));
+        let after = is.map(|app| openers(&self.is, &self.is.rules, app, now, effort));
+        let (before, after) = (before.unwrap_or_default(), after.unwrap_or_default());
+        let name = is.or(was).map(|app| app.row.name.clone());
+        if let (None, Some(new)) = (was, is)
+            && after.is_empty()
+            && new.row.disabled_at.is_none()
+        {
+            self.tells.without_access.push(new.row.name.name.clone());
+        }
+        let gain: Vec<_> = after
+            .who()
+            .filter(|id| before.roles(id).is_none())
             .collect();
-        for id in ids {
-            let (was, is) = (self.was.apps.get(&id), self.is.apps.get(&id));
-            let same = match (was, is) {
-                (Some(was), Some(is)) => {
-                    was.grants == is.grants
-                        && was.row.disabled_at.is_some() == is.row.disabled_at.is_some()
-                        && !rests_on(was)
-                        && !rests_on(is)
-                }
-                _ => false,
-            };
-            if same && !rules_open {
-                continue;
-            }
-            let now = self.now;
-            let before = was.map(|app| openers(self.was, &self.was.rules, app, now));
-            let after = is.map(|app| openers(&self.is, &self.is.rules, app, now));
-            let (before, after) = (before.unwrap_or_default(), after.unwrap_or_default());
-            let name = is.or(was).map(|app| app.row.name.clone());
-            if let (None, Some(new)) = (was, is)
-                && after.is_empty()
-                && new.row.disabled_at.is_none()
-            {
-                self.tells.without_access.push(new.row.name.name.clone());
-            }
-            // What was read to know this counts as well.
-            let groups = was
-                .into_iter()
-                .chain(is)
-                .flat_map(|app| app.grants.values());
-            let groups: BTreeSet<GroupId> = groups
-                .filter_map(|grant| match grant.to {
-                    Holder::Group(id) => Some(id),
-                    Holder::Person(_) => None,
-                })
-                .collect();
-            for group in groups {
-                self.look_at_group(group);
-            }
-            self.look_at_app(id);
-            let none_in = |other: &BTreeMap<_, _>, id: &MembershipId| !other.contains_key(id);
-            let gain = self.some(after.keys().filter(|id| none_in(&before, id)));
-            let lose = self.some(before.keys().filter(|id| none_in(&after, id)));
-            let other = |(id, roles): &(&MembershipId, &BTreeSet<String>)| {
-                before.get(id).is_some_and(|was| was != *roles)
-            };
-            let other_roles = self.some(after.iter().filter(other).map(|(id, _)| id));
-            if let Some(name) = name
-                && gain.count + lose.count + other_roles.count > 0
-            {
-                self.tells.effects.push(Effect {
-                    name: name.name,
-                    title: name.title,
-                    gain,
-                    lose,
-                    other_roles,
-                });
-            }
+        let lose: Vec<_> = before
+            .who()
+            .filter(|id| after.roles(id).is_none())
+            .collect();
+        let other = |id: &&MembershipId| {
+            let (was, is) = (before.roles(id), after.roles(id));
+            was.is_some() && was != is
+        };
+        let other_roles: Vec<_> = after.who().filter(other).collect();
+        let [gain, lose, other_roles] = [gain, lose, other_roles].map(|who| self.some(&who, room));
+        // What was read to know this counts as well.
+        let grants = was
+            .into_iter()
+            .chain(is)
+            .flat_map(|app| app.grants.values());
+        let groups = grants.filter_map(|grant| match grant.to {
+            Holder::Group(id) => Some(id),
+            Holder::Person(_) => None,
+        });
+        let groups: BTreeSet<GroupId> = groups.collect();
+        for group in groups {
+            self.look_at_group(group);
         }
-        self.tells
-            .effects
-            .sort_by(|one, other| one.name.cmp(&other.name));
+        self.look_at_app(id);
+        if let Some(name) = name
+            && gain.count + lose.count + other_roles.count > 0
+        {
+            self.tells.effects.push(Effect {
+                name: name.name,
+                title: name.title,
+                gain,
+                lose,
+                other_roles,
+            });
+        }
     }
 
-    fn some<'b>(&self, who: impl Iterator<Item = &'b MembershipId>) -> People {
-        let mut people = People::default();
-        for id in who {
-            if people.count < MOST_NAMED {
-                people.first.push(self.about_person(*id));
-            }
-            people.count += 1;
+    /// All of them by name when there is room, and otherwise the first few.
+    fn some(&self, who: &[&MembershipId], room: &mut usize) -> People {
+        let named = |most: usize| {
+            let who = who.iter().take(most);
+            who.map(|id| self.about_person(**id)).collect::<Vec<_>>()
+        };
+        // More than would fit without their names are not even looked at.
+        let all = who.len() <= *room / AROUND;
+        let all = all.then(|| named(usize::MAX));
+        let fits = |who: &Vec<About>| who.iter().map(size_of).sum::<usize>() <= *room;
+        let named = all.filter(fits).unwrap_or_else(|| named(MOST_NAMED));
+        *room = room.saturating_sub(named.iter().map(size_of).sum());
+        People {
+            count: who.len(),
+            who: named,
         }
-        people
     }
 
-    fn done(mut self) -> Result<Planned, Vec<PlanFault>> {
-        if !self.faults.is_empty() {
-            self.faults.sort_by_key(|fault| fault.spot);
-            return Err(self.faults);
+    fn done(mut self) -> Result<Planned, PlanFailure> {
+        if self.effort.is_over() {
+            return Err(PlanFailure::TooMuch);
+        }
+        if self.faults.count > 0 {
+            self.faults.first.sort_by_key(|fault| fault.spot);
+            return Err(PlanFailure::Misfits(self.faults));
+        }
+        if self.said > MOST_SAID {
+            return Err(PlanFailure::TooMuch);
         }
         self.steps.sort_by_key(Step::place);
         self.tells.takes_away = self.steps.iter().any(Step::takes_away);

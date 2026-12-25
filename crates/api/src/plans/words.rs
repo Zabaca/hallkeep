@@ -156,7 +156,7 @@ pub fn of_entry(entry: &PlanEntry) -> String {
 pub fn of_effect(effect: &Effect) -> String {
     let app = called(&effect.title, &effect.name);
     let part = |people: &People, one: &str, more: &str| {
-        let who = all(&people.first, people.count);
+        let who = all(&people.who, people.count);
         let begins = count(
             people.count,
             &format!("person {one}"),

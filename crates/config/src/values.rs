@@ -146,7 +146,9 @@ pub fn title(sent: &str) -> Read<String> {
 /// One address that a browser opens, or that Hallkeep itself asks.
 pub fn web_address(sent: &str) -> Read<String> {
     const SECURE: &str = "Give an address that begins with https://. Only one on the same machine, such as http://localhost:3000, may do without.";
-    if let Ok(url) = Url::parse(sent) {
+    // What is too long is told as that, and not read first.
+    let url = (sent.len() <= ADDRESS_LENGTH).then(|| Url::parse(sent).ok());
+    if let Some(url) = url.flatten() {
         match url.scheme() {
             "https" => {}
             "http" if is_this_machine(&url) => {}
@@ -248,7 +250,8 @@ pub fn host(sent: &str, issuer: Option<&str>) -> Read<String> {
         );
     }
     if sent.contains("://") || sent.contains('/') {
-        let meant = Url::parse(sent).ok().and_then(|url| canonical(&url));
+        let short = Some(sent).filter(|sent| sent.len() <= ADDRESS_LENGTH);
+        let meant = short.and_then(|sent| canonical(&Url::parse(sent).ok()?));
         let fix = meant.map_or(SUCH_AS.to_owned(), |host| format!("Give \"{host}\"."));
         return wrong("This is an address, and only its host is needed.", fix);
     }

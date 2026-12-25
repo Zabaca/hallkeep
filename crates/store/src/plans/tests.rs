@@ -4,9 +4,9 @@
 
 use hallkeep_core::{
     AppChange, At, EntryFilter, Failure, GroupChange, Management, Method, NewKey,
-    OrganizationFailure, Organizations, Page, RulesChange, Spot, WantedAccess, WantedApp,
-    WantedAppRole, WantedFrontCheck, WantedGroup, WantedOrganization, WantedRole, WantedRules, Who,
-    decide_key,
+    OrganizationFailure, Organizations, Page, RulesChange, Sessions, SignedInBy, Spot,
+    WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedOrganization,
+    WantedRole, WantedRules, Who, decide_key,
 };
 use tokio::task::JoinSet;
 
@@ -1085,6 +1085,48 @@ async fn only_so_many_plans_of_one_wait() {
     assert_eq!(there.iter().filter(|there| **there).count(), 20);
     assert!(!there[0] && !there[1] && there[2]);
     assert!(store.plan(&by, others.id, now()).await.is_ok());
+}
+
+/// Nor more than there is room for: a plan can say very much.
+#[tokio::test]
+async fn long_plans_make_room_for_new_ones() {
+    let fixture = unmanaged().await;
+    let mut made = Vec::new();
+    for _ in 0..3 {
+        made.push(plan(&fixture, &titled("New")).await.id);
+    }
+    // More than half of the room for each, which nothing makes shorter.
+    let long = format!(
+        "UPDATE plans SET seen = (SELECT jsonb_build_object('a', string_agg(gen_random_uuid()::text, ''))
+            FROM generate_series(1, 700000)) WHERE id IN ('{}', '{}')",
+        made[0], made[1]
+    );
+    fixture.database.run(long).await;
+    plan(&fixture, &titled("New")).await;
+    let left = fixture
+        .database
+        .value("SELECT string_agg(id::text, ' ' ORDER BY id) FROM plans")
+        .await;
+    assert!(!left.contains(&made[0].to_string()), "{left}");
+    assert!(left.starts_with(&made[1].to_string()), "{left}");
+}
+
+/// What takes long to work out is not in the way of anyone's sign-in, and ends when nobody waits for it.
+/// This test has one thread, as a small server has few.
+#[tokio::test]
+async fn someone_is_let_in_while_a_plan_is_worked_out() {
+    let fixture = Fixture::create().await;
+    let (store, member) = (&fixture.store, &fixture.a.member);
+    let (end, ended) = std::sync::mpsc::channel();
+    let works = apart(move || ended.recv().map_err(|_| broken("nobody ended it")));
+    let signs_in = async {
+        let hash = [7; 32];
+        let session = store.start_session(member.person, SignedInBy::Passkey, hash, now());
+        assert!(session.await.unwrap().is_ok());
+        end.send(()).unwrap();
+    };
+    let (worked, ()) = tokio::join!(works, signs_in);
+    assert_eq!(worked, Ok(()));
 }
 
 /// An app that is turned off by a plan is off for the other organizations that it is open to, and their

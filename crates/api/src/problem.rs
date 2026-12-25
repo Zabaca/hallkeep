@@ -164,6 +164,8 @@ codes! {
     PlanApplied "plan_applied" CONFLICT "The plan was applied before",
     PlanOutdated "plan_outdated" CONFLICT "What the plan rests on has changed",
     PlanTooLong "plan_too_long" CONFLICT "The plan takes too long",
+    PlanTooLarge "plan_too_large" UNPROCESSABLE_ENTITY "The file is too much for one plan",
+    PlansBusy "plans_busy" SERVICE_UNAVAILABLE "Other files are being worked on",
 
     // 17
 

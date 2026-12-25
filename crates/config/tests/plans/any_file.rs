@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use hallkeep_config::write;
-use hallkeep_core::{Setup, Wanted, work_out};
+use hallkeep_core::{Setup, Wanted};
 use proptest::prelude::*;
 
 use crate::model::*;
@@ -236,7 +236,7 @@ fn made(files: &[Vec<u8>]) -> Setup {
     let mut is = nothing();
     for picks in files {
         let wanted = removing(&file(&mut Picks(picks.iter())));
-        if work_out(&is, &wanted, NOW).is_ok() {
+        if try_plan(&is, &wanted).is_ok() {
             is = apply(&is, &wanted);
         }
     }
@@ -303,7 +303,7 @@ proptest! {
         let was = made(&files);
         let text = file(&mut Picks(last.iter()));
         for wanted in [removing(&text), wanted(&text)] {
-            let Ok(planned) = work_out(&was, &wanted, NOW) else { continue };
+            let Ok(planned) = try_plan(&was, &wanted) else { continue };
             let is = apply(&was, &wanted);
             let mut names = differences(&was, &is);
             for effect in &planned.tells.effects {
@@ -345,7 +345,7 @@ proptest! {
         }
         let text = file(&mut Picks(last.iter()));
         for wanted in [removing(&text), wanted(&text)] {
-            let Ok(planned) = work_out(&was, &wanted, NOW) else { continue };
+            let Ok(planned) = try_plan(&was, &wanted) else { continue };
             let is = apply(&was, &wanted);
             for other in &others {
                 let lost: BTreeSet<_> = other.loses(&was, &is).iter()
@@ -364,7 +364,7 @@ proptest! {
     fn a_plan_comes_out_the_same_twice(files in some_files(), last in prop::collection::vec(any::<u8>(), 150)) {
         let was = made(&files);
         let wanted = removing(&file(&mut Picks(last.iter())));
-        let twice = [work_out(&was, &wanted, NOW), work_out(&was.clone(), &wanted, NOW)];
+        let twice = [try_plan(&was, &wanted), try_plan(&was.clone(), &wanted)];
         let twice = twice.map(|one| one.map(|planned| (planned.tells, planned.seen)));
         prop_assert_eq!(&twice[0], &twice[1]);
     }
@@ -389,8 +389,7 @@ fn most_files_fit() {
             .map(<[u8]>::to_vec)
             .collect();
         let was = made(&picks[..1]);
-        fit +=
-            usize::from(work_out(&was, &removing(&file(&mut Picks(picks[1].iter()))), NOW).is_ok());
+        fit += usize::from(try_plan(&was, &removing(&file(&mut Picks(picks[1].iter())))).is_ok());
     }
     assert!(fit > 100, "{fit} of 200");
 }

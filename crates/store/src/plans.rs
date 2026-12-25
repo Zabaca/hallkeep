@@ -1,34 +1,37 @@
 //! Plans, and which file sets what (ticket 16).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::time::Duration;
 
 use hallkeep_core::{
-    AccessId, Acting, Actor, AppId, AppRole, AppThere, Applied, Event, FrontCheck, FrontCheckThere,
-    GrantThere, Group, GroupId, GroupThere, Holder, KeyId, KeyLowered, MOST_PLANS, Mark,
-    MembershipId, Mention, Named, NotAllowed, OrganizationId, OwnApp, PLAN_LASTS, Permission,
-    PersonThere, Plan, PlanFailure, PlanId, Plans, Pointed, Ref, RoleId, Setup, Step, Tells, Thing,
+    AccessId, Acting, Actor, AppId, Applied, Effort, Event, GrantThere, GroupId, Holder, KeyId,
+    KeyLowered, MOST_PLANS, Mark, MembershipId, Mention, Named, NotAllowed, PLAN_LASTS, Permission,
+    Plan, PlanFailure, PlanId, Planned, Plans, Pointed, Ref, RoleId, Setup, Step, Tells, Thing,
     Through, Wanted, work_out,
 };
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use sqlx::Row;
-use sqlx::postgres::PgRow;
 use sqlx::types::Json;
 use time::OffsetDateTime;
+use tokio::task::spawn_blocking;
 use uuid::Uuid;
 
 use crate::Store;
-use crate::access::role;
 use crate::error::{Error, Result};
 use crate::manage::{ByPlan, app_named, group_named, id_and_name, missing};
-use crate::organization::known_by_id;
 use crate::scope::{InOrganization, Tx};
+
+mod setup;
 
 impl Plans for Store {
     async fn setup(&self, by: &Acting) -> Result<Setup> {
-        self.read_one_moment(by, |mut tx| async move {
-            let setup = tx.setup().await?;
-            Ok((tx, setup))
-        })
-        .await
+        let rows = self.read_one_moment(by, |mut tx| async move {
+            let rows = tx.setup_rows().await?;
+            Ok((tx, rows))
+        });
+        let rows = rows.await?;
+        apart(move || rows.read()).await
     }
 
     async fn make_plan(&self, by: &Acting, wanted: &Wanted, now: OffsetDateTime) -> Result<Plan> {
@@ -36,30 +39,38 @@ impl Plans for Store {
         let now = now.truncate_to_microsecond();
         // Nothing is held while this is worked out, so nobody waits for a plan that is only made.
         let was = self.setup(by).await?;
-        let planned = work_out(&was, wanted, now).map_err(PlanFailure::Misfits)?;
-        let plan = Plan {
-            id: PlanId::new(),
-            file: wanted.file.clone(),
-            tells: planned.tells,
-            created_at: now,
-            expires_at: now + PLAN_LASTS,
-            applied_at: None,
-        };
-        let (plan_ref, seen) = (&plan, &planned.seen);
+        let wanted = wanted.clone();
+        let (mut effort, _waits) = Effort::within(WORKS_LONGEST);
+        let made = apart(move || {
+            let planned = work_out(&was, &wanted, now, &mut effort)?;
+            let plan = Plan {
+                id: PlanId::new(),
+                file: wanted.file.clone(),
+                tells: planned.tells,
+                created_at: now,
+                expires_at: now + PLAN_LASTS,
+                applied_at: None,
+            };
+            let (wanted, tells) = (json(&wanted)?, json(&plan.tells)?);
+            Ok((plan, planned.seen, wanted, tells))
+        });
+        let (plan, seen, wanted, tells) = &made.await?;
         self.read(by, |mut tx| async move {
-            tx.save_plan(by, plan_ref, wanted, seen).await?;
+            tx.save_plan(by, plan, wanted, tells, seen).await?;
             Ok((tx, ()))
         })
         .await?;
-        Ok(plan)
+        Ok(plan.clone())
     }
 
     async fn plan(&self, by: &Acting, plan: PlanId, now: OffsetDateTime) -> Result<Plan> {
-        self.read(by, |mut tx| async move {
-            let plan = tx.plan(plan, now).await?;
-            Ok((tx, plan))
-        })
-        .await
+        let saved = self.read(by, |mut tx| async move {
+            let saved = tx.plan(plan, now).await?;
+            Ok((tx, saved))
+        });
+        let (plan, tells) = saved.await?;
+        let tells = apart(move || read_json(&tells)).await?;
+        Ok(Plan { tells, ..plan })
     }
 
     async fn apply_plan(&self, by: &Acting, id: PlanId, now: OffsetDateTime) -> Result<Applied> {
@@ -68,15 +79,25 @@ impl Plans for Store {
         let permission = Permission::ChangeOrganization;
         let takes_away = plan.tells.takes_away;
         let keys = self.do_plan(by, permission, takes_away, |mut tx, judged| async move {
-            let (wanted, seen, tells) = tx.plan_to_apply(id, now).await?;
-            let was = tx.setup().await?;
-            let planned = match work_out(&was, &wanted, now) {
-                Ok(planned) => planned,
-                Err(faults) => {
-                    let places: BTreeSet<_> = faults.into_iter().map(|fault| fault.at).collect();
-                    return Err(PlanFailure::Changed(places.into_iter().collect()).into());
+            let saved = tx.plan_to_apply(id, now).await?;
+            let rows = tx.setup_rows().await?;
+            let (mut effort, _waits) = Effort::within(WORKS_LONGEST);
+            // The organization is held meanwhile, so this has an end of its own.
+            let again = apart(move || {
+                let (was, wanted) = (rows.read()?, read_json(&saved.wanted)?);
+                let (seen, tells) = (read_json(&saved.seen)?, read_json(&saved.tells)?);
+                match work_out(&was, &wanted, now, &mut effort) {
+                    Ok(planned) => Ok((was, wanted, planned, seen, tells)),
+                    Err(PlanFailure::Misfits(faults)) => {
+                        let places = faults.first.into_iter().map(|fault| fault.at);
+                        let places: BTreeSet<_> = places.collect();
+                        Err(PlanFailure::Changed(places.into_iter().collect()).into())
+                    }
+                    Err(why) => Err(why.into()),
                 }
-            };
+            });
+            let again: (Setup, Wanted, Planned, Seen, Tells) = again.await?;
+            let (was, wanted, planned, seen, tells) = again;
             let is = tx.digests(&planned.seen).await?;
             let differs = |at: &&String| seen.get(*at) != is.get(*at);
             let names: BTreeSet<_> = seen.keys().chain(is.keys()).filter(differs).collect();
@@ -116,6 +137,45 @@ impl Plans for Store {
         })
         .await
     }
+}
+
+/// What a plan looked at, each by its place in the file: as it was, or the hash of that.
+type Seen = BTreeMap<String, String>;
+
+/// How long one file is worked on. While it is applied, everyone who changes something in the
+/// organization waits for that.
+const WORKS_LONGEST: Duration = Duration::from_secs(4);
+
+/// How many bytes the plans of one person or agent take while they wait to be applied. The oldest make
+/// room.
+const ROOM_FOR_PLANS: i64 = 32 * 1024 * 1024;
+
+/// Does something that keeps a processor busy, away from the threads that answer everyone's requests.
+/// How many of these go on at once is for whoever calls to see to.
+async fn apart<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    let done = spawn_blocking(work).await;
+    done.unwrap_or_else(|_| Err(broken("panic")))
+}
+
+fn broken(state: &str) -> Error {
+    Error::Refused {
+        state: state.to_owned(),
+    }
+}
+
+fn json(value: &impl Serialize) -> Result<String> {
+    serde_json::to_string(value).map_err(|_| broken("encode"))
+}
+
+fn read_json<T: DeserializeOwned>(text: &str) -> Result<T> {
+    serde_json::from_str(text).map_err(|_| broken("decode"))
+}
+
+/// A plan as it was saved.
+struct Saved {
+    wanted: String,
+    seen: String,
+    tells: String,
 }
 
 /// The plan's steps, each done as the same change by itself is, and written down as that.
@@ -370,6 +430,16 @@ impl<'a> Work<'a> {
 
 /// Many rows of what is otherwise done one by one.
 impl Tx<InOrganization> {
+    /// Postgres checks each new row against the tables it names, in the way it chose when they were
+    /// small, and it does not choose again before the end. In a new organization that was reading all of
+    /// the log for each entry, and a first plan took longer than any may.
+    async fn expects_many_rows(&mut self) -> Result<()> {
+        for asks in ["DISCARD PLANS", "SET LOCAL enable_seqscan = off"] {
+            sqlx::query(asks).execute(self.connection()).await?;
+        }
+        Ok(())
+    }
+
     async fn free_outside_ids(&mut self, groups: &[GroupId]) -> Result<()> {
         let groups: Vec<_> = groups.iter().map(|id| id.as_uuid()).collect();
         sqlx::query(
@@ -457,10 +527,7 @@ impl Tx<InOrganization> {
 /// The plans themselves.
 impl Tx<InOrganization> {
     /// The hash of each, as they are kept: some of what a plan looked at is the hash of a secret.
-    async fn digests(
-        &mut self,
-        seen: &BTreeMap<String, String>,
-    ) -> Result<BTreeMap<String, String>> {
+    async fn digests(&mut self, seen: &Seen) -> Result<Seen> {
         let (at, what): (Vec<&String>, Vec<&String>) = seen.iter().unzip();
         let Json(digests) = sqlx::query_scalar(
             "SELECT coalesce(jsonb_object_agg(at, encode(sha256(convert_to(what, 'UTF8')), 'hex')), '{}')
@@ -477,8 +544,9 @@ impl Tx<InOrganization> {
         &mut self,
         by: &Acting,
         plan: &Plan,
-        wanted: &Wanted,
-        seen: &BTreeMap<String, String>,
+        wanted: &str,
+        tells: &str,
+        seen: &Seen,
     ) -> Result<()> {
         let actor = match by.actor() {
             Actor::Person(id) => id.as_uuid(),
@@ -488,26 +556,33 @@ impl Tx<InOrganization> {
         let seen = self.digests(seen).await?;
         sqlx::query(
             "DELETE FROM plans WHERE organization_id = $1 AND actor_id = $2 AND id NOT IN (
-                SELECT id FROM plans WHERE organization_id = $1 AND actor_id = $2
-                ORDER BY id DESC LIMIT $3)",
+                SELECT id FROM (
+                    SELECT id, row_number() OVER newest AS number, sum(size) OVER newest AS size
+                    FROM (
+                        SELECT id, pg_column_size(seen) + pg_column_size(changes)
+                            + coalesce(pg_column_size(wanted), 0) AS size
+                        FROM plans WHERE organization_id = $1 AND actor_id = $2
+                    ) each WINDOW newest AS (ORDER BY id DESC)
+                ) kept WHERE number <= $3 AND size <= $4)",
         )
         .bind(self.organization())
         .bind(actor)
         .bind(MOST_PLANS - 1)
+        .bind(ROOM_FOR_PLANS)
         .execute(self.connection())
         .await?;
         sqlx::query(
             "INSERT INTO plans (organization_id, actor_id, id, file, wanted, seen, changes,
                 created_at, expires_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+            VALUES ($1, $2, $3, $4, $5::text::jsonb, $6, $7::text::jsonb, $8, $9)",
         )
         .bind(self.organization())
         .bind(actor)
         .bind(plan.id.as_uuid())
         .bind(&plan.file)
-        .bind(Json(wanted))
+        .bind(wanted)
         .bind(Json(seen))
-        .bind(Json(&plan.tells))
+        .bind(tells)
         .bind(plan.created_at)
         .bind(plan.expires_at)
         .execute(self.connection())
@@ -515,10 +590,11 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
-    /// Not found when its time is over, or when it is another organization's.
-    async fn plan(&mut self, id: PlanId, now: OffsetDateTime) -> Result<Plan> {
+    /// The plan without what it tells, and that as it was saved. Not found when its time is over, or
+    /// when it is another organization's.
+    async fn plan(&mut self, id: PlanId, now: OffsetDateTime) -> Result<(Plan, String)> {
         let row = sqlx::query(
-            "SELECT file, changes, created_at, expires_at, used_at FROM plans
+            "SELECT file, changes::text, created_at, expires_at, used_at FROM plans
             WHERE organization_id = $1 AND id = $2 AND expires_at > $3",
         )
         .bind(self.organization())
@@ -527,26 +603,22 @@ impl Tx<InOrganization> {
         .fetch_optional(self.connection())
         .await?;
         let row = row.ok_or(missing(Thing::Plan))?;
-        let Json(tells) = row.try_get("changes")?;
-        Ok(Plan {
+        let plan = Plan {
             id,
             file: row.try_get("file")?,
-            tells,
+            tells: Tells::default(),
             created_at: row.try_get("created_at")?,
             expires_at: row.try_get("expires_at")?,
             applied_at: row.try_get("used_at")?,
-        })
+        };
+        Ok((plan, row.try_get("changes")?))
     }
 
     /// What it asks for, what it looked at, and what it says. Whoever comes after another who applied
     /// it sees that, because the changes of an organization are made one at a time.
-    async fn plan_to_apply(
-        &mut self,
-        id: PlanId,
-        now: OffsetDateTime,
-    ) -> Result<(Wanted, BTreeMap<String, String>, Tells)> {
+    async fn plan_to_apply(&mut self, id: PlanId, now: OffsetDateTime) -> Result<Saved> {
         let row = sqlx::query(
-            "SELECT wanted, seen, changes, used_at FROM plans
+            "SELECT wanted::text, seen::text, changes::text, used_at FROM plans
             WHERE organization_id = $1 AND id = $2 AND expires_at > $3",
         )
         .bind(self.organization())
@@ -558,10 +630,12 @@ impl Tx<InOrganization> {
         if let Some(applied) = row.try_get("used_at")? {
             return Err(PlanFailure::AlreadyApplied(applied).into());
         }
-        let wanted: Option<Json<Wanted>> = row.try_get("wanted")?;
-        let Json(wanted) = wanted.ok_or(missing(Thing::Plan))?;
-        let (Json(seen), Json(tells)) = (row.try_get("seen")?, row.try_get("changes")?);
-        Ok((wanted, seen, tells))
+        let wanted: Option<String> = row.try_get("wanted")?;
+        Ok(Saved {
+            wanted: wanted.ok_or(missing(Thing::Plan))?,
+            seen: row.try_get("seen")?,
+            tells: row.try_get("changes")?,
+        })
     }
 
     async fn plan_applied(&mut self, id: PlanId, now: OffsetDateTime) -> Result<()> {
@@ -684,233 +758,6 @@ impl Tx<InOrganization> {
         .await?;
         Ok(found)
     }
-}
-
-/// All that a file can set.
-impl Tx<InOrganization> {
-    /// Postgres checks each new row against the tables it names, in the way it chose when they were
-    /// small, and it does not choose again before the end. In a new organization that was reading all of
-    /// the log for each entry, and a first plan took longer than any may.
-    async fn expects_many_rows(&mut self) -> Result<()> {
-        for asks in ["DISCARD PLANS", "SET LOCAL enable_seqscan = off"] {
-            sqlx::query(asks).execute(self.connection()).await?;
-        }
-        Ok(())
-    }
-
-    async fn setup(&mut self) -> Result<Setup> {
-        Ok(Setup {
-            settings: self.settings(None).await?,
-            rules: self.rules(None).await?.rules,
-            people: self.people_there().await?,
-            groups: self.groups_there().await?,
-            apps: self.apps_there().await?,
-            marks: self.marks().await?,
-        })
-    }
-
-    async fn people_there(&mut self) -> Result<BTreeMap<MembershipId, PersonThere>> {
-        let rows = sqlx::query(
-            "SELECT m.id, m.name::text, m.address::text, coalesce(h.roles, '{}') AS roles
-            FROM memberships m LEFT JOIN (
-                SELECT h.membership_id, array_agg(r.key::text) AS roles
-                FROM membership_roles h
-                JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
-                WHERE h.organization_id = $1 GROUP BY h.membership_id
-            ) h ON h.membership_id = m.id
-            WHERE m.organization_id = $1 AND m.ended_at IS NULL",
-        )
-        .bind(self.organization())
-        .fetch_all(self.connection())
-        .await?;
-        let read = |row: &PgRow| {
-            let roles: Vec<String> = row.try_get("roles")?;
-            let roles = roles.iter().map(|name| role(name));
-            let person = PersonThere {
-                name: row.try_get("name")?,
-                address: row.try_get("address")?,
-                roles: roles.collect::<Result<_, _>>()?,
-            };
-            Ok((MembershipId::from_uuid(row.try_get("id")?), person))
-        };
-        rows.iter().map(read).collect()
-    }
-
-    async fn groups_there(&mut self) -> Result<BTreeMap<GroupId, GroupThere>> {
-        let rows = sqlx::query(
-            "SELECT g.id, g.name::text, g.title::text, g.external_id, g.version, g.created_at,
-                ARRAY(SELECT i.membership_id FROM group_members i
-                    WHERE i.organization_id = g.organization_id AND i.group_id = g.id) AS members
-            FROM groups g WHERE g.organization_id = $1",
-        )
-        .bind(self.organization())
-        .fetch_all(self.connection())
-        .await?;
-        let read = |row: &PgRow| {
-            let id = GroupId::from_uuid(row.try_get("id")?);
-            let members: Vec<Uuid> = row.try_get("members")?;
-            let group = Group {
-                id,
-                name: row.try_get("name")?,
-                title: row.try_get("title")?,
-                external_id: row.try_get("external_id")?,
-                version: row.try_get("version")?,
-                created_at: row.try_get("created_at")?,
-            };
-            let members = members.into_iter().map(MembershipId::from_uuid).collect();
-            Ok((id, GroupThere { group, members }))
-        };
-        rows.iter().map(read).collect()
-    }
-
-    async fn apps_there(&mut self) -> Result<BTreeMap<AppId, AppThere>> {
-        let own = self.every_app().await?.into_iter();
-        let mut own: HashMap<_, _> = own.map(|app| (app.id, app)).collect();
-        let rows = sqlx::query(
-            "SELECT a.id, a.name::text, a.title::text, a.disabled_at, a.organization_id AS owner,
-                a.version, s.app_id IS NOT NULL AS open, s.owner_title::text, c.client_secret_hash,
-                f.host, f.proxy_key_hash, f.proxy_networks, f.refuse_sent_headers,
-                f.created_at AS checked_since
-            FROM apps a
-            LEFT JOIN app_organizations s ON s.app_id = a.id AND s.served_organization_id = $1
-            LEFT JOIN oidc_connections c ON c.organization_id = $1 AND c.app_id = a.id
-            LEFT JOIN front_checks f ON f.organization_id = $1 AND f.app_id = a.id
-            WHERE a.organization_id = $1 OR s.app_id IS NOT NULL",
-        )
-        .bind(self.organization())
-        .fetch_all(self.connection())
-        .await?;
-        let mut apps = BTreeMap::new();
-        for row in &rows {
-            let name = self.read_here(row)?;
-            let id = name.name.id;
-            let app = own.remove(&id);
-            let owner_title: Option<String> = row.try_get("owner_title")?;
-            let there = AppThere {
-                owner_title: owner_title.filter(|_| app.is_none()),
-                own: match app {
-                    Some(app) => Some(OwnApp {
-                        app,
-                        secret: hash(row, "client_secret_hash")?,
-                        front_check: front_check(row, &name.name)?,
-                        open_to: Vec::new(),
-                    }),
-                    None => None,
-                },
-                row: name,
-                roles: BTreeMap::new(),
-                grants: BTreeMap::new(),
-            };
-            apps.insert(id, there);
-        }
-        // As the owner knows them, which is what each was called when it said yes.
-        let rows = sqlx::query(
-            "SELECT app_id, served_organization_id AS id, served_name::text AS name,
-                served_title::text AS title
-            FROM app_organizations
-            WHERE organization_id = $1 AND served_organization_id <> $1
-            ORDER BY served_title, served_organization_id",
-        )
-        .bind(self.organization())
-        .fetch_all(self.connection())
-        .await?;
-        for row in &rows {
-            let there = apps.get_mut(&AppId::from_uuid(row.try_get("app_id")?));
-            let id = OrganizationId::from_uuid(row.try_get("id")?);
-            let name: Option<String> = row.try_get("name")?;
-            let called = match name.zip(row.try_get("title")?) {
-                Some((name, title)) => Mention { id, name, title },
-                None => known_by_id(id),
-            };
-            if let Some(own) = there.and_then(|there| there.own.as_mut()) {
-                own.open_to.push(called);
-            }
-        }
-        let ids: Vec<_> = apps.keys().map(|id| id.as_uuid()).collect();
-        // A role in an app of another organization is that one's, and is given here with access.
-        let rows = sqlx::query(
-            "SELECT id, app_id, key::text AS name, title::text, version, created_at
-            FROM roles WHERE app_id = ANY($1)",
-        )
-        .bind(ids)
-        .fetch_all(self.connection())
-        .await?;
-        for row in &rows {
-            let role = AppRole {
-                id: RoleId::from_uuid(row.try_get("id")?),
-                name: row.try_get("name")?,
-                title: row.try_get("title")?,
-                version: row.try_get("version")?,
-                // Nothing is decided by how many have it.
-                grants: 0,
-                created_at: row.try_get("created_at")?,
-            };
-            if let Some(there) = apps.get_mut(&AppId::from_uuid(row.try_get("app_id")?)) {
-                there.roles.insert(role.id, role);
-            }
-        }
-        let rows = sqlx::query(
-            "SELECT id, app_id, membership_id, group_id, role_id FROM access
-            WHERE organization_id = $1",
-        )
-        .bind(self.organization())
-        .fetch_all(self.connection())
-        .await?;
-        for row in &rows {
-            let person: Option<Uuid> = row.try_get("membership_id")?;
-            let group: Option<Uuid> = row.try_get("group_id")?;
-            let to = match (person, group) {
-                (Some(id), _) => Holder::Person(MembershipId::from_uuid(id)),
-                (None, Some(id)) => Holder::Group(GroupId::from_uuid(id)),
-                (None, None) => continue,
-            };
-            let role: Option<Uuid> = row.try_get("role_id")?;
-            let grant = GrantThere {
-                to,
-                role: role.map(RoleId::from_uuid),
-            };
-            if let Some(there) = apps.get_mut(&AppId::from_uuid(row.try_get("app_id")?)) {
-                let id = AccessId::from_uuid(row.try_get("id")?);
-                there.grants.insert(id, grant);
-            }
-        }
-        Ok(apps)
-    }
-
-    async fn marks(&mut self) -> Result<BTreeMap<Mark, String>> {
-        let rows: Vec<(String, Uuid, String)> =
-            sqlx::query_as("SELECT kind, object_id, file FROM managed WHERE organization_id = $1")
-                .bind(self.organization())
-                .fetch_all(self.connection())
-                .await?;
-        let marks = rows.into_iter();
-        let marks = marks.filter_map(|(kind, id, file)| Some((Mark::read(&kind, id)?, file)));
-        Ok(marks.collect())
-    }
-}
-
-fn hash(row: &PgRow, column: &str) -> Result<Option<[u8; 32]>> {
-    let hash: Option<Vec<u8>> = row.try_get(column)?;
-    let hash = hash.map(<[u8; 32]>::try_from).transpose();
-    hash.map_err(|_| Error::Refused {
-        state: "decode".to_owned(),
-    })
-}
-
-fn front_check(row: &PgRow, app: &Mention<AppId>) -> Result<Option<FrontCheckThere>> {
-    let host: Option<String> = row.try_get("host")?;
-    let Some((host, proxy_key)) = host.zip(hash(row, "proxy_key_hash")?) else {
-        return Ok(None);
-    };
-    let check = FrontCheck {
-        app: app.clone(),
-        host,
-        proxy_networks: row.try_get("proxy_networks")?,
-        refuse_sent_headers: row.try_get("refuse_sent_headers")?,
-        version: row.try_get("version")?,
-        created_at: row.try_get("checked_since")?,
-    };
-    Ok(Some(FrontCheckThere { check, proxy_key }))
 }
 
 #[cfg(test)]

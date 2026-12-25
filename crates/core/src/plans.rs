@@ -19,9 +19,11 @@ use crate::{
     Rules, RulesChange, RulesFault, Settings, SettingsChange, Storage,
 };
 
+mod effort;
 mod opens;
 mod work_out;
 
+pub use effort::{Effort, Waits};
 pub use work_out::work_out;
 
 /// How long a plan can be applied.
@@ -228,7 +230,7 @@ pub struct FrontCheckThere {
     pub proxy_key: [u8; 32],
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct GrantThere {
     pub to: Holder<MembershipId, GroupId>,
     pub role: Option<RoleId>,
@@ -471,14 +473,14 @@ pub struct PlanEntry {
     pub who: Vec<About>,
 }
 
-/// How many are named of those whom something happens to. All are counted.
+/// How many are named of those whom something happens to, where there is no room for all.
 pub const MOST_NAMED: usize = 20;
 
-/// Some people, of whom the first are named.
+/// Some people. All of them are named, unless a plan has more of them than there is room for.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct People {
     pub count: usize,
-    pub first: Vec<About>,
+    pub who: Vec<About>,
 }
 
 /// What a plan means for who can open an app.
@@ -573,6 +575,13 @@ pub struct Applied {
     pub keys: Vec<KeyLowered>,
 }
 
+/// What does not fit in a file: the first of it, and how much there is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Misfits {
+    pub first: Vec<PlanFault>,
+    pub count: usize,
+}
+
 /// Something in a file that does not fit what is there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanFault {
@@ -629,7 +638,9 @@ pub enum Misfit {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlanFailure {
     /// The file does not fit what is there. There is at least one.
-    Misfits(Vec<PlanFault>),
+    Misfits(Misfits),
+    /// It takes more work than one file may, or says more than there is room for.
+    TooMuch,
     /// It was applied before, at this time.
     AlreadyApplied(OffsetDateTime),
     /// These were changed since the plan was made. Empty when it is only that this version of Hallkeep

@@ -4,73 +4,100 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use time::OffsetDateTime;
 
+use super::effort::Effort;
 use super::{AppThere, Setup};
 use crate::{Holder, MembershipId, MembershipRow, OrganizationRow, Rules, judge_opening};
 
-/// Which of the roles that access comes with someone has: none stands for access without one.
-type Ways = BTreeSet<Option<String>>;
+/// Everyone who can open an app, each with the number of the roles in it that they have.
+#[derive(Default)]
+pub(super) struct Openers {
+    who: BTreeMap<MembershipId, usize>,
+    roles: Vec<BTreeSet<String>>,
+}
 
-/// Everyone who can open an app, with their roles in it.
+impl Openers {
+    pub fn who(&self) -> impl Iterator<Item = &MembershipId> {
+        self.who.keys()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.who.is_empty()
+    }
+
+    /// None for someone who cannot open it.
+    pub fn roles(&self, person: &MembershipId) -> Option<&BTreeSet<String>> {
+        self.roles.get(*self.who.get(person)?)
+    }
+}
+
+/// Everyone who can open an app.
 ///
 /// [`judge_opening`] says who can, as it does for a single person. It is asked once for all who were
-/// given access in the same ways, because nothing else tells the people of one organization apart
-/// there: a group that everyone is in can have access to hundreds of apps.
+/// given access by the same entries, because nothing else tells the people of one organization apart
+/// there: a group that everyone is in can have access to hundreds of apps. What this takes is as much
+/// as there are people in each of those entries, together.
 pub(super) fn openers(
     setup: &Setup,
     rules: &Rules,
     app: &AppThere,
     now: OffsetDateTime,
-) -> BTreeMap<MembershipId, BTreeSet<String>> {
-    // The first is nobody's: whoever is not in `people` has no access at all.
-    let mut kinds: Vec<Ways> = vec![Ways::new()];
-    let mut known: HashMap<Ways, usize> = HashMap::from([(Ways::new(), 0)]);
-    let mut steps: HashMap<(usize, usize), usize> = HashMap::new();
-    let mut people: BTreeMap<MembershipId, usize> = BTreeMap::new();
-    for (at, grant) in app.grants.values().enumerate() {
-        let role = grant.role.and_then(|role| app.roles.get(&role));
-        let role = role.map(|role| role.name.clone());
-        let mut give = |person: MembershipId| {
-            let was = people.entry(person).or_default();
-            *was = *steps.entry((*was, at)).or_insert_with(|| {
-                let mut ways = kinds.get(*was).cloned().unwrap_or_default();
-                ways.insert(role.clone());
-                let next = kinds.len();
-                *known.entry(ways.clone()).or_insert_with(|| {
-                    kinds.push(ways);
-                    next
-                })
-            });
+    effort: &mut Effort,
+) -> Openers {
+    let grants: Vec<_> = app.grants.values().collect();
+    // Which of the entries are about each.
+    let mut people: BTreeMap<MembershipId, Vec<usize>> = BTreeMap::new();
+    for (at, grant) in grants.iter().enumerate() {
+        let one;
+        let members = match grant.to {
+            Holder::Person(person) => {
+                one = BTreeSet::from([person]);
+                Some(&one)
+            }
+            Holder::Group(group) => setup.groups.get(&group).map(|group| &group.members),
         };
-        match grant.to {
-            Holder::Person(person) => give(person),
-            Holder::Group(group) => {
-                let members = setup.groups.get(&group).map(|group| &group.members);
-                members.into_iter().flatten().copied().for_each(give);
+        for person in members.into_iter().flatten() {
+            if !effort.spend(1) {
+                return Openers::default();
+            }
+            if setup.people.contains_key(person) {
+                people.entry(*person).or_default().push(at);
             }
         }
     }
-    let judge = |ways: &Ways| {
-        let member = MembershipRow {
-            id: MembershipId::from_uuid(uuid::Uuid::nil()),
-            organization: setup.settings.organization.id,
-            ended_at: None,
-            shown: Some(OrganizationRow {
-                title: setup.settings.organization.title.clone(),
-                rules: rules.clone(),
-            }),
-            inside: Vec::new(),
-            groups: BTreeSet::new(),
-            access: ways.iter().cloned().collect(),
-        };
-        judge_opening(app.row.clone(), member, now).ok()
-    };
-    let answers: Vec<_> = kinds.iter().map(judge).collect();
-    let with_answer = people.into_iter().filter_map(|(person, kind)| {
-        let roles = answers.get(kind).cloned().flatten()?;
-        setup
-            .people
-            .contains_key(&person)
-            .then_some((person, roles))
-    });
-    with_answer.collect()
+    let mut by_entries: HashMap<Vec<usize>, Option<usize>> = HashMap::new();
+    let mut openers = Openers::default();
+    for (person, entries) in people {
+        let known = by_entries.get(&entries).copied();
+        let number = known.unwrap_or_else(|| {
+            effort.spend(entries.len());
+            let access = entries.iter().filter_map(|at| {
+                let role = grants.get(*at)?.role;
+                let role = role.and_then(|role| app.roles.get(&role));
+                Some(role.map(|role| role.name.clone()))
+            });
+            let member = MembershipRow {
+                id: MembershipId::from_uuid(uuid::Uuid::nil()),
+                organization: setup.settings.organization.id,
+                ended_at: None,
+                shown: Some(OrganizationRow {
+                    title: setup.settings.organization.title.clone(),
+                    rules: rules.clone(),
+                }),
+                inside: Vec::new(),
+                groups: BTreeSet::new(),
+                access: access.collect(),
+            };
+            let roles = judge_opening(app.row.clone(), member, now).ok();
+            let number = roles.map(|roles| {
+                openers.roles.push(roles);
+                openers.roles.len() - 1
+            });
+            by_entries.insert(entries, number);
+            number
+        });
+        if let Some(number) = number {
+            openers.who.insert(person, number);
+        }
+    }
+    openers
 }

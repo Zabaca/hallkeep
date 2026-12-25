@@ -31,7 +31,7 @@ macro_rules! select_apps {
     };
 }
 
-fn read(row: &PgRow) -> Result<App> {
+pub(crate) fn read_app(row: &PgRow) -> Result<App> {
     Ok(App {
         id: AppId::from_uuid(row.try_get("id")?),
         name: row.try_get("name")?,
@@ -55,6 +55,18 @@ fn read(row: &PgRow) -> Result<App> {
     })
 }
 
+/// Reads `id`, `name`, `title`, `disabled_at`, `owner`, and `open`, which is whether the app is open to
+/// the organization that this is for.
+pub(crate) fn read_here(row: &PgRow, here: OrganizationId) -> Result<AppRow> {
+    let open: bool = row.try_get("open")?;
+    Ok(AppRow {
+        name: mention(row, ["id", "name", "title"], AppId::from_uuid)?,
+        owner: OrganizationId::from_uuid(row.try_get("owner")?),
+        disabled_at: row.try_get("disabled_at")?,
+        serves: open.then_some(here).into_iter().collect(),
+    })
+}
+
 impl Tx<InOrganization> {
     pub(crate) async fn apps(
         &mut self,
@@ -73,15 +85,13 @@ impl Tx<InOrganization> {
         .bind(search.map(|words| &words.0))
         .fetch_all(self.connection())
         .await?;
-        listed(rows, page.limit, read)
+        listed(rows, page.limit, read_app)
     }
 
-    pub(crate) async fn every_app(&mut self) -> Result<Vec<App>> {
-        let rows = sqlx::query(select_apps!("ORDER BY a.id"))
-            .bind(self.organization())
-            .fetch_all(self.connection())
-            .await?;
-        rows.iter().map(read).collect()
+    /// For [`read_app`].
+    pub(crate) async fn every_app(&mut self) -> Result<Vec<PgRow>> {
+        let rows = sqlx::query(select_apps!("ORDER BY a.id")).bind(self.organization());
+        Ok(rows.fetch_all(self.connection()).await?)
     }
 
     pub(crate) async fn app(&mut self, app: &Ref<AppId>) -> Result<App> {
@@ -92,7 +102,7 @@ impl Tx<InOrganization> {
             .bind(name)
             .fetch_optional(self.connection())
             .await?;
-        read(&row.ok_or(missing(Thing::App))?)
+        read_app(&row.ok_or(missing(Thing::App))?)
     }
 
     /// An app that the organization's people can be given access to: its own, or one of another
@@ -112,25 +122,13 @@ impl Tx<InOrganization> {
         .bind(name)
         .fetch_all(self.connection())
         .await?;
-        let mut rows = rows.iter().map(|row| self.read_here(row));
+        let here = OrganizationId::from_uuid(self.organization());
+        let mut rows = rows.iter().map(|row| read_here(row, here));
         let first = rows.next().ok_or(missing(Thing::App))??;
         if rows.next().is_some() && first.owner.as_uuid() != self.organization() {
             return Err(OrganizationFailure::SeveralApps.into());
         }
         Ok(first)
-    }
-
-    /// Reads `id`, `name`, `title`, `disabled_at`, `owner`, and `open`, which is whether the app is
-    /// open to this organization.
-    pub(crate) fn read_here(&self, row: &PgRow) -> Result<AppRow> {
-        let open: bool = row.try_get("open")?;
-        let here = OrganizationId::from_uuid(self.organization());
-        Ok(AppRow {
-            name: mention(row, ["id", "name", "title"], AppId::from_uuid)?,
-            owner: OrganizationId::from_uuid(row.try_get("owner")?),
-            disabled_at: row.try_get("disabled_at")?,
-            serves: open.then_some(here).into_iter().collect(),
-        })
     }
 
     /// The app, which nobody else can change until this transaction ends. `version` is the one that is

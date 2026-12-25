@@ -1509,6 +1509,7 @@ version = "0.0.0"
 dependencies = [
  "hallkeep-core",
  "hallkeep-store",
+ "serde",
  "serde_json",
  "sqlx",
  "thiserror 2.0.24",

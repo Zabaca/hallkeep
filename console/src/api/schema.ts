@@ -1378,7 +1378,7 @@ export interface components {
          * @description Every code there is. A code never changes, so programs decide by it and not by the words.
          * @enum {string}
          */
-        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long";
+        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy";
         /** @description What a plan means for the people who can open an app. */
         EffectShown: {
             /**
@@ -1978,8 +1978,11 @@ export interface components {
         PeopleShown: {
             /** @example 1 */
             count: number;
-            /** @description The first 20 of them. */
-            first: components["schemas"]["WhoShown"][];
+            /**
+             * @description All of them. When a plan means something for very many, only the first 20 are here for some
+             *     apps, and `count` is more than there are here.
+             */
+            who: components["schemas"]["WhoShown"][];
         };
         /** @description A person, as this organization knows them. */
         Person: {
@@ -2058,7 +2061,10 @@ export interface components {
              * @example 2027-01-10T09:30:00Z
              */
             created_at: string;
-            /** @description What that means for who can open which app. */
+            /**
+             * @description What that means for who can open which app in this organization. A note names the others that an
+             *     app is open to, when they lose it too.
+             */
             effects: components["schemas"]["EffectShown"][];
             /**
              * @description Whether the organization is as the file says already.
@@ -2494,6 +2500,8 @@ export interface components {
          *     | `plan_applied` | 409 | The plan was applied before |
          *     | `plan_outdated` | 409 | What the plan rests on has changed |
          *     | `plan_too_long` | 409 | The plan takes too long |
+         *     | `plan_too_large` | 422 | The file is too much for one plan |
+         *     | `plans_busy` | 503 | Other files are being worked on |
          */
         Problem: {
             headers: {
@@ -5884,7 +5892,7 @@ export interface operations {
                      *           "app": "wiki",
                      *           "gain": {
                      *             "count": 1,
-                     *             "first": [
+                     *             "who": [
                      *               {
                      *                 "address": "robin@example.com",
                      *                 "kind": "person",
@@ -5894,7 +5902,7 @@ export interface operations {
                      *           },
                      *           "lose": {
                      *             "count": 1,
-                     *             "first": [
+                     *             "who": [
                      *               {
                      *                 "address": "robin@example.com",
                      *                 "kind": "person",
@@ -5904,7 +5912,7 @@ export interface operations {
                      *           },
                      *           "other_roles": {
                      *             "count": 1,
-                     *             "first": [
+                     *             "who": [
                      *               {
                      *                 "address": "robin@example.com",
                      *                 "kind": "person",
@@ -6018,7 +6026,7 @@ export interface operations {
                      *           "app": "wiki",
                      *           "gain": {
                      *             "count": 1,
-                     *             "first": [
+                     *             "who": [
                      *               {
                      *                 "address": "robin@example.com",
                      *                 "kind": "person",
@@ -6028,7 +6036,7 @@ export interface operations {
                      *           },
                      *           "lose": {
                      *             "count": 1,
-                     *             "first": [
+                     *             "who": [
                      *               {
                      *                 "address": "robin@example.com",
                      *                 "kind": "person",
@@ -6038,7 +6046,7 @@ export interface operations {
                      *           },
                      *           "other_roles": {
                      *             "count": 1,
-                     *             "first": [
+                     *             "who": [
                      *               {
                      *                 "address": "robin@example.com",
                      *                 "kind": "person",
@@ -6152,7 +6160,7 @@ export interface operations {
                      *           "app": "wiki",
                      *           "gain": {
                      *             "count": 1,
-                     *             "first": [
+                     *             "who": [
                      *               {
                      *                 "address": "robin@example.com",
                      *                 "kind": "person",
@@ -6162,7 +6170,7 @@ export interface operations {
                      *           },
                      *           "lose": {
                      *             "count": 1,
-                     *             "first": [
+                     *             "who": [
                      *               {
                      *                 "address": "robin@example.com",
                      *                 "kind": "person",
@@ -6172,7 +6180,7 @@ export interface operations {
                      *           },
                      *           "other_roles": {
                      *             "count": 1,
-                     *             "first": [
+                     *             "who": [
                      *               {
                      *                 "address": "robin@example.com",
                      *                 "kind": "person",

@@ -20,6 +20,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
+use crate::apps::read_here;
 use crate::error::{Error, Result, Taken};
 use crate::manage::{
     Judged, TakingAway, before, group_named, id_and_name, listed, mention, missing, rows_of,
@@ -1080,10 +1081,11 @@ impl Tx<InOrganization> {
             .iter()
             .map(|row| row.try_get("id"))
             .collect::<Result<_, _>>()?;
+        let here = OrganizationId::from_uuid(self.organization());
         let person = person.as_uuid();
         let mut grants = self.grants_of(&[person], &ids).await?;
         let read = |row: &PgRow| {
-            let app = self.read_here(row)?;
+            let app = read_here(row, here)?;
             let grants = grants.remove(&(person, app.name.id.as_uuid()));
             Ok((app, grants.unwrap_or_default()))
         };

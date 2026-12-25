@@ -253,7 +253,7 @@ impl Setter<'_> {
 }
 
 /// Whom access is given to.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Holder<P, G> {
     Person(P),

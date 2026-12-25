@@ -1,10 +1,10 @@
 //! Reads a file, and says everything that is wrong with it at once, each with its line and what to
 //! write in its place.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hallkeep_core::{
-    AppId, At, Holder, MembershipId, Method, Role, RulesChange, Spot, Wanted, WantedAccess,
+    AppId, At, Effort, Holder, MembershipId, Method, Role, RulesChange, Spot, Wanted, WantedAccess,
     WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedOpenedApp, WantedOrganization,
     WantedRole, WantedRules, Who, back_address,
 };
@@ -21,6 +21,9 @@ const TOLD: usize = 20;
 /// How many are kept to choose the first from. A file can have a fault for every few letters.
 const KEPT: usize = 1000;
 const LONGEST_ADDRESS: usize = 320;
+/// How many bytes are counted at most to say in which column something is.
+const BLOCK: usize = 256;
+const SPLIT: &str = "Split it into several files: each can set its own part of the organization.";
 
 /// What kind of fault it is. A code never changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,7 +98,7 @@ pub enum Kept {
     File(String),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SecretKind {
     App,
     ProxyKey,
@@ -119,9 +122,10 @@ impl File {
         hash: impl Fn(&SecretRef) -> Option<[u8; 32]>,
         mut unknown: impl FnMut(SecretKind) -> [u8; 32],
     ) -> Wanted {
+        let secrets = self.secrets.iter();
+        let secrets: HashMap<_, _> = secrets.map(|one| ((&*one.app, one.kind), one)).collect();
         let of = |app: &str, kind| {
-            let mut secrets = self.secrets.iter();
-            let secret = secrets.find(|one| one.app == app && one.kind == kind)?;
+            let secret = secrets.get(&(app, kind))?;
             Some(At {
                 spot: secret.spot,
                 is: hash(secret)?,
@@ -142,9 +146,22 @@ impl File {
 /// Reads the text of a file. `name` is what it is called, and `issuer` where Hallkeep is, when that is
 /// known.
 pub fn read(text: &str, name: &str, issuer: Option<&str>) -> Result<File, Faults> {
+    read_within(text, name, issuer, &mut Effort::unlimited())
+}
+
+/// The same with an end to how much work goes into it, for a file that someone else sent. Each letter is
+/// looked at a few times, however the file is made.
+pub fn read_within(
+    text: &str,
+    name: &str,
+    issuer: Option<&str>,
+    effort: &mut Effort,
+) -> Result<File, Faults> {
     let mut reader = Reader {
         text,
         lines: Vec::new(),
+        letters: Vec::new(),
+        effort,
         issuer,
         faults: Vec::new(),
         count: 0,
@@ -157,12 +174,21 @@ pub fn read(text: &str, name: &str, issuer: Option<&str>) -> Result<File, Faults
             "",
             Code::TooLong,
             format!("The file is longer than {} MiB.", LONGEST / 1024 / 1024),
-            "Split it into several files: each can set its own part of the organization.",
+            SPLIT,
         );
         return Err(reader.told());
     }
     let ends = text.match_indices('\n').map(|(at, _)| at + 1);
     reader.lines = std::iter::once(0).chain(ends).collect();
+    let mut before = 0;
+    let blocks = text.as_bytes().chunks(BLOCK).map(|block| {
+        let all = before;
+        before += letters(block);
+        all
+    });
+    reader.letters = blocks.collect();
+    // For what is wrong at the very end.
+    reader.letters.push(before);
     let table = match DeTable::parse(text) {
         Ok(table) => table,
         Err(error) => {
@@ -182,6 +208,13 @@ pub fn read(text: &str, name: &str, issuer: Option<&str>) -> Result<File, Faults
         }
     };
     let wanted = reader.whole(table.get_ref(), name);
+    if reader.effort.is_over() {
+        reader.faults.clear();
+        reader.count = 0;
+        let start = Spot { line: 1, column: 1 };
+        let detail = "It takes too long to read all that is in the file.";
+        reader.fault(start, "", Code::TooLong, detail, SPLIT);
+    }
     if reader.count > 0 {
         return Err(reader.told());
     }
@@ -217,10 +250,20 @@ struct Reader<'t> {
     text: &'t str,
     /// Where each line begins.
     lines: Vec<usize>,
+    /// How many letters there are before each block of so many bytes. A line can be as long as the file,
+    /// with something to say of each of its letters.
+    letters: Vec<usize>,
+    effort: &'t mut Effort,
     issuer: Option<&'t str>,
     faults: Vec<Fault>,
     count: usize,
     secrets: Vec<SecretRef>,
+}
+
+/// How many letters begin in some bytes.
+fn letters(bytes: &[u8]) -> usize {
+    let goes_on = |byte: &&u8| **byte & 0b1100_0000 == 0b1000_0000;
+    bytes.len() - bytes.iter().filter(goes_on).count()
 }
 
 /// The place of something in a table. An empty one is the file itself.
@@ -307,18 +350,26 @@ impl<'t> Reader<'t> {
     }
 
     /// The line and the column of a byte.
-    fn spot(&self, at: usize) -> Spot {
+    fn spot(&mut self, at: usize) -> Spot {
         let line = self.lines.partition_point(|begins| *begins <= at).max(1);
         let begins = self.lines.get(line - 1).copied().unwrap_or(0);
-        let before = self.text.get(begins..at).unwrap_or_default();
         let count = |count: usize| u32::try_from(count).unwrap_or(u32::MAX);
+        let column = self.letters_before(at) - self.letters_before(begins) + 1;
         Spot {
             line: count(line),
-            column: count(before.chars().count() + 1),
+            column: count(column),
         }
     }
 
-    fn spot_of<T>(&self, of: &Spanned<T>) -> Spot {
+    fn letters_before(&mut self, at: usize) -> usize {
+        let block = at / BLOCK;
+        let part = self.text.as_bytes().get(block * BLOCK..at);
+        self.effort.spend(part.map_or(0, <[u8]>::len) / BLOCK);
+        let before = self.letters.get(block).copied().unwrap_or(0);
+        before + part.map_or(0, letters)
+    }
+
+    fn spot_of<T>(&mut self, of: &Spanned<T>) -> Spot {
         self.spot(of.span().start)
     }
 
@@ -359,10 +410,20 @@ impl<'t> Reader<'t> {
         self.names_before("groups", &groups, |one| (&one.name, &one.renamed_from));
         self.names_before("apps", &apps, |one| (&one.name, &one.renamed_from));
         let opened = self.named(&mut file, "opened_apps", "opened_apps.*");
-        let opened = opened.into_iter();
-        let opened_apps = opened
-            .filter_map(|(name, part)| self.opened_app(name, part))
-            .collect();
+        let mut ids = BTreeSet::new();
+        let mut opened_apps = Vec::new();
+        for (name, part) in opened {
+            let (at, spot) = (part.at.clone(), part.spot);
+            let Some(app) = self.opened_app(name, part) else {
+                continue;
+            };
+            // An id is the same in capitals.
+            if !ids.insert(app.app) {
+                let detail = "This app is in the file before.";
+                self.fault(spot, &at, Code::NamedTwice, detail, "Leave it out here.");
+            }
+            opened_apps.push(app);
+        }
         self.done(file);
         // The parser has them by name, and whoever reads a plan has the file beside it.
         groups.sort_by_key(|one| one.spot);
@@ -387,12 +448,15 @@ impl<'t> Reader<'t> {
         at: String,
         spot: Spot,
     ) -> Part<'a> {
-        let left = table.iter().map(|(name, value)| {
-            let spot = self.spot_of(name);
-            (name.get_ref().as_ref(), (spot, value))
-        });
+        let mut left = BTreeMap::new();
+        for (name, value) in table {
+            if !self.effort.spend(1) {
+                break;
+            }
+            left.insert(name.get_ref().as_ref(), (self.spot_of(name), value));
+        }
         Part {
-            left: left.collect(),
+            left,
             at,
             spot,
             section,
@@ -650,6 +714,9 @@ impl<'t> Reader<'t> {
         let before = self.count;
         let mut all = Vec::with_capacity(items.len());
         for (number, item) in items.iter().enumerate() {
+            if !self.effort.spend(1) {
+                return None;
+            }
             let spot = self.spot_of(item);
             let is = read(self, &format!("{at}[{number}]"), spot, item);
             all.extend(is.map(|is| At { spot, is }));
@@ -1093,7 +1160,8 @@ impl<'t> Reader<'t> {
         value: Value<'_>,
     ) -> Option<WantedAppRole> {
         let Some(table) = value.get_ref().as_table() else {
-            let title = self.held(at, self.spot_of(value), value, values::title)?;
+            let of_title = self.spot_of(value);
+            let title = self.held(at, of_title, value, values::title)?;
             return Some(WantedAppRole {
                 spot,
                 name: name.to_owned(),

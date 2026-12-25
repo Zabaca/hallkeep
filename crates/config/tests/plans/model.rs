@@ -73,8 +73,12 @@ pub fn removing(text: &str) -> Wanted {
     }
 }
 
+pub fn try_plan(setup: &Setup, wanted: &Wanted) -> Result<Planned, PlanFailure> {
+    work_out(setup, wanted, NOW, &mut Effort::unlimited())
+}
+
 pub fn plan(setup: &Setup, wanted: &Wanted) -> Planned {
-    work_out(setup, wanted, NOW).unwrap_or_else(|faults| panic!("{faults:#?}"))
+    try_plan(setup, wanted).unwrap_or_else(|why| panic!("{why:#?}"))
 }
 
 pub fn applied(setup: &Setup, text: &str) -> Setup {

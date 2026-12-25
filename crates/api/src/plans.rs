@@ -1,12 +1,13 @@
 //! Exporting, planning and applying configuration files (ticket 16).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use axum::http::{HeaderValue, Method};
-use hallkeep_config::{Kept, LONGEST, LONGEST_NAME, SecretKind, SecretRef};
+use hallkeep_config::{Faults, File, Kept, LONGEST, LONGEST_NAME, SecretKind, SecretRef};
 use hallkeep_core::{
-    AccessId, AppId, Applied, GroupId, KeyLowered, Permission, Plan, PlanEntry, PlanFailure,
-    PlanId, Pointed, Ref, Role, Thing,
+    AccessId, AppId, Applied, Effort, GroupId, KeyLowered, Permission, Plan, PlanEntry,
+    PlanFailure, PlanId, Pointed, Ref, Role, Thing, Wanted,
 };
 use hallkeep_keys::{RandomToken, TokenKind};
 use serde::Serialize;
@@ -19,12 +20,16 @@ use uuid::Uuid;
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{Read, flag, shortened, text, wrong};
-use crate::problem::{Code, Fault, Problem};
+use crate::problem::{Code, Fault, MOST_FAULTS, Problem};
 use crate::route::{Answer, Call};
 use crate::shown::Note;
 use crate::{Route, Storage, rules};
 
+mod desk;
 mod words;
+
+pub use desk::Desks;
+use desk::Place;
 
 /// What the names in its paths stand for.
 pub const NAMES: &[(&str, &str)] = &[("plan", "The id of a plan, from the answer that made it.")];
@@ -33,6 +38,8 @@ pub const NAMES: &[(&str, &str)] = &[("plan", "The id of a plan, from the answer
 const LONGEST_BODY: usize = 2 * LONGEST + 1024 * 1024;
 /// As many as a file can refer to.
 const MOST_SECRETS: usize = 10_000;
+/// How long a file is read. One that is as long as any may be takes a small part of this.
+const READS_LONGEST: Duration = Duration::from_secs(2);
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
     vec![
@@ -244,8 +251,9 @@ pub struct EffectShown {
 pub struct PeopleShown {
     #[schema(example = 1)]
     count: usize,
-    /// The first 20 of them.
-    first: Vec<WhoShown>,
+    /// All of them. When a plan means something for very many, only the first 20 are here for some
+    /// apps, and `count` is more than there are here.
+    who: Vec<WhoShown>,
 }
 
 impl From<hallkeep_core::About> for WhoShown {
@@ -261,7 +269,7 @@ impl From<hallkeep_core::People> for PeopleShown {
     fn from(people: hallkeep_core::People) -> Self {
         Self {
             count: people.count,
-            first: people.first.into_iter().map(Into::into).collect(),
+            who: people.who.into_iter().map(Into::into).collect(),
         }
     }
 }
@@ -426,14 +434,16 @@ impl PlanShown {
 }
 
 async fn export<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let place = call.desks.making.place(&call.by).await?;
     let setup = call.storage.setup(&call.by).await.map_err(failed)?;
-    let mut files: Vec<_> = setup.marks.values().cloned().collect();
-    files.sort();
-    files.dedup();
-    Ok(Answer::of(&Exported {
-        text: hallkeep_config::write(&setup),
-        files,
-    }))
+    let write = move || {
+        let files: BTreeSet<_> = setup.marks.values().cloned().collect();
+        Answer::of(&Exported {
+            text: hallkeep_config::write(&setup),
+            files: files.into_iter().collect(),
+        })
+    };
+    Ok(desk::apart(place, write).await?.1)
 }
 
 fn file_name(value: &Value) -> Read<String> {
@@ -540,40 +550,57 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     );
     let allow_remove = body.may("allow_remove", flag).unwrap_or(false);
     let takes_over = body.may("takes_over", file_name);
-    let mut secrets = body.may("secrets", secrets).unwrap_or_default();
+    let secrets = body.may("secrets", secrets).unwrap_or_default();
     let made = || Some((name?, sent?));
     let (name, sent) = body.done(made())?;
 
-    let read = hallkeep_config::read(&sent, &name, Some(&call.issuer));
-    let mut file = read.map_err(|faults| {
-        let told = faults.first.into_iter().map(of_file).collect();
-        in_file(told, faults.count)
-    })?;
+    let place = call.desks.making.place(&call.by).await?;
+    let (mut effort, waits) = Effort::within(READS_LONGEST);
+    let issuer = call.issuer.clone();
+    let read = move || {
+        let file = hallkeep_config::read_within(&sent, &name, Some(&issuer), &mut effort);
+        let wanted = with_secrets(file.map_err(of_faults)?, secrets)?;
+        Ok::<_, Problem>(Wanted {
+            allow_remove,
+            takes_over,
+            ..wanted
+        })
+    };
+    let (place, wanted) = desk::apart(place, read).await?;
+    drop(waits);
+    let plan = call.storage.make_plan(&call.by, &wanted?, call.now).await;
+    shown(place, &call, plan.map_err(failed)?, Vec::new()).await
+}
+
+/// The file with the hashes of the secrets that it refers to.
+fn with_secrets(file: File, mut secrets: BTreeMap<String, String>) -> Result<Wanted, Problem> {
     let mut hashes = BTreeMap::new();
-    let mut faults = Vec::new();
+    let (mut faults, mut count) = (Vec::new(), 0);
+    let mut wrong = |fault: Fault| {
+        count += 1;
+        if faults.len() < MOST_FAULTS {
+            faults.push(fault);
+        }
+    };
     for one in &file.secrets {
         match hash_of(one, secrets.remove(&one.at)) {
             Ok(hash) => {
                 hashes.insert(one.at.clone(), hash);
             }
-            Err(fault) => faults.push(fault),
+            Err(fault) => wrong(fault),
         }
     }
-    let left = secrets.keys().map(|at| {
-        Fault::new(
+    for at in secrets.keys() {
+        wrong(Fault::new(
             format!("secrets.{}", shortened(at)),
             Code::FieldUnknown,
             "The file refers to no secret here, so this one was not used.",
             "Leave it out, or refer to it in the file, such as secret = { variable = \"WIKI_SECRET\" }.",
-        )
-    });
-    faults.extend(left);
-    if !faults.is_empty() {
-        let count = faults.len();
+        ));
+    }
+    if count > 0 {
         return Err(in_file(faults, count));
     }
-    file.wanted.allow_remove = allow_remove;
-    file.wanted.takes_over = takes_over;
     // For what needs a secret and has none in the file: one that nobody is shown.
     let mut unknown = BTreeMap::new();
     for kind in [SecretKind::App, SecretKind::ProxyKey] {
@@ -583,31 +610,42 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             .collect();
         unknown.insert(kind.begins(), hashes.map_err(Problem::failed)?);
     }
-    let wanted = file.with_hashes(
+    Ok(file.with_hashes(
         |one| hashes.get(&one.at).copied(),
         |kind| {
             let next = unknown.get_mut(kind.begins()).and_then(Vec::pop);
             next.unwrap_or_default()
         },
-    );
-    let plan = call.storage.make_plan(&call.by, &wanted, call.now).await;
-    let plan = plan.map_err(failed)?;
-    Ok(PlanShown::of(plan, &[]).answer(call.organization()))
+    ))
+}
+
+/// A plan as it is shown. It can name everyone in the organization, so this too is done apart.
+async fn shown<S>(
+    place: Place,
+    call: &Call<S>,
+    plan: Plan,
+    keys: Vec<KeyLowered>,
+) -> Result<Answer, Problem> {
+    let organization = call.organization().to_owned();
+    let show = move || PlanShown::of(plan, &keys).answer(&organization);
+    Ok(desk::apart(place, show).await?.1)
 }
 
 async fn show<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let id = call.id("plan", PlanId::from_uuid, Thing::Plan)?;
     std::mem::take(&mut call.query).done(Some(()))?;
+    let place = call.desks.making.place(&call.by).await?;
     let plan = call.storage.plan(&call.by, id, call.now).await;
-    let plan = plan.map_err(failed)?;
-    Ok(PlanShown::of(plan, &[]).answer(call.organization()))
+    shown(place, &call, plan.map_err(failed)?, Vec::new()).await
 }
 
 async fn apply<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let id = call.id("plan", PlanId::from_uuid, Thing::Plan)?;
+    // Before the organization is held for it.
+    let place = call.desks.applying.place(&call.by).await?;
     let applied = call.storage.apply_plan(&call.by, id, call.now).await;
     let Applied { plan, keys } = applied.map_err(|error| not_applied(failed(error)))?;
-    Ok(PlanShown::of(plan, &keys).answer(call.organization()))
+    shown(place, &call, plan, keys).await
 }
 
 /// What only the database could say, about one thing among many. The words are those of the change
@@ -619,6 +657,7 @@ fn not_applied(problem: Problem) -> Problem {
             | Code::PlanApplied
             | Code::PlanOutdated
             | Code::PlanTooLong
+            | Code::PlanTooLarge
             | Code::FileWrong
             | Code::DatabaseInterrupted
     );
@@ -639,7 +678,14 @@ fn not_applied(problem: Problem) -> Problem {
     }
 }
 
-/// A fault that needed no database.
+/// Those that needed no database.
+fn of_faults(faults: Faults) -> Problem {
+    in_file(
+        faults.first.into_iter().map(of_file).collect(),
+        faults.count,
+    )
+}
+
 fn of_file(fault: hallkeep_config::Fault) -> Fault {
     use hallkeep_config::Code as Wrong;
     let code = match fault.code {
@@ -739,9 +785,14 @@ impl From<PlanFailure> for Problem {
     fn from(why: PlanFailure) -> Self {
         match why {
             PlanFailure::Misfits(faults) => {
-                let count = faults.len();
-                in_file(faults.into_iter().map(words::of_fault).collect(), count)
+                let told = faults.first.into_iter().take(MOST_FAULTS);
+                in_file(told.map(words::of_fault).collect(), faults.count)
             }
+            PlanFailure::TooMuch => Self::new(
+                Code::PlanTooLarge,
+                "What the file asks for is more than Hallkeep works out in one plan, or says in one. Nothing was done.",
+                "Plan and apply a part of the file first, such as its groups and half of its apps, and then the whole file under the same name.",
+            ),
             PlanFailure::AlreadyApplied(at) => {
                 let at = at.replace_nanosecond(0).unwrap_or(at);
                 Self::new(

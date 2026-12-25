@@ -5,11 +5,13 @@ use std::path::Path;
 
 use hallkeep_api::{description, table};
 use hallkeep_config::shape::{COVERED, LEFT_OUT};
-use hallkeep_core::Role;
+use hallkeep_core::{Role, Sessions, SignedInBy};
 use hallkeep_keys::{RandomToken, TokenKind};
 use hallkeep_store::Store;
 use reqwest::Method;
 use serde_json::{Value, json};
+use time::OffsetDateTime;
+use tokio::task::JoinSet;
 
 use super::Part;
 use crate::{Api, As, HERE, Said, asked, leaves};
@@ -416,6 +418,71 @@ async fn a_secret_of_a_file_is_kept_nowhere() {
     assert_eq!(plan["changes"][0]["kind"], "app_secret");
     assert_eq!(plan["changes"][0]["settings"], json!([]));
     assert_eq!(plan["takes_away"], true);
+}
+
+/// Whoever may only read can send any file, and as many as they like. Everyone else is let in and
+/// answered meanwhile, and each file is answered in words.
+#[tokio::test]
+async fn files_that_take_long_keep_nobody_from_signing_in() {
+    let api = Api::start().await;
+    let (a, b) = (&api.fixture.a, &api.fixture.b);
+    let hosts: String = (0..12_000)
+        .map(|app| format!("[apps.a{app}.front_check]\nhost = \"a{app}.a.example\"\n"))
+        .collect();
+    let names: String = (0..100_000).map(|name| format!("\"g{name}\",")).collect();
+    let names = format!("[apps.wiki]\naccess = [{names}]");
+    let mut plans = JoinSet::new();
+    for (organization, place) in [(a.organization, "org-a"), (b.organization, "org-b")] {
+        let auditor = api.key(organization, Role::Auditor).await.1;
+        for text in [&hosts, &names].into_iter().cycle().take(8) {
+            let http = api.http.clone();
+            let As::Key(key) = auditor.clone() else {
+                panic!("it is a key");
+            };
+            let url = format!("{}/api/v1/organizations/{place}/plans", api.base);
+            let body = json!({ "file": "a.toml", "text": text });
+            plans.spawn(async move {
+                let said = http.post(url).bearer_auth(key).json(&body).send().await;
+                said.unwrap().json::<Value>().await.unwrap()
+            });
+        }
+    }
+    let (_, admin) = api.key(b.organization, Role::Admin).await;
+    let mut codes = BTreeSet::new();
+    let mut signed_in = 0_u32;
+    while !plans.is_empty() {
+        let mut hash = [0; 32];
+        hash[..4].copy_from_slice(&signed_in.to_be_bytes());
+        let person = b.member.person;
+        let store = &api.fixture.store;
+        let session =
+            store.start_session(person, SignedInBy::Passkey, hash, OffsetDateTime::now_utc());
+        assert!(session.await.unwrap().is_ok());
+        // One caller may ask only so often, whatever goes on.
+        if signed_in < 50 {
+            assert_eq!(api.get("/api/v1/me", &admin).await.status, 200);
+        }
+        signed_in += 1;
+        while let Some(done) = plans.try_join_next() {
+            codes.insert(
+                done.unwrap()["code"]
+                    .as_str()
+                    .unwrap_or("planned")
+                    .to_owned(),
+            );
+        }
+    }
+    assert!(signed_in > 1, "{codes:?}");
+    for code in &codes {
+        assert!(
+            ["planned", "file_wrong", "plans_busy"].contains(&&**code),
+            "{codes:?}"
+        );
+    }
+    assert!(
+        codes.contains("file_wrong") && codes.contains("planned"),
+        "{codes:?}"
+    );
 }
 
 /// Whoever is asked to agree to a plan is told whom it reaches beyond those who are counted.

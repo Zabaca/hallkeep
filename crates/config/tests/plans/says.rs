@@ -69,7 +69,7 @@ fn effects(tells: &Tells) -> Vec<String> {
             if people.count == 0 {
                 String::new()
             } else {
-                format!(" {what} {}", names(&people.first))
+                format!(" {what} {}", names(&people.who))
             }
         };
         let (gain, lose) = (part("gain", &effect.gain), part("lose", &effect.lose));
@@ -95,11 +95,12 @@ fn with(from: &str, to: &str) -> String {
 }
 
 fn faults(setup: &Setup, wanted: &Wanted) -> Vec<(u32, String, Misfit)> {
-    let faults = work_out(setup, wanted, NOW).unwrap_err();
-    faults
-        .into_iter()
-        .map(|one| (one.spot.line, one.at, one.why))
-        .collect()
+    let Err(PlanFailure::Misfits(faults)) = try_plan(setup, wanted) else {
+        panic!("it fits");
+    };
+    assert_eq!(faults.first.len(), faults.count);
+    let faults = faults.first.into_iter();
+    faults.map(|one| (one.spot.line, one.at, one.why)).collect()
 }
 
 fn fault(text: &str) -> (u32, String, Misfit) {
@@ -932,7 +933,7 @@ fn what_a_plan_rests_on_is_noted() {
     assert_eq!(bo, ["people.bo@example.com"]);
 }
 
-/// All are counted, and the first are named.
+/// All of them are named.
 #[test]
 fn many_people_are_counted() {
     let mut was = nothing();
@@ -953,7 +954,7 @@ fn many_people_are_counted() {
     );
     let tells = plan(&was, &wanted(&text)).tells;
     let gain = &tells.effects[0].gain;
-    assert_eq!((gain.count, gain.first.len()), (50, MOST_NAMED));
+    assert_eq!((gain.count, gain.who.len()), (50, 50));
     assert_eq!(tells.changes[1].who.len(), 50);
 }
 
