@@ -22,6 +22,10 @@ pub enum TokenType {
     Id,
     /// Lets an app ask for something on the person's behalf (RFC 9068).
     Access,
+    /// Tells an app that a sign-in to it has ended (OpenID Connect Back-Channel Logout, 11).
+    SignedOut,
+    /// Tells an app behind a front check who asks, with each request (15).
+    FrontCheck,
 }
 
 /// What a token is bound to. The same value signs it and checks it, and every part has to match.
@@ -247,6 +251,8 @@ impl TokenType {
         match self {
             Self::Id => "JWT",
             Self::Access => "at+jwt",
+            Self::SignedOut => "logout+jwt",
+            Self::FrontCheck => "front-check+jwt",
         }
     }
 }
@@ -480,6 +486,32 @@ mod tests {
             at(NOW - CLOCKS_APART - Duration::SECOND),
             Some(CheckError::NotYetValid)
         );
+    }
+
+    #[test]
+    fn no_type_of_token_is_taken_for_another() {
+        let fixture = fixture(Algorithm::Es256);
+        let types = [
+            (TokenType::Id, "JWT"),
+            (TokenType::Access, "at+jwt"),
+            (TokenType::SignedOut, "logout+jwt"),
+            (TokenType::FrontCheck, "front-check+jwt"),
+        ];
+        let of = |token_type| Binding {
+            token_type,
+            ..BINDING
+        };
+        for (signed, typ) in types {
+            let claims = json!({"sub": "ann"});
+            let token = fixture.signer.sign(&of(signed), &claims, NOW, LIFETIME);
+            let token = token.unwrap();
+            assert_eq!(decode_header(&token).unwrap().typ.as_deref(), Some(typ));
+            for (asked, _) in types {
+                let read = fixture.keys.check::<Claims>(&token, &of(asked), NOW);
+                let expected = (asked != signed).then_some(CheckError::WrongType);
+                assert_eq!(read.err(), expected, "{signed:?} as {asked:?}");
+            }
+        }
     }
 
     /// Hallkeep takes a token of any app, and is told of which.

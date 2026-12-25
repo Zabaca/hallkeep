@@ -9,6 +9,10 @@ pub const PART: Part = Part {
             r#"{ "changes": [{ "field": "title", "from": "a", "to": "b" }] }"#,
         ),
         (
+            "sign_in_rules_changed",
+            r#"{ "changes": [{ "field": "methods", "from": "a", "to": "b" }] }"#,
+        ),
+        (
             "group_changed",
             r#"{ "group": { "id": "{id}", "name": "wiki", "title": "Wiki" }, "changes": [{ "field": "title", "from": "a", "to": "b" }] }"#,
         ),

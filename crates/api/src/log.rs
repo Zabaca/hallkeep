@@ -486,9 +486,13 @@ fn did(event: &Event) -> String {
         Event::MailSettingsChanged { changes } => {
             format!("changed {} of the mail settings", fields(changes))
         }
+        Event::MailSettingsRemoved => "removed the mail settings".to_owned(),
         // 14
         Event::OrganizationChanged { changes } => {
             format!("changed {} of the organization", fields(changes))
+        }
+        Event::SignInRulesChanged { changes } => {
+            format!("changed {} of the sign-in rules", fields(changes))
         }
         Event::GroupChanged { group, changes } => {
             format!("changed {} of the group {}", fields(changes), group.title)
@@ -530,6 +534,12 @@ fn did(event: &Event) -> String {
             organization.title
         ),
         // 15
+        Event::FrontCheckAdded { app: one } => format!("put a front check before {}", app(one)),
+        Event::ProxyKeyMade { app: one } => format!(
+            "made a new key for the proxy of {}, in place of the one before",
+            app(one)
+        ),
+        Event::FrontCheckEnded { app: one } => format!("ended the front check of {}", app(one)),
         Event::FrontCheckChanged { app: one, changes } => {
             format!(
                 "changed {} of the front check of {}",

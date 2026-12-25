@@ -8,8 +8,9 @@ use std::future::Future;
 
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
+use uuid::Uuid;
 
-use crate::{AppId, AppSessionId, JobId, OrganizationId, PersonId, Storage};
+use crate::{AppId, JobId, Mention, OrganizationId, PersonId, Storage};
 
 /// What there is to do. The name and the fields are stored, and a secret is never among them: it
 /// goes in `sealed`.
@@ -17,12 +18,26 @@ use crate::{AppId, AppSessionId, JobId, OrganizationId, PersonId, Storage};
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Work {
     /// Tells an app that a sign-in to it has ended (11).
-    TellSignedOut { app_session: AppSessionId },
+    TellSignedOut(SignedOut),
     /// Makes a recovery link and sends it to the person (12). It is made when it is sent, so nobody
     /// else has ever seen it.
     SendRecovery,
     /// Sends the [`crate::Mail`] that is sealed with it (13).
     SendMail,
+}
+
+/// All that it takes to tell an app of an end. The app can be removed before it is told, and its
+/// connection and its sign-ins with it, so nothing of this is looked up then.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignedOut {
+    pub app: Mention<AppId>,
+    /// The app's `tell_sign_out_address`.
+    pub address: String,
+    pub client_id: String,
+    /// What the app knows the person by (`sub`).
+    pub subject: Uuid,
+    /// What it knows the sign-in by (`sid`).
+    pub sign_in: Uuid,
 }
 
 /// Whose work it is, which says who loses it when they go. Mail for an organization goes through

@@ -65,7 +65,8 @@ impl Jobs for Store {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{AppSessionId, OrganizationId, Work};
+    use hallkeep_core::{Mention, OrganizationId, SignedOut, Work};
+    use uuid::Uuid;
 
     use super::*;
     use crate::scope::InOrganization;
@@ -75,9 +76,18 @@ mod tests {
     async fn the_same_work_waits_once_and_never_for_another_organization() {
         let fixture = Fixture::create().await;
         let (a, b) = (&fixture.a, &fixture.b);
-        let work = Work::TellSignedOut {
-            app_session: AppSessionId::new(),
-        };
+        let (subject, sign_in) = (Uuid::from_u128(7), Uuid::from_u128(8));
+        let work = Work::TellSignedOut(SignedOut {
+            app: Mention {
+                id: a.app,
+                name: "wiki".to_owned(),
+                title: "Wiki".to_owned(),
+            },
+            address: "https://wiki.example.com/ended".to_owned(),
+            client_id: "wiki-1".to_owned(),
+            subject,
+            sign_in,
+        });
         let queue = async |own: OrganizationId, whose: OrganizationId| {
             let job = NewJob {
                 id: JobId::new(),
@@ -95,11 +105,13 @@ mod tests {
         assert_eq!(queue(a.organization, a.organization).await, Ok(()));
         let other = queue(b.organization, a.organization).await;
         assert!(matches!(other, Err(Error::Refused { .. })), "{other:?}");
-        let sql = "SELECT string_agg(kind || ' ' || data, ',') FROM jobs WHERE key = 'told'";
-        let Work::TellSignedOut { app_session } = work else {
-            panic!("other work")
-        };
-        let expected = format!(r#"tell_signed_out {{"app_session": "{app_session}"}}"#);
-        assert_eq!(fixture.database.value(sql).await, expected);
+        // It is all there after the app has gone.
+        let removed = format!("DELETE FROM apps WHERE id = '{}'", a.app);
+        fixture.database.run(removed).await;
+        let sql = "SELECT json_agg(data || jsonb_build_object('kind', kind)) FROM jobs
+            WHERE key = 'told'";
+        let kept = fixture.database.value(sql).await;
+        let kept: Vec<Work> = serde_json::from_str(&kept).unwrap();
+        assert_eq!(kept, [work]);
     }
 }

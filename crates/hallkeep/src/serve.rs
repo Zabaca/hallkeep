@@ -86,8 +86,9 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
     if let Some(link) = setup_link {
         let _ = writeln!(io::stdout(), "{}", about_setup_link(&link));
     }
+    let came_from = move |from, request: &_| proxies.came_from(from, request);
     tokio::select! {
-        () = server::run(listener, router, LIMITS, proxies, told) => {}
+        () = server::run(listener, router, LIMITS, came_from, told) => {}
         () = opened.keep_signing_keys(&set_up) => {}
         () = keep_clean(store) => {}
         () = jobs::keep_doing(&work) => {}

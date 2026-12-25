@@ -28,6 +28,7 @@ pub const PART: Part = Part {
             "mail_settings_changed",
             r#"{ "changes": [{ "field": "title", "from": "a", "to": "b" }] }"#,
         ),
+        ("mail_settings_removed", "{}"),
     ],
     ..Part::NONE
 };

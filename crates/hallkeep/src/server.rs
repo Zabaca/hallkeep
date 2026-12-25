@@ -12,6 +12,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use hallkeep_core::{CameFrom, ConnectedFrom};
 use hallkeep_keys::{KeyRing, KeysNow};
 use hallkeep_signin::{Problem, PublicAddress};
 use hallkeep_store::Store;
@@ -25,7 +26,6 @@ use tokio::time::{sleep, timeout};
 use tower_http::catch_panic::CatchPanicLayer;
 
 use crate::pages::Drawn;
-use crate::proxies::Proxies;
 
 #[derive(Clone, Copy)]
 pub struct Limits {
@@ -144,12 +144,13 @@ async fn note(request: Request, next: Next) -> Response {
     response
 }
 
-/// Answers until `stop`, and then finishes what is under way.
+/// Answers until `stop`, and then finishes what is under way. `came_from` says where a request comes
+/// from, which a proxy may have a say in.
 pub async fn run(
     listener: TcpListener,
     router: Router,
     limits: Limits,
-    proxies: Proxies,
+    came_from: impl Fn(ConnectedFrom, &Request) -> CameFrom + Clone + Send + Sync + 'static,
     stop: impl Future<Output = ()>,
 ) {
     let mut server = http1::Builder::new();
@@ -169,10 +170,12 @@ pub async fn run(
             },
             () = &mut stop => break,
         };
-        let proxies = proxies.clone();
+        let connected_from = ConnectedFrom(from.ip().to_canonical());
+        let came_from = came_from.clone();
         let said = from_fn(move |mut request: Request, next: Next| {
-            let came_from = proxies.came_from(from.ip(), &request);
+            let came_from = came_from(connected_from, &request);
             request.extensions_mut().insert(came_from);
+            request.extensions_mut().insert(connected_from);
             next.run(request)
         });
         let service = TowerToHyperService::new(router.clone().layer(said));
@@ -206,7 +209,6 @@ async fn wait_out(error: &io::Error) {
 #[cfg(test)]
 mod tests {
     use axum::Extension;
-    use hallkeep_core::CameFrom;
     use hallkeep_store::testing::{Fixture, TestDatabase};
     use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
     use tokio::net::TcpStream;
@@ -214,6 +216,7 @@ mod tests {
     use tokio::task::JoinHandle;
 
     use super::*;
+    use crate::proxies::Proxies;
 
     const SHORT: Limits = Limits {
         request: Duration::from_millis(400),
@@ -228,11 +231,22 @@ mod tests {
     }
 
     async fn serve(router: Router) -> Running {
+        let proxies = Proxies::default();
+        serve_behind(router, move |from, request| {
+            proxies.came_from(from, request)
+        })
+        .await
+    }
+
+    async fn serve_behind(
+        router: Router,
+        came_from: impl Fn(ConnectedFrom, &Request) -> CameFrom + Clone + Send + Sync + 'static,
+    ) -> Running {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
         let (stop, stopped) = oneshot::channel::<()>();
         let told = async { stopped.await.unwrap() };
-        let ended = tokio::spawn(run(listener, router, SHORT, Proxies::default(), told));
+        let ended = tokio::spawn(run(listener, router, SHORT, came_from, told));
         Running {
             address,
             stop,
@@ -400,6 +414,29 @@ mod tests {
         let request = "GET / HTTP/1.1\r\nHost: a\r\nX-Forwarded-For: 192.0.2.1\r\nForwarded: for=192.0.2.1\r\nConnection: close\r\n\r\n";
         let answer = all(server.send(request).await).await;
         assert!(answer.ends_with("127.0.0.1"), "{answer}");
+    }
+
+    /// The front check has to know which proxy asks, also when that proxy is believed about where the
+    /// visitor is.
+    #[tokio::test]
+    async fn the_connection_is_known_whatever_a_proxy_is_believed_about() {
+        async fn says(
+            Extension(CameFrom(visitor)): Extension<CameFrom>,
+            Extension(ConnectedFrom(proxy)): Extension<ConnectedFrom>,
+        ) -> String {
+            format!("{visitor} by {proxy}")
+        }
+        // Stands in for what 10b writes.
+        let believes = |ConnectedFrom(from): ConnectedFrom, request: &Request| {
+            let said = request.headers().get("x-forwarded-for");
+            let said = said.and_then(|said| said.to_str().ok()?.parse().ok());
+            CameFrom(said.filter(|_| from.is_loopback()).unwrap_or(from))
+        };
+        let server = serve_behind(Router::new().route("/", get(says)), believes).await;
+        let request =
+            "GET / HTTP/1.1\r\nHost: a\r\nX-Forwarded-For: 192.0.2.1\r\nConnection: close\r\n\r\n";
+        let answer = all(server.send(request).await).await;
+        assert!(answer.ends_with("192.0.2.1 by 127.0.0.1"), "{answer}");
     }
 
     #[tokio::test]

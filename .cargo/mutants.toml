@@ -25,5 +25,5 @@ test_workspace = true
 
 # In seconds. The limit is otherwise worked out from the tests of the crates that a shard changes, and
 # those of `oidc` take four seconds where the workspace takes up to four minutes in CI: a mutant ran
-# into the limit, which counts as noticed, before a test had looked at it.
+# into the limit before a test had looked at it. `scripts/mutants` fails for one that does.
 minimum_test_timeout = 600

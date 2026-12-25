@@ -230,7 +230,8 @@ pub enum Event {
         key: Uuid,
     },
 
-    // Below, each ticket of stage 2 has the kinds that it writes, and only it changes them.
+    // Below, each ticket of stage 2 has the kinds that it writes, and only it changes them. What can
+    // be ended has a kind for its end, or one that says so in a field: see `takes_away`.
 
     // 10b
     /// Tries that were not looked at any more, counted into one entry.
@@ -256,9 +257,11 @@ pub enum Event {
 
     // 12
     PasskeyRemoved,
+    /// One that there was before stopped working.
     PasswordSet,
     PasswordRemoved,
-    /// The six digits of an app.
+    /// The six digits of an app. One that it takes the place of has its own
+    /// [`Event::SecondStepRemoved`].
     SecondStepSet,
     SecondStepRemoved,
     /// The ones before stopped working.
@@ -277,6 +280,7 @@ pub enum Event {
         role: Role,
         groups: Vec<Mention<GroupId>>,
     },
+    /// Also when it is sent again, because that makes another.
     InvitationEnded {
         invitation: InvitationId,
         address: String,
@@ -297,10 +301,16 @@ pub enum Event {
     MailSettingsChanged {
         changes: Vec<Change>,
     },
+    /// Its letters go through the installation's own server again, if there is one.
+    MailSettingsRemoved,
 
     // 14
-    /// Its settings, sign-in rules included.
+    /// Its settings, but for its sign-in rules.
     OrganizationChanged {
+        changes: Vec<Change>,
+    },
+    /// Which can end sessions and ways to sign in, and counts as that whichever way they changed.
+    SignInRulesChanged {
         changes: Vec<Change>,
     },
     GroupChanged {
@@ -338,9 +348,21 @@ pub enum Event {
     },
 
     // 15
+    FrontCheckAdded {
+        app: Mention<AppId>,
+    },
+    /// The field `proxy_networks` is where a proxy may ask from. One that is not among them any more
+    /// is believed no longer.
     FrontCheckChanged {
         app: Mention<AppId>,
         changes: Vec<Change>,
+    },
+    /// The one before stopped working.
+    ProxyKeyMade {
+        app: Mention<AppId>,
+    },
+    FrontCheckEnded {
+        app: Mention<AppId>,
     },
 
     // 16
@@ -414,6 +436,11 @@ impl Event {
             Self::AppChanged { changes, .. } => changes
                 .iter()
                 .any(|change| change.field == "enabled" && change.to == "false"),
+            Self::FrontCheckChanged { changes, .. } => {
+                changes.iter().any(|change| change.field == "proxy_networks")
+            }
+            Self::AppOfferAnswered { accepted, .. } => !accepted,
+            Self::ApprovalAnswered { approved, .. } => !approved,
             Self::SessionEnded
             | Self::RoleTaken { .. }
             | Self::MembershipEnded { .. }
@@ -423,13 +450,26 @@ impl Event {
             | Self::AppSecretMade { .. }
             | Self::AccessTaken { .. }
             | Self::KeyEnded { .. }
+            // 11
             | Self::AppSignedOut { .. }
+            | Self::RefreshReplayed { .. }
+            // 12
             | Self::PasskeyRemoved
+            | Self::PasswordSet
             | Self::PasswordRemoved
             | Self::SecondStepRemoved
+            | Self::RecoveryCodesMade
+            // 13
             | Self::InvitationEnded { .. }
+            | Self::MailSettingsRemoved
+            // 14
+            | Self::SignInRulesChanged { .. }
             | Self::AppRoleRemoved { .. }
             | Self::AppClosedTo { .. }
+            // 15
+            | Self::ProxyKeyMade { .. }
+            | Self::FrontCheckEnded { .. }
+            // 17
             | Self::AgentEnded { .. } => true,
             Self::SessionStarted { .. }
             | Self::SessionSteppedUp { .. }
@@ -455,12 +495,9 @@ impl Event {
             // 10b
             | Self::TriesRefused { .. }
             // 11
-            | Self::RefreshReplayed { .. }
             | Self::SignOutNotTold { .. }
             // 12
-            | Self::PasswordSet
             | Self::SecondStepSet
-            | Self::RecoveryCodesMade
             | Self::RecoveryStarted { .. }
             | Self::Recovered
             // 13
@@ -475,14 +512,12 @@ impl Event {
             | Self::AppRoleAdded { .. }
             | Self::AppRoleChanged { .. }
             | Self::AppOffered { .. }
-            | Self::AppOfferAnswered { .. }
             // 15
-            | Self::FrontCheckChanged { .. }
+            | Self::FrontCheckAdded { .. }
             // 16. What it takes away has an entry of its own.
             | Self::PlanApplied { .. }
             // 17
-            | Self::ApprovalAsked { .. }
-            | Self::ApprovalAnswered { .. } => false,
+            | Self::ApprovalAsked { .. } => false,
         }
     }
 
@@ -541,8 +576,10 @@ impl Event {
         "member_changed",
         "address_vouched",
         "mail_settings_changed",
+        "mail_settings_removed",
         // 14
         "organization_changed",
+        "sign_in_rules_changed",
         "group_changed",
         "app_role_added",
         "app_role_changed",
@@ -551,7 +588,10 @@ impl Event {
         "app_offer_answered",
         "app_closed_to",
         // 15
+        "front_check_added",
         "front_check_changed",
+        "proxy_key_made",
+        "front_check_ended",
         // 16
         "plan_applied",
         // 17
@@ -931,10 +971,18 @@ mod tests {
                 Event::MailSettingsChanged { changes: changes() },
                 json!({ "kind": "mail_settings_changed", "changes": changed }),
             ),
+            (
+                Event::MailSettingsRemoved,
+                json!({ "kind": "mail_settings_removed" }),
+            ),
             // 14
             (
                 Event::OrganizationChanged { changes: changes() },
                 json!({ "kind": "organization_changed", "changes": changed }),
+            ),
+            (
+                Event::SignInRulesChanged { changes: changes() },
+                json!({ "kind": "sign_in_rules_changed", "changes": changed }),
             ),
             (
                 Event::GroupChanged {
@@ -993,12 +1041,24 @@ mod tests {
             ),
             // 15
             (
+                Event::FrontCheckAdded { app: app.clone() },
+                json!({ "kind": "front_check_added", "app": wiki }),
+            ),
+            (
                 Event::FrontCheckChanged {
                     app: app.clone(),
                     changes: changes(),
                 },
                 json!({ "kind": "front_check_changed", "app": wiki,
 "changes": changed }),
+            ),
+            (
+                Event::ProxyKeyMade { app: app.clone() },
+                json!({ "kind": "proxy_key_made", "app": wiki }),
+            ),
+            (
+                Event::FrontCheckEnded { app: app.clone() },
+                json!({ "kind": "front_check_ended", "app": wiki }),
             ),
             // 16
             (
@@ -1040,5 +1100,110 @@ mod tests {
         kinds.dedup();
         assert_eq!(kinds, Event::KINDS);
         assert!(serde_json::from_value::<Event>(Value::Null).is_err());
+    }
+
+    /// Whatever can be ended, by any ticket, so that none finds itself without a way past a full line.
+    #[test]
+    fn each_end_there_is_counts_as_taking_away() {
+        let id = Uuid::from_u128(7);
+        let named = json!({ "id": id, "name": "robin" });
+        let mention = json!({ "id": id, "name": "wiki", "title": "Wiki" });
+        let changed =
+            |field: &str, to: &str| json!([{ "field": field, "from": "before", "to": to }]);
+        let ends = |kind: &str, mut told: Value| {
+            told["kind"] = kind.into();
+            serde_json::from_value::<Event>(told).unwrap().takes_away()
+        };
+        let app = json!({ "app": mention });
+        for (kind, told) in [
+            ("session_ended", json!({})),
+            ("role_taken", json!({ "from": named, "role": "admin" })),
+            ("membership_ended", json!({ "member": named, "roles": [] })),
+            ("group_removed", json!({ "group": mention })),
+            (
+                "group_member_removed",
+                json!({ "group": mention, "member": named }),
+            ),
+            (
+                "app_changed",
+                json!({ "app": mention, "changes": changed("enabled", "false") }),
+            ),
+            ("app_removed", app.clone()),
+            ("app_secret_made", app.clone()),
+            (
+                "access_taken",
+                json!({ "app": mention, "from": { "group": mention } }),
+            ),
+            ("key_ended", json!({ "agent": named, "key": id })),
+            ("app_signed_out", app.clone()),
+            ("refresh_replayed", app.clone()),
+            ("passkey_removed", json!({})),
+            ("password_set", json!({})),
+            ("password_removed", json!({})),
+            ("second_step_removed", json!({})),
+            ("recovery_codes_made", json!({})),
+            (
+                "invitation_ended",
+                json!({ "invitation": id, "address": "a@example.com" }),
+            ),
+            ("mail_settings_removed", json!({})),
+            (
+                "sign_in_rules_changed",
+                json!({ "changes": changed("methods", "passkey") }),
+            ),
+            (
+                "app_role_removed",
+                json!({ "app": mention, "role": "editor" }),
+            ),
+            (
+                "app_offer_answered",
+                json!({ "app": mention, "by": mention, "accepted": false }),
+            ),
+            (
+                "app_closed_to",
+                json!({ "app": mention, "organization": mention }),
+            ),
+            (
+                "front_check_changed",
+                json!({ "app": mention,
+                "changes": changed("proxy_networks", "192.0.2.0/24") }),
+            ),
+            ("proxy_key_made", app.clone()),
+            ("front_check_ended", app.clone()),
+            (
+                "approval_answered",
+                json!({ "approval": id, "approved": false }),
+            ),
+            ("agent_ended", json!({ "agent": named })),
+        ] {
+            assert!(ends(kind, told), "{kind}");
+        }
+        for (kind, told) in [
+            (
+                "app_changed",
+                json!({ "app": mention, "changes": changed("enabled", "true") }),
+            ),
+            (
+                "app_changed",
+                json!({ "app": mention, "changes": changed("title", "false") }),
+            ),
+            (
+                "app_offer_answered",
+                json!({ "app": mention, "by": mention, "accepted": true }),
+            ),
+            ("front_check_added", app.clone()),
+            (
+                "front_check_changed",
+                json!({ "app": mention, "changes": changed("host", "b") }),
+            ),
+            (
+                "approval_answered",
+                json!({ "approval": id, "approved": true }),
+            ),
+            // What it takes away has an entry of its own.
+            ("plan_applied", json!({ "plan": id, "file": "logins.toml" })),
+        ] {
+            assert!(!ends(kind, told), "{kind}");
+        }
     }
 }

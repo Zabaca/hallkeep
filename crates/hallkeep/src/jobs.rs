@@ -49,7 +49,7 @@ pub async fn keep_doing(with: &With) {
 /// Does one, and says what came of it.
 async fn done(with: &With, job: &Job) {
     let done = match &job.work {
-        Work::TellSignedOut { app_session } => sign_out::tell(with, job, *app_session).await,
+        Work::TellSignedOut(end) => sign_out::tell(with, job, end).await,
         Work::SendRecovery => recovery::send(with, job).await,
         Work::SendMail => letters::send(with, job).await,
     };

@@ -3,11 +3,9 @@
 //! NO PROXY IS BELIEVED until then: a request comes from where its connection does, so behind a
 //! proxy everyone comes from the same place.
 
-use std::net::IpAddr;
-
 use axum::extract::Request;
 use clap::Args;
-use hallkeep_core::CameFrom;
+use hallkeep_core::{CameFrom, ConnectedFrom};
 
 use crate::config::Faults;
 
@@ -25,8 +23,8 @@ impl ProxySettings {
 }
 
 impl Proxies {
-    /// Where this request comes from, whose connection is from `connection`.
-    pub fn came_from(&self, connection: IpAddr, _: &Request) -> CameFrom {
-        CameFrom(connection.to_canonical())
+    /// Where this request comes from, by a connection from `address`.
+    pub fn came_from(&self, ConnectedFrom(address): ConnectedFrom, _: &Request) -> CameFrom {
+        CameFrom(address)
     }
 }

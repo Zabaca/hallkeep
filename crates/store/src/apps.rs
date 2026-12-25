@@ -216,6 +216,7 @@ impl Tx<InOrganization> {
 
     /// Everything that hangs on it goes too, but for the audit log.
     pub(crate) async fn delete_app(&mut self, id: AppId) -> Result<()> {
+        self.tell_before_removal(id, None).await?;
         sqlx::query("DELETE FROM apps WHERE organization_id = $1 AND id = $2")
             .bind(self.organization())
             .bind(id.as_uuid())
