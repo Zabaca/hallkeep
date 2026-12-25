@@ -787,17 +787,13 @@ impl Work<'_> {
         }
         let pkce = wanted.pkce_required.as_ref().map(|pkce| pkce.is);
         self.may_be_public(wanted, public, pkce.unwrap_or(true), at);
-        // The address of its front check goes without saying, whatever the file has.
+        // The address of its front check goes without saying, whatever the file has. That of a host which
+        // the file names was left out when it was read.
         let host = self.own(id).and_then(|own| own.front_check.as_ref());
         let host = host.map(|there| there.check.host.clone());
         let back = host.as_deref().map(back_address);
-        let next = wanted
-            .front_check
-            .as_ref()
-            .and_then(|check| check.host.as_ref());
-        let next = next.map(|host| back_address(&host.is));
         let listed: Vec<_> = app.oidc.redirect_addresses.clone();
-        let is_back = |one: &String| Some(one) == back.as_ref() || Some(one) == next.as_ref();
+        let is_back = |one: &String| Some(one) == back.as_ref();
         let mut redirect = None;
         if let Some(wanted) = &wanted.redirect_addresses {
             let others = |list: &[String]| -> Vec<String> {

@@ -696,6 +696,11 @@ fn an_opened_app_has_access_alone() {
         )),
         "{written}"
     );
+    let is = apply(&was, &wanted(&text));
+    let again = plan(&is, &wanted(&text)).tells;
+    assert!(again.is_empty() && again.lets_go.is_empty());
+    let gone = plan(&is, &wanted("")).tells.lets_go;
+    assert_eq!(gone, [format!("opened_apps.{id}")]);
     // The short name in a file is of the organization's own apps alone.
     assert!(
         matches!(&plan(&was, &wanted("[apps.wiki]\ntitle = \"W\"")).steps[..], [Step::ChangeApp(app, _)] if *app != id)
@@ -860,6 +865,38 @@ fn many_people_are_counted() {
     let gain = &tells.effects[0].gain;
     assert_eq!((gain.count, gain.first.len()), (50, MOST_NAMED));
     assert_eq!(tells.changes[1].who.len(), 50);
+}
+
+/// What an app is already counts for a file that does not say it.
+#[test]
+fn an_app_that_is_there_keeps_what_it_is() {
+    let phone = "[apps.phone]\npublic = true\nenabled = false\nredirect_addresses = [\"com.example.phone:/back\"]\n";
+    let was = applied(&nothing(), phone);
+    let secret = "[apps.phone]\nsecret = { variable = \"PHONE\" }";
+    let at = |name: &str| format!("apps.phone.{name}");
+    assert_eq!(
+        faults(&was, &wanted(secret)),
+        [(2, at("secret"), Misfit::PublicHasNoSecret)]
+    );
+    let pkce = "[apps.phone]\npkce_required = false";
+    assert_eq!(
+        faults(&was, &wanted(pkce)),
+        [(2, at("pkce_required"), Misfit::PublicNeedsPkce)]
+    );
+    // It is off, so nothing is taken from anyone when the file says so again.
+    let tells = plan(&was, &wanted(&format!("{phone}title = \"Phone\""))).tells;
+    assert_eq!(
+        lines(&tells.changes),
+        ["Change App apps.phone, title \"phone\" to \"Phone\""]
+    );
+    assert!(!tells.takes_away);
+
+    // The address of its front check is not one more, also where the file does not have the check.
+    let docs = "[apps.docs]\nredirect_addresses = [\"https://a.example.com/\"]\n";
+    let check = "[apps.docs.front_check]\nhost = \"docs.example.com\"";
+    let was = applied(&nothing(), &format!("{docs}{check}"));
+    let whole = docs.replace("[\"", "[\"https://docs.example.com/_hallkeep/back\", \"");
+    assert!(plan(&was, &wanted(&whole)).tells.is_empty());
 }
 
 /// A new app that is public, off, or closed by a front check alone.
