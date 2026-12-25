@@ -65,6 +65,8 @@ A property test holds "who can open this app" against `decide_access` for random
 **Left**
 
 - Which organization someone came through is told to the app by 11, in the claim `organization`. `offer_app` says so already.
+- Changing an app's redirect addresses with a list that leaves out the one of its front check drops that one, and nothing says so (15 asks for it). Nobody gets in by it: the app lets nobody sign in until the address is back. It fits 15b, whose files it needs.
+- One run of the store's tests failed in `nothing_is_saved_by_someone_after_the_answer_that_they_ended`, and what it said was not kept. It did not come back in 7 whole runs, 10 more two at a time, or 46 of the test alone. Its cause is not known. The test tries its nine ends in two parts since, to ask less of a busy machine.
 - That the apps are told of sign-ins in *other* organizations rests on 11. Closing an app calls `tell_before_removal`. Removing a role and turning an app off call `tell_apps_of_ends`: once in each other organization where someone had access (in `record_there`), and once in the owner's own, at the end of `take_away`. No test here sees that, since nothing is told until 11.
 - Turning an app on again is not in the log of the other organizations. `apps-from-others` shows whether it is on.
 - How many people a change of the rules would shut out is not told (24 shows it).

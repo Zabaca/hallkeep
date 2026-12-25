@@ -205,6 +205,56 @@ async fn an_app_is_added_and_opened_to_a_group_with_the_command_alone() {
     agent.types("key list").good();
 }
 
+/// What docs/front-check says to type, and the rest that there is.
+#[tokio::test]
+async fn a_front_check_is_set_up_and_ended_with_the_command() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server));
+    owner
+        .types("app add wiki --public --redirect https://wiki.example.com/_hallkeep/back")
+        .good();
+    let said = owner
+        .types("front-check show wiki")
+        .bad(5, "front_check_not_found");
+    assert!(
+        said.contains("hallkeep front-check add wiki --host"),
+        "{said}"
+    );
+
+    let said = owner
+        .types("front-check add wiki --host wiki.example.com")
+        .good();
+    assert!(said.contains("hk_proxy_") && said.contains("/front-check/caddy"));
+    let shown = owner.types("front-check show wiki").good();
+    assert!(!shown.contains("hk_proxy_") && shown.contains("not shown again"));
+    owner
+        .types("front-check add wiki --host wiki.example.com")
+        .bad(6, "front_check_exists");
+    owner
+        .types("front-check change wiki")
+        .bad(2, "nothing_to_change");
+
+    let said = owner
+        .types("front-check change wiki --network 192.0.2.7 --refuse-sent-headers false")
+        .good();
+    assert!(said.contains("192.0.2.7") && said.contains("not looked at"));
+    let said = owner.types("front-check new-key wiki --json").json();
+    assert!(
+        said["proxy_key"]
+            .as_str()
+            .is_some_and(|key| key.starts_with("hk_proxy_"))
+    );
+    owner.types("front-check end wiki").good();
+
+    // Where the proxy asks from is never enough.
+    let with = "front-check add wiki --host wiki.example.com --network 192.0.2.7";
+    assert_eq!(owner.types(&format!("{with} --no-key")).exit, 2);
+    assert!(owner.types(with).good().contains("hk_proxy_"));
+    let log = owner.types("audit").good();
+    assert!(!log.contains("hk_proxy_"), "{log}");
+}
+
 /// What someone hears who gets it wrong. The exit code says what kind of thing it was.
 #[tokio::test]
 async fn whoever_gets_it_wrong_is_told_what_to_do() {

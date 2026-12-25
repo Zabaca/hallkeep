@@ -1,0 +1,7 @@
+# The example as it stands, but that Caddy makes the certificate itself.
+{
+	local_certs
+	skip_install_trust
+}
+
+import /etc/caddy/example/Caddyfile

@@ -13,6 +13,7 @@ futures-util.workspace = true
 hallkeep-config.workspace = true
 hallkeep-core.workspace = true
 hallkeep-keys.workspace = true
+ipnet.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 strsim.workspace = true

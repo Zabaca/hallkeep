@@ -1,0 +1,55 @@
+# The four proxies with the configurations of docs/front-check, each before the same app and the same
+# Hallkeep. scripts/test-containers starts it.
+include:
+  - ../../compose.yaml
+
+x-proxy: &proxy
+  profiles: [proxies]
+  environment:
+    HALLKEEP_PROXY_KEY: ${HALLKEEP_PROXY_KEY:-}
+  depends_on:
+    hallkeep: { condition: service_healthy }
+    wiki: { condition: service_started }
+
+services:
+  wiki:
+    image: oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643
+    command: [bun, /app.ts]
+    volumes: ["./app.ts:/app.ts:ro"]
+    init: true
+
+  nginx:
+    <<: *proxy
+    image: nginx:1.30.9-alpine-slim@sha256:2192246648c6f5e77d39051cc572201eca0eb006a4bad0347eeab4768415b682
+    ports: ["127.0.0.1:${NGINX_PORT:-0}:443"]
+    volumes:
+      - ../../docs/front-check/nginx/wiki.conf.template:/etc/nginx/templates/wiki.conf.template:ro
+      - ${CERTS:-./certs}:/certs:ro
+
+  caddy:
+    <<: *proxy
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    ports: ["127.0.0.1:${CADDY_PORT:-0}:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../../docs/front-check/caddy/Caddyfile:/etc/caddy/example/Caddyfile:ro
+
+  traefik:
+    <<: *proxy
+    image: traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09
+    ports: ["127.0.0.1:${TRAEFIK_PORT:-0}:443"]
+    volumes:
+      - ../../docs/front-check/traefik/traefik.yaml:/etc/traefik/traefik.yaml:ro
+      - ../../docs/front-check/traefik/wiki.yaml:/etc/traefik/wiki.yaml:ro
+      - ${CERTS:-./certs}:/certs:ro
+
+  envoy:
+    <<: *proxy
+    image: envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded
+    command: [--config-path, /etc/envoy/envoy.yaml, --log-level, warn]
+    # Port 443 is for root alone where Docker does not say otherwise.
+    user: "0:0"
+    ports: ["127.0.0.1:${ENVOY_PORT:-0}:443"]
+    volumes:
+      - ../../docs/front-check/envoy/envoy.yaml:/etc/envoy/envoy.yaml:ro
+      - ${CERTS:-./certs}:/certs:ro
