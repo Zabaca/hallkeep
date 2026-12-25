@@ -23,11 +23,12 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | | **2. Company login** | | |
 | 10 | Contract: schema, types, routes, dependencies for stage 2 | 07 | merged |
 | 10b | Limits on tries: nobody is kept out by a stranger | 10 | doing |
-| 11 | OIDC complete: refresh, revocation, both logouts | 10 | doing |
+| 11 | OIDC complete: refresh, revocation, both logouts | 10 | review |
 | 12 | Passwords with a second step, emailed codes, recovery | 10b | todo |
 | 13 | People, invitations and mail | 10b, 11 | todo |
-| 14 | Groups, roles, access and audit log in the API | 10 | doing |
+| 14 | Groups, roles, access and audit log in the API | 10 | review |
 | 15 | Front check behind nginx, Caddy, Traefik, Envoy | 10 | doing |
+| 15b | The front check keeps the idle limit; whose host it is | 15, 10b, 14 | todo |
 | 16 | Configuration files: export, plan, apply | 14 | todo |
 | 17 | Agent keys, approval, MCP | 14 | todo |
 | 18 | Sign-in explainer and test sign-in | 11, 14 | todo |
@@ -40,7 +41,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 24 | Audit log, settings, agents, approvals | 21, 17 | todo |
 | 25 | Sign-in pages in the chosen look, own page for a person | 20, 12 | todo |
 | 26 | Browser tests: passkey, phone, dark, keyboard, screen reader | 22 to 25 | todo |
-| 27 | Private trial with a real Grafana | 26 | todo |
+| 27 | Private trial with a real Grafana | 26, 15b | todo |
 | | **4. SAML, provisioning, moving in** | | |
 | 30 | SAML library decision | 00 | merged |
 | 31 | Contract for stage 4 | 27, 30 | todo |
