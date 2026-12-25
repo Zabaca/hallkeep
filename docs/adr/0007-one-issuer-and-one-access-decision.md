@@ -36,3 +36,10 @@ Nine login servers published 309 security advisories in three years. The largest
 - **Rules that cannot be read shut the organization whose rules they are,** and none of its people's others.
 - **An organization does not see a person's sign-ins to Hallkeep,** only its apps and console being opened. The first would show it when its people are busy elsewhere. An operator can see them.
 - **Whoever acts is looked at again when they change something,** in the transaction of the change: the organization, their membership and role, and that their session or key has not ended and they are not disabled. For a change to who holds which role, other such changes in the organization are held back meanwhile. So two owners cannot remove each other at once. A disabled owner does not count as the one who stays, so an owner who is refused can work out that another is disabled.
+
+## Amended 2026-12-24: what is remembered of limits on tries
+
+"Lockout and access are never cached" holds for access without exception. Of the limits on tries (ticket 10b) each copy of the program remembers two things, because asking the database about each of a million refusals would be the way to make Hallkeep slow:
+
+- **That something has to wait,** for ten seconds at most. So someone whom another copy has let off meanwhile can be told to wait for up to ten seconds more. That something may be tried is asked of the database each time.
+- **That a key worked,** for five minutes, and only so that it is not counted as a made-up one. Whether it still opens anything is looked up with each request, and one that does not is counted again from then on.
