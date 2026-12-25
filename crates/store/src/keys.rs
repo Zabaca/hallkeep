@@ -596,7 +596,8 @@ mod tests {
         fixture.database.run(end).await;
         let before = begun(store);
         let mut all = JoinSet::new();
-        for _ in 0..90 {
+        // As much as one key may have waiting.
+        for _ in 0..150 {
             let store = store.clone();
             all.spawn(async move { store.key_row([1; 32]).await });
         }

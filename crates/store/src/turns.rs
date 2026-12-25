@@ -22,9 +22,11 @@ use crate::Lane;
 use crate::error::{Error, Result};
 use crate::setup::ANSWER_WAIT;
 
-/// How many changes of one organization can wait, and how much of one key or session that goes in turn.
-/// One key may send 100 at once.
+/// How many changes of one organization can wait.
 const MOST: usize = 100;
+/// How much of one key or session, that goes in turn. One may ask for 100 things at once and for ten more
+/// each second, and waits for five seconds at most.
+const MOST_OF_A_CALLER: usize = 150;
 /// The same for one network, which can be an office whose people all come at once.
 const MOST_OF_A_NETWORK: usize = 500;
 /// Ends go before changes for this long, and then one change goes first. Otherwise a key that ends
@@ -124,8 +126,9 @@ impl Line {
             },
         };
         let most = match caller {
+            None => MOST,
             Some(Caller::Network(_)) => MOST_OF_A_NETWORK,
-            _ => MOST,
+            Some(_) => MOST_OF_A_CALLER,
         };
         if waiting.len() >= most {
             return Err(Error::Busy);
@@ -553,7 +556,7 @@ mod tests {
         });
         let first = turns.wait(id, None, far).await.unwrap();
         let mut all = JoinSet::new();
-        for _ in 0..=MOST {
+        for _ in 0..=MOST_OF_A_CALLER {
             let turns = turns.clone();
             all.spawn(async move { turns.wait(id, thief, far).await.map(Turn::done) });
         }
@@ -630,6 +633,31 @@ mod tests {
         let change = store.change_app(&by, &app, None, &other, now);
         let (changed, ()) = tokio::join!(change, release);
         assert!(changed.is_ok(), "{changed:?}");
+    }
+
+    /// But not while someone waits who takes something away: the change gives way to them.
+    #[tokio::test]
+    async fn a_change_that_hangs_lets_an_end_go_first() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let mut holder = fixture.database.superuser().await;
+        let hold = format!("BEGIN; SELECT FROM apps WHERE id = '{}' FOR UPDATE", a.app);
+        holder.execute(AssertSqlSafe(hold)).await.unwrap();
+        let (by, app) = (Acting::operator(a.organization), Ref::Id(a.app));
+        let (other, now) = (titled("Other"), OffsetDateTime::now_utc());
+        let page = Page {
+            after: None,
+            limit: 1,
+        };
+        let key = store.keys(&by, page).await.unwrap().items[0].id;
+        let end = async {
+            fixture.database.until_one_waits().await;
+            store.end_key(&by, key, now).await.map(drop)
+        };
+        let change = store.change_app(&by, &app, None, &other, now);
+        let (changed, ended) = tokio::join!(change, end);
+        assert_eq!(ended, Ok(()));
+        assert!(changed.is_err());
     }
 
     /// Whoever asks a lot is looked up one time after another, and nobody else waits for that.
