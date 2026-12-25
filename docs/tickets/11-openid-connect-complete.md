@@ -30,3 +30,59 @@
 ## Done when
 
 The OpenID suite's RP-Initiated and Back-Channel Logout plans pass beside Config and Basic. Ending someone's membership ends their Grafana session's refresh within one request. Refusals have tests that swap one thing at a time; 50 refreshes at once leave one family alive or none.
+
+## Result
+
+Built 2026-12-24. An app that is set to have refresh tokens keeps someone signed in for as long as their organization allows, asks again at each refresh, and is told when it is over. Signing out of Hallkeep ends the sign-ins to apps that were begun from there, unless an app is set to outlast it.
+
+**The plans,** release v5.3.6 of the suite, run with `conformance/run`
+
+| Plan | Passed | Passed with a warning | A picture to look at | Not run by the suite | Failed |
+|---|---|---|---|---|---|
+| Config | 1 of 1 | 0 | 0 | 0 | 0 |
+| Basic | 26 of 35 | 1 | 4 | 4 | 0 |
+| RP-Initiated Logout | 3 of 11 | 0 | 8 | 0 | 0 |
+| Back-Channel Logout | 2 of 2 | 0 | 0 | 0 | 0 |
+
+`oidcc-refresh-token` passes now. Of the eight pictures one is not what the suite would like to see: when an app sends no ID token, it looks for an error page, and Hallkeep asks the person, as the standard lets it. `conformance/expected.json` has the reason for each.
+
+**Tried with the real program**
+
+| What | Outcome |
+|---|---|
+| 50 refreshes at once with one token | all 50 got the same next token, and one family was left. Of 50 more a minute later none got anything, and the family had ended, with one entry in the log |
+| Grafana | It asks again when its token is over. With the membership ended, the next request to it after that was refused |
+| Two copies of the program, 20 sign-ins to one app and 12 to one that never answers, all ended by one sign-out | the first app heard of each of its 20 once, and the other's 12 were still waiting |
+| A code given just before signing out | refused |
+
+**An answer that was lost.** The next refresh token is not drawn at random: it is an HMAC of the last one, with a salt that is stored beside the hash of the last one. When the same token comes again within 30 seconds, and the next one has not been used, the app gets the next one once more. Nothing that could be used is stored for that: the salt is worth nothing without the token, and the token alone nothing without the salt. Later than that, or when the next one was used, it counts as replayed, and the sign-in to the app ends.
+
+**Decided here**
+
+- *The database tells the apps.* Wherever a sign-in to an app is marked as ended, a trigger ends its code and refresh tokens and queues the job, in the same transaction. The two calls in `tokens.rs` find the sign-ins whose access is gone, or whose app is being removed, those of other organizations included.
+- *Access taken away ends the sign-in to the app,* and so does turning the app off. Giving it back later does not bring that sign-in back. Changed sign-in rules end nothing by themselves; the next refresh asks and is refused.
+- *An app that outlasts signing out is told of it all the same.* An app that never exchanged its code is not told, since it knows nothing of the sign-in.
+- *Giving back any token ends the whole sign-in to the app,* an access token or a used refresh token too. Another app's token is refused and written down, and one that nobody knows is as good as given back.
+- *Only an app with a secret can ask about a token,* or anyone could try out tokens they found.
+- *Signing out by way of an app:* the ID token ends the sign-in it came with, whoever sits at the browser. The same person is signed out without being asked and goes back by themselves. Anyone else, and everyone whose app sends no ID token, is asked first, and goes back by a link: our pages may not send a form that ends at an app. When anything is wrong with the request, nothing ends, nobody is sent anywhere, and the page has a number to find it in the log by.
+- *The public half of a signing key stays for good,* so that an ID token is known however old it is. The private half goes when it always did.
+- *Redirects are not followed* when an app is told something, so there is none to check. The address is checked after the name is looked up, in every way that an address can be written, and no proxy is used. `HALLKEEP_OUTGOING_NETWORKS` names what else may be reached.
+- *A job is done at least once.* A copy has it for two minutes. If it stops after telling the app and before saying so, the app is told twice. Pauses grow from 10 seconds to 3 hours. What goes to one app is one line, and a copy that is busy with a line takes no more of it, so an app that never answers holds up nobody else.
+- *A copy without signing keys takes no jobs.* One that started before setup has none for up to a minute, and used up the first tries of the others. The test with two copies found it. This holds for letters too (13).
+
+**Changed outside this ticket's files**
+
+- `store`: migration 0009; `signing.rs`, `signin.rs` (what upkeep removes), `scope.rs`, `access.rs`, `testing.rs`, `lib.rs`, `tests/busy.rs`. `core`: `session.rs`, `access.rs`, `audit.rs`, `lib.rs`. `keys`: `cookies.rs`, `random.rs`, `lib.rs`.
+- `signin`: `site.rs` (a session takes the place of another), `sign_in.rs`, `problem.rs`, `lib.rs`, `problem.html`. `hallkeep`: `config.rs`, `serve.rs`, `tests/pages.rs`, `tests/cli.rs`, `tests/support/mod.rs`.
+- `api/src/apps.rs` and `cli/src/commands.rs`: only the sentences that said "Not yet". `api/src/log.rs`: a sign-out that was refused no longer reads "was not signed in to".
+- `examples/grafana`, `tests/browser`, the README, ADR 0007.
+
+**Left**
+
+- An app that got no answer for longer than 30 seconds, because Hallkeep or its database was away after the token was used up, is taken for a replay and has to send the person to sign in again.
+- When someone turns off refresh tokens for an app, those that are out are refused, and work again if it is turned on again before they expire.
+- Sign-ins to apps that have ended are never removed from the database. That was so before.
+- Nothing in the API or the command ends a membership yet (13), so the Grafana test ends it in the database.
+- Grafana takes what someone is there, an admin or a viewer, only when they sign in.
+- The long fuzz runs were not made. The targets are built, and the same checks run 5,000 cases each with the tests.
+- How long a refresh takes was not measured.
