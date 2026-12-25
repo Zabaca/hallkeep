@@ -6,7 +6,7 @@ Rewritten by the lead at each step. Git wins where they disagree.
 
 | Ticket | Branch | Worktree | Agent | State |
 |---|---|---|---|---|
-| 10b | `10b-limits`, PR 19 at 7fb1a42 | `../hallkeep-wt/10b` | cleared by hk-r10b-2 (third look) once `check` is green. It is red because a key may ask more at once than may wait in its line (`MOST` in `turns.rs`); hk-b10b mends that and a test that asks too much with one key, then the mutants, then merge | CI |
+| 10b | `10b-limits`, PR 19 at d5e1625 | `../hallkeep-wt/10b` | cleared by hk-r10b-2; the red check is mended (the lead has read it). Merge on green, mutants included, then tell 11 and 16. Perhaps left for 12: a good key on a full server is told 429 and not 503 | CI |
 | 11 | `11-oidc-complete`, PR 18 at 54a8161 | `../hallkeep-wt/11` | hk-b11, third and last fix round: the owner said yes to it on 2026-12-25, for the two points under Held. In the same push: main (14), five small points on jobs and the specs of 12 and 13, shards 9 and 11 of the mutants. Then hk-r11-1 looks at the two points | fixing |
 | 16 | `16-files`, PR 22 at 89477ac | `../hallkeep-wt/16` | hk-b16, first fix round: hk-r16-2 (used by an agent with the docs alone) holds, since a plan is silent about people of other organizations who lose an app; also four silences and nine points of use. hk-r16-1 (what a plan may do, races) still looks; its findings belong to the same round. Merges after 11. It meets 11 in `store` `front_check`, `manage`, `organization` (`Work::taking` in `store/src/plans.rs` has to collect 11's `Ended`) and 10b in `changes`, `front_check`, `turns` | review |
 
