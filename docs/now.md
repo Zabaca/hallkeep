@@ -6,7 +6,7 @@ Rewritten by the lead at each step. Git wins where they disagree.
 
 | Ticket | Branch | Worktree | Agent | State |
 |---|---|---|---|---|
-| 10b | `10b-limits`, PR 19 at 9ccf074 | `../hallkeep-wt/10b` | fix round one done by hk-b10b, green but for the mutants, which run. A right key, app secret or proxy key is never held back; two walks find what a stranger can reach uncounted. hk-r10b-2 looks again, also at `busy::as_many_keys..._take_things_away...`, which failed once with no cause known | second look |
+| 10b | `10b-limits`, PR 19 at 9ccf074 | `../hallkeep-wt/10b` | fix round one done by hk-b10b, green but for the mutants: the timing tests in `busy.rs` fail on slow machines, so hk-b10b takes them out of the mutants (for all tickets) and gives what only they noticed a test that counts. A right key, app secret or proxy key is never held back; two walks find what a stranger can reach uncounted. hk-r10b-2 looks again, also at `busy::as_many_keys..._take_things_away...`, which failed once with no cause known | second look |
 | 11 | `11-oidc-complete`, PR 18 | `../hallkeep-wt/11` | hk-b11, second and last fix round. The admission held; but each end of access looks at all admissions of the organization, so with 10,000 people it fails and keeps others out of their apps. It must cost what it touches. hk-r11-2 (jobs) holds for one: an app that is well may never be told of an end, since one refusal pauses its line. Then each looks a third time at their one point | fixing |
 | 14 | `14-organization-api`, PR 16 at 4d1e8c2 | `../hallkeep-wt/14` | fix round two done by hk-b14, mutants started. hk-r14-2 looks a third time at its two blockers; hk-r14-1 (roles, keys, the test that failed once) still looks at f068d5b | third look |
 
