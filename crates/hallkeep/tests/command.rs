@@ -995,3 +995,140 @@ async fn a_key_follows_its_maker_and_the_command_says_so() {
     let refused = nightly.types("group list").bad(3, "key_maker_gone");
     assert!(refused.contains("Someone else"), "{refused}");
 }
+
+/// The whole of ticket 16 with the command alone, from a folder with one file in it.
+#[tokio::test]
+async fn an_organization_is_set_up_from_a_file_with_the_command_alone() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let key = owner_key(&server);
+    let mut agent = Someone::with(&server.base, &key);
+    let file = agent.home.path().join("hallkeep.toml");
+    let path = file.display().to_string();
+    let write = |text: &str| std::fs::write(&file, text).unwrap();
+
+    // Without a server or a key.
+    let nobody = Someone::new();
+    let secret = nobody.types("new-secret app").good().trim().to_owned();
+    let for_proxy = nobody.types("new-secret proxy").good().trim().to_owned();
+    assert!(secret.starts_with("hk_app_") && for_proxy.starts_with("hk_proxy_"));
+    nobody.types("check --example").good();
+    let schema = nobody.types("check --schema").json();
+    assert_eq!(schema["type"], "object");
+    write(
+        "[apps.wiki]\ntitel = \"Wiki\"\nredirect_addresses = \"https://wiki.example.com/back\"\n",
+    );
+    let said = nobody.types(&format!("check {path}")).bad(7, "file_wrong");
+    for part in [
+        ":2:1: apps.wiki.titel",
+        "You probably meant \"title\"",
+        ":3:22: ",
+    ] {
+        assert!(said.contains(part), "{part}\n{said}");
+    }
+
+    write(
+        "[rules]
+idle_minutes = 60
+
+[groups.office]
+title = \"Office\"
+members = [\"robin@example.com\"]
+
+[apps.wiki]
+title = \"Wiki\"
+redirect_addresses = [\"https://wiki.example.com/back\"]
+secret = { variable = \"WIKI_SECRET\" }
+access = [\"office\"]
+
+[apps.status]
+title = \"Status\"
+access = [\"office\"]
+
+[apps.status.front_check]
+host = \"status.example.com\"
+proxy_key = { file = \"proxy.key\" }
+",
+    );
+    let said = nobody.types(&format!("check {path}")).good();
+    assert!(said.contains("the variable WIKI_SECRET") && said.contains("the file proxy.key"));
+    // The plan is not even asked for before every secret is there.
+    let said = agent.types(&format!("plan {path}"));
+    let said = said.bad(7, "file_wrong");
+    assert!(said.contains(":11:10: ") && said.contains("[secret_not_there]"));
+    std::fs::write(
+        agent.home.path().join("proxy.key"),
+        format!("{for_proxy}\n"),
+    )
+    .unwrap();
+    agent.set.push(("WIKI_SECRET", secret.clone()));
+
+    let said = agent.types(&format!("plan {path}")).good();
+    for part in [
+        "Nothing was changed yet.",
+        "+ Add the app \"Wiki\" (wiki)",
+        "idle_minutes becomes \"60\"",
+        "1 person gains \"Wiki\" (wiki): \"Robin Vega\" <robin@example.com>.",
+        "To do just this, until ",
+    ] {
+        assert!(said.contains(part), "{part}\n{said}");
+    }
+    let id = said.trim().rsplit(' ').next().unwrap().to_owned();
+    let nothing = agent.types("app list --json").json();
+    assert_eq!(nothing["items"], serde_json::json!([]));
+    let done = agent.types(&format!("apply {id}")).good();
+    assert!(done.starts_with("Applied."), "{done}");
+    agent.types(&format!("apply {id}")).bad(6, "plan_applied");
+    let again = agent.types(&format!("plan {path}")).good();
+    assert!(again.contains("There is nothing to change."), "{again}");
+    let log = agent.types("audit").good();
+    assert!(log.contains("owner applied a plan from the file hallkeep.toml."));
+
+    // Changed beside the file: it works, warns on standard error alone, and the next plan has it.
+    let heard = agent.types("group change office --title Bureau");
+    assert_eq!(heard.exit, 0);
+    assert!(heard.out.contains("Bureau") && !heard.out.contains("hallkeep.toml"));
+    assert!(
+        heard
+            .err
+            .contains("The configuration file \"hallkeep.toml\" sets this.")
+    );
+    let said = agent.types(&format!("plan {path}")).good();
+    assert!(said.contains("title becomes \"Office\" and was \"Bureau\""));
+
+    // Taken out of the file, it stays until whoever plans says that it goes.
+    write("[groups.office]\ntitle = \"Bureau\"\n");
+    let said = agent.types(&format!("plan {path}")).good();
+    assert!(said.contains("Not done without --allow-remove:"), "{said}");
+    let plan = agent.types(&format!("plan {path} --allow-remove --json"));
+    let plan = plan.json();
+    assert_eq!(plan["takes_away"], true);
+    // What changed in between makes it worth nothing.
+    agent.types("app change wiki --title Handbook");
+    let id = plan["id"].as_str().unwrap();
+    let said = agent.types(&format!("apply {id}")).bad(6, "plan_outdated");
+    assert!(said.contains("apps.wiki"), "{said}");
+
+    // Exported to a file, and never over one that is there.
+    let whole = agent.home.path().join("whole.toml");
+    let whole = whole.display().to_string();
+    let said = agent.types(&format!("export {whole}")).good();
+    assert!(said.contains("--takes-over hallkeep.toml"), "{said}");
+    agent
+        .types(&format!("export {whole}"))
+        .bad(7, "file_not_made");
+    let said = agent.types(&format!("plan {whole} --takes-over hallkeep.toml"));
+    assert!(said.good().contains("There is nothing to change."));
+    let printed = agent.types("export").good();
+    let written = std::fs::read_to_string(&whole).unwrap();
+    assert_eq!(printed.trim(), written.trim());
+
+    // No secret in what was said, kept or logged.
+    let logged = server.logged().await;
+    let kept = "SELECT string_agg(row_to_json(p)::text, '') FROM plans p";
+    let kept = server.database.value(kept).await;
+    for text in [&log, &written, &done, &logged, &kept] {
+        assert!(!text.contains(&secret) && !text.contains(&for_proxy));
+        assert!(!text.contains(&key));
+    }
+}
