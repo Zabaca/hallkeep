@@ -22,7 +22,7 @@ The same set of tests runs behind the four real proxies in containers, in CI: le
 
 ## Result
 
-Built 2026-12-24. An app that knows nothing of sign-in is closed behind nginx, Caddy, Traefik or Envoy to everyone but who may open it, and learns from headers and a signed token who it is. No migration was needed. [docs/front-check](../front-check/README.md) is the guide, with a whole configuration for each proxy.
+Built 2026-12-24. An app that knows nothing of sign-in is closed behind nginx, Caddy, Traefik or Envoy to everyone but who may open it, and learns from headers and a signed token who it is. Migration `0011`. [docs/front-check](../front-check/README.md) is the guide, with a whole configuration for each proxy.
 
 **For the tickets that build on it**
 
@@ -38,10 +38,16 @@ Built 2026-12-24. An app that knows nothing of sign-in is closed behind nginx, C
 
 | | |
 |---|---|
-| Behind the four proxies | 39 tests in containers with the shipped files, nine for each proxy and three for all. Among them 49 paths, 40 ways to write our headers in three forms each, 22 headers about the request, 13 hosts, 17 cookies, addresses of up to 2 MB, access and the app ended between two requests, the database away, Hallkeep away, a key that was replaced. The attacks were looked through by hand once, to see that they reach the app when someone is signed in and do not pass because all is refused |
-| Against the program | 11 tests in `hallkeep/tests/front_check.rs`, and one of the command as someone types it |
+| Behind the four proxies | 40 tests in containers with the shipped files, nine for each proxy and four for all. Among them 49 paths, 40 ways to write our headers in three forms each, 22 headers about the request, 13 hosts, 17 cookies, addresses of up to 2 MB, access and the app ended between two requests, the database away, Hallkeep away, a key that was replaced, and another organization with a front check at the same name and another port. The attacks were looked through by hand once, to see that they reach the app when someone is signed in and do not pass because all is refused |
+| Against the program | 12 tests in `hallkeep/tests/front_check.rs`, and one of the command as someone types it. Each test that the review brought was broken by hand once, and failed |
 | Mutants | 185 on this ticket's lines: 147 caught, 36 that do not compile, 2 survived and have a test now. The first run in CI was green and had not looked at `crates/front-check`, which was missing in `.cargo/mutants.toml` |
 | What it costs | Asked about, one at a time: 3.7 ms with nginx and Caddy, 4.6 with Traefik, 4.4 with Envoy, where the open path takes 0.5 to 0.9. So about 3 to 4 ms for each request. With 16 at once 9.4 to 10.4 ms against 4.6 to 6.8, and 1,480 to 1,660 requests a second. The question without a proxy: 3.4 ms, and 1,590 a second. Medians of 1,000, all on one busy laptop in Docker. Another run was up to a third slower with 16 at once |
+
+**What the review found**
+
+An app could be opened to another organization through its own proxy. A front check is found by its host, and Caddy and Traefik pass on the host that the visitor wrote, with its port. When organization B had a front check at `wiki.example.com:8443` that was known by its network alone, the key that A's proxy showed was not looked at, and B's people got into A's app as themselves. The same went for a host that A had given up while its proxy still ran. So there is no front check without a key any more, not in the API, the command or the database. Now a second organization tries it behind each of the four proxies. With the key ignored again, that test gets into the app through Caddy.
+
+Three smaller ones: of 50 that came back at once with one code some got a 500; an old cookie worked again once a host was changed and changed back; and a change of host did not go past a full line.
 
 **What the proxies showed**
 
@@ -51,7 +57,9 @@ Built 2026-12-24. An app that knows nothing of sign-in is closed behind nginx, C
 
 **Decided here**
 
-- *A proxy is known by its key,* by where it asks from, or by both, and then both have to be right. A host that no app has and a proxy that is not the app's get the same answer.
+- *A proxy always shows a key* (the lead, after review). Where it asks from can narrow that, and then both have to be right. A host that no app has and a proxy that is not the app's get the same answer.
+- *Another host closes the old one,* so it goes through `take_away`, and cookies from before are over, also when the app comes back to a host that it had.
+- *Of many that come back at once with one code* at most one gets in. The others are told that the sign-in is over, and when they came second before the first was done, so is the first.
 - *A question that can be read in two ways is refused:* a header that is missing, there twice or not in plain letters.
 - *Hallkeep decides nothing by the path,* but for refusing to be asked about its own.
 - *Who opens a page and may not open the app* is sent on to Hallkeep's page that says why. Everything else gets 401 or 403 as JSON.
@@ -69,6 +77,7 @@ Built 2026-12-24. An app that knows nothing of sign-in is closed behind nginx, C
 **Left**
 
 - A WebSocket that is open stays open when access ends.
-- The time after which an organization signs people out who do nothing is not counted at an app behind a front check. A day is the most.
+- The time after which an organization signs people out who do nothing is not counted at an app behind a front check: 15b. A day is the most.
+- Whoever registers a host first keeps others from it: 15b.
 - The app sees the cookie of the front check, which opens that app and nothing else.
 - Not checked: HTTP/2 and HTTP/3 with the list of attacks, which is sent as HTTP/1.1 (a browser signs in over HTTP/2 where the proxy offers it), Safari and Firefox, and other versions of the proxies than those named.
