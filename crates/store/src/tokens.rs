@@ -398,8 +398,8 @@ mod tests {
     use std::time::Instant;
 
     use hallkeep_core::{
-        Acting, AppChange, ClaimsAsked, Connections, Management, Proven, Ref, SecondStep, Sessions,
-        SignedInBy, decide_again, decide_inside,
+        Acting, AppChange, ClaimsAsked, Connections, Management, Organizations, Proven, Ref,
+        SecondStep, Sessions, SignedInBy, decide_again, decide_inside,
     };
     use sqlx::{AssertSqlSafe, Executor};
     use time::Duration;
@@ -1477,6 +1477,117 @@ mod tests {
         let turned = fixture.store.change_app(&owner, &app, None, &off, now());
         turned.await.unwrap();
         assert_eq!(fixture.database.value(&open).await, "false");
+    }
+
+    /// A's app is open to so many more organizations, with one person in each who has a role in it and is
+    /// signed in to it. In the first one there is another who may also open it without the role.
+    async fn serve_many(fixture: &Fixture, count: usize) {
+        let a = &fixture.a;
+        let sql = format!(
+            "CREATE FUNCTION public.id(what text, n integer) RETURNS uuid LANGUAGE sql IMMUTABLE
+                RETURN md5(what || n)::uuid;
+            CREATE TEMP TABLE one AS SELECT n, CASE WHEN n = 0 THEN 1 ELSE n END AS own
+                FROM generate_series(0, {count}) n;
+            INSERT INTO organizations (id, name, title)
+                SELECT public.id('organization', n), 'served-' || n, 'Served' FROM one WHERE n > 0;
+            INSERT INTO people (id, name) SELECT public.id('person', n), 'Someone' FROM one;
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT public.id('member', n), public.id('organization', own), public.id('person', n),
+                    'Someone', 'someone' || n || '@example.com' FROM one;
+            INSERT INTO sessions (id, person_id, cookie_hash, expires_at)
+                SELECT public.id('session', n), public.id('person', n), sha256(n::text::bytea),
+                    now() + interval '1 day' FROM one;
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                SELECT '{0}', '{1}', public.id('organization', n) FROM one WHERE n > 0;
+            INSERT INTO roles (id, organization_id, app_id, key, title)
+                VALUES (public.id('role', 0), '{0}', '{1}', 'reads-here', 'Reads here');
+            INSERT INTO access (id, organization_id, app_id, membership_id, role_id)
+                SELECT gen_random_uuid(), public.id('organization', own), '{1}'::uuid, public.id('member', n),
+                    public.id('role', 0) FROM one
+                UNION ALL SELECT gen_random_uuid(), public.id('organization', 1), '{1}',
+                    public.id('member', 0), NULL;
+            INSERT INTO subjects (organization_id, person_id) SELECT '{0}', public.id('person', n) FROM one;
+            INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
+                    session_id, issuer_id, auth_time, methods)
+                SELECT public.id('sign-in', n), public.id('organization', own), '{1}',
+                    public.id('member', n), public.id('person', n), public.id('session', n), i.id, now(),
+                    '{{passkey}}' FROM one, issuers i",
+            a.organization, a.app
+        );
+        fixture.database.run(sql).await;
+    }
+
+    /// Whatever an owner takes from its app takes it from the people of every organization that has it:
+    /// they are out at once, and the app is told of each of them.
+    #[tokio::test]
+    async fn what_an_owner_takes_from_its_app_ends_the_sign_ins_of_every_organization() {
+        // Those who are out, of the one with two ways in and one in each of three organizations.
+        for (what, out) in [
+            ("role", "1 2 3"),
+            ("closed", "0 1"),
+            ("off", "0 1 2 3"),
+            ("removed", "0 1 2 3"),
+        ] {
+            let fixture = Fixture::create().await;
+            let (store, a) = (&fixture.store, &fixture.a);
+            tell_all(&fixture).await;
+            serve_many(&fixture, 3).await;
+            let ids = |which: &str, of: &str| {
+                format!(
+                    "SELECT coalesce(string_agg(n::text, ' ' ORDER BY n), '') FROM generate_series(0, 3) n
+                    JOIN app_sessions s ON s.id = public.id('sign-in', n) WHERE {which} {of}"
+                )
+            };
+            let is_over = ids("sign_in_is_over(s)", "");
+            assert_eq!(fixture.database.value(&is_over).await, "", "{what}");
+            let app = Ref::Id(a.app);
+            let (by, id) = (Acting::operator(a.organization), async |of: &str| {
+                let id = fixture
+                    .database
+                    .value(format!("public.id('{of}', {})", u8::from(of != "role")));
+                id.await.parse::<Uuid>().unwrap()
+            });
+            let done = match what {
+                "role" => {
+                    let role = Ref::Id(RoleId::from_uuid(id("role").await));
+                    store
+                        .remove_app_role(&by, &app, &role, None)
+                        .await
+                        .map(drop)
+                }
+                "closed" => {
+                    let to = OrganizationId::from_uuid(id("organization").await);
+                    store.close_app(&by, &app, to).await.map(drop)
+                }
+                "off" => {
+                    let off = AppChange {
+                        enabled: Some(false),
+                        ..AppChange::default()
+                    };
+                    let turned = store.change_app(&by, &app, None, &off, now());
+                    turned.await.map(drop)
+                }
+                _ => store.remove_app(&by, &app, None).await.map(drop),
+            };
+            assert_eq!(done, Ok(()), "{what}");
+            assert_eq!(fixture.database.value(&is_over).await, out, "{what}");
+            fixture.write_ends().await;
+            let written = ids("s.ended_at IS NOT NULL", "");
+            assert_eq!(fixture.database.value(written).await, out, "{what}");
+            // Each is told once, in the name of the organization that it is about.
+            let told = ids(
+                "1 = (SELECT count(*) FROM jobs j WHERE j.kind = 'tell_signed_out'",
+                "AND j.organization_id = s.organization_id AND j.data ->> 'sign_in' = s.sid::text)",
+            );
+            assert_eq!(fixture.database.value(told).await, out, "{what}");
+            // The owner's own had no such role.
+            let own = format!(
+                "SELECT sign_in_is_over(s) FROM app_sessions s WHERE id = '{}'",
+                a.member.app_session
+            );
+            let own = fixture.database.value(own).await;
+            assert_eq!(own == "true", matches!(what, "off" | "removed"), "{what}");
+        }
     }
 
     /// Only the functions of migration 0009 go by this name, and it opens nothing more than they need.
