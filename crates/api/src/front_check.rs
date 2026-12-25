@@ -1,36 +1,27 @@
 //! Setting up front checks (ticket 15).
 
-use std::net::IpAddr;
-
 use axum::http::Method;
+use hallkeep_config::values::{self, FEWER_NETWORKS, MOST_NETWORKS};
 use hallkeep_core::{
     ASKED_BY_CADDY, ASKED_BY_ENVOY, ASKED_BY_NGINX, ASKED_BY_TRAEFIK, AppId, FrontCheck,
     FrontCheckChange, FrontCheckFailure, Made, NewFrontCheck, OWN_PATH, Permission, Ref, Thing,
-    origin_of,
 };
 use hallkeep_keys::{RandomToken, TokenKind};
-use ipnet::IpNet;
 use serde::Serialize;
 use serde_json::Value;
 use time::OffsetDateTime;
-use url::Url;
 use utoipa::ToSchema;
 
-use crate::Storage;
 use crate::caller::failed;
 use crate::description::Shape;
-use crate::fields::{Read, each, flag, text, wrong};
-use crate::problem::{Code, Fault, Problem};
+use crate::fields::{Read, each, flag};
+use crate::problem::{Code, Problem};
 use crate::route::{Answer, Call, Route};
 use crate::shown::{Note, Short};
+use crate::{Storage, rules};
 
 /// What the names in its paths stand for.
 pub const NAMES: &[(&str, &str)] = &[];
-
-const MOST_NETWORKS: usize = 50;
-const LONGEST_HOST: usize = 259;
-/// A network that is wider than this is nearly everybody.
-const WIDEST: u8 = 8;
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
     vec![
@@ -226,114 +217,17 @@ impl FrontCheckShown {
     }
 }
 
-/// The host of an app, as front checks have it: in small letters, and without the port that goes
-/// without saying. `issuer` is where Hallkeep itself is.
+/// The host of an app. `issuer` is where Hallkeep itself is.
 fn host(value: &Value, issuer: &str) -> Read<String> {
-    const SUCH_AS: &str = "Give the host alone, such as \"wiki.example.com\", or with its port, such as \"wiki.example.com:8443\".";
-    let sent = text(value)?;
-    if sent.contains('*') {
-        return wrong(
-            "One front check is for one app, and a * would only stand for itself.",
-            "Give the app's own host in full, and add the other apps with front checks of their own.",
-        );
-    }
-    if sent.contains("://") || sent.contains('/') {
-        let meant = Url::parse(sent).ok().and_then(|url| canonical(&url));
-        let fix = meant.map_or(SUCH_AS.to_owned(), |host| format!("Give \"{host}\"."));
-        return wrong("This is an address, and only its host is needed.", fix);
-    }
-    let fits = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':');
-    if sent.len() > LONGEST_HOST || !sent.bytes().all(fits) {
-        return wrong(
-            "This has a character in it that the host of an app cannot have, or is too long.",
-            format!(
-                "{SUCH_AS} Write a name with other letters as the browser sends it, beginning with \"xn--\"."
-            ),
-        );
-    }
-    let host = sent.to_ascii_lowercase();
-    let url = Url::parse(&origin_of(&host)).ok();
-    let name = host.split(':').next().unwrap_or_default();
-    let ends = |byte: u8| byte.is_ascii_alphanumeric();
-    let whole = name.bytes().next().is_some_and(ends) && name.bytes().last().is_some_and(ends);
-    let read = url.filter(|url| whole && url.host_str() == Some(name));
-    let Some((url, canonical)) = read.and_then(|url| canonical(&url).map(|host| (url, host)))
-    else {
-        return wrong("A browser cannot open an app at this host.", SUCH_AS);
-    };
-    // A browser sends the cookies of a name to each of its ports, so the app would get the session of
-    // everyone who is signed in here. On one's own machine there is no other name to give.
-    let ours = Url::parse(issuer).ok();
-    let is_ours = ours.is_some_and(|ours| {
-        let local = matches!(name, "localhost" | "127.0.0.1");
-        ours.host_str() == Some(name)
-            && (!local || ours.port_or_known_default() == url.port_or_known_default())
-    });
-    if is_ours {
-        return wrong(
-            "This is where Hallkeep itself is, and the app would be sent the sessions of everyone who is signed in here.",
-            "Give the app a name of its own, such as \"wiki.example.com\".",
-        );
-    }
-    Ok(canonical)
+    rules::held(value, |sent| values::host(sent, Some(issuer)))
 }
 
-/// The host with its port, if that is not the usual one.
-fn canonical(url: &Url) -> Option<String> {
-    let host = url.host_str()?;
-    Some(match url.port() {
-        Some(port) => format!("{host}:{port}"),
-        None => host.to_owned(),
-    })
-}
-
-/// The networks from which a proxy asks. One address stands for itself.
+/// The networks from which a proxy asks.
 fn networks(value: &Value) -> Read<Vec<String>> {
-    const FEWER: &str = "Give one network that holds several of them.";
-    let list = each(value, MOST_NETWORKS, FEWER, network)?;
-    let twice = list.iter().enumerate();
-    let twice = twice.filter(|(at, one)| list.iter().take(*at).any(|other| other == *one));
-    let faults: Vec<_> = twice
-        .map(|(at, _)| {
-            Fault::new(
-                format!("[{at}]"),
-                Code::ValueWrong,
-                "This network is in the list before.",
-                "Leave it out here.",
-            )
-        })
-        .collect();
-    if faults.is_empty() {
-        Ok(list)
-    } else {
-        Err(faults)
-    }
-}
-
-fn network(value: &Value) -> Read<String> {
-    const SUCH_AS: &str = "Give the address of the proxy, such as \"192.0.2.7\", or the network that it is in, such as \"192.0.2.0/24\".";
-    let sent = text(value)?;
-    let address = sent.parse::<IpAddr>().ok().map(IpNet::from);
-    let Some(network) = address.or_else(|| sent.parse().ok()) else {
-        return wrong("This is not a network.", SUCH_AS);
-    };
-    if network.trunc() != network {
-        return wrong(
-            "The address in this is not the first one of its network, so one of the two is not what you mean.",
-            format!(
-                "Give \"{}\" for the network, or \"{}\" for the one address.",
-                network.trunc(),
-                network.addr()
-            ),
-        );
-    }
-    if network.prefix_len() < WIDEST {
-        return wrong(
-            "This network is so wide that nearly everyone is in it.",
-            SUCH_AS,
-        );
-    }
-    Ok(network.to_string())
+    let list = each(value, MOST_NETWORKS, FEWER_NETWORKS, |value| {
+        rules::held(value, values::network)
+    })?;
+    rules::no_twice(list, "This network is in the list before.")
 }
 
 fn wanted<S>(call: &Call<S>) -> Result<Ref<AppId>, Problem> {
@@ -448,72 +342,10 @@ mod tests {
 
     use super::*;
 
-    const ISSUER: &str = "https://login.example.com";
-
     #[test]
-    fn a_host_is_one_that_a_browser_can_open_and_not_our_own() {
-        for (sent, kept) in [
-            ("wiki.example.com", "wiki.example.com"),
-            ("Wiki.Example.com:443", "wiki.example.com"),
-            ("wiki.example.com:", "wiki.example.com"),
-            ("wiki.example.com:8443", "wiki.example.com:8443"),
-            ("localhost:3000", "localhost:3000"),
-            ("localhost:80", "localhost"),
-            ("192.0.2.7", "192.0.2.7"),
-            ("xn--bcher-kva.example.com", "xn--bcher-kva.example.com"),
-        ] {
-            assert_eq!(host(&json!(sent), ISSUER), Ok(kept.to_owned()));
-        }
-        for (bad, says) in [
-            ("https://wiki.example.com/a", "Give \"wiki.example.com\""),
-            ("wiki.example.com/", "the host alone"),
-            ("*.example.com", "in full"),
-            ("", "the host alone"),
-            (":8443", "the host alone"),
-            ("wiki.example.com.", "the host alone"),
-            ("-wiki.example.com", "the host alone"),
-            ("wiki.example.com:99999", "the host alone"),
-            ("wiki.example.com:80:80", "the host alone"),
-            ("192.0.2", "the host alone"),
-            ("0x7f.1", "the host alone"),
-            ("bücher.example.com", "xn--"),
-            ("robin@wiki.example.com", "xn--"),
-            ("wiki.example.com?", "xn--"),
-            ("[::1]", "xn--"),
-            ("login.example.com", "a name of its own"),
-            ("LOGIN.example.com:8443", "a name of its own"),
-        ] {
-            let fault = host(&json!(bad), ISSUER);
-            let fault = fault.map_err(|mut faults| faults.remove(0)).unwrap_err();
-            assert!(fault.fix.contains(says), "{bad}: {fault:?}");
-        }
-        let local = |sent: &str| host(&json!(sent), "http://localhost:8080").is_ok();
-        assert!(local("localhost:3000") && !local("localhost:8080"));
-    }
-
-    #[test]
-    fn a_network_is_whole_and_not_everybody() {
-        for (sent, kept) in [
-            ("192.0.2.7", "192.0.2.7/32"),
-            ("192.0.2.0/24", "192.0.2.0/24"),
-            ("10.0.0.0/8", "10.0.0.0/8"),
-            ("2001:db8::/32", "2001:db8::/32"),
-            ("::1", "::1/128"),
-        ] {
-            assert_eq!(network(&json!(sent)), Ok(kept.to_owned()));
-        }
-        for (bad, says) in [
-            ("0.0.0.0/0", "192.0.2.7"),
-            ("::/0", "192.0.2.7"),
-            ("0.0.0.0/7", "192.0.2.7"),
-            ("192.0.2.7/24", "\"192.0.2.0/24\""),
-            ("wiki.example.com", "192.0.2.7"),
-            ("", "192.0.2.7"),
-        ] {
-            let fault = network(&json!(bad)).unwrap_err().remove(0);
-            assert!(fault.fix.contains(says), "{bad}: {fault:?}");
-        }
+    fn a_network_that_is_there_twice_is_told_where() {
         let twice = networks(&json!(["192.0.2.7", "192.0.2.7/32"])).unwrap_err();
         assert_eq!(twice[0].field, "[1]");
+        assert!(networks(&json!(["192.0.2.7", "192.0.2.8"])).is_ok());
     }
 }

@@ -1339,7 +1339,6 @@ dependencies = [
  "hallkeep-config",
  "hallkeep-core",
  "hallkeep-keys",
- "ipnet",
  "serde",
  "serde_json",
  "strsim",
@@ -1371,12 +1370,13 @@ name = "hallkeep-config"
 version = "0.0.0"
 dependencies = [
  "hallkeep-core",
- "schemars 1.2.3",
- "serde",
+ "ipnet",
+ "proptest",
  "serde_json",
  "strsim",
- "thiserror 2.0.24",
  "toml",
+ "url",
+ "uuid",
 ]
 
 [[package]]

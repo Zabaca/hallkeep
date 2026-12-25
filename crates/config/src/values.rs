@@ -1,0 +1,511 @@
+//! What a value has to be, wherever it is sent from: in a request, or in a file. The database holds to
+//! the same limits, and says less about them.
+
+use std::net::{IpAddr, Ipv4Addr};
+
+use hallkeep_core::origin_of;
+use ipnet::IpNet;
+use url::{Host, Url};
+use uuid::Uuid;
+
+const NAME_LENGTH: usize = 63;
+const TITLE_LENGTH: usize = 200;
+const ADDRESS_LENGTH: usize = 2000;
+const LONGEST_HOST: usize = 259;
+/// A network that is wider than this is nearly everybody.
+const WIDEST: u8 = 8;
+
+/// How many addresses an app can have of one kind.
+pub const MOST_ADDRESSES: usize = 50;
+/// How many networks a proxy can ask from.
+pub const MOST_NETWORKS: usize = 50;
+
+/// What to do when there are more than [`MOST_ADDRESSES`].
+pub const FEWER_ADDRESSES: &str = "Leave out those that are not used. Different installations of an app are best added as apps of their own.";
+/// The same for [`MOST_NETWORKS`].
+pub const FEWER_NETWORKS: &str = "Give one network that holds several of them.";
+
+/// What is wrong with a value, and what to do about it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wrong {
+    pub detail: String,
+    pub fix: String,
+}
+
+pub type Read<T> = Result<T, Wrong>;
+
+fn wrong<T>(detail: impl Into<String>, fix: impl Into<String>) -> Read<T> {
+    Err(Wrong {
+        detail: detail.into(),
+        fix: fix.into(),
+    })
+}
+
+/// Which of these are in the list before.
+pub fn twice(list: &[String]) -> impl Iterator<Item = usize> {
+    let mut seen = std::collections::HashSet::new();
+    let twice = list.iter().enumerate();
+    twice
+        .filter(move |(_, one)| !seen.insert(*one))
+        .map(|(at, _)| at)
+}
+
+/// An id as Hallkeep writes it, with its hyphens.
+pub fn uuid(sent: &str) -> Option<Uuid> {
+    (sent.len() == 36)
+        .then(|| Uuid::try_parse(sent).ok())
+        .flatten()
+}
+
+/// Whether something can be a short name. An id can look like one.
+pub fn is_name(sent: &str) -> bool {
+    (1..=NAME_LENGTH).contains(&sent.len())
+        && sent
+            .bytes()
+            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-'))
+        && !sent.starts_with('-')
+        && !sent.ends_with('-')
+}
+
+/// The nearest thing to `sent` that can be a short name.
+fn as_name(sent: &str) -> Option<String> {
+    let mut made = String::new();
+    for letter in sent.chars().take(200) {
+        if letter.is_ascii_alphanumeric() {
+            made.push(letter.to_ascii_lowercase());
+        } else if !made.is_empty() && !made.ends_with('-') {
+            made.push('-');
+        }
+    }
+    made.truncate(NAME_LENGTH);
+    let made = made.trim_end_matches('-');
+    (is_name(made) && Uuid::try_parse(made).is_err()).then(|| made.to_owned())
+}
+
+/// A new short name.
+pub fn name(sent: &str) -> Read<String> {
+    let such_as = as_name(sent).unwrap_or_else(|| "grafana-prod".to_owned());
+    let fix = format!("Choose another, such as \"{such_as}\". The title can be anything.");
+    if Uuid::try_parse(sent).is_ok() {
+        return wrong("This looks like an id, and would be taken for one.", fix);
+    }
+    if !is_name(sent) {
+        return wrong(
+            format!(
+                "A name has 1 to {NAME_LENGTH} characters, all of them small letters, digits or hyphens, and no hyphen at either end."
+            ),
+            fix,
+        );
+    }
+    Ok(sent.to_owned())
+}
+
+/// Marks that turn the direction of writing, with which a title can look like another.
+fn turns(letter: char) -> bool {
+    matches!(letter, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// What takes room at most and shows nothing: spaces, and what Unicode says a reader may pass over
+/// (`Default_Ignorable_Code_Point`), with the empty braille pattern.
+fn unseen(letter: char) -> bool {
+    letter.is_whitespace()
+        || matches!(letter,
+            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fff8}' | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
+}
+
+/// What people read.
+pub fn title(sent: &str) -> Read<String> {
+    if sent.chars().all(unseen) {
+        return wrong(
+            "There is nothing in this that can be seen.",
+            "Give what people should read, such as \"Grafana\".",
+        );
+    }
+    if sent.chars().count() > TITLE_LENGTH {
+        return wrong(
+            format!("This is longer than {TITLE_LENGTH} characters."),
+            "Make it shorter.",
+        );
+    }
+    if sent
+        .chars()
+        .any(|letter| letter.is_control() || turns(letter))
+    {
+        return wrong(
+            "This has a line break or another character in it that cannot be seen.",
+            "Give one line of plain text.",
+        );
+    }
+    Ok(sent.to_owned())
+}
+
+/// One address that a browser opens, or that Hallkeep itself asks.
+pub fn web_address(sent: &str) -> Read<String> {
+    const SECURE: &str = "Give an address that begins with https://. Only one on the same machine, such as http://localhost:3000, may do without.";
+    if let Ok(url) = Url::parse(sent) {
+        match url.scheme() {
+            "https" => {}
+            "http" if is_this_machine(&url) => {}
+            "http" => {
+                return wrong(
+                    "This begins with http://, so others on the way could read and change what goes there.",
+                    SECURE,
+                );
+            }
+            _ => return wrong("This is not an address of a website.", SECURE),
+        }
+    }
+    address(sent, false)
+}
+
+/// An address at an app that Hallkeep may send people to. It is kept exactly as it is sent. `public` is
+/// whether the app cannot keep a secret.
+pub fn address(sent: &str, public: bool) -> Read<String> {
+    const WHOLE: &str = "Give the whole address, such as \"https://wiki.example.com/callback\".";
+    if sent.is_empty() {
+        return wrong("This is empty.", WHOLE);
+    }
+    if sent.len() > ADDRESS_LENGTH {
+        return wrong(
+            format!("This is longer than {ADDRESS_LENGTH} characters."),
+            "Give a shorter address.",
+        );
+    }
+    if sent.contains('*') {
+        return wrong(
+            "An address is compared as a whole, and a * in it would only stand for itself.",
+            "Give each address in full.",
+        );
+    }
+    // A browser and a server can read each of these in another way than it looks.
+    if !sent.bytes().all(|byte| byte.is_ascii_graphic()) || sent.contains('\\') {
+        return wrong(
+            "This has a space, a backslash or a character in it that an address cannot have.",
+            "Write it as the browser's address bar gives it when it is copied, such as %20 for a space.",
+        );
+    }
+    let Ok(url) = Url::parse(sent) else {
+        return wrong("This is not a whole address.", WHOLE);
+    };
+    if url.fragment().is_some() {
+        return wrong(
+            "There is a # in this, and what comes after one never reaches a server.",
+            "Leave out the # and what follows.",
+        );
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return wrong(
+            "There is a name or a password before an @ in this.",
+            "Leave out everything between // and @, and the @.",
+        );
+    }
+    let begins = |scheme: &str| {
+        sent.strip_prefix(scheme)
+            .is_some_and(|rest| !rest.starts_with(['/', '?', ':', '@']))
+    };
+    match url.scheme() {
+        "https" if begins("https://") && url.host().is_some() => Ok(sent.to_owned()),
+        "http" if begins("http://") && is_this_machine(&url) => Ok(sent.to_owned()),
+        "http" => wrong(
+            "This begins with http://, so a code sent there could be read on the way.",
+            "Give an address that begins with https://. Only one on the same machine, such as http://localhost:3000, may do without.",
+        ),
+        "https" => wrong("This is not a whole address.", WHOLE),
+        scheme if scheme.contains('.') && public => Ok(sent.to_owned()),
+        scheme if scheme.contains('.') => wrong(
+            "Only an app without a secret, such as one on a phone, may have an address of its own kind.",
+            "Give one that begins with https://. If this is an app on a phone or a computer, add it with \"public\" set to true.",
+        ),
+        _ => wrong(
+            "This is not an address of a website, nor of an app on a phone.",
+            "Give one that begins with https://. An app on a phone uses the reverse of its domain, such as com.example.app:/callback.",
+        ),
+    }
+}
+
+fn is_this_machine(url: &Url) -> bool {
+    match url.host() {
+        Some(Host::Domain(domain)) => domain == "localhost",
+        Some(Host::Ipv4(address)) => address == Ipv4Addr::LOCALHOST,
+        Some(Host::Ipv6(address)) => address.is_loopback(),
+        None => false,
+    }
+}
+
+/// The host of an app, as front checks have it: in small letters, and without the port that goes
+/// without saying. `issuer` is where Hallkeep itself is, when
+/// that is known.
+pub fn host(sent: &str, issuer: Option<&str>) -> Read<String> {
+    const SUCH_AS: &str = "Give the host alone, such as \"wiki.example.com\", or with its port, such as \"wiki.example.com:8443\".";
+    if sent.contains('*') {
+        return wrong(
+            "One front check is for one app, and a * would only stand for itself.",
+            "Give the app's own host in full, and add the other apps with front checks of their own.",
+        );
+    }
+    if sent.contains("://") || sent.contains('/') {
+        let meant = Url::parse(sent).ok().and_then(|url| canonical(&url));
+        let fix = meant.map_or(SUCH_AS.to_owned(), |host| format!("Give \"{host}\"."));
+        return wrong("This is an address, and only its host is needed.", fix);
+    }
+    let fits = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':');
+    if sent.len() > LONGEST_HOST || !sent.bytes().all(fits) {
+        return wrong(
+            "This has a character in it that the host of an app cannot have, or is too long.",
+            format!(
+                "{SUCH_AS} Write a name with other letters as the browser sends it, beginning with \"xn--\"."
+            ),
+        );
+    }
+    let host = sent.to_ascii_lowercase();
+    let url = Url::parse(&origin_of(&host)).ok();
+    let name = host.split(':').next().unwrap_or_default();
+    let ends = |byte: u8| byte.is_ascii_alphanumeric();
+    let whole = name.bytes().next().is_some_and(ends) && name.bytes().last().is_some_and(ends);
+    let read = url.filter(|url| whole && url.host_str() == Some(name));
+    let Some((url, canonical)) = read.and_then(|url| canonical(&url).map(|host| (url, host)))
+    else {
+        return wrong("A browser cannot open an app at this host.", SUCH_AS);
+    };
+    // A browser sends the cookies of a name to each of its ports, so the app would get the session of
+    // everyone who is signed in here. On one's own machine there is no other name to give.
+    let ours = issuer.and_then(|issuer| Url::parse(issuer).ok());
+    let is_ours = ours.is_some_and(|ours| {
+        let local = matches!(name, "localhost" | "127.0.0.1");
+        ours.host_str() == Some(name)
+            && (!local || ours.port_or_known_default() == url.port_or_known_default())
+    });
+    if is_ours {
+        return wrong(
+            "This is where Hallkeep itself is, and the app would be sent the sessions of everyone who is signed in here.",
+            "Give the app a name of its own, such as \"wiki.example.com\".",
+        );
+    }
+    Ok(canonical)
+}
+
+/// The host with its port, if that is not the usual one.
+fn canonical(url: &Url) -> Option<String> {
+    let host = url.host_str()?;
+    Some(match url.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_owned(),
+    })
+}
+
+/// A network from which a proxy asks. One address stands for itself.
+pub fn network(sent: &str) -> Read<String> {
+    const SUCH_AS: &str = "Give the address of the proxy, such as \"192.0.2.7\", or the network that it is in, such as \"192.0.2.0/24\".";
+    let address = sent.parse::<IpAddr>().ok().map(IpNet::from);
+    let Some(network) = address.or_else(|| sent.parse().ok()) else {
+        return wrong("This is not a network.", SUCH_AS);
+    };
+    if network.trunc() != network {
+        return wrong(
+            "The address in this is not the first one of its network, so one of the two is not what you mean.",
+            format!(
+                "Give \"{}\" for the network, or \"{}\" for the one address.",
+                network.trunc(),
+                network.addr()
+            ),
+        );
+    }
+    if network.prefix_len() < WIDEST {
+        return wrong(
+            "This network is so wide that nearly everyone is in it.",
+            SUCH_AS,
+        );
+    }
+    Ok(network.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ISSUER: &str = "https://login.example.com";
+
+    #[test]
+    fn a_name_is_one_that_an_address_can_hold_and_no_id() {
+        for good in ["a", "grafana-prod", "7", &"a".repeat(63)] {
+            assert_eq!(name(good), Ok(good.to_owned()));
+        }
+        for (bad, meant) in [
+            ("", "grafana-prod"),
+            ("Grafana Prod", "grafana-prod"),
+            ("-wiki-", "wiki"),
+            ("wiki_2", "wiki-2"),
+            ("wiki\0", "wiki"),
+            ("Ünï", "n"),
+            ("日本", "grafana-prod"),
+            (&"a".repeat(64), &"a".repeat(63)),
+            ("0193e0a27b1c7c3e9f526a1d2b3c4d5e", "grafana-prod"),
+            ("0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e", "grafana-prod"),
+        ] {
+            let fault = name(bad).unwrap_err();
+            assert!(fault.fix.contains(&format!("\"{meant}\"")), "{fault:?}");
+        }
+    }
+
+    #[test]
+    fn a_title_is_one_line_that_can_be_read() {
+        assert_eq!(title("Künstler & Co"), Ok("Künstler & Co".to_owned()));
+        for bad in ["", "  ", "a\nb", "a\0", "\u{202e}ikiw", &"ä".repeat(201)] {
+            assert!(title(bad).is_err(), "{bad:?}");
+        }
+        for unseen in [
+            "\u{200b}",
+            "\u{a0}\u{2060}",
+            "\u{3164}",
+            "\u{2800}",
+            "\u{ad}\u{feff}",
+        ] {
+            assert!(title(unseen).is_err(), "{unseen:?}");
+        }
+        // Such a character has its place in a word or a flag.
+        for seen in ["نامه\u{200c}ها", "\u{2764}\u{fe0f}", "+"] {
+            assert!(title(seen).is_ok(), "{seen:?}");
+        }
+        assert!(title(&"ä".repeat(200)).is_ok());
+    }
+
+    #[test]
+    fn an_address_is_whole_and_safe_to_send_a_code_to() {
+        let good = |sent: &str, public| address(sent, public).is_ok();
+        for sent in [
+            "https://wiki.example.com",
+            "https://wiki.example.com:8443/callback?from=hallkeep",
+            "http://localhost:3000/callback",
+            "http://127.0.0.1/callback",
+            "http://[::1]:8000/",
+        ] {
+            assert!(good(sent, false) && good(sent, true), "{sent}");
+        }
+        assert!(good("com.example.app:/callback", true));
+        assert!(!good("com.example.app:/callback", false));
+        for sent in [
+            "",
+            "wiki.example.com/callback",
+            "/callback",
+            "//wiki.example.com",
+            "https:wiki.example.com",
+            "https:///wiki.example.com",
+            "https://",
+            "HTTPS://wiki.example.com",
+            "http://wiki.example.com",
+            "http://localhost.example.com",
+            "http://127.0.0.2",
+            "https://*.example.com",
+            "https://wiki.example.com/#here",
+            "https://wiki.example.com#",
+            "https://robin@wiki.example.com",
+            "https://robin:secret@wiki.example.com",
+            "https://@wiki.example.com",
+            "https://wiki.example.com\\@other.example.com",
+            "https://wiki.example.com/a b",
+            "https://wiki.example.com/\n",
+            "https://wíki.example.com",
+            "javascript:alert(1)",
+            "data:text/html,hello",
+            "ftp://wiki.example.com",
+            "app:/callback",
+            &format!("https://wiki.example.com/{}", "a".repeat(2000)),
+        ] {
+            assert!(!good(sent, false) && !good(sent, true), "{sent}");
+        }
+    }
+
+    #[test]
+    fn an_address_that_is_opened_or_asked_is_a_websites() {
+        let read = |sent: &str| web_address(sent);
+        for good in ["https://wiki.example.com/start", "http://localhost:3000/"] {
+            assert_eq!(read(good).unwrap(), good);
+        }
+        for bad in [
+            "javascript:alert(1)",
+            "data:text/html,x",
+            "com.example.app:/start",
+            "http://wiki.example.com/",
+            "https://admin@wiki.example.com/",
+            "//wiki.example.com/",
+            "",
+        ] {
+            assert!(read(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_host_is_one_that_a_browser_can_open_and_not_our_own() {
+        for (sent, kept) in [
+            ("wiki.example.com", "wiki.example.com"),
+            ("Wiki.Example.com:443", "wiki.example.com"),
+            ("wiki.example.com:", "wiki.example.com"),
+            ("wiki.example.com:8443", "wiki.example.com:8443"),
+            ("localhost:3000", "localhost:3000"),
+            ("localhost:80", "localhost"),
+            ("192.0.2.7", "192.0.2.7"),
+            ("xn--bcher-kva.example.com", "xn--bcher-kva.example.com"),
+        ] {
+            assert_eq!(host(sent, Some(ISSUER)), Ok(kept.to_owned()));
+        }
+        for (bad, says) in [
+            ("https://wiki.example.com/a", "Give \"wiki.example.com\""),
+            ("wiki.example.com/", "the host alone"),
+            ("*.example.com", "in full"),
+            ("", "the host alone"),
+            (":8443", "the host alone"),
+            ("wiki.example.com.", "the host alone"),
+            ("-wiki.example.com", "the host alone"),
+            ("wiki.example.com:99999", "the host alone"),
+            ("wiki.example.com:80:80", "the host alone"),
+            ("192.0.2", "the host alone"),
+            ("0x7f.1", "the host alone"),
+            ("bücher.example.com", "xn--"),
+            ("robin@wiki.example.com", "xn--"),
+            ("wiki.example.com?", "xn--"),
+            ("[::1]", "xn--"),
+            ("login.example.com", "a name of its own"),
+            ("LOGIN.example.com:8443", "a name of its own"),
+        ] {
+            let fault = host(bad, Some(ISSUER));
+            let fault = fault.unwrap_err();
+            assert!(fault.fix.contains(says), "{bad}: {fault:?}");
+        }
+        let local = |sent: &str| host(sent, Some("http://localhost:8080")).is_ok();
+        assert!(local("localhost:3000") && !local("localhost:8080"));
+    }
+
+    #[test]
+    fn a_network_is_whole_and_not_everybody() {
+        for (sent, kept) in [
+            ("192.0.2.7", "192.0.2.7/32"),
+            ("192.0.2.0/24", "192.0.2.0/24"),
+            ("10.0.0.0/8", "10.0.0.0/8"),
+            ("2001:db8::/32", "2001:db8::/32"),
+            ("::1", "::1/128"),
+        ] {
+            assert_eq!(network(sent), Ok(kept.to_owned()));
+        }
+        for (bad, says) in [
+            ("0.0.0.0/0", "192.0.2.7"),
+            ("::/0", "192.0.2.7"),
+            ("0.0.0.0/7", "192.0.2.7"),
+            ("192.0.2.7/24", "\"192.0.2.0/24\""),
+            ("wiki.example.com", "192.0.2.7"),
+            ("", "192.0.2.7"),
+        ] {
+            let fault = network(bad).unwrap_err();
+            assert!(fault.fix.contains(says), "{bad}: {fault:?}");
+        }
+    }
+
+    #[test]
+    fn what_is_there_twice_is_found() {
+        let list = ["a", "b", "a", "a"].map(str::to_owned);
+        assert_eq!(twice(&list).collect::<Vec<_>>(), [2, 3]);
+    }
+}
