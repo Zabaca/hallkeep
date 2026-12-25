@@ -5,6 +5,7 @@
 //! Both the scope and the role that the walls bind are set for the transaction alone and by the same
 //! message that begins it, so there is no moment without them and nothing to clean up after.
 
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -13,7 +14,7 @@ use std::time::Duration;
 use hallkeep_core::{Acting, NotAllowed, OrganizationId, PersonId, SessionId, Word};
 use sqlx::postgres::PgArguments;
 use sqlx::query::QueryScalar;
-use sqlx::{AssertSqlSafe, Executor, PgConnection, Postgres, Transaction};
+use sqlx::{AssertSqlSafe, Executor, PgConnection, Postgres, Row, Transaction};
 use tokio::time::{Instant, sleep, timeout_at};
 use uuid::Uuid;
 
@@ -271,6 +272,17 @@ impl<S> Tx<S> {
         self.enter(Joining(organization, person)).await
     }
 
+    /// For work that goes through one scope after another, which can be none.
+    pub(crate) fn anywhere(self) -> Tx<Anywhere> {
+        Tx {
+            inner: self.inner,
+            scope: Anywhere,
+            open: self.open,
+            by: self.by,
+            word: self.word,
+        }
+    }
+
     pub(crate) async fn enter<N: Copy + Into<Settings>>(mut self, scope: N) -> Result<Tx<N>> {
         let settings: Settings = scope.into();
         self.inner.execute(AssertSqlSafe(settings.sql())).await?;
@@ -330,6 +342,9 @@ impl AsPerson {
     }
 }
 
+/// Between two scopes. Nothing can be asked here.
+pub(crate) struct Anywhere;
+
 /// A query that answers yes or no.
 pub(crate) type Question<'q> = QueryScalar<'q, Postgres, bool, PgArguments>;
 
@@ -355,6 +370,35 @@ impl Tx<InOrganization> {
         let answer = answer?.unwrap_or(false);
         returned?;
         Ok(answer)
+    }
+}
+
+impl Tx<InOrganization> {
+    /// Which of these people are not disabled, asked in the scope of each and in one trip.
+    pub(crate) async fn enabled(
+        &mut self,
+        people: &BTreeSet<PersonId>,
+    ) -> Result<BTreeSet<PersonId>> {
+        if people.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let mut asked = String::new();
+        for person in people {
+            let (there, id): (Settings, _) = (AsPerson(*person).into(), person.as_uuid());
+            // A UUID cannot hold a quote.
+            asked += &format!(
+                "{}; SELECT id FROM people WHERE id = '{id}' AND disabled_at IS NULL; ",
+                there.sql()
+            );
+        }
+        let back: Settings = self.scope.into();
+        asked += &back.sql();
+        let found = sqlx::raw_sql(AssertSqlSafe(asked));
+        let found = found.fetch_all(&mut *self.inner).await?;
+        let found = found.iter().map(|row| row.try_get("id"));
+        Ok(found
+            .map(|id| Ok(PersonId::from_uuid(id?)))
+            .collect::<Result<_, sqlx::Error>>()?)
     }
 }
 

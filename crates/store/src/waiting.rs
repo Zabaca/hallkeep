@@ -66,6 +66,15 @@ impl Store {
 /// How many go at once when there is no room, so that not everyone who comes has to look for whose.
 const MADE_AT_ONCE: u32 = 100;
 
+/// Removes the rows that `which` finds. Two who make room at once can find the same ones in another
+/// order, and would wait for each other for ever. So nobody waits: a row that is held is being removed.
+fn remove(table: &str, which: &str) -> String {
+    format!(
+        "DELETE FROM {table} WHERE id IN (
+            SELECT id FROM {table} WHERE id IN ({which}) FOR UPDATE SKIP LOCKED)"
+    )
+}
+
 impl Tx<System> {
     /// Makes room for one more in the table, for whoever has this share. Those at once do not see each
     /// other, so it can be a few more.
@@ -77,11 +86,8 @@ impl Tx<System> {
         now: OffsetDateTime,
     ) -> Result<()> {
         // An id begins with its time, so these are the oldest.
-        let own = format!(
-            "DELETE FROM {table} WHERE id IN (
-                SELECT id FROM {table} WHERE share = $1 ORDER BY id DESC OFFSET $2)"
-        );
-        sqlx::query(AssertSqlSafe(own))
+        let own = format!("SELECT id FROM {table} WHERE share = $1 ORDER BY id DESC OFFSET $2");
+        sqlx::query(AssertSqlSafe(remove(table, &own)))
             .bind(share.as_slice())
             .bind(i64::from(most) - 1)
             .execute(self.connection())
@@ -98,13 +104,12 @@ impl Tx<System> {
         if full {
             // Whoever has the most, so nobody who has one or two gives way to someone with thousands.
             let largest = format!(
-                "DELETE FROM {table} WHERE id IN (
-                    SELECT id FROM {table} WHERE share IS NOT DISTINCT FROM (
-                        SELECT share FROM {table} WHERE expires_at > $1
-                        GROUP BY share ORDER BY count(*) DESC LIMIT 1)
-                    ORDER BY id LIMIT $2)"
+                "SELECT id FROM {table} WHERE share IS NOT DISTINCT FROM (
+                    SELECT share FROM {table} WHERE expires_at > $1
+                    GROUP BY share ORDER BY count(*) DESC LIMIT 1)
+                ORDER BY id LIMIT $2"
             );
-            sqlx::query(AssertSqlSafe(largest))
+            sqlx::query(AssertSqlSafe(remove(table, &largest)))
                 .bind(now)
                 .bind(i64::from(MADE_AT_ONCE))
                 .execute(self.connection())
@@ -190,15 +195,13 @@ impl Waiting for Store {
         let browsers = &browsers;
         self.system(System::SignIn, |mut tx| async move {
             // An id begins with its time, so these are the oldest.
-            sqlx::query(
-                "DELETE FROM pending_requests WHERE id IN (
-                    SELECT id FROM pending_requests WHERE browser_hash = ANY($1)
-                    ORDER BY id DESC OFFSET $2)",
-            )
-            .bind(browsers)
-            .bind(others)
-            .execute(tx.connection())
-            .await?;
+            let theirs = "SELECT id FROM pending_requests WHERE browser_hash = ANY($1)
+                ORDER BY id DESC OFFSET $2";
+            sqlx::query(AssertSqlSafe(remove("pending_requests", theirs)))
+                .bind(browsers)
+                .bind(others)
+                .execute(tx.connection())
+                .await?;
             tx.make_room("pending_requests", share, *most, now).await?;
             sqlx::query(
                 "INSERT INTO pending_requests
@@ -472,6 +475,44 @@ mod tests {
         let count = "SELECT count(*) || ' ' || count(DISTINCT share) FROM pending_requests";
         let theirs = format!("{WAITING_OF_A_PERSON} 1");
         assert_eq!(fixture.database.value(count).await, theirs);
+    }
+
+    #[tokio::test]
+    async fn nobody_who_makes_room_waits_for_another() {
+        let fixture = Fixture::create().await;
+        let copies = [
+            fixture.store.clone(),
+            Store::open(&fixture.database.url()).await.unwrap(),
+        ];
+        let request = &PendingRequest {
+            app: None,
+            continue_at: "/oauth/continue".to_owned(),
+            data: "{}".to_owned(),
+        };
+        for _ in 0..40 {
+            let mut tries = JoinSet::new();
+            for number in 0..32 {
+                let (store, request) = (copies[number % 2].clone(), request.clone());
+                tries.spawn(async move {
+                    let kept = store.keep_request(visitor(BROWSER, &[]), &request, now());
+                    kept.await.map(drop)
+                });
+            }
+            for kept in tries.join_all().await {
+                assert_eq!(kept, Ok(()));
+            }
+        }
+        // One who holds a row for as long as they like keeps nobody waiting either.
+        let mut holder = fixture.database.superuser().await;
+        let hold = "BEGIN; SELECT FROM pending_requests FOR UPDATE";
+        sqlx::raw_sql(hold).execute(&mut holder).await.unwrap();
+        let store = fixture
+            .store
+            .with_patience(std::time::Duration::from_secs(2));
+        for _ in 0..=REQUESTS_OF_A_BROWSER {
+            let kept = store.keep_request(visitor(BROWSER, &[]), request, now());
+            assert!(kept.await.is_ok());
+        }
     }
 
     #[tokio::test]

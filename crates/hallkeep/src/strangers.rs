@@ -6,6 +6,8 @@
 //!
 //! The addresses are read from the source, so a new one is missing here until someone says what a
 //! stranger can send to it. What the store asks for them is walked through in its own `strangers`.
+//!
+//! What this cannot see: an address that a macro or a loop adds, but for the table of the API.
 
 use std::path::Path;
 
@@ -264,6 +266,14 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         "signin \"/assets/{version}/{folder}/{file}\"",
         Ok(&[|they| they.opens("/assets/1/fonts/none.woff2")]),
     ),
+    (
+        "signin fallback async || Problem::NotFound)",
+        Ok(&[|they| they.opens("/nothing")]),
+    ),
+    (
+        "signin fallback async || Problem::Method)",
+        Ok(&[|they| they.asks("DELETE", "/sign-in", &[], String::new())]),
+    ),
     // oidc
     (
         "oidc OidcAddresses::DISCOVERY",
@@ -409,6 +419,14 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
     ),
     ("api \"/api/\"", Ok(&[|they| they.opens("/api/")])),
     (
+        "api fallback async || route::no_route())",
+        Ok(&[|they| they.opens("/api/v1/nothing")]),
+    ),
+    (
+        "api fallback async || {",
+        Ok(&[|they| they.asks("PUT", "/api/v1/me", &[], String::new())]),
+    ),
+    (
         "api path",
         Err("each route of its table is asked for itself"),
     ),
@@ -435,11 +453,17 @@ fn routes_in(name: &str, text: &str) -> Vec<String> {
         (".route_service(", "service "),
         (".nest_service(", "service "),
         (".fallback_service(", "service "),
+        // For whatever has no address. Those of one address are asked with it.
+        ("\n        .fallback(", "fallback "),
+        (".method_not_allowed_fallback(", "fallback "),
+        ("Router::route(", "by name "),
+        ("Router::nest(", "by name "),
+        ("Router::fallback(", "by name "),
     ];
     let mut found = Vec::new();
     for (way, called) in ways {
         for after in code.split(way).skip(1) {
-            let first = after.split(',').next().unwrap().trim();
+            let first = after.trim_start().split([',', '\n']).next().unwrap();
             found.push(format!("{name} {called}{first}"));
         }
     }
@@ -456,12 +480,20 @@ fn an_address_is_seen_however_it_is_added() {
             get(two),
         )
         .nest_service(\"/three\", three)
+        .fallback(four);
+    Router::route(router, \"/five\", get(five))
 #[cfg(test)]
 mod tests {
     fn four() { Router::new().route(\"/four\", get(four)) }
 }
 ";
-    let found = ["a \"/one\"", "a TWO", "a service \"/three\""];
+    let found = [
+        "a \"/one\"",
+        "a TWO",
+        "a service \"/three\"",
+        "a fallback four);",
+        "a by name router",
+    ];
     assert_eq!(routes_in("a", text), found);
 }
 
@@ -604,6 +636,26 @@ impl Everything {
         }
     }
 
+    async fn note_all_there_is_room_for(&self) {
+        let store = &self.fixture.store;
+        // Of what an app or a stranger sends that cannot be read, so much is written down for each
+        // organization.
+        let event = Event::AppRequestRefused {
+            app: None,
+            why: RequestFault::Unreadable,
+            sign_in: None,
+            sent: None,
+            allowed: Vec::new(),
+        };
+        let (a, b) = (&self.fixture.a, &self.fixture.b);
+        for owner in [None, Some(a.organization), Some(b.organization)] {
+            for _ in 0..400 {
+                let noted = store.app_request_refused(owner, None, &event, "one").await;
+                noted.unwrap();
+            }
+        }
+    }
+
     /// How many transactions began while so many asked this at once, and what they were told.
     async fn at_once(&self, ask: impl Fn(&Stranger) -> Asked) -> (u32, Vec<u16>) {
         let store = &self.fixture.store;
@@ -624,24 +676,7 @@ impl Everything {
 #[tokio::test]
 async fn no_stranger_takes_a_connection_with_each_request() {
     let all = Everything::start().await;
-    let store = &all.fixture.store;
-    // Of what an app or a stranger sends that cannot be read, so much is written down for each
-    // organization.
-    let event = Event::AppRequestRefused {
-        app: None,
-        why: RequestFault::Unreadable,
-        sign_in: None,
-        sent: None,
-        allowed: Vec::new(),
-    };
-    let (a, b) = (&all.fixture.a, &all.fixture.b);
-    for owner in [None, Some(a.organization), Some(b.organization)] {
-        for _ in 0..400 {
-            let noted = store.app_request_refused(owner, None, &event, "one").await;
-            noted.unwrap();
-        }
-    }
-
+    all.note_all_there_is_room_for().await;
     let (mut too_many, mut any) = (Vec::new(), false);
     let mut look = |name: String, (begun, told): (u32, Vec<u16>)| {
         println!("{name}: {begun} transactions, told {told:?}");
@@ -677,6 +712,48 @@ async fn no_stranger_takes_a_connection_with_each_request() {
     }
     assert!(too_many.is_empty(), "{too_many:#?}");
     assert!(any, "nothing is counted");
+}
+
+/// Whoever stole a secret still has it after it was ended or its app was turned off, and can send it as
+/// often as they like. A secret that was replaced, and a front check that ended, are made-up ones above.
+#[tokio::test]
+async fn nor_does_what_was_right_once() {
+    let all = Everything::start().await;
+    all.note_all_there_is_room_for().await;
+    let (right, a) = (&all.right, all.fixture.a.organization);
+    let over = format!(
+        "UPDATE keys SET ended_at = now() WHERE organization_id = '{a}' AND ended_at IS NULL;
+        UPDATE apps SET disabled_at = now() WHERE organization_id = '{a}'"
+    );
+    all.fixture.database.run(over).await;
+    let key = format!("Bearer {}", right.key);
+    type Sends<'a> = &'a dyn Fn(&Stranger) -> Asked;
+    let asks: [(&str, Sends); 3] = [
+        ("a key that ended", &|they| {
+            they.asks(
+                "GET",
+                "/api/v1/me",
+                &[("authorization", &key)],
+                String::new(),
+            )
+        }),
+        ("the secret of an app that is off", &|they| {
+            let secret = &right.app_secret;
+            they.exchanges(&format!("client_id={}&client_secret={secret}", they.app))
+        }),
+        ("the proxy key of an app that is off", &|they| {
+            they.through_a_proxy("/front-check/caddy", &they.host, &they.proxy_key)
+        }),
+    ];
+    for (what, ask) in asks {
+        let (begun, told) = all.at_once(ask).await;
+        println!("{what}: {begun} transactions, told {told:?}");
+        assert!(
+            told.iter().all(|status| (400..500).contains(status)),
+            "{told:?}"
+        );
+        assert!((1..AT_ONCE / 2).contains(&begun), "{what}: {begun}");
+    }
 }
 
 /// A stranger at the same address, or everybody behind a proxy that nobody named, uses up all there is.

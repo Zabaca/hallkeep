@@ -30,3 +30,8 @@ tokio = { workspace = true, features = ["io-util", "test-util"] }
 
 [lints]
 workspace = true
+
+# It measures times: see its first lines.
+[[test]]
+name = "busy"
+test = false

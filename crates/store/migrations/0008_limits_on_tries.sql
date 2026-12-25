@@ -20,3 +20,9 @@ DROP INDEX pending_requests_network;
 DROP INDEX passkey_steps_network;
 CREATE INDEX pending_requests_share ON pending_requests (share, id);
 CREATE INDEX passkey_steps_share ON passkey_steps (share, id);
+-- Whoever makes room holds the rows first, and passes over those that another holds. Postgres asks for
+-- the right to change a row before it lets one be held, and with this check nothing can be changed.
+CREATE POLICY sign_in_holds ON pending_requests FOR UPDATE
+    USING (scope_purpose() = 'sign_in') WITH CHECK (false);
+CREATE POLICY sign_in_holds ON passkey_steps FOR UPDATE
+    USING (scope_purpose() = 'sign_in') WITH CHECK (false);

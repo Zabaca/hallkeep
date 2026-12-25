@@ -63,16 +63,25 @@ impl Store {
         .await
     }
 
-    /// Which of these are codes, whether they still work or not.
-    async fn codes(self, hashes: Vec<[u8; 32]>) -> Result<HashMap<[u8; 32], ()>> {
+    /// Which of these are codes, whether they still work or not, and in whose name.
+    async fn codes(
+        self,
+        hashes: Vec<[u8; 32]>,
+    ) -> Result<HashMap<[u8; 32], (PersonId, AppSessionId)>> {
         let hashes: &Vec<&[u8]> = &hashes.iter().map(|hash| &hash[..]).collect();
         self.system(System::FindToken, |mut tx| async move {
-            let found: Vec<[u8; 32]> =
-                sqlx::query_scalar("SELECT hash::bytea FROM auth_codes WHERE hash = ANY($1)")
-                    .bind(hashes)
-                    .fetch_all(tx.connection())
-                    .await?;
-            Ok((tx, found.into_iter().map(|hash| (hash, ())).collect()))
+            let found: Vec<([u8; 32], Uuid, Uuid)> = sqlx::query_as(
+                "SELECT hash::bytea, person_id, app_session_id FROM auth_codes WHERE hash = ANY($1)",
+            )
+            .bind(hashes)
+            .fetch_all(tx.connection())
+            .await?;
+            let found = found.into_iter();
+            let found = found.map(|(hash, person, session)| {
+                let session = AppSessionId::from_uuid(session);
+                (hash, (PersonId::from_uuid(person), session))
+            });
+            Ok((tx, found.collect()))
         })
         .await
     }
@@ -143,12 +152,16 @@ impl Connections for Store {
         hash: [u8; 32],
         now: OffsetDateTime,
     ) -> Result<CodeTaken> {
-        // Anyone can make one up in the name of an app that has no secret.
-        let there = self.together(|store| &store.pages.codes, hash, Self::codes);
-        if there.await?.is_none() {
+        // Anyone can make one up in the name of an app that has no secret. And whoever had one can send it
+        // again without end, so those of one person go in turn.
+        let whose = self.together(|store| &store.pages.codes, hash, Self::codes);
+        let Some((whose, session)) = whose.await? else {
             return Ok(CodeTaken::Unknown);
-        }
-        self.system(System::FindToken, |mut tx| async move {
+        };
+        let (store, turn) = self
+            .for_person(whose, Caller::SignedIn(session.as_uuid()))
+            .await?;
+        let taken = store.system(System::FindToken, |mut tx| async move {
             let row = sqlx::query(
                 "SELECT c.person_id, c.organization_id, c.app_id, c.app_session_id, s.sid,
                     c.redirect_address, c.code_challenge, c.nonce, c.scopes, c.id_token_claims,
@@ -182,8 +195,10 @@ impl Connections for Store {
                 CodeTaken::Over(of)
             };
             Ok((tx, taken))
-        })
-        .await
+        });
+        let taken = taken.await;
+        turn.done();
+        taken
     }
 
     async fn end_app_session(
@@ -482,7 +497,7 @@ mod tests {
     use tokio::task::JoinSet;
 
     use super::*;
-    use crate::testing::{Fixture, Member};
+    use crate::testing::{Fixture, Member, Side};
 
     const BROWSER: [u8; 32] = [1; 32];
 
@@ -666,6 +681,33 @@ mod tests {
     }
 
     /// Whatever ends in between, there is either a code with all that belongs to it or nothing.
+    /// Whoever had a code can send it again without end, and that takes no more than any person has.
+    #[tokio::test]
+    async fn codes_of_one_person_go_in_turn() {
+        let fixture = Fixture::create().await;
+        let store = fixture
+            .store
+            .with_patience(std::time::Duration::from_millis(500));
+        let (a, b) = (&fixture.a, &fixture.b);
+        let take = |app, side: &Side, hash| store.take_code(app, side.organization, hash, now());
+        let first = take(a.app, a, a.member.code).await;
+        assert!(matches!(first, Ok(CodeTaken::Taken(_))));
+        let mut others = Vec::new();
+        while let Ok(turn) = store.for_person(a.member.person, Caller::Unknown).await {
+            others.push(turn);
+        }
+        let again = take(a.app, a, a.member.code).await;
+        assert!(matches!(again, Err(Error::Busy)));
+        // Nobody else waits for that.
+        let made_up = take(a.app, a, [9; 32]).await;
+        assert!(matches!(made_up, Ok(CodeTaken::Unknown)));
+        let theirs = take(b.app, b, b.member.code).await;
+        assert!(matches!(theirs, Ok(CodeTaken::Taken(_))));
+        drop(others);
+        let again = take(a.app, a, a.member.code).await;
+        assert!(matches!(again, Ok(CodeTaken::Used(_))));
+    }
+
     #[tokio::test]
     async fn a_request_is_answered_once_and_only_while_the_session_is_open() {
         let fixture = Fixture::create().await;

@@ -6,7 +6,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use hallkeep_core::{ConnectedApp, Guarded, Installation, Outage, PersonId, RequestId};
+use hallkeep_core::{
+    AppSessionId, ConnectedApp, Guarded, Installation, Outage, PersonId, RequestId,
+};
 use sqlx::PgPool;
 
 use together::Together;
@@ -102,13 +104,14 @@ pub struct Store {
 /// `strangers` finds what is asked for them in another way.
 #[derive(Default)]
 struct Pages {
-    keys: Together<[u8; 32], ()>,
+    keys: Together<[u8; 32], hallkeep_core::KeyRow>,
     installation: Together<(), Installation>,
     /// By their client ids.
     apps: Together<String, ConnectedApp>,
     /// Those of apps.
     origins: Together<String, ()>,
-    codes: Together<[u8; 32], ()>,
+    /// Whose they are, and of which sign-in to an app.
+    codes: Together<[u8; 32], (PersonId, AppSessionId)>,
     requests: Together<(RequestId, [u8; 32]), waiting::Kept>,
     /// Apps behind a front check, by their hosts.
     guarded: Together<String, Guarded>,

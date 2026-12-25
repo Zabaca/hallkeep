@@ -6,6 +6,9 @@
 //! itself ([`System`](crate::System)), and every function that does so is named here, or this fails.
 //!
 //! The same is seen from outside, for every address there is, by `strangers` in the crate `hallkeep`.
+//!
+//! What this cannot see: a question in the scope of a person or an organization whose id a stranger
+//! made up (`as_person`, `in_organization`). Whoever writes one looks up first whether there is such an id.
 
 use std::pin::Pin;
 
@@ -96,11 +99,8 @@ const FRONT_COOKIE: Ask = |store, known| {
 };
 
 const HELD: &[(&str, Held)] = &[
-    ("keys::there_are", Together(&[KEY])),
-    (
-        "keys::look_up",
-        Not("a key that there is, with others of its organization"),
-    ),
+    // And one that works no more: the tests of `keys`.
+    ("keys::unknown_keys", Together(&[KEY])),
     ("tries::owners", Together(&[SESSION])),
     ("sessions::session", Together(&[SESSION])),
     ("oidc::connected_apps", Together(&[APP])),
@@ -140,6 +140,7 @@ const HELD: &[(&str, Held)] = &[
     ("signin::add_setup_link", Not("the machine itself")),
     ("signin::add_recovery_link", Not("the machine itself")),
     ("signin::remove_expired", Not("the program itself")),
+    ("audit::remove_old_entries", Not("the program itself")),
     (
         "tries::count_together",
         Not("the counting: what comes at once is one"),
@@ -157,11 +158,15 @@ const HELD: &[(&str, Held)] = &[
     ("setup::read", Not("the program itself, as it starts")),
 ];
 
-/// The functions that ask as the program itself.
+/// The functions that ask as the program itself. Under another name that would not be seen, so whatever
+/// gives it one counts as well.
 fn asks_in(text: &str) -> Vec<String> {
     functions_with(text, |code| {
         let mut after = code.split("System::").skip(1);
-        after.any(|name| name.starts_with(|first: char| first.is_ascii_uppercase()))
+        after.any(|name| name.starts_with(|first: char| first.is_ascii_uppercase() || first == '*'))
+            || code.contains("System as ")
+            || code.contains("= System;")
+            || code.contains("<System>::")
     })
 }
 
@@ -186,6 +191,14 @@ impl Store {
 }
 ";
     assert_eq!(asks_in(text), ["one", "two"]);
+    for other in [
+        "use crate::scope::{System as Us, Tx};",
+        "use crate::scope::System::*;",
+        "type Us = System;",
+        "let us = <System>::FindApp;",
+    ] {
+        assert_eq!(asks_in(other).len(), 1, "{other}");
+    }
 }
 
 /// A new one is looked up with [`Store::together`], or counted before with
