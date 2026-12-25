@@ -49,8 +49,8 @@ impl Work {
     }
 }
 
-/// Which app is told of an end, and where. The app can be removed before it is told, and its
-/// connection with it, so nothing of this is looked up then.
+/// Which app is told of an end, and where, as it was known then. The app can be removed before it is
+/// told, and its connection with it. As long as it is there, it is told where it wants to be by then.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToldAt {
     pub app: Mention<AppId>,
@@ -106,6 +106,8 @@ pub struct Job {
     pub sealed: Option<Vec<u8>>,
     /// How often it was taken, this time included.
     pub attempts: u32,
+    /// Whether its place has answered before that it does not take it.
+    pub was_refused: bool,
     /// When it was queued.
     pub created_at: OffsetDateTime,
     pub line: Line,
@@ -120,7 +122,7 @@ pub struct Line {
     pub kind: String,
     /// The kind, with the organization that the place belongs to.
     pub share: String,
-    /// Whether what was last sent there failed.
+    /// Whether the place was silent the last time.
     pub is_failing: bool,
 }
 
@@ -129,6 +131,32 @@ pub struct Line {
 pub struct WaitingLine {
     pub line: Line,
     pub since: OffsetDateTime,
+    /// The place was silent a moment ago and is not asked again yet, but for what has become too old
+    /// to wait for it and was never tried.
+    pub is_last_try: bool,
+}
+
+/// What one copy of the program has under way, and whose turn it was when.
+#[derive(Clone, Debug, Default)]
+pub struct Doing {
+    lines: Vec<Line>,
+    /// For each share, the number of the turn in which it last got a place.
+    turns: BTreeMap<String, u64>,
+    turn: u64,
+}
+
+impl Doing {
+    pub fn begins(&mut self, line: &Line) {
+        self.turn = self.turn.saturating_add(1);
+        self.turns.insert(line.share.clone(), self.turn);
+        self.lines.push(line.clone());
+    }
+
+    pub fn ends(&mut self, line: &Line) {
+        if let Some(at) = self.lines.iter().position(|one| one.name == line.name) {
+            self.lines.swap_remove(at);
+        }
+    }
 }
 
 /// How much one copy of the program does at once. The rest of these say how much of that goes where,
@@ -142,18 +170,27 @@ const EACH_SHARE: usize = 8;
 const FAILING: usize = 8;
 const EACH_LINE: usize = 4;
 
-/// Which lines to take from and how much, when this is under way. Whoever has the least goes first:
-/// a kind, then an organization, then a line, and of equals the one that has waited longest. A line
-/// that fails goes last, and one at a time.
-pub fn share_out<'a>(waiting: &'a [WaitingLine], doing: &[&Line]) -> Vec<(&'a Line, usize)> {
+/// Which lines to take from and how much, when this is under way. Whoever has the least goes first: a
+/// kind, then an organization, then a line. Of equals it is the organization whose last turn is the
+/// longest ago, so that none waits behind others that always have something, and then the line that has
+/// waited longest. A line that fails goes last, and one at a time.
+pub fn share_out<'a>(waiting: &'a [WaitingLine], doing: &Doing) -> Vec<(&'a Line, usize)> {
     let mut held = Held::default();
-    for line in doing {
+    for line in &doing.lines {
         held.add(line);
     }
+    let order = |held: &Held, one: &WaitingLine| {
+        let turn = doing.turns.get(&one.line.share).copied();
+        let ([kind, share, own], is_failing) = (held.of(&one.line), one.line.is_failing);
+        (
+            (is_failing, one.is_last_try, kind, share),
+            (turn, own, one.since),
+        )
+    };
     let mut taken: BTreeMap<&str, (&Line, usize)> = BTreeMap::new();
-    for _ in doing.len()..AT_ONCE {
+    for _ in doing.lines.len()..AT_ONCE {
         let free = waiting.iter().filter(|one| held.has_room_for(&one.line));
-        let Some(next) = free.min_by_key(|one| (held.of(&one.line), one.since)) else {
+        let Some(next) = free.min_by_key(|one| order(&held, one)) else {
             break;
         };
         held.add(&next.line);
@@ -184,35 +221,46 @@ impl Held {
         }
     }
 
-    /// In the order in which it counts who goes first.
-    fn of(&self, line: &Line) -> (bool, [usize; 3]) {
+    /// By its kind, its share and itself.
+    fn of(&self, line: &Line) -> [usize; 3] {
         let count = |held: &BTreeMap<String, usize>, by| held.get(by).copied().unwrap_or(0);
-        let held = [
+        [
             count(&self.kinds, &line.kind),
             count(&self.shares, &line.share),
             count(&self.lines, &line.name),
-        ];
-        (line.is_failing, held)
+        ]
     }
 
     fn has_room_for(&self, line: &Line) -> bool {
-        let (is_failing, [kind, share, own]) = self.of(line);
-        let each_line = if is_failing { 1 } else { EACH_LINE };
+        let [kind, share, own] = self.of(line);
+        let each_line = if line.is_failing { 1 } else { EACH_LINE };
         kind < EACH_KIND
             && share < EACH_SHARE
             && own < each_line
-            && (!is_failing || self.failing < FAILING)
+            && (!line.is_failing || self.failing < FAILING)
     }
 }
 
-/// How long after the first failure it is tried again. Each pause is three times the one before.
+/// How long after the first silence a place is asked again. Each pause is three times the one before.
 const FIRST_PAUSE: Duration = Duration::seconds(10);
-const LONGEST_PAUSE: Duration = Duration::hours(3);
-/// How old work can get. An app that was away for a day has forgotten its sign-ins, or never comes
-/// back.
+/// So this is the longest that a place which works again waits for what it missed.
+const LONGEST_PAUSE: Duration = Duration::minutes(15);
+/// How old work can get when its place is silent. An app that was away for a day has forgotten its
+/// sign-ins, or never comes back. It is tried once all the same.
 pub const GIVEN_UP_AFTER: Duration = Duration::days(1);
+/// When a place that refused something is asked once more.
+pub const REFUSED_UNTIL: Duration = Duration::hours(1);
 
-/// How long to wait when something has failed this many times.
+/// How work came to nothing, which says whom that concerns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Met {
+    /// Nobody is there, or nobody who can take anything now: whatever goes there has to wait.
+    Silence,
+    /// The place answered, and does not take this one. That says nothing about any other.
+    Refusal,
+}
+
+/// How long to wait when a place was silent this many times in a row.
 pub fn pause_after(failures: u32) -> Duration {
     let times = 3_i32.checked_pow(failures.saturating_sub(1));
     let pause = times.map_or(LONGEST_PAUSE, |times| FIRST_PAUSE * times);
@@ -220,11 +268,16 @@ pub fn pause_after(failures: u32) -> Duration {
 }
 
 impl Job {
-    /// When to try it again after it has failed. None when that would be too late.
-    pub fn again_at(&self, now: OffsetDateTime) -> Option<OffsetDateTime> {
-        let at = now + pause_after(self.attempts);
-        let in_time = at <= self.created_at + GIVEN_UP_AFTER;
-        (in_time || !self.work.can_be_given_up()).then_some(at)
+    /// When its turn comes again after this. None when it is given up.
+    ///
+    /// After a silence it goes behind all that waits in its line, and only the line has to wait. So each
+    /// is tried in its turn, and whatever is first when the place works again finds that out for all.
+    pub fn again_at(&self, met: Met, now: OffsetDateTime) -> Option<OffsetDateTime> {
+        let (at, is_over) = match met {
+            Met::Silence => (now, now >= self.created_at + GIVEN_UP_AFTER),
+            Met::Refusal => (now + REFUSED_UNTIL, self.was_refused),
+        };
+        (!is_over || !self.work.can_be_given_up()).then_some(at)
     }
 }
 
@@ -233,7 +286,7 @@ impl Job {
 pub struct NotDoneYet {
     /// None when it was given up.
     pub again_at: Option<OffsetDateTime>,
-    /// Since when nothing that goes to the same place gets there.
+    /// Since when nothing that goes to the same place gets there, or this one is refused.
     pub since: OffsetDateTime,
 }
 
@@ -243,7 +296,7 @@ pub trait Jobs: Storage {
     /// says.
     fn take_jobs(
         &self,
-        doing: &[&Line],
+        doing: &Doing,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Vec<Job>, Self::Error>> + Send;
 
@@ -256,16 +309,19 @@ pub trait Jobs: Storage {
 
     /// `why` holds no secret, and says no more than whoever looks after the place may know.
     ///
-    /// The whole line waits for a while, so that each job in it does not find out by itself. What is
-    /// too old is given up, with all in the line that is as old. That an app cannot be told that
-    /// people signed out is in the log of the organization that it belongs to as soon as a second try
-    /// has failed. When it is given up, it is also in the log of each organization whose people they
-    /// were.
+    /// After a silence the whole line waits for a while, so that each job in it does not find out by
+    /// itself. What is too old is given up, with all in the line that is as old and was tried. A refusal
+    /// is the job's own, which is tried once more and then given up; the line goes on.
+    ///
+    /// That an app cannot be told that people signed out is in the log of the organization that it
+    /// belongs to as soon as it was silent twice. When it is given up, it is also in the log of each
+    /// organization whose people they were.
     ///
     /// None when the job was taken again meanwhile.
     fn job_failed(
         &self,
         job: &Job,
+        met: Met,
         why: &str,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<NotDoneYet>, Self::Error>> + Send;
@@ -293,7 +349,23 @@ mod tests {
 
     fn waits(line: Line, since: i64) -> WaitingLine {
         let since = OffsetDateTime::UNIX_EPOCH + Duration::seconds(since);
-        WaitingLine { line, since }
+        WaitingLine {
+            line,
+            since,
+            is_last_try: false,
+        }
+    }
+
+    fn nothing() -> Doing {
+        Doing::default()
+    }
+
+    fn doing<'a>(lines: impl IntoIterator<Item = &'a Line>) -> Doing {
+        let mut doing = nothing();
+        for line in lines {
+            doing.begins(line);
+        }
+        doing
     }
 
     /// How many places a line, a share or a kind got.
@@ -306,7 +378,7 @@ mod tests {
     fn one_organization_leaves_room_for_every_other() {
         let mut waiting: Vec<_> = (0..40).map(|app| waits(line("tell", 1, app), 0)).collect();
         waiting.push(waits(line("tell", 2, 0), 100));
-        let taken = share_out(&waiting, &[]);
+        let taken = share_out(&waiting, &nothing());
         assert_eq!(places(&taken, |line| line.share == "tell 1"), EACH_SHARE);
         assert_eq!(places(&taken, |line| line.share == "tell 2"), EACH_LINE);
         // One each before any has two.
@@ -323,7 +395,7 @@ mod tests {
             .map(|owner| waits(line("tell", owner, 0), 0))
             .collect();
         waiting.push(waits(line("mail", 7, 0), 100));
-        let taken = share_out(&waiting, &[]);
+        let taken = share_out(&waiting, &nothing());
         assert_eq!(places(&taken, |line| line.kind == "tell"), EACH_KIND);
         assert_eq!(places(&taken, |line| line.kind == "mail"), EACH_LINE);
     }
@@ -333,13 +405,13 @@ mod tests {
         let mut waiting: Vec<_> = (0..40)
             .map(|owner| waits(failing(line("tell", owner, 0)), 0))
             .collect();
-        let taken = share_out(&waiting, &[]);
+        let taken = share_out(&waiting, &nothing());
         assert_eq!(taken.len(), FAILING);
         assert!(taken.iter().all(|(_, places)| *places == 1));
         for owner in 50..70 {
             waiting.push(waits(line("tell", owner, 0), 100));
         }
-        let taken = share_out(&waiting, &[]);
+        let taken = share_out(&waiting, &nothing());
         assert_eq!(places(&taken, |line| !line.is_failing), EACH_KIND);
     }
 
@@ -347,22 +419,25 @@ mod tests {
     fn what_is_under_way_counts() {
         let own = line("tell", 1, 0);
         let waiting = [waits(own.clone(), 0)];
-        for (doing, expected) in [(0, 4), (1, 3), (3, 1), (4, 0), (5, 0)] {
-            let doing = vec![&own; doing];
+        for (count, expected) in [(0, 4), (1, 3), (3, 1), (4, 0), (5, 0)] {
+            let mut doing = doing(vec![&own; count]);
             let taken = share_out(&waiting, &doing);
-            assert_eq!(places(&taken, |_| true), expected, "{doing:?}");
+            assert_eq!(places(&taken, |_| true), expected, "{count}");
+            for _ in 0..count {
+                doing.ends(&own);
+            }
+            assert_eq!(places(&share_out(&waiting, &doing), |_| true), 4);
         }
         let slow = failing(own.clone());
         let waiting = [waits(slow.clone(), 0)];
-        assert_eq!(share_out(&waiting, &[]), [(&slow, 1)]);
-        assert!(share_out(&waiting, &[&own]).is_empty());
+        assert_eq!(share_out(&waiting, &nothing()), [(&slow, 1)]);
+        assert!(share_out(&waiting, &doing([&own])).is_empty());
         // Seven that fail leave room for one more, and eight for none.
         let others: Vec<_> = (2..10)
             .map(|owner| failing(line("mail", owner, 0)))
             .collect();
-        let others: Vec<_> = others.iter().collect();
-        assert_eq!(share_out(&waiting, &others[..7]).len(), 1);
-        assert_eq!(share_out(&waiting, &others).len(), 0);
+        assert_eq!(share_out(&waiting, &doing(&others[..7])).len(), 1);
+        assert_eq!(share_out(&waiting, &doing(&others)).len(), 0);
     }
 
     #[test]
@@ -372,12 +447,52 @@ mod tests {
         for kind in kinds {
             waiting.extend((0..40).map(|owner| waits(line(kind, owner, 0), 0)));
         }
-        let taken = share_out(&waiting, &[]);
+        let taken = share_out(&waiting, &nothing());
         assert_eq!(places(&taken, |_| true), AT_ONCE);
         for kind in kinds {
             assert!(places(&taken, |line| line.kind == kind) >= AT_ONCE / 3);
         }
-        assert!(share_out(&[], &[]).is_empty());
+        assert!(share_out(&[], &nothing()).is_empty());
+    }
+
+    /// Twenty organizations have more to do than there are places, all of it older and all of it slow.
+    #[test]
+    fn organizations_take_turns() {
+        let mut waiting = Vec::new();
+        for owner in 0..20 {
+            waiting.extend((0..20).map(|app| waits(line("tell", owner, app), 0)));
+        }
+        let mut doing = nothing();
+        for line in share_out(&waiting, &nothing()) {
+            doing.begins(line.0);
+        }
+        assert_eq!(doing.lines.len(), EACH_KIND);
+        waiting.push(waits(line("tell", 99, 0), 100));
+        // One is finished at a time, and one begun. The four that had none yet are first.
+        for turn in 0..5 {
+            let slow = doing.lines[0].clone();
+            doing.ends(&slow);
+            let taken = share_out(&waiting, &doing);
+            assert_eq!(places(&taken, |_| true), 1);
+            assert_eq!(taken[0].0.share == "tell 99", turn == 4, "{turn}");
+            doing.begins(&taken[0].0.clone());
+        }
+    }
+
+    /// What was never tried and is too old to wait goes to a silent place behind all others.
+    #[test]
+    fn a_last_try_takes_no_turn_from_a_place_that_is_asked_again() {
+        let last = |owner| WaitingLine {
+            is_last_try: true,
+            ..waits(failing(line("tell", owner, 0)), 0)
+        };
+        let mut waiting: Vec<_> = (0..20).map(last).collect();
+        assert_eq!(share_out(&waiting, &nothing()).len(), FAILING);
+        waiting.extend((50..55).map(|owner| waits(failing(line("tell", owner, 0)), 100)));
+        let taken = share_out(&waiting, &nothing());
+        assert_eq!(taken.len(), FAILING);
+        let again = |line: &Line| (50..55).any(|owner| line.share == format!("tell {owner}"));
+        assert_eq!(places(&taken, again), 5);
     }
 
     #[test]
@@ -385,7 +500,7 @@ mod tests {
         let waiting: Vec<_> = (0..40)
             .map(|owner| waits(line("tell", owner, 0), 40 - i64::try_from(owner).unwrap()))
             .collect();
-        let taken = share_out(&waiting, &[]);
+        let taken = share_out(&waiting, &nothing());
         assert_eq!(taken.len(), EACH_KIND);
         assert!((24..40).all(|owner| places(&taken, |one| *one == line("tell", owner, 0)) == 1));
     }
@@ -398,33 +513,38 @@ mod tests {
             work,
             sealed: None,
             attempts: 0,
+            was_refused: false,
             created_at: OffsetDateTime::UNIX_EPOCH,
             line: line("mail", 0, 0),
         }
     }
 
     #[test]
-    fn pauses_grow_until_a_day_has_passed() {
+    fn pauses_grow_to_a_quarter_of_an_hour() {
+        let pauses = (1..8).map(|failures| pause_after(failures).whole_seconds());
+        let expected = [10, 30, 90, 270, 810, 900, 900];
+        assert_eq!(pauses.collect::<Vec<_>>(), expected);
+        assert_eq!(pause_after(u32::MAX), LONGEST_PAUSE);
+        assert_eq!(pause_after(0), FIRST_PAUSE);
+    }
+
+    #[test]
+    fn work_is_given_up_after_a_day_of_silence_or_a_second_refusal() {
         let mut job = job(Work::SendMail);
-        let created_at = job.created_at;
-        let (mut now, mut pauses) = (created_at, Vec::new());
-        loop {
-            job.attempts += 1;
-            let Some(at) = job.again_at(now) else {
-                break;
-            };
-            pauses.push((at - now).whole_seconds());
-            now = at;
-        }
-        let hours_3 = 3 * 60 * 60;
-        assert_eq!(pauses[..7], [10, 30, 90, 270, 810, 2430, 7290]);
-        assert!(pauses[7..].iter().all(|pause| *pause == hours_3));
-        let day = Duration::days(1);
-        assert!(now <= created_at + day && now > created_at + day - LONGEST_PAUSE);
+        let day = job.created_at + GIVEN_UP_AFTER;
+        let before = day - Duration::SECOND;
         // However often it was taken by copies that stopped.
         job.attempts = u32::MAX;
-        assert_eq!(job.again_at(created_at), Some(created_at + LONGEST_PAUSE));
-        assert_eq!(job.again_at(created_at + day), None);
+        assert_eq!(job.again_at(Met::Silence, before), Some(before));
+        assert_eq!(job.again_at(Met::Silence, day), None);
+        // A place that answers late has answered.
+        let hour = Duration::hours(1);
+        for at in [before, day] {
+            assert_eq!(job.again_at(Met::Refusal, at), Some(at + hour));
+        }
+        job.was_refused = true;
+        assert_eq!(job.again_at(Met::Refusal, before), None);
+        assert_eq!(job.again_at(Met::Silence, before), Some(before));
     }
 
     #[test]
@@ -437,9 +557,11 @@ mod tests {
                 told: None,
             },
         ] {
-            let job = job(work);
+            let mut job = job(work);
+            job.was_refused = true;
             let late = job.created_at + Duration::days(9);
-            assert_eq!(job.again_at(late), Some(late + FIRST_PAUSE));
+            assert_eq!(job.again_at(Met::Silence, late), Some(late));
+            assert_eq!(job.again_at(Met::Refusal, late), Some(late + REFUSED_UNTIL));
         }
         for work in [Work::SendRecovery, Work::SendMail] {
             assert!(work.can_be_given_up());

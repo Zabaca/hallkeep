@@ -223,7 +223,6 @@ async fn to_take_access_away_costs_what_it_touches_and_holds_up_nobody_else() {
             (took, other.unwrap())
         };
         let ((), (took, other)) = tokio::join!(take.happens(&fixture), meanwhile);
-        println!("{take:?} among {PEOPLE}: {took:?}");
         assert!(took < SOON, "{take:?}: {took:?}");
 
         let owner = a.organization;

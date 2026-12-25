@@ -855,7 +855,7 @@ async fn an_app_is_told_of_an_end_until_it_has_heard_it() {
     told.answer.store(500, Ordering::SeqCst);
     browser.sign_out().await;
     told.until(1).await;
-    let failed = "SELECT coalesce(max(last_error), '') FROM jobs WHERE next_at > now()";
+    let failed = "SELECT coalesce(max(last_error), '') FROM jobs";
     until_value(
         &server,
         failed,
@@ -899,6 +899,49 @@ async fn an_app_is_told_of_an_end_until_it_has_heard_it() {
         assert!(line.contains(said), "{line}");
     }
     assert!(!log.contains("eyJ") && !log.contains(id["sub"].as_str().unwrap()));
+}
+
+/// What an app says about one sign-in, or that it was not there, is no reason not to tell it of the
+/// next. Nothing here is hurried on by hand.
+#[tokio::test]
+async fn an_app_is_told_of_the_next_end_whatever_became_of_the_last() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect_offline(&server, "Wiki", true).await;
+    let told = Told::default();
+    let there = told.listen().await;
+    tell_at(&server, &app, &format!("{there}/wiki")).await;
+    let end = async |browser: &mut Browser| {
+        let tokens = app.open(&server, browser).await;
+        app.revoke(&server, tokens["refresh_token"].as_str().unwrap())
+            .await;
+    };
+    let silent = "SELECT count(*) FROM silent_lines";
+
+    told.answer.store(400, Ordering::SeqCst);
+    for _ in 0..5 {
+        end(&mut browser).await;
+    }
+    let refused = "SELECT count(*) FROM jobs WHERE refused_at IS NOT NULL AND done_at IS NULL";
+    until_value(&server, refused, "5").await;
+    assert_eq!(server.database.value(silent).await, "0");
+    told.answer.store(200, Ordering::SeqCst);
+    end(&mut browser).await;
+    told.until(6).await;
+    // The others are asked about once more, in an hour.
+    until_value(&server, WAITS, "5").await;
+    server.database.run(NOW).await;
+    told.until(11).await;
+    until_value(&server, WAITS, "0").await;
+
+    // Nobody listens there. When the app says where it is, it is told, also of what it missed.
+    tell_at(&server, &app, "http://127.0.0.1:9/wiki").await;
+    end(&mut browser).await;
+    until_value(&server, silent, "1").await;
+    tell_at(&server, &app, &format!("{there}/moved")).await;
+    told.until(12).await;
+    until_value(&server, WAITS, "0").await;
+    assert_eq!(told.names().first().unwrap(), "moved");
 }
 
 /// Offboarding someone and disabling them are told in the same way. That every end is, for every

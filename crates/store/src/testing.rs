@@ -16,7 +16,6 @@ use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Executor, PgConnection};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::tokens::Ended;
 use crate::{Result, Store};
 
 mod fixture;
@@ -28,8 +27,8 @@ pub async fn end_membership(store: &Store, by: &Acting, membership: MembershipId
     let now = OffsetDateTime::now_utc();
     store
         .take_away(by, Permission::ManagePeople, |tx, taking| async move {
-            let tx = tx.end_membership(&taking, by, membership, now).await?;
-            Ok((tx, (), Ended::with_the_membership()))
+            let (tx, ended) = tx.end_membership(&taking, by, membership, now).await?;
+            Ok((tx, (), ended))
         })
         .await
 }

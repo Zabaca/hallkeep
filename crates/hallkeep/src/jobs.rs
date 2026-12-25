@@ -13,7 +13,7 @@ use std::fmt::Display;
 use std::sync::Arc;
 use std::time::Duration;
 
-use hallkeep_core::{Job, Jobs, Line, SessionId, Whose, Work};
+use hallkeep_core::{Doing, Job, Jobs, Met, SessionId, Whose, Work};
 use hallkeep_keys::{KeyRing, KeysNow};
 use hallkeep_store::Store;
 use time::OffsetDateTime;
@@ -35,11 +35,26 @@ const LONGEST: Duration = Duration::from_secs(60);
 
 /// Why work could not be done, for whoever looks after the place it goes to. It holds no secret and
 /// names nobody.
-pub struct NotDone(pub String);
+pub struct NotDone {
+    met: Met,
+    why: String,
+}
 
 impl NotDone {
-    fn because(error: impl Display) -> Self {
-        Self(error.to_string())
+    /// Nothing else that goes there could be done now either, so all of it waits.
+    pub fn silence(why: impl Display) -> Self {
+        Self {
+            met: Met::Silence,
+            why: why.to_string(),
+        }
+    }
+
+    /// The place answered that it does not take this one.
+    pub fn refusal(why: impl Display) -> Self {
+        Self {
+            met: Met::Refusal,
+            why: why.to_string(),
+        }
     }
 }
 
@@ -53,29 +68,37 @@ pub struct With {
     pub outgoing: Outgoing,
 }
 
+/// What this copy has begun and not finished.
+#[derive(Default)]
+struct UnderWay {
+    jobs: HashMap<Id, Job>,
+    doing: Doing,
+}
+
 pub async fn keep_doing(with: Arc<With>) {
-    let mut doing = JoinSet::new();
-    let mut jobs: HashMap<Id, Job> = HashMap::new();
+    let mut tasks = JoinSet::new();
+    let mut under_way = UnderWay::default();
     loop {
-        for job in take(&with, &jobs).await {
+        for job in take(&with, &under_way.doing).await {
             let (with, own) = (with.clone(), job.clone());
-            let task = doing.spawn(async move { do_one(&with, &own).await });
-            jobs.insert(task.id(), job);
+            let task = tasks.spawn(async move { do_one(&with, &own).await });
+            under_way.doing.begins(&job.line);
+            under_way.jobs.insert(task.id(), job);
         }
         tokio::select! {
-            Some(ended) = doing.join_next_with_id() => end(&with.store, ended, &mut jobs).await,
+            Some(ended) = tasks.join_next_with_id() => end(&with.store, ended, &mut under_way).await,
             () = sleep(LOOKS_EVERY) => {}
         }
         // Those that ended with it, so that the database is asked once for all of them.
-        while let Some(ended) = doing.try_join_next_with_id() {
-            end(&with.store, ended, &mut jobs).await;
+        while let Some(ended) = tasks.try_join_next_with_id() {
+            end(&with.store, ended, &mut under_way).await;
         }
     }
 }
 
 /// Nothing while this copy has no signing keys, as one that started before setup has none for a minute.
 /// It could tell no app anything, and would only use up what another copy can do.
-async fn take(with: &With, doing: &HashMap<Id, Job>) -> Vec<Job> {
+async fn take(with: &With, doing: &Doing) -> Vec<Job> {
     let now = OffsetDateTime::now_utc();
     let is_ready = with
         .keys
@@ -85,8 +108,7 @@ async fn take(with: &With, doing: &HashMap<Id, Job>) -> Vec<Job> {
     if !is_ready {
         return Vec::new();
     }
-    let lines: Vec<&Line> = doing.values().map(|job| &job.line).collect();
-    let taken = with.store.take_jobs(&lines, now).await;
+    let taken = with.store.take_jobs(doing, now).await;
     taken.unwrap_or_else(|error| {
         tracing::error!(code = error.code(), "{error}");
         Vec::new()
@@ -99,21 +121,21 @@ async fn do_one(with: &With, job: &Job) -> Result<(), NotDone> {
             (Work::TellSignedOut(end), _) => sign_out::tell(with, end).await,
             (Work::EndSignInsToApp { app, told }, Whose::Organization(id)) => {
                 let ended = with.store.end_sign_ins_to_app(id, *app, told.as_ref());
-                ended.await.map_err(NotDone::because)
+                ended.await.map_err(NotDone::silence)
             }
             (Work::EndSignInsOfSession { session }, Whose::Person(person)) => {
                 let session = SessionId::from_uuid(*session);
                 let ended = with.store.end_sign_ins_of_session(person, session);
-                ended.await.map_err(NotDone::because)
+                ended.await.map_err(NotDone::silence)
             }
             (Work::EndSignInsToApp { .. } | Work::EndSignInsOfSession { .. }, _) => {
-                Err(NotDone("It does not say whose sign-ins ended.".to_owned()))
+                Err(NotDone::silence("It does not say whose sign-ins ended."))
             }
             (Work::SendRecovery, _) => recovery::send(with, job).await,
             (Work::SendMail, _) => letters::send(with, job).await,
         }
     };
-    let late = |_| NotDone("It took longer than a minute.".to_owned());
+    let late = |_| NotDone::silence("It took longer than a minute.");
     timeout(LONGEST, done).await.map_err(late)?
 }
 
@@ -121,19 +143,20 @@ async fn do_one(with: &With, job: &Job) -> Result<(), NotDone> {
 async fn end(
     store: &Store,
     ended: Result<(Id, Result<(), NotDone>), JoinError>,
-    jobs: &mut HashMap<Id, Job>,
+    under_way: &mut UnderWay,
 ) {
     let (id, done) = ended.unwrap_or_else(|error| {
         let why = "Something went wrong in Hallkeep while it did this. Its log says more.";
-        (error.id(), Err(NotDone(why.to_owned())))
+        (error.id(), Err(NotDone::silence(why)))
     });
-    let Some(job) = jobs.remove(&id) else {
+    let Some(job) = under_way.jobs.remove(&id) else {
         return;
     };
+    under_way.doing.ends(&job.line);
     let now = OffsetDateTime::now_utc();
     let said = match done {
         Ok(()) => store.job_done(&job, now).await,
-        Err(NotDone(why)) => match store.job_failed(&job, &why, now).await {
+        Err(NotDone { met, why }) => match store.job_failed(&job, met, &why, now).await {
             Ok(Some(not_done)) => {
                 let since = not_done.since.format(&Rfc3339).unwrap_or_default();
                 let (what, app) = what(&job.work);

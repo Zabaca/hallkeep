@@ -321,7 +321,7 @@ pub(crate) enum Gives {
 /// [`Store::take_away`]: crate::Store
 #[derive(Debug)]
 #[must_use = "`take_away` asks for it"]
-pub(crate) struct Ended(());
+pub struct Ended(());
 
 impl Ended {
     /// For what lets nobody into an app: a key of the API, an app's secret, a role inside Hallkeep.
@@ -330,7 +330,8 @@ impl Ended {
         Self(())
     }
 
-    /// For the end of a membership, with which the database ends all that rested on it.
+    /// For the end of a membership ([`Tx::end_membership`]), with which the database ends all that rests
+    /// on it.
     pub(crate) fn with_the_membership() -> Self {
         Self(())
     }

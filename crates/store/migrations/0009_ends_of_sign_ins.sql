@@ -306,6 +306,23 @@ CREATE FUNCTION told_at(app uuid) RETURNS jsonb LANGUAGE sql STABLE AS $$
     WHERE a.id = app AND c.tell_sign_out_address IS NOT NULL
 $$;
 
+-- The same for whoever tells an app, by now. While the app is there it says itself where it wants to be
+-- told, and whether. What was known when the sign-in ended counts only once the app is gone.
+CREATE FUNCTION told_now(app uuid, known jsonb) RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE
+    purpose text := current_setting('hallkeep.system', true);
+    told jsonb := known;
+BEGIN
+    PERFORM set_config('hallkeep.system', 'ending', true);
+    PERFORM FROM hallkeep.apps WHERE id = app;
+    IF FOUND THEN
+        told := hallkeep.told_at(app);
+    END IF;
+    PERFORM set_config('hallkeep.system', coalesce(purpose, ''), true);
+    RETURN told;
+END
+$$;
+
 -- Queues the work of writing down what ended with admissions of an organization to an app
 -- (`Work::EndSignInsToApp`). Each time anew, because one that is under way may have passed by what is
 -- over only now.

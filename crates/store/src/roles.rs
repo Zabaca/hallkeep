@@ -17,6 +17,7 @@ use crate::error::{Error, Result};
 use crate::manage::{Judged, TakingAway};
 use crate::scope::{InOrganization, Tx};
 use crate::sessions::{hold, open_now};
+use crate::tokens::Ended;
 
 /// The member that a change is about.
 struct Whom {
@@ -84,7 +85,7 @@ impl Tx<InOrganization> {
         by: &Acting,
         id: MembershipId,
         now: OffsetDateTime,
-    ) -> Result<Self> {
+    ) -> Result<(Self, Ended)> {
         let whom = self.may_change(by, id, RoleChange::End).await?;
         self.ask_as(whom.person, hold(whom.person)).await?;
         sqlx::query("UPDATE memberships SET ended_at = $3 WHERE organization_id = $1 AND id = $2")
@@ -103,7 +104,8 @@ impl Tx<InOrganization> {
 
         let mut tx = self.as_person(whom.person).await?;
         tx.part_with(by.organization(), now).await?;
-        tx.in_organization(by.organization()).await
+        let tx = tx.in_organization(by.organization()).await?;
+        Ok((tx, Ended::with_the_membership()))
     }
 
     /// Reads who stands where, while nobody else changes it, and lets `core` judge.
@@ -268,7 +270,7 @@ mod tests {
                 match what {
                     Give(role) => tx.give_role(&taking, by, to, role).await?,
                     Take(role) => tx.take_role(&taking, by, to, role).await?,
-                    End => tx = tx.end_membership(&taking, by, to, now).await?,
+                    End => (tx, _) = tx.end_membership(&taking, by, to, now).await?,
                 }
                 Ok((tx, ()))
             })
@@ -544,7 +546,7 @@ mod tests {
             .begin(InOrganization::from(a.organization))
             .await
             .unwrap();
-        let first = first
+        let (first, _) = first
             .end_membership(
                 &TakingAway::untold(Role::Owner),
                 &by_a,
