@@ -2,7 +2,8 @@
 //! never one without the other: each `record` is on a transaction, and there is no other way.
 
 use hallkeep_core::{
-    Actor, Entry as Shown, EntryActor, EntryFilter, EntryId, Event, Listed, Page, Place,
+    Actor, ApprovalId, Entry as Shown, EntryActor, EntryFilter, EntryId, Event, KeyId, Listed,
+    Page, Place, PlanId, Word,
 };
 use serde_json::Value;
 use sqlx::postgres::PgRow;
@@ -17,6 +18,7 @@ impl Tx<InOrganization> {
     pub async fn record(&mut self, actor: Actor, event: &Event) -> Result<()> {
         let entry = Entry {
             organization: Some(self.organization()),
+            word: self.word,
             ..Entry::by(actor, event)
         };
         entry.write(self.connection()).await
@@ -60,7 +62,8 @@ fn select_entries(
 ) -> QueryBuilder<Postgres> {
     let mut query = QueryBuilder::new(before);
     query.push(
-        "SELECT l.id, l.at, l.kind, l.actor, l.actor_id, l.actor_name, l.reference, l.details::text
+        "SELECT l.id, l.at, l.kind, l.actor, l.actor_id, l.actor_name, l.reference,
+            l.details::text, l.key_id, l.plan_id, l.approval_id
         FROM ",
     );
     // What names something is found first, and then each entry, never the other way around.
@@ -125,6 +128,15 @@ fn shown(row: &PgRow) -> Result<Shown> {
         },
         reference: row.try_get("reference")?,
         details: row.try_get("details")?,
+        word: Word {
+            key: row.try_get::<Option<_>, _>("key_id")?.map(KeyId::from_uuid),
+            plan: row
+                .try_get::<Option<_>, _>("plan_id")?
+                .map(PlanId::from_uuid),
+            approval: row
+                .try_get::<Option<_>, _>("approval_id")?
+                .map(ApprovalId::from_uuid),
+        },
     })
 }
 
@@ -145,6 +157,7 @@ impl Tx<AsPerson> {
             actor: "person",
             actor_id: place.map(|place| place.membership.as_uuid()),
             reference,
+            word: Word::default(),
             event,
         };
         entry.write(self.connection()).await
@@ -173,6 +186,7 @@ struct Entry<'a> {
     /// A membership or an agent, never a person.
     actor_id: Option<Uuid>,
     reference: Option<&'a str>,
+    word: Word,
     event: &'a Event,
 }
 
@@ -190,6 +204,7 @@ impl<'a> Entry<'a> {
             actor,
             actor_id,
             reference: None,
+            word: Word::default(),
             event,
         }
     }
@@ -206,11 +221,12 @@ impl<'a> Entry<'a> {
         let (kind, details) = stored(self.event)?;
         sqlx::query(
             "INSERT INTO audit_log
-                (id, organization_id, person_id, actor, actor_id, actor_name, reference, kind, details)
+                (id, organization_id, person_id, actor, actor_id, actor_name, reference, kind, details,
+                    key_id, plan_id, approval_id)
             VALUES ($1, $2, $3, $4, $5, coalesce(
                 (SELECT name FROM memberships WHERE organization_id = $2 AND id = $5),
                 (SELECT name FROM agents WHERE organization_id = $2 AND id = $5)
-            ), $6, $7, $8)",
+            ), $6, $7, $8, $9, $10, $11)",
         )
         .bind(Uuid::now_v7())
         .bind(self.organization)
@@ -220,6 +236,9 @@ impl<'a> Entry<'a> {
         .bind(self.reference)
         .bind(kind)
         .bind(details)
+        .bind(self.word.key.map(KeyId::as_uuid))
+        .bind(self.word.plan.map(PlanId::as_uuid))
+        .bind(self.word.approval.map(ApprovalId::as_uuid))
         .execute(connection)
         .await?;
         Ok(())
@@ -240,7 +259,7 @@ fn stored(event: &Event) -> Result<(String, Value)> {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{Mention, OrganizationId, Reason};
+    use hallkeep_core::{Management, Mention, OrganizationId, Permission, Reason};
     use sqlx::{AssertSqlSafe, Executor};
     use time::OffsetDateTime;
 
@@ -484,6 +503,43 @@ mod tests {
             assert_eq!(seen.len(), 25);
             assert!(seen.is_sorted_by(|one, next| one > next));
         }
+    }
+
+    #[tokio::test]
+    async fn an_entry_says_on_what_word_a_change_was_made() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (by, key) = crate::manage::tests::agent(store, a, "ops", [9; 32]).await;
+        let (plan, approval) = (PlanId::new(), ApprovalId::new());
+        let event = Event::PlanApplied {
+            plan,
+            file: "logins.toml".to_owned(),
+        };
+        let applied = store.change(&by, Permission::ManageApps, |mut tx, _| {
+            let (by, event) = (&by, &event);
+            async move {
+                tx.word.plan = Some(plan);
+                tx.word.approval = Some(approval);
+                tx.record(by.actor(), event).await?;
+                Ok((tx, ()))
+            }
+        });
+        assert_eq!(applied.await, Ok(()));
+        let filter = EntryFilter {
+            kind: Some("plan_applied".to_owned()),
+            ..EntryFilter::default()
+        };
+        let page = Page {
+            after: None,
+            limit: 1,
+        };
+        let entries = store.entries(&by, &filter, page).await.unwrap().items;
+        let word = Word {
+            key: Some(key),
+            plan: Some(plan),
+            approval: Some(approval),
+        };
+        assert_eq!(entries[0].word, word);
     }
 
     #[tokio::test]

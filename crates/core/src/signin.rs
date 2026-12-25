@@ -93,6 +93,9 @@ pub enum SignInRefusal {
     /// Its answer was wrong: the signature, the address it was given for, or no finger or PIN.
     PasskeyFailed,
     PersonDisabled,
+    /// They came through the outside login of an organization that they are no member of, or not any
+    /// more.
+    NotAMember,
 }
 
 pub trait SignIns: Storage {

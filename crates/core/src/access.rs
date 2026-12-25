@@ -924,7 +924,7 @@ mod tests {
         }
 
         /// Whoever may change how they sign in could have entered each of their organizations that
-        /// takes a means of their own.
+        /// takes a means of their own, with the usual rules in place of such that nobody can meet.
         #[test]
         fn nobody_changes_how_they_sign_in_with_less_than_it_takes(rows in rows()) {
             let (person, id) = (PersonId::new(), SessionId::new());
@@ -941,7 +941,7 @@ mod tests {
                     let Some(OrganizationRow { rules, .. }) = &row.shown else { continue };
                     if rules.methods != BTreeSet::from([Method::OutsideLogin]) {
                         asked += 1;
-                        prop_assert!(is_enough(&session, row.organization, rules));
+                        prop_assert!(is_enough(&session, row.organization, &rules.or_usual()));
                     }
                 }
                 if asked == 0 {

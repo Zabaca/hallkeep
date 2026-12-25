@@ -1,6 +1,7 @@
 use hallkeep_core::{
     AppId, AppSessionId, AppSessionRow, Event, Granted, OrganizationId, PersonId, ProofRow, Proven,
-    RulesRow, SecondStep, Session, SessionId, SessionRow, Sessions, SignedInBy, session_ends_at,
+    RulesRow, SecondStep, Session, SessionId, SessionRow, Sessions, SignInRefusal, SignedInBy,
+    session_ends_at,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{Error as SqlError, Row};
@@ -18,20 +19,24 @@ impl Sessions for Store {
         by: SignedInBy,
         cookie_hash: [u8; 32],
         now: OffsetDateTime,
-    ) -> Result<Option<SessionId>> {
+    ) -> Result<Result<SessionId, SignInRefusal>> {
         self.as_person(person, |mut tx| async move {
             if !tx.hold_enabled().await? {
-                return Ok((tx, None));
+                return Ok((tx, Err(SignInRefusal::PersonDisabled)));
+            }
+            let (proven, belongs_to) = (Proven::SignIn(by), tx.belongs_to().await?);
+            if !proven.counts_in(&belongs_to) {
+                return Ok((tx, Err(SignInRefusal::NotAMember)));
             }
             let new = New {
-                proofs: vec![ProofRow::new(Proven::SignIn(by), now)],
-                belongs_to: tx.belongs_to().await?,
+                proofs: vec![ProofRow::new(proven, now)],
+                belongs_to,
                 replaces: None,
             };
             let id = tx.create_session(&new, &cookie_hash, now).await?;
             let event = Event::SessionStarted { by };
             tx.record(None, None, &event).await?;
-            Ok((tx, Some(id)))
+            Ok((tx, Ok(id)))
         })
         .await
     }
@@ -50,7 +55,7 @@ impl Sessions for Store {
             hold(person).fetch_optional(tx.connection()).await?;
             // Of several at once, the others waited there, and now find it revoked.
             let (old, belongs_to) = tx.open_session(session, now).await?;
-            let Some(old) = old else {
+            let Some(old) = old.filter(|_| proven.counts_in(&belongs_to)) else {
                 return Ok((tx, None));
             };
             let new = New {
@@ -857,7 +862,7 @@ mod tests {
         let app = decide_again(store, person, member.app_session, now).await;
         assert_eq!(app.unwrap().unwrap_err().reason, Missing::SignIn.into());
         let start = store.start_session(person, SignedInBy::Passkey, [3; 32], now);
-        assert!(start.await.unwrap().is_some());
+        assert!(start.await.unwrap().is_ok());
         // Nobody else's were ended.
         let admin = &fixture.a.admin;
         let app = decide_again(store, admin.person, admin.app_session, now).await;
@@ -879,8 +884,41 @@ mod tests {
         assert_eq!(step_up.await.unwrap(), None);
         for person in [person, PersonId::new()] {
             let start = store.start_session(person, SignedInBy::Passkey, [2; 32], now);
-            assert_eq!(start.await.unwrap(), None);
+            let refused = Err(SignInRefusal::PersonDisabled);
+            assert_eq!(start.await.unwrap(), refused);
         }
+    }
+
+    /// Whoever runs an organization's outside login says nothing about those who left, nor about
+    /// anyone who never was there.
+    #[tokio::test]
+    async fn an_outside_login_begins_nothing_for_someone_who_is_no_member() {
+        let fixture = Fixture::create().await;
+        let (store, a, b, now) = (&fixture.store, &fixture.a, &fixture.b, now());
+        let count = "SELECT count(*) || ' ' || (SELECT count(*) FROM audit_log) FROM sessions";
+        let before = fixture.database.value(count).await;
+        for (person, organization) in [
+            (a.ended.person, a.organization),
+            (a.member.person, b.organization),
+            (a.member.person, OrganizationId::new()),
+        ] {
+            let by = SignedInBy::OutsideLogin(organization);
+            let start = store.start_session(person, by, [1; 32], now).await;
+            assert_eq!(start.unwrap(), Err(SignInRefusal::NotAMember));
+        }
+        assert_eq!(fixture.database.value(count).await, before);
+
+        // Nor is it added to a session, which stays as it is.
+        let (person, session) = (a.member.person, a.member.session);
+        let theirs = Proven::SignIn(SignedInBy::OutsideLogin(b.organization));
+        let step_up = store.step_up(person, session, theirs, [2; 32], now);
+        assert_eq!(step_up.await.unwrap(), None);
+        assert_eq!(fixture.database.value(count).await, before);
+        let revoked = format!(
+            "SELECT revoked_at IS NULL FROM sessions WHERE id = '{}'",
+            session.as_uuid()
+        );
+        assert_eq!(fixture.database.value(revoked).await, "true");
     }
 
     #[tokio::test]

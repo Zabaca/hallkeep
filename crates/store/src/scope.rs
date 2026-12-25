@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use hallkeep_core::{Acting, NotAllowed, OrganizationId, PersonId, SessionId};
+use hallkeep_core::{Acting, NotAllowed, OrganizationId, PersonId, SessionId, Word};
 use sqlx::postgres::PgArguments;
 use sqlx::query::QueryScalar;
 use sqlx::{AssertSqlSafe, Executor, PgConnection, Postgres, Transaction};
@@ -220,6 +220,8 @@ pub struct Tx<S> {
     open: Open,
     /// Whose session let in whoever makes this change. See [`Tx::confirm`].
     by: Option<(PersonId, SessionId)>,
+    /// On what word it is made, for every entry of the audit log that it writes.
+    pub(crate) word: Word,
 }
 
 /// Counts as an open transaction until it is dropped.
@@ -271,6 +273,7 @@ impl<S> Tx<S> {
             scope,
             open: self.open,
             by: self.by,
+            word: self.word,
         })
     }
 
@@ -561,6 +564,7 @@ impl Store {
             scope,
             open: Open::new(&self.open),
             by: None,
+            word: Word::default(),
         })
     }
 }

@@ -145,7 +145,10 @@ impl Tx<InOrganization> {
                     let member = self.member(id).await?;
                     member.map(|by| by.held.last().copied().unwrap_or(Role::Member))
                 }
-                (Actor::Agent(_), Through::Key(key)) => self.role_by_key(key).await?,
+                (Actor::Agent(_), Through::Key(key)) => {
+                    self.word.key = Some(key);
+                    self.role_by_key(key).await?
+                }
                 (Actor::Operator, Through::Machine) => Some(by.role()),
                 _ => None,
             }

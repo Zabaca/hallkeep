@@ -491,6 +491,21 @@ impl Store {
                 "DELETE FROM created_once WHERE expires_at < now()",
                 // Its policy says when nothing that came of one can still be in use.
                 "DELETE FROM auth_codes WHERE expires_at < now()",
+                // 10b
+                "DELETE FROM tries WHERE kept_until < now()",
+                // 12
+                "DELETE FROM email_codes WHERE expires_at < now()",
+                "DELETE FROM first_steps WHERE expires_at < now()",
+                // Its policy names those that were begun and never shown to work.
+                "DELETE FROM second_steps",
+                // 15
+                "DELETE FROM front_sessions WHERE expires_at < now()",
+                // 16
+                "DELETE FROM plans WHERE expires_at < now()",
+                // 17
+                "DELETE FROM approvals WHERE expires_at < now()",
+                // 18
+                "DELETE FROM sign_in_steps WHERE expires_at < now()",
             ] {
                 removed += sqlx::query(sql)
                     .execute(tx.connection())
@@ -611,6 +626,7 @@ impl Tx<InOrganization> {
         for (role, title) in [
             (Role::Owner, "Owner"),
             (Role::Admin, "Admin"),
+            (Role::Helper, "Helper"),
             (Role::Auditor, "Auditor"),
             (Role::Member, "Member"),
         ] {
@@ -903,7 +919,10 @@ mod tests {
         let name = "SELECT name FROM organizations";
         assert_eq!(database.value(name).await, "northwind-dental-co");
         let roles = "SELECT string_agg(key, ' ' ORDER BY key) FROM roles";
-        assert_eq!(database.value(roles).await, "admin auditor member owner");
+        assert_eq!(
+            database.value(roles).await,
+            "admin auditor helper member owner"
+        );
         // Nobody has shown that the address is theirs.
         let verified = "SELECT count(*) || ' ' || count(verified_at) FROM person_emails";
         assert_eq!(database.value(verified).await, "1 0");

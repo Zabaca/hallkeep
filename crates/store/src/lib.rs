@@ -12,16 +12,27 @@ use sqlx::PgPool;
 use turns::Turns;
 
 mod access;
+mod approvals;
 mod apps;
 mod audit;
+#[cfg(test)]
+mod changes;
 mod codes;
 mod error;
+mod explain;
+mod front_check;
 mod grants;
 mod groups;
+mod invitations;
+mod jobs;
 mod keys;
+mod mail;
 mod manage;
+mod means;
 mod oidc;
+mod organization;
 mod people;
+mod plans;
 mod roles;
 mod scope;
 mod sessions;
@@ -30,6 +41,8 @@ mod signin;
 mod signing;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+mod tokens;
+mod tries;
 mod turns;
 #[cfg(test)]
 mod walls;

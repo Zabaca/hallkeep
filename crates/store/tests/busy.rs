@@ -571,7 +571,7 @@ async fn whoever_makes_a_change_that_hangs_signs_in_and_out_meanwhile() {
         let pages = pages.clone();
         browsers.spawn(async move {
             let new = pages.start_session(admin.person, SignedInBy::Passkey, cookie(), now);
-            assert!(new.await?.is_some());
+            assert!(new.await?.is_ok());
             pages.end_session(admin.person, before, now).await
         });
     }

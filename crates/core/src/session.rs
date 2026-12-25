@@ -10,7 +10,7 @@ use std::future::Future;
 use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
 
-use crate::{Missing, OrganizationId, PersonId, Rules, SessionId, Storage};
+use crate::{Missing, OrganizationId, PersonId, Rules, SessionId, SignInRefusal, Storage};
 
 /// A way to sign in, as an organization's rules name it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -76,7 +76,8 @@ fn signed_in_for(proofs: &[ProofRow], organization: OrganizationId) -> bool {
 /// Sessions as the store keeps them. The cookie holds a random token of which the store sees only
 /// the hash, and each of these that makes a session takes the hash of a new one.
 pub trait Sessions: Storage {
-    /// Starts a session for someone who has just signed in. None when the person is disabled.
+    /// Starts a session for someone who has just signed in. Refused when the person is disabled, or
+    /// came through the outside login of an organization they do not belong to.
     ///
     /// This never continues a session the browser had before: end that one.
     fn start_session(
@@ -85,10 +86,11 @@ pub trait Sessions: Storage {
         by: SignedInBy,
         cookie_hash: [u8; 32],
         now: OffsetDateTime,
-    ) -> impl Future<Output = Result<Option<SessionId>, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Result<SessionId, SignInRefusal>, Self::Error>> + Send;
 
     /// Adds a proof, which makes a new session in place of the old one, with its proofs. None when
-    /// the old one is over, or was replaced a moment ago: then they sign in from the start.
+    /// the old one is over, or was replaced a moment ago, or the proof is the outside login of an
+    /// organization they left: then they sign in from the start.
     ///
     /// `person` is whom the check was about. It is refused when the session is someone else's.
     fn step_up(
@@ -207,7 +209,7 @@ impl Proven {
 
     /// Whether it counts for any of the organizations the person belongs to. An outside login goes
     /// with the membership.
-    fn counts_in(self, belongs_to: &[RulesRow]) -> bool {
+    pub fn counts_in(self, belongs_to: &[RulesRow]) -> bool {
         match self {
             Self::SignIn(SignedInBy::OutsideLogin(of)) => {
                 belongs_to.iter().any(|row| row.organization == of)
@@ -248,7 +250,8 @@ impl SessionRow {
     /// concerned. It lets nobody in anywhere.
     ///
     /// Each organization's rules are asked only about what counts there. Otherwise a session begun by
-    /// the outside login of one would last as long as another one allows, and tell of it.
+    /// the outside login of one would last as long as another one allows, and tell of it. Rules that
+    /// nobody can meet close their own organization, and not the person's own page.
     pub fn is_open(&self, belongs_to: &[RulesRow], now: OffsetDateTime) -> bool {
         let signed_in = |rules: &Rules, counts: &dyn Fn(Proven) -> bool| {
             let mut fresh = self.fresh(rules, now).into_iter();
@@ -259,9 +262,11 @@ impl SessionRow {
             && if belongs_to.is_empty() {
                 signed_in(&Rules::default(), &Proven::is_own)
             } else {
-                belongs_to
-                    .iter()
-                    .any(|row| signed_in(&row.rules, &|proven| proven.counts_for(row.organization)))
+                belongs_to.iter().any(|row| {
+                    signed_in(&row.rules.or_usual(), &|proven| {
+                        proven.counts_for(row.organization)
+                    })
+                })
             }
     }
 
@@ -283,7 +288,9 @@ impl SessionRow {
 
     /// Whether what the person proved by means of their own is enough for each of these rules, and
     /// since when. An organization that takes nothing but its own outside login is not asked, since
-    /// no means of theirs opens it. When none is left, the usual rules are.
+    /// no means of theirs opens it. When none is left, the usual rules are. They also stand in for
+    /// rules that nobody can meet, or one organization's mistake would keep a person from taking a
+    /// stolen passkey away.
     pub(crate) fn fully_signed_in(
         &self,
         rules: &[Rules],
@@ -293,13 +300,16 @@ impl SessionRow {
             return Err(Missing::AnotherWay);
         }
         let only_outside = BTreeSet::from([Method::OutsideLogin]);
-        let usual = Rules::default();
-        let mut asked: Vec<_> = rules.iter().filter(|r| r.methods != only_outside).collect();
+        let mut asked: Vec<_> = rules
+            .iter()
+            .filter(|rules| rules.methods != only_outside)
+            .map(Rules::or_usual)
+            .collect();
         if asked.is_empty() {
-            asked.push(&usual);
+            asked.push(Rules::default());
         }
         let mut since = now;
-        for rules in asked {
+        for rules in &asked {
             let fresh = self.fresh(rules, now).into_iter().cloned().collect();
             since = since.min(counted(fresh, Proven::is_own, rules)?.since);
         }
@@ -424,7 +434,7 @@ pub fn session_ends_at(proofs: &[ProofRow], belongs_to: &[RulesRow]) -> Option<O
         let asked = belongs_to
             .iter()
             .filter(|row| proof.proven.counts_for(row.organization));
-        let longest = asked.map(|row| row.rules.longest()).max();
+        let longest = asked.map(|row| row.rules.or_usual().longest()).max();
         proof.at + longest.unwrap_or_else(|| Rules::default().longest())
     };
     proofs
@@ -746,6 +756,28 @@ mod tests {
         assert!(!long_ago.is_open(&[], NOW));
     }
 
+    #[test]
+    fn rules_that_nobody_can_meet_close_only_their_own_organization() {
+        let here = session(&[PASSKEY]);
+        for broken in [
+            Rules::unreadable(),
+            Rules {
+                idle_minutes: 0,
+                ..Rules::default()
+            },
+            Rules {
+                longest_hours: 0,
+                ..Rules::default()
+            },
+        ] {
+            let row = belongs_to(broken.clone());
+            assert!(here.proofs_for(row.organization, &broken, NOW).is_err());
+            assert!(here.is_open(std::slice::from_ref(&row), NOW), "{broken:?}");
+            let ends = session_ends_at(&here.proofs, &[row]);
+            assert_eq!(ends, Some(NOW - HOUR + Duration::days(7)));
+        }
+    }
+
     /// How long another organization would have let them stay would tell of it.
     #[test]
     fn an_outside_login_lasts_as_long_as_its_own_organization_says() {
@@ -784,6 +816,10 @@ mod tests {
         let ask = |methods: &[Method]| Some(Missing::Method(methods.iter().copied().collect()));
         let alone = || rules(&[Password], false);
         let only_outside = || rules(&[OutsideLogin], false);
+        let no_idle = || Rules {
+            idle_minutes: 0,
+            ..usual()
+        };
         for (proven, rules, expected) in [
             (vec![PASSKEY], vec![], None),
             (vec![PASSWORD, TOTP], vec![], None),
@@ -809,8 +845,14 @@ mod tests {
             ),
             (vec![PASSWORD], vec![only_outside(), alone()], None),
             (vec![PASSKEY], vec![only_outside()], None),
-            // Rules that cannot be read might ask for anything.
-            (vec![PASSKEY], vec![Rules::unreadable()], ask(&[])),
+            // Rules that nobody can meet keep nobody from their own means: the usual stand in.
+            (vec![PASSKEY], vec![Rules::unreadable()], None),
+            (vec![PASSKEY], vec![no_idle()], None),
+            (
+                vec![PASSWORD],
+                vec![alone(), Rules::unreadable()],
+                Some(Missing::SecondStep),
+            ),
             // An organization's word is no means of the person's own.
             (vec![outside], vec![], Some(Missing::AnotherWay)),
             (

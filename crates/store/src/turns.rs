@@ -728,7 +728,7 @@ mod tests {
         // Or a database that is away would be called busy.
         assert_eq!(store.open.load(Ordering::Relaxed), 0);
         let started = store.start_session(person, SignedInBy::Passkey, [2; 32], now);
-        assert!(started.await.unwrap().is_some());
+        assert!(started.await.unwrap().is_ok());
         assert!(store.session([2; 32], now).await.unwrap().is_some());
     }
 
