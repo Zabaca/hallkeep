@@ -449,7 +449,6 @@ async fn someone_in_two_organizations_acts_in_the_one_they_name() {
 async fn nobody_can_tell_whether_something_of_another_organization_exists() {
     let api = Api::start().await;
     let (a, b) = (&api.fixture.a, &api.fixture.b);
-    let admin_b = api.admin(b).await;
     let theirs = api.ids(a).await;
     let nowhere = theirs
         .keys()
@@ -459,6 +458,8 @@ async fn nobody_can_tell_whether_something_of_another_organization_exists() {
         .iter()
         .filter(|route| route.needs().is_some())
     {
+        // One for each, or it would soon ask for more than a key may.
+        let admin_b = api.admin(b).await;
         for organization in ["org-a", "org-b"] {
             let answers = [&theirs, &nowhere].map(|ids| asked(route, ids, organization));
             if answers[0] == answers[1] {
