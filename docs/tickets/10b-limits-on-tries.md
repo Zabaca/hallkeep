@@ -62,6 +62,7 @@ On a Mac that other builds kept busy (load 16 to 21), against the tests' Postgre
 - *Ending all keys ends nothing when one is above the asker's role.* An admin who ends half of them would think it was done.
 - *Counts do not wait for the disk.* If Postgres itself crashes, those of the last moment are forgotten.
 - *The tests ask for an end in under a second, or as soon as on a quiet server at the same moment.* On CI's machines a sign-in takes 6 s while 78 others do the same, with nobody trying anything.
+- *Whoever tries is told something within 20 seconds.* That is twice as long as a lost database is waited for: once for the round of counting under way, and once for their own. Then the database counts as away.
 - *`Error::TooManyWaiting` is gone,* since nobody is turned away for want of a place.
 
 **Changed outside this ticket's files**

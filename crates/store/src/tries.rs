@@ -22,7 +22,7 @@ use hallkeep_core::{
 };
 use time::{Duration, OffsetDateTime};
 use tokio::sync::oneshot;
-use tokio::time::Instant;
+use tokio::time::{Instant, timeout};
 use uuid::Uuid;
 
 use crate::error::{Error, Result};
@@ -474,14 +474,22 @@ impl Store {
         let (tell, told) = oneshot::channel();
         let add = |together: &mut Waiting| together.takes.push((now, tell));
         self.see_to(count, rate, line, add);
-        told.await.map_err(|_| Error::Busy)?
+        self.is_told(told).await
     }
 
     async fn give_back(&self, count: Count, rate: Rate, line: Line) -> Result<()> {
         let (tell, told) = oneshot::channel();
         let add = |together: &mut Waiting| together.returns.push(tell);
         self.see_to(count, rate, line, add);
-        told.await.map_err(|_| Error::Busy)?
+        self.is_told(told).await
+    }
+
+    /// Waits for what has become of it. What was under way when it came can take as long as a lost
+    /// database is waited for, and then it may take that long itself, but nobody waits for ever.
+    async fn is_told<T>(&self, told: oneshot::Receiver<Result<T>>) -> Result<T> {
+        let told = timeout(self.patience.saturating_mul(2), told).await;
+        told.map_err(|_| Error::Unavailable)?
+            .map_err(|_| Error::Busy)?
     }
 
     /// It goes on when whoever came first has gone away, since others wait for it too.
@@ -753,7 +761,7 @@ mod tests {
     }
 
     fn after(seconds: i64) -> MayTry {
-        super::after(Duration::seconds(seconds))
+        MayTry::After(Duration::seconds(seconds + 1))
     }
 
     /// Another copy of the program, which remembers nothing of what this one was told.
@@ -1147,8 +1155,11 @@ mod tests {
 
         let wait = store.may_try(office, at).await;
         assert_eq!(wait, Ok(after(20)));
+        let elsewhere = about(Try::Password, "robin", "192.0.2.2");
+        assert_eq!(use_up(store, elsewhere, at).await, 10);
         fixture.database.run("DELETE FROM tries").await;
         assert_eq!(store.may_try(office, at).await, wait);
+        assert_ne!(store.may_try(elsewhere, at).await, Ok(NOW));
         assert_eq!(other.may_try(office, at).await, Ok(NOW));
         let later = at + REMEMBERED;
         assert_eq!(store.may_try(office, later).await, Ok(NOW));
@@ -1176,6 +1187,24 @@ mod tests {
         assert_eq!(held.await, Ok(Some(at + NO_ROOM)));
         drop(turns);
         assert_eq!(store.may_try(robin, at).await, Ok(NOW));
+    }
+
+    /// Whatever became of those who should have counted it, whoever tries is told something.
+    #[tokio::test]
+    async fn nobody_waits_for_ever_to_be_counted() {
+        let fixture = Fixture::create().await;
+        let patience = std::time::Duration::from_millis(100);
+        let store = fixture.store.with_patience(patience);
+        let robin = about(Try::Password, "robin", "192.0.2.1");
+        for (count, _) in Counts::of(&robin, None).rates {
+            assert!(store.memory.join(count, |_| ()));
+        }
+        let started = Instant::now();
+        let told = store.may_try(robin, now()).await;
+        assert_eq!(told, Err(Error::Unavailable));
+        assert!(started.elapsed() >= patience);
+        let told = store.it_worked(robin, now()).await;
+        assert_eq!(told, Err(Error::Unavailable));
     }
 
     /// Or a flood would wait for the disk, once for each count. What lets someone in does wait.
