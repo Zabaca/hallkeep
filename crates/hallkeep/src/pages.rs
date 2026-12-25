@@ -60,6 +60,7 @@ impl Pages for Drawn {
             address: trial.address,
             id_token: trial.id_token,
             userinfo: trial.userinfo,
+            is_without_address: trial.is_without_address,
             is_its_own: trial.is_its_own,
         };
         page.answer()

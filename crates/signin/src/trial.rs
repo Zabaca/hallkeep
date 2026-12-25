@@ -40,6 +40,8 @@ pub struct TrialPage {
     pub address: Option<String>,
     pub id_token: Vec<(String, String)>,
     pub userinfo: Vec<(String, String)>,
+    /// Whether it asks for an email address and there is none to tell.
+    pub is_without_address: bool,
     /// Whether this was the app's own request.
     pub is_its_own: bool,
 }
@@ -147,6 +149,7 @@ mod tests {
             refused,
             id_token: vec![one("sub", "0193")],
             userinfo: vec![one("name", "<script>")],
+            is_without_address: false,
             is_its_own: false,
         };
         page.render().unwrap()

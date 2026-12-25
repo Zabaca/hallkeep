@@ -73,6 +73,8 @@ pub struct Trial {
     /// something wrong.
     pub id_token: Vec<(String, String)>,
     pub userinfo: Vec<(String, String)>,
+    /// Whether it asks for an email address, and they have not shown one to be theirs.
+    pub is_without_address: bool,
     /// Whether this was the app's own request, and not one made from how it is set.
     pub is_its_own: bool,
 }
@@ -255,6 +257,7 @@ impl<S: Storage, P: Pages> App<S, P> {
             address: None,
             id_token: Vec::new(),
             userinfo: Vec::new(),
+            is_without_address: false,
             is_its_own,
         };
         match wanted {
@@ -264,6 +267,9 @@ impl<S: Storage, P: Pages> App<S, P> {
                 let profile = profile.map_err(Failed::stored::<S>)?;
                 let claims = wanted.claims_for(&app);
                 let tells = &tried.tells;
+                let mut asks_for = claims.id_token.iter().chain(&claims.userinfo);
+                trial.is_without_address =
+                    profile.address.is_none() && asks_for.any(|name| name == "email");
                 trial.address = Some(address);
                 trial.id_token = listed(tell_in_id_token(&claims.id_token, tells, &profile));
                 trial.userinfo = listed(tell(&claims.userinfo, tells, &profile));
