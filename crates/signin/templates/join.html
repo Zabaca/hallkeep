@@ -7,7 +7,8 @@
 {% block answer %}
 <p class="big">You are signed in as <b>{{ name }}</b>. If you join, {{ invited.to }} decides what opens for you there.</p>
 <p>{% if is_theirs %}Its apps will see your address {{ invited.address }}.{% else %}Its apps will see no address until you have shown that <b class="address">{{ invited.address }}</b> is yours. Whoever runs Hallkeep can say that it is.{% endif %}</p>
-{% if makes_passkey %}<form data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/invitation/{{ link }}" data-form="{{ frame.form }}" novalidate>
+{% for address in loses %}<p><b class="address">{{ address }}</b> will not count as your address any more. An organization said that it is yours, and you never gave it yourself.</p>
+{% endfor %}{% if makes_passkey %}<form data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/invitation/{{ link }}" data-form="{{ frame.form }}" novalidate>
 <input type="hidden" name="session" value="{{ session }}">
 <p>{{ invited.to }} lets people in with a passkey only, and you have none yet.</p>
 {% include "trouble.html" %}

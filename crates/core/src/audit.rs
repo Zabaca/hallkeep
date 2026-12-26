@@ -314,7 +314,8 @@ pub enum Event {
     AddressVouched {
         member: Named<MembershipId>,
     },
-    /// Whoever runs the machine said that the address does not count as theirs any more.
+    /// The address does not count as theirs any more. Whoever runs the machine said so, or Hallkeep did when
+    /// they joined another organization and had never given it.
     AddressTakenBack {
         member: Named<MembershipId>,
     },

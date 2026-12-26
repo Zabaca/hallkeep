@@ -17,6 +17,7 @@ use crate::error::{Error, Result, Taken};
 use crate::invitations::To;
 use crate::manage::{listed, mention, missing, rows_of};
 use crate::scope::{AsPerson, InOrganization, System, Tx};
+use crate::sessions::hold;
 use crate::signin::short_name;
 
 /// $1 is the organization.
@@ -234,6 +235,17 @@ impl Store {
             if !is_sure {
                 return Ok((tx, Vouched::Would(one.shown())));
             }
+            // They may be joining another organization at this moment. Nobody does from here on.
+            let mut own = tx.as_person(one.person).await?;
+            hold(one.person).fetch_optional(own.connection()).await?;
+            let mut tx = own.enter(System::Operator).await?;
+            let now_there = tx.places_with(address, false).await?;
+            let now_there = now_there.into_iter().find(|now| now.person == one.person);
+            let one = match &now_there {
+                Some(now) if now.can_be_vouched_for() => now,
+                Some(now) => return Ok((tx, Vouched::OnlyShown(vec![now.shown()]))),
+                None => return Ok((tx, Vouched::Nobody)),
+            };
             let mut own = tx.as_person(one.person).await?;
             own.has_address(address, false).await?;
             let mut tx = own.enter(System::Operator).await?;
@@ -266,14 +278,9 @@ impl Store {
             let Some(one) = all.iter().find(|one| one.is_verified) else {
                 return Ok((tx, None));
             };
-            sqlx::query(
-                "UPDATE person_emails SET verified_at = NULL WHERE person_id = $1
-                    AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\")",
-            )
-            .bind(one.person.as_uuid())
-            .bind(address)
-            .execute(tx.connection())
-            .await?;
+            let mut own = tx.as_person(one.person).await?;
+            own.take_back(address).await?;
+            let tx = own.enter(System::Operator).await?;
             let event = |member| Event::AddressTakenBack { member };
             let tx = tx.record_of(one, event).await?;
             Ok((tx, Some(one.shown())))

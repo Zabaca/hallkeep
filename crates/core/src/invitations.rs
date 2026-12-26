@@ -207,10 +207,13 @@ pub enum InvitedAs {
     MemberAlready,
     /// They can join. `needs_passkey` when the organization takes nothing but passkeys and they have none:
     /// once they belong there, they could not add one any more. `is_theirs` when they have shown that the
-    /// address that was invited is theirs, and so the organization's apps would see it.
+    /// address that was invited is theirs, and so the organization's apps would see it. `loses` has the
+    /// addresses that stop counting as theirs with it: they never gave them, and the operator took it from
+    /// another organization that they are.
     CanJoin {
         needs_passkey: bool,
         is_theirs: bool,
+        loses: Vec<String>,
     },
 }
 

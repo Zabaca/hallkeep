@@ -110,6 +110,8 @@ struct JoinPage {
     makes_passkey: bool,
     /// They have shown that the address which was invited is theirs, so the organization's apps see it.
     is_theirs: bool,
+    /// Addresses that stop counting as theirs when they join.
+    loses: Vec<String>,
 }
 
 impl JoinPage {
@@ -199,7 +201,7 @@ async fn shown<S: Storage>(
             invited,
         });
     };
-    let (makes_passkey, is_theirs) = can_join(app, &invited, session.person).await?;
+    let (makes_passkey, is_theirs, loses) = can_join(app, &invited, session.person).await?;
     let signs_in_first = fresh(app, here).await?.is_none();
     let home = app.storage.home(&session).await;
     show(&JoinPage {
@@ -211,22 +213,25 @@ async fn shown<S: Storage>(
         signs_in_first,
         makes_passkey: makes_passkey && !signs_in_first,
         is_theirs,
+        loses,
     })
 }
 
-/// Whether they need a passkey for it, and whether the address that was invited is known to be theirs.
+/// Whether they need a passkey for it, whether the address that was invited is known to be theirs, and which
+/// others stop counting as theirs.
 async fn can_join<S: Storage>(
     app: &App<S>,
     invited: &Invited,
     person: PersonId,
-) -> Result<(bool, bool), Problem> {
+) -> Result<(bool, bool, Vec<String>), Problem> {
     let invited_as = app.storage.invited_as(invited, person).await;
     match invited_as.map_err(Problem::stored::<S>)? {
         InvitedAs::MemberAlready => Err(MEMBER_ALREADY),
         InvitedAs::CanJoin {
             needs_passkey,
             is_theirs,
-        } => Ok((needs_passkey, is_theirs)),
+            loses,
+        } => Ok((needs_passkey, is_theirs, loses)),
     }
 }
 

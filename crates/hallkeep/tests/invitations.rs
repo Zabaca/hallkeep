@@ -344,8 +344,8 @@ async fn no_admin_gets_into_another_organization_by_the_operators_word() {
     assert_eq!(press_join(&mut sam, &link, &page).await.onward(), "/");
     // Kim belongs to Northwind alone.
     let link = invite(&mut owner, invitation("kim@example.com")).await;
-    let new = server
-        .browser()
+    let mut kim = server.browser();
+    let new = kim
         .make(&link, called("Kim Vega"), &mut Passkey::new())
         .await;
     assert_eq!(new.onward(), "/");
@@ -381,6 +381,26 @@ async fn no_admin_gets_into_another_organization_by_the_operators_word() {
     );
     let (good, said) = vouch("kim.vega@example.com");
     assert!(good, "{said}");
+
+    // The other way round: Kim, whose address the operator took from Northwind, joins Southwind too.
+    let invitations = "/api/v1/organizations/southwind/invitations";
+    let new = json!({ "address": "kim@example.com", "send": false });
+    let made = sam.post(invitations, &new).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let link = made.json()["link"].as_str().unwrap().to_owned();
+    let link = link.strip_prefix(ISSUER).unwrap().to_owned();
+    let page = kim.get(&link).await;
+    let loses =
+        "<b class=\"address\">kim.vega@example.com</b> will not count as your address any more";
+    assert!(page.body.contains(loses), "{}", page.body);
+    assert_eq!(server.database.value(verified).await, "1");
+    assert_eq!(press_join(&mut kim, &link, &page).await.onward(), "/");
+    assert_eq!(server.database.value(verified).await, "0");
+    for (who, place) in [(&mut owner, "northwind-dental"), (&mut sam, "southwind")] {
+        let log = format!("/api/v1/organizations/{place}/audit-log?kind=address_taken_back");
+        let log = who.get(&log).await.json();
+        assert_eq!(log["items"].as_array().unwrap().len(), 1, "{log}");
+    }
 
     // The way that the refusal names.
     let one = person(&mut owner, theirs).await;

@@ -166,7 +166,7 @@ An address that is known to be a person's: a link or a code that Hallkeep itself
 _Avoid_: Confirmed email
 
 **Vouch**:
-To take the operator's word, at the machine itself, that an address belongs to the person who gave it, or of whom the only organization that they belong to shows it. No admin can, because it counts in every organization. It can be taken back.
+To take the operator's word, at the machine itself, that an address belongs to the person who gave it, or of whom the only organization that they belong to shows it. No admin can, because it counts in every organization. It can be taken back, and for an address that the person never gave it ends when they join another organization.
 _Avoid_: Confirm, approve
 
 **Offboarding**:

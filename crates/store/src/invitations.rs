@@ -26,6 +26,7 @@ use crate::manage::{before, listed, missing, role_in, rows_of};
 use crate::organization::expected;
 use crate::roles::highest;
 use crate::scope::{AsPerson, InOrganization, Joining, System, Tx};
+use crate::sessions::hold;
 use crate::tokens::Ended;
 
 /// What an invitation that was over before its letter went out has in the place of an error.
@@ -243,9 +244,12 @@ impl Invitations for Store {
             let needs_passkey = tx.needs_passkey(person).await?;
             let mut own = tx.as_person(person).await?;
             let is_theirs = own.has_shown(&invited.address).await?;
+            let mut loses = own.only_vouched_for().await?;
+            loses.retain(|address| !address.eq_ignore_ascii_case(&invited.address));
             let can = InvitedAs::CanJoin {
                 needs_passkey,
                 is_theirs,
+                loses,
             };
             Ok((own.anywhere(), can))
         })
@@ -328,7 +332,19 @@ impl Invitations for Store {
                 tx = own.in_organization(id).await?;
             }
             let mut own = tx.as_person(person).await?;
+            // Whoever vouches for an address at this moment is done before, or sees that they belong here.
+            hold(person).fetch_optional(own.connection()).await?;
             own.gives(&used.address).await?;
+            // Another organization's admins chose it, and it would open this one to them.
+            let lost = own.only_vouched_for().await?;
+            for address in &lost {
+                own.take_back(address).await?;
+            }
+            let elsewhere = if lost.is_empty() {
+                Vec::new()
+            } else {
+                own.places().await?
+            };
             let name = match &used.name {
                 Some(name) => name.clone(),
                 None => own.name().await?,
@@ -346,7 +362,15 @@ impl Invitations for Store {
                 id: membership,
                 name,
             };
-            tx.use_up(&used, member, now).await?;
+            tx.use_up(&used, member.clone(), now).await?;
+            // Not whom they joined, nor which address it is.
+            for _ in &lost {
+                let event = |member| Event::AddressTakenBack { member };
+                tx.record(Actor::System, &event(member.clone())).await?;
+                let there = elsewhere.iter().cloned();
+                let there = there.map(|(place, member)| (place, event(member)));
+                tx.record_there(&there.collect::<Vec<_>>()).await?;
+            }
             Ok((tx, Accepted::Joined))
         });
         match joined.await {
@@ -1172,6 +1196,47 @@ impl Tx<AsPerson> {
         Ok(())
     }
 
+    /// The addresses that count as theirs by the operator's word alone. They never gave them: an
+    /// organization showed them.
+    async fn only_vouched_for(&mut self) -> Result<Vec<String>> {
+        let addresses = sqlx::query_scalar(
+            "SELECT address::text FROM person_emails
+            WHERE person_id = $1 AND verified_at IS NOT NULL AND NOT given ORDER BY id",
+        );
+        let addresses = addresses.bind(self.person());
+        Ok(addresses.fetch_all(self.connection()).await?)
+    }
+
+    /// Has an address not count as theirs any more. Whatever takes that away does it here, so what waits
+    /// on an address that counts is to be ended here too.
+    pub(crate) async fn take_back(&mut self, address: &str) -> Result<()> {
+        sqlx::query(
+            "UPDATE person_emails SET verified_at = NULL WHERE person_id = $1
+                AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\")",
+        )
+        .bind(self.person())
+        .bind(address)
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// Where they belong now, and as whom.
+    async fn places(&mut self) -> Result<Vec<(OrganizationId, Named<MembershipId>)>> {
+        let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+            "SELECT organization_id, id, name::text FROM memberships
+            WHERE person_id = $1 AND ended_at IS NULL ORDER BY organization_id",
+        )
+        .bind(self.person())
+        .fetch_all(self.connection())
+        .await?;
+        let place = |(organization, id, name)| {
+            let id = MembershipId::from_uuid(id);
+            (OrganizationId::from_uuid(organization), Named { id, name })
+        };
+        Ok(rows.into_iter().map(place).collect())
+    }
+
     async fn name(&mut self) -> Result<String> {
         let name = sqlx::query_scalar("SELECT name::text FROM people WHERE id = $1");
         let name = name.bind(self.person());
@@ -1845,6 +1910,7 @@ mod tests {
         let can = |is_theirs| InvitedAs::CanJoin {
             needs_passkey: false,
             is_theirs,
+            loses: Vec::new(),
         };
         let invited_as = async || store.invited_as(&link, robin.person()).await;
         assert_eq!(invited_as().await, Ok(can(false)));
@@ -2547,6 +2613,159 @@ mod tests {
         });
         given.await.unwrap();
         assert!(matches!(vouch(theirs, None).await, Vouched::Now(_)));
+    }
+
+    /// The same trick in another order: the operator's word comes first.
+    #[tokio::test]
+    async fn an_address_that_they_never_gave_stops_counting_when_they_join_another_organization() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let (by_a, by_b) = (
+            inside(store, a, &a.admin).await,
+            inside(store, b, &b.admin).await,
+        );
+        let person = a.member.person;
+        let show = async |side: &Side, address: &str| {
+            let sql = format!(
+                "UPDATE memberships SET address = '{address}'
+                WHERE person_id = '{}' AND organization_id = '{}'",
+                person.as_uuid(),
+                side.organization
+            );
+            fixture.database.run(sql).await;
+            let vouched = store.vouch(address, None, true, now()).await.unwrap();
+            assert!(matches!(vouched, Vouched::Now(_)), "{vouched:?}");
+        };
+        let loses = async |number: u8| {
+            let link = store.invited(hash(number), now()).await.unwrap().unwrap();
+            match store.invited_as(&link, person).await.unwrap() {
+                InvitedAs::CanJoin { loses, .. } => loses,
+                InvitedAs::MemberAlready => panic!("they left"),
+            }
+        };
+        let join = async |number: u8| {
+            let member = full(store, &a.member).await;
+            let joined = store.join(hash(number), &member, None, now()).await;
+            assert_eq!(joined, Ok(Accepted::Joined));
+        };
+        let log = async || {
+            let sql = "SELECT coalesce(string_agg(concat_ws(' ', o.name, l.actor,
+                    l.details #>> '{member,name}'), ', ' ORDER BY o.name, l.id), '')
+                FROM audit_log l JOIN organizations o ON o.id = l.organization_id
+                WHERE l.kind = 'address_taken_back'";
+            fixture.database.value(sql).await
+        };
+
+        show(a, "admins-own@example.com").await;
+        for (number, address) in [(1, "work@example.com"), (2, "Admins-Own@example.com")] {
+            invite(store, &by_b, &new(address, hash(number))).await;
+        }
+        assert_eq!(loses(1).await, ["admins-own@example.com"]);
+        // To accept an invitation to that very address is to give it.
+        assert_eq!(loses(2).await, [""; 0]);
+        join(1).await;
+        assert_eq!(verified(&fixture, "admins-own@example.com").await, "false");
+        // What they had shown themselves stays.
+        assert_eq!(verified(&fixture, "member-a@example.com").await, "true");
+        assert_eq!(log().await, "org-a system member, org-b system member-a");
+        let again = store.vouch("admins-own@example.com", None, true, now());
+        assert!(matches!(again.await, Ok(Vouched::OnlyShown(_))));
+
+        // They leave the first, the second does the same, and they come back to the first beside it.
+        let ended = store.end_membership(&by_a, a.member.membership, now());
+        ended.await.unwrap();
+        show(b, "others-own@example.com").await;
+        invite(store, &by_a, &new("back@example.com", hash(3))).await;
+        assert_eq!(loses(3).await, ["others-own@example.com"]);
+        join(3).await;
+        assert_eq!(verified(&fixture, "others-own@example.com").await, "false");
+        assert_eq!(log().await.matches("org-a").count(), 2);
+        assert_eq!(log().await.matches("org-b").count(), 2);
+
+        // Nor is it taken along by somebody who has left the one and then joins the other.
+        let of_b = "SELECT id FROM memberships WHERE ended_at IS NULL AND address = 'others-own@example.com'";
+        let of_b = fixture.database.value(of_b).await.parse().unwrap();
+        let ended = store.end_membership(&by_b, MembershipId::from_uuid(of_b), now());
+        ended.await.unwrap();
+        show(a, "admins-own@example.com").await;
+        let ended = store.end_membership(&by_a, a.member.membership, now());
+        ended.await.unwrap();
+        // As if they had signed in again, which they can.
+        fixture
+            .database
+            .run("SET session_replication_role = replica; UPDATE sessions SET revoked_at = NULL")
+            .await;
+        invite(store, &by_b, &new("work@example.com", hash(4))).await;
+        assert_eq!(loses(4).await, ["admins-own@example.com"]);
+        join(4).await;
+        assert_eq!(verified(&fixture, "admins-own@example.com").await, "false");
+    }
+
+    /// And where the two meet, whichever is first.
+    #[tokio::test]
+    async fn an_address_that_is_vouched_for_while_they_join_does_not_count_after() {
+        for vouched_first in [true, false] {
+            let fixture = Fixture::create().await;
+            let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+            let by = inside(store, b, &b.admin).await;
+            let theirs = "admins-own@example.com";
+            let person = a.member.person.as_uuid();
+            let show = format!(
+                "UPDATE memberships SET address = '{theirs}' WHERE id = '{}'",
+                a.member.membership.as_uuid()
+            );
+            fixture.database.run(show).await;
+            store.vouch(theirs, None, true, now()).await.unwrap();
+            store.take_back_address(theirs).await.unwrap().unwrap();
+            invite(store, &by, &new("work@example.com", hash(1))).await;
+            let member = full(store, &a.member).await;
+
+            // The first is held in the middle of what it does.
+            let hold = if vouched_first {
+                format!("SELECT FROM person_emails WHERE address = '{theirs}' FOR UPDATE")
+            } else {
+                format!("SELECT pg_advisory_xact_lock(hashtextextended('{person}', 0))")
+            };
+            let mut holder = fixture.database.superuser().await;
+            let hold = format!("BEGIN; {hold}");
+            holder.execute(sqlx::AssertSqlSafe(hold)).await.unwrap();
+            let vouch = {
+                let store = store.clone();
+                async move { store.vouch(theirs, None, true, now()).await.unwrap() }
+            };
+            let join = {
+                let store = store.clone();
+                async move { store.join(hash(1), &member, None, now()).await.unwrap() }
+            };
+            let (vouched, joined) = if vouched_first {
+                let vouched = tokio::spawn(vouch);
+                fixture.database.until_waiting(1, || false).await;
+                let joined = tokio::spawn(join);
+                fixture
+                    .database
+                    .until_waiting(2, || joined.is_finished())
+                    .await;
+                (vouched, joined)
+            } else {
+                let joined = tokio::spawn(join);
+                fixture.database.until_waiting(1, || false).await;
+                let vouched = tokio::spawn(vouch);
+                fixture
+                    .database
+                    .until_waiting(2, || vouched.is_finished())
+                    .await;
+                (vouched, joined)
+            };
+            holder.execute("ROLLBACK").await.unwrap();
+            let vouched = vouched.await.unwrap();
+            assert_eq!(joined.await.unwrap(), Accepted::Joined);
+            assert_eq!(
+                matches!(vouched, Vouched::Now(_)),
+                vouched_first,
+                "{vouched:?}"
+            );
+            assert_eq!(verified(&fixture, theirs).await, "false", "{vouched_first}");
+        }
     }
 
     #[tokio::test]
