@@ -54,7 +54,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<Exported>(),
             export,
         )
-        .more("Planned again as it is, the file changes nothing. It has no secret in it: where an app has one, a comment says how to refer to it. People, keys and offers are not in it either."),
+        .more("Planned again as it is, the file changes nothing. It has no secret in it: where an app has one, a comment says how to refer to it. People, invitations, keys, offers and mail settings are not in it either, and it says so."),
         Route::inside(
             Method::POST,
             "/plans",

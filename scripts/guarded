@@ -1,0 +1,7 @@
+#!/bin/sh
+# Runs what cargo runs, with the memory guard beside it. `.cargo/config.toml` names this for macOS.
+pid=/tmp/hallkeep-memory-guard.pid
+if ! { read -r guard < "$pid" && kill -0 "$guard"; } 2> /dev/null; then
+    nohup "$(dirname "$0")/memory-guard" >> /tmp/hallkeep-memory-guard.log 2>&1 < /dev/null &
+fi
+exec "$@"

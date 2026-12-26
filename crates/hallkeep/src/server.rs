@@ -14,7 +14,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use hallkeep_core::{CameFrom, ConnectedFrom};
+use hallkeep_core::{CameFrom, ConnectedFrom, Postbox};
 use hallkeep_keys::{KeyRing, Keys, KeysNow, NoKeys};
 use hallkeep_signin::{Problem, PublicAddress};
 use hallkeep_store::Store;
@@ -74,6 +74,7 @@ pub fn router(
     set_up: Arc<Notify>,
     keys: KeysNow,
     ring: Arc<KeyRing>,
+    post: Arc<dyn Postbox>,
     limits: Limits,
 ) -> Router {
     let health = Router::new()
@@ -86,13 +87,14 @@ pub fn router(
         set_up,
         keys.clone(),
         ring.clone(),
+        post.has_server(),
     );
     let apps = hallkeep_oidc::routes(store.with_patience(PAGE_PATIENCE), Drawn, keys.clone());
     let front_check =
         hallkeep_front_check::routes(store.with_patience(PAGE_PATIENCE), keys.clone(), Drawn);
     let mcp = hallkeep_mcp::routes(store.clone(), keys);
     let console = hallkeep_console::routes(store.with_patience(PAGE_PATIENCE));
-    let api = hallkeep_api::routes(store.clone(), ring);
+    let api = hallkeep_api::routes(store.clone(), ring, post);
     let all = health
         .merge(pages)
         .merge(apps)
@@ -347,8 +349,9 @@ mod tests {
 
     fn without_keys(store: &Store, limits: Limits, why: NoKeys) -> Router {
         let (_, keys) = tokio::sync::watch::channel(Err(why));
-        let ring = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
-        router(store, address(), Arc::default(), keys, ring.into(), limits)
+        let ring = Arc::new(KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap());
+        let post = crate::mail::no_post(ring.clone());
+        router(store, address(), Arc::default(), keys, ring, post, limits)
     }
 
     /// More requests than there are connections to the database, all of them given up on, and
@@ -476,7 +479,8 @@ mod tests {
         let ring = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
         let opened = Opened::open(&fixture.database.url(), ring).await.unwrap();
         let (store, keys, ring) = (opened.store(), opened.keys(), opened.ring());
-        let routes = router(store, address(), Arc::default(), keys, ring, SHORT);
+        let post = crate::mail::no_post(ring.clone());
+        let routes = router(store, address(), Arc::default(), keys, ring, post, SHORT);
         let server = serve(routes).await;
         let now = OffsetDateTime::now_utc();
         for (read, status) in [(now - READ_AGAIN_WITHIN, 503), (now, 200)] {

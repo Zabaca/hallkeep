@@ -21,17 +21,17 @@ use time::format_description::well_known::Rfc3339;
 use tokio::task::{Id, JoinError, JoinSet};
 use tokio::time::{sleep, timeout};
 
-use crate::mail::Mailer;
+use crate::mail::{Mailer, NotSent};
 use crate::outgoing::Outgoing;
 
-mod letters;
+pub mod letters;
 mod recovery;
 mod sign_out;
 
 /// How soon work begins that is queued while there is nothing else to do.
 const LOOKS_EVERY: Duration = Duration::from_secs(1);
 /// Less than the two minutes for which a job is this copy's.
-const LONGEST: Duration = Duration::from_secs(60);
+const LONGEST: Duration = Duration::from_secs(110);
 /// How often it is seen whether something that was counted is to be written down.
 const NOTES_EVERY: Duration = Duration::from_secs(10);
 /// For how long what goes wrong at one place is counted into one line of the log.
@@ -60,6 +60,57 @@ impl NotDone {
             why: why.to_string(),
         }
     }
+
+    /// The place answered that it will never take this one.
+    pub fn never(why: impl Display) -> Self {
+        Self {
+            met: Met::Never,
+            why: why.to_string(),
+        }
+    }
+
+    /// The place answered with a no that can be about this one or about whoever sends.
+    pub fn doubt(why: impl Display) -> Self {
+        Self {
+            met: Met::Doubt,
+            why: why.to_string(),
+        }
+    }
+
+    /// It was handed over, and nobody said whether it was taken.
+    pub fn unsure(why: impl Display) -> Self {
+        Self {
+            met: Met::Unsure,
+            why: why.to_string(),
+        }
+    }
+
+    /// It is over: where it was to go is there no more, or nobody needs it.
+    pub fn gone(why: impl Display) -> Self {
+        Self {
+            met: Met::Gone,
+            why: why.to_string(),
+        }
+    }
+}
+
+/// A letter to somebody whom the mail server does not know is over. One that is refused otherwise, for good,
+/// is asked about a few times more, since that can be put right there. One that it did not say it took may have
+/// gone, and some answers do not say whom they are about. Anything else is about all that go there.
+impl From<NotSent> for NotDone {
+    fn from(why: NotSent) -> Self {
+        if why.is_final() {
+            Self::never(why)
+        } else if why.is_refusal() {
+            Self::refusal(why)
+        } else if why.is_in_doubt() {
+            Self::doubt(why)
+        } else if why == NotSent::NotConfirmed {
+            Self::unsure(why)
+        } else {
+            Self::silence(why)
+        }
+    }
 }
 
 /// What there is to do it with.
@@ -75,7 +126,8 @@ pub struct With {
 /// What this copy has begun and not finished.
 #[derive(Default)]
 struct UnderWay {
-    jobs: HashMap<Id, Job>,
+    /// Each with when it was begun.
+    jobs: HashMap<Id, (Job, OffsetDateTime)>,
     doing: Doing,
 }
 
@@ -149,8 +201,9 @@ pub async fn keep_doing(with: Arc<With>) {
         for job in take(&with, &under_way.doing).await {
             let (with, own) = (with.clone(), job.clone());
             let task = tasks.spawn(async move { do_one(&with, &own).await });
-            under_way.doing.begins(&job.line);
-            under_way.jobs.insert(task.id(), job);
+            let now = OffsetDateTime::now_utc();
+            under_way.doing.begins(&job.line, now);
+            under_way.jobs.insert(task.id(), (job, now));
         }
         tokio::select! {
             Some(ended) = tasks.join_next_with_id() => {
@@ -197,9 +250,11 @@ async fn do_one(with: &With, job: &Job) -> Result<(), NotDone> {
             }
             (Work::SendRecovery, _) => recovery::send(with, job).await,
             (Work::SendMail, _) => letters::send(with, job).await,
+            (Work::SendOwnMail, Whose::Organization(id)) => letters::send_own(with, job, id).await,
+            (Work::SendOwnMail, _) => Err(NotDone::silence("It does not say whose letter it is.")),
         }
     };
-    let late = |_| NotDone::silence("It took longer than a minute.");
+    let late = |_| NotDone::silence("It took nearly two minutes, and was stopped.");
     timeout(LONGEST, done).await.map_err(late)?
 }
 
@@ -214,11 +269,11 @@ async fn end(
         let why = "Something went wrong in Hallkeep while it did this. Its log says more.";
         (error.id(), Err(NotDone::silence(why)))
     });
-    let Some(job) = under_way.jobs.remove(&id) else {
+    let Some((job, began)) = under_way.jobs.remove(&id) else {
         return;
     };
-    under_way.doing.ends(&job.line);
     let now = OffsetDateTime::now_utc();
+    under_way.doing.ends(&job.line, began, now);
     let said = match done {
         Ok(()) => store.job_done(&job, now).await,
         Err(NotDone { met, why }) => match store.job_failed(&job, met, &why, now).await {
@@ -259,7 +314,7 @@ fn what(work: &Work) -> (&'static str, Option<&str>) {
             None,
         ),
         Work::SendRecovery => ("A recovery link could not be sent", None),
-        Work::SendMail => ("A letter could not be sent", None),
+        Work::SendMail | Work::SendOwnMail => ("A letter could not be sent", None),
     }
 }
 
@@ -278,6 +333,7 @@ mod tests {
             sealed: None,
             attempts: 1,
             refusals: 0,
+            unsure: 0,
             created_at: OffsetDateTime::UNIX_EPOCH,
             line: Line {
                 name: place.to_owned(),

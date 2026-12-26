@@ -122,8 +122,8 @@ pub use audit::{Actor, Change, Entry, EntryActor, EntryFilter, Event, Named, Req
 pub use id::*;
 pub use manage::{
     App, AppChange, Failure, Grant, GrantFilter, Holder, Key, KeyLowered, Listed, MOST_KEYS,
-    MOST_KEYS_OF_AGENT, Made, Maker, Management, Member, MemberFilter, Mention, NewApp, NewKey,
-    ONCE_LASTS, OidcConnection, Once, Page, Ref, Thing, Whoami, Words,
+    MOST_KEYS_OF_AGENT, Made, Maker, Management, Member, MemberChanged, MemberFilter, Mention,
+    NewApp, NewKey, ONCE_LASTS, OidcConnection, Once, Page, Ref, Thing, Whoami, Words,
 };
 pub use oidc::{
     AppSignIn, ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp, Connections,

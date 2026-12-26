@@ -1063,6 +1063,19 @@ async fn an_organization_is_looked_after_with_the_command_alone() {
         .types("person give-role robin@example.com auditor")
         .bad(6, "already_has_role");
     good("person take-role robin@example.com auditor");
+    // Not even for one who is an owner already: whom an address names is an admin's to change.
+    for role in ["owner", "Owner"] {
+        let said = owner
+            .types(&format!("person give-role robin@example.com {role}"))
+            .bad(7, "owner_by_address");
+        has(&said, &["hallkeep person show robin@example.com", "the id"]);
+    }
+    let id = owner.types("person show robin@example.com --json").json();
+    let id = id["id"].as_str().unwrap().to_owned();
+    owner
+        .types(&format!("person give-role {id} owner"))
+        .bad(6, "already_has_role");
+    assert!(!good("person show robin@example.com").contains("Last changed"));
     owner
         .types("person take-role robin@example.com owner")
         .bad(6, "last_owner");
@@ -1244,6 +1257,184 @@ async fn a_key_follows_its_maker_and_the_command_says_so() {
     server.database.run(gone).await;
     let refused = nightly.types("group list").bad(3, "key_maker_gone");
     assert!(refused.contains("Someone else"), "{refused}");
+}
+
+/// Someone is brought in, changed and let go with the command alone.
+#[tokio::test]
+async fn somebody_is_invited_and_let_go_with_the_command() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server));
+    owner.types("group add staff").good();
+    let invite = "person invite sam@example.com --group staff --idempotency-key one";
+    let said = owner.types(invite).good();
+    let link = support::link_in(&said).unwrap();
+    assert!(said.contains("is invited as member") && said.contains("never shown again"));
+    let said = owner.types(invite).good();
+    assert!(support::link_in(&said).is_none() && said.contains("hallkeep invitation send-again"));
+    let said = owner
+        .types("person invite sam@example.com")
+        .bad(6, "already_invited");
+    assert!(said.contains("hallkeep invitation send-again"), "{said}");
+    owner
+        .types("person invite robin@example.com")
+        .bad(6, "already_member");
+    let said = owner.types("person invite sam").bad(7, "request_wrong");
+    assert!(said.contains("The address: "), "{said}");
+    owner
+        .types("person invite kim@example.com --group stff")
+        .bad(5, "group_not_found");
+
+    let said = owner
+        .types("invitation send-again SAM@example.com --by-hand")
+        .good();
+    let again = support::link_in(&said).unwrap();
+    assert_ne!(link, again);
+    let list = owner.types("invitation list --state open").good();
+    assert!(list.contains("sam@example.com") && list.contains("by hand"));
+    assert!(!list.contains("hk_invite"));
+    owner
+        .types("invitation list --state gone")
+        .bad(7, "request_wrong");
+    let said = owner.types("invitation show sam@example.com").good();
+    assert!(said.contains("open") && said.contains("staff"), "{said}");
+    owner
+        .types("invitation end kim@example.com")
+        .bad(5, "invitation_not_found");
+
+    let mut passkey = support::Passkey::new();
+    let mut browser = server.browser();
+    let name = serde_json::json!({ "name": "Sam Ito" });
+    let joined = browser.make(&again, name, &mut passkey).await;
+    assert_eq!(joined.onward(), "/");
+    let said = owner
+        .types("invitation end sam@example.com")
+        .bad(6, "invitation_accepted");
+    assert!(said.contains("hallkeep person end"), "{said}");
+    let said = owner
+        .types("person change sam@example.com --name Samira --address samira@example.com")
+        .good();
+    assert!(said.contains("version 2"), "{said}");
+    assert!(said.contains("see no address of them until then"), "{said}");
+    let shown = owner.types("person show samira@example.com").good();
+    let line = shown.lines().find(|line| line.contains("Last changed"));
+    assert!(
+        line.is_some_and(|line| line.contains(", agent ")),
+        "{shown}"
+    );
+    let said = owner
+        .types("person change samira@example.com --address samira")
+        .bad(7, "request_wrong");
+    assert!(said.contains("--address: This is not an email address."));
+    owner
+        .types("person change samira@example.com --name Sam --if-version 1")
+        .bad(6, "version_old");
+    owner
+        .types("person change samira@example.com")
+        .bad(2, "nothing_to_change");
+    owner
+        .types("person end robin@example.com")
+        .bad(6, "last_owner");
+    let said = owner.types("person end samira@example.com").good();
+    assert!(said.contains("has left the organization"));
+
+    owner.types("person invite kim@example.com").good();
+    owner.types("invitation end kim@example.com").good();
+    let log = owner.types("audit").good();
+    assert!(!log.contains("hk_invite"), "{log}");
+    assert!(
+        log.contains("Sam Ito accepted an invitation and joined"),
+        "{log}"
+    );
+    let said = owner.types("person invite samira@example.com").good();
+    assert!(
+        said.contains("Samira belonged here with this address"),
+        "{said}"
+    );
+}
+
+#[tokio::test]
+async fn a_mail_server_is_named_tried_and_removed_with_the_command() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let owner = Someone::with(&server.base, &owner_key(&server));
+    let said = owner.types("mail show").good();
+    assert!(said.contains("Hallkeep has no mail server"), "{said}");
+    let test = "mail test robin@example.com";
+    let said = owner.types(test).bad(5, "no_own_mail_server");
+    assert!(said.contains("hallkeep mail change"), "{said}");
+    let said = owner
+        .types("mail change --host smtp.example.com")
+        .bad(7, "request_wrong");
+    assert!(said.contains("--sender"), "{said}");
+    owner.types("mail change").bad(2, "nothing_to_change");
+
+    let secret = "correct-horse-battery";
+    let file = owner.home.path().join("password");
+    std::fs::write(&file, format!("{secret}\n")).unwrap();
+    let file = file.to_str().unwrap();
+    // Nothing listens there.
+    let change = "mail change --host 127.0.0.1 --port 2525 --sender login@example.com";
+    let said = owner
+        .types(&format!("{change} --login hallkeep --password-file {file}"))
+        .good();
+    assert!(said.contains("hallkeep") && !said.contains(secret));
+    owner
+        .types(&format!("{change} --password-file {file}.none"))
+        .bad(2, "file_unreadable");
+    let said = owner
+        .types("mail change --host smtp.example.com")
+        .bad(7, "password_needed_again");
+    assert!(said.contains("--password-file"), "{said}");
+    let said = owner.types("mail change --login=").good();
+    assert!(said.contains("HALLKEEP_MAIL_LETTERS_A_DAY"), "{said}");
+    assert!(
+        owner
+            .types("mail show")
+            .good()
+            .contains("its letters count")
+    );
+    // What does not go is a failure of the command, with what to do.
+    let said = owner.types(test).bad(1, "mail_not_reached");
+    assert!(said.contains("Check its name"), "{said}");
+    let said = owner.types("mail remove").good();
+    assert!(said.contains("Hallkeep has no mail server"), "{said}");
+    let log = owner.types("audit").good();
+    assert!(!log.contains(secret), "{log}");
+}
+
+/// The installation's own mail server is tried at the machine.
+#[tokio::test]
+async fn whoever_is_at_the_machine_tries_its_mail_server() {
+    let database = hallkeep_store::testing::TestDatabase::create().await;
+    let to = ["test-mail", "robin@example.com"];
+    let try_it = |set: &[(&str, &str)]| {
+        let mut command = command(&database, &to);
+        let done = command.envs(set.iter().copied()).output().unwrap();
+        let said = String::from_utf8([done.stdout, done.stderr].concat()).unwrap();
+        (done.status.success(), said)
+    };
+    let (good, said) = try_it(&[]);
+    assert!(!good && said.contains("[mail_not_set_up]"), "{said}");
+    let (good, said) = try_it(&[("HALLKEEP_MAIL_HOST", "smtp.example.com")]);
+    assert!(!good && said.contains("[mail_sender_missing]"), "{said}");
+    let taken = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = taken.local_addr().unwrap().port().to_string();
+    // Nothing listens there any more.
+    drop(taken);
+    let (good, said) = try_it(&[
+        ("HALLKEEP_MAIL_HOST", "127.0.0.1"),
+        ("HALLKEEP_MAIL_PORT", &port),
+        ("HALLKEEP_MAIL_SENDER", "login@example.com"),
+    ]);
+    assert!(!good && said.contains("[mail_not_reached]"), "{said}");
+    let mut asked = command(&database, &["test-mail", "robin@example.com", "--json"]);
+    let done = asked.output().unwrap();
+    let said: serde_json::Value = serde_json::from_slice(&done.stderr).unwrap();
+    assert_eq!(said["code"], "mail_not_set_up");
+    assert_eq!(said["detail"], "Hallkeep has no mail server.");
+    let help = command(&database, &["help", "test-mail"]).output().unwrap();
+    assert!(!String::from_utf8(help.stdout).unwrap().contains('\\'));
 }
 
 /// The whole of ticket 16 with the command alone, from a folder with one file in it.

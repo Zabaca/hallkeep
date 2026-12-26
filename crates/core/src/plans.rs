@@ -196,6 +196,8 @@ pub struct Setup {
     pub marks: BTreeMap<Mark, String>,
     /// The keys that work and go back to a person.
     pub keys: Vec<KeyThere>,
+    /// Whether it has a mail server of its own, which no file sets. An exported file says so.
+    pub own_mail_server: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -212,6 +214,8 @@ pub struct PersonThere {
     pub name: String,
     pub address: String,
     pub roles: BTreeSet<Role>,
+    /// When they left, for somebody who came back after that. Their id is the one from before.
+    pub came_back: Option<OffsetDateTime>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -677,6 +681,11 @@ pub enum Misfit {
     NobodyHere(String),
     /// Several people here have this address.
     SeveralHere(String),
+    /// It would make this person an owner, whom it names by their address. An admin decides which address
+    /// somebody is shown with, and may not make an owner.
+    OwnerByAddress(MembershipId, String),
+    /// It would make this person an owner, who left at this time and came back.
+    OwnerCameBack(MembershipId, String, OffsetDateTime),
     /// There is no group with this name, and there are those.
     NoGroup(String, Vec<String>),
     /// This plan removes the group, because the file does not name it any more.

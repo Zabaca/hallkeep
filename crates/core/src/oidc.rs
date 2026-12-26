@@ -167,8 +167,10 @@ pub struct Profile {
     /// The id that the owner of the app has for them. None before they first signed in to an app of
     /// it.
     pub subject: Option<Uuid>,
+    /// As the organization calls them that they came through.
     pub name: String,
-    /// An address that they have shown to be theirs, and never one that an organization wrote.
+    /// The one that this organization shows, when they have shown it to be theirs. Otherwise the first
+    /// that they have, and never one that only an organization wrote.
     pub address: Option<String>,
 }
 
@@ -237,7 +239,8 @@ pub trait Connections: AccessStorage {
         owner: OrganizationId,
     ) -> impl Future<Output = Result<Option<KnownSignIn>, Self::Error>> + Send;
 
-    /// What can be told of someone who opens an app of `owner` in the browser with this session.
+    /// Who someone is to the apps of `owner`, before it is decided through which organization they come. So
+    /// there is no address in it yet.
     fn profile(
         &self,
         person: PersonId,

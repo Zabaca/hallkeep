@@ -1,5 +1,5 @@
 //! What Hallkeep asks of apps by itself, without anybody's browser, and which addresses it may ask
-//! at all.
+//! at all. The mail servers that organizations name are reached through here too.
 //!
 //! An admin of an organization writes these addresses, and Hallkeep often stands in a network where it
 //! reaches more than they do. So it asks only public addresses, and others only where the operator
@@ -51,8 +51,8 @@ const READS: usize = 256 * 1024;
 #[derive(Args)]
 pub struct OutgoingSettings {
     /// The networks that are not public in which Hallkeep may reach apps, to tell them that someone
-    /// signed out, such as 10.20.0.0/16, with commas between them. Without it, it reaches only
-    /// public addresses.
+    /// signed out, and mail servers that organizations name, such as 10.20.0.0/16, with commas
+    /// between them. Without it, it reaches only public addresses.
     #[arg(long, env = "HALLKEEP_OUTGOING_NETWORKS", value_name = "NETWORKS")]
     outgoing_networks: Option<String>,
     /// A file with that in it.
@@ -61,6 +61,13 @@ pub struct OutgoingSettings {
 }
 
 impl OutgoingSettings {
+    pub fn of(networks: &str) -> Self {
+        Self {
+            outgoing_networks: Some(networks.to_owned()),
+            outgoing_networks_file: None,
+        }
+    }
+
     pub fn read(&self, faults: &mut Faults) -> Option<Outgoing> {
         let setting = Setting {
             name: "The networks that Hallkeep may reach apps in",
@@ -209,7 +216,8 @@ impl Service<Name> for Resolver {
 }
 
 /// A connection of which no more than so much is read.
-struct Counted {
+#[derive(Debug)]
+pub struct Counted {
     stream: TcpStream,
     left: usize,
 }
@@ -217,6 +225,12 @@ struct Counted {
 #[derive(Debug, thiserror::Error)]
 #[error("more was sent than is read")]
 struct TooMuch;
+
+impl Counted {
+    pub fn peer(&self) -> io::Result<SocketAddr> {
+        self.stream.peer_addr()
+    }
+}
 
 impl AsyncRead for Counted {
     fn poll_read(
@@ -294,10 +308,7 @@ pub struct Outgoing {
 impl Outgoing {
     fn new(allowed: Vec<IpNet>) -> Result<Self, rustls::Error> {
         let allowed = Allowed(allowed.into());
-        // It asks no proxy that a variable of the machine names, which would look the name up itself.
-        let mut connector = HttpConnector::new_with_resolver(Resolver(allowed.clone()));
-        connector.enforce_http(false);
-        connector.set_connect_timeout(Some(CONNECTS_WITHIN));
+        let connector = connector(&allowed);
         let provider = Arc::new(aws_lc_rs::default_provider());
         let tls = ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()?
@@ -310,6 +321,44 @@ impl Outgoing {
         })
     }
 
+    /// The same to any address there is, for what the operator names and nobody else.
+    pub fn to_anywhere(&self) -> Self {
+        let all = [IpNet::from(v4([0; 4], 0)), IpNet::from(v6([0; 2], 0))];
+        let allowed = Allowed(all.into());
+        let connector = connector(&allowed);
+        Self {
+            connector,
+            tls: self.tls.clone(),
+            allowed,
+        }
+    }
+
+    /// What shows by its certificate that it is whom it should be, or is not spoken to.
+    pub fn tls(&self) -> &TlsConnector {
+        &self.tls
+    }
+
+    /// Connects, to nothing but what is allowed. It takes [`CONNECTS_WITHIN`] at most, but for the
+    /// look-up of the name.
+    pub async fn connect(&self, host: &Host, port: u16) -> Result<Counted, NotTaken> {
+        // An address that is no name is not looked up, so it would just be connected to.
+        let number = match host {
+            Host::Domain(_) => None,
+            Host::Ipv4(four) => Some(IpAddr::from(*four)),
+            Host::Ipv6(six) => Some(IpAddr::from(*six)),
+        };
+        if number.is_some_and(|number| !self.allowed.takes(number)) {
+            return Err(NotTaken::NotPublic);
+        }
+        let to = format!("http://{host}:{port}/").parse::<Uri>();
+        let to = to.map_err(|_| NotTaken::Address)?;
+        let stream = self.connector.clone().call(to).await;
+        Ok(Counted {
+            stream: stream.map_err(|error| why(&error))?.into_inner(),
+            left: READS,
+        })
+    }
+
     /// Sends a form to an app, which has to answer that it took it. What else it answers is not read.
     pub async fn send_form(&self, address: &str, form: String) -> Result<(), NotTaken> {
         let address = Url::parse(address).map_err(|_| NotTaken::Address)?;
@@ -318,23 +367,12 @@ impl Outgoing {
             "http" => false,
             _ => return Err(NotTaken::Address),
         };
-        // An address that is no name is not looked up, so it would just be connected to.
-        let (number, name) = match address.host().ok_or(NotTaken::Address)? {
-            Host::Domain(name) => (None, ServerName::try_from(name.to_owned())),
-            Host::Ipv4(four) => (Some(IpAddr::from(four)), Ok(IpAddr::from(four).into())),
-            Host::Ipv6(six) => (Some(IpAddr::from(six)), Ok(IpAddr::from(six).into())),
-        };
-        if number.is_some_and(|number| !self.allowed.takes(number)) {
-            return Err(NotTaken::NotPublic);
-        }
-        let host = address.host_str().ok_or(NotTaken::Address)?;
+        let to = address.host().ok_or(NotTaken::Address)?.to_owned();
+        let port = address.port_or_known_default().ok_or(NotTaken::Address)?;
         let host = match address.port() {
-            Some(port) => format!("{host}:{port}"),
-            None => host.to_owned(),
+            Some(port) => format!("{to}:{port}"),
+            None => to.to_string(),
         };
-        let to: Uri = format!("{}://{host}/", address.scheme())
-            .parse()
-            .map_err(|_| NotTaken::Address)?;
         let query = address.query().map(|query| format!("?{query}"));
         let request = Request::post(format!("{}{}", address.path(), query.unwrap_or_default()))
             .header(header::HOST, host)
@@ -344,15 +382,11 @@ impl Outgoing {
             .map_err(|_| NotTaken::Address)?;
 
         let asked = async {
-            let stream = self.connector.clone().call(to).await;
-            let stream = Counted {
-                stream: stream.map_err(|error| why(&error))?.into_inner(),
-                left: READS,
-            };
+            let stream = self.connect(&to, port).await?;
             if !is_https {
                 return ask(stream, request).await;
             }
-            let name = name.map_err(|_| NotTaken::Address)?;
+            let name = tls_name(&to).ok_or(NotTaken::Address)?;
             let stream = self.tls.connect(name, stream).await;
             ask(stream.map_err(|error| why(&error))?, request).await
         };
@@ -364,6 +398,22 @@ impl Outgoing {
             status if status.is_redirection() => Err(NotTaken::Redirect(status)),
             status => Err(NotTaken::Refused(status)),
         }
+    }
+}
+
+/// It asks no proxy that a variable of the machine names, which would look the name up itself.
+fn connector(allowed: &Allowed) -> HttpConnector<Resolver> {
+    let mut connector = HttpConnector::new_with_resolver(Resolver(allowed.clone()));
+    connector.set_connect_timeout(Some(CONNECTS_WITHIN));
+    connector
+}
+
+/// What a certificate has to be for. None for a name that no certificate can have.
+pub fn tls_name(host: &Host) -> Option<ServerName<'static>> {
+    match host {
+        Host::Domain(name) => ServerName::try_from(name.clone()).ok(),
+        Host::Ipv4(four) => Some(IpAddr::from(*four).into()),
+        Host::Ipv6(six) => Some(IpAddr::from(*six).into()),
     }
 }
 
@@ -387,7 +437,7 @@ async fn ask(
     Ok(answer.status())
 }
 
-fn why(error: &(dyn Error + 'static)) -> NotTaken {
+pub fn why(error: &(dyn Error + 'static)) -> NotTaken {
     let mut next = Some(error);
     while let Some(error) = next {
         if error.is::<NotAllowed>() {

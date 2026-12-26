@@ -70,6 +70,7 @@ mod tests {
             set_up: Arc::default(),
             keys: tokio::sync::watch::channel(Err(hallkeep_keys::NoKeys::NotYet)).1,
             ring: Arc::new(KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap()),
+            sends_mail: false,
         };
         let attempt = Attempt {
             what: Try::Link,

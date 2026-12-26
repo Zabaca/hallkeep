@@ -131,9 +131,19 @@ async fn an_owner_without_their_passkey_gets_a_new_one_from_the_machine() {
     let nobody = ["recover-owner", "--address", "someone@example.com"];
     let (good, said) = run(&server.database, &nobody);
     assert!(!good && said.contains("[owner_unclear]"), "{said}");
-    assert!(said.contains("robin@example.com  Robin Vega, Northwind Dental"));
-
-    let (good, said) = run(&server.database, &["recover-owner"]);
+    let shown = "robin@example.com  Robin Vega, Northwind Dental (--organization northwind-dental)";
+    assert!(said.contains(shown), "{said}");
+    let elsewhere = ["recover-owner", "--organization", "southwind"];
+    let (good, said) = run(&server.database, &elsewhere);
+    assert!(!good && said.contains("[owner_unclear]"), "{said}");
+    let there = [
+        "recover-owner",
+        "--address",
+        "robin@example.com",
+        "--organization",
+        "northwind-dental",
+    ];
+    let (good, said) = run(&server.database, &there);
     assert!(
         good && said.contains("Robin Vega (robin@example.com)"),
         "{said}"
