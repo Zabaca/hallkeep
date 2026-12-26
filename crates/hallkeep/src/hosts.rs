@@ -31,7 +31,7 @@ pub async fn free(
     let (title, name) = (&organization.title, &organization.name);
     if from != Some(name.as_str()) {
         return Err(format!(
-            "{host} belongs to an app of {title}, which nobody can open any more once it is freed. If that is right: \"hallkeep free-host {host} --from {name}\". Nothing was changed. [organization_unclear]"
+            "An app of {title} has the host {host}, and nobody can open that app any more once it is freed. If that is right: \"hallkeep free-host {host} --from {name}\". Nothing was changed. [organization_unclear]"
         ));
     }
     let by = Acting::operator(organization.id);

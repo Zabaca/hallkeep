@@ -229,6 +229,11 @@ async fn a_front_check_is_set_up_and_ended_with_the_command() {
         .types("front-check add wiki --host wiki.example.com")
         .good();
     assert!(said.contains("hk_proxy_") && said.contains("/front-check/caddy"));
+    let shown = owner.types("app show wiki").good();
+    assert!(
+        shown.contains("https://wiki.example.com/_hallkeep/back"),
+        "{shown}"
+    );
     let shown = owner.types("front-check show wiki").good();
     assert!(!shown.contains("hk_proxy_") && shown.contains("not shown again"));
     owner

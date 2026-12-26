@@ -327,7 +327,12 @@ fn app_shown(app: &Value) -> String {
             "After sign-in",
             joined(app, "/oidc/redirect_addresses", "nowhere"),
         ),
-        ("Its front check's", or_not("/oidc/front_check_address")),
+        (
+            "At its front check",
+            Some(text(app, "/oidc/front_check_address"))
+                .filter(|address| !address.is_empty())
+                .unwrap_or_else(|| "it has none".to_owned()),
+        ),
         (
             "After sign-out",
             joined(app, "/oidc/logout_addresses", "nowhere"),
