@@ -15,9 +15,9 @@ Rewritten by the lead at each step. Git wins where they disagree.
 
 **On main since 33:** a failed browser test leaves its evidence (PR 32), and each test copies a ready-made database (PR 33): a test that reads `pg_locks` must name its database, since a table has the same id in each copy.
 
-**The machine crashed on 2026-12-26 at 07:57:** a test that takes turns until none is left ran ten times at once with its guard broken by hand, and took 180 GB. Since then `scripts/guarded` ends such a test (cargo starts it on macOS). hk-b10b gives those loops an end first (`loops-end`). Nothing committed was lost. After such a crash an agent answers no longer to its name; it goes on, with all it knew, when it is written to by the id of its record (`subagents/agent-<id>.jsonl` in the session's folder).
+**The machine crashed on 2026-12-26 at 07:57:** a test that takes turns until none is left ran ten times at once with its guard broken by hand, and took 180 GB. Since then `scripts/guarded` ends such a test (cargo starts it on macOS). Those loops have an end of their own (PR 38): `all_turns`, `until` and `within_a_minute` in `store/src/testing.rs`, which new tests use. Nothing committed was lost. After such a crash an agent answers no longer to its name; it goes on, with all it knew, when it is written to by the id of its record (`subagents/agent-<id>.jsonl` in the session's folder).
 
-**Tests that fail now and then:** nine are mended for their causes (PR 37). hk-b10b goes on with eight more (`steady-tests-2`, `../hallkeep-wt/steady`), after `loops-end`.
+**Tests that fail now and then:** nine are mended for their causes (PR 37). hk-b10b goes on with eight more (`steady-tests-2`, `../hallkeep-wt/steady`).
 
 **A passkey button without its script** (`button-without-script`, hk-bmut): when a browser loses `passkey.js` while loading a page, the button sent a plain form with what was typed in the address. Now it loses nothing, says why, and nothing typed goes into an address. One reviewer. Main itself is green (277f0cb).
 
