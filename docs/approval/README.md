@@ -22,16 +22,22 @@ A key for named apps still reads all that its role reads.
 | An agent wants to | Because |
 |---|---|
 | make someone an owner or an admin, or invite them as one | they could do the rest themselves |
+| take the role of an owner or an admin from someone | that is who can say no to it |
 | make a key that changes something | it is another agent |
 | change the sign-in rules | everyone gets in by them |
 | open an app to another organization, or turn it on again there | their people get in |
 | accept an app from another organization | its owner learns who your people are |
+| send people who open an app to a host that it did not have, once somebody has the app | whoever has that place can act as them |
+| change someone's address, or start a recovery for them | with the two together, somebody else gets in as them |
+| give an app that more than ten people have another secret, another key for its proxy or only new addresses, or end its front check | nobody can sign in to it until it has been told |
 | take an app or a role in it from the people of another organization | their own admins have not asked for it |
 | change where letters are sent from | that server reads the links in them |
 | keep the audit log for a shorter time | what is older is gone for good |
 | take something from more than ten people | it is hard to undo |
 
-The last one counts all agents of the organization together, over a day. Ten people one at a time are ten people.
+The last one counts all agents of the organization together, over a day. Ten people one at a time are ten people. Whoever has again what was taken does not count.
+
+An app that nobody was ever given can be set up without a yes.
 
 It is the same whether the agent uses the command, the API or a configuration file. A plan waits as a whole when one line of it does.
 
@@ -41,15 +47,18 @@ Everything else is done at once, and `hallkeep audit` names the agent and the pe
 
 The command ends with exit code 9 and prints a link. Nothing was done yet, and nothing has to be sent again: once a person says yes, Hallkeep makes the change itself. `hallkeep approval show <id>` says what has become of it. Over the API the answer is `202` with the same link. A change waits for a day, then it is dropped.
 
+A configuration file waits once. When the agent plans and applies the same file again, the new plan takes the place of the one that waits.
+
 A new key is printed right away, and works once a person has allowed it.
 
 ## What the person sees
 
 The link opens a page that says in plain words who asks, for whom, and what would change. Nobody but a person can answer there, with a sign-in from the last 15 minutes. An agent cannot say yes, for itself or for another.
 
-- Say yes only to what you expect. The agent may have read something that talked it into this. Names on the page were written by others, and stand in quotes.
+- Say yes only to what you expect. The agent may have read something that talked it into this. Names on the page were written by others, and stand in quotes. An agent may rename things, so the page also says where an app leads, how many people have it, and what it was called in the last 30 days.
 - When something has changed since the page was opened, nothing is done, and the page shows what would happen now.
-- Whoever the agent works for cannot say yes as long as someone else could. When nobody else can, they may. They can always say no.
+- Whoever the agent works for may say yes too, when their role is high enough: they could make the change themselves. They can always say no.
+- What another version of Hallkeep wrote down and this one cannot show can only be refused.
 
 People who make one of these changes themselves need nobody's yes, but the same recent sign-in.
 

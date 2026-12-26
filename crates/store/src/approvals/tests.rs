@@ -1302,6 +1302,71 @@ async fn what_nobody_answered_goes_when_its_day_is_over() {
     }
 }
 
+/// What an app is, is told as it is before the change, or it would lead where the change sends people.
+#[test]
+fn where_something_led_is_told_as_it_was() {
+    let id = AppId::new();
+    let app = Mention {
+        id,
+        name: "wiki".to_owned(),
+        title: "Wiki".to_owned(),
+    };
+    let change = |field: &str, from: &str, to: &str| hallkeep_core::Change {
+        field: field.to_owned(),
+        from: from.to_owned(),
+        to: to.to_owned(),
+    };
+    let was = |kind, id, event, now: &[&str]| {
+        let did = Did {
+            events: vec![event],
+            ..Did::default()
+        };
+        let mut at = now.iter().map(|&at| at.to_owned()).collect();
+        as_before(&did, kind, id, &mut at);
+        at.into_iter().collect::<Vec<_>>()
+    };
+    let addresses = change(
+        "oidc.redirect_addresses",
+        "https://wiki.example.com/back",
+        "https://evil.example.com/back https://wiki.example.com/other",
+    );
+    let changed = Event::AppChanged {
+        app: app.clone(),
+        changes: vec![addresses],
+    };
+    let now = ["evil.example.com", "wiki.example.com"];
+    let of = |event: &Event| was(KnownKind::App, id.as_uuid(), event.clone(), &now);
+    assert_eq!(of(&changed), ["wiki.example.com"]);
+    let host = change("host", "wiki.example.com", "evil.example.com");
+    let moved = Event::FrontCheckChanged {
+        app: app.clone(),
+        changes: vec![host],
+    };
+    assert_eq!(of(&moved), ["wiki.example.com"]);
+    let added = |elsewhere| Event::FrontCheckAdded {
+        app: app.clone(),
+        host: "evil.example.com".to_owned(),
+        elsewhere,
+    };
+    assert_eq!(of(&added(true)), ["wiki.example.com"]);
+    assert_eq!(of(&added(false)), now);
+    // Another app is not this one.
+    let other = was(KnownKind::App, Uuid::nil(), changed, &now);
+    assert_eq!(other, now);
+    let member = Named {
+        id: MembershipId::new(),
+        name: "Robin Vega".to_owned(),
+    };
+    let own = member.id.as_uuid();
+    let address = change("address", "old@example.com", "new@example.com");
+    let changed = Event::MemberChanged {
+        member,
+        changes: vec![address],
+    };
+    let at = was(KnownKind::Person, own, changed, &["new@example.com"]);
+    assert_eq!(at, ["old@example.com"]);
+}
+
 /// The guards of an answer, each where nothing else would stop it.
 #[tokio::test]
 async fn an_answer_takes_the_role_and_counts_once() {

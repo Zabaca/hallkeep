@@ -153,6 +153,41 @@ fn with_this_change(did: &Did) -> HashMap<Uuid, Vec<Renamed>> {
     renamed
 }
 
+/// Where an app led and which address a person had before this change, which is told by itself.
+fn as_before(did: &Did, kind: KnownKind, id: Uuid, at: &mut BTreeSet<String>) {
+    for event in did.events.iter().rev() {
+        match event {
+            Event::AppChanged { app, changes } | Event::FrontCheckChanged { app, changes }
+                if kind == KnownKind::App && app.id.as_uuid() == id =>
+            {
+                for new in event.new_hosts() {
+                    at.remove(host_of(new));
+                }
+                let fields = ["oidc.redirect_addresses", "host"];
+                let changed = changes.iter().filter(|one| fields.contains(&&*one.field));
+                let had = changed.flat_map(|one| one.from.split(' '));
+                let had = had.filter(|address| !address.is_empty());
+                at.extend(had.map(|address| host_of(address).to_owned()));
+            }
+            Event::FrontCheckAdded { app, host, .. }
+                if kind == KnownKind::App
+                    && app.id.as_uuid() == id
+                    && !event.new_hosts().is_empty() =>
+            {
+                at.remove(host);
+            }
+            Event::MemberChanged { member, changes }
+                if kind == KnownKind::Person && member.id.as_uuid() == id =>
+            {
+                for one in changes.iter().filter(|one| one.field == "address") {
+                    *at = BTreeSet::from([one.from.clone()]);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// What something had in this field that has `now`: what it had last, and always what it had at first.
 fn before(kind: KnownKind, renamed: &[Renamed], field: &str, now: &str) -> Vec<Before> {
     let is_role = kind == KnownKind::AppRole;
@@ -683,7 +718,8 @@ impl Tx<InOrganization> {
                 KnownKind::App => host_of(address).to_owned(),
                 _ => address.clone(),
             };
-            let at: BTreeSet<String> = at.iter().map(hosts).collect();
+            let mut at: BTreeSet<String> = at.iter().map(hosts).collect();
+            as_before(did, kind, id, &mut at);
             let at: Vec<String> = at.into_iter().collect();
             let renamed = renamed.get(&id).map(Vec::as_slice).unwrap_or_default();
             let field = match kind {

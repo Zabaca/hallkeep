@@ -667,23 +667,26 @@ mod tests {
             "The app \"Empty test page\" leads to \"wiki.example.com\", is open to 214 people here and was called \"Wiki\" until 1 January 1970 (the agent \"office-helper\" changed that)."
         );
         let person = Known {
-            at: vec!["new@example.com".to_owned()],
+            at: vec!["now@example.com".to_owned()],
             was_at: vec![Before {
                 was: "old@example.com".to_owned(),
-                until: None,
+                until: Some(OffsetDateTime::UNIX_EPOCH),
                 by: None,
-                by_agent: true,
+                by_agent: false,
             }],
             before: Vec::new(),
             ..known(KnownKind::Person)
         };
         assert_eq!(
             of(person),
-            "\"Empty test page\" has the address \"new@example.com\" and had the address \"old@example.com\" until this very change."
+            "\"Empty test page\" has the address \"now@example.com\" and had the address \"old@example.com\" until 1 January 1970."
         );
         for kind in [KnownKind::AppRole, KnownKind::Group] {
             assert!(of(known(kind)).contains("was called \"Wiki\" until 1 January 1970"));
         }
+        let mut with_it = known(KnownKind::Group);
+        with_it.before[0].until = None;
+        assert!(of(with_it).contains("was called \"Wiki\" until this very change."));
         // What there is nothing to say of takes no line.
         let plain = Known {
             before: Vec::new(),

@@ -83,7 +83,9 @@ export class Hallkeep {
       this.run(...command);
     } catch (error) {
       const { status, stdout } = error as { status: number; stdout: string };
-      if (status === 9) return linkIn(stdout);
+      // What the change is about can have an address too.
+      const page = /https?:\/\/\S+\/approvals\/\S+/.exec(stdout)?.[0];
+      if (status === 9 && page !== undefined) return page;
       throw error;
     }
     throw new Error(`${command.join(" ")} waited for nobody`);
