@@ -393,6 +393,19 @@ mod tests {
         panic!("they never came into the line");
     }
 
+    /// As much as it may ask for until the first of it has waited too long, and not one more: what is
+    /// too much has to end somewhere.
+    #[test]
+    fn there_is_room_for_all_that_a_caller_may_ask() {
+        let mut may = ASKS.at_once as usize;
+        let mut at = ASKS.every;
+        while at <= PATIENCE / 2 {
+            may += 1;
+            at += ASKS.every;
+        }
+        assert_eq!(MOST_OF_A_CALLER, may);
+    }
+
     /// Whoever goes away in the middle of a change leaves its connection waiting for an answer. If the
     /// next took another one, a single organization would soon have them all.
     #[tokio::test]
