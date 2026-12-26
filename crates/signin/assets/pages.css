@@ -297,6 +297,15 @@ code {
 .other a {
   font-weight: 650;
 }
+.as-link {
+  padding: var(--space-1) 0;
+  border: 0;
+  background: none;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 0.3em;
+  cursor: pointer;
+}
 .digits {
   font-family: var(--font-mono);
   letter-spacing: 0.08em;
@@ -407,6 +416,9 @@ code {
   padding: var(--space-4) 1.125rem;
   border-radius: var(--radius-m);
   background: var(--ground-2);
+}
+.accent .note {
+  background: var(--in-accent);
 }
 .note b {
   display: block;

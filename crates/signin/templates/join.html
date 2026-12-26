@@ -2,7 +2,7 @@
 {% block script %}{% if makes_passkey %}<script src="/assets/{{ frame.assets }}/scripts/passkey.js" defer></script>{% endif %}{% endblock %}
 {% block title %}Join {{ invited.to }}{% endblock %}
 {% block question %}Join {{ invited.to }} as {{ name }}?{% endblock %}
-{% block more %}<p class="lede">This invitation is for <b class="address">{{ invited.address }}</b>.</p>{% endblock %}
+{% block more %}<p class="lede">This invitation is for <b class="address">{{ invited.address }}</b>.{% if code_is_enough %} Whoever reads its mail can get into {{ invited.to }} as you.{% endif %}</p>{% endblock %}
 {% block note %}You have not joined yet. Not for you? Close this page.{% endblock %}
 {% block answer %}
 {% if is_new %}<p class="note" role="alert"><b>Something here is new</b>You have not joined yet, and nothing was changed. Look at the list again.</p>
@@ -16,8 +16,8 @@
 {% else %}<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/join"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="session" value="{{ session }}">
 {% if !asks.is_empty() %}<fieldset class="f choice asked">
 <legend>What of this is yours?</legend>
-<p class="hint">Each of these gets somebody in as you. What you do not tick stops working.</p>
-{% for row in &asks %}<input type="hidden" name="asked-{{ row.key }}" value="yes"><label><input type="checkbox" name="mine-{{ row.key }}" value="yes"><span><b class="address">{{ row.what }}</b><small>{{ row.more }}</small></span></label>
+<p class="hint">Each of these gets somebody in as you. What you do not tick stops working.{% if keeps_passkey %} The passkey you just used stays.{% endif %}</p>
+{% for row in &asks %}<input type="hidden" name="asked-{{ row.key }}" value="yes"><label><input type="checkbox" name="mine-{{ row.key }}" value="yes"{% if row.is_ticked %} checked{% endif %}><span><b class="address">{{ row.what }}</b><small>{{ row.more }}</small></span></label>
 {% endfor %}</fieldset>
 {% endif %}{% if is_elsewhere %}<p class="hint">On your other devices you sign in again.</p>
 {% endif %}<div class="stack"><button class="b yes">{% if signs_in_first %}Sign in again to join{% else %}Join as {{ name }}{% endif %}</button></div></form>

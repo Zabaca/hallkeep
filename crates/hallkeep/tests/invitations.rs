@@ -53,9 +53,11 @@ fn boxes(page: &Page) -> Vec<(String, String)> {
     all
 }
 
-/// The names of the fields that a page sends without being asked, but for its form and its session.
+/// The names of the fields that the first button of a page sends without being asked, but for its form and
+/// its session.
 fn sent_along(page: &Page) -> Vec<String> {
-    let hidden = page.body.split("<input type=\"hidden\" name=\"").skip(1);
+    let first = page.body.split("</form>").next().unwrap();
+    let hidden = first.split("<input type=\"hidden\" name=\"").skip(1);
     let named = hidden.filter_map(|one| Some(one.split_once("\" value=\"yes\"")?.0));
     let named = named.filter(|name| !name.contains('"'));
     named.map(str::to_owned).collect()
@@ -1049,11 +1051,23 @@ async fn no_admin_gets_into_another_organization_by_the_operators_word() {
     let joined = press_join_with(&mut kim, &link, &page, |_| false).await;
     assert_eq!(joined.onward(), "/");
     assert_eq!(server.database.value(verified).await, "0");
-    for (who, place) in [(&mut owner, "northwind-dental"), (&mut sam, "southwind")] {
-        let log = format!("/api/v1/organizations/{place}/audit-log?kind=address_taken_back");
-        let log = who.get(&log).await.json();
-        assert_eq!(log["items"].as_array().unwrap().len(), 1, "{log}");
-    }
+    // Northwind showed it, and reads that they said so. Southwind never did, and learns nothing of it.
+    let log = owner
+        .get(&format!("{HERE}/audit-log?kind=address_given_up"))
+        .await;
+    let log = log.json();
+    assert_eq!(log["items"].as_array().unwrap().len(), 1, "{log}");
+    let said = log["items"][0]["sentence"].as_str().unwrap();
+    assert!(
+        said.ends_with(" said that kim.vega@example.com is not theirs any more."),
+        "{said}"
+    );
+    let there = sam.get("/api/v1/organizations/southwind/audit-log").await;
+    assert!(
+        !there.body.contains("kim.vega@example.com"),
+        "{}",
+        there.body
+    );
 
     // The way that the refusal names.
     let one = person_with(&mut owner, theirs).await;
@@ -1335,18 +1349,100 @@ async fn whoever_joins_at_the_address_that_an_admin_reads_is_asked_about_the_adm
     let (mut thief, mut thiefs) = (server.browser(), Passkey::new());
     let old = json!({ "old": "keep" });
     thief.make(&back, old, &mut thiefs).await.onward();
+    // They call it what everybody's first is called.
+    let ways = thief.get("/ways-in").await;
+    let (before, _) = ways
+        .body
+        .split_once("value=\"Passkey made in recovery\"")
+        .unwrap();
+    let (_, id) = before.rsplit_once("/ways-in/passkeys/").unwrap();
+    let id = id.split_once('/').unwrap().0;
+    let named = [("name", "First passkey")];
+    let name = format!("/ways-in/passkeys/{id}/name");
+    let named = thief.send_in(&name, &ways.form_token(), &named).await;
+    assert_eq!(named.status, 303, "{}", named.body);
 
     let create = ["organization", "create", "Southwind", "--owner", work];
     let link = link_in(&run(&server.database, &create).1).unwrap();
     let page = sam.get(&link).await;
     let asks: Vec<_> = boxes(&page).into_iter().map(|one| one.1).collect();
-    assert_eq!(asks, ["Passkey made in recovery"]);
+    assert_eq!(asks, ["First passkey"]);
+    assert!(
+        page.body.contains("The passkey you just used stays."),
+        "{}",
+        page.body
+    );
+    let gets_in = "Whoever reads its mail can get into Southwind as you.";
+    assert!(!page.body.contains(gets_in), "{}", page.body);
+    let codes = r#"{"methods":["passkey","email_code"],"second_step":false}"#;
+    let codes = format!("UPDATE organizations SET rules = '{codes}' WHERE name = 'southwind'");
+    server.database.run(codes).await;
+    let page = sam.get(&link).await;
+    assert!(page.body.contains(gets_in), "{}", page.body);
     let joined = press_join_with(&mut sam, &link, &page, |_| false).await;
     assert_eq!(joined.onward(), "/");
     assert!(members(&server).await.contains("southwind Sam Ito"));
     assert_eq!(thief.get("/apps").await.status, 303);
     let refused = server.browser().sign_in("/sign-in", &mut thiefs).await;
     assert_eq!(refused.status, 403);
+}
+
+/// They forgot one, and go back. What they ticked is still ticked, and only that. A link cannot tick anything.
+#[tokio::test]
+async fn whoever_goes_back_finds_what_they_ticked() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let two = "INSERT INTO person_emails (id, person_id, address, verified_at)
+        SELECT gen_random_uuid(), p.id, a.address, now()
+        FROM people p, (VALUES ('one@example.com'), ('two@example.com')) a (address)";
+    server.database.run(two).await;
+    let create = ["organization", "create", "Southwind", "--owner", SAM];
+    let link = link_in(&run(&server.database, &create).1).unwrap();
+    let ticked = |page: &Page| {
+        let boxes = page.body.split("<input type=\"checkbox\" ").skip(1);
+        let ticked = boxes.filter(|one| one.split_once('>').unwrap().0.contains(" checked"));
+        ticked
+            .map(|one| {
+                let (_, what) = one.split_once("<b class=\"address\">").unwrap();
+                what.split_once("</b>").unwrap().0.to_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+    let page = owner.get(&link).await;
+    assert_eq!(boxes(&page).len(), 2, "{}", page.body);
+    assert!(ticked(&page).is_empty(), "{}", page.body);
+    // The passkey they used is no row, and no other is either, so nothing is said of it.
+    assert!(!page.body.contains("The passkey you just used"));
+    let mut names = sent_along(&page);
+    let one = boxes(&page)
+        .into_iter()
+        .find(|one| one.1 == "one@example.com");
+    let one = one.unwrap().0;
+    names.push(one.clone());
+    let crafted = owner.get(&format!("{link}?{one}=yes&back=yes")).await;
+    assert!(ticked(&crafted).is_empty(), "{}", crafted.body);
+
+    let stops = press(&mut owner, &link, &page, &names).await;
+    assert!(
+        stops.body.contains("<title>This stops working</title>"),
+        "{}",
+        stops.body
+    );
+    let mut back = sent_along(&stops);
+    back.retain(|name| name != "sure");
+    assert!(stops.body.contains("name=\"back\" value=\"yes\""));
+    back.push("back".to_owned());
+    let again = press(&mut owner, &link, &stops, &back).await;
+    assert_eq!(again.status, 200, "{}", again.body);
+    assert_eq!(ticked(&again), ["one@example.com"]);
+    let left = "SELECT count(verified_at) FROM person_emails";
+    assert_eq!(server.database.value(left).await, "2");
+    // Nor does somebody else's page go back in this browser.
+    let other = [("session", "x"), ("back", "yes")];
+    let other = owner
+        .send_in(&format!("{link}/join"), &page.form_token(), &other)
+        .await;
+    assert_eq!(other.status, 409, "{}", other.body);
 }
 
 /// Somebody who did not tick an address of theirs has no way back to it without a mail server, but for

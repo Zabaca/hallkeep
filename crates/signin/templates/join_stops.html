@@ -1,7 +1,7 @@
 {% extends "door.html" %}
 {% macro same() %}<input type="hidden" name="session" value="{{ session }}">{% for name in &fields %}<input type="hidden" name="{{ name }}" value="yes">{% endfor %}{% endmacro %}
 {% block script %}{% if makes_passkey %}<script src="/assets/{{ frame.assets }}/scripts/passkey.js" defer></script>{% endif %}{% endblock %}
-{% block title %}Join {{ invited.to }}{% endblock %}
+{% block title %}{% if stops.is_empty() %}Make a passkey to join{% else %}This stops working{% endif %}{% endblock %}
 {% block question %}{% if stops.is_empty() %}Make a passkey to join{% else %}This stops working{% endif %}{% endblock %}
 {% block note %}You have not joined {{ invited.to }} yet, and nothing was changed.{% endblock %}
 {% block answer %}
@@ -17,5 +17,6 @@
 </form>
 {% else %}<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/join"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="sure" value="yes">{% call same() %}{% endcall %}
 <div class="stack"><button class="b yes">Go on</button></div></form>
-{% endif %}<p class="other"><a href="{{ frame.issuer }}/invitation/{{ link }}">Back</a></p>
+{% endif %}<form class="other" method="post" action="{{ frame.issuer }}/invitation/{{ link }}/join"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="back" value="yes">{% call same() %}{% endcall %}
+<button class="as-link">Back</button></form>
 {% endblock %}

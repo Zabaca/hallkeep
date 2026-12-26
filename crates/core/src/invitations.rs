@@ -368,9 +368,17 @@ pub struct ToJoin {
     pub belongs_to: Vec<RulesRow>,
     /// Another session of theirs is open, which ends when they join.
     pub signed_in_elsewhere: bool,
+    /// They signed in with a passkey of theirs, which is not asked about.
+    pub used_passkey: bool,
 }
 
 impl ToJoin {
+    /// Whether a code by mail is all it takes to get in there as them. It is sent only to an address that has
+    /// been shown to be theirs, and the page where they show it says so by itself.
+    pub fn code_is_enough(&self) -> bool {
+        self.is_theirs && !self.rules.second_step && self.rules.methods.contains(&Method::EmailCode)
+    }
+
     /// Whether there is something that the page did not show them.
     pub fn is_unseen(&self, keeps: &Keeps) -> bool {
         let mut opens = self.opens.iter();
@@ -738,6 +746,7 @@ mod tests {
                 rules: only_password,
             }],
             signed_in_elsewhere: false,
+            used_passkey: false,
         };
         let but = |lost: &[&Opens]| {
             let all: BTreeSet<_> = joins.opens.iter().map(Opens::key).collect();
@@ -769,6 +778,25 @@ mod tests {
         };
         assert!(!strict.needs_passkey(&but(&[first])));
         assert!(strict.needs_passkey(&but(&[first, &second])));
+        // Whoever reads the mail there gets in alone only where a code is enough, and is sent only to an
+        // address that counts.
+        for (is_theirs, method, second_step, is_enough) in [
+            (true, Method::EmailCode, false, true),
+            (false, Method::EmailCode, false, false),
+            (true, Method::EmailCode, true, false),
+            (true, Method::Password, false, false),
+        ] {
+            let there = ToJoin {
+                is_theirs,
+                rules: rules(&[Method::Passkey, method], second_step),
+                ..joins.clone()
+            };
+            assert_eq!(
+                there.code_is_enough(),
+                is_enough,
+                "{method:?} {second_step}"
+            );
+        }
         // What the page did not show is not theirs, nor are they done with it.
         let none = Keeps::default();
         assert!(joins.is_unseen(&none) && !joins.is_unseen(&but(&[first])));

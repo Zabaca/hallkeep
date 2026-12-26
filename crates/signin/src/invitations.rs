@@ -157,6 +157,10 @@ struct JoinPage {
     /// They signed in too long ago to join without doing so again.
     signs_in_first: bool,
     makes_passkey: bool,
+    /// Whoever reads the mail that comes to the address of the invitation can get in there as them.
+    code_is_enough: bool,
+    /// The passkey that they just used is not among those that they are asked about.
+    keeps_passkey: bool,
     /// They are signed in on another device, where joining signs them out.
     is_elsewhere: bool,
     /// What they are asked about.
@@ -186,6 +190,8 @@ struct Row {
     key: String,
     what: String,
     more: String,
+    /// They have said that it is theirs.
+    is_ticked: bool,
 }
 
 impl Row {
@@ -225,6 +231,7 @@ impl Row {
             key: one.key(),
             what,
             more,
+            is_ticked: false,
         }
     }
 }
@@ -317,10 +324,12 @@ async fn shown<S: Storage>(
     let fresh = who_is_fresh(app, here).await?.ok().map(|(_, full)| full);
     let joins = to_join(app, &invited, session.person, fresh.as_ref()).await?;
     let joins = fresh.map(|_| &joins);
-    show(&join_page(app, here, link, invited, &session, joins).await?)
+    let keeps = Keeps::default();
+    show(&join_page(app, here, link, invited, &session, joins, &keeps).await?)
 }
 
-/// `joins` is None for somebody who has to sign in again first, and is asked then.
+/// `joins` is None for somebody who has to sign in again first, and is asked then. What they ticked before,
+/// `keeps` has.
 async fn join_page<S: Storage>(
     app: &App<S>,
     here: &Here,
@@ -328,13 +337,17 @@ async fn join_page<S: Storage>(
     invited: Invited,
     session: &Session,
     joins: Option<&ToJoin>,
+    keeps: &Keeps,
 ) -> Result<JoinPage, Problem> {
     let home = app.storage.home(session).await;
-    let asks: Vec<_> = joins
-        .iter()
-        .flat_map(|joins| &joins.opens)
-        .map(Row::of)
-        .collect();
+    let opens = joins.iter().flat_map(|joins| &joins.opens);
+    let is_passkey = |one: &Opens| matches!(one, Opens::Passkey(_));
+    let asks_of_passkeys = opens.clone().any(is_passkey);
+    let row = |one: &Opens| Row {
+        is_ticked: keeps.mine.contains(&one.key()),
+        ..Row::of(one)
+    };
+    let asks: Vec<_> = opens.map(row).collect();
     Ok(JoinPage {
         frame: Frame::of(here),
         link,
@@ -345,6 +358,8 @@ async fn join_page<S: Storage>(
         // Whoever is asked about something is told on the next page, once it is known what is left.
         makes_passkey: asks.is_empty()
             && joins.is_some_and(|joins| joins.needs_passkey(&Keeps::default())),
+        code_is_enough: joins.is_some_and(ToJoin::code_is_enough),
+        keeps_passkey: asks_of_passkeys && joins.is_some_and(|joins| joins.used_passkey),
         is_elsewhere: joins.is_some_and(|joins| joins.signed_in_elsewhere),
         asks,
         is_new: false,
@@ -418,6 +433,8 @@ const ASKED: &str = "asked-";
 const MINE: &str = "mine-";
 /// They were told what stops working.
 const SURE: &str = "sure";
+/// They were told so, and want to tick something else.
+const BACK_TO_ALL: &str = "back";
 
 impl Ticked {
     fn keeps(&self) -> Keeps {
@@ -433,6 +450,10 @@ impl Ticked {
 
     fn is_sure(&self) -> bool {
         self.0.contains_key(SURE)
+    }
+
+    fn goes_back(&self) -> bool {
+        self.0.contains_key(BACK_TO_ALL)
     }
 }
 
@@ -487,13 +508,18 @@ async fn join<S: Storage>(
     };
     let joins = to_join(&app, &invited, full.person(), Some(&full)).await?;
     let keeps = sent.ticked.keeps();
-    if joins.is_unseen(&keeps) {
-        let page = join_page(&app, &here, named, invited, &session, Some(&joins)).await?;
-        let page = JoinPage {
-            is_new: true,
-            ..page
+    let (is_new, goes_back) = (joins.is_unseen(&keeps), sent.ticked.goes_back());
+    if is_new || goes_back {
+        // Where something is new they look at all of it again, and nothing is ticked.
+        let keeps = if goes_back { keeps } else { Keeps::default() };
+        let all = Some(&joins);
+        let page = join_page(&app, &here, named, invited, &session, all, &keeps).await?;
+        let status = if goes_back {
+            StatusCode::OK
+        } else {
+            StatusCode::CONFLICT
         };
-        return show_as(StatusCode::CONFLICT, &page);
+        return show_as(status, &JoinPage { is_new, ..page });
     }
     let lost = joins.lost(&keeps);
     let is_address = |one: &&Opens| matches!(one, Opens::Address { .. });

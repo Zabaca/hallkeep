@@ -320,10 +320,14 @@ pub enum Event {
     AddressVouched {
         member: Named<MembershipId>,
     },
-    /// The address does not count as theirs any more. Whoever runs the machine said so, or Hallkeep did when
-    /// they joined another organization and had never given it.
+    /// The address does not count as theirs any more. Whoever runs the machine said so.
     AddressTakenBack {
         member: Named<MembershipId>,
+    },
+    /// They said when they joined another organization that it is not theirs. Only an organization that shows
+    /// it of them is told, and not why they said so.
+    AddressGivenUp {
+        address: String,
     },
     MailSettingsChanged {
         changes: Vec<Change>,
@@ -520,6 +524,7 @@ impl Event {
             // 13
             | Self::InvitationEnded { .. }
             | Self::AddressTakenBack { .. }
+            | Self::AddressGivenUp { .. }
             | Self::MailSettingsRemoved
             // 14
             | Self::SignInRulesChanged { .. }
@@ -637,6 +642,7 @@ impl Event {
         "member_changed",
         "address_vouched",
         "address_taken_back",
+        "address_given_up",
         "mail_settings_changed",
         "mail_settings_removed",
         // 14
@@ -1086,6 +1092,12 @@ mod tests {
                 json!({ "kind": "address_taken_back", "member": robin }),
             ),
             (
+                Event::AddressGivenUp {
+                    address: "robin@example.com".to_owned(),
+                },
+                json!({ "kind": "address_given_up", "address": "robin@example.com" }),
+            ),
+            (
                 Event::MailSettingsChanged { changes: changes() },
                 json!({ "kind": "mail_settings_changed", "changes": changed }),
             ),
@@ -1262,6 +1274,7 @@ mod tests {
             ("recovery_codes_made", json!({})),
             ("recovery_codes_removed", json!({ "why": "recovered" })),
             ("signed_out_elsewhere", json!({})),
+            ("address_given_up", json!({ "address": "a@example.com" })),
             (
                 "invitation_ended",
                 json!({ "invitation": id, "address": "a@example.com" }),

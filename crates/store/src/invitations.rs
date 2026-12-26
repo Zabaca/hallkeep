@@ -9,8 +9,8 @@ use hallkeep_core::{
     InvitedAs, JobId, Keeps, KeyId, KeyLowered, LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute,
     Member, MemberChange, MembershipId, Mention, Named, NewInvitation, NewLink, NewMeans,
     NewPasskey, NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE,
-    OWN_SERVER_GONE, Once, Opens, OrganizationId, Page, Permission, PersonId, ProofRow, Role,
-    SENT_AGAIN_AFTER, Sending, SessionId, Thing, Through, ToJoin, may_invite, still_invites,
+    OWN_SERVER_GONE, Once, Opens, OrganizationId, Page, Permission, PersonId, Place, ProofRow,
+    Role, SENT_AGAIN_AFTER, Sending, SessionId, Thing, Through, ToJoin, may_invite, still_invites,
     within_makers,
 };
 use sqlx::Row;
@@ -357,13 +357,11 @@ impl Invitations for Store {
                 own.add_own_passkey(passkey, now).await?;
             }
             own.gives(&used.address).await?;
-            let is_address = |one: &&&Opens| matches!(one, Opens::Address { .. });
-            let lost_addresses = lost.iter().filter(is_address).count();
-            let elsewhere = if lost_addresses == 0 {
-                Vec::new()
-            } else {
-                own.places().await?
-            };
+            for one in &lost {
+                if let Opens::Address { address, .. } = one {
+                    own.record_given_up(address).await?;
+                }
+            }
             let name = match &used.name {
                 Some(name) => name.clone(),
                 None => own.name().await?,
@@ -381,15 +379,7 @@ impl Invitations for Store {
                 id: membership,
                 name,
             };
-            tx.use_up(&used, member.clone(), now).await?;
-            // Not whom they joined, nor which address it is.
-            for _ in 0..lost_addresses {
-                let event = |member| Event::AddressTakenBack { member };
-                tx.record(Actor::System, &event(member.clone())).await?;
-                let there = elsewhere.iter().cloned();
-                let there = there.map(|(place, member)| (place, event(member)));
-                tx.record_there(&there.collect::<Vec<_>>()).await?;
-            }
+            tx.use_up(&used, member, now).await?;
             Ok((tx, Accepted::Joined))
         });
         match joined.await {
@@ -1199,6 +1189,7 @@ impl Tx<InOrganization> {
                 Some(by) => own.signed_in_elsewhere(by.session()).await?,
                 None => false,
             },
+            used_passkey: shown.iter().any(|proof| proof.passkey.is_some()),
         };
         Ok((own.in_organization(organization).await?, joins))
     }
@@ -1374,20 +1365,29 @@ impl Tx<AsPerson> {
         tx.as_person(person).await
     }
 
-    /// Where they belong now, and as whom.
-    async fn places(&mut self) -> Result<Vec<(OrganizationId, Named<MembershipId>)>> {
-        let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
-            "SELECT organization_id, id, name::text FROM memberships
-            WHERE person_id = $1 AND ended_at IS NULL ORDER BY organization_id",
+    /// Writes down that they said that an address is not theirs: for themselves, and in each organization that
+    /// shows it of them. Any other would only learn from it which address they had.
+    async fn record_given_up(&mut self, address: &str) -> Result<()> {
+        let event = Event::AddressGivenUp {
+            address: address.to_owned(),
+        };
+        self.record(None, None, &event).await?;
+        let shown_by: Vec<(Uuid, Uuid)> = sqlx::query_as(
+            "SELECT organization_id, id FROM memberships WHERE person_id = $1 AND ended_at IS NULL
+                AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\") ORDER BY organization_id",
         )
         .bind(self.person())
+        .bind(address)
         .fetch_all(self.connection())
         .await?;
-        let place = |(organization, id, name)| {
-            let id = MembershipId::from_uuid(id);
-            (OrganizationId::from_uuid(organization), Named { id, name })
-        };
-        Ok(rows.into_iter().map(place).collect())
+        for (organization, membership) in shown_by {
+            let place = Place {
+                organization: OrganizationId::from_uuid(organization),
+                membership: MembershipId::from_uuid(membership),
+            };
+            self.record(Some(place), None, &event).await?;
+        }
+        Ok(())
     }
 
     async fn name(&mut self) -> Result<String> {
@@ -3024,10 +3024,10 @@ mod tests {
             assert_eq!(joined, Ok(Accepted::Joined));
         };
         let log = async || {
-            let sql = "SELECT coalesce(string_agg(concat_ws(' ', o.name, l.actor,
-                    l.details #>> '{member,name}'), ', ' ORDER BY o.name, l.id), '')
-                FROM audit_log l JOIN organizations o ON o.id = l.organization_id
-                WHERE l.kind = 'address_taken_back'";
+            let sql = "SELECT coalesce(string_agg(concat_ws(' ', coalesce(o.name, 'own'), l.actor,
+                    l.details ->> 'address'), ', ' ORDER BY o.name NULLS FIRST, l.id), '')
+                FROM audit_log l LEFT JOIN organizations o ON o.id = l.organization_id
+                WHERE l.kind = 'address_given_up'";
             fixture.database.value(sql).await
         };
 
@@ -3042,7 +3042,8 @@ mod tests {
         join(1, &both[..1]).await;
         assert_eq!(verified(&fixture, "admins-own@example.com").await, "false");
         assert_eq!(verified(&fixture, "member-a@example.com").await, "true");
-        assert_eq!(log().await, "org-a system member, org-b system member-a");
+        // It counted in both, and neither shows it.
+        assert_eq!(log().await, "own person admins-own@example.com");
         // Before the operator's word brings it back at an admin's wish, they read that it was given up.
         let show = "UPDATE memberships SET address = 'admins-own@example.com' WHERE id = ";
         let show = format!("{show}'{}'", a.member.membership);
@@ -3073,8 +3074,8 @@ mod tests {
         assert_eq!(asks(3).await, "member-a@example.com others-own@example.com");
         join(3, &both[..1]).await;
         assert_eq!(verified(&fixture, "others-own@example.com").await, "false");
-        assert_eq!(log().await.matches("org-a").count(), 2);
-        assert_eq!(log().await.matches("org-b").count(), 2);
+        let written = "own person admins-own@example.com, own person others-own@example.com";
+        assert_eq!(log().await, written);
 
         // Nor is it taken along by somebody who has left the one and then joins the other.
         let of_b = format!(
@@ -3190,10 +3191,10 @@ mod tests {
         assert!(!left.contains("another"), "{left}");
         let log = "SELECT string_agg(kind, ' ' ORDER BY kind)
             FROM (SELECT DISTINCT kind FROM audit_log
-                WHERE kind LIKE '%removed' OR kind = 'address_taken_back') l";
+                WHERE kind LIKE '%removed' OR kind = 'address_given_up') l";
         assert_eq!(
             fixture.database.value(log).await,
-            "address_taken_back passkey_removed password_removed recovery_codes_removed second_step_removed"
+            "address_given_up passkey_removed password_removed recovery_codes_removed second_step_removed"
         );
     }
 

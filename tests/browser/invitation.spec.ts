@@ -158,9 +158,11 @@ test("whoever joins ticks what is theirs, and reads what stops working", async (
   await page.getByRole("button", { name: "Join as Robin Vega" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("This stops working");
   await expect(page.getByRole("listitem")).toHaveCount(2);
+  await expect(page).toHaveTitle("This stops working");
   // They forgot one, and go back.
-  await page.getByRole("link", { name: "Back" }).click();
-  await password.check();
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(password).toBeChecked();
+  await expect(laptop).not.toBeChecked();
   await address.check();
   await page.getByRole("button", { name: "Join as Robin Vega" }).click();
   await expect(page.getByRole("listitem")).toHaveCount(1);
@@ -216,6 +218,11 @@ for (const colorScheme of ["light", "dark"] as const) {
       await setUp(hallkeep, page);
       await page.goto(await withMore(hallkeep));
       await fits(page, "for someone who is asked what is theirs");
+      await hallkeep.database`INSERT INTO person_emails (id, person_id, address, verified_at)
+        SELECT gen_random_uuid(), id, 'late@example.com', now() FROM people`;
+      await page.getByRole("button", { name: "Join as Robin Vega" }).click();
+      await expect(page.getByText("Something here is new")).toBeVisible();
+      await fits(page, "something is new");
       await page.getByRole("button", { name: "Join as Robin Vega" }).click();
       await fits(page, "what stops working");
       const long = `${"a-very-long-name".repeat(3)}@${"department.".repeat(5)}example.com`;
