@@ -843,7 +843,7 @@ mod tests {
     use tokio::task::JoinSet;
 
     use super::*;
-    use crate::testing::{Fixture, all_turns, until};
+    use crate::testing::{Fixture, all_turns, open, until};
 
     const NOW: MayTry = MayTry::Now;
 
@@ -889,7 +889,7 @@ mod tests {
 
     /// Another copy of the program, which remembers nothing of what this one was told.
     async fn copy(fixture: &Fixture) -> Store {
-        Store::open(&fixture.database.url()).await.unwrap()
+        open(&fixture.database.url()).await
     }
 
     /// Every turn that there is to count tries, until this is dropped.

@@ -248,7 +248,7 @@ mod tests {
     use tokio::task::JoinSet;
 
     use super::*;
-    use crate::testing::{Fixture, TestDatabase};
+    use crate::testing::{Fixture, TestDatabase, open};
 
     fn row(id: u128, issuer: Uuid, state: &str, since: OffsetDateTime) -> SigningKeyRow {
         SigningKeyRow {
@@ -285,7 +285,7 @@ mod tests {
         // Opened first, so that nothing but the check itself keeps them apart.
         let mut stores = Vec::new();
         for _ in 0..20 {
-            stores.push(Store::open(&database.url()).await.unwrap());
+            stores.push(open(&database.url()).await);
         }
         let together = Arc::new(Barrier::new(stores.len()));
         for (store, ring) in stores.into_iter().zip(0_u8..) {

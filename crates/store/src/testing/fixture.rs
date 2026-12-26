@@ -72,6 +72,38 @@ impl Fixture {
         Self::fill(database, store).await
     }
 
+    /// How many rows of a table were read until now, from end to end or by an index. It ends every
+    /// connection of the store, because only then what it read is sure to be counted, and opens it again.
+    #[cfg(test)]
+    pub(crate) async fn rows_read(&mut self, table: &str) -> usize {
+        let lanes = [
+            &self.store.judging,
+            &self.store.reading,
+            &self.store.changing,
+        ];
+        for pool in lanes
+            .map(|lane| &lane.pool)
+            .into_iter()
+            .chain([&self.store.pool])
+        {
+            pool.close().await;
+        }
+        self.database.pool().close().await;
+        let others = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+            AND backend_type = 'client backend' AND pid <> pg_backend_pid()";
+        super::until("the connections are gone", async || {
+            self.database.value(others).await == "0"
+        })
+        .await;
+        let read = format!(
+            "SELECT coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0)
+            FROM pg_stat_user_tables WHERE relname = '{table}'"
+        );
+        let read = self.database.value(read).await;
+        self.store = super::open(&self.database.url()).await;
+        read.parse().expect("a number")
+    }
+
     /// The same in a database that is already set up.
     pub async fn fill(database: TestDatabase, store: Store) -> Self {
         let mut db = database.superuser().await;
