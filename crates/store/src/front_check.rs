@@ -717,7 +717,7 @@ mod tests {
 
     use super::*;
     use crate::setup;
-    use crate::testing::{Fixture, Member, Side, all_turns, end_membership};
+    use crate::testing::{Fixture, Member, Side, all_turns, end_membership, open};
 
     const COOKIE: [u8; 32] = [7; 32];
 
@@ -1012,7 +1012,7 @@ mod tests {
         let start = OffsetDateTime::now_utc();
         fixture.database.run("DELETE FROM session_presence").await;
         count_writes(&fixture).await;
-        let other = Store::open(&fixture.database.url()).await.unwrap();
+        let other = open(&fixture.database.url()).await;
         // The first time makes the row, and after that it is changed.
         for (minutes, idle, before) in [(5, 5, ""), (8, 5, "session_presence ")] {
             let now = start + Duration::minutes(minutes);

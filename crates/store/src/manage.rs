@@ -971,7 +971,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::changes::Walk;
     use crate::testing::{
-        Fixture, Member as Person, Side, end_membership, keys_after_ending, until,
+        Fixture, Member as Person, Side, end_membership, keys_after_ending, open, until,
     };
 
     const HASH: [u8; 32] = [0xcd; 32];
@@ -1008,7 +1008,7 @@ pub(crate) mod tests {
 
     /// Another copy of the program. In one, changes wait for each other before they are here.
     async fn another(fixture: &Fixture) -> Store {
-        Store::open(&fixture.database.url()).await.unwrap()
+        open(&fixture.database.url()).await
     }
 
     /// The agent `name`, with a key made for it now.
