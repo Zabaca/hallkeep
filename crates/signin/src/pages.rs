@@ -216,8 +216,9 @@ mod tests {
         for template in templates {
             let path = template.unwrap().path();
             let page = std::fs::read_to_string(&path).unwrap();
-            for form in page.split("<form ").skip(1) {
-                let (tag, inside) = form.split_once(">\n").unwrap_or((form, ""));
+            for form in page.split("<form").skip(1) {
+                let (form, _) = form.split_once("</form>").unwrap();
+                let (tag, inside) = form.split_once('>').unwrap();
                 if !tag.contains("data-passkey=") {
                     continue;
                 }
@@ -229,7 +230,10 @@ mod tests {
                 assert_eq!(of("method"), Some("post"), "{path:?}");
                 assert_eq!(of("action"), of("data-steps"), "{path:?}");
                 let token = r#"<input type="hidden" name="form" value="{{ frame.form }}">"#;
-                assert!(inside.starts_with(token), "{path:?}");
+                assert!(inside.contains(token), "{path:?}");
+                // Which says what went wrong.
+                let trouble = r#"{% include "trouble.html" %}"#;
+                assert!(inside.contains(trouble), "{path:?}");
             }
         }
         assert_eq!(found, 6);

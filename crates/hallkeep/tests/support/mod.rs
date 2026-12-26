@@ -263,7 +263,8 @@ pub fn owner() -> Value {
 }
 
 /// What a page says whose button was pressed without its script.
-pub const SCRIPT_LOST: &str = "A part of this page did not load. Press again.";
+pub const SCRIPT_LOST: &str =
+    "A part of this page did not load. Press again. If this stays, try another browser or network.";
 
 pub struct Page {
     pub status: u16,

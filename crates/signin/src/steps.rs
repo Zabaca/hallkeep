@@ -1,7 +1,6 @@
 //! The two steps of using a passkey: Hallkeep asks, and the browser answers. What is needed to check
 //! the answer stays in the database in between, for one use.
 
-use axum::extract::rejection::JsonRejection;
 use axum::extract::{FromRequest, Request};
 use axum::http::StatusCode;
 use axum::http::header::{HeaderValue, SET_COOKIE};
@@ -75,6 +74,15 @@ pub struct Answer<C> {
     pub credential: C,
 }
 
+/// Why nothing was read of what a page sent.
+fn unread(status: StatusCode) -> Problem {
+    if status == StatusCode::PAYLOAD_TOO_LARGE {
+        Problem::TooLong
+    } else {
+        Problem::Unreadable
+    }
+}
+
 impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Sent<T> {
     type Rejection = Problem;
 
@@ -82,13 +90,7 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Sent<T> {
         let here = request.extensions().get::<Here>().cloned();
         let here = here.ok_or(Problem::NotFound)?;
         let sent = Json::<Envelope<T>>::from_request(request, state).await;
-        let Json(sent) = sent.map_err(|rejected: JsonRejection| {
-            if rejected.status() == StatusCode::PAYLOAD_TOO_LARGE {
-                Problem::TooLong
-            } else {
-                Problem::Unreadable
-            }
-        })?;
+        let Json(sent) = sent.map_err(|rejected| unread(rejected.status()))?;
         let here = here.of_form(&sent.form).ok_or(Problem::PageOver)?;
         Ok(Self(here, sent.data))
     }
@@ -112,7 +114,7 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Lost<T> {
         let here = request.extensions().get::<Here>().cloned();
         let here = here.ok_or(Problem::NotFound)?;
         let sent = Form::<Plain<T>>::from_request(request, state).await;
-        let Form(sent) = sent.map_err(|_| Problem::Unreadable)?;
+        let Form(sent) = sent.map_err(|rejected| unread(rejected.status()))?;
         let here = here.of_form(&sent.form).ok_or(Problem::PageOver)?;
         Ok(Self(here, sent.typed))
     }
