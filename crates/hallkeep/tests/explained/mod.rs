@@ -1148,6 +1148,30 @@ async fn an_address_that_is_nearly_right_is_put_beside_the_right_one() {
     }
 }
 
+/// It is held against what is registered now, and not against what was when the app asked.
+#[tokio::test]
+async fn an_address_is_held_against_those_that_are_registered_now() {
+    let mut world = World::new().await;
+    let slash = format!("{}/", world.wiki.redirect);
+    let page = world.asks(&[("redirect_uri", &slash)]).await;
+    let early = reference_in(&page).unwrap();
+    let page = world.does(RequestFault::SignOutAddress).await;
+    let out = reference_in(&page).unwrap();
+    world
+        .run(
+            "UPDATE oidc_connections SET logout_addresses = '{}',
+                redirect_addresses = ARRAY['https://wiki.example.com/new']",
+        )
+        .await;
+    let told = world.helper.explain(&early);
+    let registered = &told.json["compared"]["registered"];
+    assert_eq!(registered, "https://wiki.example.com/new");
+    // Where people go after signing in is not where they go after signing out.
+    let told = world.helper.explain(&out);
+    told.has(&["Wiki has no such address here"]);
+    assert!(!told.said.contains("/new"), "{}", told.said);
+}
+
 /// Its address comes and goes with the front check, and is never put in the list.
 #[tokio::test]
 async fn the_address_of_a_front_check_is_one_that_the_app_has() {
