@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { test as base, expect, type Page } from "@playwright/test";
 import postgres from "postgres";
 import { Device, linkIn, setUpAt } from "./device.ts";
+import { Mailbox } from "./post.ts";
 
 const program = fileURLToPath(new URL("../../target/debug/hallkeep", import.meta.url));
 const server = process.env.HALLKEEP_TEST_DATABASE_URL;
@@ -21,6 +22,7 @@ export class Hallkeep {
     private readonly env: NodeJS.ProcessEnv,
     readonly address: string,
     readonly database: postgres.Sql,
+    readonly mailbox: Mailbox,
   ) {}
 
   static async start(): Promise<Hallkeep> {
@@ -34,15 +36,20 @@ export class Hallkeep {
     url.pathname = `/${name}`;
     const port = await freePort();
     const address = `http://localhost:${port}`;
+    const mailbox = await Mailbox.open();
     const env = {
       ...process.env,
+      HALLKEEP_MAIL_HOST: "127.0.0.1",
+      HALLKEEP_MAIL_PORT: `${mailbox.port}`,
+      HALLKEEP_MAIL_SECURITY: "none",
+      HALLKEEP_MAIL_SENDER: "login@example.com",
       HALLKEEP_DATABASE_URL: url.href,
       HALLKEEP_KEY_RING: ringLine(),
       HALLKEEP_LISTEN: `127.0.0.1:${port}`,
       HALLKEEP_PUBLIC_ADDRESS: address,
     };
     const database = postgres(url.href, { max: 1, connection: { search_path: "hallkeep" } });
-    const hallkeep = new Hallkeep(env, address, database);
+    const hallkeep = new Hallkeep(env, address, database, mailbox);
     await hallkeep.serve();
     return hallkeep;
   }
@@ -89,6 +96,7 @@ export class Hallkeep {
       child.kill();
       await once(child, "exit");
     }
+    this.mailbox.close();
     const name = new URL(this.env.HALLKEEP_DATABASE_URL as string).pathname.slice(1);
     await this.database.end();
     const admin = postgres(server as string, { max: 1 });

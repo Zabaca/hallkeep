@@ -843,6 +843,99 @@ async fn how_one_signs_in_is_changed_only_right_after_signing_in() {
     }
 }
 
+/// Refusal R25: guessing gets slow, and whoever guesses is in nobody's way but their own.
+#[tokio::test]
+async fn whoever_guesses_is_held_back_and_nobody_else() {
+    let mut place = Place::with_a_password().await;
+    place.kim().await;
+    let mut known = place.server.browser();
+    password(&mut known, ROBIN, PASSWORD).await.onward();
+    let mut stranger = place.server.browser();
+    for _ in 0..10 {
+        let page = password(&mut stranger, ROBIN, "not their password").await;
+        assert_eq!(page.status, 403);
+    }
+    // Written another way it is the same address, and another browser is the same network.
+    for address in [ROBIN, "Robin@Example.com"] {
+        let page = password(&mut place.server.browser(), address, PASSWORD).await;
+        assert_eq!(page.status, 429, "{}", page.body);
+        assert!(page.headers.contains_key("retry-after"));
+    }
+    // Robin has a browser that is known, and a passkey, and Kim is another person.
+    assert_eq!(password(&mut known, ROBIN, PASSWORD).await.onward(), "/");
+    let mut robin = place.server.browser();
+    robin.sign_in("/sign-in", &mut place.passkey).await.onward();
+    let kim = password(&mut place.server.browser(), KIM, PASSWORD).await;
+    assert_eq!(kim.onward(), "/");
+}
+
+/// Refusal R25. Beginning again gives nobody new tries at the six digits.
+#[tokio::test]
+async fn tries_at_a_second_step_are_counted_over_every_beginning() {
+    let mut place = Place::with_a_password().await;
+    let (phone, _) = second_step(&mut place.browser).await;
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        let mut thief = place.server.browser();
+        let step = password(&mut thief, ROBIN, PASSWORD).await.onward();
+        for _ in 0..3 {
+            let page = thief.fill_in(&step, &[("code", "000000")]).await;
+            seen.push(page.status);
+        }
+    }
+    assert_eq!(seen, [[403; 10].as_slice(), &[429; 2]].concat());
+    let mut thief = place.server.browser();
+    let step = password(&mut thief, ROBIN, PASSWORD).await.onward();
+    let right = thief.fill_in(&step, &[("code", &phone.shows(1))]).await;
+    assert_eq!(right.status, 429);
+    assert!(!thief.cookies.contains_key(SESSION));
+}
+
+/// What was typed or sent stands in no log, and in the database only as something that does not tell it.
+#[tokio::test]
+async fn no_secret_is_written_down() {
+    let mut place = Place::with_a_password().await;
+    place.rules(ONE_STEP).await;
+    let (_, codes) = second_step(&mut place.browser).await;
+    let mut browser = place.server.browser();
+    password(&mut browser, ROBIN, "a wrong green boat").await;
+    let step = password(&mut browser, ROBIN, PASSWORD).await.onward();
+    browser.fill_in(&step, &[("code", "918273")]).await;
+    asks_for_a_code(&mut browser, ROBIN).await;
+    let digits = digits_in(&place.letter(ROBIN, 0).await);
+    browser.fill_in("/recover", &[("address", ROBIN)]).await;
+    let link = recovery_link_in(&place.letter(ROBIN, 1).await);
+    browser.get(&link).await;
+    place.all_sent().await;
+
+    let log = place.server.logged().await;
+    let mut kept = String::new();
+    for table in [
+        "audit_log",
+        "email_codes",
+        "first_steps",
+        "jobs",
+        "passwords",
+        "recovery_links",
+        "second_steps",
+        "tries",
+    ] {
+        let rows = format!("SELECT coalesce(string_agg(t::text, ' '), '') FROM {table} t");
+        kept.push_str(&place.value(&rows).await);
+    }
+    let token = link.rsplit('/').next().unwrap();
+    for secret in [PASSWORD, "a wrong green boat", token, &codes[0], &codes[9]] {
+        assert!(!log.contains(secret) && !kept.contains(secret), "{secret}");
+    }
+    // Six digits can be part of a time or an id, so only as a word.
+    for secret in ["918273", digits.as_str()] {
+        for text in [&log, &kept] {
+            let mut words = text.split(|c: char| !c.is_ascii_alphanumeric() && c != '.');
+            assert!(!words.any(|word| word == secret), "{secret}");
+        }
+    }
+}
+
 /// How sure one can be that two rows of numbers differ, in standard deviations (Mann and Whitney).
 /// It looks at the order alone, so one slow moment of the machine weighs little.
 fn differ(a: &[f64], b: &[f64]) -> f64 {

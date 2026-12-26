@@ -83,7 +83,7 @@ pub async fn typed<S: Storage>(
         looked.until_told().await;
         let wrong = Wrong {
             title: "That address and that password do not go together",
-            detail: "Check both and try again. If you are not sure of your password, choose another way below.",
+            detail: "Check both and try again. If you are not sure of your password, sign in another way.",
             reference: Some(reference),
         };
         return show_as(StatusCode::FORBIDDEN, &again(None, Some(wrong)));
