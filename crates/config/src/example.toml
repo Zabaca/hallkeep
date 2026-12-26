@@ -17,6 +17,7 @@ idle_minutes = 1440                # Away for longer than this, they sign in aga
 longest_hours = 168                # So long a sign-in counts, however busy they are.
 
 [roles]                            # Who may do what inside Hallkeep. Each list is all who have the role.
+# A new owner is named by the id from "hallkeep person list". For whoever is one, the address will do.
 owner = ["ada@example.com"]
 admin = ["robin@example.com"]
 helper = []

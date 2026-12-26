@@ -654,14 +654,24 @@ impl Tx<AsPerson> {
         person: PersonId,
         owner: OrganizationId,
     ) -> Result<FrontSession> {
+        // Which address an app is told depends on through which organization they signed in to it.
+        let app_session = AppSessionId::from_uuid(row.try_get("app_session_id")?);
+        let through: Option<Uuid> = sqlx::query_scalar(
+            "SELECT organization_id FROM app_sessions WHERE person_id = $1 AND id = $2",
+        )
+        .bind(person.as_uuid())
+        .bind(app_session.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        let through = through.map(OrganizationId::from_uuid);
         Ok(FrontSession {
             person,
             app: AppId::from_uuid(row.try_get("app_id")?),
-            app_session: AppSessionId::from_uuid(row.try_get("app_session_id")?),
+            app_session,
             host: row.try_get("host")?,
             created_at: row.try_get("created_at")?,
             expires_at: row.try_get("expires_at")?,
-            profile: self.profile(owner).await?,
+            profile: self.profile(owner, through).await?,
         })
     }
 }
@@ -1088,10 +1098,14 @@ mod tests {
         assert!(session.is_for(&guarded, now));
         assert_eq!(session.person, a.member.person);
         assert_eq!(session.app_session, a.member.app_session);
-        assert_eq!(
-            session.profile.address.as_deref(),
-            Some("member-a@example.com")
-        );
+        // What the organization shows of them, and only once it is known to be theirs.
+        assert_eq!(session.profile.address, None);
+        let shown = "UPDATE person_emails SET address = 'member@example.com'
+            WHERE address = 'member-a@example.com'";
+        fixture.database.run(shown).await;
+        let (_, session) = find(HOST, COOKIE).await.unwrap();
+        let told = session.unwrap().profile.address;
+        assert_eq!(told.as_deref(), Some("member@example.com"));
         let (other, session) = find("notes.example.com", COOKIE).await.unwrap();
         assert!(!session.unwrap().is_for(&other, now));
 

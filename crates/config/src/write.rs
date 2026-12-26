@@ -113,7 +113,15 @@ struct Writer<'a> {
 
 impl Writer<'_> {
     fn beginning(&self) -> String {
-        "# Written by \"hallkeep export\". Change it, then see what that would do with \"hallkeep plan\".\n# What each setting is: \"hallkeep check --example\".\n".to_owned()
+        let mut beginning = String::from(
+            "# Written by \"hallkeep export\". Change it, then see what that would do with \"hallkeep plan\".\n# What each setting is: \"hallkeep check --example\".\n# Not in it, since no file sets them: people and their invitations, agents and keys, offers to other\n# organizations, and the mail server.\n",
+        );
+        if self.setup.own_mail_server {
+            beginning.push_str(
+                "# This organization has a mail server of its own: \"hallkeep mail show\".\n",
+            );
+        }
+        beginning
     }
 
     fn organization(&self, file: &mut String) {

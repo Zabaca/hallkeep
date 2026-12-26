@@ -8,8 +8,8 @@ use crate::approvals::Approvals;
 use crate::config_files::ConfigFiles;
 use crate::explain::Explain;
 use crate::front_check::FrontCheck;
-use crate::organization::{ItsVersion, Organization};
-use crate::people::People;
+use crate::organization::{ItsVersion, Organization, OrganizationToCreate, SettingsCommand};
+use crate::people::{Membership, People};
 use crate::place::Place;
 use crate::problem::Problem;
 
@@ -17,7 +17,7 @@ use crate::problem::Problem;
 const USUAL_DAYS: u16 = 90;
 const LONGEST_DAYS: u16 = 365;
 
-/// `M` is what `key create --owner` needs at the machine itself. That is for the program to do, since
+/// `M` is what `key create --owner` and `organization create` need at the machine itself. That is for the program to do, since
 /// nothing here reaches the database.
 #[derive(Subcommand)]
 pub enum Command<M: Args> {
@@ -78,7 +78,7 @@ pub enum Command<M: Args> {
     #[command(flatten)]
     People(People),
     #[command(flatten)]
-    Organization(Organization),
+    Organization(Organization<M>),
     #[command(flatten)]
     FrontCheck(FrontCheck),
     #[command(flatten)]
@@ -125,16 +125,31 @@ impl<M: Args> Command<M> {
             _ => None,
         }
     }
+
+    /// Another organization, when that is to be made, which is done at the machine itself too.
+    pub fn organization_to_create(&self) -> Option<Result<&OrganizationToCreate<M>, Problem>> {
+        let Self::Organization(Organization::Settings {
+            place,
+            command: SettingsCommand::Create(create),
+        }) = self
+        else {
+            return None;
+        };
+        Some(place.elsewhere().map_or(Ok(create), |flag| {
+            Err(Problem::usage(
+                "machine_and_server_given",
+                format!(
+                    "An organization is made in the database of the machine this runs on, and {flag} is about a server elsewhere. Nothing was made."
+                ),
+                format!("Leave out {flag}, and run this on the machine that Hallkeep runs on."),
+            ))
+        }))
+    }
 }
 
 impl<M: Args> KeyToCreate<M> {
     fn at_the_machine(&self, place: &Place) -> Result<u16, Problem> {
-        let given = [
-            ("--server", place.server.is_some()),
-            ("--key", place.key.is_some()),
-            ("--profile", place.profile.is_some()),
-        ];
-        if let Some((flag, _)) = given.iter().find(|(_, given)| *given) {
+        if let Some(flag) = place.elsewhere() {
             return Err(Problem::usage(
                 "owner_and_server_given",
                 format!(
@@ -473,7 +488,7 @@ pub enum PersonCommand {
     },
     /// Give a person a role inside Hallkeep, up to your own.
     GiveRole {
-        /// Their email address or id
+        /// Their email address or id. To make an owner, the id
         person: String,
         /// owner, admin, helper, auditor or member
         role: String,
@@ -486,6 +501,8 @@ pub enum PersonCommand {
         /// owner, admin, helper, auditor or member
         role: String,
     },
+    #[command(flatten)]
+    Membership(Membership),
 }
 
 #[derive(Subcommand)]

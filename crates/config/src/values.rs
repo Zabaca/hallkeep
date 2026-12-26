@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 const NAME_LENGTH: usize = 63;
 const TITLE_LENGTH: usize = 200;
+const MAIL_LENGTH: usize = 254;
 const ADDRESS_LENGTH: usize = 2000;
 const LONGEST_HOST: usize = 259;
 /// A network that is wider than this is nearly everybody.
@@ -149,6 +150,37 @@ pub fn title(sent: &str) -> Read<String> {
         return wrong(
             "This has a line break or another character in it that cannot be seen.",
             "Give one line of plain text.",
+        );
+    }
+    Ok(sent.to_owned())
+}
+
+/// An email address. Whether there is such a mailbox, and whose it is, only a letter can show.
+pub fn mail_address(sent: &str) -> Read<String> {
+    const ONE: &str = "Give one address and nothing else, such as robin@example.com.";
+    let host = |host: &str| match Host::parse(host) {
+        Ok(Host::Domain(_)) => !host.starts_with('.') && !host.ends_with('.'),
+        _ => false,
+    };
+    let is_plain = |letter: char| {
+        letter.is_alphanumeric()
+            || letter.is_ascii_punctuation() && !"\"(),:;<>@[\\]".contains(letter)
+    };
+    let fits = sent.split_once('@').is_some_and(|(name, at)| {
+        (1..=64).contains(&name.len())
+            && name.chars().all(is_plain)
+            && !name.starts_with('.')
+            && !name.ends_with('.')
+            && !name.contains("..")
+            && host(at)
+    });
+    if !fits {
+        return wrong("This is not an email address.", ONE);
+    }
+    if sent.len() > MAIL_LENGTH {
+        return wrong(
+            format!("This is longer than {MAIL_LENGTH} characters."),
+            ONE,
         );
     }
     Ok(sent.to_owned())
@@ -416,6 +448,40 @@ mod tests {
             assert!(title(seen).is_ok(), "{seen:?}");
         }
         assert!(title(&"ä".repeat(200)).is_ok());
+    }
+
+    #[test]
+    fn a_letter_can_go_to_an_address() {
+        for good in [
+            "robin@example.com",
+            "robin.vega+home@mail.example.com",
+            "o'neil@example.com",
+            "ro_bin@xn--bcher-kva.example",
+            "Robin@Example.com",
+        ] {
+            assert_eq!(mail_address(good), Ok(good.to_owned()));
+        }
+        for bad in [
+            "",
+            "robin",
+            "@example.com",
+            "robin@",
+            "robin@a@b.example",
+            "robin vega@example.com",
+            "Robin <robin@example.com>",
+            "robin@example.com,other@example.com",
+            "robin@example.com\r\nBcc: other@example.com",
+            "robin@example.com\0",
+            ".robin@example.com",
+            "robin..vega@example.com",
+            "robin@127.0.0.1",
+            "robin@[::1]",
+            "robin@example.com.",
+            &format!("{}@example.com", "a".repeat(65)),
+            &format!("robin@{}example.com", "a.".repeat(130)),
+        ] {
+            assert!(mail_address(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

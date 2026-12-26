@@ -558,14 +558,16 @@ fn did(event: &Event) -> String {
             format!("invited {address} with the role {}", role.as_str())
         }
         Event::InvitationEnded { address, .. } => format!("ended the invitation of {address}"),
-        Event::InvitationAccepted { member, .. } => {
-            format!("accepted an invitation as {}", member.name)
-        }
+        // Whoever did it is who joined.
+        Event::InvitationAccepted { .. } => "accepted an invitation and joined".to_owned(),
         Event::MemberChanged { member, changes } => {
             format!("changed {} of {}", fields(changes), member.name)
         }
         Event::AddressVouched { member } => {
             format!("vouched for the address of {}", member.name)
+        }
+        Event::AddressTakenBack { member } => {
+            format!("took back that the address is {}'s", member.name)
         }
         Event::MailSettingsChanged { changes } => {
             format!("changed {} of the mail settings", fields(changes))

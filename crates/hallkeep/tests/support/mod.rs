@@ -62,6 +62,8 @@ pub struct Server {
     pub base: String,
     /// Where it may reach apps beside public addresses. The apps of the tests are on this machine.
     pub networks: &'static str,
+    /// The port on this machine where its mail server is, if it has one.
+    pub mail: Option<u16>,
     /// How many threads answer requests, in place of one for each processor.
     pub threads: Option<u8>,
     process: Option<Child>,
@@ -104,6 +106,10 @@ impl Drop for Server {
 
 impl Server {
     pub async fn start() -> Self {
+        Self::start_with(None).await
+    }
+
+    pub async fn start_with(mail: Option<u16>) -> Self {
         let database = TestDatabase::ready().await;
         let mut server = Self {
             store: open(&database.url()).await,
@@ -111,6 +117,7 @@ impl Server {
             ring: KeyRing::new_line().unwrap().to_string(),
             base: String::new(),
             networks: "127.0.0.0/8",
+            mail,
             threads: None,
             process: None,
             log: Arc::default(),
@@ -124,6 +131,13 @@ impl Server {
         command
             .env(KeyRing::VARIABLE, &self.ring)
             .env("HALLKEEP_OUTGOING_NETWORKS", self.networks);
+        if let Some(port) = self.mail {
+            command
+                .env("HALLKEEP_MAIL_HOST", "127.0.0.1")
+                .env("HALLKEEP_MAIL_PORT", port.to_string())
+                .env("HALLKEEP_MAIL_SECURITY", "none")
+                .env("HALLKEEP_MAIL_SENDER", "login@example.com");
+        }
         if let Some(threads) = self.threads {
             command.env("TOKIO_WORKER_THREADS", threads.to_string());
         }
@@ -363,9 +377,22 @@ impl Browser {
 
     /// As the script of a page of ours sends it.
     pub async fn post(&mut self, path: &str, body: &Value) -> Page {
+        self.send_json(reqwest::Method::POST, path, body).await
+    }
+
+    pub async fn patch(&mut self, path: &str, body: &Value) -> Page {
+        self.send_json(reqwest::Method::PATCH, path, body).await
+    }
+
+    pub async fn delete(&mut self, path: &str) -> Page {
+        self.send_json(reqwest::Method::DELETE, path, &json!({}))
+            .await
+    }
+
+    async fn send_json(&mut self, method: reqwest::Method, path: &str, body: &Value) -> Page {
         let request = self
             .http
-            .post(format!("{}{path}", self.base))
+            .request(method, format!("{}{path}", self.base))
             .header("origin", ISSUER)
             .header("sec-fetch-site", "same-origin")
             .header("accept", "application/json")

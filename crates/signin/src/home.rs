@@ -124,7 +124,7 @@ fn is_fresh(signed_in_at: OffsetDateTime, now: OffsetDateTime) -> bool {
 }
 
 /// Someone who showed a moment ago all that it takes to be them.
-async fn fresh<S: Storage>(
+pub async fn fresh<S: Storage>(
     app: &App<S>,
     here: &Here,
 ) -> Result<Option<(Session, FullySignedIn)>, Problem> {
@@ -139,28 +139,42 @@ async fn fresh<S: Storage>(
         .map(|full| (session, full)))
 }
 
-pub async fn passkey_page<S: Storage>(
-    State(app): State<App<S>>,
-    Extension(here): Extension<Here>,
-) -> Result<Response, Problem> {
-    if fresh(&app, &here).await?.is_none() {
-        app.may_try(here.attempt(Try::SignInBegun, None)).await?;
+impl<S: Storage> App<S> {
+    /// Sends someone to sign in, and from there to `continue_at`, which finds `data` in the request.
+    pub async fn sign_in_first(
+        &self,
+        here: &Here,
+        continue_at: &str,
+        data: String,
+    ) -> Result<Response, Problem> {
+        self.may_try(here.attempt(Try::SignInBegun, None)).await?;
         let back = PendingRequest {
             app: None,
-            continue_at: "/passkeys/new".to_owned(),
-            data: "{}".to_owned(),
+            continue_at: continue_at.to_owned(),
+            data,
         };
         let now = OffsetDateTime::now_utc();
         let visitor = Visitor {
             browser: here.browser(),
             also: &[],
             from: here.from,
-            person: here.session(&app).await?.map(|session| session.person),
+            person: here.session(self).await?.map(|session| session.person),
         };
-        let kept = app.storage.keep_request(visitor, &back, now);
+        let kept = self.storage.keep_request(visitor, &back, now);
         let id = kept.await.map_err(Problem::stored::<S>)?;
         let sign_in = here.link(&onward("/sign-in", id, None));
-        return Ok(Redirect::to(&sign_in).into_response());
+        Ok(Redirect::to(&sign_in).into_response())
+    }
+}
+
+pub async fn passkey_page<S: Storage>(
+    State(app): State<App<S>>,
+    Extension(here): Extension<Here>,
+) -> Result<Response, Problem> {
+    if fresh(&app, &here).await?.is_none() {
+        return app
+            .sign_in_first(&here, "/passkeys/new", "{}".to_owned())
+            .await;
     }
     show(&PasskeyPage {
         frame: Frame::of(&here),

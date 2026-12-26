@@ -52,6 +52,11 @@ pub fn title(value: &Value) -> Read<String> {
     held(value, values::title)
 }
 
+/// An email address.
+pub fn mail_address(value: &Value) -> Read<String> {
+    held(value, values::mail_address)
+}
+
 /// What another system calls something. It is compared exactly and shown to people.
 pub fn outside_id(value: &Value) -> Read<String> {
     title(value)

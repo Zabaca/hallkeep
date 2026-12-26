@@ -338,7 +338,7 @@ async fn whoever_may_open_the_app_is_let_through_and_the_app_is_told_who_it_is()
     api.ask(Method::POST, "/groups/staff/members", member).await;
     server
         .database
-        .run("UPDATE people SET name = 'Zoë Müller 日本'")
+        .run("UPDATE memberships SET name = 'Zoë Müller 日本'")
         .await;
 
     // Not signed in anywhere yet, on a page that is worth coming back to.

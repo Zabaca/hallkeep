@@ -14,7 +14,7 @@ use crate::description::Shape;
 use crate::fields::{text, wrong};
 use crate::problem::Problem;
 use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, page, search};
-use crate::shown::{List, RoleShown, Short};
+use crate::shown::{ActorShown, List, RoleShown, Short};
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
     vec![
@@ -61,7 +61,8 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Permission::Read,
             Shape::of::<Person>(),
             show,
-        ),
+        )
+        .tells_version(),
     ]
 }
 
@@ -79,6 +80,10 @@ pub struct Person {
     /// What another system calls them.
     #[schema(required = true, example = "e-1042")]
     external_id: Option<String>,
+    /// Goes up with each change of the name or the address. Send it as `If-Match` with a change that
+    /// rests on what you read.
+    #[schema(example = 1)]
+    version: i64,
     /// Inside Hallkeep. What they are in an app is in the access they were given.
     roles: Vec<RoleShown>,
     groups: Vec<Short>,
@@ -89,6 +94,19 @@ pub struct Person {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
     ended_at: Option<OffsetDateTime>,
+    /// The last change of the name or the address, and who made it. Null while they are as they were when
+    /// the person first joined. For whoever left and came back it says who invited them back. An address says who somebody is only as far as you trust whoever wrote it.
+    #[schema(required = true)]
+    changed: Option<PersonLastChanged>,
+}
+
+/// When what somebody is called or shown with was changed last, and by whom.
+#[derive(Serialize, ToSchema)]
+pub struct PersonLastChanged {
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
+    at: OffsetDateTime,
+    by: ActorShown,
 }
 
 impl From<Member> for Person {
@@ -99,18 +117,28 @@ impl From<Member> for Person {
             name: member.name,
             address: member.address,
             external_id: member.external_id,
+            version: member.version,
             roles: member.roles.into_iter().map(RoleShown::from).collect(),
             groups: groups
                 .map(|group| Short::of(group, GroupId::as_uuid))
                 .collect(),
             joined_at: member.created_at,
             ended_at: member.ended_at,
+            changed: member.changed.map(|changed| PersonLastChanged {
+                at: changed.at,
+                by: changed.by.into(),
+            }),
         }
     }
 }
 
 pub fn listed(people: hallkeep_core::Listed<Member>) -> Answer {
     Answer::of(&List::of(people, |one| one.id.as_uuid(), Person::from))
+}
+
+pub fn one(person: Member) -> Answer {
+    let version = person.version;
+    Answer::of(&Person::from(person)).at_version(version)
 }
 
 async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
@@ -154,5 +182,5 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let id = call.id("person", MembershipId::from_uuid, Thing::Person)?;
     let person = call.storage.person(&call.by, id).await.map_err(failed)?;
-    Ok(Answer::of(&Person::from(person)))
+    Ok(one(person))
 }

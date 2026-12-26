@@ -20,7 +20,8 @@ use crate::organization::known_by_id;
 use crate::scope::{InOrganization, Tx};
 
 /// The people whose membership has not ended.
-const PEOPLE: &str = "SELECT m.id, m.name::text, m.address::text, coalesce(h.roles, '{}') AS roles
+const PEOPLE: &str = "SELECT m.id, m.name::text, m.address::text, m.last_ended_at,
+        coalesce(h.roles, '{}') AS roles
     FROM memberships m LEFT JOIN (
         SELECT h.membership_id, array_agg(r.key::text) AS roles
         FROM membership_roles h
@@ -72,6 +73,7 @@ const KEYS: &str = "SELECT k.id, a.id AS agent_id, a.name::text AS agent_name, r
         AND a.ended_at IS NULL AND b.ended_at IS NULL
         AND k.created_at > coalesce(m.last_ended_at, '-infinity')
     ORDER BY k.id";
+const OWN_MAIL: &str = "SELECT FROM mail_settings WHERE organization_id = $1";
 const MARKS: &str = "SELECT kind, object_id, file FROM managed WHERE organization_id = $1";
 
 /// The rows of an organization.
@@ -88,6 +90,7 @@ pub(super) struct Rows {
     access: Vec<PgRow>,
     marks: Vec<PgRow>,
     keys: Vec<PgRow>,
+    own_mail: Vec<PgRow>,
 }
 
 impl Tx<InOrganization> {
@@ -105,6 +108,7 @@ impl Tx<InOrganization> {
             access: self.rows(ACCESS).await?,
             marks: self.rows(MARKS).await?,
             keys: self.rows(KEYS).await?,
+            own_mail: self.rows(OWN_MAIL).await?,
         })
     }
 
@@ -122,6 +126,7 @@ impl Rows {
             apps: self.read_apps()?,
             marks: self.read_marks()?,
             keys: self.keys.iter().map(key).collect::<Result<_>>()?,
+            own_mail_server: !self.own_mail.is_empty(),
             settings: self.settings,
             rules: self.rules,
         })
@@ -224,6 +229,7 @@ fn person(row: &PgRow) -> Result<(MembershipId, PersonThere)> {
             .iter()
             .map(|name| role(name))
             .collect::<Result<_, _>>()?,
+        came_back: row.try_get("last_ended_at")?,
     };
     Ok((MembershipId::from_uuid(row.try_get("id")?), person))
 }

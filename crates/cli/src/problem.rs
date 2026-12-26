@@ -47,6 +47,8 @@ pub struct Problem {
     code: String,
     /// The problem as the server sent it, or as one of ours in the same form.
     said: Value,
+    /// Whether a name and an address were given by flags, and not by themselves.
+    by_flags: bool,
 }
 
 impl Problem {
@@ -55,6 +57,23 @@ impl Problem {
             exit,
             code: code.to_owned(),
             said: json!({ "code": code, "detail": detail.into(), "fix": fix.into() }),
+            by_flags: false,
+        }
+    }
+
+    /// Of a command that takes a name and an address as `--name` and `--address`.
+    pub(crate) fn by_flags(self) -> Self {
+        Self {
+            by_flags: true,
+            ..self
+        }
+    }
+
+    /// How a field of the API was given to the command.
+    fn place(&self, field: &str) -> String {
+        match field {
+            "name" | "address" if self.by_flags => format!("--{field}"),
+            other => given(other),
         }
     }
 
@@ -114,7 +133,12 @@ impl Problem {
             (_, 429 | 503) => Exit::Later,
             _ => Exit::Failed,
         };
-        Some(Self { exit, code, said })
+        Some(Self {
+            exit,
+            code,
+            said,
+            by_flags: false,
+        })
     }
 
     pub fn code(&self) -> &str {
@@ -165,14 +189,14 @@ impl fmt::Display for Problem {
                 self.text("fix")
             )?,
             [only] => {
-                let place = given(&text(only, "field"));
+                let place = self.place(&text(only, "field"));
                 let (detail, fix) = (text(only, "detail"), fix_of(only));
                 write!(f, "{place}: {detail} [{code}]\n  {fix}")?;
             }
             several => {
                 write!(f, "{} [{code}]", self.text("detail"))?;
                 for one in several {
-                    let place = given(&text(one, "field"));
+                    let place = self.place(&text(one, "field"));
                     let (detail, fix) = (text(one, "detail"), fix_of(one));
                     write!(f, "\n  {place}: {detail} {fix}")?;
                 }
@@ -215,6 +239,15 @@ fn given(field: &str) -> String {
         "oidc.tell_sign_out_address" => "--tell-sign-out",
         "launch_address" => "--launch",
         "host" => "--host",
+        "address" => "The address",
+        "groups" => "--group",
+        "send" => "--by-hand",
+        "port" => "--port",
+        "security" => "--security",
+        "login" => "--login",
+        "password" => "--password-file",
+        "sender" => "--sender",
+        "sender_name" => "--sender-name",
         "proxy_networks" => "--network",
         "expires_in_days" => "--days",
         "to" => "--to",
@@ -227,7 +260,7 @@ fn given(field: &str) -> String {
         "Idempotency-Key" => "--idempotency-key",
         "If-Match" => "--if-version",
         "app" | "group" | "person" | "role" | "kind" | "actor" | "about" | "from" | "until"
-        | "reference" | "search" | "address" => return format!("--{name}"),
+        | "reference" | "search" | "state" => return format!("--{name}"),
         other => other,
     };
     match number {
@@ -255,6 +288,8 @@ pub(crate) fn with_commands(text: &str) -> String {
     {
         return format!("{before}--if-version {version}{after}");
     }
+    let text = text.replace("\"send\": false", "\"--by-hand\"");
+    let text = text.replace("\"login\": null", "--login \"\"");
     let parts: Vec<_> = text
         .split('"')
         .map(|part| command_for(part).unwrap_or_else(|| part.to_owned()))
@@ -274,7 +309,17 @@ fn command_for(request: &str) -> Option<String> {
     }
     if matches!(
         request,
-        "methods" | "second_step" | "idle_minutes" | "longest_hours" | "external_id"
+        "methods"
+            | "second_step"
+            | "idle_minutes"
+            | "longest_hours"
+            | "external_id"
+            | "host"
+            | "port"
+            | "security"
+            | "login"
+            | "password"
+            | "sender"
     ) {
         return Some(given(request));
     }
@@ -286,11 +331,21 @@ fn command_for(request: &str) -> Option<String> {
     let parts: Vec<_> = path.split('/').collect();
     Some(match (method, parts.as_slice()) {
         ("GET", ["people"]) => "hallkeep person list".to_owned(),
+        ("GET", ["invitations"]) => "hallkeep invitation list".to_owned(),
+        ("GET", ["invitations?state=open"]) => "hallkeep invitation list --state open".to_owned(),
+        ("GET", ["invitations", id]) => format!("hallkeep invitation show {id}"),
+        ("POST", ["invitations", id, "send-again"]) => {
+            format!("hallkeep invitation send-again {id}")
+        }
+        ("GET", ["mail"]) => "hallkeep mail show".to_owned(),
+        ("PATCH", ["mail"]) => "hallkeep mail change".to_owned(),
         ("GET", ["groups"]) => "hallkeep group list".to_owned(),
         ("GET", ["groups", group, "members"]) => format!("hallkeep group show {group}"),
         ("GET", ["apps"]) => "hallkeep app list".to_owned(),
         ("GET", ["access"]) => "hallkeep access list".to_owned(),
         ("GET", ["people", person]) => format!("hallkeep person show {person}"),
+        ("POST", ["people", person, "roles"]) => format!("hallkeep person give-role {person}"),
+        ("DELETE", ["people", "{person}"]) => "hallkeep person end PERSON".to_owned(),
         ("PATCH", ["apps", app]) => format!("hallkeep app change {app}"),
         ("GET", ["rules"]) => "hallkeep rules show".to_owned(),
         ("PATCH", ["rules"]) => "hallkeep rules change".to_owned(),
@@ -341,6 +396,22 @@ mod tests {
             (
                 "Send \"idle_minutes\" with a value that can be met.",
                 "Send \"--idle-minutes\" with a value that can be met.",
+            ),
+            (
+                "Pass it on with \"send\": false, or send \"login\": null and \"password\".",
+                "Pass it on with \"--by-hand\", or send --login \"\" and \"--password-file\".",
+            ),
+            (
+                "Use \"POST /api/v1/organizations/northwind/people/0193/roles\" and the role owner.",
+                "Use \"hallkeep person give-role 0193\" and the role owner.",
+            ),
+            (
+                "Use \"POST /api/v1/organizations/northwind/invitations/0193/send-again\".",
+                "Use \"hallkeep invitation send-again 0193\".",
+            ),
+            (
+                "\"GET /api/v1/organizations/northwind/invitations?state=open\" lists them.",
+                "\"hallkeep invitation list --state open\" lists them.",
             ),
             ("\"GET /api/v1/unheard-of\"", "\"GET /api/v1/unheard-of\""),
             (
