@@ -332,6 +332,14 @@ impl World {
         }
     }
 
+    /// How an app was set before says nothing of whether it is set right now.
+    fn is_set_anew(&self) {
+        for title in ["Pages", "Wiki"] {
+            let line = format!("hallkeep app change wiki --title {title}");
+            self.helper.good(&line);
+        }
+    }
+
     async fn signs_out(&mut self, changes: &[(&str, &str)]) -> Page {
         let mut elsewhere = self.elsewhere().await;
         let tokens = self.wiki.open(&self.server, &mut elsewhere).await;
@@ -464,6 +472,9 @@ async fn each_fault_of_an_app_is_explained_and_the_fix_mends_it() {
     for why in RequestFault::ALL {
         println!("== {}", why.code());
         let (who, is_typed, says) = expected(why);
+        if is_typed {
+            world.is_set_anew();
+        }
         let page = world.does(why).await;
         let reference = reference_in(&page).unwrap_or_else(|| panic!("{why:?}: {}", page.body));
         if why == RequestFault::AppUnknown {
@@ -1170,51 +1181,106 @@ async fn what_a_stranger_sent_is_not_said_of_robin() {
     assert_eq!(told.json["person"], Value::Null);
 }
 
-/// What makes an app less safe, or stops it, is no way to mend what works. Said by reference as well,
-/// where somebody else may have sent the request.
+/// What makes an app less safe, or stops it, is no way to mend what works, whether it worked before or
+/// after, and whoever's browser it was.
 #[tokio::test]
 async fn nothing_is_to_be_changed_about_an_app_that_works() {
     let mut world = World::new().await;
     for (why, shown) in [
-        (RequestFault::PkceMissing, "with PKCE since"),
-        (RequestFault::AppNotProven, "the right secret since"),
+        (RequestFault::PkceMissing, "with PKCE, last at"),
+        (RequestFault::AppNotProven, "the right secret, last at"),
         (RequestFault::RedirectAddress, "with an address that it has"),
     ] {
+        world.is_set_anew();
         let reference = reference_in(&world.does(why).await).unwrap();
         let before = world.helper.explain(&reference);
-        assert!(!before.commands().is_empty(), "{}", before.said);
+        assert_eq!(before.commands().len(), 1, "{}", before.said);
+        // With what it can be a mistake to type.
+        before.has(
+            &["it need not be", "Before you change anything"].map(|part| {
+                if why == RequestFault::AppNotProven || part.starts_with("Before") {
+                    part
+                } else {
+                    "a link on any page can ask for this in its name"
+                }
+            }),
+        );
         world.tokens().await;
-        let after = world.helper.explain(&reference);
-        assert_eq!(after.commands(), [""; 0], "{}", after.said);
-        assert_eq!(after.who_mends(), "app_keeper");
-        after.has(&["There is nothing to change here", shown]);
+        let again = reference_in(&world.does(why).await).unwrap();
+        for reference in [&reference, &again] {
+            let after = world.helper.explain(reference);
+            assert_eq!(after.commands(), [""; 0], "{}", after.said);
+            assert_eq!(after.who_mends(), "app_keeper");
+            after.has(&[
+                "Robin Vega got into Wiki, last at",
+                "and not with this request",
+                "There is nothing to change here",
+                shown,
+            ]);
+        }
+        let asked = world.helper.explain(ROBIN);
+        assert_eq!(asked.code(), why.code());
+        assert_eq!(asked.commands(), [""; 0], "{}", asked.said);
     }
-    // One that got people in before is said to have.
+    let page = world.does(RequestFault::Scope).await;
+    let told = world.helper.explain(&reference_in(&page).unwrap());
+    told.has(&["Wiki gets people in as it is set now"]);
+}
+
+#[tokio::test]
+async fn an_app_works_as_long_as_it_is_set_so_and_came_for_its_tokens() {
+    let mut world = World::new().await;
     let mut stranger = world.server.browser();
     let without = [("code_challenge", ""), ("code_challenge_method", "")];
     let page = stranger.get(&world.wiki.asking(&without)).await;
-    let told = world.helper.explain(&reference_in(&page).unwrap());
-    told.has(&[
-        "Wiki got people in before it",
-        "Before you change anything",
-        "takes away what protects",
-    ]);
-    // Set in another way since, it says nothing that it worked before that.
-    world.tokens().await;
-    let is_offered = |world: &World| {
-        let told = world.helper.explain(&reference_in(&page).unwrap());
-        !told.commands().is_empty()
-    };
-    assert!(!is_offered(&world));
-    world.helper.good("hallkeep app change wiki --title Pages");
-    assert!(is_offered(&world));
-    world.helper.good("hallkeep app change wiki --title Wiki");
+    let reference = reference_in(&page).unwrap();
+    let works = |world: &World| world.helper.explain(&reference).commands().is_empty();
     // A code that was given and then found wrong is no time at which it worked.
     let code = world.code().await;
-    let other = [("code_verifier", "x".repeat(43))];
-    let other = other.each_ref().map(|(name, one)| (*name, one.as_str()));
-    assert_eq!(world.exchange(&code, &other).await.status, 400);
-    assert!(is_offered(&world));
+    let other = VERIFIER.to_lowercase();
+    let page = world.exchange(&code, &[("code_verifier", &other)]).await;
+    assert_eq!(page.status, 400);
+    assert!(!works(&world));
+    world.tokens().await;
+    assert!(works(&world));
+    // What nobody fetches hides nothing, however much there is of it.
+    for _ in 0..30 {
+        world.code().await;
+    }
+    assert!(works(&world));
+    // The used code goes long before the sign-in does.
+    world
+        .run(
+            "SET session_replication_role = replica;
+            UPDATE app_sessions SET created_at = created_at - interval '3 hours'",
+        )
+        .await;
+    world
+        .run(
+            "SET session_replication_role = replica;
+            DELETE FROM auth_codes WHERE used_at IS NOT NULL",
+        )
+        .await;
+    assert!(works(&world));
+    // Set in another way since, it says nothing that it worked before that.
+    world.is_set_anew();
+    assert!(!works(&world));
+}
+
+#[tokio::test]
+async fn a_link_on_another_site_has_no_command_printed_without_a_warning() {
+    let mut world = World::new().await;
+    world.tokens().await;
+    let without = [("code_challenge", ""), ("code_challenge_method", "")];
+    let link = world.wiki.asking(&without);
+    world.browser.get(&link).await;
+    let told = world.helper.explain(ROBIN);
+    let offers = !told.json["fix"]["requests"].as_array().unwrap().is_empty();
+    let notes = told.json["notes"].as_array().unwrap();
+    assert!(!offers || !notes.is_empty(), "{}\n{}", told.said, told.json);
+    assert!(!offers, "{}", told.said);
+    let codes: Vec<_> = notes.iter().map(|note| &note["code"]).collect();
+    assert!(codes.contains(&&json!("sender_not_known")), "{}", told.said);
 }
 
 #[tokio::test]
@@ -1478,6 +1544,50 @@ async fn the_owner_is_not_told_who_could_only_come_through_another_organization(
     }
 }
 
+/// Somebody chose through which organization they come, and then the app was set in another way.
+#[tokio::test]
+async fn whoever_chose_an_organization_is_told_to_that_one() {
+    let mut world = World::new().await;
+    let south = second_organization(&world.server, &world.wiki).await;
+    let own = world.own_organization().await;
+    let set = async |world: &World, how: &str| {
+        let id = &world.wiki.client_id;
+        let sql = format!("UPDATE oidc_connections SET {how} WHERE client_id = '{id}'");
+        world.run(&sql).await;
+    };
+    let without = [("code_challenge", ""), ("code_challenge_method", "")];
+    for (chosen, other) in [(&south, &own), (&own, &south)] {
+        for (before, after) in [
+            ("pkce_required = false", "pkce_required = true"),
+            (
+                "pkce_required = false",
+                "redirect_addresses = ARRAY['https://wiki.example.com/new']",
+            ),
+        ] {
+            set(&world, before).await;
+            let to = world
+                .browser
+                .get(&world.wiki.asking(&without))
+                .await
+                .onward();
+            set(&world, after).await;
+            let page = world.browser.get(&format!("{to}&through={chosen}")).await;
+            let reference = reference_in(&page).unwrap();
+            let named = |organization: &str| {
+                format!(
+                    "SELECT count(*) FROM audit_log WHERE reference = '{reference}'
+                    AND actor_id IS NOT NULL AND organization_id = '{organization}'"
+                )
+            };
+            let database = &world.server.database;
+            assert_eq!(database.value(named(chosen)).await, "1", "{after}");
+            assert_eq!(database.value(named(other)).await, "0", "{after}");
+            let right = format!("redirect_addresses = ARRAY['{}']", world.wiki.redirect);
+            set(&world, &right).await;
+        }
+    }
+}
+
 /// An app that has its two values the wrong way round sends its secret as the client_id.
 #[tokio::test]
 async fn a_secret_in_the_place_of_the_client_id_is_not_kept() {
@@ -1494,6 +1604,27 @@ async fn a_secret_in_the_place_of_the_client_id_is_not_kept() {
     assert_eq!(browser.send_form("/oauth/token", &form).await.status, 401);
     let kept = "SELECT count(*) FROM audit_log WHERE details ->> 'why' = 'app_unknown'";
     assert_eq!(world.server.database.value(kept).await, "3");
+    // Nor in any other place that it does not belong in.
+    for name in [
+        "response_type",
+        "response_mode",
+        "scope",
+        "prompt",
+        "code_challenge_method",
+    ] {
+        browser
+            .get(&world.wiki.asking(&[(name, "a wrong one")]))
+            .await;
+    }
+    let grant = [
+        ("grant_type", "a wrong one"),
+        ("client_id", world.wiki.client_id.as_str()),
+        ("client_secret", world.wiki.secret.as_deref().unwrap()),
+    ];
+    assert_eq!(browser.send_form("/oauth/token", &grant).await.status, 400);
+    let kept =
+        "SELECT count(*) FROM audit_log WHERE details ->> 'sent' LIKE '%(unknown, 5 characters)%'";
+    assert_eq!(world.server.database.value(kept).await, "5");
     nothing_secret_is_kept(&world).await;
 }
 

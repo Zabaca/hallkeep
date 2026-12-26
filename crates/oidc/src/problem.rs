@@ -11,7 +11,7 @@ use serde::Serialize;
 use time::Duration;
 use uuid::Uuid;
 
-use crate::parameters::{cleaned, cleaned_address, cleaned_client_id};
+use crate::parameters::{cleaned, cleaned_address, cleaned_client_id, known_words};
 
 /// What is wrong with what an app sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,7 +48,13 @@ impl Wrong {
         Self::new(RequestFault::Unreadable, "invalid_request", detail)
     }
 
-    /// What was wrong, for the audit log only.
+    /// What an app sent, for the audit log only: the words of it that are among these.
+    pub fn sent_words(self, sent: &str, known: &[&str]) -> Self {
+        self.sent(&known_words(sent, known))
+    }
+
+    /// What was wrong, in words of our own, for the audit log only. What an app sent goes through
+    /// [`Self::sent_words`], [`Self::sent_client_id`] or [`Self::instead_of`].
     pub fn sent(self, sent: &str) -> Self {
         Self {
             sent: Some(cleaned(sent).into()),

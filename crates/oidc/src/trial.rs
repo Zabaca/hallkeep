@@ -27,7 +27,7 @@ use crate::claims::{how, tell, tell_in_id_token};
 use crate::parameters::Parameters;
 use crate::problem::{Failed, PageProblem, Wrong};
 use crate::redirect::is_allowed;
-use crate::wanted::Wanted;
+use crate::wanted::{HINT, Wanted};
 use crate::{App, Pages, Storage, TRIED};
 
 /// Says that the other parameters are what the app sent, and that what is not there was missing. Without
@@ -165,18 +165,30 @@ fn read(sent: &Parameters, app: &ConnectedApp) -> Result<(Wanted, String), Wrong
     Ok((Wanted::read(sent, app)?, address.to_owned()))
 }
 
-/// What is kept of it. A parameter that could not be read is kept as one that still cannot be: twice.
-fn written(sent: &Parameters) -> String {
+/// What is kept of it, or None when that is too long. A parameter that could not be read is kept as one
+/// that still cannot be: twice. An ID token says who somebody is and is not looked at here, so of that
+/// it is kept only that there was one.
+fn written(sent: &Parameters) -> Option<String> {
     let mut query = form_urlencoded::Serializer::new(String::new());
+    let mut left_out = 0;
     for name in PARAMETERS {
-        if let Some(value) = sent.get(name) {
-            query.append_pair(name, value);
+        match sent.get(name) {
+            Some(hint) if *name == HINT => {
+                left_out = hint.len();
+                query.append_pair(name, "left out");
+            }
+            Some(value) => {
+                query.append_pair(name, value);
+            }
+            None => {}
         }
     }
     for name in sent.faulty() {
         query.append_pair(name, "twice").append_pair(name, "twice");
     }
-    query.finish()
+    let query = query.finish();
+    // One that is itself too long is not passed over either.
+    (query.len() + left_out <= LONGEST_KEPT).then_some(query)
 }
 
 /// As someone reads it, by its name.
@@ -216,11 +228,10 @@ impl<S: Storage, P: Pages> App<S, P> {
         from: Option<CameFrom>,
         sent: &Parameters,
     ) -> Result<Response, PageProblem> {
-        let query = written(sent);
-        // No app sends as much. After signing in, the link can be opened again.
-        if query.len() > LONGEST_KEPT {
+        // Few apps send as much. After signing in, the link can be opened again.
+        let Some(query) = written(sent) else {
             return redirect(&format!("{issuer}/sign-in"));
-        }
+        };
         let request = PendingRequest {
             app: None,
             continue_at: TRIED.to_owned(),
@@ -309,6 +320,19 @@ mod tests {
     }
 
     #[test]
+    fn an_id_token_is_not_kept() {
+        let kept = |length: usize| {
+            let sent = format!("client_id=a&id_token_hint={}", "x".repeat(length));
+            written(&Parameters::read(sent.as_bytes(), PARAMETERS))
+        };
+        let kept_of = "client_id=a&id_token_hint=left+out";
+        assert_eq!(kept(100).as_deref(), Some(kept_of));
+        let longest = LONGEST_KEPT - kept_of.len();
+        assert!(kept(longest).is_some());
+        assert_eq!(kept(longest + 1), None);
+    }
+
+    #[test]
     fn what_was_wrong_is_wrong_after_signing_in() {
         for sent in [
             "client_id=a&as_sent=true",
@@ -317,7 +341,7 @@ mod tests {
             "client_id=a&scope=openid+email&redirect_uri=https%3A%2F%2Fa.example.com%2F%3Fb%3D%26",
         ] {
             let read = |sent: &str| Parameters::read(sent.as_bytes(), PARAMETERS);
-            let (before, after) = (read(sent), read(&written(&read(sent))));
+            let (before, after) = (read(sent), read(&written(&read(sent)).unwrap()));
             assert_eq!(before.whole().is_ok(), after.whole().is_ok(), "{sent}");
             for name in PARAMETERS {
                 assert_eq!(before.get(name), after.get(name), "{sent}");

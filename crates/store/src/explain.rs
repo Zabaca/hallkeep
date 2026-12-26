@@ -29,8 +29,15 @@ const KINDS: &str = "('app_opened', 'app_refused', 'app_request_refused', 'refre
 /// says that they cannot get in, and an app that is asked a million times costs no more.
 const LOOKED_AT: u32 = 1000;
 
-/// How many of the last sign-ins to an app are looked at for one that it came for.
-const LAST_OPENED: u32 = 20;
+/// How many sign-ins to an app are looked through at most for the last that it came for. It is nearly
+/// always the first of them.
+const LOOKED_THROUGH: u32 = 10_000;
+
+/// Whether an app came for a sign-in `s` with its code `c`. A sign-in without a code was fetched, since
+/// one that was not keeps its code. Once it has ended that is not known: its end uses the code up too.
+const WAS_FETCHED: &str =
+    "(c.used_at IS NOT NULL AND (s.ended_at IS NULL OR c.used_at < s.ended_at)
+    OR c.hash IS NULL AND s.ended_at IS NULL)";
 
 /// A sign-in that no app came for is removed an hour after the time for it (`EXPIRED`), and any other
 /// stays for at least a day after its end. So one that is gone sooner than this was never fetched.
@@ -247,6 +254,10 @@ impl Tx<InOrganization> {
             Some(app) if matches!(app.state, AppState::Own(_)) => self.works(app.name.id).await?,
             _ => None,
         };
+        let got_in = match (&app, &person) {
+            (Some(app), Some(person)) => self.got_in(person.id, app.name.id).await?,
+            _ => None,
+        };
         let attempt = match entry {
             Some(entry) => Some(self.attempted(entry, now).await?),
             None => None,
@@ -261,6 +272,7 @@ impl Tx<InOrganization> {
             opens,
             of_nobody: None,
             works,
+            got_in,
         })
     }
 
@@ -283,35 +295,26 @@ impl Tx<InOrganization> {
     }
 
     /// When the app last came for tokens and got them, as it is set now: what it was set to before says
-    /// nothing of whether it would get them again. A code that was used and then found to be wrong in
-    /// another way is no such time either: that ended the sign-in, and is in the log.
+    /// nothing of whether it would get them again.
     async fn works(&mut self, app: AppId) -> Result<Option<OffsetDateTime>> {
-        let faults = RequestFault::ALL.into_iter();
-        let faults = faults.filter(|why| why.step(Some(AskedAt::Token)) == Step::Fetched);
-        let faults: Vec<_> = faults.map(RequestFault::code).collect();
-        // Along the index of the kind, which nobody fills who is not let in.
-        let sql = format!(
-            "SELECT max(c.used_at) FROM (
-                SELECT l.details ->> 'sign_in' AS sid FROM (
-                    SELECT l.id, l.at, l.details FROM audit_log l
-                    WHERE l.organization_id = $1 AND l.kind = 'app_opened'
-                    ORDER BY l.at DESC, l.id DESC LIMIT {LOOKED_AT}) l
-                WHERE l.details -> 'app' ->> 'id' = $2
-                ORDER BY l.at DESC, l.id DESC LIMIT {LAST_OPENED}) o
-            JOIN app_sessions s ON s.sid = o.sid::uuid AND s.organization_id = $1
-            JOIN auth_codes c ON c.app_session_id = s.id
-            WHERE (s.ended_at IS NULL OR c.used_at < s.ended_at)
-                AND NOT EXISTS (
-                    SELECT FROM audit_log_about r JOIN audit_log l ON l.id = r.entry_id
-                    WHERE r.organization_id = $1 AND r.about = s.sid AND l.organization_id = $1
-                        AND l.kind = 'app_request_refused' AND l.details ->> 'why' = ANY($3))"
+        // A used code tells it, and goes an hour or more after it was given. Those for which nobody came
+        // go no sooner, with their sign-in. So the sign-ins from before that which nobody ended are looked
+        // for as well, and what somebody opens and never fetches hides nothing.
+        let by_code = format!(
+            "SELECT app_session_id AS id, hash FROM auth_codes
+            WHERE organization_id = $1 AND app_id = $2 AND used_at IS NOT NULL
+            ORDER BY used_at DESC LIMIT {LOOKED_THROUGH}"
         );
-        let last: Option<OffsetDateTime> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
-            .bind(self.organization())
-            .bind(app.to_string())
-            .bind(faults)
-            .fetch_one(self.connection())
-            .await?;
+        let by_sign_in = format!(
+            "SELECT id, NULL::sha256 AS hash FROM app_sessions
+            WHERE organization_id = $1 AND app_id = $2 AND ended_at IS NULL
+                AND created_at < now() - interval '1 hour'
+            ORDER BY created_at DESC LIMIT {LOOKED_THROUGH}"
+        );
+        let mut last = None;
+        for (among, newest) in [(by_code, "c.used_at"), (by_sign_in, "s.created_at")] {
+            last = last.max(self.last_fetched(&among, newest, app.as_uuid()).await?);
+        }
         let Some(last) = last else {
             return Ok(None);
         };
@@ -322,6 +325,53 @@ impl Tx<InOrganization> {
             }
         }
         Ok(Some(last))
+    }
+
+    /// When an app last came for the tokens of a sign-in of this person to it and got them.
+    async fn got_in(&mut self, person: MembershipId, app: AppId) -> Result<Option<OffsetDateTime>> {
+        let app = app.as_uuid();
+        // Their ids are in the order in which they were made.
+        let theirs = format!(
+            "SELECT id, NULL::sha256 AS hash FROM app_sessions
+            WHERE organization_id = $1 AND app_id = '{app}'
+                AND person_id = (SELECT person_id FROM memberships WHERE id = $2)
+            ORDER BY id DESC LIMIT {LOOKED_AT}"
+        );
+        self.last_fetched(&theirs, "s.id", person.as_uuid()).await
+    }
+
+    /// The first of these sign-ins that an app came for, in the order of `newest`. Both texts are ours;
+    /// `value` is the $2 of the first.
+    ///
+    /// A code that was used and then found to be wrong in another way ended the sign-in, and is in the
+    /// log. The end of a sign-in uses up its code in the same moment.
+    async fn last_fetched(
+        &mut self,
+        among: &str,
+        newest: &str,
+        value: Uuid,
+    ) -> Result<Option<OffsetDateTime>> {
+        let faults = RequestFault::ALL.into_iter();
+        let faults = faults.filter(|why| why.step(Some(AskedAt::Token)) == Step::Fetched);
+        let faults: Vec<_> = faults.map(RequestFault::code).collect();
+        let sql = format!(
+            "SELECT coalesce(c.used_at, s.created_at) FROM ({among}) o
+            JOIN app_sessions s ON s.id = o.id AND s.organization_id = $1
+            LEFT JOIN auth_codes c ON c.app_session_id = s.id
+            WHERE {WAS_FETCHED}
+                AND NOT EXISTS (
+                    SELECT FROM audit_log_about r JOIN audit_log l ON l.id = r.entry_id
+                    WHERE r.organization_id = $1 AND r.about = s.sid AND l.organization_id = $1
+                        AND l.kind = 'app_request_refused' AND l.details ->> 'why' = ANY($3))
+            ORDER BY {newest} DESC LIMIT 1"
+        );
+        let last = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(self.organization())
+            .bind(value)
+            .bind(faults)
+            .fetch_optional(self.connection())
+            .await?;
+        Ok(last)
     }
 
     async fn attempted(&mut self, entry: Read, now: OffsetDateTime) -> Result<Attempted> {
@@ -373,23 +423,23 @@ impl Tx<InOrganization> {
         opened_at: OffsetDateTime,
         now: OffsetDateTime,
     ) -> Result<Fetched> {
-        // The end of a sign-in uses up its code in the same moment, which is no app that came for it.
-        let row: Option<(bool, bool)> = sqlx::query_as(
-            "SELECT c.hash IS NULL OR c.used_at IS NOT NULL AND (s.ended_at IS NULL
-                    OR c.used_at < s.ended_at),
-                coalesce(c.used_at IS NULL AND c.expires_at > $3, false)
+        let sql = format!(
+            "SELECT {WAS_FETCHED}, coalesce(c.used_at IS NULL AND c.expires_at > $3, false),
+                c.hash IS NULL
             FROM app_sessions s LEFT JOIN auth_codes c ON c.app_session_id = s.id
-            WHERE s.organization_id = $1 AND s.sid = $2",
-        )
-        .bind(self.organization())
-        .bind(sign_in)
-        .bind(now)
-        .fetch_optional(self.connection())
-        .await?;
+            WHERE s.organization_id = $1 AND s.sid = $2"
+        );
+        let row: Option<(bool, bool, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(self.organization())
+            .bind(sign_in)
+            .bind(now)
+            .fetch_optional(self.connection())
+            .await?;
         Ok(match row {
-            Some((true, _)) => Fetched::Yes,
-            Some((false, true)) => Fetched::NotYet,
-            Some((false, false)) => Fetched::Never,
+            Some((true, _, _)) => Fetched::Yes,
+            Some((_, true, _)) => Fetched::NotYet,
+            Some((_, _, true)) => Fetched::NotKnown,
+            Some(_) => Fetched::Never,
             None if now - opened_at < GONE_UNFETCHED => Fetched::Never,
             None => Fetched::NotKnown,
         })
@@ -672,6 +722,18 @@ mod tests {
             run(&format!("app_sessions SET {sign_in}"), "id").await;
             assert_eq!(ask(ago).await, fetched, "{code} {sign_in}");
         }
+        // The code goes before the sign-in does.
+        run(
+            "auth_codes SET expires_at = now() - interval '2 hours'",
+            "app_session_id",
+        )
+        .await;
+        let of = format!("(SELECT id FROM app_sessions WHERE sid = '{sid}')");
+        let no_code = format!("DELETE FROM auth_codes WHERE app_session_id = {of}");
+        fixture.database.run(no_code).await;
+        assert_eq!(ask(ago).await, Fetched::NotKnown);
+        run("app_sessions SET ended_at = NULL", "id").await;
+        assert_eq!(ask(ago).await, Fetched::Yes);
         let gone = format!("DELETE FROM app_sessions WHERE sid = '{sid}'");
         fixture.database.run(gone).await;
         assert_eq!(ask(ago).await, Fetched::Never);

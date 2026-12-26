@@ -114,6 +114,35 @@ pub fn cleaned(sent: &str) -> String {
     shown
 }
 
+/// What stands between the words of a list. The standard has a space, and the others are mistakes that
+/// apps make, such as to encode a list twice.
+const BETWEEN: [&str; 6] = [" ", ",", ";", "+", "%20", "%2B"];
+
+/// Those words that are known here, and of any other only that there was one and how long it was. What
+/// an app sends in a wrong place can be a secret, and whoever reads the log, often a program, reads
+/// nothing in it that a stranger wrote.
+pub fn known_words(sent: &str, known: &[&str]) -> String {
+    let word = |word: &str| {
+        let is_known = |one: &&str| one.eq_ignore_ascii_case(word);
+        if word.is_empty() || known.iter().any(is_known) {
+            word.to_owned()
+        } else {
+            format!("(unknown, {} characters)", word.chars().count())
+        }
+    };
+    let (mut shown, mut rest) = (String::new(), sent);
+    while !rest.is_empty() {
+        let marks = BETWEEN.into_iter();
+        let marks = marks.filter_map(|mark| rest.find(mark).map(|at| (at, mark)));
+        let (ends, mark) = marks.min().unwrap_or((rest.len(), ""));
+        let (before, after) = rest.split_at(ends);
+        shown.push_str(&word(before));
+        shown.push_str(mark);
+        rest = after.strip_prefix(mark).unwrap_or_default();
+    }
+    shown
+}
+
 /// What apps call the pages that people come back to. A part of a path is kept when it is one of these:
 /// it is then our own word that is written down, and not what an app sent.
 const USUAL_WORDS: &[&str] = &[
@@ -553,6 +582,27 @@ mod tests {
             ("", ""),
         ] {
             assert_eq!(cleaned_address(sent, &registered), kept, "{sent}");
+        }
+    }
+
+    #[test]
+    fn of_a_list_only_the_words_that_are_known_are_kept() {
+        for (sent, kept) in [
+            ("", ""),
+            ("OpenID email", "OpenID email"),
+            ("openid,email", "openid,email"),
+            (
+                "openid%20email+hush",
+                "openid%20email+(unknown, 4 characters)",
+            ),
+            (" h\u{fc}sh  email", " (unknown, 4 characters)  email"),
+            ("openid2", "(unknown, 7 characters)"),
+            (
+                "<img src=x>",
+                "(unknown, 4 characters) (unknown, 6 characters)",
+            ),
+        ] {
+            assert_eq!(known_words(sent, &["openid", "email"]), kept);
         }
     }
 

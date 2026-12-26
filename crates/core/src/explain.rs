@@ -69,6 +69,9 @@ pub struct SignInFound {
     /// own, had shown its secret if it has one, and kept to PKCE. None when that was too long ago to be
     /// known or before the app was last changed, and for an app of another organization.
     pub works: Option<OffsetDateTime>,
+    /// When an app last came for the tokens of a sign-in of this person to it and got them, however it
+    /// was set then: they were in. None when that was too long ago to be known.
+    pub got_in: Option<OffsetDateTime>,
 }
 
 /// Something that was tried and is in the log.

@@ -208,6 +208,7 @@ impl<S: Storage, P: Pages> App<S, P> {
         headers: &HeaderMap,
         client_id: Option<&str>,
         address: &str,
+        through: Option<OrganizationId>,
     ) -> Result<ConnectedApp, PageProblem> {
         let Some(app) = self.app(client_id).await? else {
             let detail = "No app has this client_id.";
@@ -217,7 +218,7 @@ impl<S: Storage, P: Pages> App<S, P> {
             return Err(PageProblem::AppUnknown { reference });
         };
         if !is_allowed(&app, address) {
-            let by = self.who_asks(headers, &app).await;
+            let by = self.who_asks(headers, &app, through).await;
             let wrong = another_address(&app, address).by(by);
             let reference = self.note(Some(&app), &wrong).await?;
             let app = app.app.title;
@@ -227,13 +228,19 @@ impl<S: Storage, P: Pages> App<S, P> {
     }
 
     /// Whose request it was that turned out wrong before it was looked at who came: whoever is signed in
-    /// at this browser. It is asked only then, so it costs no other sign-in anything.
-    async fn who_asks(&self, headers: &HeaderMap, app: &ConnectedApp) -> Option<CameAs> {
+    /// at this browser. It is asked only then, so it costs no other sign-in anything. That it was their
+    /// browser does not say that the app sent them: any page can have a link to here.
+    async fn who_asks(
+        &self,
+        headers: &HeaderMap,
+        app: &ConnectedApp,
+        through: Option<OrganizationId>,
+    ) -> Option<CameAs> {
         let now = OffsetDateTime::now_utc();
         // What cannot be read now is told all the same, and only not whose it was.
         let issuer = self.issuer().await.ok()??;
         let session = self.session(headers, &issuer, now).await.ok()??;
-        self.came_as(&session, app, None, now).await
+        self.came_as(&session, app, through, now).await
     }
 
     /// Which organization may be told that someone sent a wrong request: the one that they chose, or the
@@ -276,7 +283,8 @@ impl<S: Storage, P: Pages> App<S, P> {
         let issuer = self.issuer().await?.ok_or(PageProblem::NotSetUp)?;
         let sent = Parameters::read(sent, PARAMETERS);
         let address = sent.get("redirect_uri").unwrap_or_default();
-        let app = self.whose(headers, sent.get("client_id"), address).await?;
+        let client_id = sent.get("client_id");
+        let app = self.whose(headers, client_id, address, None).await?;
         // One that is too long is not given back. Not every server takes an address of that length, and
         // the app would not hear what is wrong.
         let state = sent.get("state");
@@ -288,7 +296,7 @@ impl<S: Storage, P: Pages> App<S, P> {
         };
         let mut wanted = match Wanted::read(&sent, &app) {
             Ok(wanted) => wanted,
-            Err(wrong) => return self.not_even_read(headers, &app, &back, wrong).await,
+            Err(wrong) => return self.not_even_read(headers, &app, None, &back, wrong).await,
         };
         let now = OffsetDateTime::now_utc();
         if let Some(hint) = wanted.hint.take() {
@@ -300,7 +308,7 @@ impl<S: Storage, P: Pages> App<S, P> {
                         "The id_token_hint is no ID token that this app has from Hallkeep.";
                     let wrong = Wrong::new(RequestFault::Unreadable, "login_required", detail);
                     let wrong = wrong.sent("id_token_hint");
-                    return self.not_even_read(headers, &app, &back, wrong).await;
+                    return self.not_even_read(headers, &app, None, &back, wrong).await;
                 }
                 None => {}
             }
@@ -334,14 +342,19 @@ impl<S: Storage, P: Pages> App<S, P> {
     ) -> Result<Judged, PageProblem> {
         let issuer = self.issuer().await?.ok_or(PageProblem::NotSetUp)?;
         let client_id = Some(asked.client_id.as_str());
-        let app = self.whose(headers, client_id, &asked.address).await?;
+        let through = returned.through;
+        let app = self
+            .whose(headers, client_id, &asked.address, through)
+            .await?;
         let back = Back {
             address: asked.address.clone(),
             state: asked.state.clone(),
             issuer: issuer.to_string(),
         };
         if let Err(wrong) = asked.wanted.fits(&app) {
-            return self.not_even_read(headers, &app, &back, wrong).await;
+            return self
+                .not_even_read(headers, &app, through, &back, wrong)
+                .await;
         }
         Ok(Ok(Turn {
             issuer: issuer.to_string(),
@@ -379,10 +392,11 @@ impl<S: Storage, P: Pages> App<S, P> {
         &self,
         headers: &HeaderMap,
         app: &ConnectedApp,
+        through: Option<OrganizationId>,
         back: &Back,
         wrong: Wrong,
     ) -> Result<Judged, PageProblem> {
-        let wrong = wrong.by(self.who_asks(headers, app).await);
+        let wrong = wrong.by(self.who_asks(headers, app, through).await);
         self.tell_app(app, back, &wrong).await.map(Err)
     }
 

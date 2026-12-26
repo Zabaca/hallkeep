@@ -8,7 +8,10 @@
 //!
 //! - **What happened** is the entry in the log ([`Attempted`]) and its [`Cause`]. It never changes.
 //! - **Whose it is known to be** is the person in the entry. A request that came without one is told as
-//!   nobody's, and never as that of whoever is asked about: anyone can send one in the name of an app.
+//!   nobody's, and never as that of whoever is asked about. With a person it is known whose browser
+//!   brought it, and still not who wrote it: any page can have a link that asks for something in the
+//!   name of an app ([`Teller::could_be_anyones`]). So what an app is set to is not to be changed
+//!   because of it as long as the app gets people in as it is set.
 //! - **What stands in the way now** ([`InTheWay`]) is asked of the decision, now. What there is to do is
 //!   for that, and not for what once was.
 
@@ -671,7 +674,18 @@ impl<'a> Teller<'a> {
                 Some(Step::SignedOut) => {
                     format!("{who} did not get back to {app} from signing out.")
                 }
-                _ => format!("{who} did not get into {app}."),
+                // They were in as well, and somebody else may have made this request.
+                _ => match self.found.got_in {
+                    Some(last)
+                        if is_known && attempt.is_some_and(|one| self.could_be_anyones(one)) =>
+                    {
+                        format!(
+                            "{who} got into {app}, last at {}, and not with this request.",
+                            at(last)
+                        )
+                    }
+                    _ => format!("{who} did not get into {app}."),
+                },
             },
         }
     }
@@ -1001,7 +1015,7 @@ impl<'a> Teller<'a> {
                 RequestFault::Scope => keeper(format!(
                     "Set the scopes that {app} asks for to at least \"openid\". Most apps want \"openid profile email\"."
                 )),
-                RequestFault::PkceMissing => Some(self.fix_pkce(attempt)),
+                RequestFault::PkceMissing => Some(self.fix_pkce()),
                 RequestFault::PkceMethod => keeper(format!(
                     "Set the PKCE method in {app} to S256. {again}"
                 )),
@@ -1207,12 +1221,12 @@ impl<'a> Teller<'a> {
                 ),
             );
         }
-        if let Some(since) = self.works_since(attempt) {
+        if let Some(last) = self.found.works {
             return elsewhere(
                 WhoFixes::AppKeeper,
                 format!(
-                    "There is nothing to change here: {app} has shown the right secret since, last at {}. A new secret would only stop it. If another part of {app} sent this, copy the secret into the settings there once more.",
-                    at(since)
+                    "There is nothing to change here: {app} has shown the right secret, last at {}, and a new one would stop it. If {app} did send this, copy the secret into its settings once more, in each of its parts. Only if nobody has it any more does it need a new one.",
+                    at(last)
                 ),
             );
         }
@@ -1231,14 +1245,14 @@ impl<'a> Teller<'a> {
         )
     }
 
-    fn fix_pkce(&self, attempt: Option<&Attempted>) -> Fix {
+    fn fix_pkce(&self) -> Fix {
         let app = self.app();
-        if let Some(since) = self.works_since(attempt) {
+        if let Some(last) = self.found.works {
             return elsewhere(
                 WhoFixes::AppKeeper,
                 format!(
-                    "There is nothing to change here: {app} has got people in with PKCE since, last at {}. If another part of {app} sent this, turn on PKCE there, with the method S256.",
-                    at(since)
+                    "There is nothing to change here: {app} has got people in with PKCE, last at {}. If {app} did send this, turn on PKCE there again, with the method S256.",
+                    at(last)
                 ),
             );
         }
@@ -1294,12 +1308,17 @@ impl<'a> Teller<'a> {
             "Set the address in {app} to {}, letter for letter.",
             compared.registered
         );
-        if let Some(since) = self.works_since(attempt).filter(|_| field == REDIRECT) {
+        let add = format!(
+            "add it to those that the app has, with \"PATCH {}/apps/{}\".",
+            self.at(),
+            self.app_name()
+        );
+        if let Some(last) = self.found.works.filter(|_| field == REDIRECT) {
             return elsewhere(
                 WhoFixes::AppKeeper,
                 format!(
-                    "There is nothing to change here: {app} has got people in since, last at {}, with an address that it has. If another part of {app} sent this, set the address there to {}, letter for letter.",
-                    at(since),
+                    "There is nothing to change here: {app} has got people in with an address that it has, last at {}. If {app} did send this, set the address there to {}, letter for letter. Only if {app} was moved since, look at the new address twice, because whoever answers there can sign in to {app} as your people. Then {add}",
+                    at(last),
                     compared.registered
                 ),
             );
@@ -1320,11 +1339,6 @@ impl<'a> Teller<'a> {
                 self.change_app(json!({ "oidc": { field: all } })),
             );
         }
-        let add = format!(
-            "add it to those that the app has, with \"PATCH {}/apps/{}\".",
-            self.at(),
-            self.app_name()
-        );
         let detail = if is_elsewhere {
             format!(
                 "{first} If {app} is at the other place too, look at that address twice: whoever answers there can sign in to {app} as your people. Then {add}"
@@ -1539,21 +1553,40 @@ impl<'a> Teller<'a> {
             notes.extend(untold.map(|(detail, fix)| Note::new("person_not_told", detail, fix)));
         }
         if let Some(attempt) = attempt
-            && self.found.person.is_none()
             && self.could_be_anyones(attempt)
-            // Only where there is something to change.
-            && self.works_since(Some(attempt)).is_none()
             && !self.is_mended(cause, Some(attempt))
         {
-            let mut detail = format!(
-                "It is not known who sent this. Anyone can send such a request in the name of {app}, so it need not be its own."
+            let is_from_a_browser = cause
+                .step()
+                .is_none_or(|step| matches!(step, Step::Request | Step::Rules | Step::SignedOut));
+            let mut detail = match &self.found.person {
+                None => format!(
+                    "It is not known who sent this. Anyone can send such a request in the name of {app}, so it need not be its own."
+                ),
+                Some(person) if is_from_a_browser => format!(
+                    "This came with the browser of {}. That does not say that {app} sent them: a link on any page can ask for this in its name.",
+                    person.name
+                ),
+                Some(person) => format!(
+                    "This came with something that was given out for {}. Whoever has that can send it in the name of {app}, and so can they, so it need not be its own.",
+                    person.name
+                ),
+            };
+            // For these the fix says it.
+            let is_said = matches!(
+                cause,
+                Cause::Request(
+                    RequestFault::AppNotProven
+                        | RequestFault::RedirectAddress
+                        | RequestFault::PkceMissing,
+                    _
+                )
             );
-            let before = self.found.works.filter(|works| *works <= attempt.at);
-            if let Some(before) = before {
+            if let Some(last) = self.found.works.filter(|_| !is_said) {
                 detail.push_str(&format!(
-                    " {} got people in before it, last at {}.",
+                    " {} gets people in as it is set now, last at {}.",
                     self.the_app(),
-                    at(before)
+                    at(last)
                 ));
             }
             notes.push(Note::new(
@@ -1625,16 +1658,11 @@ impl<'a> Teller<'a> {
         notes
     }
 
-    /// Whether it takes nothing to send this in the name of the app: neither its secret nor somebody who
-    /// is signed in. An app without a secret shows nothing of itself.
+    /// Whether somebody else than the app can have written this request, whoever brought it. All that is
+    /// in an address can be in a link on any page, and at the other places only the secret of the app
+    /// shows that it is the app. One without a secret shows nothing of itself.
     fn could_be_anyones(&self, attempt: &Attempted) -> bool {
-        let Event::AppRequestRefused {
-            why,
-            sign_in: None,
-            asked_at,
-            ..
-        } = &attempt.event
-        else {
+        let Event::AppRequestRefused { why, asked_at, .. } = &attempt.event else {
             return false;
         };
         match why {
@@ -1645,13 +1673,13 @@ impl<'a> Teller<'a> {
             | RequestFault::Scope
             | RequestFault::PkceMissing
             | RequestFault::PkceMethod
+            | RequestFault::SomeoneElse
+            | RequestFault::WayOfSignIn
             | RequestFault::SignOutAddress
             | RequestFault::SignOutHint => true,
             RequestFault::NotSupported => {
                 matches!(asked_at, None | Some(AskedAt::SignIn)) || self.is_public()
             }
-            // Only someone who is signed in gets as far as this.
-            RequestFault::SomeoneElse | RequestFault::WayOfSignIn => false,
             RequestFault::CodeUnknown
             | RequestFault::CodeOfAnotherApp
             | RequestFault::CodeExpired

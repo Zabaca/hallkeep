@@ -24,6 +24,7 @@ use uuid::Uuid;
 use crate::claims::{OFFLINE, tell_in_id_token};
 use crate::parameters::Parameters;
 use crate::problem::{AppProblem, Failed, Wrong};
+use crate::wanted::elsewhere;
 use crate::{App, Pages, Storage, TOKEN_LASTS};
 
 /// How long after it asked an app that has not shown who it is gets its answer: longer than finding out
@@ -181,7 +182,8 @@ pub async fn exchange<S: Storage, P: Pages>(
             let detail = "Hallkeep exchanges codes and refresh tokens. Send grant_type=authorization_code, or refresh_token.";
             let why = RequestFault::NotSupported;
             let wrong = Wrong::new(why, "unsupported_grant_type", detail);
-            return Err(refuse(wrong.sent(other).allowed(GRANTS)).await);
+            let wrong = wrong.sent_words(other, elsewhere::GRANTS).allowed(GRANTS);
+            return Err(refuse(wrong).await);
         }
     }
     let (Some(code), Some(redirect_address)) = (sent.get("code"), sent.get("redirect_uri")) else {

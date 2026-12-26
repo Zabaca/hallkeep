@@ -17,6 +17,7 @@ use crate::claims::within;
 use crate::parameters::Parameters;
 use crate::problem::{AppProblem, Failed, Wrong};
 use crate::token::{Given, tokens};
+use crate::wanted::elsewhere;
 use crate::{App, Pages, Storage};
 
 fn wrong_token(why: RequestFault, detail: &str) -> Wrong {
@@ -43,7 +44,7 @@ fn narrowed(given: &[String], asked: Option<&str>) -> Result<Vec<String>, Wrong>
     {
         let detail = "The parameter scope asks for more than the app was given when the person signed in. Send the same or fewer, or leave it out.";
         let wrong = Wrong::new(RequestFault::RefreshScope, "invalid_scope", detail);
-        return Err(wrong.sent(more).allowed(given));
+        return Err(wrong.sent_words(more, elsewhere::SCOPES).allowed(given));
     }
     let stays = |one: &&String| *one == "openid" || asked.contains(&one.as_str());
     Ok(given.iter().filter(stays).cloned().collect())

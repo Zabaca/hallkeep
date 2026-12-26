@@ -35,6 +35,93 @@ pub const PARAMETERS: &[&str] = &[
 /// What `prompt` can say.
 pub const PROMPTS: [&str; 4] = ["none", "login", "consent", "select_account"];
 
+/// What other login servers have, and an app may send because of that. What is wrong with a request is
+/// written down in these words and ours, and in no others.
+pub mod elsewhere {
+    pub const SCOPES: &[&str] = &[
+        "openid",
+        "profile",
+        "email",
+        "groups",
+        "roles",
+        "offline_access",
+        "address",
+        "phone",
+        "offline",
+        "read",
+        "write",
+        "api",
+        "user",
+        "user:email",
+        "read:user",
+        "all",
+        "default",
+    ];
+    pub const RESPONSE_TYPES: &[&str] = &["code", "token", "id_token", "none"];
+    pub const RESPONSE_MODES: &[&str] = &[
+        "query",
+        "fragment",
+        "form_post",
+        "web_message",
+        "jwt",
+        "query.jwt",
+        "fragment.jwt",
+        "form_post.jwt",
+    ];
+    pub const PROMPTS: &[&str] = &["none", "login", "consent", "select_account", "create"];
+    pub const METHODS: &[&str] = &["S256", "plain", "SHA256", "SHA-256", "none"];
+    pub const ACR_VALUES: &[&str] = &[
+        "phr", "phrh", "mfa", "sfa", "0", "1", "2", "3", "silver", "gold",
+    ];
+    pub const GRANTS: &[&str] = &[
+        "authorization_code",
+        "refresh_token",
+        "client_credentials",
+        "password",
+        "implicit",
+        "urn:ietf:params:oauth:grant-type:device_code",
+        "urn:ietf:params:oauth:grant-type:jwt-bearer",
+        "urn:ietf:params:oauth:grant-type:saml2-bearer",
+        "urn:ietf:params:oauth:grant-type:token-exchange",
+    ];
+    pub const CLAIMS: &[&str] = &[
+        "iss",
+        "sub",
+        "aud",
+        "exp",
+        "iat",
+        "auth_time",
+        "nonce",
+        "acr",
+        "amr",
+        "at_hash",
+        "azp",
+        "sid",
+        "name",
+        "given_name",
+        "family_name",
+        "middle_name",
+        "nickname",
+        "preferred_username",
+        "profile",
+        "picture",
+        "website",
+        "email",
+        "email_verified",
+        "gender",
+        "birthdate",
+        "zoneinfo",
+        "locale",
+        "phone_number",
+        "phone_number_verified",
+        "address",
+        "updated_at",
+        "groups",
+        "roles",
+        "organization",
+    ];
+}
+
 /// The length of a hash in base64.
 const CHALLENGE: usize = 43;
 
@@ -44,7 +131,7 @@ pub const LONGEST_VALUE: usize = 2 * 1024;
 const LONGEST_IN_ALL: usize = 4 * 1024;
 /// The hint is an ID token of ours, which can name many groups. It is looked at once and not kept,
 /// so it does not count with the others.
-const HINT: &str = "id_token_hint";
+pub const HINT: &str = "id_token_hint";
 const LONGEST_HINT: usize = 8 * 1024;
 
 /// What was understood of a request. It is kept as it is while the person signs in.
@@ -101,7 +188,7 @@ impl Wanted {
                     "unsupported_response_type",
                     "Hallkeep only gives a code. Send response_type=code.",
                 )
-                .sent(other)
+                .sent_words(other, elsewhere::RESPONSE_TYPES)
                 .allowed(["code"]));
             }
         }
@@ -111,7 +198,7 @@ impl Wanted {
                 "invalid_request",
                 "Hallkeep answers in the query of the redirect address. Send response_mode=query, or leave it out.",
             )
-            .sent(other)
+            .sent_words(other, elsewhere::RESPONSE_MODES)
             .allowed(["query"]));
         }
         let asked = |scope: &&str| {
@@ -132,7 +219,7 @@ impl Wanted {
                 "invalid_scope",
                 "The scope openid is missing. Send at least scope=openid.",
             )
-            .sent(sent.get("scope").unwrap_or_default())
+            .sent_words(sent.get("scope").unwrap_or_default(), elsewhere::SCOPES)
             .allowed(SCOPES));
         }
         let (quietly, again) = prompt(sent)?;
@@ -189,7 +276,7 @@ impl Wanted {
         let detail = "The parameter claims insists on an acr that this sign-in does not have. Hallkeep gives phr for a passkey, mfa for two steps and sfa for one.";
         let error = "unmet_authentication_requirements";
         Wrong::new(RequestFault::WayOfSignIn, error, detail)
-            .sent(&self.ways.join(" "))
+            .sent_words(&self.ways.join(" "), elsewhere::ACR_VALUES)
             .allowed(ACR_VALUES)
     }
 
@@ -273,7 +360,7 @@ fn mean_something(claims: &Value) -> Result<(), Wrong> {
                     "The parameter claims asks for {} in a way that means nothing. Send null, or an object with essential as true or false, value, or a list in values.",
                     known.unwrap_or("a claim")
                 );
-                return Err(Wrong::unreadable(detail).sent(name));
+                return Err(Wrong::unreadable(detail).sent_words(name, elsewhere::CLAIMS));
             }
         }
     }
@@ -355,7 +442,7 @@ fn prompt(sent: &Parameters) -> Result<(bool, bool), Wrong> {
         return Err(Wrong::unreadable(
             "The parameter prompt has a value that Hallkeep does not know. Send none, login, consent or select_account.",
         )
-        .sent(other)
+        .sent_words(other, elsewhere::PROMPTS)
         .allowed(PROMPTS));
     }
     if has("none") && prompts.len() > 1 {
@@ -383,7 +470,7 @@ fn challenge(sent: &Parameters) -> Result<Option<String>, Wrong> {
             "invalid_request",
             format!("Hallkeep takes PKCE only with the method S256. {SEND_PKCE}"),
         )
-        .sent(method.unwrap_or("plain"))
+        .sent_words(method.unwrap_or("plain"), elsewhere::METHODS)
         .allowed(["S256"]));
     }
     Ok(Some(challenge.to_owned()))
@@ -573,6 +660,51 @@ mod tests {
         assert!(both(4096 - 57 - 2048).is_ok());
         let wrong = both(4096 - 57 - 2047).unwrap_err();
         assert!(wrong.detail.contains("4096"), "{}", wrong.detail);
+    }
+
+    /// What we take ourselves is never told as unknown.
+    #[test]
+    fn whatever_is_ours_is_known() {
+        for (ours, known) in [
+            (&SCOPES[..], elsewhere::SCOPES),
+            (&PROMPTS, elsewhere::PROMPTS),
+            (&ACR_VALUES, elsewhere::ACR_VALUES),
+            (&crate::token::GRANTS, elsewhere::GRANTS),
+            (&claims::ALL, elsewhere::CLAIMS),
+        ] {
+            for one in ours {
+                assert!(known.contains(one), "{one}");
+            }
+        }
+    }
+
+    /// Whichever parameter it is in, and whatever else is wrong.
+    #[test]
+    fn nothing_that_an_app_made_up_is_written_down() {
+        let secret = "s3cr3t-HUSH";
+        let claims = [
+            format!(r#"{{"id_token":{{"{secret}":1}}}}"#),
+            format!(r#"{{"{secret}":1,"id_token":7}}"#),
+            format!(r#"{{"id_token":{{"sub":["{secret}"]}}}}"#),
+            format!(r#"{{"id_token":{{"acr":{{"essential":true,"value":"{secret}"}}}}}}"#),
+        ];
+        let mut refused = 0;
+        let all = PARAMETERS.iter().map(|name| (*name, secret.to_owned()));
+        for (name, value) in all.chain(claims.map(|claims| ("claims", claims))) {
+            let value: String = url::form_urlencoded::byte_serialize(value.as_bytes()).collect();
+            let wrong = with(name, &value).map(|wanted| wanted.another_way());
+            let wrong = match wrong {
+                Err(wrong) => {
+                    refused += 1;
+                    wrong
+                }
+                Ok(another_way) => another_way,
+            };
+            let event = wrong.event(None, hallkeep_core::AskedAt::SignIn, true);
+            let written = serde_json::to_string(&event).unwrap();
+            assert!(!written.contains("HUSH"), "{name}: {written}");
+        }
+        assert_eq!(refused, 14);
     }
 
     #[test]
