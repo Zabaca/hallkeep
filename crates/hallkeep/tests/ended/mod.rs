@@ -34,7 +34,7 @@ fn bye(app: &App) -> String {
 impl App {
     /// Signs in someone who is signed in to Hallkeep, with a refresh token.
     async fn open(&self, server: &Server, browser: &mut Browser) -> Value {
-        let page = browser.get(&self.asking(&[("scope", OFFLINE)])).await;
+        let page = shown(browser, &self.asking(&[("scope", OFFLINE)])).await;
         self.tokens(server, &self.code(&page)).await
     }
 
@@ -69,7 +69,8 @@ impl App {
         if self.secret.is_none() {
             fields.push(("client_id", &self.client_id));
         }
-        self.caller(server).send_form(path, &fields).await
+        let send = || async { self.caller(server).send_form(path, &fields).await };
+        answered(send).await
     }
 
     async fn about(&self, server: &Server, token: &Value) -> Value {
@@ -102,7 +103,8 @@ fn address(path: &str, fields: &[(String, String)]) -> String {
 }
 
 async fn is_open(server: &Server, tokens: &Value) -> bool {
-    userinfo(server, &tokens["access_token"]).await.status == 200
+    let asked = answered(|| userinfo(server, &tokens["access_token"])).await;
+    asked.status == 200
 }
 
 /// Refusal R3 beside it: a refresh token is given only to an app that is set to have one and asks.
@@ -545,8 +547,8 @@ async fn an_app_gives_back_and_asks_about_its_own_tokens_only() {
     for path in ["/oauth/introspect", "/oauth/revoke"] {
         let page = wiki.post(&server, path, vec![]).await;
         assert_eq!(refused(&page), (400, "invalid_request".to_owned()));
-        let mut nobody = server.browser();
-        let page = nobody.send_form(path, &[("token", token)]).await;
+        let nobody = || async { server.browser().send_form(path, &[("token", token)]).await };
+        let page = answered(nobody).await;
         assert_eq!(refused(&page), (401, "invalid_client".to_owned()));
     }
 
@@ -891,14 +893,12 @@ async fn an_app_is_told_of_an_end_until_it_has_heard_it() {
     }
     assert_ne!(ids[0], ids[1]);
     let log = server.logged().await;
-    // Which app, what is wrong, and since when, in one place. On a slow server there are warnings of
-    // slow statements too.
-    let mut lines = log
-        .lines()
-        .filter(|line| line.contains(" WARN ") && !line.contains(" WARN sqlx::query: "));
-    let line = lines.next().unwrap();
+    // Which app, what is wrong, and since when, in one place. A slow server warns of other things too.
+    let warns = "An app could not be told that someone signed out, and it is tried again.";
+    let mut lines = log.lines().filter(|line| line.contains(warns));
+    let line = lines.next().unwrap_or_else(|| panic!("{log}"));
     for said in [
-        "An app could not be told that someone signed out, and it is tried again.",
+        " WARN ",
         "The app answered with 500 Internal Server Error",
         "app=\"wiki\"",
         "since=\"20",
