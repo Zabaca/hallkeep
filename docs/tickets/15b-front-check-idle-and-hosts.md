@@ -40,6 +40,7 @@ Built 2026-12-25. Whoever was away for longer than the rules allow signs in agai
 | A thousand requests of one person, 50 at once, over two copies of the program | One write in the whole database, but for the program's own jobs and keys |
 | 100 that all saw the same last sign of someone, over two stores | One write, and none waits for a session that something else holds |
 | A strict organization (15 minutes) and a patient one, whose app is asked every 10 minutes for five hours as each of the four proxies asks | The strict one's app answers 401 from 20 minutes on, the patient one's 200 |
+| One person with 1,200 sessions and 300 requests at a time without a pause, at one copy, and another at work who asks every half second (load 50 to 90) | The other is noted within 0.7 s, 24 times of 24. In the version before, not once within 12 s, 12 times of 12 |
 | 100 requests while nothing can be noted | All answered at once, and access that ended meanwhile closes the app |
 | What the store takes to answer one request, asked in turns in one process: before this ticket, with the one question more that the time away needs, and as it is now (medians of 1,500, two runs, load 20 to 35) | One at a time 5.1 and 5.4 ms, then 5.4 and 5.7, now 5.0 and 5.3. Four at once 9.6 and 9.0 ms, then 10.2 and 9.6, now 9.2 and 8.8 |
 | A script that puts the front check back on a host without a pause, while the host is freed for another organization, ten times | It never had it again |
@@ -50,7 +51,8 @@ The four real proxies pass their 40 tests with this. The test for one write and 
 
 - *The rules are those of the organization that the person came through,* and not also the app owner's. That is what Hallkeep itself goes by. With the stricter of the two, someone would be sent to sign in and straight back, without end. ADR 0007 says it.
 - *Being there counts for the organization that someone came through, and for no other* (decided in the review; the spec above says otherwise). It is kept in a table of its own, `session_presence`, a row for each session and organization, which no organization can read. Hallkeep's own pages count for all, and without a row the session itself says it.
-- *It is noted after the answer,* one at a time for each session and organization, two at once and at most 1,000 waiting in a copy of the program. More are left to their next request.
+- *It is noted after the answer,* one at a time for each person, two at once and at most 1,000 waiting in a copy of the program. When that is full, whoever has the most waiting loses their last, and otherwise the new one is left to its next request. A place among the two is taken only once the person's other requests are out of the way, or two who flood would hold both.
+- *A step-up takes along what each organization saw,* on the older proofs (`session_proofs.idle_by`) and not as rows of the new session. Those rows count for all that was proven, so one that was over would also have ended what is proven now, and they would have been asked for it without end.
 - *All that was proven is held against the rules, and not only the time away.* Otherwise someone who comes back after hours and signs in by a way that only a lighter organization accepts would find the stricter one's app open again.
 - *The limit is kept to within a minute, on the strict side.* With a limit of one minute it is noted every 30 seconds.
 - *A page that asks by itself keeps its person there.* The description of the API, the command's help and the guide say so where the limit is set, and that `longest_hours` ends it.
@@ -66,7 +68,7 @@ The four real proxies pass their 40 tests with this. The test for one write and 
 
 **Left**
 
-- When someone proves something more, the new session takes the time away from Hallkeep's own pages along, and not what an organization saw of them in its apps. So whoever worked there all morning and is then asked for a second step can be asked for the first once more. It errs to the strict side.
+- A thousand people of one organization who flood together can still take all the room for notes, one each. Then others are noted a request later, or not in time.
 - An open WebSocket counts when it opens and not after, so someone who only works through one seems to be away.
 - While copies of an older version still run beside the new one, those answer a new sign-in to an app behind a front check with 400: the address is gone from the list they read. The guide says so.
 - The console has no page for the rules or for the front check.
