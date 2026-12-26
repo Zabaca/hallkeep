@@ -2062,8 +2062,9 @@ export interface components {
             /**
              * Format: int32
              * @description After how many minutes without a sign of them they have to sign in again, or up to a minute
-             *     sooner. Each request to an app behind a front check is a sign of them. That holds for a page
-             *     that asks by itself in an open tab too, so only `longest_hours` ends such a session.
+             *     sooner. Each request to an app behind a front check that they open through this organization is a
+             *     sign of them, and what they do in another organization's apps is none. A page that asks by itself
+             *     in an open tab counts too, so only `longest_hours` ends such a session.
              * @example 1440
              */
             idle_minutes: number;
