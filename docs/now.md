@@ -15,7 +15,7 @@ Rewritten by the lead at each step. Git wins where they disagree.
 
 **Mutants:** the faster way is on main since 070fdf0 (PR 30): nextest, stops at the first failing test, then the tests of documentation for what is left. 18 is the first to run it in CI; hk-bmut reads its first shares, proposes how many shares there should be, watches main's ci after that merge, and then makes a ready-made template database for the tests of `store` in a PR of its own.
 
-**Open question:** the browser test `console.spec.ts:74` hung once for 30 s in CI, perhaps because its `UPDATE sessions` waited for a lock that Hallkeep held. hk-r10b-2 looks whether the program can do that. If so, it is mended before the trial on the cluster.
+**Open question:** the browser test `console.spec.ts:74` hung once for 30 s in CI. hk-r10b-2 looked: the program cannot hold a session's row for more than some seconds (limits of 4 s for a lock, 5 s for an idle transaction; cut requests tried), and Postgres's log of that run shows no lock. What hung is not known. hk-bmut has CI keep the page's snapshot and Postgres say who waits, so that the next time tells.
 
 **Next:** 10b and 16 are on main. One pull request at a time gets its mutants and is merged: 18, 13, 15b, 12 with 13, and `refresh-one-turn` in between when it is judged here (whichever is ready goes). Tell the others each time that main moved; whoever joins second makes `openapi.json` and `schema.ts` again. 22 to 24 build on 21 and on those routes.
 
