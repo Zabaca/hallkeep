@@ -36,8 +36,8 @@ const LOOKED_THROUGH: u32 = 10_000;
 /// How many of those are looked at first, for each app.
 const A_FEW: u32 = 5;
 
-/// How many of the last tries of an app that does not work tell since when that is.
-const TRIES_OF_AN_APP: u32 = 100;
+/// How many of the last tries of an app that does not work are looked at first.
+const A_FEW_TRIES: u32 = 100;
 
 /// Whether an app came for a sign-in `s` with its code `c`. A sign-in without a code was fetched, since
 /// one that was not keeps its code. Once it has ended that is not known: its end uses the code up too.
@@ -140,10 +140,16 @@ struct Tried {
 }
 
 /// How an app stands that did not get anybody's tokens since it was `changed`. `tries` are the newest of
-/// it, the newest first, and `lost` are the sign-ins whose tokens it did not get.
-fn standing(tries: &[Tried], changed: Option<OffsetDateTime>, lost: &HashSet<Uuid>) -> AppStanding {
+/// it, the newest first, and `lost` are the sign-ins whose tokens it did not get. None when somebody
+/// may have got in before those, since they are not all.
+fn standing(
+    tries: &[Tried],
+    are_all: bool,
+    changed: Option<OffsetDateTime>,
+    lost: &HashSet<Uuid>,
+) -> Option<AppStanding> {
     if tries.is_empty() {
-        return AppStanding::NeverTried;
+        return are_all.then_some(AppStanding::NeverTried);
     }
     let is_since = |one: &&Tried| changed.is_none_or(|changed| one.at > changed);
     let since: Vec<_> = tries.iter().take_while(is_since).collect();
@@ -152,18 +158,20 @@ fn standing(tries: &[Tried], changed: Option<OffsetDateTime>, lost: &HashSet<Uui
     };
     let wrong: Vec<_> = since.iter().take_while(went_wrong).collect();
     let (Some(last), Some(first)) = (wrong.first(), wrong.last()) else {
-        return AppStanding::NotKnown { reference: None };
+        return Some(AppStanding::NotKnown { reference: None });
     };
     // Only somebody who was let in can bring the app a code. Anything else can be a stranger's.
     let had_a_code = wrong.iter().any(|one| one.sign_in.is_some());
     let reference = last.reference.clone();
-    if had_a_code || wrong.len() == since.len() {
-        AppStanding::Stopped {
+    if had_a_code || wrong.len() == since.len() && (are_all || since.len() < tries.len()) {
+        Some(AppStanding::Stopped {
             since: first.at,
             reference,
-        }
+        })
+    } else if wrong.len() < since.len() {
+        Some(AppStanding::NotKnown { reference })
     } else {
-        AppStanding::NotKnown { reference }
+        None
     }
 }
 
@@ -582,8 +590,12 @@ impl Tx<InOrganization> {
         Ok(faulty.into_iter().collect())
     }
 
-    /// The newest of what was tried at each of these apps, the newest first.
-    async fn last_tries(&mut self, apps: &[AppId]) -> Result<HashMap<AppId, Vec<Tried>>> {
+    /// The newest of what was tried at each of these apps, so many at most, the newest first.
+    async fn last_tries(
+        &mut self,
+        apps: &[AppId],
+        most: u32,
+    ) -> Result<HashMap<AppId, Vec<Tried>>> {
         let sql = format!(
             "SELECT a.app, l.at, l.reference, l.sign_in, l.was_let_in
             FROM unnest($2::uuid[]) WITH ORDINALITY a (app, n)
@@ -597,7 +609,7 @@ impl Tx<InOrganization> {
                 WHERE l.organization_id = $1 AND (l.kind IN ('app_opened', 'app_refused')
                     OR l.kind = 'app_request_refused'
                         AND l.details ->> 'asked_at' IN ('sign_in', 'token'))
-                ORDER BY o.at DESC, o.entry_id DESC LIMIT {TRIES_OF_AN_APP}) l
+                ORDER BY o.at DESC, o.entry_id DESC LIMIT {most}) l
             ORDER BY a.n, l.at DESC, l.id DESC"
         );
         let ids: Vec<_> = apps.iter().map(|app| app.as_uuid()).collect();
@@ -635,25 +647,55 @@ impl Tx<InOrganization> {
             .filter(|app| !works.contains_key(app))
             .copied()
             .collect();
-        let mut tries = tx.last_tries(&not_working).await?;
-        let let_in = || tries.values().flatten().filter(|one| one.was_let_in);
-        let sign_ins = || let_in().filter_map(|one| Some((one.sign_in?, one.at)));
-        let mut lost = tx.faulty(sign_ins().map(|(sid, _)| sid)).await?;
-        let fetched = tx.fetched(&sign_ins().collect::<Vec<_>>(), now).await?;
-        lost.extend(
-            fetched
-                .into_iter()
-                .filter(|(_, fetched)| *fetched == Fetched::Never)
-                .map(|(sid, _)| sid),
-        );
-        let works = works
+        let mut standings: HashMap<_, _> = works
             .into_iter()
-            .map(|(app, works)| (app, AppStanding::Works(works)));
-        let others = not_working.into_iter().map(|app| {
-            let tries = tries.remove(&app).unwrap_or_default();
-            (app, standing(&tries, changed.get(&app).copied(), &lost))
-        });
-        Ok((tx, works.chain(others).collect()))
+            .map(|(app, works)| (app, AppStanding::Works(works)))
+            .collect();
+        let long = tx.with_a_long_log(&not_working).await?;
+        let mut left = not_working;
+        for most in [A_FEW_TRIES, LOOKED_AT] {
+            if left.is_empty() {
+                break;
+            }
+            let tries = tx.last_tries(&left, most).await?;
+            let let_in = tries.values().flatten().filter(|one| one.was_let_in);
+            let sign_ins: Vec<_> = let_in
+                .filter_map(|one| Some((one.sign_in?, one.at)))
+                .collect();
+            let mut lost = tx.faulty(sign_ins.iter().map(|(sid, _)| *sid)).await?;
+            let fetched = tx.fetched(&sign_ins, now).await?.into_iter();
+            let never = fetched.filter(|(_, fetched)| *fetched == Fetched::Never);
+            lost.extend(never.map(|(sid, _)| sid));
+            left.retain(|app| {
+                let tries = tries.get(app).map_or(&[][..], Vec::as_slice);
+                let are_all = tries.len() < most as usize && !long.contains(app);
+                let found = standing(tries, are_all, changed.get(app).copied(), &lost);
+                let is_known = found.is_some();
+                let reference = || tries.first().and_then(|last| last.reference.clone());
+                let found = found.unwrap_or_else(|| AppStanding::NotKnown {
+                    reference: reference(),
+                });
+                standings.insert(*app, found);
+                !is_known
+            });
+        }
+        Ok((tx, standings))
+    }
+
+    /// Those of these apps about which there is more in the log than is looked at.
+    async fn with_a_long_log(&mut self, apps: &[AppId]) -> Result<HashSet<AppId>> {
+        let sql = format!(
+            "SELECT a.app FROM unnest($2::uuid[]) a (app) WHERE EXISTS (
+                SELECT FROM audit_log_about WHERE organization_id = $1 AND about = a.app
+                ORDER BY at DESC, entry_id DESC OFFSET {LOOKED_AT})"
+        );
+        let apps: Vec<_> = apps.iter().map(|app| app.as_uuid()).collect();
+        let long: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(self.organization())
+            .bind(apps)
+            .fetch_all(self.connection())
+            .await?;
+        Ok(long.into_iter().map(AppId::from_uuid).collect())
     }
 
     /// When an app last came for the tokens of a sign-in of this person to it and got them.
@@ -1369,13 +1411,16 @@ mod tests {
             (vec![got_in(1), of_nobody(2)], None, not_known(None)),
         ] {
             let lost = HashSet::from([lost]);
-            let found = standing(&tries, changed.map(at), &lost);
-            assert_eq!(
-                found,
-                expected,
-                "{:?}",
-                tries.iter().map(|one| one.at).collect::<Vec<_>>()
-            );
+            let found = |are_all| standing(&tries, are_all, changed.map(at), &lost);
+            let ago: Vec<_> = tries
+                .iter()
+                .map(|one| (start - one.at).whole_minutes())
+                .collect();
+            // Where there are others before them, somebody may have got in.
+            let is_open = matches!(ago[..], [] | [1, 2]) && !tries.iter().any(|one| one.was_let_in);
+            let of_some = (!is_open).then(|| expected.clone());
+            assert_eq!(found(true), Some(expected), "{ago:?}");
+            assert_eq!(found(false), of_some, "{ago:?}");
         }
     }
 
@@ -1386,6 +1431,7 @@ mod tests {
         let (a, b, store) = (&fixture.a, &fixture.b, &fixture.store);
         let own = a.organization;
         let [never, garbage, broken, works, forgotten] = [(); 5].map(|()| AppId::new());
+        let [failing, crowded, flooded] = [(); 3].map(|()| AppId::new());
         let add = |app: AppId, name: &str| {
             format!(
                 "INSERT INTO apps (id, organization_id, issuer_id, name, title)
@@ -1425,6 +1471,9 @@ mod tests {
             (broken, "broken"),
             (works, "works"),
             (forgotten, "forgotten"),
+            (failing, "failing"),
+            (crowded, "crowded"),
+            (flooded, "flooded"),
         ] {
             rows += &add(app, name);
         }
@@ -1473,6 +1522,28 @@ mod tests {
             "30 days",
             &opened(Uuid::now_v7()),
         );
+        // Strangers can send any number of requests. They hide nobody who got in.
+        for (app, requests) in [
+            (failing, A_FEW_TRIES + 50),
+            (crowded, A_FEW_TRIES + 50),
+            (flooded, LOOKED_AT),
+        ] {
+            if app != failing {
+                log += &wrote(app, "app_opened", "", "30 days", &opened(Uuid::now_v7()));
+            }
+            let request = wrote(
+                app,
+                "app_request_refused",
+                "S",
+                "0 days",
+                &fault("scope", "sign_in", None),
+            );
+            let request = request
+                .replace("VALUES (", "SELECT ")
+                .replace("now() - ", "now() - n * interval '1 minute' - ");
+            let request = request.trim_end_matches(");");
+            log += &format!("{request} FROM generate_series(1, {requests}) n;");
+        }
         fixture.database.run(rows + &log).await;
         let apps = [
             never,
@@ -1480,6 +1551,9 @@ mod tests {
             broken,
             works,
             forgotten,
+            failing,
+            crowded,
+            flooded,
             b.app,
             AppId::new(),
         ];
@@ -1488,7 +1562,7 @@ mod tests {
             store.app_standings(&by, &apps, now()).await.unwrap()
         };
         let found = of(a).await;
-        assert_eq!(found.len(), 5);
+        assert_eq!(found.len(), 8);
         assert_eq!(found[&never], AppStanding::NeverTried);
         let last = |app| match &found[&app] {
             AppStanding::Stopped { since, reference } => {
@@ -1498,6 +1572,11 @@ mod tests {
         };
         assert_eq!(last(garbage), (72, Some("G2")));
         assert_eq!(last(broken), (2, Some("B1")));
+        assert_eq!(last(failing), (2, Some("S")));
+        for app in [crowded, flooded] {
+            let reference = Some("S".to_owned());
+            assert_eq!(found[&app], AppStanding::NotKnown { reference });
+        }
         let AppStanding::Works(Works::At(at)) = found[&works] else {
             panic!("{:?}", found[&works]);
         };

@@ -208,7 +208,7 @@ pub struct SignIns {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, required = true, format = DateTime, example = "2027-01-10T09:30:00Z")]
     last_at: Option<OffsetDateTime>,
-    /// Since when it has stopped, at the latest: of what went wrong the last hundred are looked at. Null in
+    /// Since when it has stopped, at the latest: more can have gone wrong before than is looked at. Null in
     /// every other state.
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]

@@ -77,3 +77,18 @@ For each reason in `Reason` and each refusal of the token endpoint a test brings
 - An admin of an organization that an app was opened to cannot try it.
 - A test sign-in does not look at apps behind a front check, nor at `id_token_hint`, nor whether the `client_id` was sent twice. `hallkeep try --sent` says so of both beside the link, and the page does not.
 - Access that was lost with a group or a role, or because the app was closed to an organization, is not named as what ended a sign-in: the log does not say whether it was that. It is told as not known.
+
+**Added for the console (22)**
+
+- *Whether an app gets people in* is on `GET .../apps/{app}`, in the list of apps, and in `hallkeep app show` and `app list`: `sign_ins`, with a `state`. It comes from the function that tells an explanation whether an app works, which now takes many apps at once, so the two cannot disagree. Only the organization that the app belongs to is told, and only who may read the audit log. For anybody else, and when it takes too long to find out, it is null and the app is shown all the same.
+
+  | `state` | What it says |
+  |---|---|
+  | `never_tried` | Nobody has come to it |
+  | `works` | It got somebody in since it was last changed. `last_at` is when, for the organization's own people. When only people of other organizations got in it is null, as above |
+  | `stopped` | Since it was last changed nobody got in, or the app could do nothing with a code that it was sent. `stopped_since` and the `reference` of the last that went wrong |
+  | `not_known` | Nobody signed in since it was changed, or so long ago that it is not known whether the app got its tokens. With the `reference` of what went wrong since, if anything did |
+
+- *Why there is a fourth state.* An app that worked and was not opened for two days has nothing left that proves it. To call it stopped would be wrong, and anybody could cause it with one request in its name. So requests alone never stop an app that somebody got into, however many there are: at most 1000 entries about an app are looked at, and when somebody may have got in before those, the answer is that it is not known. A code that the app could not use does stop it, since only somebody who was let in can bring one. That also holds when a single person's browser never got back to the app. The next sign-in that goes well says `works` again.
+- *Whether an address is a verified one* is on `GET /me`, for each organization of the caller: `address_is_verified`, asked of the address that this organization shows of them, as apps are told it (13). It is null for an agent.
+- *Measured* once, in a debug build, in a Postgres of its own with 500 apps, 300,000 entries about them and 50,000 open sign-ins, at a load of about 20: 100 apps that work took 13 to 33 ms, 100 that do not 84 to 124 ms, and all 500 at once 0.2 to 0.5 s. A page has 200 at most. An app with 300,000 more faults took 17 to 32 ms by itself. No migration was needed.

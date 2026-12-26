@@ -752,7 +752,7 @@
             "$ref": "#/components/schemas/AppSignInsState"
           },
           "stopped_since": {
-            "description": "Since when it has stopped, at the latest: of what went wrong the last hundred are looked at. Null in\nevery other state.",
+            "description": "Since when it has stopped, at the latest: more can have gone wrong before than is looked at. Null in\nevery other state.",
             "example": null,
             "format": "date-time",
             "type": [

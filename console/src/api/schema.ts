@@ -1329,7 +1329,7 @@ export interface components {
             state: components["schemas"]["AppSignInsState"];
             /**
              * Format: date-time
-             * @description Since when it has stopped, at the latest: of what went wrong the last hundred are looked at. Null in
+             * @description Since when it has stopped, at the latest: more can have gone wrong before than is looked at. Null in
              *     every other state.
              * @example null
              */
