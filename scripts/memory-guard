@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Ends tests of Hallkeep on a Mac before they take all of its memory.
+
+A test whose guard is broken, by hand or as a mutant, can go on for ever and keep what it reads. macOS
+has no limit that holds for a process, so this measures. Run it beside whatever runs tests:
+
+    scripts/memory-guard [GiB for one process] [GiB for all together]
+
+It looks each second at every process whose program has `hallkeep` in its path, wherever it was built.
+One runs at a time: a second says so and ends well. `scripts/guarded` starts it for all that cargo runs;
+what it ended is in /tmp/hallkeep-memory-guard.log.
+"""
+
+import ctypes
+import fcntl
+import os
+import signal
+import sys
+import time
+
+GIB = 1 << 30
+ONE = float(sys.argv[1]) if len(sys.argv) > 1 else 4
+ALL = float(sys.argv[2]) if len(sys.argv) > 2 else 30
+libproc = ctypes.CDLL("/usr/lib/libproc.dylib")
+
+
+class Usage(ctypes.Structure):
+    """`rusage_info_v0` of the system."""
+
+    _fields_ = [("uuid", ctypes.c_uint8 * 16), ("numbers", ctypes.c_uint64 * 10)]
+    FOOTPRINT = 7
+
+
+def footprints():
+    """What each of them takes, with what is compressed, which `ps` leaves out."""
+    pids = (ctypes.c_int * 65536)()
+    count = libproc.proc_listallpids(pids, ctypes.sizeof(pids))
+    path = ctypes.create_string_buffer(4096)
+    for pid in pids[:count]:
+        length = libproc.proc_pidpath(pid, path, len(path))
+        if length <= 0 or b"hallkeep" not in path.raw[:length].lower():
+            continue
+        usage = Usage()
+        if libproc.proc_pid_rusage(pid, 0, ctypes.byref(usage)) == 0:
+            yield usage.numbers[Usage.FOOTPRINT], pid, path.raw[:length].decode()
+
+
+def end(size, pid, path, why):
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return
+    now = time.strftime("%H:%M:%S")
+    print(f"{now} ended {pid}, which took {size / GIB:.1f} GiB ({why}): {path}", flush=True)
+
+
+def main():
+    lock = open("/tmp/hallkeep-memory-guard.pid", "a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("the memory guard is running already")
+        return
+    lock.truncate(0)
+    print(os.getpid(), file=lock, flush=True)
+    print(f"ends one above {ONE:g} GiB, and the largest while all take more than {ALL:g}", flush=True)
+    while True:
+        found = sorted(footprints(), reverse=True)
+        total = sum(size for size, _, _ in found)
+        for size, pid, path in found:
+            if size > ONE * GIB:
+                end(size, pid, path, "too much for one")
+            elif total > ALL * GIB:
+                end(size, pid, path, "too much for all together")
+            else:
+                break
+            total -= size
+        time.sleep(1)
+
+
+if __name__ == "__main__":
+    main()
