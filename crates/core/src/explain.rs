@@ -51,7 +51,15 @@ pub trait Explains: Storage {
         by: &Acting,
         apps: &[AppId],
         now: OffsetDateTime,
-    ) -> impl Future<Output = Result<HashMap<AppId, AppStanding>, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<HashMap<AppId, AppSignIns>, Self::Error>> + Send;
+}
+
+/// What is known of the sign-ins to an app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppSignIns {
+    pub standing: AppStanding,
+    /// Whether anybody ever got in, however it was set then and however long ago that was.
+    pub ever_worked: bool,
 }
 
 /// How signing in to an app goes, as its owner is told. What an explanation says of whether an app works
@@ -62,7 +70,7 @@ pub enum AppStanding {
     /// It gets people in as it is set now.
     Works(Works),
     /// Since it was last changed nobody got in, or an app that was sent a code could do nothing with it.
-    /// Requests that anyone can send in its name never say this of an app that somebody got into.
+    /// Requests that a stranger can send in its name never say this of an app that somebody ever got into.
     Stopped {
         /// The first that went wrong of those that are looked at.
         since: OffsetDateTime,

@@ -239,11 +239,13 @@ impl Connections for Store {
             let row = sqlx::query(
                 "SELECT c.person_id, c.organization_id, c.app_id, c.app_session_id, s.sid,
                     c.redirect_address, c.code_challenge, c.nonce, c.scopes, c.id_token_claims,
-                    c.userinfo_claims
+                    c.userinfo_claims, EXISTS (SELECT FROM apps_that_worked w
+                        WHERE w.organization_id = $2 AND w.app_id = c.app_id) AS has_app_worked
                 FROM auth_codes c JOIN app_sessions s ON s.id = c.app_session_id
                 WHERE c.hash = $1",
             )
             .bind(hash.as_slice())
+            .bind(owner.as_uuid())
             .fetch_optional(tx.connection())
             .await?;
             // Without a code there is no person either, and none has the id zero.
@@ -277,6 +279,21 @@ impl Connections for Store {
         let taken = taken.await;
         turn.done();
         taken
+    }
+
+    async fn app_worked(&self, app: AppId, owner: OrganizationId) -> Result<()> {
+        self.in_organization(owner, |mut tx| async move {
+            sqlx::query(
+                "INSERT INTO apps_that_worked (organization_id, app_id) VALUES ($1, $2)
+                ON CONFLICT DO NOTHING",
+            )
+            .bind(owner.as_uuid())
+            .bind(app.as_uuid())
+            .execute(tx.connection())
+            .await?;
+            Ok((tx, ()))
+        })
+        .await
     }
 
     async fn code_of(&self, app: AppId, hash: [u8; 32]) -> Result<Option<CodeOf>> {
@@ -447,6 +464,7 @@ fn code_row(row: &PgRow, sign_in: AppSignIn) -> Result<CodeRow, sqlx::Error> {
         redirect_address: row.try_get("redirect_address")?,
         code_challenge: row.try_get("code_challenge")?,
         nonce: row.try_get("nonce")?,
+        has_app_worked: row.try_get("has_app_worked")?,
     })
 }
 

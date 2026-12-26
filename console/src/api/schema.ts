@@ -1314,6 +1314,12 @@ export interface components {
         /** @description Whether an app gets people in, as it is set now. An explanation says the same. */
         AppSignIns: {
             /**
+             * @description Whether anybody ever got in, however it was set then and however long ago that was. With
+             *     `stopped` it tells an app that was never set up right from one that worked.
+             * @example true
+             */
+            ever_worked: boolean;
+            /**
              * Format: date-time
              * @description When it last got somebody of this organization in. Null in every other state, and for an app that
              *     works and got only people of other organizations in.
@@ -1337,8 +1343,9 @@ export interface components {
         };
         /**
          * @description `never_tried`: nobody has come to it yet. `works`: it has got somebody in since it was last changed.
-         *     `stopped`: since then it got nobody in, or could do nothing with somebody it was sent. `not_known`:
-         *     nobody signed in since then, or so long ago that it cannot be told.
+         *     `stopped`: since then it got nobody in, or could do nothing with somebody it was sent, and without
+         *     `ever_worked` it never got anybody in. `not_known`: nobody signed in since then, or so long ago that it
+         *     cannot be told.
          * @enum {string}
          */
         AppSignInsState: "never_tried" | "works" | "stopped" | "not_known";
@@ -3655,6 +3662,7 @@ export interface operations {
                      *             "tell_sign_out_address": null
                      *           },
                      *           "sign_ins": {
+                     *             "ever_worked": true,
                      *             "last_at": "2027-01-10T09:30:00Z",
                      *             "reference": null,
                      *             "state": "never_tried",
@@ -4022,6 +4030,7 @@ export interface operations {
                      *         "userinfo_address": "https://login.example.com/oauth/userinfo"
                      *       },
                      *       "sign_ins": {
+                     *         "ever_worked": true,
                      *         "last_at": "2027-01-10T09:30:00Z",
                      *         "reference": null,
                      *         "state": "never_tried",
@@ -4193,6 +4202,7 @@ export interface operations {
                      *         "userinfo_address": "https://login.example.com/oauth/userinfo"
                      *       },
                      *       "sign_ins": {
+                     *         "ever_worked": true,
                      *         "last_at": "2027-01-10T09:30:00Z",
                      *         "reference": null,
                      *         "state": "never_tried",

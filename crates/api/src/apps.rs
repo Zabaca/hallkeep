@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use axum::http::Method;
 use hallkeep_core::{
-    App, AppChange, AppId, AppStanding, Made, NewApp, OidcAddresses, Permission, Pointed, Ref,
-    Thing, Works,
+    App, AppChange, AppId, AppSignIns, AppStanding, Made, NewApp, OidcAddresses, Permission,
+    Pointed, Ref, Thing, Works,
 };
 use hallkeep_keys::{RandomToken, TokenKind};
 use serde::Serialize;
@@ -203,6 +203,10 @@ pub struct AppListed {
 #[schema(as = AppSignIns)]
 pub struct SignIns {
     state: SignInsState,
+    /// Whether anybody ever got in, however it was set then and however long ago that was. With
+    /// `stopped` it tells an app that was never set up right from one that worked.
+    #[schema(example = true)]
+    ever_worked: bool,
     /// When it last got somebody of this organization in. Null in every other state, and for an app that
     /// works and got only people of other organizations in.
     #[serde(with = "time::serde::rfc3339::option")]
@@ -220,8 +224,9 @@ pub struct SignIns {
 }
 
 /// `never_tried`: nobody has come to it yet. `works`: it has got somebody in since it was last changed.
-/// `stopped`: since then it got nobody in, or could do nothing with somebody it was sent. `not_known`:
-/// nobody signed in since then, or so long ago that it cannot be told.
+/// `stopped`: since then it got nobody in, or could do nothing with somebody it was sent, and without
+/// `ever_worked` it never got anybody in. `not_known`: nobody signed in since then, or so long ago that it
+/// cannot be told.
 #[derive(Clone, Copy, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 #[schema(as = AppSignInsState)]
@@ -232,15 +237,16 @@ enum SignInsState {
     NotKnown,
 }
 
-impl From<AppStanding> for SignIns {
-    fn from(standing: AppStanding) -> Self {
+impl From<AppSignIns> for SignIns {
+    fn from(known: AppSignIns) -> Self {
         let in_state = |state| Self {
             state,
+            ever_worked: known.ever_worked,
             last_at: None,
             stopped_since: None,
             reference: None,
         };
-        match standing {
+        match known.standing {
             AppStanding::NeverTried => in_state(SignInsState::NeverTried),
             AppStanding::Works(works) => Self {
                 last_at: match works {

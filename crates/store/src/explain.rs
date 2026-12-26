@@ -8,9 +8,9 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use hallkeep_core::{
-    Acting, App, AppFound, AppId, AppStanding, AppState, AskedAt, Attempted, EndedBy, Event,
-    Explains, Failure, Fetched, Member, MembershipId, Mention, Named, OrganizationId, Proven,
-    Reason, Ref, RequestFault, SignInFound, SignInStep, Thing, Works,
+    Acting, App, AppFound, AppId, AppSignIns, AppStanding, AppState, AskedAt, Attempted, EndedBy,
+    Event, Explains, Failure, Fetched, Member, MembershipId, Mention, Named, OrganizationId,
+    Proven, Reason, Ref, RequestFault, SignInFound, SignInStep, Thing, Works,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -133,7 +133,7 @@ impl Explains for Store {
         by: &Acting,
         apps: &[AppId],
         now: OffsetDateTime,
-    ) -> Result<HashMap<AppId, AppStanding>> {
+    ) -> Result<HashMap<AppId, AppSignIns>> {
         self.read_one_moment(by, |tx| tx.app_standings(apps, now))
             .await
     }
@@ -148,6 +148,8 @@ struct Tried {
     sign_in: Option<Uuid>,
     /// Whether the app was sent a code. Otherwise it is something that went wrong.
     was_let_in: bool,
+    /// Whether it was a request of the app that somebody of the organization came with, signed in.
+    was_brought: bool,
 }
 
 /// How an app stands that did not get anybody's tokens since it was `changed`. `tries` are the newest of
@@ -158,9 +160,10 @@ fn standing(
     are_all: bool,
     changed: Option<OffsetDateTime>,
     lost: &HashSet<Uuid>,
+    ever_worked: bool,
 ) -> Option<AppStanding> {
     if tries.is_empty() {
-        return are_all.then_some(AppStanding::NeverTried);
+        return (are_all && !ever_worked).then_some(AppStanding::NeverTried);
     }
     let is_since = |one: &&Tried| changed.is_none_or(|changed| one.at > changed);
     let since: Vec<_> = tries.iter().take_while(is_since).collect();
@@ -174,12 +177,16 @@ fn standing(
     // Only somebody who was let in can bring the app a code. Anything else can be a stranger's.
     let had_a_code = wrong.iter().any(|one| one.sign_in.is_some());
     let reference = last.reference.clone();
-    if had_a_code || wrong.len() == since.len() && (are_all || since.len() < tries.len()) {
+    // Nor does it stop one that worked before when somebody is not let in there.
+    let is_a_strangers = ever_worked && !wrong.iter().any(|one| one.was_brought);
+    let is_from_the_start = wrong.len() == since.len();
+    if had_a_code || is_from_the_start && !is_a_strangers && (are_all || since.len() < tries.len())
+    {
         Some(AppStanding::Stopped {
             since: first.at,
             reference,
         })
-    } else if wrong.len() < since.len() {
+    } else if !is_from_the_start || is_a_strangers {
         Some(AppStanding::NotKnown { reference })
     } else {
         None
@@ -609,11 +616,12 @@ impl Tx<InOrganization> {
         most: u32,
     ) -> Result<HashMap<AppId, Vec<Tried>>> {
         let sql = format!(
-            "SELECT a.app, l.at, l.reference, l.sign_in, l.was_let_in
+            "SELECT a.app, l.at, l.reference, l.sign_in, l.was_let_in, l.was_brought
             FROM unnest($2::uuid[]) WITH ORDINALITY a (app, n)
             CROSS JOIN LATERAL (
                 SELECT l.at, l.reference, l.id, (l.details ->> 'sign_in')::uuid AS sign_in,
-                    l.kind = 'app_opened' AS was_let_in
+                    l.kind = 'app_opened' AS was_let_in,
+                    l.kind = 'app_request_refused' AND l.actor_id IS NOT NULL AS was_brought
                 FROM (SELECT at, entry_id FROM audit_log_about
                     WHERE organization_id = $1 AND about = a.app
                     ORDER BY at DESC, entry_id DESC LIMIT {LOOKED_AT}) o
@@ -644,7 +652,7 @@ impl Tx<InOrganization> {
         mut self,
         apps: &[AppId],
         now: OffsetDateTime,
-    ) -> Result<(Self, HashMap<AppId, AppStanding>)> {
+    ) -> Result<(Self, HashMap<AppId, AppSignIns>)> {
         let ids: Vec<_> = apps.iter().map(|app| app.as_uuid()).collect();
         let own = "SELECT id FROM apps WHERE organization_id = $1 AND id = ANY ($2)";
         let own: Vec<Uuid> = sqlx::query_scalar(own)
@@ -664,6 +672,13 @@ impl Tx<InOrganization> {
             .map(|(app, works)| (app, AppStanding::Works(works)))
             .collect();
         let long = tx.with_a_long_log(&not_working).await?;
+        let worked = "SELECT app_id FROM apps_that_worked WHERE organization_id = $1";
+        let worked: Vec<Uuid> = sqlx::query_scalar(worked)
+            .bind(tx.organization())
+            .fetch_all(tx.connection())
+            .await?;
+        let mut worked: HashSet<_> = worked.into_iter().map(AppId::from_uuid).collect();
+        worked.extend(standings.keys());
         let mut left = not_working;
         for most in [A_FEW_TRIES, LOOKED_AT] {
             if left.is_empty() {
@@ -681,7 +696,13 @@ impl Tx<InOrganization> {
             left.retain(|app| {
                 let tries = tries.get(app).map_or(&[][..], Vec::as_slice);
                 let are_all = tries.len() < most as usize && !long.contains(app);
-                let found = standing(tries, are_all, changed.get(app).copied(), &lost);
+                let found = standing(
+                    tries,
+                    are_all,
+                    changed.get(app).copied(),
+                    &lost,
+                    worked.contains(app),
+                );
                 let is_known = found.is_some();
                 let reference = || tries.first().and_then(|last| last.reference.clone());
                 let found = found.unwrap_or_else(|| AppStanding::NotKnown {
@@ -691,7 +712,17 @@ impl Tx<InOrganization> {
                 !is_known
             });
         }
-        Ok((tx, standings))
+        let sign_ins = standings.into_iter().map(|(app, standing)| {
+            let ever_worked = worked.contains(&app);
+            (
+                app,
+                AppSignIns {
+                    standing,
+                    ever_worked,
+                },
+            )
+        });
+        Ok((tx, sign_ins.collect()))
     }
 
     /// Those of these apps about which there is more in the log than is looked at.
@@ -1393,11 +1424,16 @@ mod tests {
             reference: (!was_let_in).then(|| format!("R{n}")),
             sign_in,
             was_let_in,
+            was_brought: false,
         };
         let got_in = |n| one(n, Some(good), true);
         let failed = |n| one(n, Some(lost), true);
         let with_its_code = |n| one(n, Some(lost), false);
         let of_nobody = |n| one(n, None, false);
+        let brought = |n| Tried {
+            was_brought: true,
+            ..of_nobody(n)
+        };
         let stopped = |n, reference: Option<&str>| AppStanding::Stopped {
             since: at(n),
             reference: reference.map(str::to_owned),
@@ -1416,6 +1452,8 @@ mod tests {
                 None,
                 stopped(2, Some("R1")),
             ),
+            (vec![of_nobody(1), brought(2)], None, stopped(2, Some("R1"))),
+            (vec![brought(1), got_in(2)], None, not_known(Some("R1"))),
             // Sent somebody, the app never came for them.
             (vec![failed(1)], None, stopped(1, None)),
             (vec![failed(1), got_in(2)], None, stopped(1, None)),
@@ -1434,17 +1472,31 @@ mod tests {
             ),
             (vec![got_in(1), of_nobody(2)], None, not_known(None)),
         ] {
-            let lost = HashSet::from([lost]);
-            let found = |are_all| standing(&tries, are_all, changed.map(at), &lost);
+            let (lost_one, lost) = (lost, HashSet::from([lost]));
             let ago: Vec<_> = tries
                 .iter()
                 .map(|one| (start - one.at).whole_minutes())
                 .collect();
+            let found = |are_all, ever_worked| {
+                standing(&tries, are_all, changed.map(at), &lost, ever_worked)
+            };
+            assert_eq!(found(true, false), Some(expected.clone()), "{ago:?}");
             // Where there are others before them, somebody may have got in.
             let is_open = matches!(ago[..], [] | [1, 2]) && !tries.iter().any(|one| one.was_let_in);
             let of_some = (!is_open).then(|| expected.clone());
-            assert_eq!(found(true), Some(expected), "{ago:?}");
-            assert_eq!(found(false), of_some, "{ago:?}");
+            assert_eq!(found(false, false), of_some, "{ago:?}");
+            // Of one that ever worked only a code, or somebody who is signed in, shows that it stopped.
+            let is_shown = tries
+                .iter()
+                .any(|one| one.sign_in == Some(lost_one) || one.was_brought);
+            let of_a_worker = match (&expected, tries.first()) {
+                (AppStanding::NeverTried, _) => None,
+                (AppStanding::Stopped { .. }, Some(last)) if !is_shown => {
+                    Some(not_known(last.reference.as_deref()))
+                }
+                _ => Some(expected),
+            };
+            assert_eq!(found(true, true), of_a_worker, "{ago:?}");
         }
     }
 
@@ -1589,7 +1641,14 @@ mod tests {
             let by = Acting::operator(side.organization);
             store.app_standings(&by, &apps, now()).await.unwrap()
         };
-        let found = of(a).await;
+        let known = of(a).await;
+        let worked = |app: &AppId| known[app].ever_worked;
+        assert_eq!(
+            known.keys().filter(|app| worked(app)).collect::<Vec<_>>(),
+            [&works]
+        );
+        let standings = known.iter().map(|(app, one)| (*app, one.standing.clone()));
+        let found: HashMap<_, _> = standings.collect();
         assert_eq!(found.len(), 9);
         assert_eq!(found[&never], AppStanding::NeverTried);
         let last = |app| match &found[&app] {
@@ -1611,6 +1670,22 @@ mod tests {
         };
         assert_eq!((now() - at).whole_hours(), 20);
         assert_eq!(found[&forgotten], AppStanding::NotKnown { reference: None });
+        // That it worked once stays when the sign-in is gone, and no request says that it stopped.
+        for app in [garbage, never] {
+            store.app_worked(app, own).await.unwrap();
+            store.app_worked(app, own).await.unwrap();
+        }
+        let known = of(a).await;
+        for (app, reference) in [(garbage, Some("G2".to_owned())), (never, None)] {
+            let standing = AppStanding::NotKnown { reference };
+            assert_eq!(
+                known[&app],
+                AppSignIns {
+                    standing,
+                    ever_worked: true
+                }
+            );
+        }
         let theirs = of(b).await;
         assert_eq!(theirs.keys().collect::<Vec<_>>(), [&b.app]);
         // An explanation says the same of each.

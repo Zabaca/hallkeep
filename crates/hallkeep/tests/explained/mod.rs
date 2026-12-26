@@ -1163,14 +1163,17 @@ async fn an_app_says_whether_it_gets_people_in() {
         assert_eq!(listed["sign_ins"], shown["sign_ins"]);
         shown["sign_ins"].clone()
     };
-    let state = |state: &str| json!({ "state": state, "last_at": null, "stopped_since": null, "reference": null });
+    let state = |state: &str, ever_worked: bool| {
+        json!({ "state": state, "ever_worked": ever_worked, "last_at": null,
+            "stopped_since": null, "reference": null })
+    };
     let says = |world: &World, what: &str| {
         for command in ["hallkeep app show wiki", "hallkeep app list"] {
             let said = world.helper.good(command);
             assert!(said.contains(what), "{what}: {said}");
         }
     };
-    assert_eq!(stands(&world), state("never_tried"));
+    assert_eq!(stands(&world), state("never_tried", false));
     says(&world, "never tried");
 
     // An address that is not its own, and the fix.
@@ -1183,16 +1186,40 @@ async fn an_app_says_whether_it_gets_people_in() {
         (&json!("stopped"), &json!(reference))
     );
     assert!(stopped["stopped_since"].is_string());
-    says(&world, "stopped, since ");
+    assert_eq!(stopped["ever_worked"], false);
+    says(&world, "nobody got in yet, tried since ");
     let said = world.helper.good("hallkeep app show wiki");
     assert!(said.contains(&format!("hallkeep explain {reference}")));
     world.helper.mends(&world.helper.explain(&reference));
-    assert_eq!(stands(&world), state("not_known"));
+    assert_eq!(stands(&world), state("not_known", false));
+
+    // It is sent a code, and cannot use it or never comes for it. Neither is an app that ever worked.
+    world.does(RequestFault::AppNotProven).await;
+    let stopped = stands(&world);
+    assert_eq!(
+        (&stopped["state"], &stopped["ever_worked"]),
+        (&json!("stopped"), &json!(false))
+    );
+    world.code().await;
+    world
+        .run("UPDATE auth_codes SET expires_at = now() WHERE used_at IS NULL")
+        .await;
+    let stopped = stands(&world);
+    assert_eq!(
+        (&stopped["state"], &stopped["ever_worked"]),
+        (&json!("stopped"), &json!(false))
+    );
+    let worked = "SELECT count(*) FROM apps_that_worked";
+    assert_eq!(world.server.database.value(worked).await, "0");
 
     // Somebody gets in, and what a stranger sends after that stops nothing.
     world.tokens().await;
     let works = stands(&world);
-    assert_eq!(works["state"], "works");
+    assert_eq!(
+        (&works["state"], &works["ever_worked"]),
+        (&json!("works"), &json!(true))
+    );
+    until_kept(&world).await;
     assert!(works["last_at"].is_string());
     let wrong = [("redirect_uri", "https://wiki.example.com/mallory")];
     world.server.browser().get(&world.wiki.asking(&wrong)).await;
@@ -1201,12 +1228,14 @@ async fn an_app_says_whether_it_gets_people_in() {
 
     // Now the app sends its secret wrongly, after it was given another one.
     world.helper.good("hallkeep app new-secret wiki");
-    assert_eq!(stands(&world), state("not_known"));
+    assert_eq!(stands(&world), state("not_known", true));
     let code = world.code().await;
     let page = world.exchange(&code, &[]).await;
     let stopped = stands(&world);
     assert_eq!(stopped["state"], "stopped");
     assert_eq!(stopped["reference"], page.json()["reference"]);
+    assert_eq!(stopped["ever_worked"], true);
+    says(&world, "stopped, since ");
 
     // Days later nobody is signed in to it any more, and what a stranger sends is no sign that it broke.
     let days = "SET session_replication_role = replica; DELETE FROM app_sessions;
@@ -1214,11 +1243,34 @@ async fn an_app_says_whether_it_gets_people_in() {
         UPDATE audit_log SET at = at - interval '9 days';
         UPDATE audit_log_about SET at = at - interval '9 days'";
     world.run(days).await;
-    assert_eq!(stands(&world), state("not_known"));
+    assert_eq!(stands(&world), state("not_known", true));
     let page = world.server.browser().get(&world.wiki.asking(&wrong)).await;
     let quiet = stands(&world);
     assert_eq!(quiet["state"], "not_known");
     assert_eq!(quiet["reference"], json!(reference_in(&page).unwrap()));
+    // Nor when the log goes back no further than to that.
+    world.run("SET session_replication_role = replica; DELETE FROM audit_log WHERE kind = 'app_opened'").await;
+    let cut = stands(&world);
+    assert_eq!(
+        (&cut["state"], &cut["ever_worked"]),
+        (&json!("not_known"), &json!(true))
+    );
+    world
+        .run("SET session_replication_role = replica; DELETE FROM audit_log")
+        .await;
+    assert_eq!(stands(&world), state("not_known", true));
+}
+
+/// That an app worked is written down once somebody was answered.
+async fn until_kept(world: &World) {
+    let kept = "SELECT count(*) FROM apps_that_worked";
+    for _ in 0..1000 {
+        if world.server.database.value(kept).await != "0" {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    panic!("nothing was written down");
 }
 
 /// It is held against what is registered now, and not against what was when the app asked.

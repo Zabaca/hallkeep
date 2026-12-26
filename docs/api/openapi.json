@@ -731,6 +731,11 @@
       "AppSignIns": {
         "description": "Whether an app gets people in, as it is set now. An explanation says the same.",
         "properties": {
+          "ever_worked": {
+            "description": "Whether anybody ever got in, however it was set then and however long ago that was. With\n`stopped` it tells an app that was never set up right from one that worked.",
+            "example": true,
+            "type": "boolean"
+          },
           "last_at": {
             "description": "When it last got somebody of this organization in. Null in every other state, and for an app that\nworks and got only people of other organizations in.",
             "example": "2027-01-10T09:30:00Z",
@@ -763,6 +768,7 @@
         },
         "required": [
           "state",
+          "ever_worked",
           "last_at",
           "stopped_since",
           "reference"
@@ -770,7 +776,7 @@
         "type": "object"
       },
       "AppSignInsState": {
-        "description": "`never_tried`: nobody has come to it yet. `works`: it has got somebody in since it was last changed.\n`stopped`: since then it got nobody in, or could do nothing with somebody it was sent. `not_known`:\nnobody signed in since then, or so long ago that it cannot be told.",
+        "description": "`never_tried`: nobody has come to it yet. `works`: it has got somebody in since it was last changed.\n`stopped`: since then it got nobody in, or could do nothing with somebody it was sent, and without\n`ever_worked` it never got anybody in. `not_known`: nobody signed in since then, or so long ago that it\ncannot be told.",
         "enum": [
           "never_tried",
           "works",
@@ -4873,6 +4879,7 @@
                         "tell_sign_out_address": null
                       },
                       "sign_ins": {
+                        "ever_worked": true,
                         "last_at": "2027-01-10T09:30:00Z",
                         "reference": null,
                         "state": "never_tried",
@@ -5387,6 +5394,7 @@
                     "userinfo_address": "https://login.example.com/oauth/userinfo"
                   },
                   "sign_ins": {
+                    "ever_worked": true,
                     "last_at": "2027-01-10T09:30:00Z",
                     "reference": null,
                     "state": "never_tried",
@@ -5525,6 +5533,7 @@
                     "userinfo_address": "https://login.example.com/oauth/userinfo"
                   },
                   "sign_ins": {
+                    "ever_worked": true,
                     "last_at": "2027-01-10T09:30:00Z",
                     "reference": null,
                     "state": "never_tried",

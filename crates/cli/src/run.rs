@@ -342,7 +342,13 @@ fn sign_ins(app: &Value) -> String {
             at if at.is_empty() => "works".to_owned(),
             at => format!("works, last {at}"),
         },
-        "stopped" => format!("stopped, since {}", time(app, "/sign_ins/stopped_since")),
+        "stopped" if flag(app, "/sign_ins/ever_worked") => {
+            format!("stopped, since {}", time(app, "/sign_ins/stopped_since"))
+        }
+        "stopped" => format!(
+            "nobody got in yet, tried since {}",
+            time(app, "/sign_ins/stopped_since")
+        ),
         "not_known" => "not known".to_owned(),
         _ => String::new(),
     }
