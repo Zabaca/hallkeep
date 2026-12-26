@@ -8,6 +8,7 @@ import { HappenedTo } from "../log/Happened.tsx";
 import { Belongs } from "./Belongs.tsx";
 import { Details } from "./Details.tsx";
 import { Left } from "./Left.tsx";
+import { words as left } from "./Left.words.ts";
 import { Opens } from "./Opens.tsx";
 import { words } from "./Person.words.ts";
 import { inReach } from "./roles.ts";
@@ -22,7 +23,7 @@ export default function Person({ id }: { id: string }) {
     <Thing
       of={person.load}
       kind={words.kind}
-      title={(it) => it.name}
+      title={(it) => (it.ended_at === null ? it.name : left.out(it.name))}
       under={(it) => (self ? `${it.address} · ${words.you}` : it.address)}
     >
       {(it) => (it.ended_at === null ? <Here it={it} read={person} /> : <Left person={it} />)}
@@ -39,13 +40,6 @@ const Here = ({ it, read }: { it: Shown; read: Read<Shown> }) => {
   const may = organization.may("manage_people") && reach;
   return (
     <>
-      {may && (
-        <div className="buttons">
-          <Button onClick={() => show(`leaving.${it.id}`)}>
-            {self ? words.leaveSelf(organization.title) : words.leave(it.name)}
-          </Button>
-        </div>
-      )}
       {!reach && organization.may("manage_people") && <p>{words.above}</p>}
       <Opens id={it.id} />
       <Belongs person={it} />
@@ -56,6 +50,17 @@ const Here = ({ it, read }: { it: Shown; read: Read<Shown> }) => {
         </Section>
       )}
       <Details person={it} read={read} />
+      {/* The rarest and gravest thing here, at the end. The line at the top finds it too. */}
+      {may && (
+        <Section title={words.leaving.title}>
+          <p>{words.leaving.detail}</p>
+          <div className="buttons">
+            <Button onClick={() => show(`leaving.${it.id}`)}>
+              {self ? words.leaveSelf(organization.title) : words.leave(it.name)}
+            </Button>
+          </div>
+        </Section>
+      )}
     </>
   );
 };

@@ -78,6 +78,7 @@ const AddForm = ({ address, draft }: { address: string; draft: string }) => {
   const api = useApi();
   const organization = useOrganization();
   const [done, setDone] = useState<Outcome[]>();
+  const { close } = useOpen();
 
   const invite = async (values: Values, typed: Typed[]): Promise<Outcome[]> => {
     const outcomes: Outcome[] = [];
@@ -177,6 +178,10 @@ const AddForm = ({ address, draft }: { address: string; draft: string }) => {
             )}
             <SavingForm
               saving={adding}
+              cancel={() => {
+                adding.undo();
+                close();
+              }}
               label={words.form}
               submit={links ? words.make(count) : words.send(count)}
               busy={words.busy}
@@ -273,7 +278,7 @@ const Results = ({
       <div role="status">
         <h2>
           {failed.length === 0
-            ? text.all(made.length)
+            ? text.all(made.map((one) => one.made?.name ?? one.address))
             : made.length === 0
               ? text.none
               : text.some(made.length, outcomes.length)}

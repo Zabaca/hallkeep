@@ -70,30 +70,22 @@ const What = ({ it, read }: { it: Person; read: Read<Person> }) => {
   const reading = [opens.load, keys.load, invitations.load].some((one) => one.state === "loading");
   const text = words.once;
 
+  const count = opens.load.state === "ready" ? apps.length : undefined;
+  const more = opens.more !== undefined;
+  const names = shared.list(apps.map((app) => app.title));
+  const unread = [
+    ...(opens.load.state === "failed" ? [text.theirApps] : []),
+    ...(keys.load.state === "failed" ? [text.theKeys] : []),
+    ...(invitations.load.state === "failed" ? [text.theInvitations] : []),
+  ];
   const lines = [
     text.membership(organization.title),
-    groups.length === 0 ? text.noGroups : text.groups(groups.length, shared.list(groups)),
-    opens.load.state === "failed"
-      ? text.unread(text.theirApps)
-      : apps.length === 0
-        ? text.noApps
-        : text.apps(
-            apps.length,
-            shared.list(apps.map((app) => app.title)),
-            opens.more !== undefined,
-          ),
+    ...(groups.length === 0 ? [] : [text.groups(groups.length, shared.list(groups))]),
+    ...(count === undefined ? [] : [count === 0 ? text.noApps : text.apps(count, names, more)]),
     text.signIns,
     ...(roles.length === 0 ? [] : [text.roles(shared.list(roles))]),
-    ...(keys.load.state === "failed"
-      ? [text.unread(text.theKeys)]
-      : agents.length === 0
-        ? []
-        : [text.keys(shared.list(agents))]),
-    ...(invitations.load.state === "failed"
-      ? [text.unread(text.theInvitations)]
-      : sent === 0
-        ? []
-        : [text.invitations(sent)]),
+    ...(agents.length === 0 ? [] : [text.keys(shared.list(agents))]),
+    ...(sent === 0 ? [] : [text.invitations(sent)]),
   ];
 
   const end = async () => {
@@ -119,29 +111,42 @@ const What = ({ it, read }: { it: Person; read: Read<Person> }) => {
   return (
     <>
       {self && <p>{words.self}</p>}
-      <Section title={text.title}>
-        {reading ? (
-          <p role="status">…</p>
-        ) : (
-          <Lines label={text.title}>
-            {lines.map((line) => (
-              <li key={line} className="outcome">
-                <p>{line}</p>
-              </li>
-            ))}
-          </Lines>
-        )}
-      </Section>
-      <Section title={words.within.title}>
-        <p>{words.within.detail}</p>
-      </Section>
-      <Section title={words.hand.title}>
-        <p>{words.hand.detail}</p>
-      </Section>
-      <Section title={words.stays.title}>
-        <p>{words.stays.detail}</p>
-      </Section>
       {it.roles.includes("owner") && <p>{words.owner}</p>}
+      {reading ? (
+        <p role="status">…</p>
+      ) : (
+        <div className="stack-tight">
+          <details className="more">
+            <summary>
+              {words.summary({
+                apps: count,
+                more,
+                groups: groups.length,
+                roles: roles.length,
+                keys: agents.length,
+                invitations: sent,
+              })}
+            </summary>
+            <Lines label={text.title}>
+              {lines.map((line) => (
+                <li key={line} className="outcome">
+                  <p>{line}</p>
+                </li>
+              ))}
+            </Lines>
+            <p className="soft">{text.stays}</p>
+          </details>
+          {unread.map((what) => (
+            <p key={what} className="bad">
+              {text.unread(what)}
+            </p>
+          ))}
+        </div>
+      )}
+      <Section title={words.hand.title}>
+        <p>{words.hand.accounts}</p>
+        {agents.length > 0 && <p>{words.hand.keys(shared.list(agents))}</p>}
+      </Section>
       {!reading && (
         <div className="waiting ask">
           <h2>{words.ask(it.name)}</h2>

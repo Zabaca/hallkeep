@@ -6,6 +6,7 @@ export const words = {
   otherWords: "new invite invitation colleague user create",
   invitation: "Invitation",
   leaving: "Leaving",
+  isLeaving: (name: string) => `${name} is leaving`,
   told: {
     role_given: "gave {to} the role {role}",
     role_taken: "took the role {role} from {from}",

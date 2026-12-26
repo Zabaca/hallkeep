@@ -24,7 +24,12 @@ export const words = {
   tooMany: (most: number) => `Add ${most} at a time at most`,
   tooManyFix: "Send the rest after these.",
   done: {
-    all: (n: number) => (n === 1 ? "Invited" : `All ${n} invited`),
+    all: (who: readonly string[]) =>
+      who.length === 1
+        ? `${who[0]} is invited`
+        : who.length === 2
+          ? "Both are invited"
+          : `All ${who.length} are invited`,
     some: (n: number, of: number) => `${n} of ${of} invited`,
     none: "Nobody was invited",
     letter: (address: string) => `A letter with the link is on its way to ${address}.`,

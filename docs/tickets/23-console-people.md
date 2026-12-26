@@ -14,7 +14,7 @@
 - **Groups:** members, what they open, where they come from. Removing one says first who loses what.
 - **What this moment needs, and the rest folded** (22): somebody invited who has not come yet, somebody who is here, somebody who left, are three different pages. The invited one leads with the link or the letter and until when it works; the one who is here with what they can open; the one who left with what is still to do by hand.
 - **The link by hand** (17): where no mail server is set up, or an agent invited somebody, a button makes a new link for a person to hand on, shows it once (`SecretOnce`) and says that the one before stops working. An agent is never handed it.
-- **An address** is said to be theirs or not yet shown to be, and what that means: some apps let nobody in without. Changing it says that a letter goes to the new one, and what happens until then.
+- **An address** is said to be theirs or not yet shown to be, and what that means: some apps let nobody in without. Changing it says what happens until the new one is theirs: no letter goes out by itself, and they confirm it on their own page about how they sign in.
 - **A recovery** (12): who may start one, that a second person may have to agree, that it is under way and until when, and how to stop it. Nobody starts one for themselves here, and the page says what they do instead.
 - **Two with the same name** are told apart wherever a name stands alone: by their address.
 - **A mail server** (13): "Add someone" says when letters cannot be sent and leads to the settings (24 makes that page; until then the command).

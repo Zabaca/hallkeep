@@ -4,6 +4,10 @@ export const words = {
   kind: "Person",
   you: "This is you.",
   above: "Only someone with their role or a higher one can change anything about them here.",
+  leaving: {
+    title: "Leaving",
+    detail: "Ends their membership and their access to apps. What will end is listed first.",
+  },
   leave: (name: string) => `${name} is leaving`,
   leaveSelf: (organization: string) => `Leave ${organization}`,
   opens: {

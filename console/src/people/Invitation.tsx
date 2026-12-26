@@ -163,7 +163,10 @@ const Inside = ({ it }: { it: Shown }) => {
         <p>
           {it.groups.length === 0
             ? words.gets.nothing
-            : words.gets.groups(shared.list(it.groups.map((group) => group.title)))}
+            : words.gets.groups(
+                it.groups.map((group) => group.title),
+                shared.list(it.groups.map((group) => group.title)),
+              )}
         </p>
         <p className="soft">
           {words.by(

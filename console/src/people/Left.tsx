@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { Answer } from "../api/client.ts";
 import { useOrganization } from "../api/organization.ts";
 import { useList, useRead } from "../api/read.ts";
@@ -19,6 +20,7 @@ import "./people.css";
 
 type Person = Answer<"get", "/people/{person}">;
 type App = Answer<"get", "/apps">["items"][number];
+type Entry = components["schemas"]["AuditEntry"];
 
 const FIVE_MINUTES = 5 * 60 * 1000;
 const MOST = 200;
@@ -35,9 +37,20 @@ interface Known {
   untold: string | undefined;
 }
 
+/** Now, and again once that moment is past, so that what was said until then goes. */
+const useNowAndAt = (moment: number): number => {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (now >= moment) return;
+    const timer = setTimeout(() => setNow(Date.now()), moment - now + 500);
+    return () => clearTimeout(timer);
+  }, [now, moment]);
+  return now;
+};
+
 /**
- * Someone who left: what is still to do by hand and where, what the apps notice, and what ended.
- * Nothing is said to be done that Hallkeep could not see.
+ * Someone who left, as someone on a bad day reads it: that they are out, then one row for each app
+ * with all that is known of it. Nothing is said to be done that Hallkeep could not see.
  */
 export const Left = ({ person }: { person: Person }) => {
   const organization = useOrganization();
@@ -52,9 +65,15 @@ export const Left = ({ person }: { person: Person }) => {
   const back = useList("/invitations", {}, { state: "open", address: person.address });
   const keys = useList("/keys", {});
   const settings = useRead("", {});
+  const until = Date.parse(ended) + FIVE_MINUTES;
+  const now = useNowAndAt(until);
 
   const openAgain = back.load.state === "ready" ? back.load.value[0] : undefined;
   const known = knownOf(report, apps.load, signed.load, untold.load);
+  // Without the log nobody can say who did not sign in.
+  const unread = signed.load.state === "failed";
+  const used = known.filter((one) => unread || one.last !== undefined);
+  const unused = known.filter((one) => !unread && one.last === undefined);
   const waiting =
     invitations.load.state === "ready"
       ? invitations.load.value.filter((one) => one.made_by.id === id)
@@ -70,126 +89,154 @@ export const Left = ({ person }: { person: Person }) => {
         : []),
     ]),
   ];
-  const count = known.length + (agents.length > 0 ? 1 : 0) + waiting.length;
   const read = signed.load.state !== "loading" && apps.load.state !== "loading";
   const days = settings.load.state === "ready" ? settings.load.value.audit_kept_days : undefined;
-  const until = new Date(Date.parse(ended) + FIVE_MINUTES);
-  // The accent only right after it was done, when this waits for whoever did it.
-  const fresh = report !== undefined && count > 0;
 
   return (
     <>
-      <p>{words.left(moment(ended))}</p>
+      <div className="stack-tight">
+        <p className="told-large">{words.noMore(organization.title)}</p>
+        <Ended id={id} at={ended} />
+      </div>
 
-      <Section title={words.hand.title(count)}>
-        <div className={fresh ? "waiting ask" : "stack-tight"}>
-          {signed.load.state === "failed" && <p>{words.hand.noLog}</p>}
-          {!read && <p role="status">…</p>}
-          {count > 0 && (
-            <Lines label={words.hand.title(0)}>
-              {known.map((one) => (
+      <Section title={words.hand.title}>
+        {!read && <p role="status">…</p>}
+        {unread && <p>{words.hand.noLog}</p>}
+        {used.length > 0 && (
+          <div className="waiting ask">
+            <Lines label={words.hand.title}>
+              {used.map((one) => (
                 <li key={one.id} className="outcome">
                   <p>
-                    <Handle kind="app" id={one.id} name={one.title} /> {words.hand.account}
+                    <Handle kind="app" id={one.id} name={one.title} />
                   </p>
-                  <p className="soft">
-                    {one.last === undefined
-                      ? words.hand.notSigned
-                      : words.hand.signed(moment(one.last))}
+                  {one.last !== undefined && <p>{words.hand.signed(moment(one.last))}</p>}
+                  <p>
+                    <b>{one.last === undefined ? words.hand.removeIf : words.hand.remove}</b>{" "}
+                    {noticeOf(one, apps.load.state)}
                   </p>
-                  {one.app?.launch_address != null && (
-                    <p>
-                      <a href={one.app.launch_address} target="_blank" rel="noreferrer">
-                        {words.hand.open(one.title)}
-                      </a>
-                    </p>
-                  )}
-                </li>
-              ))}
-              {agents.length > 0 && (
-                <li className="outcome">
-                  <p>{words.hand.keys(shared.list(agents))}</p>
-                </li>
-              )}
-              {waiting.map((one) => (
-                <li key={one.id} className="outcome">
-                  <p>{words.hand.invitation(one.address)}</p>
-                  <button
-                    type="button"
-                    className="link-button"
-                    onClick={() => show(thingId("invitation", one.id))}
-                  >
-                    {words.back.see}
-                  </button>
+                  <OpenApp of={one} />
                 </li>
               ))}
             </Lines>
-          )}
-          {read && known.length === 0 && signed.load.state === "ready" && (
-            <p>{words.hand.nothing}</p>
-          )}
-          {report !== undefined ? (
-            <p className="soft">{words.hand.fromNow}</p>
-          ) : (
-            days !== undefined && <p className="soft">{words.hand.from(days)}</p>
-          )}
-        </div>
-      </Section>
-
-      <Section title={words.notice.title}>
-        <p>
-          {Date.now() < until.getTime() ? words.notice.soon(clockTime(until)) : words.notice.past}
-        </p>
-        {known.length > 0 && (
-          <Lines label={words.notice.title}>
-            {known.map((one) => (
+          </div>
+        )}
+        {read && !unread && used.length === 0 && <p>{words.hand.none}</p>}
+        {unused.length > 0 && (
+          <details className="more">
+            <summary>{words.hand.unused(unused.length, used.length > 0)}</summary>
+            <Lines label={words.hand.title}>
+              {unused.map((one) => (
+                <li key={one.id} className="outcome">
+                  <p>
+                    <Handle kind="app" id={one.id} name={one.title} /> {words.hand.removeIf}
+                  </p>
+                  <OpenApp of={one} />
+                </li>
+              ))}
+            </Lines>
+          </details>
+        )}
+        {(agents.length > 0 || waiting.length > 0) && (
+          <Lines label={words.hand.title}>
+            {agents.length > 0 && (
+              <li className="outcome">
+                <p>{words.hand.keys(shared.list(agents))}</p>
+              </li>
+            )}
+            {waiting.map((one) => (
               <li key={one.id} className="outcome">
-                <p>
-                  <Handle kind="app" id={one.id} name={one.title} />
-                </p>
-                <p>{noticeOf(one, apps.load.state)}</p>
+                <p>{words.hand.invitation(one.address)}</p>
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => show(thingId("invitation", one.id))}
+                >
+                  {words.hand.see}
+                </button>
               </li>
             ))}
           </Lines>
         )}
+        {now < until && <p>{words.until(clockTime(new Date(until)))}</p>}
+        <p className="soft small">
+          {words.unseen} {days !== undefined && words.kept(days)}
+        </p>
       </Section>
 
-      <Section title={words.ended.title}>
-        <Lines label={words.ended.title}>
-          {endedOf(report, organization.title).map((line) => (
-            <li key={line} className="outcome">
-              <p>{line}</p>
-            </li>
-          ))}
-        </Lines>
-      </Section>
-
-      <Section title={words.back.title}>
-        <p>{words.back.how}</p>
-        <div className="buttons">
-          {openAgain !== undefined ? (
-            <Button onClick={() => show(thingId("invitation", openAgain.id))}>
-              {words.back.see}
-            </Button>
-          ) : (
-            organization.may("manage_people") &&
-            back.load.state === "ready" && (
-              <Button onClick={() => show(`new-person.${id}`)}>{words.back.again}</Button>
-            )
+      <details className="more">
+        <summary>{words.what.title}</summary>
+        <div className="stack-tight">
+          <Lines label={words.what.title}>
+            {endedOf(report, organization.title).map((line) => (
+              <li key={line} className="outcome">
+                <p>{line}</p>
+              </li>
+            ))}
+          </Lines>
+          {organization.may("read_audit_log") && (
+            <Section title={words.what.lately}>
+              <HappenedTo id={id} />
+            </Section>
           )}
         </div>
-      </Section>
+      </details>
 
-      {organization.may("read_audit_log") && (
-        <Section title={words.lately}>
-          <HappenedTo id={id} />
-        </Section>
+      {openAgain !== undefined ? (
+        <div className="stack-tight">
+          <p>{words.open}</p>
+          <div className="buttons">
+            <Button onClick={() => show(thingId("invitation", openAgain.id))}>
+              {words.hand.see}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        organization.may("manage_people") &&
+        back.load.state === "ready" && (
+          <div className="buttons">
+            <Button onClick={() => show(`new-person.${id}`)}>{words.again}</Button>
+          </div>
+        )
       )}
     </>
   );
 };
 
-type Entry = components["schemas"]["AuditEntry"];
+/** When, and by whom as far as the log says. */
+const Ended = ({ id, at }: { id: string; at: string }) => {
+  const organization = useOrganization();
+  return organization.may("read_audit_log") ? (
+    <EndedBy id={id} at={at} />
+  ) : (
+    <p className="soft">{words.ended(moment(at), undefined)}</p>
+  );
+};
+
+const EndedBy = ({ id, at }: { id: string; at: string }) => {
+  const { caller } = useOrganization();
+  const log = useList("/audit-log", {}, { about: id, kind: "membership_ended" }, 1);
+  const actor = log.load.state === "ready" ? log.load.value[0]?.actor : undefined;
+  const by =
+    actor === undefined
+      ? undefined
+      : actor.id === caller.id
+        ? words.you
+        : actor.kind === "operator"
+          ? words.operator
+          : (actor.name ?? undefined);
+  return <p className="soft">{words.ended(moment(at), by)}</p>;
+};
+
+/** Where to go to remove them, when the app has a page to go to. */
+const OpenApp = ({ of }: { of: Known }) =>
+  of.app?.launch_address == null ? null : (
+    <p>
+      <a href={of.app.launch_address} target="_blank" rel="noreferrer">
+        {words.hand.open(of.title)}
+      </a>
+    </p>
+  );
 
 /** The apps that may still know them: those the log shows, and those they could open until now. */
 const knownOf = (
@@ -233,17 +280,17 @@ const noticeOf = (one: Known, apps: Load<unknown>["state"]): string => {
 };
 
 const endedOf = (report: Report | undefined, organization: string): string[] => {
-  const membership = words.ended.membership(organization);
-  if (report === undefined) return [membership, words.ended.access, words.ended.signIns];
+  const membership = words.what.membership(organization);
+  if (report === undefined) return [membership, words.what.access, words.what.signIns];
   const { groups, apps, roles, agents } = report;
   return [
     membership,
-    ...(groups.length === 0 ? [] : [words.ended.groups(shared.list(groups))]),
+    ...(groups.length === 0 ? [] : [words.what.groups(shared.list(groups))]),
     ...(apps.length === 0
       ? []
-      : [words.ended.apps(apps.length, shared.list(apps.map((app) => app.title)))]),
-    words.ended.signIns,
-    ...(roles.length === 0 ? [] : [words.ended.roles(shared.list(roles))]),
-    ...(agents.length === 0 ? [] : [words.ended.keys(shared.list(agents))]),
+      : [words.what.apps(apps.length, shared.list(apps.map((app) => app.title)))]),
+    words.what.signIns,
+    ...(roles.length === 0 ? [] : [words.what.roles(shared.list(roles))]),
+    ...(agents.length === 0 ? [] : [words.what.keys(shared.list(agents))]),
   ];
 };

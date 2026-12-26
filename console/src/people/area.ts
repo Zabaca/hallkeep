@@ -1,6 +1,8 @@
 import { type Area, MOST_FOUND } from "../app/area.ts";
 import { words } from "./area.words.ts";
 
+const LEAVING = /^(.*?\S)(?:\s+is)?\s+(?:leaving|leaves|leave)$/i;
+
 export const area: Area = {
   path: "people",
   title: words.people,
@@ -26,14 +28,17 @@ export const area: Area = {
     title: words.people,
     order: 20,
     needs: "read",
-    look: async (api, search, signal) => {
+    look: async (api, typed, signal) => {
+      // "Lena is leaving" finds the way to end Lena's membership.
+      const leaving = LEAVING.exec(typed)?.[1];
+      const search = leaving ?? typed;
       const { value } = await api.get("/people", {}, { search, limit: MOST_FOUND }, { signal });
       return {
         more: value.next !== null,
         items: value.items.map((one) => ({
-          id: `person.${one.id}`,
+          id: leaving === undefined ? `person.${one.id}` : `leaving.${one.id}`,
           kind: "person",
-          title: one.name,
+          title: leaving === undefined ? one.name : words.isLeaving(one.name),
           note: one.address,
         })),
       };

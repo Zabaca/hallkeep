@@ -1,17 +1,21 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import type { Answer } from "../api/client.ts";
 import { useOrganization } from "../api/organization.ts";
-import { useList } from "../api/read.ts";
+import { useList, useRead } from "../api/read.ts";
 import { thingId } from "../app/areas.ts";
 import { Page, PageHead } from "../app/Page.tsx";
 import { useOpen } from "../frame/use-open.ts";
 import { Button } from "../kit/Button.tsx";
 import { Field } from "../kit/Form.tsx";
 import { type Row, RuledList } from "../kit/RuledList.tsx";
+import { byName } from "../lib/by-name.ts";
 import { ready } from "../lib/load.ts";
+import { dayName } from "../lib/time.ts";
+import { words as time } from "../lib/time.words.ts";
 import { More } from "../log/Happened.tsx";
 import { words } from "./People.words.ts";
 import { words as shared } from "./shared.words.ts";
+import "./people.css";
 
 type Person = Answer<"get", "/people/{person}">;
 type Invitation = Answer<"get", "/invitations/{invitation}">;
@@ -54,6 +58,9 @@ const invitedRow = (one: Invitation): Row => ({
   state: stateOf(one),
 });
 
+/** The person whose page, or whose leaving, is open beside the list. */
+const openPerson = (open: string | undefined) => /^(?:person|leaving)\.(.+)$/.exec(open ?? "")?.[1];
+
 export default function People() {
   const organization = useOrganization();
   const { open, show } = useOpen();
@@ -69,29 +76,30 @@ export default function People() {
   const waiting = useList("/invitations", {}, { state: "open" });
   const ranOut = useList("/invitations", {}, { state: "expired" });
 
-  // Two of the same name are told apart by their address, also where the line shows the name alone.
-  const names = people.load.state === "ready" ? people.load.value.map((one) => one.name) : [];
-  const twice = new Set(names.filter((name, at) => names.indexOf(name) !== at));
+  const stateOfPerson = (person: Person): Row["state"] => {
+    if (person.ended_at !== null) {
+      const today = dayName(new Date(person.ended_at), new Date()) === time.today;
+      return { tone: "plain", text: today ? words.leftToday : words.left };
+    }
+    return person.id === organization.caller.id ? { tone: "plain", text: words.you } : undefined;
+  };
 
-  const rowOf = (person: Person): Row => {
-    const roles = person.roles.filter((role) => role !== "member");
-    const self = person.id === organization.caller.id;
-    return {
+  const rowsOf = (persons: Person[], complete: boolean): Row[] => {
+    // Two of the same name are told apart by their address, also where the line shows the name alone.
+    const names = persons.map((one) => one.name);
+    const twice = new Set(names.filter((name, at) => names.indexOf(name) !== at));
+    // Sorted once all of them are here; before that, a name could come after the end of the list.
+    return byName(persons, (one) => (complete ? one.name : "")).map((person) => ({
       id: thingId("person", person.id),
       kind: "person",
       name: twice.has(person.name) ? `${person.name}, ${person.address}` : person.name,
       meta: [
         person.address,
         ...person.groups.map((group) => group.title),
-        ...roles.map((role) => shared.roles[role]),
+        ...person.roles.filter((role) => role !== "member").map((role) => shared.roles[role]),
       ].join(" · "),
-      state:
-        person.ended_at !== null
-          ? { tone: "plain", text: words.left }
-          : self
-            ? { tone: "plain", text: words.you }
-            : undefined,
-    };
+      state: stateOfPerson(person),
+    }));
   };
 
   const invitations =
@@ -103,6 +111,23 @@ export default function People() {
   const counted = load.state === "ready" && more === undefined && search === "" && !withLeft;
   const alone = counted && load.value.length === 1 && invitations.length === 0;
   const shown = all ? invitations : invitations.slice(0, FEW);
+  const beside = openPerson(open);
+  const missing =
+    beside !== undefined && load.state === "ready" && !load.value.some((one) => one.id === beside);
+
+  const list = (extra: Person[]) => (
+    <RuledList
+      label={words.title}
+      of={
+        load.state === "ready" ? ready(rowsOf([...load.value, ...extra], more === undefined)) : load
+      }
+      empty={
+        search === "" ? words.empty : { title: words.nobody.title, children: words.nobody.detail }
+      }
+      selected={beside === undefined ? open : thingId("person", beside)}
+      onOpen={show}
+    />
+  );
 
   return (
     <Page title={words.title}>
@@ -123,7 +148,7 @@ export default function People() {
           <RuledList label={words.invited.title} of={waiting.load} empty={words.empty} />
         )}
         {invitations.length > 0 && (
-          <section className="stack-tight" aria-label={words.invited.title}>
+          <section className="stack-tight invited" aria-label={words.invited.title}>
             <h2>{words.invited.title}</h2>
             <RuledList
               label={words.invited.title}
@@ -140,17 +165,7 @@ export default function People() {
             {all && <More of={waiting} />}
           </section>
         )}
-        <RuledList
-          label={words.title}
-          of={load.state === "ready" ? ready(load.value.map(rowOf)) : load}
-          empty={
-            search === ""
-              ? words.empty
-              : { title: words.nobody.title, children: words.nobody.detail }
-          }
-          selected={open}
-          onOpen={show}
-        />
+        {missing ? <WithOpen id={beside}>{list}</WithOpen> : list([])}
         <More of={people} />
         <label className="check">
           <input
@@ -164,3 +179,12 @@ export default function People() {
     </Page>
   );
 }
+
+/**
+ * Whoever is open beside the list stays in it, also when the search or their leaving would drop
+ * them.
+ */
+const WithOpen = ({ id, children }: { id: string; children: (extra: Person[]) => ReactNode }) => {
+  const person = useRead("/people/{person}", { person: id });
+  return children(person.load.state === "ready" ? [person.load.value] : []);
+};

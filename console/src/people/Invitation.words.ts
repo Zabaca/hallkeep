@@ -15,7 +15,8 @@ export const words = {
   gets: {
     title: "What they get",
     role: (role: string) => `The role ${role} in Hallkeep.`,
-    groups: (groups: string) => `The groups ${groups}.`,
+    groups: (groups: readonly string[], list: string) =>
+      groups.length === 1 ? `The group ${list}.` : `The groups ${list}.`,
     nothing: "No groups. They can open only what is given to them by name.",
   },
   by: (who: string, when: string) => `Invited by ${who} ${when}.`,
