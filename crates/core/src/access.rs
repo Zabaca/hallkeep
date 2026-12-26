@@ -11,8 +11,8 @@ use uuid::Uuid;
 use crate::session::Counted;
 use crate::{
     Acting, AppId, AppSessionId, AppSessionRow, MembershipId, Mention, Method, Named,
-    OrganizationId, PersonId, ProofRow, Proven, Role, Rules, SecondStep, SessionId, SessionRow,
-    SignedInBy, Storage, Through,
+    OrganizationId, PersonId, ProofRow, Proven, Role, Rules, RulesRow, SecondStep, SessionId,
+    SessionRow, SignedInBy, Storage, Through,
 };
 
 /// Where the decision reads. Only the `store` crate implements this.
@@ -322,6 +322,7 @@ pub fn judge_opening(
         expires_at: now + Duration::HOUR,
         last_seen_at: now,
         idle: Duration::ZERO,
+        seen_in: Vec::new(),
         proofs: proofs.map(|proven| ProofRow::new(proven, now)).to_vec(),
     };
     let rows = AccessRows {
@@ -362,7 +363,8 @@ pub async fn decide_again<S: AccessStorage>(
 #[must_use]
 pub struct There {
     pub granted: Granted,
-    /// When they were last seen, once that is so long ago that it is to be noted anew.
+    /// When they were last seen, as far as the organization they came through is concerned, once that is
+    /// so long ago that it is to be noted anew.
     pub last_seen: Option<OffsetDateTime>,
 }
 
@@ -635,9 +637,8 @@ fn judge_while_there(
     let rules = &member.organization.rules;
     member.proofs(&session, now)?;
     let proofs = member.asks(signed_in.proofs_for(rules, now))?;
-    let last_seen = session.is_to_be_noted_for(rules, now);
     Ok(There {
-        last_seen: last_seen.then_some(session.last_seen_at),
+        last_seen: session.to_be_noted_for(member.row.organization, rules, now),
         granted: member.granted(app, person, signed_in.session, proofs),
     })
 }
@@ -676,9 +677,15 @@ fn judge_fully_signed_in(
         .memberships
         .into_iter()
         .filter(|row| row.ended_at.is_none());
-    let rules: Vec<_> = live.filter_map(|row| Some(row.shown?.rules)).collect();
+    let rules = |row: MembershipRow| {
+        Some(RulesRow {
+            organization: row.organization,
+            rules: row.shown?.rules,
+        })
+    };
+    let belongs_to: Vec<_> = live.filter_map(rules).collect();
     let auth_time = session
-        .fully_signed_in(&rules, now)
+        .fully_signed_in(&belongs_to, now)
         .map_err(|missing| Refused::at([], missing.into()))?;
     Ok(FullySignedIn {
         person,
@@ -695,6 +702,7 @@ mod tests {
     use time::macros::datetime;
 
     use super::*;
+    use crate::SeenRow;
 
     const NOW: OffsetDateTime = datetime!(2027-01-10 12:00 UTC);
 
@@ -733,12 +741,21 @@ mod tests {
             expires_in in -200_i64..2000,
             away in 0_i64..300,
             idle in 0_i64..200,
+            seen_in in vec(weighted(0.3, (0_i64..300, 0_i64..200)), 3),
             proofs in vec(proof(), 0..5),
         ) -> SessionRow {
+            let seen_in = (1..).zip(seen_in).filter_map(|(number, seen)| {
+                let (away, idle) = seen?;
+                Some(SeenRow {
+                    organization: organization(number),
+                    last_seen_at: NOW - Duration::minutes(away),
+                    idle: Duration::minutes(idle),
+                })
+            }).collect();
             let expires_at = NOW + Duration::minutes(expires_in);
             let last_seen_at = NOW - Duration::minutes(away);
             let idle = Duration::minutes(idle);
-            SessionRow { person_disabled_at, revoked_at, expires_at, last_seen_at, idle, proofs }
+            SessionRow { person_disabled_at, revoked_at, expires_at, last_seen_at, idle, seen_in, proofs }
         }
     }
 
@@ -827,10 +844,21 @@ mod tests {
         }
     }
 
+    /// By the organization itself, and where it saw nothing of them, by Hallkeep.
+    fn seen_by(session: &SessionRow, organization: OrganizationId) -> (OffsetDateTime, Duration) {
+        for row in &session.seen_in {
+            if row.organization == organization {
+                return (row.last_seen_at, row.idle);
+            }
+        }
+        (session.last_seen_at, session.idle)
+    }
+
     /// Whether what was proven is enough, worked out from the other end.
     fn is_enough(session: &SessionRow, organization: OrganizationId, rules: &Rules) -> bool {
+        let (last_seen_at, idle) = seen_by(session, organization);
         let is_fresh = |proof: &&ProofRow| {
-            let away = [proof.idle, session.idle, NOW - session.last_seen_at];
+            let away = [proof.idle, idle, NOW - last_seen_at];
             NOW - proof.at < Duration::hours(rules.longest_hours.into())
                 && away
                     .iter()
@@ -983,6 +1011,7 @@ mod tests {
                     expires_at: NOW + Duration::minutes(away + 1),
                     last_seen_at: NOW,
                     idle: Duration::ZERO,
+                    seen_in: Vec::new(),
                     proofs,
                 });
                 let (person, session) = (PersonId::new(), SessionId::new());
@@ -1022,6 +1051,7 @@ mod tests {
                     expires_at: NOW,
                     last_seen_at: NOW,
                     idle: Duration::ZERO,
+                    seen_in: Vec::new(),
                     proofs: signed_in.methods.iter().map(proof).collect(),
                 };
                 let patient = Rules { idle_minutes: u16::MAX, ..rules.clone() };
@@ -1071,7 +1101,7 @@ mod tests {
             match judge_while_there(person, rows, NOW) {
                 Ok(there) => {
                     prop_assert!(is_seen);
-                    let seen = session.unwrap().last_seen_at;
+                    let (seen, _) = seen_by(&session.unwrap(), place.unwrap().0);
                     prop_assert!(there.last_seen.is_none_or(|last| last == seen));
                     prop_assert_eq!(there.last_seen.is_some(), seen <= NOW - noted_every);
                     prop_assert_eq!(format!("{:?}", there.granted), format!("{:?}", goes_on.unwrap()));
@@ -1158,6 +1188,7 @@ mod tests {
                     }
                 }
                 if asked == 0 {
+                    session.seen_in.clear();
                     prop_assert!(is_enough(&session, organization(1), &Rules::default()));
                 }
             }
@@ -1193,6 +1224,7 @@ mod tests {
                 expires_at: NOW + Duration::HOUR,
                 last_seen_at: NOW,
                 idle: Duration::ZERO,
+                seen_in: Vec::new(),
                 proofs: vec![ProofRow::new(Proven::SignIn(SignedInBy::Passkey), NOW)],
             }),
             memberships: vec![member(1), member(2), member(3)],

@@ -206,7 +206,9 @@ impl FrontChecks for Store {
         let browser = Caller::SignedIn(session.as_uuid());
         let (store, turn) = self.for_person(granted.person(), browser).await?;
         let noted = store.as_person(granted.person(), |mut tx| async move {
-            tx.note_session(session, Some(last_seen), now).await?;
+            let organization = granted.organization().id;
+            tx.note_presence(session, organization, last_seen, now)
+                .await?;
             Ok((tx, ()))
         });
         let noted = noted.await;
@@ -609,19 +611,21 @@ mod tests {
         )
     }
 
-    /// Counts what is written to `sessions` from now on, by [`written`].
+    /// Counts what is written from now on to say that someone is there, by [`written`].
     async fn count_writes(fixture: &Fixture) {
-        let sql = "CREATE TABLE public.written (n int);
+        let sql = "CREATE TABLE public.written (what text);
             CREATE FUNCTION public.count_one() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
-                AS 'BEGIN INSERT INTO public.written VALUES (1); RETURN NULL; END';
+                AS 'BEGIN INSERT INTO public.written VALUES (TG_TABLE_NAME); RETURN NULL; END';
             CREATE TRIGGER counted AFTER UPDATE ON sessions
+                FOR EACH ROW EXECUTE FUNCTION public.count_one();
+            CREATE TRIGGER counted AFTER INSERT OR UPDATE ON session_presence
                 FOR EACH ROW EXECUTE FUNCTION public.count_one()";
         fixture.database.run(sql).await;
     }
 
     async fn written(fixture: &Fixture) -> String {
-        let count = "SELECT count(*) FROM public.written";
-        fixture.database.value(count).await
+        let all = "SELECT coalesce(string_agg(what, ' '), '') FROM public.written";
+        fixture.database.value(all).await
     }
 
     async fn set_rules(fixture: &Fixture, side: &Side, rules: &str) {
@@ -631,15 +635,15 @@ mod tests {
     }
 
     /// Refusal R22. Someone belongs to a strict organization and to a patient one, and works in an app of
-    /// each. The strict one's rules hold for its own, whatever they did in the other's.
+    /// each. What one sees of them says nothing to the other, or it could suspend the other's rules.
     #[tokio::test]
-    async fn work_in_one_organizations_app_hides_no_time_away_from_a_stricter_one() {
+    async fn work_in_one_organizations_app_keeps_nobody_signed_in_at_a_stricter_one() {
         let fixture = Fixture::create().await;
         let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
         set_rules(&fixture, a, r#"{"methods":["passkey"],"idle_minutes":15}"#).await;
         let rules = r#"{"methods":["passkey","email_code"],"idle_minutes":1440}"#;
         set_rules(&fixture, b, rules).await;
-        let (person, now) = (fixture.shared, OffsetDateTime::now_utc());
+        let (person, start) = (fixture.shared, OffsetDateTime::now_utc());
         let asks = async |side: &Side, at| {
             let app_session = side.shared.app_session;
             let decided = decide_while_there(store, person, app_session, at).await;
@@ -656,30 +660,57 @@ mod tests {
                 }
             }
         };
-        // At work in either, for longer than the strict limit.
-        for minutes in (0..40).step_by(10) {
-            let side = if minutes % 20 == 0 { a } else { b };
-            assert!(asks(side, now + Duration::minutes(minutes)).await);
+        let proves = async |session, by, cookie, at| {
+            let proven = hallkeep_core::Proven::SignIn(by);
+            let new = store.step_up(person, session, proven, cookie, at).await;
+            new.unwrap().unwrap()
+        };
+        let every_ten_minutes = |from, hours: i64| {
+            (1..=6 * hours).map(move |ten: i64| from + Duration::minutes(10 * ten))
+        };
+
+        // The strict one's app is asked first, and then only the other's, for five hours.
+        assert!(asks(a, start).await && asks(b, start).await);
+        for at in every_ten_minutes(start, 5) {
+            assert!(asks(b, at).await);
         }
-        // They go to lunch, and are back in the patient one's first.
+        let now = start + Duration::hours(5);
+        assert!(!asks(a, now).await);
+
+        // Whoever works in both stays in both, and so does whoever is at Hallkeep itself.
+        let session = fixture.shared_session;
+        let session = proves(session, SignedInBy::Passkey, [1; 32], now).await;
+        for at in every_ten_minutes(now, 1) {
+            assert!(asks(a, at).await && asks(b, at).await);
+        }
+        let now = now + Duration::HOUR;
+        for at in every_ten_minutes(now, 1) {
+            assert!(store.session([1; 32], at).await.unwrap().is_some());
+        }
+        let now = now + Duration::HOUR;
+        assert!(asks(a, now).await && asks(b, now).await);
+        // At work in the strict one's alone, they are signed in at Hallkeep too, and stay so there.
+        for at in every_ten_minutes(now, 1) {
+            assert!(asks(a, at).await);
+        }
+        let now = now + Duration::HOUR;
+        assert!(store.session([1; 32], now).await.unwrap().is_some());
+        assert!(asks(a, now + Duration::minutes(10)).await);
+
+        // They go to lunch. That they are back at Hallkeep, or in the other's app, hides it from nobody.
         let back = now + Duration::minutes(90);
-        assert!(!asks(a, back).await);
+        assert!(store.session([1; 32], back).await.unwrap().is_some());
         assert!(asks(b, back).await);
-        assert!(!asks(a, back).await);
-        assert!(!asks(a, back + Duration::MINUTE).await);
+        for at in [back, back + Duration::MINUTE] {
+            assert!(!asks(a, at).await);
+        }
 
         // Signing in as only the patient one accepts brings back nothing at the strict one, though the
         // sign-in to its app goes with the new session from then on.
-        let by = |by| hallkeep_core::Proven::SignIn(by);
-        let session = fixture.shared_session;
-        let code = by(SignedInBy::EmailCode);
-        let session = store.step_up(person, session, code, [1; 32], back).await;
-        let session = session.unwrap().unwrap();
+        let session = proves(session, SignedInBy::EmailCode, [2; 32], back).await;
         assert!(asks(b, back).await);
         assert!(!asks(a, back).await);
-        let passkey = by(SignedInBy::Passkey);
-        let session = store.step_up(person, session, passkey, [2; 32], back).await;
-        let session = session.unwrap().unwrap();
+        let session = proves(session, SignedInBy::Passkey, [3; 32], back).await;
         assert!(asks(a, back).await);
 
         store.end_session(person, session, back).await.unwrap();
@@ -692,38 +723,59 @@ mod tests {
         let fixture = Fixture::create().await;
         let (store, member) = (&fixture.store, &fixture.a.member);
         let (person, session) = (member.person, member.session.as_uuid());
-        let now = OffsetDateTime::now_utc() + Duration::minutes(5);
+        let start = OffsetDateTime::now_utc();
+        fixture.database.run("DELETE FROM session_presence").await;
+        count_writes(&fixture).await;
+        let other = Store::open(&fixture.database.url()).await.unwrap();
+        // The first time makes the row, and after that it is changed.
+        for (minutes, idle, before) in [(5, 5, ""), (8, 5, "session_presence ")] {
+            let now = start + Duration::minutes(minutes);
+            let there = decide_while_there(store, person, member.app_session, now).await;
+            let There { granted, last_seen } = there.unwrap().unwrap();
+            let (granted, last_seen) = (Arc::new(granted), last_seen.unwrap());
+
+            // A change that the same person is making holds the session.
+            let mut change = fixture.database.superuser().await;
+            let hold = format!("BEGIN; SELECT FROM sessions WHERE id = '{session}' FOR UPDATE");
+            change.execute(sqlx::AssertSqlSafe(hold)).await.unwrap();
+            let noted = store.note_there(&granted, last_seen, now);
+            let in_time = tokio::time::timeout(std::time::Duration::from_secs(5), noted).await;
+            in_time.unwrap().unwrap();
+            change.execute("ROLLBACK").await.unwrap();
+            assert_eq!(written(&fixture).await, before.trim_end());
+
+            // Over two copies of the program.
+            let mut all = tokio::task::JoinSet::new();
+            for at in 0..100 {
+                let store = if at % 2 == 0 { store } else { &other };
+                let (store, granted) = (store.clone(), granted.clone());
+                all.spawn(async move { store.note_there(&granted, last_seen, now).await });
+            }
+            for noted in all.join_all().await {
+                noted.unwrap();
+            }
+            let once_more = format!("{before}session_presence");
+            assert_eq!(written(&fixture).await, once_more);
+            let sql = format!(
+                "SELECT idle_seconds / 60 || ' ' || round(extract(epoch FROM last_seen_at - now()) / 60)
+                FROM session_presence WHERE session_id = '{session}'"
+            );
+            let noted = fixture.database.value(sql).await;
+            assert_eq!(noted, format!("{idle} {minutes}"));
+        }
+
+        // Nor is it noted where they do not belong any more, and that is no fault.
+        let now = start + Duration::minutes(20);
         let there = decide_while_there(store, person, member.app_session, now).await;
         let There { granted, last_seen } = there.unwrap().unwrap();
-        let (granted, last_seen) = (Arc::new(granted), last_seen.unwrap());
-        count_writes(&fixture).await;
-
-        // A change that the same person is making holds the session.
-        let mut other = fixture.database.superuser().await;
-        let hold = format!("BEGIN; SELECT FROM sessions WHERE id = '{session}' FOR UPDATE");
-        other.execute(sqlx::AssertSqlSafe(hold)).await.unwrap();
-        let noted = store.note_there(&granted, last_seen, now);
-        let in_time = tokio::time::timeout(std::time::Duration::from_secs(5), noted).await;
-        in_time.unwrap().unwrap();
-        other.execute("ROLLBACK").await.unwrap();
-        assert_eq!(written(&fixture).await, "0");
-
-        // Over two copies of the program.
-        let other = Store::open(&fixture.database.url()).await.unwrap();
-        let mut all = tokio::task::JoinSet::new();
-        for at in 0..100 {
-            let store = if at % 2 == 0 { store } else { &other };
-            let (store, granted) = (store.clone(), granted.clone());
-            all.spawn(async move { store.note_there(&granted, last_seen, now).await });
-        }
-        for noted in all.join_all().await {
-            noted.unwrap();
-        }
-        assert_eq!(written(&fixture).await, "1");
-        let sql = format!(
-            "SELECT idle_seconds / 60 || ' ' || (last_seen_at > now()) FROM sessions WHERE id = '{session}'"
-        );
-        assert_eq!(fixture.database.value(sql).await, "5 true");
+        let by = Acting::operator(fixture.a.organization);
+        let ended = end_membership(store, &by, member.membership).await;
+        ended.unwrap();
+        let before = "SELECT max(last_seen_at) FROM session_presence";
+        let before = (before, fixture.database.value(before).await);
+        let noted = store.note_there(&granted, last_seen.unwrap(), now).await;
+        noted.unwrap();
+        assert_eq!(fixture.database.value(before.0).await, before.1);
     }
 
     /// Refusal R16: what a cookie stands for is told as it was made, and nothing of it is good once the

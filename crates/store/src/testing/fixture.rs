@@ -450,6 +450,16 @@ async fn side(
             .bind(id),
     )
     .await;
+    // Seen in an app of this organization.
+    for one in [&ordinary, &shared, &admin, &ended] {
+        insert(
+            db,
+            sqlx::query("INSERT INTO session_presence (session_id, person_id, organization_id, last_seen_at, idle_seconds) SELECT id, person_id, $2, last_seen_at, 0 FROM sessions WHERE id = $1")
+                .bind(one.session.as_uuid())
+                .bind(id),
+        )
+        .await;
+    }
     let invitation = Uuid::now_v7();
     insert(
         db,

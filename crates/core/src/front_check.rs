@@ -205,8 +205,8 @@ pub trait FrontChecks: Storage {
     ) -> impl Future<Output = Result<Option<(Guarded, Option<FrontSession>)>, Self::Error>> + Send;
 
     /// Notes that a person is there, who was let through just now: whoever was refused has no
-    /// [`Granted`]. Their session at Hallkeep keeps it, so it counts for every organization of theirs,
-    /// and with it how long they had been away.
+    /// [`Granted`]. It counts for the organization that they came through and for no other, and with it is
+    /// kept how long they had been away.
     ///
     /// `last_seen` is from [`There`](crate::There). Of many requests at once, also at several copies of
     /// the program, one writes, and none waits: while something else holds the session, it is left to

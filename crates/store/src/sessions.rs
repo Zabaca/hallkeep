@@ -1,7 +1,7 @@
 use hallkeep_core::{
     AppId, AppSessionId, AppSessionRow, Event, Granted, OrganizationId, PersonId, ProofRow, Proven,
-    RulesRow, SecondStep, Session, SessionId, SessionRow, Sessions, SignInRefusal, SignedInBy,
-    ToSignOut, session_ends_at,
+    RulesRow, SecondStep, SeenRow, Session, SessionId, SessionRow, Sessions, SignInRefusal,
+    SignedInBy, ToSignOut, session_ends_at,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{Error as SqlError, Row};
@@ -169,7 +169,7 @@ impl Sessions for Store {
                 return Ok((tx, None));
             };
             if row.is_to_be_noted(now) {
-                tx.note_session(id, None, now).await?;
+                tx.note_session(id, now).await?;
             }
             let session = Session {
                 id,
@@ -454,33 +454,40 @@ impl Tx<AsPerson> {
 
     /// The person's session as it is, whether it is over or not.
     pub(crate) async fn session_row(&mut self, id: SessionId) -> Result<Option<SessionRow>> {
-        let session = sqlx::query(
-            "SELECT p.disabled_at, s.revoked_at, s.expires_at, s.last_seen_at, s.idle_seconds
+        // Each request to an app behind a front check asks this, so it is one question: a row for each
+        // proof, and one if there is none.
+        let rows = sqlx::query(
+            "SELECT p.disabled_at, s.revoked_at, s.expires_at, s.last_seen_at,
+                s.idle_seconds AS session_idle, n.organizations, n.last_seen, n.idle,
+                f.method, f.organization_id, f.proven_at, f.idle_seconds
             FROM sessions s JOIN people p ON p.id = s.person_id
-            WHERE s.person_id = $1 AND s.id = $2",
-        )
-        .bind(self.person())
-        .bind(id.as_uuid())
-        .fetch_optional(self.connection())
-        .await?;
-        let Some(session) = session else {
-            return Ok(None);
-        };
-        let proofs = sqlx::query(
-            "SELECT method, organization_id, proven_at, idle_seconds FROM session_proofs
-            WHERE person_id = $1 AND session_id = $2 ORDER BY id",
+            CROSS JOIN LATERAL (
+                SELECT array_agg(organization_id) AS organizations,
+                    array_agg(last_seen_at) AS last_seen, array_agg(idle_seconds) AS idle
+                FROM session_presence WHERE person_id = $1 AND session_id = s.id) n
+            LEFT JOIN session_proofs f ON f.person_id = $1 AND f.session_id = s.id
+            WHERE s.person_id = $1 AND s.id = $2 ORDER BY f.id",
         )
         .bind(self.person())
         .bind(id.as_uuid())
         .fetch_all(self.connection())
         .await?;
+        let Some(session) = rows.first() else {
+            return Ok(None);
+        };
+        let has_proof = |row: &&PgRow| !matches!(row.try_get("method"), Ok(None::<String>));
         Ok(Some(SessionRow {
             person_disabled_at: session.try_get("disabled_at")?,
             revoked_at: session.try_get("revoked_at")?,
             expires_at: session.try_get("expires_at")?,
             last_seen_at: session.try_get("last_seen_at")?,
-            idle: idle(&session)?,
-            proofs: proofs.iter().map(proof).collect::<Result<_, _>>()?,
+            idle: seconds(session.try_get("session_idle")?),
+            seen_in: seen_in(session)?,
+            proofs: rows
+                .iter()
+                .filter(has_proof)
+                .map(proof)
+                .collect::<Result<_, _>>()?,
         }))
     }
 
@@ -606,28 +613,62 @@ impl Tx<AsPerson> {
         Ok(None)
     }
 
-    /// Notes that the person is there, and how long they were not. Counted from what the row says by
-    /// then, so that of two requests at once neither hides the time away from the other. While someone
-    /// holds the session, such as a change this person is making, it is left to the next request.
-    ///
-    /// With `last_seen` only where nobody has noted it since then: of all that read the same, one writes.
-    pub(crate) async fn note_session(
-        &mut self,
-        id: SessionId,
-        last_seen: Option<OffsetDateTime>,
-        now: OffsetDateTime,
-    ) -> Result<()> {
+    /// Notes that the person is there, at a page of Hallkeep itself, and how long they were not. It counts
+    /// for each of their organizations. Counted from what the row says by then, so that of two requests at
+    /// once neither hides the time away from the other. While someone holds the session, such as a change
+    /// this person is making, it is left to the next request.
+    async fn note_session(&mut self, id: SessionId, now: OffsetDateTime) -> Result<()> {
         sqlx::query(
-            "UPDATE sessions SET
+            "WITH noted AS (
+                UPDATE sessions SET
+                    idle_seconds = greatest(idle_seconds,
+                        floor(extract(epoch FROM $3 - last_seen_at))::integer),
+                    last_seen_at = greatest(last_seen_at, $3)
+                WHERE person_id = $1 AND id = (SELECT id FROM sessions
+                    WHERE person_id = $1 AND id = $2 FOR NO KEY UPDATE SKIP LOCKED)
+                RETURNING id)
+            UPDATE session_presence SET
                 idle_seconds = greatest(idle_seconds,
                     floor(extract(epoch FROM $3 - last_seen_at))::integer),
                 last_seen_at = greatest(last_seen_at, $3)
-            WHERE person_id = $1 AND id = (SELECT id FROM sessions
-                WHERE person_id = $1 AND id = $2 AND ($4 IS NULL OR last_seen_at = $4)
-                FOR NO KEY UPDATE SKIP LOCKED)",
+            WHERE person_id = $1 AND session_id IN (SELECT id FROM noted)",
         )
         .bind(self.person())
         .bind(id.as_uuid())
+        .bind(now)
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// The same in an app of this organization, for which alone it counts. Only where nobody has noted it
+    /// since `last_seen`: of all that read the same, one writes. Whoever notes anything of a session holds
+    /// it, so nobody waits here for another.
+    pub(crate) async fn note_presence(
+        &mut self,
+        id: SessionId,
+        organization: OrganizationId,
+        last_seen: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        // The first time there, it goes on from what the session says.
+        sqlx::query(
+            "INSERT INTO session_presence AS n
+                (session_id, person_id, organization_id, last_seen_at, idle_seconds)
+            SELECT id, person_id, $3, greatest(last_seen_at, $4), greatest(idle_seconds,
+                floor(extract(epoch FROM $4 - last_seen_at))::integer)
+            FROM sessions
+            WHERE person_id = $1 AND id = $2 AND $3 IN (SELECT person_organizations())
+            FOR NO KEY UPDATE SKIP LOCKED
+            ON CONFLICT (session_id, organization_id) DO UPDATE SET
+                idle_seconds = greatest(n.idle_seconds,
+                    floor(extract(epoch FROM $4 - n.last_seen_at))::integer),
+                last_seen_at = greatest(n.last_seen_at, $4)
+            WHERE n.last_seen_at = $5",
+        )
+        .bind(self.person())
+        .bind(id.as_uuid())
+        .bind(organization.as_uuid())
         .bind(now)
         .bind(last_seen)
         .execute(self.connection())
@@ -710,9 +751,27 @@ pub(crate) fn hold(person: PersonId) -> Question<'static> {
     .bind(person.as_uuid())
 }
 
-fn idle(row: &PgRow) -> Result<Duration, SqlError> {
-    let seconds: i32 = row.try_get("idle_seconds")?;
-    Ok(Duration::seconds(seconds.into()))
+fn seconds(idle: i32) -> Duration {
+    Duration::seconds(idle.into())
+}
+
+/// Three lists of the same length, or none.
+fn seen_in(row: &PgRow) -> Result<Vec<SeenRow>, SqlError> {
+    let organizations: Option<Vec<Uuid>> = row.try_get("organizations")?;
+    let last_seen: Option<Vec<OffsetDateTime>> = row.try_get("last_seen")?;
+    let idle: Option<Vec<i32>> = row.try_get("idle")?;
+    let organizations = organizations.unwrap_or_default().into_iter();
+    let seen = last_seen
+        .unwrap_or_default()
+        .into_iter()
+        .zip(idle.unwrap_or_default());
+    let seen = organizations.zip(seen);
+    let seen = seen.map(|(organization, (last_seen_at, idle))| SeenRow {
+        organization: OrganizationId::from_uuid(organization),
+        last_seen_at,
+        idle: seconds(idle),
+    });
+    Ok(seen.collect())
 }
 
 /// How a proof is stored: its method, and for an outside login the organization it belongs to.
@@ -733,7 +792,7 @@ fn proof(row: &PgRow) -> Result<ProofRow, SqlError> {
     Ok(ProofRow {
         proven: proven(&name, organization.map(OrganizationId::from_uuid))?,
         at: row.try_get("proven_at")?,
-        idle: idle(row)?,
+        idle: seconds(row.try_get("idle_seconds")?),
     })
 }
 
@@ -1382,7 +1441,7 @@ mod tests {
         }
         let mut tx = store.begin(AsPerson::new(person)).await.unwrap();
         let early = now + Duration::seconds(30);
-        tx.note_session(session, None, early).await.unwrap();
+        tx.note_session(session, early).await.unwrap();
         tx.commit().await.unwrap();
         assert_eq!(fixture.database.value(&sql).await, "700 540");
     }

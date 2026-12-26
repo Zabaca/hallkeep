@@ -412,11 +412,8 @@ async fn an_app_is_told_through_which_organization_someone_came() {
     let (mut here, _) = server.set_up().await;
     let api = Api::of(&server);
     let wiki = api.guard("wiki").await;
-    another_organization(&server).await;
-    let both = "INSERT INTO memberships (id, organization_id, person_id, name, address)
-        SELECT gen_random_uuid(), o.id, p.id, p.name, 'robin@example.com'
-        FROM organizations o, people p WHERE o.name = 'southwind' AND p.name = 'Robin Vega';
-        INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+    belongs_to_another_too(&server).await;
+    let both = "INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
         SELECT a.organization_id, a.id, o.id FROM apps a, organizations o
         WHERE o.name = 'southwind';
         INSERT INTO access (id, organization_id, app_id, membership_id)
@@ -885,6 +882,15 @@ async fn another_organization(server: &Server) -> Browser {
     sam
 }
 
+/// The same, and the owner of the first is a member there as well.
+async fn belongs_to_another_too(server: &Server) {
+    another_organization(server).await;
+    let joins = "INSERT INTO memberships (id, organization_id, person_id, name, address)
+        SELECT gen_random_uuid(), o.id, p.id, p.name, 'robin@example.com'
+        FROM organizations o, people p WHERE o.name = 'southwind' AND p.name = 'Robin Vega'";
+    server.database.run(joins).await;
+}
+
 /// Refusals R15 and R17. A proxy can ask about a host that a visitor wrote, so the host never says
 /// whose proxy it is that asks.
 #[tokio::test]
@@ -1278,11 +1284,34 @@ async fn whatever_becomes_of_the_list_of_addresses_the_front_check_goes_on() {
 
 /// As if everyone was seen last so much longer ago.
 async fn go_away(server: &Server, how_long: &str) {
-    let sql = format!("UPDATE sessions SET last_seen_at = last_seen_at - interval '{how_long}'");
+    let ago = format!("SET last_seen_at = last_seen_at - interval '{how_long}'");
+    let sql = format!("UPDATE sessions {ago}; UPDATE session_presence {ago}");
     server.database.run(sql).await;
 }
 
-const SEEN: &str = "SELECT max(last_seen_at) FROM sessions";
+const SEEN: &str = "SELECT greatest((SELECT max(last_seen_at) FROM sessions),
+    (SELECT max(last_seen_at) FROM session_presence))";
+
+/// Waits until it is noted that someone was in an app of this organization just now. That is after the
+/// answer.
+async fn until_noted(server: &Server, organization: &str) {
+    let noted = format!(
+        "SELECT count(*) FROM session_presence n JOIN organizations o ON o.id = n.organization_id
+        WHERE o.name = '{organization}' AND n.last_seen_at > now() - interval '30 seconds'"
+    );
+    for _ in 0..1000 {
+        if server.database.value(&noted).await != "0" {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    panic!("nothing was noted");
+}
+
+/// Long enough for what would be noted, where nothing is to be.
+async fn until_it_would_be_noted() {
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+}
 
 /// Refusal R22: whoever was away for longer than the rules allow signs in again, at the app as at
 /// Hallkeep, whichever copy of the program is asked.
@@ -1301,6 +1330,7 @@ async fn whoever_was_away_for_too_long_signs_in_again_before_the_app_opens() {
     for base in [&server.base, &copy.base].into_iter().cycle().take(6) {
         go_away(&server, "10 minutes").await;
         assert_eq!(wiki.status_at(base, &cookie).await, 200);
+        until_noted(&server, "northwind-dental").await;
     }
 
     go_away(&server, "5 hours").await;
@@ -1309,6 +1339,7 @@ async fn whoever_was_away_for_too_long_signs_in_again_before_the_app_opens() {
         assert_eq!(wiki.status_at(base, &cookie).await, 401);
     }
     // Nobody is there because they were refused.
+    until_it_would_be_noted().await;
     assert_eq!(server.database.value(SEEN).await, seen);
 
     // On the way back Hallkeep asks for the same, and once it has that, the app opens.
@@ -1326,6 +1357,105 @@ async fn whoever_was_away_for_too_long_signs_in_again_before_the_app_opens() {
     for base in [&server.base, &copy.base] {
         assert_eq!(wiki.status_at(base, &cookie).await, 200);
     }
+}
+
+/// Refusal R22: no organization can suspend the rules of another. Its proxy has the cookie of its own app
+/// and can go on asking with it when the browser is long closed.
+#[tokio::test]
+async fn however_often_one_organizations_app_is_asked_another_ones_closes_in_time() {
+    let server = Server::start().await;
+    let (mut here, _) = server.set_up().await;
+    belongs_to_another_too(&server).await;
+    let api = Api::of(&server);
+    let strict = api.guard("wiki").await;
+    let rules = json!({ "idle_minutes": 15 });
+    api.ask(Method::PATCH, "/rules", rules).await;
+    let other = Api::of_organization(&server, "southwind");
+    let patient = other.guard("notes").await;
+    let all = "INSERT INTO access (id, organization_id, app_id, membership_id)
+        SELECT gen_random_uuid(), m.organization_id, a.id, m.id
+        FROM apps a JOIN memberships m ON m.organization_id = a.organization_id
+        WHERE a.name = 'notes' AND m.name = 'Robin Vega' ON CONFLICT DO NOTHING";
+    server.database.run(all).await;
+    let strict_cookie = strict.signed_in(&server, &mut here).await;
+    let patient_cookie = patient.signed_in(&server, &mut here).await;
+    let every_way = async |app: &Guarded, cookie: &str, status| {
+        for way in WAYS {
+            let sent = [JSON, ("cookie", cookie)];
+            let page = app.asked(&server, way, "/", &sent).await;
+            assert_eq!(page.status, status, "{way:?}");
+        }
+    };
+    every_way(&strict, &strict_cookie, 200).await;
+
+    // Every ten minutes for five hours.
+    for ten in 1..=30 {
+        go_away(&server, "10 minutes").await;
+        every_way(&patient, &patient_cookie, 200).await;
+        until_noted(&server, "southwind").await;
+        if ten > 1 {
+            every_way(&strict, &strict_cookie, 401).await;
+        }
+    }
+    // Nobody was at Hallkeep itself in that time either.
+    let away = "SELECT count(*) FROM sessions s JOIN people p ON p.id = s.person_id
+        WHERE p.name = 'Robin Vega' AND s.last_seen_at > now() - interval '5 hours'";
+    assert_eq!(server.database.value(away).await, "0");
+}
+
+/// It is noted after the answer. Whatever keeps it waiting keeps nobody from their app, and what they
+/// were told rests on what was read last.
+#[tokio::test]
+async fn no_answer_waits_until_it_is_noted_that_someone_is_there() {
+    let server = Server::start().await;
+    let (mut here, _) = server.set_up().await;
+    let wiki = Arc::new(Api::of(&server).guard("wiki").await);
+    let cookie = wiki.signed_in(&server, &mut here).await;
+    go_away(&server, "10 minutes").await;
+    let held = server.database.run(
+        "BEGIN; LOCK TABLE sessions, session_presence IN SHARE MODE; SELECT pg_sleep(3); COMMIT",
+    );
+    let asked = async {
+        until_locked(&server, "sessions", "l.granted AND l.mode = 'ShareLock'").await;
+        let mut all = JoinSet::new();
+        for _ in 0..100 {
+            let (wiki, base, cookie) = (wiki.clone(), server.base.clone(), cookie.clone());
+            all.spawn(async move { wiki.status_at(&base, &cookie).await });
+        }
+        assert_eq!(all.join_all().await, [200; 100]);
+        until_locked(&server, "session_presence", "NOT l.granted").await;
+        server.database.run("DELETE FROM access").await;
+        assert_eq!(wiki.status(&server, &cookie).await, 403);
+        // All of that was while it could not be noted.
+        until_locked(&server, "session_presence", "NOT l.granted").await;
+    };
+    tokio::join!(held, asked);
+    until_noted(&server, "northwind-dental").await;
+}
+
+/// They seem to have been away for longer than they were, and get on with their work.
+#[tokio::test]
+async fn a_note_that_fails_closes_the_app_to_nobody() {
+    let server = Server::start().await;
+    let (mut here, _) = server.set_up().await;
+    let wiki = Api::of(&server).guard("wiki").await;
+    let cookie = wiki.signed_in(&server, &mut here).await;
+    go_away(&server, "10 minutes").await;
+    let fails = "CREATE FUNCTION public.no() RETURNS trigger LANGUAGE plpgsql AS
+            'BEGIN RAISE EXCEPTION ''no''; END';
+        CREATE TRIGGER no BEFORE UPDATE ON sessions FOR EACH ROW EXECUTE FUNCTION public.no();
+        CREATE TRIGGER no BEFORE INSERT OR UPDATE ON session_presence
+            FOR EACH ROW EXECUTE FUNCTION public.no()";
+    server.database.run(fails).await;
+    let seen = server.database.value(SEEN).await;
+    // The place of one that failed is free again.
+    for _ in 0..2 {
+        assert_eq!(wiki.status(&server, &cookie).await, 200);
+        until_it_would_be_noted().await;
+        let logged = server.logged().await;
+        assert!(logged.contains("presence_not_noted"), "{logged}");
+    }
+    assert_eq!(server.database.value(SEEN).await, seen);
 }
 
 /// What is refused for any other reason keeps nobody signed in either.
@@ -1364,6 +1494,7 @@ async fn a_request_that_is_refused_is_no_sign_of_anyone() {
     assert_eq!(server.database.value(SEEN).await, seen);
     server.database.run("DELETE FROM access").await;
     assert_eq!(wiki.status(&server, &cookie).await, 403);
+    until_it_would_be_noted().await;
     assert_eq!(server.database.value(SEEN).await, seen);
 }
 
@@ -1398,7 +1529,24 @@ async fn a_thousand_requests_in_a_minute_are_one_write_over_two_copies() {
         }
         assert_eq!(asked.join_all().await, [200; 50]);
     }
-    assert_eq!(server.database.value(written).await, "sessions");
+    until_noted(&server, "northwind-dental").await;
+    until_it_would_be_noted().await;
+    assert_eq!(server.database.value(written).await, "session_presence");
+}
+
+/// Waits until something has, or waits for, a lock on this table.
+async fn until_locked(server: &Server, table: &str, how: &str) {
+    let count = format!(
+        "SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
+        WHERE c.relname = '{table}' AND {how}"
+    );
+    for _ in 0..1000 {
+        if server.database.value(&count).await != "0" {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    panic!("nothing has the table or waits for it");
 }
 
 /// Refusal R21: once it was said that their access is gone, nothing that was read before counts.
@@ -1409,19 +1557,7 @@ async fn access_that_is_lost_while_a_proxy_asks_is_gone() {
     let wiki = Api::of(&server).guard("wiki").await;
     let cookie = wiki.signed_in(&server, &mut here).await;
     assert_eq!(wiki.status(&server, &cookie).await, 200);
-    let until = async |locks: &str| {
-        let count = format!(
-            "SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
-            WHERE c.relname = 'person_emails' AND {locks}"
-        );
-        for _ in 0..1000 {
-            if server.database.value(&count).await != "0" {
-                return;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-        panic!("nothing waits for the table");
-    };
+    let until = |how| until_locked(&server, "person_emails", how);
     // Who they are is read under this lock, before it is asked whether they may.
     let held = server.database.run(
         "BEGIN; LOCK TABLE person_emails IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(1.5); COMMIT",

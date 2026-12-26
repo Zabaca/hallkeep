@@ -61,6 +61,7 @@ refresh_tokens    | su   | siu  | su   |      | find_token s, upkeep s
 removed_apps      |      |      |      |      | upkeep sd
 roles             | siud | s    |      |      | operator s
 second_steps      |      | siud | siud |      |
+session_presence  |      | siu  | su   |      |
 session_proofs    |      | si   | si   |      |
 sessions          |      | siu  | siu  |      | find_session s
 setup_links       |      |      |      |      | setup siu
@@ -524,6 +525,7 @@ async fn a_policy_that_forgets_the_organization_is_noticed() {
     let mut superuser = fixture.database.superuser().await;
     for (policy, table) in [
         ("person_writes", "audit_log"),
+        ("person_creates", "session_presence"),
         ("person_creates", "session_proofs"),
         ("person_creates", "app_sessions"),
         ("person_creates", "auth_codes"),

@@ -428,6 +428,24 @@ mod tests {
                 format!("UPDATE apps SET disabled_at = NULL WHERE id = '{}'", a.app),
                 (Reason::AppOff, vec![]),
             ),
+            // What was seen of them in the organization's apps, and then without that.
+            (
+                format!(
+                    "UPDATE session_presence SET last_seen_at = now() - interval '86401 seconds'
+                    WHERE session_id = '{session}'"
+                ),
+                format!(
+                    "UPDATE session_presence SET last_seen_at = now() WHERE session_id = '{session}'"
+                ),
+                (Reason::ProofMissing(Missing::SignIn), at_a.clone()),
+            ),
+            (
+                format!(
+                    "UPDATE session_presence SET idle_seconds = 86400 WHERE session_id = '{session}'"
+                ),
+                format!("DELETE FROM session_presence WHERE session_id = '{session}'"),
+                (Reason::ProofMissing(Missing::SignIn), at_a.clone()),
+            ),
             (
                 format!(
                     "UPDATE sessions SET last_seen_at = now() - interval '86401 seconds' WHERE id = '{session}'"
