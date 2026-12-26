@@ -2734,6 +2734,127 @@ mod tests {
         assert_eq!(hand.sending, Sending::ByHand);
     }
 
+    #[tokio::test]
+    async fn letters_that_failed_are_told_whatever_became_of_their_invitations() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by = inside(store, a, &a.admin).await;
+        let mut ids = Vec::new();
+        for number in 1..=8 {
+            let route = match number {
+                2 => MailRoute::Organization,
+                _ => MailRoute::Installation,
+            };
+            let letter = NewInvitation {
+                link: by_mail(hash(number), a.organization, route),
+                ..new(&format!("robin-{number}@example.com"), hash(number))
+            };
+            ids.push(invite(store, &by, &letter).await.id);
+        }
+        let at = time::macros::datetime!(2027-01-01 0:00 UTC);
+        for (index, set) in [
+            // Refused, and asked again at a time that is known.
+            (
+                0,
+                "last_error = 'It said no.', refusals = 1, next_at = '2027-01-01 01:00Z'",
+            ),
+            // The own mail server does not answer, so nobody can say when.
+            (
+                1,
+                "last_error = 'It said nothing.', next_at = '2026-12-31 23:59Z'",
+            ),
+            // Given up, and the invitation has ended since.
+            (
+                2,
+                "last_error = 'No such mailbox.', refusals = 1, done_at = '2027-01-01'",
+            ),
+            // These did not fail.
+            (3, "last_error = NULL, done_at = '2027-01-01'"),
+            (4, "last_error = NULL"),
+        ] {
+            let sql = format!(
+                "UPDATE jobs SET {set} WHERE id = (SELECT letter_id FROM invitations WHERE id = '{}')",
+                ids[index].as_uuid()
+            );
+            fixture.database.run(sql).await;
+        }
+        let ended = format!(
+            "UPDATE invitations SET revoked_at = now() WHERE id = '{}'",
+            ids[2].as_uuid()
+        );
+        fixture.database.run(ended).await;
+        // Nobody needs this one any more, which is no failure. Nor is it one that an app was not told.
+        store.end_invitation(&by, ids[5], now()).await.unwrap();
+        let of_others = format!(
+            "INSERT INTO jobs (id, organization_id, kind, key, last_error)
+            VALUES (gen_random_uuid(), '{}', 'tell_signed_out', 'told', 'It said no.');
+            INSERT INTO jobs (id, kind, key, last_error)
+            VALUES (gen_random_uuid(), 'send_recovery', 'recovery', 'It said no.');
+            INSERT INTO jobs (id, organization_id, kind, key, last_error)
+            VALUES (gen_random_uuid(), '{0}', 'send_mail', 'its invitation went', 'It said no.')",
+            a.organization
+        );
+        fixture.database.run(of_others).await;
+
+        let ask = async |by: &Acting, after, limit| {
+            let found = store.failed_letters(by, Page { after, limit }, at).await;
+            let found = found.unwrap();
+            (found.items, found.more)
+        };
+        let (all, more) = ask(&by, None, 50).await;
+        assert!(!more);
+        let said = |why: &str| Some(NotSentWhy::Said(why.to_owned()));
+        let told: Vec<_> = all
+            .iter()
+            .map(|one| {
+                (
+                    one.invitation,
+                    one.sending.clone(),
+                    one.again_at,
+                    one.given_up_at,
+                )
+            })
+            .collect();
+        let refused = Some(NotSentWhy::InstallationRefused);
+        assert_eq!(
+            told,
+            [
+                (
+                    ids[2],
+                    Sending::NotSent {
+                        why: refused.clone()
+                    },
+                    None,
+                    Some(at)
+                ),
+                (
+                    ids[1],
+                    Sending::Waiting {
+                        why: said("It said nothing.")
+                    },
+                    None,
+                    None
+                ),
+                (
+                    ids[0],
+                    Sending::Waiting { why: refused },
+                    Some(at + Duration::HOUR),
+                    None
+                ),
+            ]
+        );
+        assert_eq!(all[0].address, "robin-3@example.com");
+        // Page by page.
+        let (first, more) = ask(&by, None, 2).await;
+        assert!(more && first == all[..2]);
+        let (rest, more) = ask(&by, Some(first[1].id), 2).await;
+        assert!(!more && rest == all[2..]);
+        assert_eq!(
+            ask(&Acting::operator(b.organization), None, 50).await,
+            (vec![], false)
+        );
+    }
+
     /// Every letter that can go out now, each taken by nobody else.
     async fn letters(store: &Store, at: OffsetDateTime) -> Vec<Job> {
         let taken = store.take_jobs(&Doing::default(), at).await.unwrap();

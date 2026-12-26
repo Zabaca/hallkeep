@@ -17,3 +17,15 @@
 ## Done when
 
 Browser tests: an agent asks to make an admin, a person says yes, and the log names both. A rule that would shut out the one changing it is refused on the page with the reason. Text with markup, direction marks and 5,000 letters in every field an agent can write leaves the page whole.
+
+## What the API gives for it
+
+Built 2026-12-26 (`for-the-console-3`), for the log and the settings.
+
+- **Whom a change of the rules touches:** `POST /rules/touches` with what `PATCH /rules` would be sent. Counts by the rules as they are and as they would be, how many have little to sign in with, and how many sessions would not do any more, with why. It is refused as the change would be. A route of its own and not a parameter of the change: another answer, and an agent's look beforehand waits for no approval.
+- **It never says who.** What somebody has set up is theirs, so each member is asked in their own scope, inside the database, and no wall is opened for it (migration 0023). In an organization of two, a count still tells the one what the other has.
+- **`no_way` counts who could not help themselves.** Whoever has a password alone and is asked for a second step can set one up only with a code by mail beside it. So without a mail server they are in `no_way`, and with one in `second_step`. Two are not seen from here: whoever set their password in the last 15 minutes gets further than it says, and so does whoever may still type a password because another organization of the installation takes one.
+- **Speed:** 5,000 people in 0.44 s in the program over HTTP, on tables that Postgres had counted while they were empty, on a busy Mac with a debug build. A statement has 5 s.
+- **`set_by_file`** on the organization and on its rules, as on apps and groups.
+- **One entry of the log:** `GET /audit-log/{entry}`. The log has no network address of whoever did something, and none was added: `Event` says what is told of each kind, and that is a decision by itself.
+- **Letters that failed:** `GET /mail/failed-letters`, those of all invitations whatever became of them. A recovery or a code by mail is not among them: that it failed would tell an admin what somebody did to sign in, and which address they have.
