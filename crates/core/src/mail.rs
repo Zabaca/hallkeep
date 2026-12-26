@@ -44,6 +44,42 @@ pub fn day_and_time(at: OffsetDateTime) -> String {
         .unwrap_or_default()
 }
 
+/// Whether a mail program could make a link of something in it, which it does with whatever looks like an
+/// address: `https://...`, `robin@example.com` and also `example.com` alone. A telephone makes one of a
+/// number that it could call.
+///
+/// A name goes into a letter only when none can be made of it: a letter of Hallkeep's is believed, and
+/// whoever chose the name can be somebody else than whoever gets it.
+pub fn could_be_a_link(text: &str) -> bool {
+    // Some programs take the others for a dot.
+    let mut parts = text.split(['.', '\u{2024}', '\u{3002}', '\u{ff0e}', '\u{ff61}']);
+    let mut before = parts.next().unwrap_or_default();
+    let has_name = parts.any(|part| {
+        let joined = before.ends_with(|last: char| !last.is_whitespace());
+        before = part;
+        joined
+            && part
+                .chars()
+                .take(2)
+                .filter(|one| one.is_alphabetic())
+                .count()
+                == 2
+    });
+    let numbers = text.split(|one: char| !one.is_numeric() && !" -().+/".contains(one));
+    let mut long = numbers.map(|part| part.chars().filter(|one| one.is_numeric()).count());
+    let has_number = long.any(|digits| digits >= 7);
+    has_name || has_number || text.contains("://") || text.contains('@')
+}
+
+/// How a letter begins. An admin can have chosen what they are called.
+pub fn greeting(name: &str) -> String {
+    if could_be_a_link(name) {
+        "Hello,".to_owned()
+    } else {
+        format!("Hello {name},")
+    }
+}
+
 /// How what is said to a mail server is kept from others on the way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MailSecurity {
@@ -297,6 +333,37 @@ pub enum MailFailure {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_mail_program_makes_a_link_of_is_known() {
+        for link in [
+            "https://evil.example.com",
+            "ftp://x",
+            "Pay at evil.example",
+            "evil.example/pay",
+            "Northwind (evil.example)",
+            "www.evil",
+            "robin@localhost",
+            "Call 1 800 555 0100",
+            "evil\u{3002}example",
+        ] {
+            assert!(could_be_a_link(link), "{link}");
+            assert_eq!(greeting(link), "Hello,");
+        }
+        for name in [
+            "Northwind Dental",
+            "Dr. Vega & Co.",
+            "J.R. Vega",
+            "No. 5",
+            "Open 9.30 to 17.00",
+            "\u{6771}\u{4eac}",
+            "...",
+            "",
+        ] {
+            assert!(!could_be_a_link(name), "{name}");
+            assert_eq!(greeting(name), format!("Hello {name},"));
+        }
+    }
 
     #[test]
     fn a_letter_does_not_show_itself() {

@@ -1485,8 +1485,9 @@ pub(crate) mod tests {
     use std::time::Instant;
 
     use hallkeep_core::{
-        AppChange, Decision, EntryFilter, GrantFilter, Holder, Management, Means, Missing, NewKey,
-        NewMeans, NewPasskey, NotAllowed, Reason, RecoverWith, decide_access, decide_inside,
+        AppChange, Decision, EntryFilter, GrantFilter, Holder, JobId, Management, Means, Missing,
+        NewKey, NewMeans, NewPasskey, NotAllowed, Reason, RecoverWith, decide_access,
+        decide_inside,
     };
     use time::Duration;
 
@@ -2087,11 +2088,11 @@ pub(crate) mod tests {
                 );
             } else {
                 let to = store
-                    .to_recover(Some("shared@example.com"), None, now())
+                    .to_recover(Some("shared@example.com"), None, JobId::new(), now())
                     .await;
                 let to = to.unwrap().unwrap();
                 store
-                    .add_link_to_send(LINK, &to, None, now())
+                    .add_link_to_send(LINK, &to, None, JobId::new(), now())
                     .await
                     .unwrap();
             }

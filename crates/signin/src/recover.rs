@@ -12,6 +12,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
     Mail, NewJob, NewMeans, OwnKey, RecoverWith, Recovering, SignedInBy, Try, Whose,
+    could_be_a_link, greeting,
 };
 use hallkeep_keys::{TokenHash, TokenKind, letter, recovery_asked};
 use serde::Deserialize;
@@ -283,12 +284,15 @@ impl<S: Storage> App<S> {
         } else {
             " The keys for agents that were made in your name have stopped working too."
         };
+        let title = &here.site.title;
+        let title = Some(title.as_str()).filter(|title| !could_be_a_link(title));
+        let title = title.unwrap_or("Hallkeep");
+        let hello = greeting(&found.name);
         let mail = Mail {
             to: address.clone(),
             subject: "You are back in".to_owned(),
             text: format!(
-                "Hello {},\n\nSomeone has just got back in as you with a recovery link, and set up a new way to sign in at {}. {old}{keys}\n\nIf that was you, there is nothing to do. If it was not, tell an admin of your organization now: they can keep whoever it is out.",
-                found.name, here.site.title
+                "{hello}\n\nSomeone has just got back in as you with a recovery link, and set up a new way to sign in at {title}. {old}{keys}\n\nIf that was you, there is nothing to do. If it was not, tell an admin of your organization now: they can keep whoever it is out."
             ),
             code: None,
             link: None,

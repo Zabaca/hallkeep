@@ -9,6 +9,9 @@ ALTER TABLE recovery_links
     -- When the mail server took the letter. The link works from before that, since a letter can be
     -- there at once, and only one that was sent counts among those that wait.
     ADD COLUMN sent_at timestamptz,
+    -- The job that sent it. When that sends another, this one ends. It is not a foreign key, because
+    -- jobs go after a while.
+    ADD COLUMN job_id uuid,
     ADD CHECK (started_in IS NULL OR sent_to IS NOT NULL),
     ADD CHECK (sent_at IS NULL OR sent_to IS NOT NULL),
     ADD CHECK ((browser_hash IS NULL) = (shown IS NULL));

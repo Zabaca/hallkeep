@@ -14,7 +14,7 @@ use hallkeep_core::{PersonId, Sessions, SignedInBy};
 use hallkeep_keys::{RandomToken, TokenKind, Totp};
 use serde_json::json;
 use support::{Browser, ISSUER, Page, Passkey, SESSION, Server, altered, link_in, run};
-use test_server::{Answers, Security, TestServer};
+use test_server::{Answers, HANGS_UP, Security, TestServer};
 use time::OffsetDateTime;
 use tokio::sync::RwLock;
 use tokio::task::JoinSet;
@@ -774,6 +774,19 @@ async fn an_admin_starts_a_recovery_and_only_the_person_gets_the_link() {
         browser.post(&start, &json!({})).await.code(),
         "role_above_own"
     );
+
+    // Where no letter can go out, nobody is told that one is on its way.
+    place.all_sent().await;
+    place.server.start_without_mail();
+    place.browser.base = place.server.base.clone();
+    let start = format!("/api/v1/organizations/northwind-dental/people/{kim}/recovery");
+    let started = place.browser.post(&start, &json!({})).await;
+    assert_eq!(
+        (started.status, started.code()),
+        (409, "no_mail_server".to_owned())
+    );
+    let queued = "SELECT count(*) FROM jobs WHERE done_at IS NULL";
+    assert_eq!(place.value(queued).await, "0");
 }
 
 #[tokio::test]
@@ -1349,6 +1362,47 @@ async fn a_link_is_there_before_its_letter_and_counts_after_it() {
         sleep(Duration::from_millis(20)).await;
     }
     panic!("nobody noted that it was sent");
+}
+
+/// The mail server hung up when it had the letter, so it may be there. It is sent again hours later, and by
+/// then a code is over.
+#[tokio::test]
+async fn what_may_have_been_sent_counts_and_nothing_goes_when_it_is_over() {
+    let place = Place::with_a_password().await;
+    place.mail.answer(Answers {
+        letter: HANGS_UP,
+        ..Answers::default()
+    });
+    let mut browser = place.server.browser();
+    let asked = [("address", ROBIN)];
+    browser.fill_in("/recover", &asked).await.onward();
+    asks_for_a_code(&mut browser, ROBIN).await;
+    let unsure = "SELECT count(*) FROM jobs WHERE unsure = 1 AND done_at IS NULL";
+    for _ in 0..1000 {
+        if place.value(unsure).await == "2" {
+            break;
+        }
+        sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(place.value(unsure).await, "2");
+    assert_eq!(place.mail.given(), 2);
+    let sent = "SELECT count(sent_at) FROM recovery_links";
+    assert_eq!(place.value(sent).await, "1");
+
+    place.mail.answer(Answers::default());
+    place
+        .run(
+            "UPDATE recovery_links SET created_at = created_at - interval '2 hours',
+                expires_at = expires_at - interval '2 hours';
+            UPDATE email_codes SET created_at = created_at - interval '2 hours',
+                expires_at = expires_at - interval '2 hours';
+            UPDATE jobs SET next_at = now() WHERE done_at IS NULL",
+        )
+        .await;
+    let link = recovery_link_in(&place.letter(ROBIN, 0).await);
+    assert_eq!(browser.get(&link).await.status, 200);
+    place.all_sent().await;
+    assert_eq!(place.mail.letters().len(), 1);
 }
 
 /// How sure one can be that two rows of numbers differ, in standard deviations (Mann and Whitney).

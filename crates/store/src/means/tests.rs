@@ -4,9 +4,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hallkeep_core::{
-    Decision, JobId, KeyId, Made, Management, NewKey, NewPasskey, Proven, RecoveryNeeds, Role,
-    Sessions, SignInRefusal, SignIns, Whose, Work, decide_access, decide_fully_signed_in,
-    decide_inside, decide_key,
+    Decision, KeyId, Made, Management, NewKey, NewPasskey, Proven, RecoveryNeeds, Role, Sessions,
+    SignInRefusal, SignIns, Whose, Work, decide_access, decide_fully_signed_in, decide_inside,
+    decide_key,
 };
 use time::Duration;
 use tokio::task::JoinSet;
@@ -828,15 +828,61 @@ async fn send(fixture: &Fixture, by: Option<&Side>, link: [u8; 32]) -> ToRecover
     let store = &fixture.store;
     let started = by.map(|side| started(side, side.member.membership));
     let address = by.is_none().then_some("member-a@example.com");
-    let to = store.to_recover(address, started, now()).await;
+    let to = store
+        .to_recover(address, started, JobId::new(), now())
+        .await;
     let to = to.unwrap().unwrap();
     let started_in = by.map(|side| side.organization);
     keep_link(store, link, &to, started_in).await;
     to
 }
 
+/// A letter that may have gone is sent again, with another link: nobody can read the first one again.
+#[tokio::test]
+async fn whoever_asked_once_has_one_link_that_works() {
+    let fixture = Fixture::create().await;
+    let store = &fixture.store;
+    let (asked, others) = (JobId::new(), JobId::new());
+    let to = async |job| {
+        let found = store.to_recover(Some("member-a@example.com"), None, job, now());
+        found.await.unwrap()
+    };
+    let works = async |link| {
+        let found = store.recovering(link, BROWSER, now()).await.unwrap();
+        found.is_some()
+    };
+    let whom = to(asked).await.unwrap();
+    let add = async |link, job| {
+        let kept = store.add_link_to_send(link, &whom, None, job, now()).await;
+        assert_eq!(kept, Ok(()));
+    };
+    let sent = async |link| {
+        let noted = store.link_was_sent(link, whom.person, now()).await;
+        assert_eq!(noted, Ok(()));
+    };
+    add([1; 32], asked).await;
+    sent([1; 32]).await;
+    add([2; 32], others).await;
+    // Until the next letter is there, the one they have is good.
+    add([3; 32], asked).await;
+    assert!(works([1; 32]).await && works([3; 32]).await);
+    sent([3; 32]).await;
+    assert!(!works([1; 32]).await);
+    assert!(works([2; 32]).await && works([3; 32]).await);
+
+    // One is sent again also when as many wait as there can be, since it takes the place of its own.
+    for at in 10..14 {
+        send(&fixture, None, [at; 32]).await;
+    }
+    assert!(to(others).await.is_none());
+    assert!(to(asked).await.is_some());
+}
+
 async fn keep_link(store: &Store, link: [u8; 32], to: &ToRecover, by: Option<OrganizationId>) {
-    store.add_link_to_send(link, to, by, now()).await.unwrap();
+    store
+        .add_link_to_send(link, to, by, JobId::new(), now())
+        .await
+        .unwrap();
     store.link_was_sent(link, to.person, now()).await.unwrap();
 }
 
@@ -1023,7 +1069,9 @@ async fn an_admin_vouches_for_their_own_organization_alone() {
     let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
     let start = async |side: &Side, link| {
         let started = started(side, side.shared.membership);
-        let to = store.to_recover(None, Some(started), now()).await;
+        let to = store
+            .to_recover(None, Some(started), JobId::new(), now())
+            .await;
         let to = to.unwrap().unwrap();
         keep_link(store, link, &to, Some(side.organization)).await;
         to
@@ -1041,7 +1089,12 @@ async fn an_admin_vouches_for_their_own_organization_alone() {
 async fn nobody_gets_a_link_whom_there_is_none_for() {
     let fixture = Fixture::create().await;
     let (store, a) = (&fixture.store, &fixture.a);
-    let to = async |address, started| store.to_recover(address, started, now()).await.unwrap();
+    let to = async |address, started| {
+        store
+            .to_recover(address, started, JobId::new(), now())
+            .await
+            .unwrap()
+    };
     assert_eq!(to(Some("nobody@example.com"), None).await, None);
     assert_eq!(to(None, None).await, None);
     let elsewhere = started(a, fixture.b.member.membership);
@@ -1051,7 +1104,9 @@ async fn nobody_gets_a_link_whom_there_is_none_for() {
     for at in 1..6 {
         let to = to(Some("member-a@example.com"), None).await.unwrap();
         let link = [at + 20; 32];
-        let kept = store.add_link_to_send(link, &to, None, now()).await;
+        let kept = store
+            .add_link_to_send(link, &to, None, JobId::new(), now())
+            .await;
         assert_eq!(kept, Ok(()));
         // Whoever has the letter before the mail server has said so gets in with it.
         let works = store.recovering(link, BROWSER, now()).await.unwrap();
@@ -1247,7 +1302,9 @@ async fn keys_that_go_back_to_them_end_with_what_they_had() {
 
         let start = async |side: &Side, link| {
             let started = started(side, side.shared.membership);
-            let to = store.to_recover(None, Some(started), now()).await;
+            let to = store
+                .to_recover(None, Some(started), JobId::new(), now())
+                .await;
             let to = to.unwrap().unwrap();
             keep_link(store, link, &to, Some(side.organization)).await;
         };

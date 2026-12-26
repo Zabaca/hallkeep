@@ -11,7 +11,7 @@ use uuid::Uuid;
 use crate::Storage;
 use crate::caller::failed;
 use crate::description::Shape;
-use crate::problem::Problem;
+use crate::problem::{Code, Problem};
 use crate::route::{Answer, Call, Route};
 use crate::shown::Note;
 
@@ -26,7 +26,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<RecoveryStarted>(),
             start,
         )
-        .more("First make sure that it is really them who asks, such as by calling them: starting it says that you know them, and takes the place of their second step in this organization. The link goes to their own address and is shown to nobody else. It works once, for an hour. Nobody starts one for someone with a role above their own, or for themselves, and a key counts as whoever made it."),
+        .more("First make sure that it is really them who asks, such as by calling them: starting it says that you know them, and takes the place of their second step in this organization. The link goes to their own address and is shown to nobody else. It works once, for an hour. Nobody starts one for someone with a role above their own, or for themselves, and a key counts as whoever made it. It takes the mail server of whoever runs Hallkeep."),
     ]
 }
 
@@ -42,6 +42,13 @@ pub struct RecoveryStarted {
 
 async fn start<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let person = call.id("person", MembershipId::from_uuid, Thing::Person)?;
+    if !call.post.has_server() {
+        return Err(Problem::new(
+            Code::NoMailServer,
+            "Whoever runs Hallkeep has named no mail server, so no link can go out. Nothing was started. An organization's own mail server is never used for this, since an admin could read the link there.",
+            "Ask whoever runs Hallkeep to name a mail server with HALLKEEP_MAIL_HOST. Without one they can make a link for an owner with \"hallkeep recover-owner\".",
+        ));
+    }
     let job = recovery_started(StartedBy {
         organization: call.by.organization(),
         membership: person,
@@ -52,7 +59,7 @@ async fn start<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     // another organization.
     let note = Note::new(
         "letter_on_its_way",
-        "A letter with the link goes to their own address, if they have shown that it is theirs and this Hallkeep sends mail.",
+        "A letter with the link goes to their own address, if they have shown that it is theirs.",
         "Ask them to look at their email. If nothing comes, whoever runs Hallkeep can make a link for an owner with \"hallkeep recover-owner\".",
     );
     Ok(Answer::of(&RecoveryStarted {

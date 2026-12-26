@@ -7,11 +7,11 @@ use std::collections::BTreeSet;
 
 use hallkeep_core::{
     Acting, Attempt, CODE_LASTS, Changed, CodeFor, CodeToSend, Event, FIRST_STEP_LASTS, FirstStep,
-    FullySignedIn, Has, KeptPasskey, KeptPassword, KeptTotp, LINK_LASTS, MOST_LINKS, MailedCode,
-    Means, MeansChange, MembershipId, Method, NewJob, NewMeans, NotAllowed, OrganizationId,
-    OwnAddress, OwnKey, OwnMeans, OwnPlace, Permission, PersonId, RecoverWith, Recovering,
-    RecoveryRow, RequestId, SecondStep, SessionId, SignedInBy, StartedBy, Thing, ToRecover,
-    TriedCode, recovery_needs,
+    FullySignedIn, Has, JobId, KeptPasskey, KeptPassword, KeptTotp, LINK_LASTS, MOST_LINKS,
+    MailedCode, Means, MeansChange, MembershipId, Method, NewJob, NewMeans, NotAllowed,
+    OrganizationId, OwnAddress, OwnKey, OwnMeans, OwnPlace, Permission, PersonId, RecoverWith,
+    Recovering, RecoveryRow, RequestId, SecondStep, SessionId, SignedInBy, StartedBy, Thing,
+    ToRecover, TriedCode, recovery_needs,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
@@ -627,11 +627,12 @@ impl Store {
     /// Who is to be sent a recovery link, with what it would be short of. None when nobody is: there is
     /// no such person, no address was shown to be theirs, or enough links wait for them already. Those
     /// that strangers asked for and those of each organization are counted apart, so that nobody uses up
-    /// what an admin starts.
+    /// what an admin starts. What `job` sent before does not count, since it is about to send another.
     pub async fn to_recover(
         &self,
         address: Option<&str>,
         started: Option<StartedBy>,
+        job: JobId,
         now: OffsetDateTime,
     ) -> Result<Option<ToRecover>> {
         self.system(System::FindPerson, |mut tx| async move {
@@ -664,7 +665,8 @@ impl Store {
                 WHERE e.person_id = $1 AND e.verified_at IS NOT NULL AND p.disabled_at IS NULL
                     AND (SELECT count(*) FROM recovery_links l WHERE l.person_id = $1
                         AND l.used_at IS NULL AND l.expires_at > $3 AND l.sent_at IS NOT NULL
-                        AND l.started_in IS NOT DISTINCT FROM $5) < $4
+                        AND l.started_in IS NOT DISTINCT FROM $5
+                        AND l.job_id IS DISTINCT FROM $6) < $4
                 ORDER BY lower(e.address COLLATE \"C\") <> lower($2 COLLATE \"C\"), e.verified_at,
                     e.id LIMIT 1",
             )
@@ -673,6 +675,7 @@ impl Store {
             .bind(now)
             .bind(MOST_LINKS)
             .bind(started.map(|by| by.organization.as_uuid()))
+            .bind(job.as_uuid())
             .fetch_optional(tx.connection())
             .await?;
             let to = match found {
@@ -705,13 +708,14 @@ impl Store {
         link: [u8; 32],
         to: &ToRecover,
         started_in: Option<OrganizationId>,
+        job: JobId,
         now: OffsetDateTime,
     ) -> Result<()> {
         self.system(System::Jobs, |mut tx| async move {
             sqlx::query(
                 "INSERT INTO recovery_links
-                    (token_hash, person_id, created_at, expires_at, sent_to, started_in)
-                VALUES ($1, $2, $3, $4, $5, $6)",
+                    (token_hash, person_id, created_at, expires_at, sent_to, started_in, job_id)
+                VALUES ($1, $2, $3, $4, $5, $6, $7)",
             )
             .bind(link.as_slice())
             .bind(to.person.as_uuid())
@@ -719,6 +723,7 @@ impl Store {
             .bind(now + LINK_LASTS)
             .bind(&to.address)
             .bind(started_in.map(OrganizationId::as_uuid))
+            .bind(job.as_uuid())
             .execute(tx.connection())
             .await?;
             Ok((tx, ()))
@@ -726,7 +731,8 @@ impl Store {
         .await
     }
 
-    /// Notes that the mail server took the letter with this link.
+    /// Notes that the mail server took the letter with this link, or may have taken it. Those that the same
+    /// job sent before end here: whoever asked once has one link that works.
     pub async fn link_was_sent(
         &self,
         link: [u8; 32],
@@ -736,6 +742,16 @@ impl Store {
         self.as_person(to, |mut tx| async move {
             sqlx::query(
                 "UPDATE recovery_links SET sent_at = $3 WHERE person_id = $1 AND token_hash = $2",
+            )
+            .bind(tx.person())
+            .bind(link.as_slice())
+            .bind(now)
+            .execute(tx.connection())
+            .await?;
+            sqlx::query(
+                "UPDATE recovery_links SET used_at = $3
+                WHERE person_id = $1 AND token_hash <> $2 AND used_at IS NULL AND job_id = (
+                    SELECT job_id FROM recovery_links WHERE person_id = $1 AND token_hash = $2)",
             )
             .bind(tx.person())
             .bind(link.as_slice())

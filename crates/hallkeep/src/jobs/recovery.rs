@@ -1,10 +1,13 @@
 //! Making a recovery link and sending it to the person's own address (ticket 12).
 
-use hallkeep_core::{Job, LINK_LASTS, Mail, RecoveryNeeds, SignIns, StartedBy, ToRecover};
+use hallkeep_core::{
+    Job, LINK_LASTS, Mail, RecoveryNeeds, SignIns, StartedBy, ToRecover, greeting,
+};
 use hallkeep_keys::{RandomToken, TokenKind, address_asked};
 use time::OffsetDateTime;
 
 use crate::jobs::{NotDone, With};
+use crate::mail::NotSent;
 
 pub async fn send(with: &With, job: &Job, started: Option<StartedBy>) -> Result<(), NotDone> {
     let address = match started {
@@ -12,7 +15,9 @@ pub async fn send(with: &With, job: &Job, started: Option<StartedBy>) -> Result<
         None => Some(address_asked(&with.ring, job).map_err(NotDone::silence)?),
     };
     let now = OffsetDateTime::now_utc();
-    let to = with.store.to_recover(address.as_deref(), started, now);
+    let to = with
+        .store
+        .to_recover(address.as_deref(), started, job.id, now);
     // Whoever asked is not told that nobody is there, and it is no fault either.
     let Some(to) = to.await.map_err(NotDone::silence)? else {
         return Ok(());
@@ -27,12 +32,18 @@ pub async fn send(with: &With, job: &Job, started: Option<StartedBy>) -> Result<
     let started_in = started.map(|by| by.organization);
     let hash = *link.hash().as_bytes();
     // Before the letter, which can be read as soon as the mail server has it.
-    let kept = with.store.add_link_to_send(hash, &to, started_in, now);
+    let kept = with
+        .store
+        .add_link_to_send(hash, &to, started_in, job.id, now);
     kept.await.map_err(NotDone::silence)?;
-    with.mailer.send(&mail).await?;
-    let sent_at = OffsetDateTime::now_utc();
-    let noted = with.store.link_was_sent(hash, to.person, sent_at).await;
-    noted.map_err(NotDone::silence)
+    let sent = with.mailer.send(&mail).await;
+    // When nobody said whether it was taken, they may have it.
+    if matches!(sent, Ok(()) | Err(NotSent::NotConfirmed)) {
+        let sent_at = OffsetDateTime::now_utc();
+        let noted = with.store.link_was_sent(hash, to.person, sent_at).await;
+        noted.map_err(NotDone::silence)?;
+    }
+    Ok(sent?)
 }
 
 fn letter(to: &ToRecover, by_an_admin: bool, link: String, now: OffsetDateTime) -> Mail {
@@ -50,9 +61,9 @@ fn letter(to: &ToRecover, by_an_admin: bool, link: String, now: OffsetDateTime) 
             " This link alone is not enough for you. Ask an admin to start a recovery for you too. If you are an owner and nobody there can, whoever runs Hallkeep can make you a link with the command \"hallkeep recover-owner\"."
         }
     };
+    let hello = greeting(&to.name);
     let text = format!(
-        "Hello {},\n\n{asked} Open the link to choose a new way to sign in. It works once, for one hour.{needs}\n\nIf this was not you, do nothing. Nothing has changed, and nobody else has this link. Never pass it on.",
-        to.name
+        "{hello}\n\n{asked} Open the link to choose a new way to sign in. It works once, for one hour.{needs}\n\nIf this was not you, do nothing. Nothing has changed, and nobody else has this link. Never pass it on."
     );
     Mail {
         to: to.address.clone(),
