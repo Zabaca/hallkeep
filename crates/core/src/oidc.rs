@@ -186,9 +186,9 @@ pub struct CodeRow {
     pub redirect_address: String,
     pub code_challenge: Option<String>,
     pub nonce: Option<String>,
-    /// Whether somebody got into the app before. When not, and this one does, see
+    /// Whether it is written down that the app gets people in. When not, and this one does get in, see
     /// [`Connections::app_worked`].
-    pub has_app_worked: bool,
+    pub is_app_known_to_work: bool,
 }
 
 /// What came of [`Connections::take_code`].
@@ -277,12 +277,14 @@ pub trait Connections: AccessStorage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<CodeTaken, Self::Error>> + Send;
 
-    /// Notes that somebody got into an app, which is known of it from then on. It is to be written down
-    /// after they were answered, and only while [`CodeRow::has_app_worked`] says that it is not there.
+    /// Notes that somebody got into an app at this time, the first ever or the first after it failed. It is
+    /// to be written down after they were answered, and only while [`CodeRow::is_app_known_to_work`] says
+    /// that it is not there.
     fn app_worked(
         &self,
         app: AppId,
         owner: OrganizationId,
+        at: OffsetDateTime,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// Whose code this is, if it is one of this app's. It is not used up. This is for the log only: an

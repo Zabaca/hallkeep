@@ -4,9 +4,10 @@
 use std::collections::HashMap;
 
 use hallkeep_core::{
-    AppId, AppSessionId, AppSignIn, CameAs, CameFrom, ClaimsAsked, CodeIssued, CodeOf, CodeRow,
-    CodeTaken, ConnectedApp, Connections, EndedBy, Event, Granted, KnownSignIn, Mention, NewCode,
-    OrganizationId, PersonId, Profile, RequestId, SessionId, back_address, is_back_address,
+    AgainstTheApp, AppId, AppSessionId, AppSignIn, AskedAt, CameAs, CameFrom, ClaimsAsked,
+    CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp, Connections, EndedBy, Event, Granted,
+    KnownSignIn, Mention, NewCode, OrganizationId, PersonId, Profile, RequestId, SessionId,
+    back_address, is_back_address,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -240,7 +241,8 @@ impl Connections for Store {
                 "SELECT c.person_id, c.organization_id, c.app_id, c.app_session_id, s.sid,
                     c.redirect_address, c.code_challenge, c.nonce, c.scopes, c.id_token_claims,
                     c.userinfo_claims, EXISTS (SELECT FROM apps_that_worked w
-                        WHERE w.organization_id = $2 AND w.app_id = c.app_id) AS has_app_worked
+                        WHERE w.organization_id = $2 AND w.app_id = c.app_id
+                            AND w.went_wrong_at IS NULL) AS is_app_known_to_work
                 FROM auth_codes c JOIN app_sessions s ON s.id = c.app_session_id
                 WHERE c.hash = $1",
             )
@@ -281,14 +283,21 @@ impl Connections for Store {
         taken
     }
 
-    async fn app_worked(&self, app: AppId, owner: OrganizationId) -> Result<()> {
+    async fn app_worked(
+        &self,
+        app: AppId,
+        owner: OrganizationId,
+        at: OffsetDateTime,
+    ) -> Result<()> {
         self.in_organization(owner, |mut tx| async move {
             sqlx::query(
-                "INSERT INTO apps_that_worked (organization_id, app_id) VALUES ($1, $2)
-                ON CONFLICT DO NOTHING",
+                "INSERT INTO apps_that_worked AS w (organization_id, app_id) VALUES ($1, $2)
+                ON CONFLICT (organization_id, app_id) DO UPDATE SET went_wrong_at = NULL
+                    WHERE w.went_wrong_at < $3",
             )
             .bind(owner.as_uuid())
             .bind(app.as_uuid())
+            .bind(at)
             .execute(tx.connection())
             .await?;
             Ok((tx, ()))
@@ -405,6 +414,9 @@ impl Connections for Store {
                 None => None,
             };
             tx.record_for(member, reference, event).await?;
+            if let Some(app) = failed_with_a_code(event) {
+                tx.app_failed(app).await?;
+            }
             if let Some((person, through)) = elsewhere {
                 tx = tx.in_organization(through).await?;
                 let member = tx.membership_of(person).await?;
@@ -415,6 +427,47 @@ impl Connections for Store {
         .await
     }
 }
+
+/// The app that came with the code of a sign-in and gets nobody in like that.
+fn failed_with_a_code(event: &Event) -> Option<AppId> {
+    match event {
+        Event::AppRequestRefused {
+            app: Some(app),
+            why,
+            sign_in: Some(_),
+            asked_at: Some(AskedAt::Token),
+            ..
+        } if why.against_the_app() == AgainstTheApp::AtOnce => Some(app.id),
+        _ => None,
+    }
+}
+
+impl Tx<InOrganization> {
+    /// Only the first time since it last worked, or since it was set in another way. An app that nobody
+    /// ever got into has no row, and needs none.
+    async fn app_failed(&mut self, app: AppId) -> Result<()> {
+        let sql = format!(
+            "UPDATE apps_that_worked w SET went_wrong_at = now()
+            WHERE w.organization_id = $1 AND w.app_id = $2 AND (w.went_wrong_at IS NULL
+                OR w.went_wrong_at <= (SELECT {SET_AT} FROM apps a WHERE a.id = w.app_id))"
+        );
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(self.organization())
+            .bind(app.as_uuid())
+            .execute(self.connection())
+            .await?;
+        Ok(())
+    }
+}
+
+/// When something that signing in to an app `a` rests on was last set in another way: whether it is turned
+/// on, how it is connected, its front check, and to whom it is open.
+pub(crate) const SET_AT: &str = "greatest(a.set_at,
+    (SELECT set_at FROM oidc_connections
+        WHERE organization_id = a.organization_id AND app_id = a.id),
+    (SELECT set_at FROM front_checks
+        WHERE organization_id = a.organization_id AND app_id = a.id),
+    (SELECT max(created_at) FROM app_organizations WHERE app_id = a.id))";
 
 /// What another organization than the app's own may read of a request that was wrong.
 fn without_what_is_the_apps(event: &Event) -> Event {
@@ -464,7 +517,7 @@ fn code_row(row: &PgRow, sign_in: AppSignIn) -> Result<CodeRow, sqlx::Error> {
         redirect_address: row.try_get("redirect_address")?,
         code_challenge: row.try_get("code_challenge")?,
         nonce: row.try_get("nonce")?,
-        has_app_worked: row.try_get("has_app_worked")?,
+        is_app_known_to_work: row.try_get("is_app_known_to_work")?,
     })
 }
 

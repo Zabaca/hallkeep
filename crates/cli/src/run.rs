@@ -366,7 +366,13 @@ fn app_shown(app: &Value) -> String {
     };
     let signing_in = match text(app, "/sign_ins/reference") {
         reference if reference.is_empty() => sign_ins(app),
-        reference => format!("{} (hallkeep explain {reference})", sign_ins(app)),
+        reference if text(app, "/sign_ins/state") == "stopped" => {
+            format!("{} (hallkeep explain {reference})", sign_ins(app))
+        }
+        reference => format!(
+            "{}. Something in its name went wrong since (hallkeep explain {reference})",
+            sign_ins(app)
+        ),
     };
     let mut about = vec![
         ("Name", text(app, "/name")),

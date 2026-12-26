@@ -1174,6 +1174,12 @@ mod tests {
                     VALUES ('{sign_in}', '{organization}', '{app}', '{someone}', '{someone}',
                         '{issuer}', now(), '{{passkey}}', {ended});"
             );
+            if name == "came" {
+                rows += &format!(
+                    "INSERT INTO oidc_connections (organization_id, app_id, client_id, redirect_addresses)
+                    VALUES ('{organization}', '{app}', '{name}', '{{https://a.example.com/}}');"
+                );
+            }
             if let Some(used) = code {
                 rows += &format!(
                     "INSERT INTO auth_codes (hash, organization_id, person_id, app_id, app_session_id,
@@ -1183,13 +1189,29 @@ mod tests {
                 );
             }
         }
+        rows += "UPDATE apps SET created_at = '2027-01-01';
+            INSERT INTO audit_log (id, organization_id, actor, kind, at, details)
+            SELECT gen_random_uuid(), organization_id, 'person', kind, day::timestamptz,
+                jsonb_build_object('app', jsonb_build_object('id', id))
+            FROM apps, (VALUES ('app_changed', '2027-01-02'), ('proxy_key_made', '2027-01-03'),
+                ('app_opened', '2027-01-04')) AS log (kind, day)
+            WHERE name = 'came';";
         superuser(&database, rows).await;
         open(&url).await.unwrap();
         let worked = "SELECT string_agg(a.name, ' ' ORDER BY a.name)
             FROM apps_that_worked w JOIN apps a ON a.id = w.app_id";
         assert_eq!(database.value(worked).await, "came came-long-ago");
+        // When it was set as it is, as far as the log has it.
+        let set_at = "SELECT string_agg(DISTINCT concat_ws(' ', a.name = 'came', a.set_at::date,
+                c.set_at::date), ', ')
+            FROM apps a LEFT JOIN oidc_connections c ON c.app_id = a.id";
+        assert_eq!(
+            database.value(set_at).await,
+            "f 2027-01-01, t 2027-01-03 2027-01-03"
+        );
         let forced = "SELECT bool_and(relforcerowsecurity) FROM pg_class
-            WHERE relname IN ('apps', 'app_sessions', 'auth_codes', 'apps_that_worked')";
+            WHERE relname IN ('apps', 'app_sessions', 'auth_codes', 'apps_that_worked',
+                'oidc_connections', 'front_checks', 'audit_log')";
         assert_eq!(database.value(forced).await, "true");
     }
 

@@ -54,35 +54,40 @@ pub trait Explains: Storage {
     ) -> impl Future<Output = Result<HashMap<AppId, AppSignIns>, Self::Error>> + Send;
 }
 
-/// What is known of the sign-ins to an app.
+/// What is known of the sign-ins to an app, as its owner is told.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppSignIns {
     pub standing: AppStanding,
     /// Whether anybody ever got in, however it was set then and however long ago that was.
     pub ever_worked: bool,
+    /// Of the last that went wrong, for [`Explains::sign_in_by_reference`]. Beside an app that works it can
+    /// be a request that anyone sent in its name.
+    pub reference: Option<String>,
 }
 
-/// How signing in to an app goes, as its owner is told. What an explanation says of whether an app works
-/// comes from the same place.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// How signing in to an app goes. The latest that counts says it: that the app was given the tokens of a
+/// sign-in, or that one that came with a code went wrong at the app ([`RequestFault::against_the_app`]).
+/// What a stranger can send says nothing against an app that ever worked. An explanation goes by the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AppStanding {
+    /// Nobody has come to it.
     NeverTried,
     /// It gets people in as it is set now.
     Works(Works),
-    /// Since it was last changed nobody got in, or an app that was sent a code could do nothing with it.
-    /// Requests that a stranger can send in its name never say this of an app that somebody ever got into.
-    Stopped {
-        /// The first that went wrong of those that are looked at.
-        since: OffsetDateTime,
-        /// Of the last, for [`Explains::sign_in_by_reference`].
-        reference: Option<String>,
-    },
-    /// Nobody signed in since it was last changed, or so long ago that it is not known whether the app got
-    /// what it came for.
-    NotKnown {
-        /// Of the last request that went wrong since somebody was let in.
-        reference: Option<String>,
-    },
+    /// Since then nobody got in.
+    Stopped { since: OffsetDateTime },
+    /// Nothing is known of it since it was last set in another way, or any more.
+    NotKnown,
+}
+
+/// What a fault that came with the code of a sign-in says against the app that sent it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgainstTheApp {
+    /// It gets nobody in like this.
+    AtOnce,
+    /// It can be a page that was loaded a second time or left open. When it goes on so, it is the app.
+    InARow,
+    Nothing,
 }
 
 /// Why something of it was not done. Its words are in `api`'s module of the same name.
@@ -109,7 +114,8 @@ pub struct SignInFound {
     /// When the app last came for the tokens of a sign-in and got them: it had an address that is its
     /// own, had shown its secret if it has one, and kept to PKCE. Through which organization somebody
     /// came for it is not looked at and not told. None when that was too long ago to be
-    /// known or before the app was last changed, and for an app of another organization.
+    /// known, before the app was last set in another way or before it failed with somebody's code, and for
+    /// an app of another organization.
     pub works: Option<Works>,
     /// When an app last came for the tokens of a sign-in of this person to it and got them, however it
     /// was set then: they were in. None when that was too long ago to be known.
@@ -454,6 +460,39 @@ impl RequestFault {
             | Self::TokenOfAnotherApp
             | Self::SignOutAddress
             | Self::SignOutHint => false,
+        }
+    }
+
+    /// What it says against the app when it came with the code of a sign-in to it, which no stranger has.
+    pub fn against_the_app(self) -> AgainstTheApp {
+        match self {
+            Self::AppNotProven
+            | Self::CodeRedirectAddress
+            | Self::VerifierWrong
+            | Self::VerifierNotExpected => AgainstTheApp::AtOnce,
+            Self::CodeUsed | Self::CodeExpired => AgainstTheApp::InARow,
+            // The person signed out meanwhile, or the code was another app's.
+            Self::CodeOver | Self::CodeOfAnotherApp
+            // These come with no code of theirs.
+            | Self::CodeUnknown
+            | Self::AppUnknown
+            | Self::RedirectAddress
+            | Self::Unreadable
+            | Self::NotSupported
+            | Self::Scope
+            | Self::PkceMissing
+            | Self::PkceMethod
+            | Self::SomeoneElse
+            | Self::WayOfSignIn
+            | Self::RefreshNotAllowed
+            | Self::RefreshUnknown
+            | Self::RefreshOfAnotherApp
+            | Self::RefreshExpired
+            | Self::RefreshOver
+            | Self::RefreshScope
+            | Self::TokenOfAnotherApp
+            | Self::SignOutAddress
+            | Self::SignOutHint => AgainstTheApp::Nothing,
         }
     }
 

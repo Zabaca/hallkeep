@@ -340,8 +340,8 @@ impl World {
 
     /// How an app was set before says nothing of whether it is set right now.
     fn is_set_anew(&self) {
-        for title in ["Pages", "Wiki"] {
-            let line = format!("hallkeep app change wiki --title {title}");
+        for pkce in [false, true] {
+            let line = format!("hallkeep app change wiki --pkce {pkce}");
             self.helper.good(&line);
         }
     }
@@ -1222,8 +1222,10 @@ async fn an_app_says_whether_it_gets_people_in() {
     until_kept(&world).await;
     assert!(works["last_at"].is_string());
     let wrong = [("redirect_uri", "https://wiki.example.com/mallory")];
-    world.server.browser().get(&world.wiki.asking(&wrong)).await;
-    assert_eq!(stands(&world), works);
+    let page = world.server.browser().get(&world.wiki.asking(&wrong)).await;
+    let mut beside = works.clone();
+    beside["reference"] = json!(reference_in(&page).unwrap());
+    assert_eq!(stands(&world), beside);
     says(&world, "works, last ");
 
     // Now the app sends its secret wrongly, after it was given another one.
@@ -1236,6 +1238,16 @@ async fn an_app_says_whether_it_gets_people_in() {
     assert_eq!(stopped["reference"], page.json()["reference"]);
     assert_eq!(stopped["ever_worked"], true);
     says(&world, "stopped, since ");
+
+    // It stays so until the app has the right one.
+    let made = world.helper.good("hallkeep app new-secret wiki --json");
+    let made: Value = serde_json::from_str(&made).unwrap();
+    world.wiki.secret = made["settings"]["client_secret"]
+        .as_str()
+        .map(str::to_owned);
+    world.tokens().await;
+    assert_eq!(stands(&world)["state"], "works");
+    until_kept(&world).await;
 
     // Days later nobody is signed in to it any more, and what a stranger sends is no sign that it broke.
     let days = "SET session_replication_role = replica; DELETE FROM app_sessions;
@@ -1261,9 +1273,102 @@ async fn an_app_says_whether_it_gets_people_in() {
     assert_eq!(stands(&world), state("not_known", true));
 }
 
-/// That an app worked is written down once somebody was answered.
+/// Days ago it worked, and since its secret is wrong nobody gets in, though nothing was changed here.
+#[tokio::test]
+async fn an_app_that_gets_nobody_in_any_more_is_not_said_to_work() {
+    let mut world = World::new().await;
+    world.tokens().await;
+    until_kept(&world).await;
+    let ago = "SET session_replication_role = replica;
+        UPDATE apps SET set_at = set_at - interval '5 days';
+        UPDATE oidc_connections SET set_at = set_at - interval '5 days';
+        UPDATE app_organizations SET created_at = created_at - interval '5 days';
+        UPDATE audit_log SET at = at - interval '4 days';
+        UPDATE audit_log_about SET at = at - interval '4 days';
+        UPDATE app_sessions SET created_at = created_at - interval '4 days';
+        DELETE FROM auth_codes";
+    world.run(ago).await;
+    assert_eq!(sign_ins(&world)["state"], "works");
+    let first = world.does(RequestFault::AppNotProven).await;
+    let since = sign_ins(&world);
+    assert_eq!(since["state"], "stopped");
+    assert_eq!(since["reference"], json!(reference_in(&first).unwrap()));
+    for _ in 0..3 {
+        world.does(RequestFault::AppNotProven).await;
+    }
+    let last = world.does(RequestFault::AppNotProven).await;
+    let stopped = sign_ins(&world);
+    assert_eq!(stopped["ever_worked"], true);
+    assert_eq!(stopped["stopped_since"], since["stopped_since"]);
+    let reference = reference_in(&last).unwrap();
+    assert_eq!(stopped["reference"], json!(reference));
+    // An explanation goes by the same, and has the command that mends it.
+    let told = world.helper.explain(&reference);
+    assert_eq!(told.commands(), ["hallkeep app new-secret wiki"]);
+    // The next sign-in that goes well ends it, for good.
+    world.tokens().await;
+    assert_eq!(sign_ins(&world)["state"], "works");
+    until_kept(&world).await;
+}
+
+/// Neither a link that somebody follows who is signed in, nor another name.
+#[tokio::test]
+async fn a_strangers_link_that_somebody_follows_stops_no_app() {
+    let mut world = World::new().await;
+    world.tokens().await;
+    until_kept(&world).await;
+    world
+        .helper
+        .good("hallkeep app change wiki --title Handbook");
+    assert_eq!(sign_ins(&world)["reference"], Value::Null);
+    let wrong = [("redirect_uri", "https://wiki.example.com/mallory")];
+    let page = world.asks(&wrong).await;
+    let shown = sign_ins(&world);
+    assert_eq!(shown["state"], "works");
+    assert_eq!(shown["reference"], json!(reference_in(&page).unwrap()));
+    // Nor after a change that counts.
+    world.is_set_anew();
+    world.asks(&wrong).await;
+    assert_eq!(sign_ins(&world)["state"], "not_known");
+}
+
+/// One closed tab is nothing. When it goes on so it is the app, and still no reason to make it less safe:
+/// whoever has a page can send people to the app's own address and nothing more.
+#[tokio::test]
+async fn an_app_that_comes_for_nobody_any_more_has_stopped() {
+    let mut world = World::new().await;
+    world.tokens().await;
+    until_kept(&world).await;
+    let without = [("code_challenge", ""), ("code_challenge_method", "")];
+    let page = world
+        .server
+        .browser()
+        .get(&world.wiki.asking(&without))
+        .await;
+    let reference = reference_in(&page).unwrap();
+    for state in ["works", "works", "stopped"] {
+        world.code().await;
+        world
+            .run("UPDATE auth_codes SET expires_at = now() WHERE used_at IS NULL AND expires_at > now()")
+            .await;
+        assert_eq!(sign_ins(&world)["state"], state);
+    }
+    assert_eq!(sign_ins(&world)["reference"], Value::Null);
+    let told = world.helper.explain(&reference);
+    assert_eq!(told.commands(), [""; 0], "{}", told.said);
+    world.tokens().await;
+    assert_eq!(sign_ins(&world)["state"], "works");
+}
+
+fn sign_ins(world: &World) -> Value {
+    let shown = world.helper.good("hallkeep app show wiki --json");
+    let shown: Value = serde_json::from_str(&shown).unwrap();
+    shown["sign_ins"].clone()
+}
+
+/// That an app works, or does again, is written down once somebody was answered.
 async fn until_kept(world: &World) {
-    let kept = "SELECT count(*) FROM apps_that_worked";
+    let kept = "SELECT count(*) FROM apps_that_worked WHERE went_wrong_at IS NULL";
     for _ in 0..1000 {
         if world.server.database.value(kept).await != "0" {
             return;
@@ -1432,7 +1537,12 @@ async fn nothing_is_to_be_changed_about_an_app_that_works() {
             }),
         );
         world.tokens().await;
-        let again = reference_in(&world.does(why).await).unwrap();
+        let again = match why {
+            // Only somebody who was let in has a code, so the app gets nobody in any more: see
+            // `an_app_that_gets_nobody_in_any_more_is_not_said_to_work`.
+            RequestFault::AppNotProven => reference.clone(),
+            _ => reference_in(&world.does(why).await).unwrap(),
+        };
         for reference in [&reference, &again] {
             let after = world.helper.explain(reference);
             assert_eq!(after.commands(), [""; 0], "{}", after.said);
@@ -1454,7 +1564,9 @@ async fn nothing_is_to_be_changed_about_an_app_that_works() {
             }
         }
         let asked = world.helper.explain(ROBIN);
-        assert_eq!(asked.code(), why.code());
+        if why != RequestFault::AppNotProven {
+            assert_eq!(asked.code(), why.code());
+        }
         assert_eq!(asked.commands(), [""; 0], "{}", asked.said);
     }
     let page = world.does(RequestFault::Scope).await;
@@ -1487,7 +1599,10 @@ async fn an_app_works_as_long_as_it_is_set_so_and_came_for_its_tokens() {
     world
         .run(
             "SET session_replication_role = replica;
-            UPDATE app_sessions SET created_at = created_at - interval '3 hours'",
+            UPDATE app_sessions SET created_at = created_at - interval '3 hours';
+            UPDATE app_organizations SET created_at = created_at - interval '4 hours';
+            UPDATE oidc_connections SET set_at = set_at - interval '4 hours';
+            UPDATE apps SET set_at = set_at - interval '4 hours'",
         )
         .await;
     world

@@ -198,7 +198,8 @@ pub struct AppListed {
     sign_ins: Option<SignIns>,
 }
 
-/// Whether an app gets people in, as it is set now. An explanation says the same.
+/// Whether an app gets people in, as it is set now. The latest that counts says it. An explanation goes by
+/// the same.
 #[derive(Clone, Serialize, ToSchema)]
 #[schema(as = AppSignIns)]
 pub struct SignIns {
@@ -212,21 +213,23 @@ pub struct SignIns {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, required = true, format = DateTime, example = "2027-01-10T09:30:00Z")]
     last_at: Option<OffsetDateTime>,
-    /// Since when it has stopped, at the latest: more can have gone wrong before than is looked at. Null in
-    /// every other state.
+    /// Since when nobody got in. Null in every other state.
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
     stopped_since: Option<OffsetDateTime>,
-    /// Of the last that went wrong, for `GET .../explanation?reference=`. Null when nothing did, and when
-    /// the app was sent somebody and never came for them: then ask by the person.
+    /// Of the last that went wrong, for `GET .../explanation?reference=`. Beside `works` and `not_known` it
+    /// is something that anyone can have sent in the app's name, and says nothing against it. Null when
+    /// nothing went wrong, and when the app was sent somebody and never came for them: then ask by the
+    /// person.
     #[schema(required = true, example = json!(null))]
     reference: Option<String>,
 }
 
-/// `never_tried`: nobody has come to it yet. `works`: it has got somebody in since it was last changed.
-/// `stopped`: since then it got nobody in, or could do nothing with somebody it was sent, and without
-/// `ever_worked` it never got anybody in. `not_known`: nobody signed in since then, or so long ago that it
-/// cannot be told.
+/// `never_tried`: nobody has come to it yet. `works`: it got somebody in since it was last set in another
+/// way, and nothing that counts went wrong since. `stopped`: an app that worked came with somebody's code
+/// and could not use it, or did nothing with three sign-ins one after the other, and nobody got in since.
+/// Without `ever_worked` nobody ever got in, and whatever went wrong counts. `not_known`: nobody signed in
+/// since it was set in another way, or so long ago that it cannot be told.
 #[derive(Clone, Copy, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 #[schema(as = AppSignInsState)]
@@ -239,31 +242,19 @@ enum SignInsState {
 
 impl From<AppSignIns> for SignIns {
     fn from(known: AppSignIns) -> Self {
-        let in_state = |state| Self {
+        let (state, last_at, stopped_since) = match known.standing {
+            AppStanding::NeverTried => (SignInsState::NeverTried, None, None),
+            AppStanding::Works(Works::At(at)) => (SignInsState::Works, Some(at), None),
+            AppStanding::Works(Works::ForOthers) => (SignInsState::Works, None, None),
+            AppStanding::Stopped { since } => (SignInsState::Stopped, None, Some(since)),
+            AppStanding::NotKnown => (SignInsState::NotKnown, None, None),
+        };
+        Self {
             state,
             ever_worked: known.ever_worked,
-            last_at: None,
-            stopped_since: None,
-            reference: None,
-        };
-        match known.standing {
-            AppStanding::NeverTried => in_state(SignInsState::NeverTried),
-            AppStanding::Works(works) => Self {
-                last_at: match works {
-                    Works::At(at) => Some(at),
-                    Works::ForOthers => None,
-                },
-                ..in_state(SignInsState::Works)
-            },
-            AppStanding::Stopped { since, reference } => Self {
-                stopped_since: Some(since),
-                reference,
-                ..in_state(SignInsState::Stopped)
-            },
-            AppStanding::NotKnown { reference } => Self {
-                reference,
-                ..in_state(SignInsState::NotKnown)
-            },
+            last_at,
+            stopped_since,
+            reference: known.reference,
         }
     }
 }
