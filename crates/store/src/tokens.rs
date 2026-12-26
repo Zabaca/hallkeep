@@ -445,7 +445,7 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
-    use crate::testing::{Fixture, Member, Side, end_membership, hold_line, waiting_in};
+    use crate::testing::{Fixture, Member, Side, end_membership, hold_line, until_waiting};
 
     const FIRST: [u8; 32] = [1; 32];
     /// Much longer than anything takes that waits for nothing.
@@ -973,9 +973,7 @@ mod tests {
         let waits_a_second = async |salt, at| {
             let others = hold_line(store, line).await;
             let release = async {
-                while waiting_in(store, line) == 0 {
-                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-                }
+                until_waiting(store, line, 1).await;
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                 drop(others);
             };

@@ -21,7 +21,7 @@ use hallkeep_core::{
 };
 use hallkeep_keys::{Cookies, KeyRing, RandomToken, TokenKind};
 use hallkeep_store::Store;
-use hallkeep_store::testing::{Fixture, TestDatabase, begun, hold_line, turn_in, waiting_in};
+use hallkeep_store::testing::{Fixture, TestDatabase, begun, hold_line, turn_in, until_waiting};
 use hyper::service::Service;
 use hyper_util::service::TowerToHyperService;
 use serde_json::{Value, json};
@@ -909,14 +909,9 @@ async fn a_refresh_is_answered_in_the_turn_in_which_it_used_the_token() {
         all.right.app_secret
     );
     let line = a.app.as_uuid();
-    let until = async |count| {
-        while waiting_in(store, line) < count {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-    };
     let held = hold_line(store, line).await;
     let answer = tokio::spawn(all.routes.call(they.sends_as_an_app("/oauth/token", body)));
-    until(1).await;
+    until_waiting(store, line, 1).await;
     // More than there are turns, and none of them ever gives it back.
     let mut others = JoinSet::new();
     for _ in 0..20 {
@@ -926,7 +921,7 @@ async fn a_refresh_is_answered_in_the_turn_in_which_it_used_the_token() {
             std::future::pending::<()>().await;
         });
     }
-    until(21).await;
+    until_waiting(store, line, 21).await;
     drop(held);
     assert_eq!(answer.await.unwrap().unwrap().status(), 200);
 }

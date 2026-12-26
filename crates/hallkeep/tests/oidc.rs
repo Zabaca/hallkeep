@@ -1161,6 +1161,22 @@ async fn a_code_that_nothing_was_done_with_still_works() {
     app.tokens(&server, &code).await;
 }
 
+/// Whether the code was used is not known when the database goes away while that is being saved.
+#[tokio::test]
+async fn an_app_whose_code_may_be_used_up_begins_again() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let code = app.code(&browser.get(&app.asking(&[])).await);
+    let goes_away = "CREATE FUNCTION goes_away() RETURNS trigger LANGUAGE plpgsql AS
+            $$ BEGIN RAISE EXCEPTION 'gone' USING ERRCODE = '57P01'; END $$;
+        CREATE CONSTRAINT TRIGGER goes_away AFTER UPDATE ON auth_codes
+            DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION goes_away()";
+    server.database.run(goes_away).await;
+    let page = app.exchange(&server, &code, &[]).await;
+    assert_eq!(refused(&page), (400, "invalid_grant".to_owned()));
+}
+
 /// Nothing is seen of these here.
 #[derive(Clone)]
 struct NoPages;
