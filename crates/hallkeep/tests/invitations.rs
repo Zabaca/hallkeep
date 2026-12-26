@@ -15,6 +15,8 @@ use mail_server::{Answers, HANGS_UP, REFUSED, Security, TestServer, UNKNOWN};
 use reqwest::Url;
 use serde_json::{Value, json};
 use support::{Browser, ISSUER, Page, Passkey, SESSION, Server, altered, link_in, run, text};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 use tokio::task::JoinSet;
 
 const HERE: &str = "/api/v1/organizations/northwind-dental";
@@ -255,6 +257,95 @@ async fn a_link_that_was_passed_on_proves_no_address_and_the_operators_word_does
         server.database.value(written).await,
         "operator address_vouched, operator address_taken_back"
     );
+}
+
+/// Somebody signs in with the address already, and has the letter that says so. They are told before they
+/// make a passkey for nothing. Both pages say until when the link works.
+#[tokio::test]
+async fn whoever_signs_in_already_is_told_before_they_make_a_passkey() {
+    let mail = TestServer::start(Security::None, Answers::default()).await;
+    let server = Server::start_with(Some(mail.port)).await;
+    let (mut owner, _) = server.set_up().await;
+    let sam = json!({ "address": SAM });
+    owner.post(&format!("{HERE}/invitations"), &sam).await;
+    let link = link_in_letter(&mail, 1).await;
+    let mut sams = server.browser();
+    let done = sams.make(&link, called("Sam"), &mut Passkey::new()).await;
+    assert_eq!(done.onward(), "/");
+
+    let create = [
+        "organization",
+        "create",
+        "Southwind",
+        "--owner",
+        "kim@example.com",
+    ];
+    let link = link_in(&run(&server.database, &create).1).unwrap();
+    let mut kim = server.browser();
+    let done = kim.make(&link, called("Kim"), &mut Passkey::new()).await;
+    assert_eq!(done.onward(), "/");
+    let invitations = "/api/v1/organizations/southwind/invitations";
+    let made = kim.post(invitations, &sam).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let until = made.json()["expires_at"].as_str().unwrap().to_owned();
+    let until = OffsetDateTime::parse(&until, &Rfc3339).unwrap();
+    let until = format!("It works until {}.", hallkeep_core::day_and_time(until));
+    let link = link_in_letter(&mail, 2).await;
+    let mut browser = server.browser();
+    let page = browser.get(&link).await;
+    assert!(page.body.contains(&until), "{until} {}", page.body);
+    let start = json!({ "form": page.form_token(), "data": called("Sam") });
+    let start = browser.post(&format!("{link}/start"), &start).await;
+    assert_eq!(start.code(), "signs_in_already");
+    let page = sams.get(&link).await;
+    assert!(page.body.contains(&until), "{until} {}", page.body);
+    assert_eq!(press_join(&mut sams, &link, &page).await.onward(), "/");
+}
+
+/// Who presses the button is signed out at that moment. They sign in, and come back to the invitation.
+#[tokio::test]
+async fn whoever_is_signed_out_while_they_join_comes_back_to_the_invitation() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let create = ["organization", "create", "Southwind", "--owner", SAM];
+    let link = link_in(&run(&server.database, &create).1).unwrap();
+    let mut passkey = Passkey::new();
+    let mut sam = server.browser();
+    let done = sam.make(&link, called("Sam"), &mut passkey).await;
+    assert_eq!(done.onward(), "/");
+    let link = invite(&mut owner, json!({ "address": SAM })).await;
+    let page = sam.get(&link).await;
+    let session = hidden(&page, "session");
+
+    // Whoever joins waits for the organization, and is signed out by then.
+    let ends = format!(
+        "BEGIN; SELECT FROM organizations FOR UPDATE; SELECT pg_advisory_xact_lock(11);
+        DO $$ BEGIN FOR tries IN 1..1000 LOOP
+            PERFORM pg_stat_clear_snapshot();
+            EXIT WHEN EXISTS (SELECT FROM pg_stat_activity
+                WHERE datname = current_database() AND wait_event_type = 'Lock');
+            PERFORM pg_sleep(0.01);
+        END LOOP; END $$;
+        UPDATE sessions SET revoked_at = now() WHERE id = '{session}'; COMMIT"
+    );
+    let presses = async {
+        let held = "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database
+            WHERE d.datname = current_database() AND l.locktype = 'advisory'
+                AND l.classid = 0 AND l.objid = 11";
+        while server.database.value(held).await == "0" {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        press_join(&mut sam, &link, &page).await
+    };
+    let ((), pressed) = tokio::join!(server.database.run(ends), presses);
+    let to = pressed.onward();
+    assert_ne!(to, "/");
+    assert_eq!(members(&server).await.matches("Sam").count(), 1);
+    let back = sam.sign_in(&to, &mut passkey).await.onward();
+    let page = sam.get(&back).await;
+    let joined = press_join(&mut sam, &place_of(&page), &page).await;
+    assert_eq!(joined.onward(), "/");
+    assert_eq!(members(&server).await.matches("Sam").count(), 2);
 }
 
 /// An organization learns from its apps no name or address that somebody has elsewhere, whatever it shows of

@@ -662,6 +662,20 @@ mod tests {
         assert!(share_out(&[], &nothing()).is_empty());
     }
 
+    #[test]
+    fn whoever_is_slow_has_only_so_many_places_too() {
+        let mut waiting = Vec::new();
+        for kind in ["tell", "mail", "other"] {
+            waiting.extend((0..100).map(|owner| waits(line(kind, owner, 0), 0)));
+        }
+        let mut doing = nothing();
+        for one in &waiting {
+            doing.slow.insert(one.line.share.clone(), NOW);
+        }
+        let taken = share_out(&waiting, &doing);
+        assert_eq!(places(&taken, |_| true), SLOW_ONES);
+    }
+
     /// More organizations have something to do than there are places, and all of it is older.
     #[test]
     fn organizations_take_turns() {

@@ -233,13 +233,7 @@ impl Invitations for Store {
     }
 
     async fn invited(&self, link: [u8; 32], now: OffsetDateTime) -> Result<Option<Invited>> {
-        // Anyone can make one up.
-        let found = self.together(
-            |store| &store.pages.invitations,
-            link,
-            Self::find_invitations,
-        );
-        let found = found.await?;
+        let found = self.said_by(link).await?;
         Ok(found.filter(|invited| now < invited.expires_at))
     }
 
@@ -269,7 +263,7 @@ impl Invitations for Store {
         new: &NewPerson,
         now: OffsetDateTime,
     ) -> Result<Accepted> {
-        let Some(invited) = self.invited(link, now).await? else {
+        let Some(invited) = self.said_by(link).await? else {
             return Ok(Accepted::LinkOver);
         };
         let id = invited.organization;
@@ -310,7 +304,7 @@ impl Invitations for Store {
         passkey: Option<&NewPasskey>,
         now: OffsetDateTime,
     ) -> Result<Accepted> {
-        let Some(invited) = self.invited(link, now).await? else {
+        let Some(invited) = self.said_by(link).await? else {
             return Ok(Accepted::LinkOver);
         };
         let (id, person) = (invited.organization, by.person());
@@ -546,7 +540,17 @@ impl Store {
         .await
     }
 
-    /// What the links that work say.
+    /// What a link says, also one whose time is over. Anyone can make one up.
+    async fn said_by(&self, link: [u8; 32]) -> Result<Option<Invited>> {
+        let found = self.together(
+            |store| &store.pages.invitations,
+            link,
+            Self::find_invitations,
+        );
+        found.await
+    }
+
+    /// What the links that were not used or ended say.
     async fn find_invitations(self, links: Vec<[u8; 32]>) -> Result<HashMap<[u8; 32], Invited>> {
         let links: &Vec<&[u8]> = &links.iter().map(|link| &link[..]).collect();
         self.system(System::FindInvitation, |mut tx| async move {
@@ -2398,6 +2402,16 @@ mod tests {
         let job = job.unwrap();
         let failed = full.job_failed(&job, Met::Unsure, "Why.", start).await;
         assert_eq!(failed.unwrap().unwrap().again_at, None);
+        // One more than were sent is enough, and as many are not.
+        let has_room = async |limit| {
+            let sent = store.in_organization(a.organization, async |mut tx| {
+                let (sent, _) = tx.letters_sent("lee@example.com", start).await?;
+                let has = tx.has_room_for_copy(job.id, sent + limit, start).await?;
+                Ok((tx.anywhere(), has))
+            });
+            sent.await.unwrap()
+        };
+        assert!(!has_room(0).await && has_room(1).await);
     }
 
     #[tokio::test]

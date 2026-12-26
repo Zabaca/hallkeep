@@ -1201,6 +1201,27 @@ mod tests {
         assert_eq!(fixture.database.value(over).await, "t 1");
     }
 
+    /// Since when a letter is refused goes by the first refusal, whatever else it met before.
+    #[tokio::test]
+    async fn what_is_refused_is_so_since_the_first_time() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let job = new(a.organization, None, "one", Work::SendMail);
+        queue(&fixture, a.organization, &job).await.unwrap();
+        let mut at = now();
+        let mut first = None;
+        for met in [Met::Unsure, Met::Doubt, Met::Doubt] {
+            let job = store.take_jobs(&nothing(), at).await.unwrap().remove(0);
+            let failed = store.job_failed(&job, met, "554", at).await;
+            let failed = failed.unwrap().unwrap();
+            if met == Met::Doubt {
+                let first = *first.get_or_insert(at);
+                assert!(is_at(failed.since, first), "{} {at}", failed.since);
+            }
+            at = failed.again_at.unwrap();
+        }
+    }
+
     /// Nobody waits for the pause that the last address earned, and nothing goes there any more.
     #[tokio::test]
     async fn an_address_that_is_put_right_is_told_at_once_of_all_that_waited() {
