@@ -45,6 +45,7 @@ pub enum Job {
 /// One part of the organization.
 #[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(inline)]
 enum What {
     /// The organization, who you are in it, its first apps and groups, and what waits.
     #[default]
@@ -305,6 +306,10 @@ impl Job {
         let mut schema = schema.as_object().cloned().unwrap_or_default();
         // It would be the name of a type of ours.
         schema.remove("title");
+        let fields = schema.get_mut("properties").and_then(Value::as_object_mut);
+        for field in fields.into_iter().flat_map(Map::values_mut) {
+            in_one_type(field);
+        }
         schema
     }
 
@@ -332,6 +337,40 @@ impl Job {
             Self::PlanChanges => plan_changes(asks, read(self, sent)?).await,
             Self::ApplyPlan => apply_plan(asks, read(self, sent)?).await,
         }
+    }
+}
+
+/// The same in what every program understands that turns a tool into its own form: a field with one type,
+/// left out where there is nothing to say, and a choice as one list of words.
+fn in_one_type(field: &mut Value) {
+    let Some(field) = field.as_object_mut() else {
+        return;
+    };
+    if let Some(Value::Array(types)) = field.get_mut("type") {
+        types.retain(|one| one != "null");
+        if let [only] = types.as_slice() {
+            let only = only.clone();
+            field.insert("type".to_owned(), only);
+        }
+    }
+    if let Some(Value::Array(choices)) = field.remove("oneOf") {
+        let (mut words, mut says) = (Vec::new(), Vec::new());
+        for choice in &choices {
+            words.extend(items(choice, "/enum").cloned());
+            words.extend(choice.get("const").cloned());
+            let (word, about) = (text(choice, "/const"), text(choice, "/description"));
+            if !about.is_empty() {
+                says.push(format!("{word}: {about}"));
+            }
+        }
+        let about = field.get("description").and_then(Value::as_str);
+        let about = format!("{} {}", about.unwrap_or_default(), says.join(" "));
+        field.insert("description".to_owned(), about.into());
+        field.insert("type".to_owned(), "string".into());
+        field.insert("enum".to_owned(), words.into());
+    }
+    if let Some(Value::String(about)) = field.get_mut("description") {
+        *about = about.replace('\n', " ");
     }
 }
 

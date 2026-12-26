@@ -560,7 +560,13 @@ fn each_tool_says_whether_it_changes_something_and_what_it_takes() {
         assert_eq!(tool["inputSchema"]["additionalProperties"], false);
         let fields = tool["inputSchema"]["properties"].as_object().unwrap();
         for (name, field) in fields {
-            assert!(field.to_string().contains("description"), "{name}: {field}");
+            let about = field["description"].as_str().unwrap();
+            assert!(about.len() > 10 && !about.contains('\n'), "{name}: {about}");
+            // Some programs know no field of two types, no reference and no choice of forms.
+            assert!(field["type"].is_string(), "{name}: {field}");
+            for unusual in ["$ref", "oneOf", "anyOf"] {
+                assert!(field.get(unusual).is_none(), "{name}: {field}");
+            }
         }
         assert!(!tool.to_string().contains('\u{2014}'));
     }
@@ -572,4 +578,9 @@ fn each_tool_says_whether_it_changes_something_and_what_it_takes() {
     }
     names.dedup();
     assert_eq!(names.len(), Job::ALL.len());
+    let what = &serde_json::to_value(Job::WhatIsHere.tool()).unwrap()["inputSchema"];
+    let what = &what["properties"]["what"];
+    assert_eq!(what["enum"].as_array().unwrap().len(), 9, "{what}");
+    let about = what["description"].as_str().unwrap();
+    assert!(about.contains("waiting: Changes that wait"), "{about}");
 }
