@@ -402,9 +402,9 @@ fn split_before(text: &str, mark: char) -> (&str, &str) {
 
 /// The colons of an address like `[::1]` are not before a port.
 fn without_port(place: &str) -> &str {
-    let after_bracket = place.rfind(']').map_or(0, |end| end + 1);
-    let (host, port) = place.split_at(after_bracket);
-    let host_ends = after_bracket + port.find(':').unwrap_or(port.len());
+    let bracket = place.rfind(']').unwrap_or(0);
+    let (host, port) = place.split_at(bracket);
+    let host_ends = bracket + port.find(':').unwrap_or(port.len());
     place.get(..host_ends).unwrap_or(host)
 }
 
@@ -517,6 +517,7 @@ mod tests {
             ),
             ("https://robin:hush/callback", "https://robin:.../callback"),
             ("https://[::1]:80/back", "https://[::1]:80/back"),
+            ("https://[hush]:80/back", "https://...:80/back"),
             (
                 "hush://wiki.example.com/back",
                 "...://wiki.example.com/back",
