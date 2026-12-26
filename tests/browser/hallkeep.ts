@@ -41,7 +41,9 @@ export class Hallkeep {
       HALLKEEP_LISTEN: `127.0.0.1:${port}`,
       HALLKEEP_PUBLIC_ADDRESS: address,
     };
-    const database = postgres(url.href, { max: 1, connection: { search_path: "hallkeep" } });
+    // One that hangs says so and names itself, before the test runs out of time.
+    const connection = { search_path: "hallkeep", statement_timeout: 10_000 };
+    const database = postgres(url.href, { max: 1, connection });
     const hallkeep = new Hallkeep(env, address, database);
     await hallkeep.serve();
     return hallkeep;
