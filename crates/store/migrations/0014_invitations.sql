@@ -26,6 +26,10 @@ CREATE INDEX invitations_of_organization ON invitations (organization_id, id);
 CREATE INDEX invitations_of_address ON invitations (organization_id, lower(address COLLATE "C"));
 CREATE INDEX invitations_made ON invitations (organization_id, created_at);
 
+-- Whether the person gave the address: they typed it, or accepted an invitation to it. One that only an
+-- organization showed of them is here once the operator vouched for it.
+ALTER TABLE person_emails ADD COLUMN given boolean NOT NULL DEFAULT true;
+
 -- An invitation goes three weeks after its time is over, before the job does that says what came of its
 -- letter. The audit log keeps who was invited by whom.
 CREATE POLICY upkeep_reads ON invitations FOR SELECT USING (

@@ -178,8 +178,9 @@ pub async fn vouch(
             called(&one)
         )),
         Vouched::Would(one) => Err(format!(
-            "{address} would count as the address of {}, in every organization and for every app that asks. Whoever invited them wrote it down, or they typed it themselves, and nobody has shown that it is theirs. If you know that it is, say so with --yes. Nothing was changed. [not_sure]",
-            called(&one)
+            "{address} would count as the address of {}, in every organization and for every app that asks. {} Nobody has shown that it is theirs. Whoever reads the mail that comes there will be able to sign in as them. If you know that it is theirs, say so with --yes. Nothing was changed. [not_sure]",
+            called(&one),
+            source(&one),
         )),
         Vouched::Before(one) => Ok(format!(
             "{address} counted as the address of {} already. Nothing was changed.",
@@ -201,6 +202,21 @@ pub async fn vouch(
             );
             Err(format!(
                 "{there} has this address. It is one that an organization shows of them, that they were invited with, or that they typed when they set Hallkeep up. Nothing was changed. [address_not_found]"
+            ))
+        }
+        Vouched::OnlyShown(all) => {
+            let list: String = all
+                .iter()
+                .map(|one| {
+                    format!(
+                        "\n  {}, shown with it by {}",
+                        called(one),
+                        one.shown_by.join(", ")
+                    )
+                })
+                .collect();
+            Err(format!(
+                "Only an organization shows this address, of somebody who belongs to others too, so it cannot be vouched for:{list}\nIts admins can change what it shows, and whoever reads the mail that comes there would be able to sign in as that person everywhere. To count, the address has to come from the person: an admin ends their membership with \"hallkeep person end\" and invites them again at this address, and they accept that as who they are. Nothing was changed. [address_only_shown]"
             ))
         }
         Vouched::Another => Err(format!(
@@ -243,6 +259,18 @@ pub async fn take_back(
             ))
         },
     )
+}
+
+/// Where the address of somebody comes from, for whoever is to give their word for it.
+fn source(one: &Holder) -> String {
+    if one.gave_it {
+        "They typed it themselves, or accepted an invitation to it that an admin wrote.".to_owned()
+    } else {
+        format!(
+            "They never gave it: only {} shows it of them, whose admins can change that at any time.",
+            one.shown_by.join(", ")
+        )
+    }
 }
 
 /// Such as "Robin Vega (northwind, southwind)".

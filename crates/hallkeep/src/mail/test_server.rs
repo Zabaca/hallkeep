@@ -32,6 +32,10 @@ pub const HANGS_UP_IN_THE_LETTER: &str = "(hangs up in the letter)";
 #[allow(dead_code, reason = "each program that takes this in uses some of it")]
 pub const REFUSED: &str = "@refused.example.com";
 
+/// And there nobody has a mailbox.
+#[allow(dead_code, reason = "each program that takes this in uses some of it")]
+pub const UNKNOWN: &str = "@unknown.example.com";
+
 /// What it answers at each step.
 #[derive(Clone, Copy, Debug)]
 pub struct Answers {
@@ -241,6 +245,8 @@ impl Talk {
                     self.to = between(rest);
                     if self.to.ends_with(REFUSED) {
                         "554 5.7.1 Relay access denied"
+                    } else if self.to.ends_with(UNKNOWN) {
+                        "550 5.1.1 User unknown"
                     } else {
                         self.answers.recipient
                     }

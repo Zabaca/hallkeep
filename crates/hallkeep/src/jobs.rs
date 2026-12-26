@@ -61,6 +61,14 @@ impl NotDone {
         }
     }
 
+    /// The place answered that it will never take this one.
+    pub fn never(why: impl Display) -> Self {
+        Self {
+            met: Met::Never,
+            why: why.to_string(),
+        }
+    }
+
     /// The place answered with a no that can be about this one or about whoever sends.
     pub fn doubt(why: impl Display) -> Self {
         Self {
@@ -86,11 +94,14 @@ impl NotDone {
     }
 }
 
-/// A letter that its own server refuses is the letter's fault, one that it did not say it took may have
+/// A letter to somebody whom the mail server does not know is over. One that is refused otherwise, for good,
+/// is asked about a few times more, since that can be put right there. One that it did not say it took may have
 /// gone, and some answers do not say whom they are about. Anything else is about all that go there.
 impl From<NotSent> for NotDone {
     fn from(why: NotSent) -> Self {
-        if why.is_refusal() {
+        if why.is_final() {
+            Self::never(why)
+        } else if why.is_refusal() {
             Self::refusal(why)
         } else if why.is_in_doubt() {
             Self::doubt(why)

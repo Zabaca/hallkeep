@@ -1150,16 +1150,23 @@ impl Tx<AsPerson> {
         self.add_passkey(&domain, passkey, now).await
     }
 
-    /// Notes an address as one that they can show to be theirs. That says nothing of whose it is.
+    /// Notes an address as one that they gave themselves. That says nothing of whose it is.
     pub(crate) async fn gives(&mut self, address: &str) -> Result<()> {
+        self.has_address(address, true).await
+    }
+
+    /// Notes an address as one that they can show to be theirs. `given` when they gave it themselves.
+    pub(crate) async fn has_address(&mut self, address: &str, given: bool) -> Result<()> {
         sqlx::query(
-            "INSERT INTO person_emails (id, person_id, address) SELECT $1, $2, $3
-            WHERE NOT EXISTS (SELECT FROM person_emails WHERE person_id = $2
-                AND lower(address COLLATE \"C\") = lower($3 COLLATE \"C\"))",
+            "WITH known AS (UPDATE person_emails SET given = given OR $4 WHERE person_id = $2
+                AND lower(address COLLATE \"C\") = lower($3 COLLATE \"C\") RETURNING id)
+            INSERT INTO person_emails (id, person_id, address, given) SELECT $1, $2, $3, $4
+            WHERE NOT EXISTS (SELECT FROM known)",
         )
         .bind(Uuid::now_v7())
         .bind(self.person())
         .bind(address)
+        .bind(given)
         .execute(self.connection())
         .await?;
         Ok(())
@@ -2477,6 +2484,72 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn no_admin_leads_the_operator_to_somebody_of_another_organization() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let show = async |membership: MembershipId, address: &str| {
+            let sql = format!(
+                "UPDATE memberships SET address = '{address}' WHERE id = '{}'",
+                membership.as_uuid()
+            );
+            fixture.database.run(sql).await;
+        };
+        let vouch = async |address: &str, organization: Option<&str>| {
+            let done = store.vouch(address, organization, true, now()).await;
+            done.unwrap()
+        };
+        // They belong to both, and never gave it.
+        let theirs = "admins-own@example.com";
+        show(a.shared.membership, theirs).await;
+        for organization in [None, Some("org-a"), Some("org-b")] {
+            let Vouched::OnlyShown(all) = vouch(theirs, organization).await else {
+                panic!("{organization:?}")
+            };
+            let [one] = all.as_slice() else {
+                panic!("{all:?}")
+            };
+            assert_eq!(one.organizations, ["org-a", "org-b"]);
+            assert_eq!(
+                (one.shown_by.as_slice(), one.gave_it),
+                (&["org-a".to_owned()][..], false)
+            );
+        }
+        assert_eq!(verified(&fixture, theirs).await, "nobody");
+        // Nor do they stand in the way of somebody who can be vouched for.
+        show(a.member.membership, theirs).await;
+        let Vouched::Now(one) = vouch(theirs, None).await else {
+            panic!("the member belongs nowhere else")
+        };
+        assert_eq!(one.organizations, ["org-a"]);
+
+        // To have been vouched for once is not to have given it, when they belong elsewhere since.
+        store.take_back_address(theirs).await.unwrap().unwrap();
+        show(a.shared.membership, "shared@example.com").await;
+        let by = inside(store, b, &b.admin).await;
+        invite(store, &by, &new("work@example.com", hash(1))).await;
+        let member = full(store, &a.member).await;
+        let joined = store.join(hash(1), &member, None, now()).await;
+        assert_eq!(joined, Ok(Accepted::Joined));
+        let again = vouch(theirs, None).await;
+        assert!(matches!(again, Vouched::OnlyShown(_)), "{again:?}");
+        // What they accepted an invitation to they gave, and each organization hears of it.
+        let Vouched::Now(one) = vouch("work@example.com", None).await else {
+            panic!("they accepted it")
+        };
+        assert!(one.gave_it);
+        let log = "SELECT string_agg(o.name, ' ' ORDER BY l.id) FROM audit_log l
+            JOIN organizations o ON o.id = l.organization_id WHERE l.kind = 'address_vouched'";
+        assert_eq!(fixture.database.value(log).await, "org-a org-a org-b");
+        // An address that only an organization showed counts as given once they accept an invitation to it.
+        let given = store.as_person(a.member.person, |mut own| async move {
+            own.gives(theirs).await?;
+            Ok((own, ()))
+        });
+        given.await.unwrap();
+        assert!(matches!(vouch(theirs, None).await, Vouched::Now(_)));
+    }
+
+    #[tokio::test]
     async fn whoever_runs_the_machine_vouches_for_an_address_and_the_log_says_so() {
         let fixture = Fixture::create().await;
         let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
@@ -2553,6 +2626,13 @@ mod tests {
         assert!(matches!(shown, Vouched::Now(_)), "{shown:?}");
         assert_eq!(verified(&fixture, "New@example.com").await, "true");
         assert_eq!(verified(&fixture, "vega@example.com").await, "false");
+        let Vouched::Now(vega) = shown else {
+            panic!("theirs now")
+        };
+        assert_eq!(
+            (vega.shown_by, vega.gave_it),
+            (vec!["org-b".to_owned()], false)
+        );
         let log = "SELECT string_agg(actor || organization_id, '') FROM audit_log
             WHERE kind = 'address_taken_back'";
         let written = format!("operator{}", b.organization);

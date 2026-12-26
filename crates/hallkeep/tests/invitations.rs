@@ -11,7 +11,7 @@ mod support;
 use std::time::Duration;
 
 use aws_lc_rs::digest::{SHA256, digest};
-use mail_server::{Answers, HANGS_UP, REFUSED, Security, TestServer};
+use mail_server::{Answers, HANGS_UP, REFUSED, Security, TestServer, UNKNOWN};
 use reqwest::Url;
 use serde_json::{Value, json};
 use support::{Browser, ISSUER, Page, Passkey, SESSION, Server, altered, link_in, run, text};
@@ -226,6 +226,8 @@ async fn a_link_that_was_passed_on_proves_no_address_and_the_operators_word_does
     let (good, said) = run(&server.database, &["vouch", "SAM@example.com"]);
     assert!(!good && said.contains("[not_sure]"), "{said}");
     assert!(said.contains("Sam Ito (northwind-dental)"), "{said}");
+    assert!(said.contains("accepted an invitation to it"), "{said}");
+    assert!(said.contains("able to sign in as them"), "{said}");
     let claims = app.opened_by(&mut browser).await;
     assert_eq!(claims.get("email"), None, "{claims}");
     let (good, said) = run(&server.database, &["vouch", "SAM@example.com", "--yes"]);
@@ -322,6 +324,75 @@ async fn an_app_is_told_what_its_organization_shows() {
     let page = browser.get(&link).await;
     let sees = format!("Its apps will see your address {work}.");
     assert!(page.body.contains(&sees), "{}", page.body);
+}
+
+/// Northwind's admin shows a mailbox of their own for Sam, who also owns Southwind.
+#[tokio::test]
+async fn no_admin_gets_into_another_organization_by_the_operators_word() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let create = ["organization", "create", "Southwind", "--owner", SAM];
+    let link = link_in(&run(&server.database, &create).1).unwrap();
+    let mut sam = server.browser();
+    let new = sam
+        .make(&link, called("Sam Ito"), &mut Passkey::new())
+        .await;
+    assert_eq!(new.onward(), "/");
+    let invitation = |address: &str| json!({ "address": address });
+    let link = invite(&mut owner, invitation("work@example.com")).await;
+    let page = sam.get(&link).await;
+    assert_eq!(press_join(&mut sam, &link, &page).await.onward(), "/");
+    // Kim belongs to Northwind alone.
+    let link = invite(&mut owner, invitation("kim@example.com")).await;
+    let new = server
+        .browser()
+        .make(&link, called("Kim Vega"), &mut Passkey::new())
+        .await;
+    assert_eq!(new.onward(), "/");
+
+    let person = async |owner: &mut Browser, address: &str| {
+        let people = owner.get(&format!("{HERE}/people")).await.json();
+        let mut people = people["items"].as_array().unwrap().iter();
+        let one = people.find(|one| one["address"] == address).unwrap();
+        format!("{HERE}/people/{}", one["id"].as_str().unwrap())
+    };
+    let theirs = "sam.ito@example.com";
+    for address in ["work@example.com", "kim@example.com"] {
+        let one = person(&mut owner, address).await;
+        let shown = if address.starts_with("kim") {
+            "kim.vega@example.com"
+        } else {
+            theirs
+        };
+        let changed = owner.patch(&one, &invitation(shown)).await;
+        assert_eq!(changed.status, 200, "{}", changed.body);
+    }
+    let vouch = |address: &str| run(&server.database, &["vouch", address, "--yes"]);
+    let (good, said) = vouch(theirs);
+    assert!(!good && said.contains("[address_only_shown]"), "{said}");
+    assert!(said.contains("shown with it by northwind-dental"), "{said}");
+    let verified = "SELECT count(*) FROM person_emails WHERE verified_at IS NOT NULL";
+    assert_eq!(server.database.value(verified).await, "0");
+    // Of Kim it says where the address comes from.
+    let (good, said) = run(&server.database, &["vouch", "kim.vega@example.com"]);
+    assert!(
+        !good && said.contains("only northwind-dental shows it of them"),
+        "{said}"
+    );
+    let (good, said) = vouch("kim.vega@example.com");
+    assert!(good, "{said}");
+
+    // The way that the refusal names.
+    let one = person(&mut owner, theirs).await;
+    let ended = owner.delete(&one).await;
+    assert_eq!(ended.status, 200, "{}", ended.body);
+    let link = invite(&mut owner, invitation(theirs)).await;
+    let page = sam.get(&link).await;
+    assert_eq!(press_join(&mut sam, &link, &page).await.onward(), "/");
+    let (good, said) = vouch(theirs);
+    assert!(good && said.contains("southwind"), "{said}");
+    let log = sam.get("/api/v1/organizations/southwind/audit-log").await;
+    assert!(log.body.contains("address_vouched"), "{}", log.body);
 }
 
 /// Without a mail server: whoever comes back is offered the way that begins their membership again, and
@@ -676,7 +747,12 @@ async fn a_letter_waits_behind_none_that_is_refused() {
         asked.elapsed()
     );
     says(&mut owner, &id, "\"sent\"").await;
-    // The others go on being tried, each by itself.
+    // The others go on being tried, each by itself, and not one to a mailbox that is not there.
+    let nobody = json!({ "address": format!("robin{UNKNOWN}") });
+    let made = owner.post(&invitations, &nobody).await;
+    let id = made.json()["id"].as_str().unwrap().to_owned();
+    let one = says(&mut owner, &id, "did not take this letter").await;
+    assert_eq!(one["letter"]["state"], "not_sent");
     let waiting = "SELECT count(*) FROM jobs WHERE kind = 'send_mail' AND done_at IS NULL";
     assert_eq!(server.database.value(waiting).await, "12");
 }

@@ -395,6 +395,12 @@ pub const ASKED_AGAIN_AFTER: [Duration; 4] = [
 /// for could get one every few minutes.
 pub const SENT_AGAIN_AFTER: [Duration; 2] = [Duration::hours(2), Duration::hours(6)];
 
+/// How long after it was queued whatever is in doubt is still asked again soon, and how seldom after that.
+/// A mail server that refuses all letters of an installation is asked about 20 times in a day for each, and
+/// not a hundred times, which could cost the installation its good name there.
+const SOON: Duration = Duration::HOUR;
+const LATER: Duration = Duration::hours(2);
+
 /// How work came to nothing, which says whom that concerns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Met {
@@ -405,6 +411,9 @@ pub enum Met {
     /// The place answered, and its no can be about this one or about whoever sends. What is next in the line
     /// finds that out by itself, so nothing waits for it.
     Doubt,
+    /// The place answered that it will never take this one, such as a letter to a mailbox that it does not
+    /// have. So it is over.
+    Never,
     /// It was handed over, and nobody said whether it was taken. It may be done.
     Unsure,
     /// There is no such place any more, or nothing to do there, so this one is over.
@@ -431,11 +440,16 @@ impl Job {
     pub fn again_at(&self, met: Met, now: OffsetDateTime) -> Option<OffsetDateTime> {
         let (at, is_over) = match met {
             Met::Silence => (now, now >= self.created_at + GIVEN_UP_AFTER),
-            // The line goes on, so this one has the pause that the line has after a silence.
-            Met::Doubt => (
-                now + pause_after(self.attempts),
-                now >= self.created_at + GIVEN_UP_AFTER,
-            ),
+            // The line goes on, so this one has the pause that the line has after a silence, at first.
+            Met::Doubt => {
+                let is_soon = now < self.created_at + SOON;
+                let pause = if is_soon {
+                    pause_after(self.attempts)
+                } else {
+                    LATER
+                };
+                (now + pause, now >= self.created_at + GIVEN_UP_AFTER)
+            }
             Met::Refusal => {
                 let before = usize::try_from(self.refusals).unwrap_or(usize::MAX);
                 let pause = ASKED_AGAIN_AFTER.get(before).copied();
@@ -446,7 +460,7 @@ impl Job {
                 let pause = SENT_AGAIN_AFTER.get(before).copied();
                 (now + pause.unwrap_or(LONGEST_PAUSE), pause.is_none())
             }
-            Met::Gone => return None,
+            Met::Never | Met::Gone => return None,
         };
         (!is_over || !self.work.can_be_given_up()).then_some(at)
     }
@@ -886,14 +900,29 @@ mod tests {
     #[test]
     fn whatever_is_in_doubt_waits_for_itself_and_is_given_up_after_a_day() {
         let mut job = job(Work::SendMail);
-        let day = job.created_at + GIVEN_UP_AFTER;
-        let before = day - Duration::SECOND;
+        let start = job.created_at;
+        let hour = start + Duration::HOUR;
+        let day = start + GIVEN_UP_AFTER;
         for (attempts, seconds) in [(1, 10), (2, 30), (4, 270), (u32::MAX, 900)] {
             job.attempts = attempts;
+            let before = hour - Duration::SECOND;
             let again = before + Duration::seconds(seconds);
             assert_eq!(job.again_at(Met::Doubt, before), Some(again));
+            let last = day - Duration::SECOND;
+            for at in [hour, last] {
+                assert_eq!(job.again_at(Met::Doubt, at), Some(at + Duration::hours(2)));
+            }
             assert_eq!(job.again_at(Met::Doubt, day), None);
         }
+        // From when it was queued to when it is given up.
+        job.attempts = 1;
+        let mut at = start;
+        while let Some(again) = job.again_at(Met::Doubt, at) {
+            job.attempts += 1;
+            at = again;
+        }
+        assert_eq!(job.attempts, 21);
+        assert_eq!(job.again_at(Met::Never, start), None);
     }
 
     #[test]

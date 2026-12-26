@@ -83,6 +83,10 @@ pub struct Holder {
     pub name: String,
     /// The short names of the organizations that they belong to.
     pub organizations: Vec<String>,
+    /// Those that show them with this address, which their admins can change at any time.
+    pub shown_by: Vec<String>,
+    /// They typed the address themselves, or accepted an invitation to it.
+    pub gave_it: bool,
 }
 
 /// What came of saying that an address is somebody's.
@@ -98,6 +102,9 @@ pub enum Vouched {
     Which(Vec<Holder>),
     /// Nobody has it who belongs to an organization, or not to the one that was named.
     Nobody,
+    /// Only an organization shows it of these, who belong to others too. Its admins would decide what
+    /// counts as theirs there.
+    OnlyShown(Vec<Holder>),
     /// Somebody else has shown that it is theirs, who belongs to no organization now.
     Another,
 }
@@ -106,6 +113,7 @@ pub enum Vouched {
 struct Candidate {
     person: PersonId,
     is_verified: bool,
+    gave_it: bool,
     places: Vec<HeldPlace>,
 }
 
@@ -114,11 +122,13 @@ struct HeldPlace {
     member: Named<MembershipId>,
     /// Whether the organization shows the person with this address.
     shows_it: bool,
+    has_left: bool,
 }
 
 impl Candidate {
     fn shown(&self) -> Holder {
         let names = self.places.iter();
+        let shown_by = self.places.iter().filter(|place| place.shows_it);
         Holder {
             name: self
                 .places
@@ -126,7 +136,17 @@ impl Candidate {
                 .map(|place| place.member.name.clone())
                 .unwrap_or_default(),
             organizations: names.map(|place| place.organization.name.clone()).collect(),
+            shown_by: shown_by
+                .map(|place| place.organization.name.clone())
+                .collect(),
+            gave_it: self.gave_it,
         }
+    }
+
+    /// Whether the operator's word is enough. An address that only an organization shows is what its admins
+    /// say, and a verified one counts everywhere: so no other organization may be opened by it.
+    fn can_be_vouched_for(&self) -> bool {
+        self.is_verified || self.gave_it || self.places.len() == 1
     }
 }
 
@@ -178,8 +198,8 @@ impl Store {
     }
 
     /// Takes the word of whoever runs the machine that an address belongs to the person who has given it
-    /// as theirs, or of whom an organization shows it. It counts in every organization of theirs, so no
-    /// admin can do it. `organization` is the
+    /// as theirs, or of whom the only organization that they belong to shows it. It counts in every
+    /// organization of theirs, so no admin can do it. `organization` is the
     /// short name of one that they belong to, for when several people gave the same. Without `is_sure` it
     /// only says whose it would be: anybody can be invited with any address and accept that themselves.
     pub async fn vouch(
@@ -194,7 +214,13 @@ impl Store {
             if let Some(name) = organization {
                 all.retain(|one| one.places.iter().any(|at| at.organization.name == name));
             }
+            let (all, only_shown): (Vec<_>, Vec<_>) =
+                all.into_iter().partition(Candidate::can_be_vouched_for);
             let one = match all.as_slice() {
+                [] if !only_shown.is_empty() => {
+                    let shown = only_shown.iter().map(Candidate::shown).collect();
+                    return Ok((tx, Vouched::OnlyShown(shown)));
+                }
                 [] => return Ok((tx, Vouched::Nobody)),
                 [one] => one,
                 several => {
@@ -209,7 +235,7 @@ impl Store {
                 return Ok((tx, Vouched::Would(one.shown())));
             }
             let mut own = tx.as_person(one.person).await?;
-            own.gives(address).await?;
+            own.has_address(address, false).await?;
             let mut tx = own.enter(System::Operator).await?;
             sqlx::query(
                 "UPDATE person_emails SET verified_at = $3 WHERE verified_at IS NULL AND id = (
@@ -257,16 +283,17 @@ impl Store {
 }
 
 impl Tx<System> {
-    /// Writes it down where the organization shows the address, or else everywhere: somewhere it has to be.
+    /// Writes it down in every organization that they belong to, since it counts there, or else in those that
+    /// they have left: somewhere it has to be.
     async fn record_of(
         self,
         one: &Candidate,
         event: impl Fn(Named<MembershipId>) -> Event,
     ) -> Result<Self> {
         let mut tx = self;
-        let is_shown = one.places.iter().any(|place| place.shows_it);
+        let belongs = one.places.iter().any(|place| !place.has_left);
         for place in &one.places {
-            if is_shown && !place.shows_it {
+            if belongs && place.has_left {
                 continue;
             }
             let mut inside = tx.in_organization(place.organization.id).await?;
@@ -294,6 +321,9 @@ impl Tx<System> {
             "SELECT m.person_id, m.id AS member_id, m.name::text AS member_name,
                 o.id, o.name::text, o.title::text,
                 lower(m.address COLLATE \"C\") = lower($1 COLLATE \"C\") AS shows_it,
+                m.ended_at IS NOT NULL AS has_left,
+                EXISTS (SELECT FROM person_emails g WHERE g.person_id = m.person_id
+                    AND lower(g.address COLLATE \"C\") = lower($1 COLLATE \"C\") AND g.given) AS gave_it,
                 EXISTS (SELECT FROM person_emails v WHERE v.person_id = m.person_id
                     AND lower(v.address COLLATE \"C\") = lower($1 COLLATE \"C\")
                     AND v.verified_at IS NOT NULL) AS is_verified
@@ -319,12 +349,14 @@ impl Tx<System> {
                     name: row.try_get("member_name")?,
                 },
                 shows_it: row.try_get("shows_it")?,
+                has_left: row.try_get("has_left")?,
             };
             match all.last_mut().filter(|one| one.person == person) {
                 Some(one) => one.places.push(place),
                 None => all.push(Candidate {
                     person,
                     is_verified: row.try_get("is_verified")?,
+                    gave_it: row.try_get("gave_it")?,
                     places: vec![place],
                 }),
             }

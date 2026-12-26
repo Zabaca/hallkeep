@@ -419,6 +419,11 @@ pub enum NotSent {
     Relay(u16),
     #[error("The mail server does not take letters for this recipient ({0}).")]
     Recipient(u16),
+    /// Said in so many words, or by a number that means nothing else.
+    #[error(
+        "The mail server says that there is no such recipient ({0}). Look for a mistake in the address, or ask the person for another one."
+    )]
+    NoRecipient(u16),
     #[error("The mail server did not take the letter ({0}).")]
     Letter(u16),
     /// It may have gone out, so it is not sent again and again.
@@ -452,6 +457,7 @@ impl NotSent {
             Self::Sender(_) => "mail_sender_refused",
             Self::Relay(_) => "mail_relay_refused",
             Self::Recipient(_) => "mail_recipient_refused",
+            Self::NoRecipient(_) => "mail_recipient_unknown",
             Self::Letter(_) => "mail_letter_refused",
             Self::NotConfirmed => "mail_not_confirmed",
             Self::NoAddress => "mail_no_address",
@@ -463,9 +469,14 @@ impl NotSent {
     pub fn is_refusal(self) -> bool {
         match self {
             Self::Recipient(answer) | Self::Letter(answer) => answer >= 500,
-            Self::NoAddress => true,
+            Self::NoRecipient(_) | Self::NoAddress => true,
             _ => false,
         }
+    }
+
+    /// Whether another try would only get the same answer.
+    pub fn is_final(self) -> bool {
+        matches!(self, Self::NoRecipient(_) | Self::NoAddress)
     }
 
     /// Whether it can be about this letter or about whoever sends. Servers say no in many ways once they know
@@ -750,6 +761,11 @@ fn at_recipient(answer: u16, said: &str) -> NotSent {
     let is_of = |some: &[&str]| some.iter().any(|one| second.starts_with(one));
     if has(&["sender address rejected"]) || matches!(second, "5.1.7" | "5.1.8") {
         NotSent::Sender(answer)
+    } else if answer >= 500
+        && (has(&["user unknown", "no such user"])
+            || matches!(second, "5.1.1" | "5.1.2" | "5.1.3" | "5.1.6" | "5.1.10"))
+    {
+        NotSent::NoRecipient(answer)
     } else if has(&["recipient address rejected", "user unknown"]) || is_of(&["5.1.", "5.2."]) {
         NotSent::Recipient(answer)
     } else if has(&["relay", "authentication required"])
@@ -1163,6 +1179,7 @@ mod tests {
             NotSent::HungUp,
             NotSent::Relay(554),
             NotSent::Recipient(550),
+            NotSent::NoRecipient(550),
             NotSent::Letter(552),
             NotSent::NotConfirmed,
             NotSent::NoAddress,
@@ -1356,8 +1373,13 @@ mod tests {
             (
                 550,
                 "5.1.1 <robin@relay.example.com>: Recipient address rejected: User unknown",
-                NotSent::Recipient(550),
+                NotSent::NoRecipient(550),
             ),
+            (550, "5.1.10 null mx", NotSent::NoRecipient(550)),
+            (550, "No such user here", NotSent::NoRecipient(550)),
+            (550, "<user@example.com> 5.1.1", NotSent::NoRecipient(550)),
+            (450, "4.1.1 user unknown", NotSent::Recipient(450)),
+            (550, "5.1.0 rejected", NotSent::Recipient(550)),
             (
                 554,
                 "5.7.1 <robin@example.com>: Recipient address rejected: Access denied",
@@ -1396,6 +1418,10 @@ mod tests {
             (NotSent::NotConfirmed, false),
         ] {
             assert_eq!(why.is_in_doubt(), is_in_doubt, "{why}");
+            assert!(!why.is_final(), "{why}");
+        }
+        for why in [NotSent::NoRecipient(550), NotSent::NoAddress] {
+            assert!(why.is_final() && why.is_refusal() && !why.is_in_doubt());
         }
     }
 

@@ -226,7 +226,7 @@ impl Jobs for Store {
                     }
                     (silence.since, silence.failures)
                 }
-                Met::Refusal | Met::Doubt => {
+                Met::Refusal | Met::Doubt | Met::Never => {
                     tx.note_answer(&job.line).await?;
                     (refused_at.unwrap_or(now), None)
                 }
@@ -426,7 +426,7 @@ impl Tx<System> {
         .bind(again_at)
         .bind(why)
         .bind(now)
-        .bind(met == Some(Met::Refusal))
+        .bind(matches!(met, Some(Met::Refusal | Met::Never)))
         .bind(met == Some(Met::Unsure))
         .bind(met == Some(Met::Doubt))
         .fetch_optional(self.connection())
@@ -1184,6 +1184,21 @@ mod tests {
             }
         }
         assert!(at < start + Duration::seconds(20), "{}", at - start);
+    }
+
+    #[tokio::test]
+    async fn what_a_place_will_never_take_is_over_at_once_and_counts_as_refused() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let job = new(a.organization, None, "nobody", Work::SendMail);
+        queue(&fixture, a.organization, &job).await.unwrap();
+        for job in store.take_jobs(&nothing(), now()).await.unwrap() {
+            let failed = store.job_failed(&job, Met::Never, "550", now()).await;
+            assert_eq!(failed.unwrap().unwrap().again_at, None);
+        }
+        let over = "SELECT concat_ws(' ', done_at IS NOT NULL, refusals) FROM jobs
+            WHERE kind = 'send_mail' AND key = 'nobody'";
+        assert_eq!(fixture.database.value(over).await, "t 1");
     }
 
     /// Nobody waits for the pause that the last address earned, and nothing goes there any more.

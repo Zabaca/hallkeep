@@ -602,7 +602,7 @@ async fn change_person<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem>
         Note::new(
             "address_to_be_shown",
             format!("Apps are told {address} once they have shown that it is theirs, and see no address of them until then."),
-            "Whoever runs Hallkeep can say that it is, with \"hallkeep vouch\" on the machine itself.",
+            "Whoever runs Hallkeep can say that it is with \"hallkeep vouch\", if they belong to no other organization. Anybody else has to accept an invitation to it first.",
         )
     });
     let version = person.version;

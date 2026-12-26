@@ -74,8 +74,9 @@ enum Command {
     },
     /// Say that an email address is the person's who gave it or is shown with it, because you know it. Apps
     /// are told only an address that is known to be theirs, by a letter or by your word. It counts in every
-    /// organization, so only whoever runs Hallkeep can say it. Without --yes it says whose it would be, and
-    /// changes nothing.
+    /// organization, so only whoever runs Hallkeep can say it, and one that only an organization shows
+    /// counts only for somebody who belongs to no other. Without --yes it says whose it would be and where
+    /// the address comes from, and changes nothing.
     Vouch {
         /// The address
         address: String,
@@ -217,7 +218,9 @@ fn failed(said: String, json: bool) -> (String, Exit) {
     let exit = match code {
         "value_wrong" | "organization_unclear" | "address_unclear" | "not_sure" => Exit::Usage,
         "address_not_found" => Exit::NotFound,
-        "agent_has_another_role" | "name_taken" | "address_taken" => Exit::Conflict,
+        "agent_has_another_role" | "name_taken" | "address_taken" | "address_only_shown" => {
+            Exit::Conflict
+        }
         _ => Exit::Failed,
     };
     if json {
