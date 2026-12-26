@@ -2761,7 +2761,7 @@ mod tests {
             // The own mail server does not answer, so nobody can say when.
             (
                 1,
-                "last_error = 'It said nothing.', next_at = '2026-12-31 23:59Z'",
+                "last_error = 'It said nothing.', next_at = '2027-01-01 00:00Z'",
             ),
             // Given up, and the invitation has ended since.
             (

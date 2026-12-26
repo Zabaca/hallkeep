@@ -256,6 +256,61 @@ mod tests {
         assert_eq!(touches.has.no_second_step, 1);
 
         assert_eq!(fixture.database.value(before).await, was);
+
+        // How long they had been away before a session took the place of another is kept with the proof: for
+        // every organization, or for this one, which saw them in its apps.
+        let idle = RulesChange {
+            idle_minutes: Some(30),
+            ..RulesChange::default()
+        };
+        let here = "UPDATE session_presence SET last_seen_at = now(), idle_seconds = 0;
+            UPDATE sessions SET last_seen_at = now(), idle_seconds = 0;
+            UPDATE session_proofs SET proven_at = now(), idle_seconds = 0, idle_by = '{}',
+                idle_by_seconds = '{}'";
+        for (set, away) in [
+            ("idle_seconds = 0".to_owned(), 0),
+            ("idle_seconds = 3600".to_owned(), 1),
+            (
+                format!(
+                    "idle_by = '{{{}}}', idle_by_seconds = '{{3600}}'",
+                    a.organization
+                ),
+                1,
+            ),
+            (
+                format!(
+                    "idle_seconds = 3600, idle_by = '{{{}}}', idle_by_seconds = '{{60}}'",
+                    a.organization
+                ),
+                0,
+            ),
+        ] {
+            fixture.database.run(here).await;
+            let sql = format!("UPDATE session_proofs SET {set} WHERE person_id = '{member}'");
+            fixture.database.run(sql).await;
+            let touches = weighed(&fixture, a, &idle).await;
+            assert_eq!(touches.signed_in.away_too_long, away, "{set}");
+        }
+    }
+
+    /// An address that they gave and did not show yet is something that they can still do, where a letter
+    /// can go there.
+    #[tokio::test]
+    async fn an_address_that_was_not_shown_helps_only_with_mail() {
+        let fixture = Fixture::create().await;
+        let a = &fixture.a;
+        let sql = format!(
+            "UPDATE person_emails SET verified_at = NULL WHERE person_id = '{}'",
+            a.member.person.as_uuid()
+        );
+        fixture.database.run(sql).await;
+        let by = Acting::operator(a.organization);
+        for (sends_mail, no_way) in [(true, 0), (false, 1)] {
+            let store = fixture.store.with_mail(sends_mail);
+            let password = methods(&[Method::Password]);
+            let touches = store.weigh_rules(&by, None, &password, now()).await;
+            assert_eq!(touches.unwrap().then.no_way, no_way);
+        }
     }
 
     /// Two ways to ask the same thing, of one person and of all.
