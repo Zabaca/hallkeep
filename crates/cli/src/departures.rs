@@ -26,8 +26,13 @@ pub fn departure(report: &Value) -> String {
             time(report, "/at"),
         )
     } else {
+        let you = if flag(report, "/person/is_you") {
+            " That is you: you will not be able to undo it."
+        } else {
+            ""
+        };
         format!(
-            "This is what ends when {who} ({}) leaves.",
+            "This is what ends when {who} ({}) leaves.{you}",
             text(report, "/person/address")
         )
     }];
@@ -173,9 +178,14 @@ fn keys(report: &Value) -> Option<String> {
         .iter()
         .map(|key| [text(key, "/agent/name"), text(key, "/id")])
         .collect();
+    let yours = items(report, "/keys").iter();
+    let yours = match yours.filter(|key| flag(key, "/is_yours")).count() {
+        0 => "",
+        _ => " The key that you use now is one of them.",
+    };
     (!rows.is_empty()).then(|| {
         format!(
-            "Keys that they made stop working. Where an agent is still needed, make it a new one with \"hallkeep key create\".\n\n{}",
+            "Keys that they made stop working.{yours} Where an agent is still needed, make it a new one with \"hallkeep key create\".\n\n{}",
             table(["AGENT", "KEY"], rows)
         )
     })
@@ -263,6 +273,8 @@ This is not complete. These could not be read in time: keys.";
 
         report["at"] = Value::Null;
         report["unread"] = json!([]);
+        report["person"]["is_you"] = json!(true);
+        report["keys"][0]["is_yours"] = json!(true);
         report["apps"] = json!([app(
             "Wiki",
             own,
@@ -271,6 +283,14 @@ This is not complete. These could not be read in time: keys.";
             false
         )]);
         let before = departure(&report);
+        assert!(
+            before.contains("That is you: you will not be able to undo it."),
+            "{before}"
+        );
+        assert!(
+            before.contains("The key that you use now is one of them."),
+            "{before}"
+        );
         report["unread"] = json!(["access", "apps_opened"]);
         report["apps"][0]["sign_ins"]["state"] = json!("unknown");
         let little = departure(&report);

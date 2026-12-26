@@ -2,8 +2,8 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    AgentId, AppId, AppLeft, Departure, GroupId, KeyLowered, MembershipId, Part, Permission,
-    SignInsLeft, TOKEN_LASTS, Thing,
+    Acting, Actor, AgentId, AppId, AppLeft, Departure, GroupId, KeyLowered, MembershipId, Part,
+    Permission, SignInsLeft, TOKEN_LASTS, Thing, Through,
 };
 use serde::Serialize;
 use time::OffsetDateTime;
@@ -100,6 +100,9 @@ pub struct PersonLeft {
     name: String,
     #[schema(example = "robin@example.com")]
     address: String,
+    /// Whether it is you who asks. Then what ends is your own.
+    #[schema(example = false)]
+    is_you: bool,
 }
 
 /// An app of somebody who left.
@@ -193,6 +196,9 @@ pub struct KeyLeft {
     #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
     id: Uuid,
     agent: Who,
+    /// Whether you ask with this one. Then it is the last that you do with it.
+    #[schema(example = false)]
+    is_yours: bool,
 }
 
 /// An invitation that does nothing until it is sent again.
@@ -249,18 +255,25 @@ impl From<AppLeft> for AppLeftShown {
     }
 }
 
-impl From<Departure> for DepartureShown {
-    fn from(departure: Departure) -> Self {
+impl DepartureShown {
+    /// As it is shown to whoever asks.
+    fn to(by: &Acting, departure: Departure) -> Self {
+        let with = match by.through() {
+            Through::Key(key) => Some(key),
+            Through::Session { .. } | Through::Machine => None,
+        };
         let left = departure.left;
         let at = left.as_ref().map(|left| left.at);
         let key = |key: KeyLowered| KeyLeft {
             id: key.id.as_uuid(),
             agent: Who::of(key.agent, AgentId::as_uuid),
+            is_yours: with == Some(key.id),
         };
         let groups = departure.groups.into_iter();
         let invitations = departure.invitations.into_iter();
         Self {
             person: PersonLeft {
+                is_you: by.actor() == Actor::Person(departure.person.id),
                 id: departure.person.id.as_uuid(),
                 name: departure.person.name,
                 address: departure.address,
@@ -291,7 +304,10 @@ impl From<Departure> for DepartureShown {
 async fn end_membership<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let id = call.id("person", MembershipId::from_uuid, Thing::Person)?;
     let ended = call.storage.end_membership(&call.by, id, call.now).await;
-    Ok(Answer::of(&DepartureShown::from(ended.map_err(failed)?)))
+    Ok(Answer::of(&DepartureShown::to(
+        &call.by,
+        ended.map_err(failed)?,
+    )))
 }
 
 async fn departure<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
@@ -305,7 +321,10 @@ async fn departure<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let id = call.id("person", MembershipId::from_uuid, Thing::Person)?;
     if before == Some(true) {
         let would = call.storage.before_leaving(&call.by, id, call.now).await;
-        return Ok(Answer::of(&DepartureShown::from(would.map_err(failed)?)));
+        return Ok(Answer::of(&DepartureShown::to(
+            &call.by,
+            would.map_err(failed)?,
+        )));
     }
     let left = call.storage.departure(&call.by, id, call.now).await;
     let Some(left) = left.map_err(failed)? else {
@@ -315,5 +334,5 @@ async fn departure<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             "\"GET /api/v1/organizations/{organization}/people/{person}\" says which. For what would end if they left now, use \"GET /api/v1/organizations/{organization}/people/{person}/departure?before=true\".",
         ));
     };
-    Ok(Answer::of(&DepartureShown::from(left)))
+    Ok(Answer::of(&DepartureShown::to(&call.by, left)))
 }

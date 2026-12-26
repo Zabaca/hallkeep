@@ -3476,6 +3476,35 @@ async fn somebody_who_leaves_is_reported_on_before_and_after() {
     );
 }
 
+/// An agent that ends whoever made its key ends itself, and somebody can end their own place. Both are told
+/// before.
+#[tokio::test]
+async fn whoever_ends_themselves_is_told_before() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let admin = api.console(a.admin.person).await;
+    let new = json!({ "agent": "helper", "role": "admin", "expires_in_days": 1 });
+    let made = api.post(&format!("{HERE}/keys"), new, &admin).await.good();
+    let secret = made["secret"].as_str().unwrap().to_owned();
+    let person = format!("{HERE}/people/{}", a.admin.membership);
+    let before = format!("{person}/departure?before=true");
+    let says = async |by: &As| {
+        let would = api.get(&before, by).await.good();
+        assert_eq!(would["keys"][0]["id"], made["id"], "{would}");
+        (
+            would["person"]["is_you"].clone(),
+            would["keys"][0]["is_yours"].clone(),
+        )
+    };
+    let agent = As::Key(secret);
+    assert_eq!(says(&admin).await, (json!(true), json!(false)));
+    assert_eq!(says(&agent).await, (json!(false), json!(true)));
+    let other = api.admin(a).await;
+    assert_eq!(says(&other).await, (json!(false), json!(false)));
+    api.delete(&person, &agent).await.good();
+    assert_eq!(api.get(&before, &agent).await.status, 401);
+}
+
 /// That can be the installation's own, which nobody is to give a bad name.
 #[tokio::test]
 async fn few_letters_try_a_mail_server_without_a_login() {

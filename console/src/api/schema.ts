@@ -2124,6 +2124,11 @@ export interface components {
              * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
              */
             id: string;
+            /**
+             * @description Whether you ask with this one. Then it is the last that you do with it.
+             * @example false
+             */
+            is_yours: boolean;
         };
         /** @description Part of a list. */
         KeyList: {
@@ -2686,6 +2691,11 @@ export interface components {
              * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
              */
             id: string;
+            /**
+             * @description Whether it is you who asks. Then what ends is your own.
+             * @example false
+             */
+            is_you: boolean;
             /** @example Robin Vega */
             name: string;
         };
@@ -7348,13 +7358,15 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
-                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "is_yours": false
                      *         }
                      *       ],
                      *       "log_since": "2026-01-10T00:00:00Z",
                      *       "person": {
                      *         "address": "robin@example.com",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "is_you": false,
                      *         "name": "Robin Vega"
                      *       },
                      *       "roles": [
@@ -7620,13 +7632,15 @@ export interface operations {
                      *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *             "name": "Robin Vega"
                      *           },
-                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "is_yours": false
                      *         }
                      *       ],
                      *       "log_since": "2026-01-10T00:00:00Z",
                      *       "person": {
                      *         "address": "robin@example.com",
                      *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "is_you": false,
                      *         "name": "Robin Vega"
                      *       },
                      *       "roles": [

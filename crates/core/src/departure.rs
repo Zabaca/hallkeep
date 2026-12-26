@@ -122,7 +122,8 @@ impl Part {
     ];
 }
 
-/// Ending a membership, and what is told of it.
+/// Ending a membership, and what is told of it. The report is for whoever may read the audit log, and so for
+/// everyone who can end a membership.
 pub trait Departures: Storage {
     /// Ends someone's membership, and makes the report in the same change.
     fn end_membership(
@@ -148,4 +149,18 @@ pub trait Departures: Storage {
         id: MembershipId,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<Departure>, Self::Error>> + Send;
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Permission, Role};
+
+    /// `GET .../departure` asks for the one right alone.
+    #[test]
+    fn whoever_ends_a_membership_can_read_the_report_again() {
+        for role in Role::ALL {
+            let ends = role.may(Permission::ManagePeople);
+            assert!(!ends || role.may(Permission::ReadAuditLog), "{role:?}");
+        }
+    }
 }
