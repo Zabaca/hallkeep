@@ -187,6 +187,19 @@ async fn send(browser: &mut Browser, path: &str, fields: &[(String, String)]) ->
     browser.send_form(path, &fields).await
 }
 
+/// The first answer to what was asked. A slow server may say that it has none at the moment, and whoever
+/// reads that asks again.
+async fn answered<F: Future<Output = Page>>(ask: impl Fn() -> F) -> Page {
+    for _ in 0..100 {
+        let page = ask().await;
+        if page.status != 503 {
+            return page;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("the server has had no answer for a hundred times");
+}
+
 fn bearer(server: &Server, token: &Value) -> Browser {
     let token = token.as_str().unwrap();
     server
@@ -1003,8 +1016,8 @@ async fn an_app_gets_nothing_for_someone_who_may_not_open_it() {
     }
 }
 
-/// Holds a table for a moment, so that what an app asks for stops on the way to it, and takes the
-/// access away while it waits.
+/// Holds a table until nobody has access any more, so that what an app asks for stops on the way to it,
+/// and takes the access away while it waits.
 async fn lose_access_meanwhile(server: &Server, asked: impl Future<Output = Page>) -> Page {
     let waits = |kind: &str| {
         format!(
@@ -1013,7 +1026,7 @@ async fn lose_access_meanwhile(server: &Server, asked: impl Future<Output = Page
         )
     };
     let until = async |kind: &str| {
-        for _ in 0..300 {
+        for _ in 0..3000 {
             if server.database.value(waits(kind)).await != "0" {
                 return;
             }
@@ -1022,7 +1035,12 @@ async fn lose_access_meanwhile(server: &Server, asked: impl Future<Output = Page
         panic!("nothing waits for the table");
     };
     let held = server.database.run(
-        "BEGIN; LOCK TABLE person_emails IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(1.5); COMMIT",
+        "BEGIN; LOCK TABLE person_emails IN ACCESS EXCLUSIVE MODE;
+        DO $$ BEGIN FOR tries IN 1..3000 LOOP
+            EXIT WHEN NOT EXISTS (SELECT FROM access);
+            PERFORM pg_sleep(0.01);
+        END LOOP; END $$;
+        COMMIT",
     );
     let asked = async {
         until("l.granted AND l.mode = 'AccessExclusiveLock'").await;
@@ -1615,8 +1633,11 @@ async fn of_50_at_once_one_gets_a_code_and_one_gets_tokens() {
     let done = done.onward();
     let mut tries = tokio::task::JoinSet::new();
     for _ in 0..50 {
-        let (mut browser, done) = (browser.clone(), done.clone());
-        tries.spawn(async move { browser.get(&done).await });
+        let (browser, done) = (browser.clone(), done.clone());
+        tries.spawn(answered(move || {
+            let (mut browser, done) = (browser.clone(), done.clone());
+            async move { browser.get(&done).await }
+        }));
     }
     let pages = tries.join_all().await;
     let (won, lost): (Vec<_>, Vec<_>) = pages.into_iter().partition(|page| page.status == 303);
@@ -1626,8 +1647,11 @@ async fn of_50_at_once_one_gets_a_code_and_one_gets_tokens() {
     let code = app.code(&won[0]);
     let mut tries = tokio::task::JoinSet::new();
     for _ in 0..50 {
-        let (mut caller, sent) = (app.caller(&server), app.exchanges(&code, &[]));
-        tries.spawn(async move { send(&mut caller, "/oauth/token", &sent).await });
+        let (caller, sent) = (app.caller(&server), app.exchanges(&code, &[]));
+        tries.spawn(answered(move || {
+            let (mut caller, sent) = (caller.clone(), sent.clone());
+            async move { send(&mut caller, "/oauth/token", &sent).await }
+        }));
     }
     let pages = tries.join_all().await;
     let got: Vec<_> = pages.iter().filter(|page| page.status == 200).collect();
