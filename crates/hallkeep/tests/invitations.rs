@@ -681,14 +681,11 @@ async fn a_letter_with_a_link_that_does_not_work_is_not_sent() {
             .await;
         assert_eq!(made.status, 201, "{}", made.body);
         ids.push(made.json()["id"].as_str().unwrap().to_owned());
+        // The second waits behind the first from the start, so none is on its way when the server is well.
+        let wrong = "Something is wrong with the mail server";
+        let one = says(&mut owner, &ids[0], wrong).await;
+        assert_eq!((&one["state"], &one["why"]), (&json!("open"), &Value::Null));
     }
-    let one = says(
-        &mut owner,
-        &ids[0],
-        "Something is wrong with the mail server",
-    )
-    .await;
-    assert_eq!((&one["state"], &one["why"]), (&json!("open"), &Value::Null));
     let ended = owner
         .delete(&format!("{HERE}/keys/{}", key["id"].as_str().unwrap()))
         .await;

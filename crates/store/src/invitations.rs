@@ -2319,13 +2319,15 @@ mod tests {
         let fixture = Fixture::create().await;
         let (store, a) = (&fixture.store, &fixture.a);
         let by = inside(store, a, &a.admin).await;
-        let start = now() + Duration::seconds(5);
         let mailed = |address: &str, number: u8, route| NewInvitation {
             link: by_mail(hash(number), a.organization, route),
             ..new(address, hash(number))
         };
         let first = mailed("robin@example.com", 1, MailRoute::Installation);
         let first = invite(store, &by, &first).await;
+        // Whatever is queued by then can go out, however long the test took until there.
+        let soon = || now() + Duration::seconds(5);
+        let start = soon();
         let mut at = start;
         for (hours, sent) in [
             (0, true),
@@ -2364,8 +2366,8 @@ mod tests {
                 last = sent.unwrap().id;
             }
         }
-        // So none of them is sent another time. A slow machine can be past the first time by now.
-        let start = now() + Duration::seconds(5);
+        // So none of them is sent another time.
+        let start = soon();
         let waiting = letters(store, start).await;
         assert_eq!(waiting.len(), 1);
         for job in waiting {
@@ -2385,7 +2387,7 @@ mod tests {
             .await;
         }
         let none = store.with_letters_a_day(0);
-        let start = now() + Duration::seconds(5);
+        let start = soon();
         let waiting = letters(&none, start).await;
         assert!(!waiting.is_empty());
         for job in waiting {
@@ -2396,7 +2398,7 @@ mod tests {
         let other = mailed("kim@example.com", 20, MailRoute::Installation);
         invite(store, &by, &other).await;
         let full = store.with_letters_a_day(6);
-        let start = now() + Duration::seconds(5);
+        let start = soon();
         let waiting = letters(&full, start).await;
         let job = waiting.into_iter().find(|job| job.work == Work::SendMail);
         let job = job.unwrap();
