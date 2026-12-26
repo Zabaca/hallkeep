@@ -268,3 +268,51 @@ fn what_takes_too_long_is_stopped() {
     let done = work_out(&nothing(), &wanted(text), NOW, &mut effort);
     assert_eq!(done.err(), Some(PlanFailure::TooMuch));
 }
+
+/// What a plan rests on is written down as it was, and counts as kept: all of it, and not many times.
+#[test]
+fn what_a_plan_has_looked_at_counts_as_kept() {
+    const GROUPS: usize = 500;
+    let mut was = everyone(100);
+    let all = was.groups.values().next().unwrap().clone();
+    let name = |number: usize| format!("g{number:0>61}");
+    let mut text = String::new();
+    for number in 0..GROUPS {
+        let (id, name) = (GroupId::new(), name(number));
+        let _ = write!(text, "[groups.{name}]\ntitle = \"New\"\n");
+        let group = Group {
+            id,
+            name,
+            ..all.group.clone()
+        };
+        let members = BTreeSet::new();
+        was.groups.insert(id, GroupThere { group, members });
+    }
+    text += "[groups.everyone]\ntitle = \"New\"\n";
+    let mut effort = Effort::unlimited();
+    let planned = work_out(&was, &wanted(&text), NOW, &mut effort).unwrap();
+    let seen = planned.seen.iter();
+    let seen: usize = seen.map(|(at, what)| at.len() + what.len()).sum();
+    assert!(planned.seen.len() > GROUPS && seen > GROUPS * 61);
+    let kept = effort.kept_once();
+    assert!(
+        (seen..seen + 200 * planned.seen.len()).contains(&kept),
+        "{kept} for {seen}"
+    );
+}
+
+/// Each thing in a file is a step, and work that is over looks at nothing any more.
+#[test]
+fn work_that_is_over_looks_no_further() {
+    let app = |number| format!("[apps.a{number}.front_check]\nhost = \"h{number}.a.example\"\n");
+    let (text, apps) = until_full(String::new(), "", app);
+    let wanted = wanted(&text);
+    let mut effort = Effort::unlimited();
+    let _ = work_out(&nothing(), &wanted, NOW, &mut effort);
+    assert!(effort.spent() > 2 * apps && effort.kept_once() > 40 * apps);
+    let (mut effort, waits) = Effort::within(Duration::from_secs(3600));
+    drop(waits);
+    let done = work_out(&nothing(), &wanted, NOW, &mut effort);
+    assert_eq!(done.err(), Some(PlanFailure::TooMuch));
+    assert_eq!(effort.kept_once(), 0);
+}
