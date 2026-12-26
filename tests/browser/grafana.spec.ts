@@ -348,5 +348,31 @@ test("Grafana gets the address that its organization shows, once a code has show
   await expect(page).toHaveURL((url) => url.origin === grafana && url.pathname !== "/login");
   const user = await (await page.request.get(`${grafana}/api/user`)).json();
   expect(user).toMatchObject({ email: work, name: "Kim Lund" });
+
+  // Kim leaves, and the address goes over to somebody new, whom Grafana takes for a second Kim until an
+  // admin of Grafana has removed the first, as README.md there says.
+  const psql = "exec -T postgres psql --username=hallkeep --quiet -c".split(" ");
+  compose(...psql, "UPDATE hallkeep.memberships SET ended_at = now() WHERE name = 'Kim Lund'");
+  const comes = async (address: string, name: string, more: string) => {
+    hallkeepRun(`person invite ${address}${more}`);
+    await aPerson(browser);
+    await page.goto(`${await mailbox.invitation(address)}?new`);
+    await page.getByLabel("Your name").fill(name);
+    await page.getByRole("button", { name: "Make your passkey" }).click();
+    await page.waitForURL("**/apps");
+    await signInToGrafana();
+  };
+  await comes("sam@example.com", "Sam Ito", " --group grafana-admins");
+  const signedIn = (url: URL) => url.origin === grafana && url.pathname !== "/login";
+  await expect(page).toHaveURL(signedIn);
+  const admin = page;
+  await comes(work, "Lee Park", "");
+  hallkeepRun(`access grant --app grafana --person ${work}`);
+  await signInToGrafana();
+  await expect(page.getByText("already exists")).toBeVisible();
+  const removed = await admin.request.delete(`${grafana}/api/org/users/${user.id}`);
+  expect(removed.ok(), await removed.text()).toBe(true);
+  await signInToGrafana();
+  await expect(page).toHaveURL(signedIn);
   mailbox.close();
 });

@@ -47,6 +47,10 @@ ALTER TABLE session_proofs
     ADD COLUMN passkey_id uuid,
     ADD CHECK (passkey_id IS NULL OR method = 'passkey');
 
+-- When they said that an address is not theirs after all. Whoever runs the machine reads it before their
+-- word makes the address count again.
+ALTER TABLE person_emails ADD COLUMN given_up_at timestamptz;
+
 -- What an address is found by. Behind the walls Postgres reads an index only for a comparison that it
 -- knows to tell nothing of the rows that are hidden, and `lower` is none of those: whoever looked for an
 -- address read everybody's. So it is in a column of its own, written the way it is compared.

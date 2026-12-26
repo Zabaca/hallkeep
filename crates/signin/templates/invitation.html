@@ -16,20 +16,17 @@
 {% block script %}{% if !invited.is_known %}<script src="/assets/{{ frame.assets }}/scripts/passkey.js" defer></script>{% endif %}{% endblock %}
 {% block title %}Join {{ invited.to }}{% endblock %}
 {% block question %}Join {{ invited.to }}{% endblock %}
-{% block more %}<p class="lede">This invitation is for <b class="address">{{ invited.address }}</b>. It works until {{ self.until() }}.</p>{% if invited.by_mail && !invited.is_known %}
+{% block more %}<p class="lede">This invitation is for <b class="address">{{ invited.address }}</b>.</p>{% if invited.by_mail && !self.asks_who() %}
 <p class="lede">Whoever reads the mail that comes there can get in as you. So go on only if that is nobody but you.</p>{% endif %}{% endblock %}
-{% block note %}Is that not your address, or do you not know {{ invited.to }}? Close this page. Nothing has happened yet.{% endblock %}
+{% block note %}Not your address, or do you not know {{ invited.to }}? Close this page: nothing has happened yet. It works until {{ self.until() }}.{% endblock %}
 {% block answer %}
 {% if invited.is_known %}<p class="big">You sign in here with this address already. Sign in, and then join as who you are.</p>
 {% call sign_in(true) %}{% endcall %}
-{% else if invited.was_here || invited.has_left %}<p class="big">{% if invited.was_here %}Somebody belonged to {{ invited.to }} with this address before. If that was you, sign in as you did then, and your place there begins again.{% else %}Somebody signed in here with this address before. If that was you, sign in as you did then, and join as who you are.{% endif %}</p>
+{% else if self.asks_who() %}<p class="big">{% if invited.was_here %}Somebody belonged to {{ invited.to }} with this address before. If that was you, sign in as you did then.{% else %}Somebody signed in here with this address before. If that was you, sign in as you did then.{% endif %}</p>
 {% call sign_in(true) %}{% endcall %}
-<details class="other">
-<summary>I am new here, or cannot sign in that way any more</summary>
-<p>Then you join as somebody new. No app here knows you from before{% if invited.has_left %}, and whoever had this address cannot get in with it any more{% endif %}.</p>
-{% call begin() %}{% endcall %}
-</details>
-{% else %}{% call begin() %}{% endcall %}
+<p class="other"><a href="{{ frame.issuer }}/invitation/{{ link }}?new">I am new here, or cannot sign in that way any more</a></p>
+{% else %}{% if self.was_somebody() %}<p class="big">No app here will know you from before.</p>
+{% endif %}{% call begin() %}{% endcall %}
 <details class="other">
 <summary>I sign in here already</summary>
 <p>Then join as who you are, so that everything opens with one sign-in.</p>

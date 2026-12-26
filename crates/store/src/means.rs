@@ -6,12 +6,12 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{
-    Acting, Attempt, CODE_LASTS, Changed, CodeFor, CodeToSend, Event, FIRST_STEP_LASTS, FirstStep,
-    FullySignedIn, Has, JobId, KeptPasskey, KeptPassword, KeptTotp, LINK_LASTS, MOST_LINKS,
-    MailedCode, Means, MeansChange, MembershipId, Method, NewJob, NewMeans, NotAllowed, Opens,
-    OrganizationId, OwnAddress, OwnKey, OwnMeans, OwnPlace, Permission, PersonId, RecoverWith,
-    Recovering, RecoveryRow, RequestId, SecondStep, SessionId, SignedInBy, StartedBy, Thing,
-    ToRecover, TriedCode, WaysIn, recovery_needs,
+    Acting, Attempt, CODE_LASTS, Changed, CodeFor, CodeToSend, CodesGone, Event, FIRST_STEP_LASTS,
+    FirstStep, FullySignedIn, Has, JobId, KeptPasskey, KeptPassword, KeptTotp, LINK_LASTS,
+    MOST_LINKS, MailedCode, Means, MeansChange, MembershipId, Method, NewJob, NewMeans, NotAllowed,
+    Opens, OrganizationId, OwnAddress, OwnKey, OwnMeans, OwnPlace, Permission, PersonId,
+    RecoverWith, Recovering, RecoveryRow, RequestId, SecondStep, SessionId, SignedInBy, StartedBy,
+    Thing, ToRecover, TriedCode, WaysIn, recovery_needs,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
@@ -508,11 +508,10 @@ impl Means for Store {
             }
             tx.forget_begun_steps().await?;
             if found.loses_step(is_password, keeps_old) {
-                tx.remove_all("second_steps", &Event::SecondStepRemoved)
-                    .await?;
+                tx.remove_second_step(CodesGone::Recovered).await?;
             } else if !keeps_old {
                 // They have the app in their hand, and who has the codes is not known.
-                tx.remove_codes().await?;
+                tx.remove_codes(CodesGone::Recovered).await?;
             }
             match &recovery.means {
                 NewMeans::Passkey(passkey) => {
@@ -905,13 +904,12 @@ impl Tx<AsPerson> {
                     self.remove_all("passwords", &gone).await?;
                 }
                 Opens::SecondStep { .. } => {
-                    let gone = Event::SecondStepRemoved;
-                    self.remove_all("second_steps", &gone).await?;
+                    self.remove_second_step(CodesGone::Joined).await?;
                 }
-                Opens::RecoveryCodes { .. } => self.remove_codes().await?,
+                Opens::RecoveryCodes { .. } => self.remove_codes(CodesGone::Joined).await?,
                 Opens::Address { address, .. } => {
                     self = self.take_back(address, Some(session), now).await?;
-                    self.gives_no_more(address).await?;
+                    self.gives_no_more(address, now).await?;
                 }
             }
         }
@@ -930,12 +928,31 @@ impl Tx<AsPerson> {
         self.record(None, None, &Event::PasskeyRemoved).await
     }
 
-    async fn remove_codes(&mut self) -> Result<()> {
-        sqlx::query("DELETE FROM second_steps WHERE person_id = $1 AND kind = 'recovery_code'")
-            .bind(self.person())
-            .execute(self.connection())
-            .await?;
+    /// With its recovery codes.
+    async fn remove_second_step(&mut self, why: CodesGone) -> Result<()> {
+        self.remove_codes(why).await?;
+        let gone = Event::SecondStepRemoved;
+        self.remove_all("second_steps", &gone).await
+    }
+
+    async fn remove_codes(&mut self, why: CodesGone) -> Result<()> {
+        if self.delete_codes().await? {
+            let gone = Event::RecoveryCodesRemoved { why };
+            self.record(None, None, &gone).await?;
+        }
         Ok(())
+    }
+
+    /// Whether one was among them that still worked.
+    async fn delete_codes(&mut self) -> Result<bool> {
+        let worked: Vec<bool> = sqlx::query_scalar(
+            "DELETE FROM second_steps WHERE person_id = $1 AND kind = 'recovery_code'
+            RETURNING used_at IS NULL",
+        )
+        .bind(self.person())
+        .fetch_all(self.connection())
+        .await?;
+        Ok(worked.contains(&true))
     }
 
     async fn codes_made_at(&mut self) -> Result<Option<OffsetDateTime>> {
@@ -1061,8 +1078,7 @@ impl Tx<AsPerson> {
                 if !lets_in(left) {
                     return Ok(Changed::LastWayIn);
                 }
-                self.remove_all("second_steps", &Event::SecondStepRemoved)
-                    .await?;
+                self.remove_second_step(CodesGone::StepRemoved).await?;
                 true
             }
             MeansChange::NewRecoveryCodes { codes, replaces } => {
@@ -1169,7 +1185,7 @@ impl Tx<AsPerson> {
     }
 
     async fn replace_codes(&mut self, codes: &[[u8; 32]], now: OffsetDateTime) -> Result<()> {
-        self.remove_codes().await?;
+        self.delete_codes().await?;
         let ids: Vec<_> = codes.iter().map(|_| Uuid::now_v7()).collect();
         let codes: Vec<_> = codes.iter().map(|code| code.to_vec()).collect();
         sqlx::query(

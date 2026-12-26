@@ -13,9 +13,7 @@
 <h1>{{ self.title() }}</h1>
 <p class="lede">You are signed in as <b>{{ home.name }}</b>{% if !home.places.is_empty() %}, {{ self.places() }}{% endif %}.</p>
 {% if let Some(day) = recovered %}{% include "came_back.html" %}
-{% endif %}{% for own in &home.to_show %}<div class="note"><b>Your apps are told no address yet</b>{{ own.shown_by }} shows <span class="address">{{ own.address }}</span> as yours, and nothing has shown that it is. Some apps let nobody in without an address. {% if sends_mail %}If it is yours, a code by email shows it. Whoever reads the mail that comes there can get in as you from then on.
-<form method="post" action="{{ frame.issuer }}/ways-in/addresses/{{ own.id }}"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b">Send a code to it</button></form>{% else %}Whoever runs Hallkeep can say that it is yours.{% endif %}</div>
-{% endfor %}{% if crate::home::looks_after_something(home) %}<p class="quiet"><a href="{{ frame.issuer }}/console">Go to the console</a></p>
+{% endif %}{% if crate::home::looks_after_something(home) %}<p class="quiet"><a href="{{ frame.issuer }}/console">Go to the console</a></p>
 {% endif %}<p class="quiet"><a href="{{ frame.issuer }}/ways-in">How you sign in</a></p>
 </section>
 <section class="leaf sheet" aria-label="My apps">
@@ -25,8 +23,13 @@
 <ul class="mine">
 {% for app in &home.apps %}<li><span class="tile" aria-hidden="true">{{ self::letter(&app.title) }}</span><strong>{% if let Some(address) = &app.launch_address %}<a href="{{ address }}">{{ app.title }}</a>{% else %}{{ app.title }}{% endif %}</strong></li>
 {% endfor %}</ul>
-{% endif %}
-</section>
+{% endif %}{% if !home.to_show.is_empty() %}<div class="addresses">
+{% if sends_mail %}<p>Some apps need your address. Show that it is yours:</p>
+{% for own in self.to_show() %}<form method="post" action="{{ frame.issuer }}/ways-in/addresses/{{ own.id }}"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b address">Send a code to {{ own.address }}</button></form>
+{% endfor %}{% else %}<p>Some apps need your address. Whoever runs Hallkeep can say that it is yours:</p>
+{% for own in self.to_show() %}<p><b class="address">{{ own.address }}</b></p>
+{% endfor %}{% endif %}</div>
+{% endif %}</section>
 </main>
 </body>
 </html>

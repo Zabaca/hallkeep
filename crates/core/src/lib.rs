@@ -116,7 +116,9 @@ pub use access::{
     MembershipRow, Missing, OrganizationRow, Place, Reason, Refused, decide_access, decide_again,
     decide_fully_signed_in, decide_inside, judge_opening,
 };
-pub use audit::{Actor, Change, Entry, EntryActor, EntryFilter, Event, Named, RequestFault, Word};
+pub use audit::{
+    Actor, Change, CodesGone, Entry, EntryActor, EntryFilter, Event, Named, RequestFault, Word,
+};
 pub use id::*;
 pub use manage::{
     App, AppChange, Failure, Grant, GrantFilter, Holder, Key, KeyLowered, Listed, MOST_KEYS,

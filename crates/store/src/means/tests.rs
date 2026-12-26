@@ -405,10 +405,12 @@ async fn the_last_way_in_stays() {
         change(MeansChange::RemovePassword).await,
         Changed::LastWayIn
     );
-    let log = "SELECT string_agg(kind, ' ' ORDER BY id) FROM audit_log WHERE person_id IS NOT NULL
+    let log = "SELECT string_agg(concat_ws(':', kind, details ->> 'why'), ' ' ORDER BY id)
+        FROM audit_log WHERE person_id IS NOT NULL
         AND kind IN ('passkey_removed', 'second_step_set', 'recovery_codes_made',
-            'second_step_removed', 'password_removed')";
-    let written = "second_step_set recovery_codes_made passkey_removed second_step_removed";
+            'recovery_codes_removed', 'second_step_removed', 'password_removed')";
+    let written = "second_step_set recovery_codes_made passkey_removed \
+        recovery_codes_removed:step_removed second_step_removed";
     assert_eq!(database.value(log).await, written);
 }
 
@@ -1097,6 +1099,9 @@ async fn a_second_step_on_the_page_of_a_link_counts_in_that_browser() {
     let has = store.has(person).await.unwrap();
     assert!(has.second_step && has.recovery_codes == 0);
     assert_eq!((has.passkeys, has.password_since), (1, None));
+    let why = "SELECT string_agg(details ->> 'why', ' ') FROM audit_log
+        WHERE kind = 'recovery_codes_removed'";
+    assert_eq!(fixture.database.value(why).await, "recovered");
 }
 
 #[tokio::test]

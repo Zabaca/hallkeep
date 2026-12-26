@@ -1294,8 +1294,9 @@ impl Tx<AsPerson> {
     /// Notes an address as one that they can show to be theirs. `given` when they gave it themselves.
     pub(crate) async fn has_address(&mut self, address: &str, given: bool) -> Result<()> {
         sqlx::query(
-            "WITH known AS (UPDATE person_emails SET given = given OR $4 WHERE person_id = $2
-                AND address_key = lower($3 COLLATE \"C\") RETURNING id)
+            "WITH known AS (UPDATE person_emails SET given = given OR $4,
+                    given_up_at = CASE WHEN $4 THEN NULL ELSE given_up_at END
+                WHERE person_id = $2 AND address_key = lower($3 COLLATE \"C\") RETURNING id)
             INSERT INTO person_emails (id, person_id, address, given) SELECT $1, $2, $3, $4
             WHERE NOT EXISTS (SELECT FROM known)",
         )
@@ -1308,15 +1309,16 @@ impl Tx<AsPerson> {
         Ok(())
     }
 
-    /// They say that it is not theirs after all. So it takes more than an admin and the operator's word for
-    /// it to count again.
-    pub(crate) async fn gives_no_more(&mut self, address: &str) -> Result<()> {
+    /// They say that it is not theirs after all. Whoever runs the machine is told so before their word makes
+    /// it count again.
+    pub(crate) async fn gives_no_more(&mut self, address: &str, now: OffsetDateTime) -> Result<()> {
         sqlx::query(
-            "UPDATE person_emails SET given = false WHERE person_id = $1
+            "UPDATE person_emails SET given = false, given_up_at = $3 WHERE person_id = $1
                 AND address_key = lower($2 COLLATE \"C\")",
         )
         .bind(self.person())
         .bind(address)
+        .bind(now)
         .execute(self.connection())
         .await?;
         Ok(())
@@ -2652,13 +2654,15 @@ mod tests {
         let fixture = Fixture::create().await;
         let (store, a) = (&fixture.store, &fixture.a);
         let by = inside(store, a, &a.admin).await;
-        let start = now() + Duration::seconds(5);
         let mailed = |address: &str, number: u8, route| NewInvitation {
             link: by_mail(hash(number), a.organization, route),
             ..new(address, hash(number))
         };
         let first = mailed("robin@example.com", 1, MailRoute::Installation);
         let first = invite(store, &by, &first).await;
+        // Whatever is queued by then can go out, however long the test took until there.
+        let soon = || now() + Duration::seconds(5);
+        let start = soon();
         let mut at = start;
         for (hours, sent) in [
             (0, true),
@@ -2698,6 +2702,7 @@ mod tests {
             }
         }
         // So none of them is sent another time.
+        let start = soon();
         let waiting = letters(store, start).await;
         assert_eq!(waiting.len(), 1);
         for job in waiting {
@@ -2717,6 +2722,7 @@ mod tests {
             .await;
         }
         let none = store.with_letters_a_day(0);
+        let start = soon();
         let waiting = letters(&none, start).await;
         assert!(!waiting.is_empty());
         for job in waiting {
@@ -2727,6 +2733,7 @@ mod tests {
         let other = mailed("kim@example.com", 20, MailRoute::Installation);
         invite(store, &by, &other).await;
         let full = store.with_letters_a_day(6);
+        let start = soon();
         let waiting = letters(&full, start).await;
         let job = waiting.into_iter().find(|job| job.work == Work::SendMail);
         let job = job.unwrap();
@@ -3027,12 +3034,27 @@ mod tests {
         assert_eq!(verified(&fixture, "admins-own@example.com").await, "false");
         assert_eq!(verified(&fixture, "member-a@example.com").await, "true");
         assert_eq!(log().await, "org-a system member, org-b system member-a");
-        // The operator's word does not bring it back at an admin's wish: they gave it, and then said no.
+        // Before the operator's word brings it back at an admin's wish, they read that it was given up.
         let show = "UPDATE memberships SET address = 'admins-own@example.com' WHERE id = ";
         let show = format!("{show}'{}'", a.member.membership);
         fixture.database.run(show).await;
-        let again = store.vouch("admins-own@example.com", None, true, now());
-        assert!(matches!(again.await, Ok(Vouched::OnlyShown(_))));
+        let again = store.vouch("admins-own@example.com", None, false, now());
+        let Ok(Vouched::Would(one, None)) = again.await else {
+            panic!("it came from them once")
+        };
+        assert!(one.gave_it_up_at.is_some() && !one.gave_it);
+        // They are not in the way of somebody whose it is.
+        let show = "UPDATE memberships SET address = 'admins-own@example.com' WHERE id = ";
+        let show = format!("{show}'{}'", a.admin.membership);
+        fixture.database.run(show).await;
+        let of_admin = store.vouch("admins-own@example.com", None, false, now());
+        let Ok(Vouched::Would(one, None)) = of_admin.await else {
+            panic!("the admin belongs nowhere else")
+        };
+        assert_eq!(one.gave_it_up_at, None);
+        let back = "UPDATE memberships SET address = 'admin-a@example.com' WHERE id = ";
+        let back = format!("{back}'{}'", a.admin.membership);
+        fixture.database.run(back).await;
 
         // They leave the first, the second does the same, and they come back to the first beside it.
         let ended = store.end_membership(&by_a, a.member.membership, now());
@@ -3162,7 +3184,7 @@ mod tests {
                 WHERE kind LIKE '%removed' OR kind = 'address_taken_back') l";
         assert_eq!(
             fixture.database.value(log).await,
-            "address_taken_back passkey_removed password_removed second_step_removed"
+            "address_taken_back passkey_removed password_removed recovery_codes_removed second_step_removed"
         );
     }
 
@@ -3236,6 +3258,13 @@ mod tests {
             );
             fixture.database.run(ends).await;
         }
+        // The codes are in the log by themselves, once and with the reason.
+        let log = "SELECT string_agg(concat_ws(' ', kind, details ->> 'why'), ', ' ORDER BY id)
+            FROM audit_log WHERE kind LIKE '%removed' AND person_id IS NOT NULL";
+        assert_eq!(
+            fixture.database.value(log).await,
+            "recovery_codes_removed joined, passkey_removed"
+        );
     }
 
     /// Between the look at whose an address is and the lock, they join another organization. Then they keep it.

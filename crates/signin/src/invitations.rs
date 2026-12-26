@@ -110,9 +110,20 @@ struct InvitationPage {
     link: String,
     invited: Invited,
     sends_mail: bool,
+    /// They said that they are not who had the address before.
+    is_new: bool,
 }
 
 impl InvitationPage {
+    fn was_somebody(&self) -> bool {
+        !self.invited.is_known && (self.invited.was_here || self.invited.has_left)
+    }
+
+    /// Whether they are asked first which of the two they are.
+    fn asks_who(&self) -> bool {
+        self.invited.is_known || (self.was_somebody() && !self.is_new)
+    }
+
     fn until(&self) -> String {
         day_and_time(self.invited.expires_at)
     }
@@ -164,6 +175,8 @@ struct StopsPage {
     fields: Vec<String>,
     stops: Vec<Row>,
     makes_passkey: bool,
+    /// An address is among them, and no code can show it again.
+    loses_for_good: bool,
 }
 
 /// One thing that lets somebody in as them.
@@ -248,7 +261,7 @@ async fn working<S: Storage>(
 
 #[derive(Default, Deserialize)]
 struct Who {
-    /// Sent by somebody new, in a browser where someone else is signed in.
+    /// Sent by somebody new: another is signed in to the browser, or had the address before.
     new: Option<String>,
 }
 
@@ -296,6 +309,7 @@ async fn shown<S: Storage>(
             link,
             invited,
             sends_mail: app.sends_mail,
+            is_new: who.new.is_some(),
         });
     };
     let fresh = who_is_fresh(app, here).await?.ok().map(|(_, full)| full);
@@ -478,7 +492,10 @@ async fn join<S: Storage>(
         };
         return show_as(StatusCode::CONFLICT, &page);
     }
-    let stops: Vec<_> = joins.lost(&keeps).into_iter().map(Row::of).collect();
+    let lost = joins.lost(&keeps);
+    let is_address = |one: &&Opens| matches!(one, Opens::Address { .. });
+    let loses_for_good = !app.sends_mail && lost.iter().any(is_address);
+    let stops: Vec<_> = lost.into_iter().map(Row::of).collect();
     let makes_passkey = joins.needs_passkey(&keeps);
     if makes_passkey || !(stops.is_empty() || sent.ticked.is_sure()) {
         return show(&StopsPage {
@@ -489,6 +506,7 @@ async fn join<S: Storage>(
             fields: fields(&joins, &keeps),
             stops,
             makes_passkey,
+            loses_for_good,
         });
     }
     let to = match accepted(&app, link, &full, &keeps, None).await? {

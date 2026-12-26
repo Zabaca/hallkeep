@@ -3,7 +3,7 @@
 //! stored. And their word for whose an address is.
 
 use hallkeep_cli::OrganizationToCreate;
-use hallkeep_core::{Acting, Failure, NewLink, OrganizationId, SignIns};
+use hallkeep_core::{Acting, Failure, NewLink, OrganizationId, SignIns, day_and_time};
 use hallkeep_keys::{RandomToken, TokenKind};
 use hallkeep_signin::PublicAddress;
 use hallkeep_store::{Holder, NewOrganization, Owner, Recovery, Store, Vouched};
@@ -183,9 +183,10 @@ pub async fn vouch(
         Vouched::Now(one, _) if json => Ok(as_json(address, &one, true, true)),
         Vouched::Before(one) if json => Ok(as_json(address, &one, true, false)),
         Vouched::Now(one, from) => Ok(format!(
-            "{address} counts as the address of {} from now on.{} Apps are told it at the next sign-in. The audit log says that you vouched for it. To take it back: \"hallkeep vouch {address} --take-back\".",
+            "{address} counts as the address of {} from now on.{}{} Apps are told it at the next sign-in. The audit log says that you vouched for it. To take it back: \"hallkeep vouch {address} --take-back\".",
             called(&one),
             from.map(|from| format!(" It does not count any more as that of {}, who is signed out.", called(&from))).unwrap_or_default(),
+            one.gave_it_up_at.map(|at| format!(" They had said on {} that it is not theirs. If it was not them who asked you, take it back.", day_and_time(at))).unwrap_or_default(),
         )),
         Vouched::Would(one, from) => Err(format!(
             "{address} would count as the address of {}, in every organization and for every app that asks. {} Nobody has shown that it is theirs. Whoever reads the mail that comes there will be able to sign in as them. {}If you know that it is theirs, say so with --yes. Nothing was changed. [not_sure]",
@@ -280,7 +281,12 @@ pub async fn take_back(
 
 /// Where the address of somebody comes from, for whoever is to give their word for it.
 fn source(one: &Holder) -> String {
-    if one.gave_it {
+    if let Some(at) = one.gave_it_up_at {
+        format!(
+            "They said on {} that it is not theirs, when they joined another organization. So ask them, and nobody else, whether it is after all.",
+            day_and_time(at)
+        )
+    } else if one.gave_it {
         "They typed it themselves, or accepted an invitation to it that an admin wrote.".to_owned()
     } else {
         format!(

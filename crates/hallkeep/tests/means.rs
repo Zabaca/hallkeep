@@ -921,7 +921,10 @@ async fn an_address_is_shown_by_a_code_in_ones_own_browser() {
     assert_eq!(page.status, 409);
     assert!(page.body.contains("First show that your address is yours"));
     let page = place.browser.get("/ways-in").await;
-    assert!(page.body.contains("Not yet shown to be yours"));
+    assert!(
+        page.body
+            .contains("Until a code has shown that it is yours")
+    );
     let id = place.value("SELECT id FROM person_emails").await;
     let path = format!("/ways-in/addresses/{id}");
     let sent = place.browser.send_in(&path, &page.form_token(), &[]).await;

@@ -90,6 +90,8 @@ pub struct Holder {
     pub shown_by: Vec<String>,
     /// They typed the address themselves, or accepted an invitation to it.
     pub gave_it: bool,
+    /// When they said that it is not theirs after all.
+    pub gave_it_up_at: Option<OffsetDateTime>,
 }
 
 /// What came of saying that an address is somebody's.
@@ -122,6 +124,7 @@ struct Candidate {
     is_verified: bool,
     is_disabled: bool,
     gave_it: bool,
+    gave_it_up_at: Option<OffsetDateTime>,
     places: Vec<HeldPlace>,
 }
 
@@ -148,6 +151,7 @@ impl Candidate {
                 .map(|place| place.organization.name.clone())
                 .collect(),
             gave_it: self.gave_it,
+            gave_it_up_at: self.gave_it_up_at,
         }
     }
 
@@ -156,9 +160,10 @@ impl Candidate {
     }
 
     /// Whether the operator's word is enough. An address that only an organization shows is what its admins
-    /// say, and a verified one counts everywhere: so no other organization may be opened by it.
+    /// say, and a verified one counts everywhere: so no other organization may be opened by it. One that
+    /// they gave up came from them once, and the operator is told to ask them.
     fn can_be_vouched_for(&self) -> bool {
-        self.is_verified || self.gave_it || self.places.len() == 1
+        self.is_verified || self.gave_it || self.gave_it_up_at.is_some() || self.places.len() == 1
     }
 }
 
@@ -226,8 +231,12 @@ impl Store {
             if let Some(name) = organization {
                 all.retain(|one| one.places.iter().any(|at| at.organization.name == name));
             }
-            let (all, only_shown): (Vec<_>, Vec<_>) =
+            let (mut all, only_shown): (Vec<_>, Vec<_>) =
                 all.into_iter().partition(Candidate::can_be_vouched_for);
+            // Whoever gave it up is not in the way of somebody who did not.
+            if all.iter().any(|one| one.gave_it_up_at.is_none()) {
+                all.retain(|one| one.gave_it_up_at.is_none());
+            }
             let one = match all.as_slice() {
                 [] if !only_shown.is_empty() => {
                     let shown = only_shown.iter().map(Candidate::shown).collect();
@@ -259,6 +268,7 @@ impl Store {
                 hold(person).fetch_optional(own.connection()).await?;
                 tx = own.enter(System::Operator).await?;
             }
+            let gave_it_up_at = one.gave_it_up_at;
             let now_there = tx.places_with(address, false).await?;
             let now_there = now_there.into_iter().find(|now| now.person == one.person);
             let one = match &now_there {
@@ -266,6 +276,10 @@ impl Store {
                 Some(now) => return Ok((tx, Vouched::OnlyShown(vec![now.shown()]))),
                 None => return Ok((tx, Vouched::Nobody)),
             };
+            if one.gave_it_up_at != gave_it_up_at {
+                let from = from.as_ref().map(Candidate::shown);
+                return Ok((tx, Vouched::Would(one.shown(), from)));
+            }
             let from_now = tx.who_has_shown(address).await?;
             let is_same = from_now.as_ref().map(|now| now.person) == from.map(|from| from.person);
             if !is_same || from_now.iter().any(Candidate::belongs) {
@@ -282,7 +296,9 @@ impl Store {
                 tx = tx.record_of(from, event).await?;
             }
             let mut own = tx.as_person(one.person).await?;
-            own.has_address(address, false).await?;
+            // They told the operator that it is theirs after all.
+            own.has_address(address, one.gave_it_up_at.is_some())
+                .await?;
             let mut tx = own.enter(System::Operator).await?;
             sqlx::query(
                 "UPDATE person_emails SET verified_at = $3 WHERE verified_at IS NULL AND id = (
@@ -380,6 +396,8 @@ impl Tx<System> {
                 EXISTS (SELECT FROM person_emails v WHERE v.person_id = m.person_id
                     AND v.address_key = lower($1 COLLATE \"C\")
                     AND v.verified_at IS NOT NULL) AS is_verified,
+                (SELECT max(u.given_up_at) FROM person_emails u WHERE u.person_id = m.person_id
+                    AND u.address_key = lower($1 COLLATE \"C\")) AS gave_it_up_at,
                 EXISTS (SELECT FROM people p WHERE p.id = m.person_id
                     AND p.disabled_at IS NOT NULL) AS is_disabled
             FROM memberships m JOIN organizations o ON o.id = m.organization_id
@@ -413,6 +431,7 @@ impl Tx<System> {
                     is_verified: row.try_get("is_verified")?,
                     is_disabled: row.try_get("is_disabled")?,
                     gave_it: row.try_get("gave_it")?,
+                    gave_it_up_at: row.try_get("gave_it_up_at")?,
                     places: vec![place],
                 }),
             }

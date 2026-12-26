@@ -238,7 +238,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       hallkeep.run("person", "end", "sam@example.com");
       await other.goto(invite());
       await expect(other.getByRole("button", { name: "Sign in to join" })).toBeVisible();
-      await expect(other.getByLabel("Your name")).toBeHidden();
+      await expect(other.getByLabel("Your name")).toHaveCount(0);
       await fits(other, "for somebody who comes back");
       await other.getByText("I am new here, or cannot sign in that way any more").click();
       await expect(other.getByLabel("Your name")).toBeVisible();

@@ -8,7 +8,7 @@
 {% if !stops.is_empty() %}<ul class="stops">
 {% for row in &stops %}<li><b class="address">{{ row.what }}</b><small>{{ row.more }}</small></li>
 {% endfor %}</ul>
-<p class="hint">Whoever is signed in as you anywhere else is signed out.</p>
+<p class="hint">Whoever is signed in as you anywhere else is signed out.{% if loses_for_good %} Hallkeep sends no mail here, so only whoever runs it can give you an address back.{% endif %}</p>
 {% endif %}{% if makes_passkey %}<form data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/invitation/{{ link }}" data-form="{{ frame.form }}" novalidate>
 {% call same() %}{% endcall %}
 <p>{% if stops.is_empty() %}{{ invited.to }} lets people in with a passkey, and you have none yet.{% else %}You need a passkey to get in from then on.{% endif %}</p>

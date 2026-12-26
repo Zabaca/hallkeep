@@ -448,6 +448,14 @@ impl AppsPage {
         }
     }
 
+    /// Each address once, whichever organizations show it.
+    fn to_show(&self) -> Vec<&ToShow> {
+        let mut seen = BTreeSet::new();
+        let all = self.home.to_show.iter();
+        all.filter(|one| seen.insert(one.address.to_ascii_lowercase()))
+            .collect()
+    }
+
     /// Such as "owner of Northwind Dental and member of Southwind Dental".
     fn places(&self) -> String {
         let places = self.home.places.iter();

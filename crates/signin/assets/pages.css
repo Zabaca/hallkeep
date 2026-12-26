@@ -411,7 +411,10 @@ code {
 .note b {
   display: block;
 }
-.note form {
+.addresses {
+  margin-top: var(--space-6);
+}
+.addresses :is(form, p + p) {
   margin-top: var(--space-3);
 }
 .unseen {
