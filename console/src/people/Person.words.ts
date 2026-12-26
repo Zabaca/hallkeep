@@ -36,8 +36,8 @@ export const words = {
   },
   signing: {
     title: "Signing in",
-    theirs: "Only they can see what they have set up to sign in with.",
-    yours: "Only you can see what you have set up to sign in with.",
+    theirs: "What they have set up to sign in with is theirs. An organization is not told.",
+    yours: "What you have set up to sign in with is yours. An organization is not told.",
     lastOpened: (app: string, when: string) => `The last app they opened was ${app}, ${when}.`,
     lastWith: (app: string, when: string, means: string) =>
       `The last app they opened was ${app}, ${when}, after signing in with ${means}.`,

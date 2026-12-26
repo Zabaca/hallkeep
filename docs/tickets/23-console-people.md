@@ -31,8 +31,11 @@ Browser tests for each path, at 360 px too. Someone made to leave loses an app t
 - *People:* the invited who have not come stand above, with an open mark; who is here can be searched by name or address, the server paging 50 at a time; who is open beside stays in the list, also after leaving ("Left today").
 - *Adding:* one form for as many addresses as are pasted, with or without names, and groups. Name, role and "I will pass the link on myself" are under Advanced. Names are read as a mail program or a spreadsheet gives them. A long list is sent whole and says how far it is. It ends in "a letter is on its way" with a button for a link instead, or in a link that is shown once. What went through many times over is one line; what did not is a list with the reason beside each, and can be tried again with the same names, groups and role.
 - *Invited, here and left* are three pages. The invited one: letter or link, until when, a new link, send again, end it. Who is here: what they can open and through what, groups, signing in, a recovery, the log, and at the end, leaving. Advanced has name, address, role and the outside id.
-- *Leaving* (also found by typing "Jonas is leaving"): one line says how much ends, what is left for you, the question. It fits 1440 by 900.
-- *The report:* "Lena Ortiz is out", when and by whom, then one row for each app they signed in to, with what to do and what it notices; the apps they could open and never used are folded into one line; the five minutes are said until they are over; what ended is folded.
+- *Leaving* (also found by typing "Jonas is leaving"): one line says how much ends, what is left for you, the question. Whoever leaves themselves is spoken to, and what is left is "left for somebody else".
+- *The report and the question before it* show what Hallkeep writes of somebody who leaves (ticket `leaving`), and read nothing from the log: "Lena Ortiz is out", when and by whom; what could not be read; one row for each app they signed in to, with what to do and how it was told; the apps they never used folded into one line; keys that stop, invitations they sent, files that still name them; until when the report can be opened.
+
+**Waits for `leaving`.** The program does not answer `GET /people/{person}/departure` yet, so this must not be on main before it does. The browser tests answer it with a made-up report of the settled shape (`tests/browser/console-people-departure.ts`), and `console/src/people/departure.ts` writes that shape down until `schema.ts` has it. When it is there: take the types from the schema, delete the made-up one, and run the walk against the program.
+
 - *Groups:* members with their address, what it opens, who is invited into it, the file that manages it, names and outside id under Advanced. Removing one names who loses what.
 
 **Checked:** `scripts/check` clean on a Mac, and a browser test for each path in `console-people.spec.ts` and `console-groups.spec.ts`, the walk from adding to the report at both widths.
@@ -55,15 +58,13 @@ A changed address sends no letter. The spec said that one does; it is corrected 
 - The report says "They can no longer sign in with Hallkeep to anything at" the organization. Beside "Remove their account there" it says why: an app with a password of its own may still let them in. Hallkeep cannot know.
 - Whoever leaves themselves is spoken to: "What ends when you leave".
 - Nobody is offered to end a membership that the server would refuse, by the line or by the address of the page.
-- What ended (groups, apps, roles) is kept in the tab that ended it, because the API does not say it afterwards. Loaded elsewhere, the report lists what the log shows them signing in to, and says how long the log is kept.
-- An app counts as used when the log has a sign-in of theirs to it. When the log cannot be read, every app stands as used.
+- An app stands open in the report when they signed in to it, there is a sign-in to end, or the word about their account is one the page does not know. When Hallkeep could not read what they signed in to, all of them do.
 - Full names are used in buttons: a first name is a guess.
 
 **Touched outside this ticket's folders:** `Field` takes `multiline`; a `SecretOnce` keeps line breaks, for several links; `Line` takes `said` and `SavingForm` takes `cancel`, both as 22 wrote them; `tests/browser/console.ts` has 22's `held()`; `tests/browser/app.ts` can ask for a refresh token and use it.
 
 **Weak**
 
-- **The report after somebody left is not to be relied on yet** (the review). It is put together from the newest 200 entries of the log, so apps drop out after many sign-ins; "could not tell it" can be about somebody else; an app of another organization is said to be gone. Hallkeep is to write the report itself (`leaving`), and `Left.tsx` then only shows it.
 - Chromium only, and no screen reader was tried.
 - Beside an open thing Home shows its title and jobs and not its list of what happened, which is how ticket 21 built it.
-- The lists of invitations, keys and apps that the leaving page and the report look through are read up to 200.
+- The walk has not run against a report that the program wrote.

@@ -1,6 +1,7 @@
 import type { Browser, Page } from "@playwright/test";
 import { App } from "./app.ts";
 import { addPeople, ask, beside, held, northwind, pictures, title } from "./console.ts";
+import { leftApp, reports } from "./console-people-departure.ts";
 import { Device } from "./device.ts";
 import { expect, type Hallkeep, test } from "./hallkeep.ts";
 
@@ -88,6 +89,20 @@ for (const width of [1440, 360]) {
     await expect(beside(page)).toContainText("The group Everyone at the practice.");
     if (!phone) await shown(page, "walk-invitation");
 
+    // What Hallkeep will write of it, until it does.
+    const [member] = await hallkeep.database`
+      SELECT id FROM memberships WHERE address = 'lena@example.com'`;
+    const signed = leftApp("Time clock", {
+      last_opened_at: new Date().toISOString(),
+      sign_ins: { state: "ended", at: null, why: null },
+    });
+    const everyone = { id: crypto.randomUUID(), name: "everyone", title: "Everyone at the practice" };
+    const who = { id: member?.id as string, name: "Lena Ortiz", address: "lena@example.com" };
+    await reports(page, who, {
+      groups: [everyone],
+      apps: [leftApp("Nextcloud"), signed, leftApp("Wiki")],
+    });
+
     await page.goto(`${home}/people`);
     await page.getByLabel("Find by name or address").fill("lena");
     await page.getByRole("button", { name: /Lena Ortiz/ }).click();
@@ -117,7 +132,7 @@ for (const width of [1440, 360]) {
     await expect(report).toContainText(
       "They can no longer sign in with Hallkeep to anything at Northwind Dental.",
     );
-    await expect(report).toContainText(/Ended today at \d\d:\d\d by you\./);
+    await expect(report).toContainText(/Ended today at \d\d:\d\d by Robin Vega\./);
     // What they used stands open, what they never used is folded, and no app is named twice.
     await expect(report.getByRole("button", { name: /Time clock/ })).toHaveCount(1);
     await expect(report).toContainText("They last signed in today at");
@@ -125,6 +140,7 @@ for (const width of [1440, 360]) {
     await expect(report.getByText("2 more that they could open.")).toBeVisible();
     await expect(report.getByRole("button", { name: /Nextcloud/ })).toBeHidden();
     await expect(report).toContainText("may still accept them");
+    await expect(report).toContainText("This report can be opened until");
     // They stay in the list beside, though they are gone from the organization.
     if (!phone) {
       await expect(page.getByRole("button", { name: /Lena Ortiz/ })).toContainText("Left today");
@@ -264,16 +280,20 @@ test("the last owner cannot leave, and is told what to do; nobody recovers thems
     "href",
     "/ways-in",
   );
-  await expect(beside(page)).toContainText("Only you can see what you have set up");
+  await expect(beside(page)).toContainText("What you have set up to sign in with is yours.");
+  // Hallkeep refuses the preview as it would refuse the ending, so nothing is asked.
+  await page.route("**/departure*", (route) =>
+    route.fulfill({
+      status: 409,
+      json: { code: "last_owner", title: "An organization always has an owner", detail: "" },
+    }),
+  );
   await page.getByRole("button", { name: "Leave Northwind Dental" }).click();
   await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText(
     "What ends when you leave",
   );
-  await expect(beside(page)).toContainText("If you are the only one who can get in");
-  await expect(beside(page)).toContainText("End your membership now?");
-  await shown(page, "leaving-yourself");
-  await page.getByRole("button", { name: "Yes, end my membership" }).click();
   await expect(beside(page)).toContainText("Make somebody else an owner first");
+  await expect(page.getByRole("button", { name: "Yes, end my membership" })).toHaveCount(0);
   await shown(page, "last-owner");
 });
 
@@ -374,6 +394,8 @@ test("someone who left meanwhile is said to have, and the line finds who is leav
   page,
 }) => {
   const { home, people } = await northwind(hallkeep, page);
+  const jonas = people.get("Jonas Weber") as string;
+  await reports(page, { id: jonas, name: "Jonas Weber", address: "jonas.weber@example.com" }, {});
   await page.goto(`${home}/people`);
   const line = page.getByRole("combobox", { name: "Find something, or say what you want done" });
   await line.fill("jonas is leaving");
@@ -420,12 +442,28 @@ test("5,000 people are looked through by the server, and two of one name told ap
 });
 
 pictures(async ({ look, page, hallkeep, people }) => {
-  await look("person", `?open=person.${people.get("Ana Duarte")}`);
+  const ana = people.get("Ana Duarte") as string;
+  await reports(
+    page,
+    { id: ana, name: "Ana Duarte", address: "ana.duarte@example.com" },
+    {
+      apps: [
+        leftApp("Wiki", {
+          last_opened_at: new Date().toISOString(),
+          sign_ins: { state: "told", at: new Date().toISOString(), why: null },
+        }),
+        leftApp("Nextcloud"),
+      ],
+      keys: [{ id: crypto.randomUUID(), agent: { id: crypto.randomUUID(), name: "deployer" } }],
+      files: ["hallkeep.toml"],
+    },
+  );
+  await look("person", `?open=person.${ana}`);
   await look("people", "/people");
   await look("new-person", "/people?open=new-person");
-  await look("leaving", `/people?open=leaving.${people.get("Ana Duarte")}`);
-  await ask(page, hallkeep, "DELETE", `/people/${people.get("Ana Duarte")}`);
-  await look("left", `/people?open=person.${people.get("Ana Duarte")}`);
+  await look("leaving", `/people?open=leaving.${ana}`);
+  await ask(page, hallkeep, "DELETE", `/people/${ana}`);
+  await look("left", `/people?open=person.${ana}`);
 });
 
 test("an admin is not offered to end an owner, by the line or by the address", async ({
@@ -526,26 +564,101 @@ test("the focus follows what a press brought", async ({ hallkeep, device: _, pag
   await expect(page.getByText("You saved the link.")).toBeFocused();
 });
 
-test("every app that they could open is counted, also past one page", async ({
+test("the report says all that Hallkeep does, also what it could not read or do", async ({
   hallkeep,
   device: _,
   page,
 }) => {
-  const { home, people, groups } = await northwind(hallkeep, page);
-  const db = hallkeep.database;
-  await db`INSERT INTO apps (id, organization_id, issuer_id, name, title)
-    SELECT gen_random_uuid(), o.id, i.id, 'app-' || n, 'App ' || n
-    FROM organizations o, issuers i, generate_series(1, 230) n`;
-  await db`INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
-    SELECT organization_id, id, organization_id FROM apps WHERE name LIKE 'app-%'`;
-  await db`INSERT INTO oidc_connections (organization_id, app_id, client_id, redirect_addresses)
-    SELECT organization_id, id, id::text, ARRAY['https://a.example.com/'] FROM apps
-    WHERE name LIKE 'app-%'`;
-  await db`INSERT INTO access (id, organization_id, app_id, group_id)
-    SELECT gen_random_uuid(), organization_id, id, ${groups.get("everyone") as string}
-    FROM apps WHERE name LIKE 'app-%'`;
-  await page.goto(`${home}/people?open=leaving.${people.get("Ana Duarte")}`);
-  await expect(beside(page)).toContainText("Ends at once: their membership, 233 apps, 2 groups");
+  const { home, people, apps } = await northwind(hallkeep, page);
+  const ana = people.get("Ana Duarte") as string;
+  const now = new Date().toISOString();
+  const signed = { last_opened_at: now };
+  const unused = Array.from({ length: 230 }, (_none, at) => leftApp(`App ${at}`));
+  const told = (state: string, why: string | null = null) => ({ state, at: now, why });
+  const report = (read: number) => ({
+    apps: [
+      leftApp("Wiki", {
+        ...signed,
+        id: apps.get("wiki") as string,
+        launch_address: "https://wiki.example.com",
+        sign_ins: told(read === 0 ? "telling" : "told", read === 0 ? "No answer yet." : null),
+      }),
+      leftApp("Grafana", { ...signed, sign_ins: told("not_told", "It answered with 500.") }),
+      leftApp("Old orders", { ...signed, is_here: false, access: [], front_check: true }),
+      leftApp("Status page", { account: "done_by_something_newer" }),
+      ...unused,
+    ],
+    keys: [{ id: crypto.randomUUID(), agent: { id: crypto.randomUUID(), name: "deployer" } }],
+    invitations: [{ id: crypto.randomUUID(), address: "sam@example.com" }],
+    files: ["hallkeep.toml"],
+    unread: ["keys", "something_newer"],
+  });
+  await reports(
+    page,
+    { id: ana, name: "Ana Duarte", address: "ana.duarte@example.com" },
+    report(0),
+    report,
+  );
+
+  await page.goto(`${home}/people?open=leaving.${ana}`);
+  const page_ = beside(page);
+  await expect(page_).toContainText("Ends at once: their membership, 233 apps, 1 key, 1 invitation");
+  await expect(page_).toContainText(
+    "Hallkeep could not read which keys stop and a part of this in time, so there may be more.",
+  );
+  await expect(page_).toContainText("Making new keys for what runs with those of deployer.");
+  await expect(page_).toContainText("Taking them out of hallkeep.toml");
+  await shown(page, "leaving-all");
   await page.getByRole("button", { name: "Yes, end Ana Duarte's membership" }).click();
-  await expect(beside(page)).toContainText("233 that they could open.");
+
+  await expect(page_.getByRole("heading", { level: 1 })).toHaveText("Ana Duarte is out");
+  await expect(page_).toContainText("so there may be more.");
+  const waiting = page_.locator(".waiting");
+  await expect(waiting).toContainText("Hallkeep is still telling it that they are out. The last try");
+  await expect(waiting).toContainText(
+    "Hallkeep could not tell it that they are out, and has given up: It answered with 500.",
+  );
+  await expect(waiting).toContainText("Its proxy turns them away at the next request.");
+  await expect(waiting).toContainText("It is not among the apps here any more.");
+  await expect(waiting).toContainText("Look there.");
+  await expect(page_).toContainText("230 more that they could open. No sign-in of theirs");
+  await expect(page_).toContainText("hallkeep.toml still names them");
+  await expect(page_).toContainText("The invitation they sent to sam@example.com");
+  await expect(page_).toContainText("Keys that they made, of deployer, no longer work.");
+  // It is read again while an app is being told, and says how that went.
+  await expect(waiting).toContainText("Hallkeep told it today at", { timeout: 15_000 });
+  await expect(waiting).not.toContainText("still telling");
+  await shown(page, "left-all");
+});
+
+test("leaving yourself, what is left is left for somebody else", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  const [owner] = await hallkeep.database`
+    SELECT id FROM memberships WHERE address = 'robin@example.com'`;
+  await reports(
+    page,
+    { id: owner?.id as string, name: "Robin Vega", address: "robin@example.com" },
+    {
+      keys: [{ id: crypto.randomUUID(), agent: { id: crypto.randomUUID(), name: "deployer" } }],
+      files: ["hallkeep.toml"],
+    },
+  );
+  await page.goto(`${home}/people?open=leaving.${owner?.id}`);
+  await expect(beside(page)).toContainText("Left for somebody else");
+  await expect(beside(page)).toContainText(
+    "Somebody has to make new keys for what runs with those of deployer.",
+  );
+  await expect(beside(page)).toContainText("Somebody has to take you out of hallkeep.toml");
+  await expect(beside(page)).toContainText("End your membership now?");
+  await expect(page.getByRole("button", { name: "Yes, end my membership" })).toBeVisible();
+  // The question has the accent also on a page that was gone to by its address.
+  await expect(beside(page).locator(".waiting")).not.toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
+  );
+  await shown(page, "leaving-yourself");
 });
