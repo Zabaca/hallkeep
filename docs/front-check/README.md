@@ -123,7 +123,7 @@ Measured through each proxy with everything on one busy laptop in Docker, 1,000 
 | Traefik | 0.9 ms | 4.6 ms | 6.0 ms | 10.4 ms | 1,482 |
 | Envoy | 0.9 ms | 4.4 ms | 6.8 ms | 9.5 ms | 1,642 |
 
-Times are medians. COST
+Times are medians. Since they were taken, each request also reads how long the person was away. That is made up for by two questions less to the database, so it costs nothing more.
 
 A page with 50 pictures asks 51 times. Pictures and styles that are no secret can come from another host that has no front check.
 

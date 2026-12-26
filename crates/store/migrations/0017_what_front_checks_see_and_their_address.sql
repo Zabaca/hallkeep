@@ -51,8 +51,7 @@ CREATE TABLE kept_hosts (
 ALTER TABLE kept_hosts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE kept_hosts FORCE ROW LEVEL SECURITY;
 CREATE TRIGGER one_way BEFORE UPDATE ON kept_hosts FOR EACH ROW EXECUTE FUNCTION one_way();
--- `hosts` is no scope that the program opens: the
--- function below takes it for as long as it runs.
+-- `hosts` is no scope that the program opens: the function below takes it for as long as it runs.
 CREATE POLICY operator_reads ON kept_hosts FOR SELECT USING (scope_purpose() = 'operator');
 CREATE POLICY operator_creates ON kept_hosts FOR INSERT WITH CHECK (scope_purpose() = 'operator');
 CREATE POLICY operator_removes ON kept_hosts FOR DELETE USING (scope_purpose() = 'operator');

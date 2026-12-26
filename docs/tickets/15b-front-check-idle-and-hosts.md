@@ -21,7 +21,7 @@ The five hours from above end in a sign-in and not in the app, over two copies o
 
 ## Result
 
-Built 2026-12-25. Whoever was away for longer than the rules allow signs in again before an app behind a front check opens. A host can be freed on the server for the organization it belongs to. The front check's address can no longer be lost. Migration `0017`.
+Built 2026-12-25. Whoever was away for longer than the rules allow signs in again before an app behind a front check opens. A host can be freed on the server for the organization it belongs to, and is kept for it until its front check is there. The front check's address can no longer be lost. Migration `0017`.
 
 **For the tickets that build on it**
 
@@ -30,7 +30,8 @@ Built 2026-12-25. Whoever was away for longer than the rules allow signs in agai
 | Any that lets people on where each request is seen | Ask with `decide_while_there`, and note the person with `note_there` only after they were let through. `decide_again` stays for apps that renew on their own |
 | 16 | `oidc.redirect_addresses` holds what people wrote and never the front check's address, which is refused there. `front_check_address` is shown beside it and cannot be set. The list may be left out of a new app |
 | 22 | `oidc.front_check_address` and the note `no_redirect_address` have no place on the app's page yet, as the other addresses have none |
-| 45 | A host that was freed is anyone's until someone registers it. Proof by DNS would close that gap |
+| 45 | A host is kept for an organization in `kept_hosts`, and the trigger `refuse_kept_host` refuses it to the others. Proof by DNS can use the same |
+| 53, 54 | What happens while copies of the version before still run is in `docs/front-check/README.md`, "While Hallkeep is updated". There are no notes for operators on updating yet, where it belongs |
 
 **Measured**
 
@@ -40,9 +41,8 @@ Built 2026-12-25. Whoever was away for longer than the rules allow signs in agai
 | 100 that all saw the same last sign of someone, over two stores | One write, and none waits for a session that something else holds |
 | A strict organization (15 minutes) and a patient one, whose app is asked every 10 minutes for five hours as each of the four proxies asks | The strict one's app answers 401 from 20 minutes on, the patient one's 200 |
 | 100 requests while nothing can be noted | All answered at once, and access that ended meanwhile closes the app |
-| What the store takes to answer one request, asked in turns in one process: before this ticket, with one time for the whole session, and as it is now with one for each organization (medians of 1,500, two runs, load 40 to 50) | One at a time 6.0 and 6.1 ms, then 7.1 and 7.2, now 6.7 and 6.8. Four at once 4.9 and 7.1 ms, then 5.6 and 8.3, now 5.4 and 7.8. It is an eighth more than before the ticket: one more question to the database, which says all about the session at once |
-| The question without a proxy, in containers, before and with one time for the whole session, each twice (load 21 to 55) | One at a time 3.8 and 4.0 ms, then 4.1 and 4.8. 16 at once 17.0 and 19.2 ms, then 20.3 and 23.3 |
-| The same before and now, three times each (load 18 to 46) | One at a time 4.0, 5.0 and 4.7 ms, now 4.1, 5.1 and 6.8. 16 at once 17, 26 and 33 ms, now 34, 41 and 25. The machine's load decides here, so only the first row says what it costs |
+| What the store takes to answer one request, asked in turns in one process: before this ticket, with the one question more that the time away needs, and as it is now (medians of 1,500, two runs, load 20 to 35) | One at a time 5.1 and 5.4 ms, then 5.4 and 5.7, now 5.0 and 5.3. Four at once 9.6 and 9.0 ms, then 10.2 and 9.6, now 9.2 and 8.8 |
+| A script that puts the front check back on a host without a pause, while the host is freed for another organization, ten times | It never had it again |
 
 The four real proxies pass their 40 tests with this. The test for one write and the ones for the idle limit were broken by hand, and failed.
 
@@ -55,7 +55,11 @@ The four real proxies pass their 40 tests with this. The test for one write and 
 - *The limit is kept to within a minute, on the strict side.* With a limit of one minute it is noted every 30 seconds.
 - *A page that asks by itself keeps its person there.* The description of the API, the command's help and the guide say so where the limit is set, and that `longest_hours` ends it.
 - *When noting fails, the person is let through.* They may have to sign in earlier, and nobody gets more than the rules give.
-- *`hallkeep free-host HOST` changes nothing until the organization is named* with `--from`, since the app is closed to everyone from then on. It says first whose it is. The log has a kind of its own, `host_freed`.
+- *`hallkeep free-host HOST` changes nothing until it is said from whom and for whom,* since the app is closed to everyone from then on. It says first whose it is. The log has a kind of its own, `host_freed`.
+- *A freed host is kept in the same step for the organization given with `--for`,* for seven days at most. The others get `host_taken`, word for word as when an app has the host. The database refuses it, so copies of an older version do too. `--for-anyone` keeps it for nobody. One that is kept by mistake is given on with the same command.
+- *When a host was kept for nothing, the program's log says so* (`kept_host_unused`), once, by the copy that removes it. There is no other place yet where the program tells whoever runs it something.
+- *An address of a front check in an app's list is ignored when it is read,* since a copy of an older version can write it there again.
+- *A cookie's own session at Hallkeep is no longer looked up beside the decision,* which judges the same session at every request. The tests for signing out and proving more now ask the decision.
 - *The migration takes the front check's address out of every list,* and the address follows from the host. So an app that had lost it works again, and none has to be named.
 - *An app can be added without a redirect address,* for a front check. The answer says that nobody can sign in until there is one or the other. Without a front check the list cannot be emptied.
 - *The app's own host no longer counts as an origin for requests from a browser* because of its front check, only because of its list. Nothing there asks from a browser.
@@ -64,5 +68,5 @@ The four real proxies pass their 40 tests with this. The test for one write and 
 
 - When someone proves something more, the new session takes the time away from Hallkeep's own pages along, and not what an organization saw of them in its apps. So whoever worked there all morning and is then asked for a second step can be asked for the first once more. It errs to the strict side.
 - An open WebSocket counts when it opens and not after, so someone who only works through one seems to be away.
-- While copies of an older version still run beside the new one, those send nobody back to an app behind a front check: the address is gone from the list they read.
+- While copies of an older version still run beside the new one, those answer a new sign-in to an app behind a front check with 400: the address is gone from the list they read. The guide says so.
 - The console has no page for the rules or for the front check.
