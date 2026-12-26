@@ -11,6 +11,7 @@ use time::{OffsetDateTime, UtcOffset};
 use crate::assets;
 use crate::means::in_form;
 use crate::problem::{Problem, protect};
+use crate::setup::Fields;
 use crate::sign_in::Asked;
 use crate::site::Here;
 
@@ -23,6 +24,8 @@ pub struct Frame {
     pub place: String,
     /// Goes back with everything the page sends.
     pub form: String,
+    /// The page's button was pressed while its script was not there. It says so.
+    pub script_lost: bool,
 }
 
 impl Frame {
@@ -32,6 +35,15 @@ impl Frame {
             issuer: here.site.issuer.clone(),
             place: here.site.title.clone(),
             form: here.form_token(),
+            script_lost: false,
+        }
+    }
+
+    /// For the page that answers [`Lost`](crate::steps::Lost).
+    pub fn without_script(here: &Here) -> Self {
+        Self {
+            script_lost: true,
+            ..Self::of(here)
         }
     }
 }
@@ -53,6 +65,7 @@ pub fn show_as(status: StatusCode, page: &impl Template) -> Result<Response, Pro
 pub struct SetupPage {
     pub frame: Frame,
     pub link: String,
+    pub typed: Fields,
 }
 
 /// What a form was refused for, above its fields.
@@ -133,6 +146,8 @@ pub struct RecoverPage {
     /// What has to be shown beside the link before anything is set up.
     pub needs: Option<RecoveryNeeds>,
     pub keys: KeysShown,
+    /// What they chose, on a page that lost its script.
+    pub old: Option<bool>,
     pub takes_password: bool,
     /// The organizations that will take a passkey too.
     pub opens: Vec<String>,
@@ -216,6 +231,8 @@ pub struct SecondStepPage {
 pub struct PasskeyPage {
     pub frame: Frame,
     pub asked: Asked,
+    /// As it was typed, if it was.
+    pub name: String,
 }
 
 #[derive(Template)]
@@ -497,6 +514,7 @@ mod tests {
                 issuer: String::new(),
                 place: String::new(),
                 form: String::new(),
+                script_lost: false,
             },
             recovered: None,
             sends_mail: false,
@@ -508,6 +526,33 @@ mod tests {
                 apps: vec![app; apps],
             },
         }
+    }
+
+    /// Browsers send a form that says nothing else in the address, where logs keep it.
+    #[test]
+    fn a_form_that_needs_the_script_posts_to_its_own_page_without_it() {
+        let templates = std::fs::read_dir("templates").unwrap();
+        let mut found = 0;
+        for template in templates {
+            let path = template.unwrap().path();
+            let page = std::fs::read_to_string(&path).unwrap();
+            for form in page.split("<form ").skip(1) {
+                let (tag, inside) = form.split_once(">\n").unwrap_or((form, ""));
+                if !tag.contains("data-passkey=") {
+                    continue;
+                }
+                found += 1;
+                let of = |name: &str| {
+                    let (_, value) = tag.split_once(&format!("{name}=\""))?;
+                    value.split_once('"').map(|(value, _)| value)
+                };
+                assert_eq!(of("method"), Some("post"), "{path:?}");
+                assert_eq!(of("action"), of("data-steps"), "{path:?}");
+                let token = r#"<input type="hidden" name="form" value="{{ frame.form }}">"#;
+                assert!(inside.starts_with(token), "{path:?}");
+            }
+        }
+        assert_eq!(found, 7);
     }
 
     #[test]

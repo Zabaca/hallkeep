@@ -9,7 +9,8 @@
 {% for row in &stops %}<li><b class="address">{{ row.what }}</b><small>{{ row.more }}</small></li>
 {% endfor %}</ul>
 {% if loses_for_good %}<p class="hint">Hallkeep sends no mail here, so only whoever runs it can give you an address back.</p>
-{% endif %}{% endif %}{% if makes_passkey %}<form data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/invitation/{{ link }}" data-form="{{ frame.form }}" novalidate>
+{% endif %}{% endif %}{% if makes_passkey %}<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}" data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/invitation/{{ link }}" data-form="{{ frame.form }}" novalidate>
+<input type="hidden" name="form" value="{{ frame.form }}">
 {% call same() %}{% endcall %}
 <p>{% if stops.is_empty() %}{{ invited.to }} lets people in with a passkey, and you have none yet.{% else %}You need a passkey to get in from then on.{% endif %}</p>
 {% include "trouble.html" %}

@@ -6,7 +6,8 @@
 {% block note %}You have not joined yet. Not for you? Close this page. The invitation works until {{ self.until() }}.{% endblock %}
 {% block answer %}
 {% if is_new %}<p class="note" role="alert"><b>Something here is new</b>You have not joined yet, and nothing was changed. Look at the list again.</p>
-{% endif %}{% if makes_passkey %}<form data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/invitation/{{ link }}" data-form="{{ frame.form }}" novalidate>
+{% endif %}{% if makes_passkey %}<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}" data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/invitation/{{ link }}" data-form="{{ frame.form }}" novalidate>
+<input type="hidden" name="form" value="{{ frame.form }}">
 <input type="hidden" name="session" value="{{ session }}">
 <p>{{ invited.to }} lets people in with a passkey, and you have none yet.</p>
 {% if is_elsewhere %}<p class="hint">On your other devices you sign in again.</p>

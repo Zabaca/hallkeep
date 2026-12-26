@@ -5,8 +5,9 @@
 {% block more %}{% for place in opens %}<p class="lede">No owner can get into {{ place }} the way it asks for now. Once you are back, {{ place }} takes a passkey too. You can change that in its sign-in rules.</p>{% endfor %}{% if needs == Some(RecoveryNeeds::SecondStep) %}<p class="lede">The link shows that you read your email. Your second step shows that it is you.</p>{% endif %}{% endblock %}
 {% block note %}Are you not {{ name }}? Close this page, and tell whoever sent you the link.{% endblock %}
 {% block answer %}
-{% if needs.is_none() %}<form data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/recover/{{ link }}" data-form="{{ frame.form }}" novalidate>
-{% let old = None::<bool> %}{% let wrong_old = None::<&str> %}{% include "old.html" %}
+{% if needs.is_none() %}<form method="post" action="{{ frame.issuer }}/recover/{{ link }}" data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/recover/{{ link }}" data-form="{{ frame.form }}" novalidate>
+<input type="hidden" name="form" value="{{ frame.form }}">
+{% let wrong_old = None::<&str> %}{% include "old.html" %}
 {% include "trouble.html" %}
 <button class="b yes key">{% include "key.html" %}<span>Make your passkey<small>Then you are signed in</small></span></button>
 </form>

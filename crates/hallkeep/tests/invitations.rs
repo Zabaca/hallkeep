@@ -15,7 +15,9 @@ use hallkeep_store::testing::until;
 use mail_server::{Answers, HANGS_UP, REFUSED, Security, TestServer, UNKNOWN};
 use reqwest::Url;
 use serde_json::{Value, json};
-use support::{Browser, ISSUER, Page, Passkey, SESSION, Server, altered, link_in, run, text};
+use support::{
+    Browser, ISSUER, Page, Passkey, SCRIPT_LOST, SESSION, Server, altered, link_in, run, text,
+};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use tokio::task::JoinSet;
@@ -2137,6 +2139,28 @@ async fn whoever_keeps_no_address_makes_a_passkey_to_join() {
         assert!(page.body.contains(says), "{says} {}", page.body);
     }
     assert!(!page.body.contains("Go on"), "{}", page.body);
+    // Without the script it comes back with what stops working, and with what they said.
+    assert!(!page.body.contains(SCRIPT_LOST));
+    let again = sam.press_without_script(&page, &[]).await;
+    assert_eq!(again.status, 200, "{}", again.body);
+    for says in ["This stops working", SAM, SCRIPT_LOST] {
+        assert!(again.body.contains(says), "{says} {}", again.body);
+    }
+    assert_eq!(sent_along(&again), sent_along(&page));
+    assert!(
+        sent_along(&page)
+            .iter()
+            .any(|name| name.starts_with("asked-"))
+    );
+    // Where they were not asked about it, they are.
+    let unseen = Page {
+        body: page.body.replace("asked-", "passed-"),
+        ..page
+    };
+    let asks = sam.press_without_script(&unseen, &[]).await;
+    assert_eq!(asks.status, 409);
+    assert!(asks.body.contains("Something here is new"), "{}", asks.body);
+    let page = again;
     let (form, session) = (page.form_token(), hidden(&page, "session"));
     let data = json!({ "session": session });
     let sent = json!({ "form": form, "data": data });
@@ -2153,6 +2177,80 @@ async fn whoever_keeps_no_address_makes_a_passkey_to_join() {
     assert_eq!(server.database.value(verified).await, "0");
     let signed_in = server.browser().sign_in("/sign-in", &mut passkey).await;
     assert_eq!(signed_in.onward(), "/");
+}
+
+/// Refusal R30.
+#[tokio::test]
+async fn a_button_that_lost_its_script_gives_the_invitation_back() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let sam = json!({ "address": SAM, "name": "Sam" });
+    let link = invite(&mut owner, sam).await;
+    let value = |name: &str| format!(" value=\"{name}\" required");
+
+    let mut sams = server.browser();
+    let page = sams.get(&link).await;
+    assert!(page.body.contains(&value("Sam")) && !page.body.contains(SCRIPT_LOST));
+    for typed in ["Sam Ito", ""] {
+        let again = sams.press_without_script(&page, &[("name", typed)]).await;
+        assert_eq!(again.status, 200, "{}", again.body);
+        assert!(again.body.contains(SCRIPT_LOST));
+        assert!(again.body.contains(&value(typed)), "{}", again.body);
+        assert!(!again.body.contains(" open>"), "{}", again.body);
+    }
+    // Somebody new stays that in a browser where someone else is signed in.
+    let page = owner.get(&format!("{link}?new")).await;
+    let again = owner
+        .press_without_script(&page, &[("name", "Sam Ito")])
+        .await;
+    assert!(again.body.contains(&value("Sam Ito")), "{}", again.body);
+    let log = server.logged().await;
+    assert!(!log.contains("Sam") && !log.contains("hk_invite"), "{log}");
+
+    // Somebody whose address was another's says first that they are new.
+    let done = sams
+        .make(&link, called("Sam Ito"), &mut Passkey::new())
+        .await;
+    assert_eq!(done.onward(), "/");
+    let place = "SELECT id FROM memberships ORDER BY id DESC LIMIT 1";
+    let place = server.database.value(place).await;
+    let ended = owner.delete(&format!("{HERE}/people/{place}")).await;
+    assert!(ended.status < 300, "{}", ended.body);
+    let link = invite(&mut owner, json!({ "address": SAM })).await;
+    let mut other = server.browser();
+    let page = other.get(&link).await;
+    assert!(page.body.contains("cannot sign in that way any more"));
+    assert!(!page.body.contains("data-passkey"));
+    let page = other.get(&format!("{link}?new")).await;
+    let again = other
+        .press_without_script(&page, &[("name", "Sam Ito")])
+        .await;
+    assert!(again.body.contains(&value("Sam Ito")) && again.body.contains(SCRIPT_LOST));
+
+    // Someone who is signed in and makes a passkey to join.
+    let create = ["organization", "create", "Southwind", "--owner", SAM];
+    let link = link_in(&run(&server.database, &create).1).unwrap();
+    server
+        .database
+        .run("DELETE FROM passkeys; UPDATE organizations SET rules = rules || '{\"methods\": [\"passkey\", \"password\"]}' WHERE name <> 'southwind'")
+        .await;
+    let page = owner.get(&link).await;
+    assert!(page.body.contains("you have none yet"), "{}", page.body);
+    let again = owner.press_without_script(&page, &[]).await;
+    assert_eq!(again.status, 200, "{}", again.body);
+    assert!(again.body.contains("you have none yet") && again.body.contains(SCRIPT_LOST));
+    assert_eq!(hidden(&again, "session"), hidden(&page, "session"));
+    // The page named somebody else than who is signed in by now.
+    let other = "00000000-0000-7000-8000-000000000000";
+    let page = Page {
+        body: page.body.replace(&hidden(&page, "session"), other),
+        ..page
+    };
+    let changed = owner.press_without_script(&page, &[]).await;
+    assert_eq!(changed.status, 409);
+    let over = format!("form={}", page.form_token());
+    let over = owner.submit("/invitation/x", over).await;
+    assert_eq!(over.status, 404);
 }
 
 /// Refusal R14, and that the log of the program keeps no link.

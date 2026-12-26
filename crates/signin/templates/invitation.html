@@ -8,8 +8,9 @@
 {% else if invited.wants_password() && invited.takes_passkey() %}<p class="other">Would you rather have a password? You can set one once this address is shown to be yours. This link alone does not show it.</p>
 {% endif %}{% else %}<p><a class="b yes" href="{{ frame.issuer }}/invitation/{{ link }}/password">Set a password to join</a></p>
 {% endif %}{% endmacro %}
-{% macro make_passkey() %}<form data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/invitation/{{ link }}" data-form="{{ frame.form }}" novalidate>
-<div class="f"><label for="name">Your name</label><input class="in" id="name" name="name" autocomplete="name"{% if let Some(name) = invited.name %} value="{{ name }}"{% endif %} required></div>
+{% macro make_passkey() %}<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}" data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/invitation/{{ link }}" data-form="{{ frame.form }}" novalidate>
+<input type="hidden" name="form" value="{{ frame.form }}">
+<div class="f"><label for="name">Your name</label><input class="in" id="name" name="name" autocomplete="name" value="{{ name }}" required></div>
 {% include "trouble.html" %}
 <button class="b yes key">{% include "key.html" %}<span>Make your passkey<small>{% if invited.takes_passkey() %}Then you have joined and are signed in{% else %}Then you have joined{% endif %}</small></span></button>
 </form>{% endmacro %}

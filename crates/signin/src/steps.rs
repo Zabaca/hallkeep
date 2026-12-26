@@ -130,7 +130,7 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Posted<T> {
                 Problem::Unreadable
             }
         })?;
-        let form = sent.remove("form").ok_or(Problem::PageOver)?;
+        let form = sent.remove("form").ok_or(Problem::Unreadable)?;
         let here = here.of_form(&form).ok_or(Problem::PageOver)?;
         let sent: Value = sent.into_iter().collect();
         let asked = serde_json::from_value(sent.clone()).map_err(|_| Problem::Unreadable)?;

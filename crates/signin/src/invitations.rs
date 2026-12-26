@@ -91,7 +91,7 @@ const fn told(told: &'static Told) -> Problem {
 pub fn routes<S: Storage>() -> Router<App<S>> {
     Router::new()
         .route("/invitation", get(back::<S>))
-        .route("/invitation/{link}", get(page::<S>))
+        .route("/invitation/{link}", get(page::<S>).post(page_again::<S>))
         .route("/invitation/{link}/sign-in", post(sign_in::<S>))
         .route("/invitation/{link}/join", post(join::<S>))
         .route(
@@ -112,6 +112,8 @@ struct InvitationPage {
     sends_mail: bool,
     /// They said that they are not who had the address before.
     is_new: bool,
+    /// As they typed it, or as whoever invited them did.
+    name: String,
 }
 
 impl InvitationPage {
@@ -287,7 +289,37 @@ async fn page<S: Storage>(
     who: Result<Query<Who>, QueryRejection>,
 ) -> Result<Response, Problem> {
     let who = who.map(|Query(who)| who).unwrap_or_default();
-    shown(&app, &here, link, &who).await
+    let is_new = who.new.is_some();
+    shown(&app, &here, Frame::of(&here), link, is_new, None).await
+}
+
+/// The button for a passkey was pressed on one of the pages below, which had lost its script.
+async fn page_again<S: Storage>(
+    State(app): State<App<S>>,
+    Part(named): Part<String>,
+    Posted(here, _, typed): Posted<Fields>,
+) -> Result<Response, Problem> {
+    let frame = Frame::without_script(&here);
+    let Some(session) = typed.session else {
+        return shown(&app, &here, frame, named, true, Some(typed.name)).await;
+    };
+    let (link, invited) = working(&app, &here, &named).await?;
+    let (session, full) = match as_shown(&app, &here, &session).await? {
+        Ok(is) => is,
+        Err(missing) => return first_shows(&app, &here, missing.page()?, link).await,
+    };
+    let joins = to_join(&app, &invited, full.person(), Some(&full)).await?;
+    let keeps = typed.ticked.keeps();
+    if joins.is_unseen(&keeps) {
+        return look_again(&app, &here, named, invited, &session, &joins).await;
+    }
+    if joins.opens.is_empty() {
+        let page = join_page(&app, &here, named, invited, &session, Some(&joins), &keeps).await?;
+        return show(&JoinPage { frame, ..page });
+    }
+    show(&stops_page(
+        &app, frame, named, invited, &session, &joins, &keeps,
+    ))
 }
 
 /// Someone who has just signed in.
@@ -302,18 +334,27 @@ async fn back<S: Storage>(
     if request.parse::<RequestId>().is_err() {
         return Err(Problem::RequestOver);
     }
-    shown(&app, &here, request, &who).await
+    shown(
+        &app,
+        &here,
+        Frame::of(&here),
+        request,
+        who.new.is_some(),
+        None,
+    )
+    .await
 }
 
 async fn shown<S: Storage>(
     app: &App<S>,
     here: &Here,
+    frame: Frame,
     link: String,
-    who: &Who,
+    is_new: bool,
+    typed: Option<String>,
 ) -> Result<Response, Problem> {
     let (_, invited) = working(app, here, &link).await?;
-    let frame = Frame::of(here);
-    let session = if who.new.is_some() {
+    let session = if is_new {
         None
     } else {
         here.session(app).await?
@@ -322,9 +363,10 @@ async fn shown<S: Storage>(
         return show(&InvitationPage {
             frame,
             link,
+            name: typed.or(invited.name.clone()).unwrap_or_default(),
             invited,
             sends_mail: app.sends_mail,
-            is_new: who.new.is_some(),
+            is_new,
         });
     };
     let fresh = who_is_fresh(app, here).await?.ok().map(|(_, full)| full);
@@ -332,6 +374,45 @@ async fn shown<S: Storage>(
     let joins = fresh.map(|_| &joins);
     let keeps = Keeps::default();
     show(&join_page(app, here, link, invited, &session, joins, &keeps).await?)
+}
+
+/// Something is new since they were asked. They look at all of it again, and nothing is ticked.
+async fn look_again<S: Storage>(
+    app: &App<S>,
+    here: &Here,
+    link: String,
+    invited: Invited,
+    session: &Session,
+    joins: &ToJoin,
+) -> Result<Response, Problem> {
+    let nothing = Keeps::default();
+    let page = join_page(app, here, link, invited, session, Some(joins), &nothing).await?;
+    let is_new = true;
+    show_as(StatusCode::CONFLICT, &JoinPage { is_new, ..page })
+}
+
+/// What stops working if they keep no more than this.
+fn stops_page<S: Storage>(
+    app: &App<S>,
+    frame: Frame,
+    link: String,
+    invited: Invited,
+    session: &Session,
+    joins: &ToJoin,
+    keeps: &Keeps,
+) -> StopsPage {
+    let lost = joins.lost(keeps);
+    let is_address = |one: &&Opens| matches!(one, Opens::Address { .. });
+    StopsPage {
+        frame,
+        link,
+        invited,
+        session: session.id.as_uuid().to_string(),
+        fields: fields(joins, keeps),
+        loses_for_good: !app.sends_mail && lost.iter().any(is_address),
+        makes_passkey: joins.needs_passkey(keeps),
+        stops: lost.into_iter().map(Row::of).collect(),
+    }
 }
 
 /// `joins` is None for somebody who has to sign in again first, and is asked then. What they ticked before,
@@ -514,35 +595,20 @@ async fn join<S: Storage>(
     };
     let joins = to_join(&app, &invited, full.person(), Some(&full)).await?;
     let keeps = sent.ticked.keeps();
-    let (is_new, goes_back) = (joins.is_unseen(&keeps), sent.ticked.goes_back());
-    if is_new || goes_back {
-        // Where something is new they look at all of it again, and nothing is ticked.
-        let keeps = if goes_back { keeps } else { Keeps::default() };
-        let all = Some(&joins);
-        let page = join_page(&app, &here, named, invited, &session, all, &keeps).await?;
-        let status = if goes_back {
-            StatusCode::OK
-        } else {
-            StatusCode::CONFLICT
-        };
-        return show_as(status, &JoinPage { is_new, ..page });
+    if sent.ticked.goes_back() {
+        let is_new = joins.is_unseen(&keeps);
+        let page = join_page(&app, &here, named, invited, &session, Some(&joins), &keeps).await?;
+        return show(&JoinPage { is_new, ..page });
     }
-    let lost = joins.lost(&keeps);
-    let is_address = |one: &&Opens| matches!(one, Opens::Address { .. });
-    let loses_for_good = !app.sends_mail && lost.iter().any(is_address);
-    let stops: Vec<_> = lost.into_iter().map(Row::of).collect();
-    let makes_passkey = joins.needs_passkey(&keeps);
-    if makes_passkey || !(stops.is_empty() || sent.ticked.is_sure()) {
-        return show(&StopsPage {
-            frame: Frame::of(&here),
-            link: named,
-            invited,
-            session: sent.session,
-            fields: fields(&joins, &keeps),
-            stops,
-            makes_passkey,
-            loses_for_good,
-        });
+    if joins.is_unseen(&keeps) {
+        return look_again(&app, &here, named, invited, &session, &joins).await;
+    }
+    let loses = !joins.lost(&keeps).is_empty() && !sent.ticked.is_sure();
+    if joins.needs_passkey(&keeps) || loses {
+        let frame = Frame::of(&here);
+        return show(&stops_page(
+            &app, frame, named, invited, &session, &joins, &keeps,
+        ));
     }
     let to = match accepted(&app, link, &full, &keeps, None).await? {
         Accepted::SignedOut => return first_shows(&app, &here, SIGN_IN, link).await,

@@ -7,7 +7,7 @@ mod support;
 
 use hallkeep_core::{AppId, Mention, PendingRequest, Visitor, Waiting};
 use serde_json::json;
-use support::{BROWSER, Browser, ISSUER, POLICY, Page, SESSION, Server, link_in, run};
+use support::{BROWSER, Browser, ISSUER, POLICY, Page, SCRIPT_LOST, SESSION, Server, link_in, run};
 use time::OffsetDateTime;
 
 /// Refusal R8, for every page there is.
@@ -233,10 +233,13 @@ async fn another_site_cannot_send_our_forms() {
             assert_eq!(answer.code(), "request_from_elsewhere", "{path}");
         }
     }
+    let pages = ["/sign-out", "/sign-in", "/passkeys/new", recover.as_str()];
     for mut browser in elsewhere(&browser) {
-        let answer = browser.submit("/sign-out", format!("form={form}")).await;
-        assert_eq!(answer.status, 403);
-        assert!(answer.body.contains("This did not come from Hallkeep"));
+        for path in pages {
+            let answer = browser.submit(path, format!("form={form}")).await;
+            assert_eq!(answer.status, 403, "{path}");
+            assert!(answer.body.contains("This did not come from Hallkeep"));
+        }
     }
 
     // From our own page, and with the token of another browser or none.
@@ -256,8 +259,13 @@ async fn another_site_cannot_send_our_forms() {
                 (403, "page_out_of_date")
             );
         }
-        let answer = browser.submit("/sign-out", format!("form={token}")).await;
-        assert_eq!(answer.status, 403);
+        for path in pages {
+            let answer = browser.submit(path, format!("form={token}")).await;
+            assert_eq!(answer.status, 403, "{path}");
+        }
+    }
+    for path in pages {
+        assert_eq!(browser.submit(path, String::new()).await.status, 400);
     }
     // Without the browser's cookie there is nothing the token could belong to.
     let mut forgetful = browser.clone();
@@ -269,6 +277,109 @@ async fn another_site_cannot_send_our_forms() {
     assert_eq!(older.get("/apps").await.status, 200);
     let answer = older.submit("/sign-out", format!("form={form}")).await;
     assert_eq!(answer.status, 303);
+}
+
+fn title(page: &Page) -> &str {
+    let (_, after) = page.body.split_once("<h1>").unwrap();
+    after.split_once("</h1>").unwrap().0
+}
+
+/// The same page, which says why nothing happened, and whose button works once the script is there.
+fn is_back(page: &Page, before: &Page) {
+    assert_eq!(page.status, 200, "{}", page.body);
+    assert_eq!(title(page), title(before));
+    assert!(!before.body.contains(SCRIPT_LOST));
+    assert_eq!(page.body.matches(SCRIPT_LOST).count(), 1);
+    assert_eq!(page.header("cache-control"), "no-store");
+}
+
+/// Refusal R30. The pages of an invitation are in `invitations`.
+#[tokio::test]
+async fn a_button_that_lost_its_script_gives_the_page_back_with_what_was_typed() {
+    let server = Server::start().await;
+    let setup = server.setup_link();
+    let mut browser = server.browser();
+    let page = browser.get(&setup).await;
+    let typed = [
+        ("organization", "Northwind <img src=x>\"Dental"),
+        ("name", "Robin Vega"),
+        ("address", "robin@example"),
+    ];
+    let again = browser.press_without_script(&page, &typed).await;
+    is_back(&again, &page);
+    assert!(!again.body.contains("<img"), "{}", again.body);
+    for kept in [
+        "Northwind &#60;img src=x&#62;&#34;Dental",
+        "Robin Vega",
+        "robin@example",
+    ] {
+        let kept = format!(" value=\"{kept}\" required");
+        assert!(again.body.contains(&kept), "{kept}: {}", again.body);
+    }
+    let log = server.logged().await;
+    assert!(log.contains("method=POST route=\"/setup/{link}\""), "{log}");
+    for secret in ["Northwind", "Robin", "robin@example", "hk_setup"] {
+        assert!(!log.contains(secret), "{secret}: {log}");
+    }
+    // Pressed again, with the script.
+    let sent = json!({ "form": again.form_token(), "data": support::owner() });
+    let asked = browser.post(&format!("{setup}/start"), &sent).await;
+    assert_eq!(asked.status, 200, "{}", asked.body);
+    let over = browser
+        .submit("/setup/x", format!("form={}", page.form_token()))
+        .await;
+    assert_eq!(over.status, 404);
+
+    let (mut browser, mut passkey) = server.set_up().await;
+    let recover = link_in(&run(&server.database, &["recover-owner"]).1).unwrap();
+    let page = browser.get(&recover).await;
+    let again = browser.press_without_script(&page, &[]).await;
+    is_back(&again, &page);
+    assert!(!again.body.contains(" checked"), "{}", again.body);
+    let keep = [("old", "keep")];
+    let again = browser.press_without_script(&page, &keep).await;
+    is_back(&again, &page);
+    let kept = "value=\"keep\" checked";
+    assert!(again.body.contains(kept), "{}", again.body);
+    let form = format!("form={}", page.form_token());
+    let over = browser.submit("/recover/x", form.clone()).await;
+    assert_eq!(over.status, 404);
+
+    let page = browser.get("/passkeys/new").await;
+    let phone = [("name", "Phone")];
+    let again = browser.press_without_script(&page, &phone).await;
+    is_back(&again, &page);
+    assert!(again.body.contains(" value=\"Phone\" required"));
+
+    // Who is signed in and asked for nothing more is not asked again.
+    let on = browser.submit("/sign-in", form).await;
+    assert_eq!(on.onward(), "/");
+    let old = "UPDATE session_proofs SET proven_at = now() - interval '16 minutes'";
+    server.database.run(old).await;
+    let to = browser.press_without_script(&page, &phone).await.onward();
+    assert_eq!(to, "/sign-in?then=passkey");
+    let page = browser.get(&to).await;
+    let again = browser.press_without_script(&page, &[]).await;
+    is_back(&again, &page);
+    assert!(again.body.contains("name=\"then\" value=\"passkey\""));
+
+    let wiki = app(&server, "Wiki").await;
+    let mut guest = server.browser();
+    let id = pending(&server, &mut guest, Some(wiki)).await;
+    let page = guest.get(&format!("/sign-in?request={id}")).await;
+    let again = guest.press_without_script(&page, &[]).await;
+    is_back(&again, &page);
+    assert!(again.body.contains("Sign in to open Wiki"));
+    // It still leads to where they were going.
+    let request = format!("name=\"request\" value=\"{id}\"");
+    assert!(again.body.contains(&request), "{}", again.body);
+    let sent = json!({ "form": again.form_token(), "data": { "request": id } });
+    let asked = guest.post("/sign-in/start", &sent).await.json();
+    let used = passkey.sign(&asked["options"]);
+    let done = guest
+        .finish("/sign-in", &again.form_token(), &asked, used)
+        .await;
+    assert_eq!(done.onward(), format!("/continue?request={id}"));
 }
 
 #[tokio::test]

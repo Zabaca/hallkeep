@@ -231,6 +231,7 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         Ok(&[
             |they| they.opens("/sign-in"),
             |they| they.opens(&format!("/sign-in?request={}", Uuid::now_v7())),
+            |they| they.fills_in("/sign-in", &format!("request={}", Uuid::now_v7())),
         ]),
     ),
     (
@@ -255,7 +256,10 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
     ),
     (
         "signin \"/passkeys/new\"",
-        Ok(&[|they| they.opens("/passkeys/new")]),
+        Ok(&[
+            |they| they.opens("/passkeys/new"),
+            |they| they.fills_in("/passkeys/new", "name=Phone"),
+        ]),
     ),
     (
         "signin \"/passkeys/new/start\"",
@@ -285,6 +289,10 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         Ok(&[
             |they| they.opens(&format!("/invitation/{}", token(TokenKind::Invitation))),
             |they| they.opens(&format!("/invitation/{}", Uuid::now_v7())),
+            |they| {
+                let path = format!("/invitation/{}", token(TokenKind::Invitation));
+                they.fills_in(&path, "name=Robin")
+            },
         ]),
     ),
     (
@@ -328,7 +336,10 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
     ),
     (
         "signin \"/recover/{link}\"",
-        Ok(&[|they| they.opens(&format!("/recover/{}", token(TokenKind::Recovery)))]),
+        Ok(&[
+            |they| they.opens(&format!("/recover/{}", token(TokenKind::Recovery))),
+            |they| they.fills_in(&format!("/recover/{}", token(TokenKind::Recovery)), ""),
+        ]),
     ),
     (
         "signin \"/recover/{link}/start\"",
@@ -477,7 +488,10 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
     ),
     (
         "signin \"/setup/{link}\"",
-        Ok(&[|they| they.opens(&format!("/setup/{}", token(TokenKind::Setup)))]),
+        Ok(&[
+            |they| they.opens(&format!("/setup/{}", token(TokenKind::Setup))),
+            |they| they.fills_in(&format!("/setup/{}", token(TokenKind::Setup)), "name=Robin"),
+        ]),
     ),
     (
         "signin \"/setup/{link}/start\"",

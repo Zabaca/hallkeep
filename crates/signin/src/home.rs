@@ -21,7 +21,7 @@ use crate::problem::{Problem, WrongField};
 use crate::setup::wrong_title;
 use crate::sign_in::{Asked, Own, onward};
 use crate::site::Here;
-use crate::steps::{Answer, Sent, Step, go};
+use crate::steps::{Answer, Posted, Sent, Step, go};
 use crate::{App, Storage};
 
 /// How many of a person's organizations are asked whether they let them in, on the first page.
@@ -218,11 +218,26 @@ pub async fn passkey_page<S: Storage>(
     asked: Result<Query<Asked>, QueryRejection>,
 ) -> Result<Response, Problem> {
     let asked = Asked::of(asked);
-    match fresh(&app, &here, Own::Passkey, &asked).await? {
-        Ok(_) => show(&PasskeyPage {
-            frame: Frame::of(&here),
-            asked,
-        }),
+    passkey_shown(&app, &here, Frame::of(&here), asked, String::new()).await
+}
+
+pub async fn passkey_page_again<S: Storage>(
+    State(app): State<App<S>>,
+    Posted(here, asked, typed): Posted<Fields>,
+) -> Result<Response, Problem> {
+    let frame = Frame::without_script(&here);
+    passkey_shown(&app, &here, frame, asked, typed.name).await
+}
+
+async fn passkey_shown<S: Storage>(
+    app: &App<S>,
+    here: &Here,
+    frame: Frame,
+    asked: Asked,
+    name: String,
+) -> Result<Response, Problem> {
+    match fresh(app, here, Own::Passkey, &asked).await? {
+        Ok(_) => show(&PasskeyPage { frame, asked, name }),
         Err(show_first) => Ok(show_first),
     }
 }

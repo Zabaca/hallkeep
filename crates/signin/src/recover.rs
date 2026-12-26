@@ -157,6 +157,7 @@ fn page_of(
         name: found.name,
         needs: found.needs,
         keys: KeysShown::of(keys),
+        old: None,
         takes_password: found.takes_password && found.address.is_some(),
         opens: found.opens,
         wrong,
@@ -224,6 +225,20 @@ impl Choice {
             _ => None,
         }
     }
+}
+
+pub async fn page_again<S: Storage>(
+    State(app): State<App<S>>,
+    Part(link): Part<String>,
+    Posted(here, _, choice): Posted<Choice>,
+) -> Result<Response, Problem> {
+    let (_, found) = working(&app, &here, &link).await?;
+    let keys = keys_of(&app, &found).await?;
+    show(&RecoverPage {
+        frame: Frame::without_script(&here),
+        old: choice.keeps_old(),
+        ..page_of(&here, link, found, &keys, None)
+    })
 }
 
 pub async fn start<S: Storage>(

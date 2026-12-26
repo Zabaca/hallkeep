@@ -18,7 +18,7 @@ use webauthn_rs::prelude::PublicKeyCredential;
 use crate::pages::{Frame, SignInPage, show};
 use crate::problem::Problem;
 use crate::site::{Here, secret_value};
-use crate::steps::{Answer, Sent, Step, go};
+use crate::steps::{Answer, Nothing, Posted, Sent, Step, go};
 use crate::{App, Storage};
 
 /// A page about what someone signs in with. It asks for a sign-in from a moment ago, and they come back
@@ -256,9 +256,24 @@ pub async fn page<S: Storage>(
     Extension(here): Extension<Here>,
     asked: Result<Query<Asked>, QueryRejection>,
 ) -> Result<Response, Problem> {
-    let asked = Asked::of(asked);
-    let request = app.request(&here, asked.request.as_deref()).await?;
-    let is_in = here.session(&app).await?.is_some();
+    shown(&app, &here, Frame::of(&here), Asked::of(asked)).await
+}
+
+pub async fn page_again<S: Storage>(
+    State(app): State<App<S>>,
+    Posted(here, asked, Nothing {}): Posted<Nothing>,
+) -> Result<Response, Problem> {
+    shown(&app, &here, Frame::without_script(&here), asked).await
+}
+
+async fn shown<S: Storage>(
+    app: &App<S>,
+    here: &Here,
+    frame: Frame,
+    asked: Asked,
+) -> Result<Response, Problem> {
+    let request = app.request(here, asked.request.as_deref()).await?;
+    let is_in = here.session(app).await?.is_some();
     // Whoever is on the way to something is asked although they are signed in: it was not enough.
     if request.is_none() && asked.own().is_none() && is_in {
         return Ok(Redirect::to(&here.link("/")).into_response());
@@ -269,7 +284,7 @@ pub async fn page<S: Storage>(
     };
     let app_title = request.and_then(|(_, request)| request.app);
     show(&SignInPage {
-        frame: Frame::of(&here),
+        frame,
         app: app_title.map(|app| app.title),
         signed_out: asked.signed_out.is_some(),
         is_in,
