@@ -1056,8 +1056,8 @@ async fn an_organization_is_told_of_its_own_people_alone() {
     world.wiki.open(&world.server, &mut sam).await;
     let here = world.helper.explain(&reference);
     assert_eq!(here.commands(), [""; 0], "{}", here.said);
-    // The day alone: Sam is the only one there.
-    here.has(&["Wiki has got people in with PKCE, last on 2"]);
+    // And not when: Sam is the only one there.
+    here.has(&["Wiki has got people in with PKCE. If"]);
     not_told(&here.json.to_string());
 
     // Turned off here: who came is told nowhere, and by the person it is explained there.

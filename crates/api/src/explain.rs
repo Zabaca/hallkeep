@@ -707,9 +707,12 @@ impl<'a> Teller<'a> {
     }
 
     /// When the app got somebody in after this, which it could not have with what is wrong here.
-    fn works_since(&self, attempt: Option<&Attempted>) -> Option<Works> {
+    fn works_since(&self, attempt: Option<&Attempted>) -> Option<OffsetDateTime> {
         let since = attempt?.at;
-        self.found.works.filter(|works| works.is_after(since))
+        match self.found.works {
+            Some(Works::At(at)) if at > since => Some(at),
+            _ => None,
+        }
     }
 
     fn app(&self) -> String {
@@ -1349,7 +1352,7 @@ impl<'a> Teller<'a> {
             return elsewhere(
                 WhoFixes::AppKeeper,
                 format!(
-                    "There is nothing to change here: {app} has shown the right secret, last {}, and a new one would stop it. If {app} did send this, copy the secret into its settings once more, in each of its parts. Only if nobody has it any more does it need a new one.",
+                    "There is nothing to change here: {app} has shown the right secret{}, and a new one would stop it. If {app} did send this, copy the secret into its settings once more, in each of its parts. Only if nobody has it any more does it need a new one.",
                     when(last)
                 ),
             );
@@ -1375,7 +1378,7 @@ impl<'a> Teller<'a> {
             return elsewhere(
                 WhoFixes::AppKeeper,
                 format!(
-                    "There is nothing to change here: {app} has got people in with PKCE, last {}. If {app} did send this, turn on PKCE there again, with the method S256.",
+                    "There is nothing to change here: {app} has got people in with PKCE{}. If {app} did send this, turn on PKCE there again, with the method S256.",
                     when(last)
                 ),
             );
@@ -1441,7 +1444,7 @@ impl<'a> Teller<'a> {
             return elsewhere(
                 WhoFixes::AppKeeper,
                 format!(
-                    "{} gets people in with an address that it has here, last {}, and the one that was sent is not among those. If {app} did send it by mistake, set the address there to {}, letter for letter. Only if {app} is to be reached at the one that was sent as well, look at that twice, because whoever answers there can sign in to {app} as your people. Then {add}",
+                    "{} gets people in with an address that it has here{}, and the one that was sent is not among those. If {app} did send it by mistake, set the address there to {}, letter for letter. Only if {app} is to be reached at the one that was sent as well, look at that twice, because whoever answers there can sign in to {app} as your people. Then {add}",
                     self.the_app(),
                     when(last),
                     compared.registered
@@ -1709,7 +1712,7 @@ impl<'a> Teller<'a> {
             );
             if let Some(last) = self.found.works.filter(|_| !is_said) {
                 detail.push_str(&format!(
-                    " {} gets people in as it is set now, last {}.",
+                    " {} gets people in as it is set now{}.",
                     self.the_app(),
                     when(last)
                 ));
@@ -1930,10 +1933,11 @@ fn at(time: OffsetDateTime) -> String {
     format!("{} {hour:02}:{minute:02} UTC", time.date())
 }
 
+/// After what is said of an app that works.
 fn when(works: Works) -> String {
     match works {
-        Works::At(time) => format!("at {}", at(time)),
-        Works::On(day) => format!("on {day}"),
+        Works::At(time) => format!(", last at {}", at(time)),
+        Works::ForOthers => String::new(),
     }
 }
 

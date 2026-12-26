@@ -15,7 +15,7 @@ use hallkeep_core::{
 use serde_json::Value;
 use sqlx::Row;
 use sqlx::postgres::PgRow;
-use time::{Duration, OffsetDateTime, UtcOffset};
+use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::Store;
@@ -357,9 +357,9 @@ impl Tx<InOrganization> {
 
     /// When one of the organization's own apps last came for tokens and got them, as it is set now: what
     /// it was set to before says nothing of whether it would get them again. Somebody of any
-    /// organization that it is open to can have been the one, and no more of them than the day comes out
-    /// of here. When it was one of the organization's own on that day too, their time is told: otherwise
-    /// it would change to the day in the moment that somebody else comes.
+    /// organization that it is open to can have been the one, and no more of them than that comes out of
+    /// here. When there was one of the organization's own, it is their time that is told, also if somebody
+    /// else came later: that they did would otherwise show in the moment that they do.
     async fn works(self, app: &AppFound) -> Result<(Self, Option<Works>)> {
         if !matches!(app.state, AppState::Own(_)) {
             return Ok((self, None));
@@ -396,13 +396,8 @@ impl Tx<InOrganization> {
                 of_others = of_others.filter(|at| *at > changed.at);
             }
         }
-        let day = |at: OffsetDateTime| at.to_offset(UtcOffset::UTC).date();
-        let works = match (own, of_others.map(day)) {
-            (Some(at), Some(theirs)) if theirs > day(at) => Some(Works::On(theirs)),
-            (Some(at), _) => Some(Works::At(at)),
-            (None, theirs) => theirs.map(Works::On),
-        };
-        Ok((tx, works))
+        let works = own.map(Works::At);
+        Ok((tx, works.or(of_others.map(|_| Works::ForOthers))))
     }
 
     /// When an app last came for the tokens of a sign-in of this person to it and got them.
@@ -980,7 +975,7 @@ mod tests {
     }
 
     /// The one that an app belongs to knows that it works, whoever it was that got in, and of the others'
-    /// people not the hour. Another one, to which it is open, is told nothing of it.
+    /// people not when. Another one, to which it is open, is told nothing of it.
     #[tokio::test]
     async fn when_an_app_last_worked_is_its_owners_to_know() {
         let fixture = Fixture::create().await;
@@ -996,8 +991,9 @@ mod tests {
                 UPDATE app_sessions SET ended_at = now() WHERE app_id = '{app}'"
             ))
             .await;
-        // Midnight of one of the last days, in UTC.
-        let day = |ago| (now() - Duration::days(ago)).date().midnight().assume_utc();
+        // In whole seconds, as they are written here.
+        let start = OffsetDateTime::from_unix_timestamp(now().unix_timestamp()).unwrap();
+        let ago = |hours| start - Duration::hours(hours);
         let came = async |through: OrganizationId, at: OffsetDateTime| {
             let sql = format!(
                 "SET session_replication_role = replica;
@@ -1018,17 +1014,15 @@ mod tests {
             found.works
         };
         assert_eq!(works(a).await, None);
-        let hour = Duration::HOUR;
-        came(other, day(9) + hour * 9).await;
-        assert_eq!(works(a).await, Some(Works::On(day(9).date())));
-        // One of their own on the same day has a time, and it stays when somebody else comes later.
-        came(own, day(9) + hour * 7).await;
-        assert_eq!(works(a).await, Some(Works::At(day(9) + hour * 7)));
-        came(own, day(8) + hour * 7).await;
-        came(other, day(8) + hour * 9).await;
-        assert_eq!(works(a).await, Some(Works::At(day(8) + hour * 7)));
-        came(other, day(7) + hour * 9).await;
-        assert_eq!(works(a).await, Some(Works::On(day(7).date())));
+        came(other, ago(90)).await;
+        assert_eq!(works(a).await, Some(Works::ForOthers));
+        // One of their own has a time, and it stays when somebody else comes later.
+        came(own, ago(80)).await;
+        assert_eq!(works(a).await, Some(Works::At(ago(80))));
+        came(other, ago(30)).await;
+        assert_eq!(works(a).await, Some(Works::At(ago(80))));
+        came(own, ago(70)).await;
+        assert_eq!(works(a).await, Some(Works::At(ago(70))));
         assert_eq!(works(b).await, None);
 
         // Whether it was set in another way since is looked at by the time itself.
@@ -1042,9 +1036,11 @@ mod tests {
             );
             fixture.database.run(sql).await;
         };
-        changed(day(7) + hour * 8).await;
-        assert_eq!(works(a).await, Some(Works::On(day(7).date())));
-        changed(day(7) + hour * 10).await;
+        changed(ago(75)).await;
+        assert_eq!(works(a).await, Some(Works::At(ago(70))));
+        changed(ago(60)).await;
+        assert_eq!(works(a).await, Some(Works::ForOthers));
+        changed(ago(20)).await;
         assert_eq!(works(a).await, None);
     }
 
