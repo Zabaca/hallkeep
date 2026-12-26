@@ -115,8 +115,13 @@ impl Stranger {
     /// Presses a button of an invitation that was made up.
     fn presses(&self, button: &str) -> Asked {
         let path = format!("/invitation/{}/{button}", token(TokenKind::Invitation));
-        let body = format!("form={}&session={}", self.form, Uuid::now_v7());
-        self.sends(&path, "application/x-www-form-urlencoded", body)
+        self.presses_plainly(&path, &format!("session={}", Uuid::now_v7()))
+    }
+
+    /// Presses a button that sends a plain form.
+    fn presses_plainly(&self, path: &str, fields: &str) -> Asked {
+        let body = format!("form={}&{fields}", self.form);
+        self.sends(path, "application/x-www-form-urlencoded", body)
     }
 
     /// Answers with a passkey that is none.
@@ -221,6 +226,7 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         Ok(&[
             |they| they.opens("/sign-in"),
             |they| they.opens(&format!("/sign-in?request={}", Uuid::now_v7())),
+            |they| they.presses_plainly("/sign-in", &format!("request={}", Uuid::now_v7())),
         ]),
     ),
     (
@@ -245,7 +251,10 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
     ),
     (
         "signin \"/passkeys/new\"",
-        Ok(&[|they| they.opens("/passkeys/new")]),
+        Ok(&[
+            |they| they.opens("/passkeys/new"),
+            |they| they.presses_plainly("/passkeys/new", "name=Phone"),
+        ]),
     ),
     (
         "signin \"/passkeys/new/start\"",
@@ -264,6 +273,10 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         Ok(&[
             |they| they.opens(&format!("/invitation/{}", token(TokenKind::Invitation))),
             |they| they.opens(&format!("/invitation/{}", Uuid::now_v7())),
+            |they| {
+                let path = format!("/invitation/{}", token(TokenKind::Invitation));
+                they.presses_plainly(&path, "name=Robin")
+            },
         ]),
     ),
     (
@@ -293,7 +306,10 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
     ),
     (
         "signin \"/recover/{link}\"",
-        Ok(&[|they| they.opens(&format!("/recover/{}", token(TokenKind::Recovery)))]),
+        Ok(&[
+            |they| they.opens(&format!("/recover/{}", token(TokenKind::Recovery))),
+            |they| they.presses_plainly(&format!("/recover/{}", token(TokenKind::Recovery)), ""),
+        ]),
     ),
     (
         "signin \"/recover/{link}/start\"",
@@ -311,7 +327,12 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
     ),
     (
         "signin \"/setup/{link}\"",
-        Ok(&[|they| they.opens(&format!("/setup/{}", token(TokenKind::Setup)))]),
+        Ok(&[
+            |they| they.opens(&format!("/setup/{}", token(TokenKind::Setup))),
+            |they| {
+                they.presses_plainly(&format!("/setup/{}", token(TokenKind::Setup)), "name=Robin")
+            },
+        ]),
     ),
     (
         "signin \"/setup/{link}/start\"",

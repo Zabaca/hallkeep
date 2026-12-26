@@ -281,8 +281,19 @@ code {
   background: var(--in-accent);
   color: var(--on-accent);
 }
-.f ~ .trouble {
+.f ~ .trouble,
+.f ~ noscript .trouble,
+p ~ .trouble,
+p ~ noscript .trouble,
+.trouble:not([hidden]) + noscript .trouble {
   margin-top: var(--space-5);
+}
+noscript .trouble {
+  margin-bottom: var(--space-5);
+}
+/* Without JavaScript only that is said. With it, what is in a noscript is text and no element. */
+.trouble:has(+ noscript .trouble) {
+  display: none;
 }
 .trouble b {
   display: block;
