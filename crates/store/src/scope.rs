@@ -8,10 +8,12 @@
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
-use hallkeep_core::{Acting, AppId, Has, NotAllowed, OrganizationId, PersonId, SessionId, Word};
+use hallkeep_core::{
+    Acting, Actor, Event, Has, NotAllowed, OrganizationId, PersonId, PlanFailure, SessionId, Word,
+};
 use sqlx::postgres::PgArguments;
 use sqlx::query::QueryScalar;
 use sqlx::{AssertSqlSafe, Executor, PgConnection, Postgres, Row, Transaction};
@@ -21,6 +23,7 @@ use uuid::Uuid;
 use crate::error::{Error, Result};
 use crate::means::has;
 use crate::sessions::{not_disabled, still_open};
+use crate::setup::PATIENCE;
 use crate::turns::{Caller, Turn, Turns};
 use crate::{Lane, Store};
 
@@ -54,6 +57,16 @@ impl Limits {
         statement: Duration::from_secs(1),
     };
 }
+
+/// How long a plan goes on while someone waits for it who takes something away...
+const PLAN_ALONE: Duration = Duration::from_millis(500);
+/// ...and how long at most. In another copy of the program nobody sees who waits here, and whoever does
+/// there has this and a little more.
+const PLAN_LONGEST: Duration = Duration::from_secs(8);
+const LOOKS_WHO_WAITS: Duration = Duration::from_millis(20);
+/// How many rows one statement of a plan writes. The database ends a statement before it hears that
+/// whoever sent it has given up.
+pub(crate) const ROWS_AT_ONCE: usize = 1000;
 
 /// The rows of one organization.
 #[derive(Clone, Copy, Debug)]
@@ -232,6 +245,8 @@ pub struct Tx<S> {
     pub(crate) word: Word,
     /// As in [`Store`].
     pub(crate) sends_mail: bool,
+    /// What a plan did so far. It is written down in the end: see [`Tx::record`].
+    pub(crate) entries: Vec<(Actor, Event)>,
 }
 
 /// Counts as an open transaction until it is dropped.
@@ -284,6 +299,7 @@ impl<S> Tx<S> {
             by: self.by,
             word: self.word,
             sends_mail: self.sends_mail,
+            entries: self.entries,
         }
     }
 
@@ -297,6 +313,7 @@ impl<S> Tx<S> {
             by: self.by,
             word: self.word,
             sends_mail: self.sends_mail,
+            entries: self.entries,
         })
     }
 
@@ -529,12 +546,9 @@ impl Store {
         W: Fn(Tx<InOrganization>) -> F,
         F: Future<Output = Result<(Tx<E>, T)>>,
     {
+        self.leave_line();
         let now = Instant::now();
-        let mut turn = self
-            .turns
-            .wait(id.as_uuid(), end, now + self.patience / 2)
-            .await?;
-        turn.begin(&self.changing);
+        let turn = self.turn_to_change(id, end, now).await?;
         let limits = end.map_or(Limits::CHANGE, |_| Limits::USUAL);
         let store = self.over(&self.changing, limits);
         let deadline = now + self.patience;
@@ -543,6 +557,68 @@ impl Store {
         let scope = InOrganization(id);
         let done = store.run_until(deadline, goes_on, Mode::Changes, scope, work);
         let done = done.await;
+        turn.done();
+        done
+    }
+
+    async fn turn_to_change(
+        &self,
+        id: OrganizationId,
+        end: Option<Caller>,
+        now: Instant,
+    ) -> Result<Turn> {
+        let until = now + self.patience / 2;
+        let mut turn = self.turns.wait(id.as_uuid(), end, until).await?;
+        turn.begin(&self.changing);
+        Ok(turn)
+    }
+
+    /// A plan. It does many things, so it is given up when someone waits for it who takes one thing away,
+    /// such as the key that it is applied with. Nothing of it is done then, and it can be applied again.
+    pub(crate) async fn plan_in<T, W, F>(&self, by: &Acting, takes_away: bool, work: W) -> Result<T>
+    where
+        W: Fn(Tx<InOrganization>) -> F,
+        F: Future<Output = Result<(Tx<InOrganization>, T)>>,
+    {
+        let now = Instant::now();
+        let (id, caller) = (by.organization(), takes_away.then(|| Caller::of_plan(by)));
+        let turn = self.turn_to_change(id, caller, now).await?;
+        let store = self.over(&self.changing, Limits::CHANGE);
+        // Another try waits for nobody longer than the first would: `makes_room` ends both.
+        let (deadline, goes_on) = (now + self.patience, || true);
+        // Once it is being saved, nobody could say any more whether it was.
+        let is_saved = AtomicBool::new(false);
+        let work = |tx| {
+            is_saved.store(false, Ordering::Relaxed);
+            let working = work(tx);
+            let is_saved = &is_saved;
+            async move {
+                let done = working.await?;
+                is_saved.store(true, Ordering::Relaxed);
+                Ok(done)
+            }
+        };
+        let done = store.run_until(deadline, goes_on, Mode::Changes, InOrganization(id), work);
+        let makes_room = async {
+            let began = Instant::now();
+            loop {
+                sleep(LOOKS_WHO_WAITS).await;
+                if is_saved.load(Ordering::Relaxed) {
+                    continue;
+                }
+                if began.elapsed() >= PLAN_LONGEST {
+                    return PlanFailure::TooLong.into();
+                }
+                if began.elapsed() >= PLAN_ALONE && turn.holds_up_a_single_end() {
+                    return Error::Busy;
+                }
+            }
+        };
+        let done = tokio::select! {
+            done = done => done,
+            // Without `done`, whoever is next waits until the connection of this one is let go of.
+            why = makes_room => return Err(why),
+        };
         turn.done();
         done
     }
@@ -564,15 +640,29 @@ impl Store {
     /// What an app asks with its secret about someone waits in the line of that app, whoever it is about:
     /// see [`Connections::asked_by`](hallkeep_core::Connections::asked_by). Otherwise one app could keep
     /// a person out of the apps of others.
+    ///
+    /// All who use an app wait in that one line, so it is waited in for longer still. A person's is never
+    /// waited in for longer than the API has for an answer.
+    ///
+    /// A request that keeps its turn has it already in its second step.
     pub(crate) async fn for_person(
         &self,
         person: PersonId,
         browser: Caller,
     ) -> Result<(Self, Turn)> {
-        let until = Instant::now() + self.patience * 2;
-        let line = self.asked_by.map_or(person.as_uuid(), AppId::as_uuid);
-        let turn = self.people.wait(line, Some(browser), until);
-        let (mut turn, lane) = (turn.await?, self.own_lane());
+        let (line, wait) = match self.asked_by {
+            Some(app) => (app.as_uuid(), self.patience * 4),
+            None => (person.as_uuid(), (self.patience * 2).min(PATIENCE)),
+        };
+        let mut turn = match self.kept.as_ref().and_then(|kept| kept.take(line)) {
+            Some(turn) => turn,
+            None => {
+                let until = Instant::now() + wait;
+                self.people.wait(line, Some(browser), until).await?
+            }
+        };
+        turn.keep_in(self.kept.as_ref());
+        let lane = self.own_lane();
         turn.begin(&lane);
         Ok((self.over(&lane, self.limits), turn))
     }
@@ -585,6 +675,13 @@ impl Store {
             .await
     }
 
+    /// Before waiting in another line, so that nobody waits for someone who waits.
+    fn leave_line(&self) {
+        if let Some(kept) = &self.kept {
+            kept.give_back();
+        }
+    }
+
     async fn turn(
         &self,
         turns: &Arc<Turns>,
@@ -593,6 +690,7 @@ impl Store {
         lane: &Lane,
         limits: Limits,
     ) -> Result<(Self, Turn)> {
+        self.leave_line();
         let until = Instant::now() + self.patience / 2;
         let mut turn = turns.wait(id, caller, until).await?;
         turn.begin(lane);
@@ -684,6 +782,7 @@ impl Store {
             by: None,
             word: Word::default(),
             sends_mail: self.sends_mail,
+            entries: Vec::new(),
         })
     }
 }

@@ -234,7 +234,20 @@ pub struct SessionRow {
     /// The longest the person was away since this session began, up to `last_seen_at`. Without it,
     /// coming back to one organization after hours would hide those hours from a stricter one.
     pub idle: Duration,
+    /// Where they were also seen in the apps of an organization, at most one for each.
+    pub seen_in: Vec<SeenRow>,
     pub proofs: Vec<ProofRow>,
+}
+
+/// When someone was there as far as one organization is concerned, which sees them in its apps behind a
+/// front check. Hallkeep's own pages count here too, and nothing of any other organization's does:
+/// otherwise one could keep alive what another's rules end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeenRow {
+    pub organization: OrganizationId,
+    pub last_seen_at: OffsetDateTime,
+    /// As in [`SessionRow::idle`].
+    pub idle: Duration,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -246,6 +259,9 @@ pub struct ProofRow {
     /// The longest the person was away between the proof and the beginning of this session, which
     /// can have replaced the one it was proven in.
     pub idle: Duration,
+    /// The same as far as an organization is concerned that saw them in its apps meanwhile, at most one
+    /// for each: see [`SeenRow`].
+    pub idle_by: Vec<(OrganizationId, Duration)>,
 }
 
 /// A sign-in to an app as it is stored. It outlasts the session it was made in, whose proofs go when
@@ -348,20 +364,54 @@ impl SessionRow {
         now - self.last_seen_at >= Self::NOTED_EVERY
     }
 
+    /// The same for one organization, where each request to its apps is seen: when they were last seen, if
+    /// that is so long ago. With a limit of a minute, noting it once a minute would be too late each time,
+    /// however busy someone is.
+    pub(crate) fn to_be_noted_for(
+        &self,
+        organization: OrganizationId,
+        rules: &Rules,
+        now: OffsetDateTime,
+    ) -> Option<OffsetDateTime> {
+        let (last_seen_at, _) = self.seen(Some(organization));
+        let every = Self::NOTED_EVERY.min(rules.idle() / 2);
+        (now - last_seen_at >= every).then_some(last_seen_at)
+    }
+
     pub(crate) fn is_over(&self, now: OffsetDateTime) -> bool {
         self.revoked_at.is_some() || self.expires_at <= now
     }
 
-    fn idle_at(&self, now: OffsetDateTime) -> Duration {
-        self.idle.max(now - self.last_seen_at)
+    /// When they were last seen, and the longest that they were away before. Without an organization, or
+    /// where it has not seen them in its apps, that is at Hallkeep itself.
+    fn seen(&self, by: Option<OrganizationId>) -> (OffsetDateTime, Duration) {
+        let mut seen_in = self.seen_in.iter();
+        let there = seen_in.find(|row| Some(row.organization) == by);
+        there.map_or((self.last_seen_at, self.idle), |row| {
+            (row.last_seen_at, row.idle)
+        })
     }
 
-    /// What was proven recently enough for these rules, by whichever way.
-    fn fresh(&self, rules: &Rules, now: OffsetDateTime) -> Vec<&ProofRow> {
-        let idle = self.idle_at(now);
+    fn idle_at(&self, by: Option<OrganizationId>, now: OffsetDateTime) -> Duration {
+        let (last_seen_at, idle) = self.seen(by);
+        idle.max(now - last_seen_at)
+    }
+
+    /// What was proven recently enough for these rules, by whichever way. They are those of the
+    /// organization, if there is one.
+    fn fresh(
+        &self,
+        organization: Option<OrganizationId>,
+        rules: &Rules,
+        now: OffsetDateTime,
+    ) -> Vec<&ProofRow> {
+        let idle = self.idle_at(organization, now);
         self.proofs
             .iter()
-            .filter(|proof| now - proof.at < rules.longest() && proof.idle.max(idle) < rules.idle())
+            .filter(|proof| {
+                let away = proof.idle_by(organization).max(idle);
+                now - proof.at < rules.longest() && away < rules.idle()
+            })
             .collect()
     }
 
@@ -372,19 +422,19 @@ impl SessionRow {
     /// by the outside login of one would last as long as another one allows, and tell of it. Rules
     /// that nobody can meet close their own organization, and not the person's own page.
     pub fn is_open(&self, belongs_to: &[RulesRow], now: OffsetDateTime) -> bool {
-        let signed_in = |rules: &Rules, counts: &dyn Fn(Proven) -> bool| {
-            let mut fresh = self.fresh(rules, now).into_iter();
+        let signed_in = |organization, rules: &Rules, counts: &dyn Fn(Proven) -> bool| {
+            let mut fresh = self.fresh(organization, rules, now).into_iter();
             fresh.any(|proof| proof.is_sign_in() && counts(proof.proven))
         };
         !self.is_over(now)
             && self.person_disabled_at.is_none()
             && if belongs_to.is_empty() {
-                signed_in(&Rules::default(), &Proven::is_own)
+                signed_in(None, &Rules::default(), &Proven::is_own)
             } else {
                 belongs_to.iter().any(|row| {
-                    signed_in(&row.rules.or_usual(), &|proven| {
-                        proven.counts_for(row.organization)
-                    })
+                    let organization = row.organization;
+                    let counts = |proven: Proven| proven.counts_for(organization);
+                    signed_in(Some(organization), &row.rules.or_usual(), &counts)
                 })
             }
     }
@@ -415,7 +465,7 @@ impl SessionRow {
     /// [`Has::two_of_theirs`]. Not where its rules cannot be read, since nobody knows what it takes.
     pub(crate) fn fully_signed_in(
         &self,
-        rules: &[Rules],
+        belongs_to: &[RulesRow],
         has: &Has,
         now: OffsetDateTime,
     ) -> Result<OffsetDateTime, Missing> {
@@ -423,13 +473,14 @@ impl SessionRow {
             return Err(Missing::AnotherWay);
         }
         let mut since = now;
-        for asked in asked_of_own(rules) {
+        for (organization, asked) in asked_of_own(belongs_to) {
             let rules = Rules {
                 second_step: asked.second_step || has.second_step,
                 unread: false,
                 ..asked
             };
-            let fresh: Vec<_> = self.fresh(&rules, now).into_iter().cloned().collect();
+            let fresh = self.fresh(organization, &rules, now);
+            let fresh: Vec<_> = fresh.into_iter().cloned().collect();
             let shown = match counted(fresh.clone(), Proven::is_own, &rules) {
                 Ok(counted) => counted.since,
                 Err(missing) if asked.unread || has.can_meet(&rules) => return Err(missing),
@@ -447,12 +498,14 @@ impl SessionRow {
         rules: &Rules,
         now: OffsetDateTime,
     ) -> Result<Counted, Missing> {
-        let fresh = self.fresh(rules, now).into_iter().cloned().collect();
+        let fresh = self.fresh(Some(organization), rules, now);
+        let fresh = fresh.into_iter().cloned().collect();
         counted(fresh, |proven| proven.counts_for(organization), rules)
     }
 
     /// The proofs of the session that takes this one's place when something more was proven. Each
-    /// takes along how long the person had been away, so that a new proof makes no old one younger.
+    /// takes along how long the person had been away, so that a new proof makes no old one younger. An
+    /// organization that saw them in its apps knows better how long that was, and only it goes by that.
     /// An outside login of an organization they have left stays behind.
     pub fn stepped_up(
         &self,
@@ -460,14 +513,27 @@ impl SessionRow {
         belongs_to: &[RulesRow],
         now: OffsetDateTime,
     ) -> Vec<ProofRow> {
-        let idle = self.idle_at(now);
+        let idle = self.idle_at(None, now);
+        let idle_by = |proof: &ProofRow| {
+            let of = belongs_to.iter().map(|row| row.organization);
+            let seen = of.filter(|of| {
+                let mut before = proof.idle_by.iter();
+                self.seen_in.iter().any(|row| row.organization == *of)
+                    || before.any(|(by, _)| by == of)
+            });
+            let away = |of| proof.idle_by(Some(of)).max(self.idle_at(Some(of), now));
+            seen.map(|of| (of, away(of))).collect()
+        };
         let mut proofs: Vec<_> = self
             .proofs
             .iter()
             .filter(|proof| proof.proven != new.proven && proof.proven.counts_in(belongs_to))
             .map(|proof| ProofRow {
+                proven: proof.proven,
+                passkey: proof.passkey,
+                at: proof.at,
                 idle: proof.idle.max(idle),
-                ..proof.clone()
+                idle_by: idle_by(proof),
             })
             .collect();
         proofs.push(new);
@@ -554,7 +620,14 @@ impl ProofRow {
             passkey: None,
             at: now,
             idle: Duration::ZERO,
+            idle_by: Vec::new(),
         }
+    }
+
+    fn idle_by(&self, organization: Option<OrganizationId>) -> Duration {
+        let mut idle_by = self.idle_by.iter();
+        let there = idle_by.find(|(by, _)| Some(*by) == organization);
+        there.map_or(self.idle, |(_, idle)| *idle)
     }
 
     fn is_sign_in(&self) -> bool {
@@ -613,6 +686,7 @@ mod tests {
             expires_at: NOW + HOUR,
             last_seen_at: NOW - HOUR,
             idle: Duration::ZERO,
+            seen_in: Vec::new(),
             proofs: proven
                 .iter()
                 .map(|proven| ProofRow::new(*proven, NOW - HOUR))
@@ -831,16 +905,81 @@ mod tests {
         }
     }
 
+    /// Refusal R22: what one organization sees of someone in its apps says nothing to another.
+    #[test]
+    fn work_in_an_organizations_apps_counts_there_and_nowhere_else() {
+        let quarter = Rules {
+            idle_minutes: 15,
+            ..Rules::default()
+        };
+        let [at_work, elsewhere] = [(); 2].map(|()| belongs_to(quarter.clone()));
+        let seen = |last_seen_at, idle| SeenRow {
+            organization: at_work.organization,
+            last_seen_at,
+            idle,
+        };
+        let is_enough = |session: &SessionRow, row: &RulesRow| {
+            let enough = session
+                .proofs_for(row.organization, &row.rules, NOW)
+                .is_ok();
+            let alone = std::slice::from_ref(row);
+            assert_eq!(session.is_open(alone, NOW), enough);
+            assert_eq!(session.fully_signed_in(alone, &ALL, NOW).is_ok(), enough);
+            enough
+        };
+        // An hour since Hallkeep's own page, and at work until now.
+        let mut session = session(&[PASSKEY]);
+        assert!(!is_enough(&session, &at_work) && !is_enough(&session, &elsewhere));
+        session.seen_in = vec![seen(NOW, 14 * Duration::MINUTE)];
+        assert!(is_enough(&session, &at_work) && !is_enough(&session, &elsewhere));
+        let both = [at_work.clone(), elsewhere.clone()];
+        assert!(session.is_open(&both, NOW));
+        assert_eq!(
+            session.fully_signed_in(&both, &ALL, NOW),
+            Err(Missing::SignIn)
+        );
+        // A new session, and one after that, take along what each of them knows. What is proven now is new
+        // to both.
+        let next = |session: &SessionRow, proven, belongs_to: &[RulesRow]| SessionRow {
+            last_seen_at: NOW,
+            idle: Duration::ZERO,
+            seen_in: Vec::new(),
+            proofs: session.stepped_up(ProofRow::new(proven, NOW), belongs_to, NOW),
+            ..session.clone()
+        };
+        let once = next(&session, TOTP, &both);
+        let twice = next(&once, PASSWORD, &both);
+        assert!(is_enough(&once, &at_work) && !is_enough(&once, &elsewhere));
+        assert!(is_enough(&twice, &at_work) && is_enough(&twice, &elsewhere));
+        for stepped_up in [&once, &twice] {
+            let old = &stepped_up.proofs[0];
+            let by = vec![(at_work.organization, 14 * Duration::MINUTE)];
+            assert_eq!((old.idle, &old.idle_by), (HOUR, &by));
+        }
+        // What was over stays over, also when they left meanwhile and are back.
+        let left = next(&once, TOTP, std::slice::from_ref(&elsewhere));
+        assert!(!is_enough(&next(&left, TOTP, &both), &at_work));
+        let mut over = session.clone();
+        over.seen_in = vec![seen(NOW - 15 * Duration::MINUTE, Duration::ZERO)];
+        let over = next(&over, TOTP, &both);
+        assert!(!is_enough(&over, &at_work));
+        assert!(!is_enough(&next(&over, TOTP, &both), &at_work));
+        assert!(is_enough(&next(&over, PASSKEY, &both), &at_work));
+
+        // The other way round too: Hallkeep's page hides no time that the organization knows of.
+        session.last_seen_at = NOW;
+        session.seen_in = vec![seen(NOW, 15 * Duration::MINUTE)];
+        assert!(!is_enough(&session, &at_work) && is_enough(&session, &elsewhere));
+    }
+
     #[test]
     fn a_new_proof_makes_no_old_one_younger() {
         let mut old = session(&[PASSKEY, PASSWORD]);
         old.idle = 3 * HOUR;
         old.proofs[1].idle = 5 * HOUR;
         let proof = |proven, at, idle| ProofRow {
-            proven,
-            passkey: None,
-            at,
             idle,
+            ..ProofRow::new(proven, at)
         };
         let before = NOW - HOUR;
         assert_eq!(
@@ -1038,14 +1177,17 @@ mod tests {
                 Some(Missing::SecondStep),
             ),
         ] {
-            let answer = session(&proven).fully_signed_in(&rules, &ALL, NOW);
-            assert_eq!(answer.err(), expected, "{proven:?} for {rules:?}");
+            let belongs_to: Vec<_> = rules.into_iter().map(belongs_to).collect();
+            let answer = session(&proven).fully_signed_in(&belongs_to, &ALL, NOW);
+            assert_eq!(answer.err(), expected, "{proven:?} for {belongs_to:?}");
         }
         // The oldest that was needed counts.
         let mut both = session(&[PASSWORD, PASSKEY]);
         both.proofs[1].at = NOW;
-        assert_eq!(both.fully_signed_in(&[usual()], &ALL, NOW), Ok(NOW));
-        let since = both.fully_signed_in(&[usual(), alone()], &ALL, NOW);
+        let [usual, alone] = [usual(), alone()].map(belongs_to);
+        let since = both.fully_signed_in(std::slice::from_ref(&usual), &ALL, NOW);
+        assert_eq!(since, Ok(NOW));
+        let since = both.fully_signed_in(&[usual, alone], &ALL, NOW);
         assert_eq!(since, Ok(NOW - HOUR));
     }
 
@@ -1137,23 +1279,25 @@ mod tests {
                 Some(Missing::AnotherWay),
             ),
         ] {
-            let rules: Vec<_> = rules.into_iter().cloned().collect();
-            let answer = session(&proven).fully_signed_in(&rules, &has, NOW);
-            assert_eq!(answer.err(), expected, "{proven:?} {has:?} {rules:?}");
+            let rules = rules.into_iter().cloned();
+            let belongs_to: Vec<_> = rules.map(belongs_to).collect();
+            let answer = session(&proven).fully_signed_in(&belongs_to, &has, NOW);
+            assert_eq!(answer.err(), expected, "{proven:?} {has:?} {belongs_to:?}");
         }
         let mut known = session(&[PASSWORD]);
         known.proofs[0].at = NOW - 14 * Duration::MINUTE;
-        let shown = known.fully_signed_in(std::slice::from_ref(&passkeys), &just_set, NOW);
+        let theirs = [belongs_to(passkeys.clone())];
+        let shown = known.fully_signed_in(&theirs, &just_set, NOW);
         assert_eq!(shown, Ok(known.proofs[0].at));
         // Not with what is too old for that organization.
         let mut old = session(&[PASSWORD, EMAIL_CODE]);
         old.proofs[0].at = NOW - 8 * 24 * HOUR;
-        let refused = old.fully_signed_in(std::slice::from_ref(&passkeys), &password, NOW);
+        let refused = old.fully_signed_in(&theirs, &password, NOW);
         assert_eq!(refused, Err(Missing::Method(passkeys.methods)));
         for proof in &mut old.proofs {
             proof.at = NOW - 8 * 24 * HOUR;
         }
-        let refused = old.fully_signed_in(&[passwords], &password, NOW);
+        let refused = old.fully_signed_in(&[belongs_to(passwords)], &password, NOW);
         assert_eq!(refused, Err(Missing::SignIn));
     }
 
@@ -1187,5 +1331,26 @@ mod tests {
         };
         assert!(!session.is_to_be_noted(NOW + Duration::seconds(59)));
         assert!(session.is_to_be_noted(NOW + Duration::minutes(1)));
+        let [here, elsewhere] = [(); 2].map(|()| OrganizationId::new());
+        let session = SessionRow {
+            last_seen_at: NOW - HOUR,
+            seen_in: vec![SeenRow {
+                organization: here,
+                last_seen_at: NOW,
+                idle: Duration::ZERO,
+            }],
+            ..session
+        };
+        for (idle_minutes, seconds) in [(1, 30), (2, 60), (15, 60), (1440, 60)] {
+            let rules = Rules {
+                idle_minutes,
+                ..Rules::default()
+            };
+            let noted =
+                |of, seconds| session.to_be_noted_for(of, &rules, NOW + Duration::seconds(seconds));
+            assert_eq!(noted(here, seconds - 1), None);
+            assert_eq!(noted(here, seconds), Some(NOW));
+            assert_eq!(noted(elsewhere, 0), Some(NOW - HOUR));
+        }
     }
 }

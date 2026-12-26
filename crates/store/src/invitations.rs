@@ -10,8 +10,8 @@ use hallkeep_core::{
     Member, MemberChange, MembershipId, Mention, Named, NewInvitation, NewLink, NewMeans,
     NewPasskey, NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE,
     OWN_SERVER_GONE, Once, Opens, OrganizationId, Page, Permission, PersonId, Place, ProofRow,
-    Role, SENT_AGAIN_AFTER, Sending, SessionId, Thing, Through, ToJoin, may_invite, still_invites,
-    within_makers,
+    Role, SENT_AGAIN_AFTER, Sending, SessionId, Thing, Through, ToJoin, highest, may_invite,
+    still_invites, within_makers,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -25,7 +25,6 @@ use crate::error::{Error, Result, Taken};
 use crate::keys::made_by;
 use crate::manage::{before, listed, missing, role_in, rows_of};
 use crate::organization::expected;
-use crate::roles::highest;
 use crate::scope::{AsPerson, InOrganization, Joining, System, Tx};
 use crate::sessions::hold;
 use crate::tokens::Ended;
@@ -92,7 +91,7 @@ impl Invitations for Store {
                 let found = tx.invitation(InvitationId::from_uuid(id), now).await;
                 return Ok((tx, before(found)?));
             }
-            may_invite(own.role(), new.role, !new.groups.is_empty())?;
+            may_invite(own.role(), new.role)?;
             let mut groups = Vec::with_capacity(new.groups.len());
             for group in &new.groups {
                 groups.push(tx.group(group).await?.id);
@@ -120,7 +119,7 @@ impl Invitations for Store {
     ) -> Result<Invitation> {
         self.take_away(by, Permission::ManagePeople, |mut tx, own| async move {
             let was = tx.invitation(id, now).await?;
-            may_invite(own.role(), was.role, !was.groups.is_empty())?;
+            may_invite(own.role(), was.role)?;
             tx.end_one(by, &was, now).await?;
             let groups: Vec<_> = was.groups.iter().map(|group| group.id).collect();
             let to = To {
@@ -175,14 +174,22 @@ impl Invitations for Store {
             if changes.is_empty() {
                 return Ok((tx, was));
             }
+            let (person, agent) = match by.actor() {
+                Actor::Person(id) => (Some(id.as_uuid()), None),
+                Actor::Agent(id) => (None, Some(id.as_uuid())),
+                Actor::Operator | Actor::System => (None, None),
+            };
             sqlx::query(
-                "UPDATE memberships SET name = $3, address = $4, version = version + 1
+                "UPDATE memberships SET name = $3, address = $4, version = version + 1,
+                    changed_at = clock_timestamp(), changed_by_membership = $5, changed_by_agent = $6
                 WHERE organization_id = $1 AND id = $2",
             )
             .bind(tx.organization())
             .bind(id.as_uuid())
             .bind(&becomes.name)
             .bind(&becomes.address)
+            .bind(person)
+            .bind(agent)
             .execute(tx.connection())
             .await?;
             let member = Named {
@@ -227,13 +234,7 @@ impl Invitations for Store {
     }
 
     async fn invited(&self, link: [u8; 32], now: OffsetDateTime) -> Result<Option<Invited>> {
-        // Anyone can make one up.
-        let found = self.together(
-            |store| &store.pages.invitations,
-            link,
-            Self::find_invitations,
-        );
-        let found = found.await?;
+        let found = self.said_by(link).await?;
         Ok(found.filter(|invited| now < invited.expires_at))
     }
 
@@ -260,7 +261,7 @@ impl Invitations for Store {
         new: &NewPerson,
         now: OffsetDateTime,
     ) -> Result<Accepted> {
-        let Some(invited) = self.invited(link, now).await? else {
+        let Some(invited) = self.said_by(link).await? else {
             return Ok(Accepted::LinkOver);
         };
         let id = invited.organization;
@@ -312,7 +313,7 @@ impl Invitations for Store {
         passkey: Option<&NewPasskey>,
         now: OffsetDateTime,
     ) -> Result<Accepted> {
-        let Some(invited) = self.invited(link, now).await? else {
+        let Some(invited) = self.said_by(link).await? else {
             return Ok(Accepted::LinkOver);
         };
         let (id, person) = (invited.organization, by.person());
@@ -369,7 +370,7 @@ impl Invitations for Store {
             let mut joining = own.joining(id, person).await?;
             let membership = match place {
                 Some((id, _)) => {
-                    joining.begin_again(id, &name, &used.address).await?;
+                    joining.begin_again(id, &name, &used).await?;
                     id
                 }
                 None => joining.join_as(&name, &used.address).await?,
@@ -407,6 +408,9 @@ struct Used {
     by_mail: bool,
     letter: Option<JobId>,
     created_at: OffsetDateTime,
+    /// Whoever wrote the address. Neither when that was whoever runs the machine.
+    by_member: Option<Uuid>,
+    by_agent: Option<Uuid>,
 }
 
 /// Who invited, as their row says it.
@@ -548,7 +552,17 @@ impl Store {
         .await
     }
 
-    /// What the links that work say.
+    /// What a link says, also one whose time is over. Anyone can make one up.
+    async fn said_by(&self, link: [u8; 32]) -> Result<Option<Invited>> {
+        let found = self.together(
+            |store| &store.pages.invitations,
+            link,
+            Self::find_invitations,
+        );
+        found.await
+    }
+
+    /// What the links that were not used or ended say.
     async fn find_invitations(self, links: Vec<[u8; 32]>) -> Result<HashMap<[u8; 32], Invited>> {
         let links: &Vec<&[u8]> = &links.iter().map(|link| &link[..]).collect();
         self.system(System::FindInvitation, |mut tx| async move {
@@ -674,7 +688,7 @@ impl Tx<InOrganization> {
             }
         };
         let by = of_maker.role_for(one.created_at);
-        if !still_invites(by, one.role, !one.groups.is_empty()) {
+        if !still_invites(by, one.role) {
             one.state = InvitationState::Suspended;
         }
         Ok(one)
@@ -1043,9 +1057,7 @@ impl Tx<InOrganization> {
         let row = sqlx::query(
             "SELECT i.id, i.address::text, i.name::text, r.key::text AS role, i.by_mail,
                 i.letter_id, i.created_at, i.expires_at, i.made_by_membership, i.made_by_agent,
-                i.made_with, EXISTS (SELECT FROM invitation_groups n
-                    WHERE n.organization_id = i.organization_id AND n.invitation_id = i.id)
-                    AS has_groups
+                i.made_with
             FROM invitations i
             JOIN roles r ON r.organization_id = i.organization_id AND r.id = i.role_id
             WHERE i.organization_id = $1 AND i.token_hash = $2 AND i.used_at IS NULL
@@ -1068,10 +1080,12 @@ impl Tx<InOrganization> {
                 .try_get::<Option<Uuid>, _>("letter_id")?
                 .map(JobId::from_uuid),
             created_at: row.try_get("created_at")?,
+            by_member: row.try_get("made_by_membership")?,
+            by_agent: row.try_get("made_by_agent")?,
         };
         let by = self.stands(MadeBy::of(&row)?).await?;
         let by = by.role_for(used.created_at);
-        let found = if still_invites(by, used.role, row.try_get("has_groups")?) {
+        let found = if still_invites(by, used.role) {
             Some((used, row.try_get("expires_at")?))
         } else {
             None
@@ -1417,19 +1431,23 @@ impl Tx<Joining> {
     }
 
     /// Begins one that has ended again. The database emptied it when it ended, so nothing is given back
-    /// here, nor what another system knew them by. The apps know them by the same id as before.
-    async fn begin_again(&mut self, id: MembershipId, name: &str, address: &str) -> Result<()> {
+    /// here, nor what another system knew them by. The apps know them by the same id as before. Whoever
+    /// invited them wrote the address that they are shown with now.
+    async fn begin_again(&mut self, id: MembershipId, name: &str, used: &Used) -> Result<()> {
         let (organization, person) = self.both();
         sqlx::query(
             "UPDATE memberships SET ended_at = NULL, external_id = NULL, name = $4, address = $5,
-                version = version + 1
+                version = version + 1, changed_at = clock_timestamp(),
+                changed_by_membership = $6, changed_by_agent = $7
             WHERE organization_id = $1 AND person_id = $2 AND id = $3",
         )
         .bind(organization)
         .bind(person)
         .bind(id.as_uuid())
         .bind(name)
-        .bind(address)
+        .bind(&used.address)
+        .bind(used.by_member)
+        .bind(used.by_agent)
         .execute(self.connection())
         .await?;
         Ok(())
@@ -1777,11 +1795,12 @@ mod tests {
         over(hash(2), now(), "sent again").await;
         assert!(store.invited(hash(3), now()).await.unwrap().is_some());
 
-        let late = now() + INVITATION_LASTS;
+        // To the very moment that it says.
+        let late = second.expires_at;
         over(hash(3), late, "expired").await;
         let is = store.invitation(&by, second.id, late).await.unwrap();
         assert_eq!(is.state, InvitationState::Expired);
-        let just = late - Duration::minutes(1);
+        let just = late - Duration::MICROSECOND;
         assert!(store.invited(hash(3), just).await.unwrap().is_some());
     }
 
@@ -2396,7 +2415,11 @@ mod tests {
             role: Role::Helper,
             ..new("back@example.com", hash(4))
         };
-        invite(store, &operator, &back).await;
+        let other = a.member.membership;
+        let admin = store.give_role(&operator, other, Role::Admin).await;
+        admin.unwrap();
+        let admin = inside(store, a, &a.member).await;
+        invite(store, &admin, &back).await;
         let joined = joins(store, hash(4), &again, None).await;
         assert_eq!(joined, Ok(Accepted::Joined));
         let is = store.person(&operator, robin.membership).await.unwrap();
@@ -2404,6 +2427,8 @@ mod tests {
         assert_eq!(is.roles, BTreeSet::from([Role::Helper]));
         assert_eq!((is.groups, is.external_id), (vec![], None));
         assert_eq!(is.address, "back@example.com");
+        let wrote = is.changed.unwrap().by;
+        assert!(matches!(wrote, hallkeep_core::Maker::Person(one) if one.id == other));
         assert_eq!(fixture.database.value(&*subject).await, known_as);
         let access = "SELECT count(*) FROM access WHERE membership_id = ";
         let access = format!("{access}'{}'", robin.membership);
@@ -2748,6 +2773,16 @@ mod tests {
         let job = job.unwrap();
         let failed = full.job_failed(&job, Met::Unsure, "Why.", start).await;
         assert_eq!(failed.unwrap().unwrap().again_at, None);
+        // One more than were sent is enough, and as many are not.
+        let has_room = async |limit| {
+            let sent = store.in_organization(a.organization, async |mut tx| {
+                let (sent, _) = tx.letters_sent("lee@example.com", start).await?;
+                let has = tx.has_room_for_copy(job.id, sent + limit, start).await?;
+                Ok((tx.anywhere(), has))
+            });
+            sent.await.unwrap()
+        };
+        assert!(!has_room(0).await && has_room(1).await);
     }
 
     #[tokio::test]

@@ -110,6 +110,7 @@ struct App<S> {
     issuer: OnceLock<Arc<str>>,
     callers: limits::Callers,
     exports: Arc<log::Exports>,
+    desks: Arc<plans::Desks>,
 }
 
 impl<S: Storage> App<S> {
@@ -178,6 +179,7 @@ pub fn routes<S: Storage>(storage: S, ring: Arc<KeyRing>, post: Arc<dyn Postbox>
         issuer: OnceLock::new(),
         callers: limits::Callers::default(),
         exports: Arc::default(),
+        desks: Arc::default(),
     });
     let description: Arc<str> = description::description::<S>().to_string().into();
     let mut router = Router::new().route(

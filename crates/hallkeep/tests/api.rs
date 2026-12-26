@@ -11,10 +11,10 @@ use std::sync::Arc;
 
 use hallkeep_api::{Code, Route, description, routes, table};
 use hallkeep_core::{
-    Acting, Event, GroupId, KeyId, Mail, Management, NewKey, OrganizationId, Organizations,
-    OwnMailServer, PersonId, Postbox, Role, Sessions, SignedInBy, Undelivered,
+    ASKS, Acting, Asking, Event, GroupId, KeyId, Mail, Management, MayTry, NewKey, OrganizationId,
+    Organizations, OwnMailServer, PersonId, Postbox, Role, Sessions, SignedInBy, Undelivered,
 };
-use hallkeep_keys::{KeyRing, RandomToken, TokenKind};
+use hallkeep_keys::{KeyRing, RandomToken, TokenHash, TokenKind};
 use hallkeep_store::Store;
 use hallkeep_store::testing::{Fixture, Side, keys_after_ending};
 use reqwest::{Method, RequestBuilder};
@@ -419,7 +419,8 @@ async fn no_route_reaches_another_organization() {
             assert!(console, "{place}: {}", said.text);
         } else {
             let said = said.good().to_string();
-            for id in ids_a.values() {
+            // A role inside Hallkeep has a name, which is the same everywhere.
+            for id in ids_a.values().filter(|id| id.len() == 36) {
                 assert!(!said.contains(id), "{place}: {said}");
             }
         }
@@ -545,7 +546,8 @@ async fn no_route_does_what_the_callers_role_does_not_allow() {
             );
         }
         let said = api.ask(&route.method, &asked, &auditor).await;
-        if route.method == Method::GET {
+        // A plan is a question too, though it is sent with a file.
+        if route.method == Method::GET || route.id == "make_plan" {
             said.good();
         } else {
             assert_eq!(
@@ -778,7 +780,7 @@ async fn what_is_sent_wrong_is_refused_in_words_and_changes_nothing() {
         }
         let request = api.request(method, &good.path, &admin).body("name=a");
         assert_eq!(api.send(request).await.problem(), "content_type_wrong");
-        let long = format!("{{\"name\":\"{}\"}}", "a".repeat(64 * 1024));
+        let long = format!("{{\"name\":\"{}\"}}", "a".repeat(route.longest));
         let request = api.request(method, &good.path, &admin);
         let request = request
             .header("content-type", "application/json")
@@ -1083,6 +1085,24 @@ fn found(schema: &Value, all: &Value) -> Value {
     schema.clone()
 }
 
+/// The fields of all the schemas that this one is made of, and of those that they are made of.
+fn whole(schema: &Value, all: &Value) -> Value {
+    let schema = found(schema, all);
+    let Some(parts) = schema["allOf"].as_array() else {
+        return schema;
+    };
+    let mut whole = json!({ "type": "object", "properties": {}, "required": [] });
+    for part in parts.iter().map(|part| self::whole(part, all)) {
+        let fields = part["properties"].as_object().unwrap().clone();
+        whole["properties"].as_object_mut().unwrap().extend(fields);
+        if let Some(required) = part["required"].as_array() {
+            let known = whole["required"].as_array_mut().unwrap();
+            known.extend(required.clone());
+        }
+    }
+    whole
+}
+
 /// Whether a value is what the schema says. Says where it is not.
 fn fits(value: &Value, schema: &Value, all: &Value, at: &str) -> Result<(), String> {
     if let Some(name) = schema["$ref"].as_str() {
@@ -1100,19 +1120,8 @@ fn fits(value: &Value, schema: &Value, all: &Value, at: &str) -> Result<(), Stri
             Ok(())
         };
     }
-    if let Some(parts) = schema["allOf"].as_array() {
-        let mut whole = json!({ "type": "object", "properties": {}, "required": [] });
-        for part in parts.iter().map(|part| found(part, all)) {
-            let fields = part["properties"].as_object().unwrap().clone();
-            whole["properties"].as_object_mut().unwrap().extend(fields);
-            if let Some(required) = part["required"].as_array() {
-                whole["required"]
-                    .as_array_mut()
-                    .unwrap()
-                    .extend(required.clone());
-            }
-        }
-        return fits(value, &whole, all, at);
+    if schema["allOf"].is_array() {
+        return fits(value, &whole(schema, all), all, at);
     }
     let types = match &schema["type"] {
         Value::Array(types) => types.clone(),
@@ -1433,6 +1442,14 @@ async fn an_app_is_added_with_all_that_its_settings_need() {
         (409, "app_is_public")
     );
 
+    // For a front check.
+    let closed = json!({ "name": "closed", "oidc": { "public": true } });
+    let closed = api.post(APPS, closed, &admin).await.good();
+    assert_eq!(closed["oidc"]["front_check_address"], Value::Null);
+    assert_eq!(codes(&closed), ["nobody_has_access", "no_redirect_address"]);
+    let said = api.post(APPS, json!({ "name": "b" }), &admin).await;
+    assert_eq!(said.json()["field"], "oidc");
+
     let taken = api.post(APPS, wiki2(), &admin).await;
     assert_eq!(
         (taken.status, taken.problem().as_str()),
@@ -1502,13 +1519,20 @@ async fn a_change_leaves_the_rest_and_an_old_one_is_refused() {
         (json!({ "version": 3 }), "version"),
         (json!({ "oidc": { "public": true } }), "oidc.public"),
         (
-            json!({ "oidc": { "redirect_addresses": [] } }),
-            "oidc.redirect_addresses",
+            json!({ "oidc": { "redirect_addresses": ["https://a.example.com", "https://a.example.com/_hallkeep/back"] } }),
+            "oidc.redirect_addresses[1]",
         ),
     ] {
         let said = patch(body, None).await;
         assert_eq!((said.status, &said.json()["field"]), (422, &json!(field)));
     }
+    // This one has a front check, and an app without one would be left with nowhere to go.
+    api.post(APPS, wiki2(), &admin).await.good();
+    let none = json!({ "oidc": { "redirect_addresses": [] } });
+    let request = api.request(&Method::PATCH, &format!("{APPS}/notes"), &admin);
+    let said = api.send(request.json(&none)).await;
+    let field = json!("oidc.redirect_addresses");
+    assert_eq!((said.status, &said.json()["field"]), (422, &field));
     let request = api.request(&Method::DELETE, &wiki, &admin);
     let said = api.send(request.header("if-match", "\"2\"")).await;
     assert_eq!(said.problem(), "version_old");
@@ -2083,19 +2107,30 @@ async fn a_caller_who_asks_too_much_is_told_to_wait_and_others_are_not() {
     let api = Api::start().await;
     let a = &api.fixture.a;
     let (one, other) = (api.admin(a).await, api.admin(a).await);
-    let mut running = tokio::task::JoinSet::new();
     api.get("/api/v1/me", &one).await.good();
-    for _ in 0..300 {
-        running.spawn(api.request(&Method::GET, "/api/v1/me", &one).send());
+    // All that they may ask at once, and that in a minute: on a slow machine each tenth of a second
+    // would give them another one before it is asked for.
+    let As::Key(key) = &one else {
+        panic!("an admin has a key");
+    };
+    let hash = TokenHash::of_presented(TokenKind::Key, key).unwrap();
+    let in_a_minute = OffsetDateTime::now_utc() + Duration::MINUTE;
+    let mut asked = 0;
+    while api
+        .fixture
+        .store
+        .may_ask(*hash.as_bytes(), in_a_minute)
+        .await
+        == Ok(MayTry::Now)
+    {
+        asked += 1;
     }
-    let answers = running.join_all().await.into_iter().map(Result::unwrap);
-    let (good, held): (Vec<_>, Vec<_>) = answers.partition(|one| one.status() == 200);
-    // 99 are left, and each tenth of a second gives another one.
-    assert!((99..150).contains(&good.len()), "{}", good.len());
-    for answer in held {
-        assert_eq!(answer.status(), 429);
-        assert_eq!(answer.headers()["retry-after"], "1");
-    }
+    assert_eq!(asked, ASKS.at_once);
+    let held = api.get("/api/v1/me", &one).await;
+    assert_eq!(held.problem(), "too_many_requests");
+    assert_eq!(held.status, 429);
+    let wait: u64 = held.header("retry-after").parse().unwrap();
+    assert!((1..=61).contains(&wait), "{wait}");
     api.get("/api/v1/me", &other).await.good();
 }
 
@@ -3308,6 +3343,17 @@ async fn a_person_is_changed_by_their_version_and_taken_out() {
     let changed = api.patch(&member, change.clone(), &agent).await;
     assert_eq!(changed.header("etag"), "\"2\"");
     assert_eq!(changed.good()["name"], "Robin Vega");
+    // Whoever looks at them is told whose word the name and the address are.
+    let shown = api.get(&member, &agent).await.good();
+    assert_eq!(is.json()["changed"], Value::Null);
+    assert_eq!(shown["changed"]["by"]["kind"], "agent");
+    assert!(shown["changed"]["by"]["name"].is_string() && shown["changed"]["at"].is_string());
+    let by_person = api.console(a.admin.person).await;
+    api.patch(&member, json!({ "name": "Robin" }), &by_person)
+        .await
+        .good();
+    let shown = api.get(&member, &agent).await.good();
+    assert_eq!(shown["changed"]["by"]["id"], a.admin.membership.to_string());
     let old = api.request(&Method::PATCH, &member, &agent);
     let old = old.header("if-match", "\"1\"").json(&change);
     assert_eq!(api.send(old).await.problem(), "version_old");

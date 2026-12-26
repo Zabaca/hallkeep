@@ -75,6 +75,16 @@ pub struct Member {
     pub groups: Vec<Mention<GroupId>>,
     pub created_at: OffsetDateTime,
     pub ended_at: Option<OffsetDateTime>,
+    /// None while the name and the address are as they were when the person first joined. For whoever left
+    /// and came back it is the invitation, and whoever made it.
+    pub changed: Option<MemberChanged>,
+}
+
+/// The last change of what somebody is called or shown with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberChanged {
+    pub at: OffsetDateTime,
+    pub by: Maker,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -111,6 +121,9 @@ pub struct OidcConnection {
     pub public: bool,
     pub pkce_required: bool,
     pub redirect_addresses: Vec<String>,
+    /// Where the app's front check takes people back, which is allowed beside the list for as long as
+    /// there is one. Nobody sets it by itself.
+    pub front_check_address: Option<String>,
     pub logout_addresses: Vec<String>,
     pub groups_in_id_token: bool,
     /// Whether it gets a refresh token when it asks for one.
@@ -255,7 +268,7 @@ impl Setter<'_> {
 }
 
 /// Whom access is given to.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Holder<P, G> {
     Person(P),
@@ -297,7 +310,7 @@ pub struct Key {
 }
 
 /// A working key that does less from now on, because whoever made it lost a role or left.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct KeyLowered {
     pub id: KeyId,
     pub agent: Named<AgentId>,
@@ -653,6 +666,7 @@ mod tests {
                 public: false,
                 pkce_required: true,
                 redirect_addresses: vec!["https://a.example.com".to_owned()],
+                front_check_address: None,
                 logout_addresses: vec![],
                 groups_in_id_token: false,
                 offline_access: false,

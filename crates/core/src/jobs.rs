@@ -670,6 +670,20 @@ mod tests {
         assert!(share_out(&[], &nothing()).is_empty());
     }
 
+    #[test]
+    fn whoever_is_slow_has_only_so_many_places_too() {
+        let mut waiting = Vec::new();
+        for kind in ["tell", "mail", "other"] {
+            waiting.extend((0..100).map(|owner| waits(line(kind, owner, 0), 0)));
+        }
+        let mut doing = nothing();
+        for one in &waiting {
+            doing.slow.insert(one.line.share.clone(), NOW);
+        }
+        let taken = share_out(&waiting, &doing);
+        assert_eq!(places(&taken, |_| true), SLOW_ONES);
+    }
+
     /// More organizations have something to do than there are places, and all of it is older.
     #[test]
     fn organizations_take_turns() {
@@ -758,6 +772,32 @@ mod tests {
         let later = ended + SLOW_FOR;
         doing.begins(&own, later);
         doing.ends(&own, later, later);
+        assert!(doing.slow.is_empty());
+    }
+
+    #[test]
+    fn what_ends_is_the_one_that_was_begun_then() {
+        let (one, other) = (line("tell", 1, 0), line("tell", 2, 0));
+        let before = NOW - Duration::SECOND;
+        let mut doing = nothing();
+        // Another at the same time, and the same at another time.
+        doing.begins(&other, NOW);
+        doing.begins(&one, before);
+        doing.begins(&one, NOW);
+        doing.ends(&one, NOW, NOW);
+        assert_eq!(doing.lines, [(other, NOW), (one, before)]);
+    }
+
+    #[test]
+    fn who_is_slow_stays_so_when_others_end() {
+        let (slow, quick) = (line("tell", 1, 0), line("tell", 2, 0));
+        let mut doing = nothing();
+        doing.ends(&slow, NOW - QUICK, NOW);
+        let later = NOW + Duration::SECOND;
+        doing.ends(&quick, later, later);
+        assert!(doing.slow_now(later).contains("tell 1"));
+        let forgotten = NOW + SLOW_FOR;
+        doing.ends(&quick, forgotten, forgotten);
         assert!(doing.slow.is_empty());
     }
 

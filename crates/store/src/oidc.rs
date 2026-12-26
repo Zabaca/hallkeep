@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use hallkeep_core::{
     AppId, AppSessionId, AppSignIn, ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken,
     ConnectedApp, Connections, Event, Granted, KnownSignIn, Mention, NewCode, OrganizationId,
-    PersonId, Profile, RequestId, SessionId,
+    PersonId, Profile, RequestId, SessionId, back_address, is_back_address,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::Store;
 use crate::error::{Error, Result};
 use crate::scope::{AsPerson, InOrganization, System, Tx};
-use crate::turns::Caller;
+use crate::turns::{Caller, Kept};
 
 impl Store {
     async fn connected_apps(self, ids: Vec<String>) -> Result<HashMap<String, ConnectedApp>> {
@@ -25,9 +25,11 @@ impl Store {
             let rows = sqlx::query(
                 "SELECT a.id, a.name::text, a.title::text, a.organization_id, c.client_id, c.client_secret_hash,
                     c.pkce_required, c.redirect_addresses, c.logout_addresses, c.groups_in_id_token,
-                    c.offline_access
+                    c.offline_access, f.host AS front_host
                 FROM oidc_connections c
                 JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
+                LEFT JOIN front_checks f
+                    ON f.organization_id = c.organization_id AND f.app_id = c.app_id
                 WHERE c.client_id = ANY($1)",
             )
             .bind(ids)
@@ -53,7 +55,8 @@ impl Store {
                 JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
                 CROSS JOIN unnest(c.redirect_addresses) AS address
                 CROSS JOIN substring(address FROM '^[^:/?]+://[^/?]+') AS origin
-                WHERE a.disabled_at IS NULL AND origin = ANY($1)",
+                WHERE a.disabled_at IS NULL AND origin = ANY($1)
+                    AND address !~ '^https?://[^/]+/_hallkeep/back$'",
             )
             .bind(origins)
             .fetch_all(tx.connection())
@@ -127,6 +130,13 @@ impl Connections for Store {
     fn asked_by(&self, app: AppId) -> Self {
         Self {
             asked_by: self.asked_by.or(Some(app)),
+            ..self.clone()
+        }
+    }
+
+    fn in_one_turn(&self) -> Self {
+        Self {
+            kept: Some(Kept::default()),
             ..self.clone()
         }
     }
@@ -352,6 +362,10 @@ impl Connections for Store {
 fn connected_app(row: &PgRow) -> Result<ConnectedApp, sqlx::Error> {
     let secret: Option<Vec<u8>> = row.try_get("client_secret_hash")?;
     let secret = secret.map(<[u8; 32]>::try_from).transpose();
+    let mut redirect_addresses: Vec<String> = row.try_get("redirect_addresses")?;
+    redirect_addresses.retain(|address| !is_back_address(address));
+    let front_host: Option<&str> = row.try_get("front_host")?;
+    redirect_addresses.extend(front_host.map(back_address));
     Ok(ConnectedApp {
         app: Mention {
             id: AppId::from_uuid(row.try_get("id")?),
@@ -362,7 +376,7 @@ fn connected_app(row: &PgRow) -> Result<ConnectedApp, sqlx::Error> {
         client_id: row.try_get("client_id")?,
         secret: secret.map_err(|_| sqlx::Error::Decode("a hash of another length".into()))?,
         pkce_required: row.try_get("pkce_required")?,
-        redirect_addresses: row.try_get("redirect_addresses")?,
+        redirect_addresses,
         logout_addresses: row.try_get("logout_addresses")?,
         groups_in_id_token: row.try_get("groups_in_id_token")?,
         offline_access: row.try_get("offline_access")?,
@@ -641,7 +655,13 @@ mod tests {
             Store::open(&fixture.database.url()).await.unwrap(),
         ];
         let mut seen = BTreeSet::new();
-        for round in 0..60_u8 {
+        // How much later than the other the removal begins, in microseconds, or how much sooner. Whoever was
+        // first begins later the next time, so it goes to and fro about the moment at which the two meet,
+        // wherever that is on this machine.
+        let (mut later, mut step, mut last) = (0_i64, 100, None);
+        let mut round = 0_u32;
+        while round < 60 || seen.len() < 2 {
+            round += 1;
             let app = AppId::new();
             let add = format!(
                 "INSERT INTO apps (id, organization_id, issuer_id, name, title)
@@ -656,26 +676,43 @@ mod tests {
             );
             fixture.database.run(add).await;
             let one = granted(&copies[0], app, me).await;
-            let code = new_code(round, None);
+            let mut code = new_code(0, None);
+            code.hash[..4].copy_from_slice(&round.to_be_bytes());
             let by = Acting::operator(b.organization);
             let gone = Ref::Id(app);
+            let after = async |micros: i64| {
+                let micros = u64::try_from(micros).unwrap_or(0);
+                tokio::time::sleep(std::time::Duration::from_micros(micros)).await;
+            };
             let remove = async {
-                // Before it begins, and later and later while it is under way.
-                tokio::time::sleep(std::time::Duration::from_micros(200 * u64::from(round))).await;
+                after(later).await;
                 copies[1].remove_app(&by, &gone, None).await
             };
-            let (issued, removed) = tokio::join!(copies[0].issue_code(one, &code, now()), remove);
+            let issue = async {
+                after(-later).await;
+                copies[0].issue_code(one, &code, now()).await
+            };
+            let (issued, removed) = tokio::join!(issue, remove);
             assert!(removed.is_ok(), "{removed:?}");
             let issued = issued.unwrap();
             assert!(
                 matches!(issued, CodeIssued::Issued | CodeIssued::Changed),
                 "{issued:?}"
             );
-            seen.insert(format!("{issued:?}"));
+            let is_issued = matches!(issued, CodeIssued::Issued);
+            step = if last == Some(is_issued) {
+                step * 2
+            } else {
+                100
+            };
+            later += if is_issued { -step } else { step };
+            last = Some(is_issued);
+            // Whoever begins that much later finds the other done.
+            assert!(later.abs() < 60_000_000, "always the same: {issued:?}");
+            seen.insert(is_issued);
             let taken = copies[0].take_code(app, b.organization, code.hash, now());
             assert!(!matches!(taken.await.unwrap(), CodeTaken::Taken(_)));
         }
-        assert_eq!(seen.len(), 2, "{seen:?}");
 
         // And when it is gone all the time.
         let one = granted(&copies[0], a.app, me).await;
@@ -855,9 +892,14 @@ mod tests {
         let app = store.connected_app(&id).await.unwrap().unwrap();
         assert_eq!((app.app.id, app.owner), (a.app, a.organization));
         assert_eq!((app.app.title.as_str(), &app.client_id), ("Wiki", &id));
+        let host = "SELECT host FROM front_checks WHERE app_id = ";
+        let host = fixture.database.value(format!("{host}'{}'", a.app)).await;
         assert_eq!(
             app.redirect_addresses,
-            ["https://wiki.example.com/callback"]
+            [
+                "https://wiki.example.com/callback".to_owned(),
+                back_address(&host)
+            ]
         );
         assert!(app.secret.is_some() && app.pkce_required && !app.groups_in_id_token);
         fixture
@@ -869,7 +911,7 @@ mod tests {
             .await;
         let app = store.connected_app(&id).await.unwrap().unwrap();
         assert!(app.secret.is_none() && app.groups_in_id_token);
-        assert_eq!(app.redirect_addresses.len(), 2);
+        assert_eq!(app.redirect_addresses.len(), 3);
         assert_eq!(store.connected_app("none").await, Ok(None));
 
         for (origin, is) in [

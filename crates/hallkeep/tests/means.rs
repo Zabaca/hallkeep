@@ -53,7 +53,7 @@ impl Place {
 
     async fn start(turn: Box<dyn Send + Sync>) -> Self {
         let mail = TestServer::start(Security::None, Answers::default()).await;
-        let server = Server::start_with_mail(mail.port).await;
+        let server = Server::start_with(Some(mail.port)).await;
         let (browser, passkey) = server.set_up().await;
         Self {
             server,
@@ -657,7 +657,7 @@ async fn whoever_lacks_a_second_step_is_led_to_it() {
     place
         .run("UPDATE passwords SET changed_at = now() - interval '1 day'")
         .await;
-    place.server.start_without_mail();
+    place.server.restart_with(None);
     kim.base = place.server.base.clone();
     let page = kim.get("/ways-in/second-step").await;
     assert_eq!(page.status, 403, "{}", page.body);
@@ -669,7 +669,7 @@ async fn whoever_lacks_a_second_step_is_led_to_it() {
     assert!(!page.body.contains("admin of your organization"));
     assert_eq!(kim.get("/sign-in/code").await.status, 404);
     // With mail, a code is the second thing.
-    place.server.start_with_mail_again(place.mail.port);
+    place.server.restart_with(Some(place.mail.port));
     kim.base = place.server.base.clone();
     let ask = kim.get("/ways-in/second-step").await.onward();
     assert_eq!(ask, "/sign-in/code?then=second-step");
@@ -827,7 +827,7 @@ async fn an_admin_starts_a_recovery_and_only_the_person_gets_the_link() {
 
     // Where no letter can go out, nobody is told that one is on its way.
     place.all_sent().await;
-    place.server.start_without_mail();
+    place.server.restart_with(None);
     place.browser.base = place.server.base.clone();
     let start = format!("/api/v1/organizations/northwind-dental/people/{kim}/recovery");
     let started = place.browser.post(&start, &json!({})).await;
@@ -1399,7 +1399,7 @@ async fn nobody_vouches_for_themselves() {
 async fn without_mail_a_code_is_not_the_way_in_that_is_left() {
     let mut place = Place::with_a_password().await;
     place.rules(ONE_STEP).await;
-    place.server.start_without_mail();
+    place.server.restart_with(None);
     place.browser.base = place.server.base.clone();
     let id = place.value("SELECT id FROM passkeys").await;
     let form = place.browser.get("/ways-in").await.form_token();
@@ -1686,7 +1686,7 @@ const KINDS: [&str; 4] = ["nobody", "ours", "authentik", "bcrypt"];
 async fn no_clock_tells_where_a_hash_came_from() {
     let mut place = Place::alone().await;
     place.rules(ONE_STEP).await;
-    place.server.start_behind_a_proxy();
+    place.server.restart_behind_a_proxy();
     place.people_from_everywhere(17).await;
     // What is right gets in before that moment, or nothing might be looked at for any of them. It goes
     // first, since what was wrong is still being looked at for a while after its answer.
@@ -1758,7 +1758,7 @@ async fn a_hash_from_elsewhere_holds_up_nobody() {
     const BESIDE: usize = 12;
     let mut place = Place::alone().await;
     place.rules(ONE_STEP).await;
-    place.server.start_behind_a_proxy();
+    place.server.restart_behind_a_proxy();
     place.people_from_everywhere(BESIDE).await;
     // The fastest of a few, which a busy machine does not make slower.
     let mut fastest = [f64::MAX; 2];
@@ -1926,12 +1926,12 @@ async fn an_owner_gets_back_in_where_only_codes_are_taken_and_no_mail_is_sent() 
     place.rules(only_codes).await;
     second_step(&mut place.browser).await;
     let warned = "owner_locked_out";
-    place.server.start_with_mail_again(place.mail.port);
+    place.server.restart_with(Some(place.mail.port));
     sleep(Duration::from_secs(1)).await;
     let log = place.server.logged().await;
     assert!(!log.contains(warned), "{log}");
 
-    place.server.start_without_mail();
+    place.server.restart_with(None);
     let line = place.warned(warned).await;
     assert!(
         line.contains("organizations=\"northwind-dental\""),
@@ -1992,7 +1992,7 @@ async fn an_owner_with_a_mailed_code_makes_no_rules_that_nobody_meets() {
     let digits = digits_in(&place.letter(ROBIN, 0).await);
     robin.fill_in(&page, &[("code", &digits)]).await.onward();
     place.all_sent().await;
-    place.server.start_without_mail();
+    place.server.restart_with(None);
     robin.base = place.server.base.clone();
     let only = json!({ "methods": ["email_code"], "second_step": false });
     let rules = "/api/v1/organizations/northwind-dental/rules";
@@ -2001,7 +2001,7 @@ async fn an_owner_with_a_mailed_code_makes_no_rules_that_nobody_meets() {
     assert_eq!(done.code(), "rules_shut_out_owners");
 
     // With mail they can meet them again.
-    place.server.start_with_mail_again(place.mail.port);
+    place.server.restart_with(Some(place.mail.port));
     robin.base = place.server.base.clone();
     let done = robin.patch(rules, &only).await;
     assert_eq!(done.status, 200, "{}", done.body);

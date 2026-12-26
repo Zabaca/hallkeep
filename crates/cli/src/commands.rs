@@ -195,8 +195,8 @@ pub enum AppCommand {
         #[arg(long)]
         title: Option<String>,
         /// Where people may be sent after they signed in. The app's documentation calls it redirect
-        /// URI or callback URL. Repeat it for more
-        #[arg(long = "redirect", value_name = "ADDRESS", required = true)]
+        /// URI or callback URL. Repeat it for more. An app that gets a front check needs none
+        #[arg(long = "redirect", value_name = "ADDRESS")]
         redirects: Vec<String>,
         /// Where people may be sent after they signed out. Repeat it for more
         #[arg(long = "logout", value_name = "ADDRESS")]
@@ -283,10 +283,12 @@ pub struct AppToChange {
     pub name: Option<String>,
     #[arg(long, help = "What people read")]
     pub title: Option<String>,
-    /// With false, nobody can sign in to it, and nothing else about it is lost
+    /// With false, nobody can sign in to it, and nothing else about it is lost. With true, all who
+    /// were given access can again, also in other organizations that it is open to
     #[arg(long, value_name = "true|false")]
     pub enabled: Option<bool>,
-    /// Where people may be sent after they signed in. These take the place of all that are there
+    /// Where people may be sent after they signed in. These take the place of all that are there, but
+    /// for that of its front check
     #[arg(long = "redirect", value_name = "ADDRESS")]
     pub redirects: Vec<String>,
     /// Where people may be sent after they signed out. These take the place of all that are there
@@ -305,7 +307,8 @@ pub struct AppToChange {
     /// Whether the app gets a refresh token when it asks for one
     #[arg(long, value_name = "true|false")]
     pub offline_access: Option<bool>,
-    /// Whether that token goes on working when the person signs out of Hallkeep
+    /// Whether that token goes on working when the person signs out of Hallkeep. It counts for those who
+    /// sign in to the app from then on
     #[arg(long, value_name = "true|false")]
     pub outlasts_sign_out: Option<bool>,
     /// Where to tell the app that someone signed out. With empty text it is no longer told
@@ -485,7 +488,7 @@ pub enum PersonCommand {
     },
     /// Give a person a role inside Hallkeep, up to your own.
     GiveRole {
-        /// Their email address or id
+        /// Their email address or id. To make an owner, the id
         person: String,
         /// owner, admin, helper, auditor or member
         role: String,

@@ -38,7 +38,8 @@ Exit codes:
   7  A value that was given cannot be taken.
   8  Nothing was done. Try the same again later.
 
-With --json an error is an object on standard error. Decide by its \"code\", which never changes.";
+With --json an error is an object on standard error. Decide by its \"code\", which never changes. When
+something was done all the same, \"done\" in it says what.";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Problem {
@@ -74,6 +75,41 @@ impl Problem {
             "name" | "address" if self.by_flags => format!("--{field}"),
             other => given(other),
         }
+    }
+
+    /// Several things that are wrong, in the form in which the server says them.
+    pub(crate) fn with_faults(
+        exit: Exit,
+        code: &str,
+        detail: impl Into<String>,
+        fix: impl Into<String>,
+        faults: Vec<Value>,
+    ) -> Self {
+        let mut problem = Self::new(exit, code, detail, fix);
+        if let Some(said) = problem.said.as_object_mut() {
+            said.insert("faults".to_owned(), faults.into());
+        }
+        problem
+    }
+
+    /// The file that the faults are in, by their lines.
+    pub(crate) fn in_file(mut self, file: &str) -> Self {
+        if let Some(said) = self.said.as_object_mut() {
+            said.insert("file".to_owned(), file.into());
+        }
+        self
+    }
+
+    /// With what the command had done when it failed, and what the server said beside that. Whoever reads
+    /// this one object has to learn that something was done.
+    pub(crate) fn after(mut self, done: &[Value], warning: Option<&str>) -> Self {
+        if let Some(said) = self.said.as_object_mut() {
+            if !done.is_empty() {
+                said.insert("done".to_owned(), done.into());
+            }
+            said.extend(warning.map(|warning| ("warning".to_owned(), warning.into())));
+        }
+        self
     }
 
     pub fn usage(code: &str, detail: impl Into<String>, fix: impl Into<String>) -> Self {
@@ -128,7 +164,24 @@ impl fmt::Display for Problem {
         let faults = self.said.get("faults").and_then(Value::as_array);
         let faults = faults.map(Vec::as_slice).unwrap_or_default();
         let code = clean(&self.code);
+        let file = self.text("file");
         match faults {
+            // As compilers say it, so that an editor finds the place.
+            [_, ..] if !file.is_empty() => {
+                write!(f, "{} [{code}]", self.text("detail"))?;
+                for one in faults {
+                    let place = |name| one.get(name).and_then(Value::as_u64);
+                    let place = match (place("line"), place("column")) {
+                        (Some(line), Some(column)) => format!("{file}:{line}:{column}"),
+                        _ => file.clone(),
+                    };
+                    let field = text(one, "field");
+                    let between = if field.is_empty() { "" } else { ": " };
+                    let (detail, code) = (text(one, "detail"), text(one, "code"));
+                    write!(f, "\n\n{place}{between}{field}: {detail} [{code}]")?;
+                    write!(f, "\n  {}", text(one, "fix"))?;
+                }
+            }
             [] => write!(
                 f,
                 "{} [{code}]\n  {}",
@@ -248,6 +301,9 @@ fn command_for(request: &str) -> Option<String> {
     if request == "GET /api/v1/me" {
         return Some("hallkeep whoami".to_owned());
     }
+    if matches!(request, "allow_remove" | "takes_over" | "let_go") {
+        return Some(format!("--{}", request.replace('_', "-")));
+    }
     if matches!(request, "limit" | "from" | "until") {
         return Some(format!("--{request}"));
     }
@@ -270,6 +326,8 @@ fn command_for(request: &str) -> Option<String> {
     let (method, path) = request.split_once(' ')?;
     let inside = path.strip_prefix("/api/v1/organizations/")?;
     let (_, path) = inside.split_once('/')?;
+    // Where the server means any of several.
+    let path = path.replace("{app}", "APP");
     let parts: Vec<_> = path.split('/').collect();
     Some(match (method, parts.as_slice()) {
         ("GET", ["people"]) => "hallkeep person list".to_owned(),
@@ -286,6 +344,7 @@ fn command_for(request: &str) -> Option<String> {
         ("GET", ["apps"]) => "hallkeep app list".to_owned(),
         ("GET", ["access"]) => "hallkeep access list".to_owned(),
         ("GET", ["people", person]) => format!("hallkeep person show {person}"),
+        ("POST", ["people", person, "roles"]) => format!("hallkeep person give-role {person}"),
         ("DELETE", ["people", "{person}"]) => "hallkeep person end PERSON".to_owned(),
         ("PATCH", ["apps", app]) => format!("hallkeep app change {app}"),
         ("GET", ["rules"]) => "hallkeep rules show".to_owned(),
@@ -296,6 +355,8 @@ fn command_for(request: &str) -> Option<String> {
         ("POST", ["apps", app, "offers"]) => format!("hallkeep offer make {app} --to"),
         ("GET", ["apps-from-others"]) => "hallkeep app from-others".to_owned(),
         ("GET", ["offers"]) => "hallkeep offer list".to_owned(),
+        ("POST", ["plans"]) => "hallkeep plan FILE".to_owned(),
+        ("GET", ["audit-log", "export"]) => "hallkeep audit --export FILE".to_owned(),
         ("GET", ["keys"]) => "hallkeep key list".to_owned(),
         ("POST", ["access"]) => "hallkeep access grant".to_owned(),
         ("POST", ["apps", app, "secret"]) => format!("hallkeep app new-secret {app}"),
@@ -341,6 +402,10 @@ mod tests {
                 "Pass it on with \"--by-hand\", or send --login \"\" and \"--password-file\".",
             ),
             (
+                "Use \"POST /api/v1/organizations/northwind/people/0193/roles\" and the role owner.",
+                "Use \"hallkeep person give-role 0193\" and the role owner.",
+            ),
+            (
                 "Use \"POST /api/v1/organizations/northwind/invitations/0193/send-again\".",
                 "Use \"hallkeep invitation send-again 0193\".",
             ),
@@ -349,6 +414,10 @@ mod tests {
                 "\"hallkeep invitation list --state open\" lists them.",
             ),
             ("\"GET /api/v1/unheard-of\"", "\"GET /api/v1/unheard-of\""),
+            (
+                "Use \"POST /api/v1/organizations/northwind/apps/{app}/secret\" for each.",
+                "Use \"hallkeep app new-secret APP\" for each.",
+            ),
             ("Leave it out.", "Leave it out."),
             (
                 "A smaller \"limit\", or a later \"from\".",
@@ -380,6 +449,7 @@ mod tests {
             (422, "request_wrong", 7),
             (429, "too_many_requests", 8),
             (503, "database_busy", 8),
+            (503, "plans_busy", 8),
             // Whether these were done is not known, so the same must not just be sent again.
             (503, "database_interrupted", 1),
             (503, "took_too_long", 1),

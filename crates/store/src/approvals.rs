@@ -169,9 +169,11 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
 
-    use hallkeep_core::{Made, Management, NewKey, decide_key};
+    use hallkeep_core::{Failure, Made, Management, MembershipId, NewKey, decide_key};
     use tokio::task::JoinSet;
+    use tokio::time::timeout;
 
     use super::*;
     use crate::error::Error;
@@ -251,7 +253,6 @@ mod tests {
     #[tokio::test]
     async fn no_new_key_slips_past_the_end_of_all() {
         const THIEVES: u8 = 8;
-        const EACH: u8 = 20;
         let fixture = Fixture::create().await;
         let (store, a) = (&fixture.store, &fixture.a);
         let now = OffsetDateTime::now_utc();
@@ -275,19 +276,26 @@ mod tests {
             let (store, made) = (store.clone(), made.clone());
             thieves.spawn(async move {
                 let mut with = stolen.hash;
-                for number in 1..=EACH {
-                    let Ok(by) = decide_key(&store, with, now).await.unwrap() else {
-                        return true;
+                let mut number = 1;
+                loop {
+                    let by = match decide_key(&store, with, now).await {
+                        Ok(Ok(by)) => by,
+                        Ok(Err(_)) => return,
+                        // A slow server says that.
+                        Err(Error::Busy) => continue,
+                        Err(error) => panic!("{error}"),
                     };
                     let new = key(thief, number);
                     match store.add_key(&by, &new, None, now).await {
                         Ok(_) => made.fetch_add(1, Ordering::Relaxed),
-                        Err(Error::NotAllowed(_)) => return true,
+                        Err(Error::NotAllowed(_)) => return,
+                        // There are as many as there can be, when the end begins late.
+                        Err(Error::Busy | Error::Management(Failure::TooManyKeys)) => continue,
                         Err(error) => panic!("{error}"),
                     };
                     with = new.hash;
+                    number += 1;
                 }
-                false
             });
         }
         while made.load(Ordering::Relaxed) < 10 {
@@ -299,8 +307,9 @@ mod tests {
         }
         let ended = store.end_keys(&owner, KeysOf::Organization, now).await;
         assert!(ended.unwrap().len() >= 10 + usize::from(THIEVES));
-        // Each of them was in the middle of it.
-        assert!(thieves.join_all().await.into_iter().all(|refused| refused));
+        // None of them stops before they are refused.
+        let refused = timeout(Duration::from_secs(60), thieves.join_all()).await;
+        assert!(refused.is_ok(), "someone still has a key that works");
         let working = format!(
             "SELECT count(*) FROM keys WHERE ended_at IS NULL AND organization_id = '{}'",
             a.organization

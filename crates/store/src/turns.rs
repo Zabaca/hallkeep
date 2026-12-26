@@ -75,6 +75,12 @@ pub(crate) enum Caller {
         through: Through,
         role: Role,
     },
+    /// Whoever applies a plan that takes something away waits for each who takes one thing away. A plan
+    /// takes many times as long, and could be made for that.
+    Applying {
+        through: Through,
+        role: Role,
+    },
     /// Someone who tries something where they signed in before.
     Person(PersonId),
     /// One of the browsers or apps in which a person is signed in, by its session.
@@ -107,12 +113,26 @@ impl Caller {
         }
     }
 
-    fn rank(self) -> (Option<Role>, bool) {
-        match self {
-            Self::Acting { through, role } => (Some(role), !matches!(through, Through::Key(_))),
+    pub fn of_plan(by: &Acting) -> Self {
+        Self::Applying {
+            through: by.through(),
+            role: by.role(),
+        }
+    }
+
+    fn is_plan(self) -> bool {
+        matches!(self, Self::Applying { .. })
+    }
+
+    fn rank(self) -> (bool, Option<Role>, bool) {
+        let (role, in_person) = match self {
+            Self::Acting { through, role } | Self::Applying { through, role } => {
+                (Some(role), !matches!(through, Through::Key(_)))
+            }
             Self::Person(_) | Self::SignedIn(_) | Self::Unknown => (None, true),
             Self::Network(_) => (None, false),
-        }
+        };
+        (!self.is_plan(), role, in_person)
     }
 }
 
@@ -217,16 +237,20 @@ impl Turns {
             }
         };
         // From here on, whoever goes away leaves the line.
-        let turn = Turn {
+        let mut turn = Turn {
             turns: self.clone(),
             of: id,
             number,
             is_change: caller.is_none(),
             works_over: None,
+            kept: None,
+            waited: Duration::ZERO,
         };
         if let Some(wait) = wait {
+            let since = Instant::now();
             let went = timeout_at(until, wait).await;
             went.map_err(|_| Error::Busy)?.map_err(|_| Error::Busy)?;
+            turn.waited = since.elapsed();
         }
         Ok(turn)
     }
@@ -265,11 +289,29 @@ impl Turns {
                         number,
                         is_change: true,
                         works_over: None,
+                        kept: None,
+                        waited: Duration::ZERO,
                     });
                 }
                 assert!(!there.is_empty());
             }
         }
+    }
+
+    /// How many wait in this line and have no turn yet.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn waiting(&self, id: Uuid) -> usize {
+        let lines = self.lines();
+        let line = lines.of.get(&id);
+        line.map_or(0, |line| line.callers.iter().map(|one| one.1.len()).sum())
+    }
+
+    /// How many who apply a plan that takes something away wait in an organization.
+    #[cfg(test)]
+    pub fn plans_waiting(&self, id: Uuid) -> usize {
+        let lines = self.lines();
+        let callers = lines.of.get(&id).into_iter().flat_map(|line| &line.callers);
+        callers.filter(|(caller, _)| caller.is_plan()).count()
     }
 
     fn lines(&self) -> MutexGuard<'_, Lines> {
@@ -284,9 +326,47 @@ pub(crate) struct Turn {
     number: u64,
     is_change: bool,
     works_over: Option<Lane>,
+    /// Where it goes when this step is done, for the next.
+    kept: Option<Kept>,
+    waited: Duration,
+}
+
+/// Where one request keeps its turn between a step and the next, so that it waits for one once. What it
+/// did in the first step would be lost if there were no time left for the second.
+#[derive(Clone, Default)]
+pub(crate) struct Kept(Arc<Mutex<Option<Turn>>>);
+
+impl Kept {
+    /// The turn of the step before, if that was in this line.
+    pub fn take(&self, line: Uuid) -> Option<Turn> {
+        let mut turn = self.put(None).filter(|turn| turn.of == line)?;
+        turn.waited = Duration::ZERO;
+        Some(turn)
+    }
+
+    /// Whoever goes to wait in another line leaves this one, so that nobody waits for someone who
+    /// waits.
+    pub fn give_back(&self) {
+        drop(self.put(None));
+    }
+
+    fn put(&self, turn: Option<Turn>) -> Option<Turn> {
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::replace(&mut kept, turn)
+    }
 }
 
 impl Turn {
+    /// How long it was waited for in this step. Nothing if there was one at once.
+    pub fn waited(&self) -> Duration {
+        self.waited
+    }
+
+    /// It is not given back after this step, but kept there for the next.
+    pub fn keep_in(&mut self, kept: Option<&Kept>) {
+        self.kept = kept.cloned();
+    }
+
     /// The change begins, over one of these connections.
     pub fn begin(&mut self, lane: &Lane) {
         self.works_over = Some(lane.clone());
@@ -299,9 +379,25 @@ impl Turn {
         line.is_some_and(|line| !line.callers.is_empty())
     }
 
+    /// Whether someone waits for this who takes one thing away.
+    pub fn holds_up_a_single_end(&self) -> bool {
+        let lines = self.turns.lines();
+        let line = lines.of.get(&self.of);
+        line.is_some_and(|line| line.callers.iter().any(|(caller, _)| !caller.is_plan()))
+    }
+
     /// The change has ended, well or not, and its connection is free.
     pub fn done(mut self) {
         self.works_over = None;
+        if let Some(kept) = self.kept.take() {
+            kept.put(Some(self));
+        }
+    }
+
+    /// The same after the last step of a request, whose turn is over even if it was kept until now.
+    pub fn over(mut self) {
+        self.kept = None;
+        self.done();
     }
 }
 
@@ -319,6 +415,8 @@ impl Drop for Turn {
                 number: self.number,
                 is_change: self.is_change,
                 works_over: None,
+                kept: None,
+                waited: self.waited,
             };
             runtime.spawn(async move {
                 let let_go = async {
@@ -362,8 +460,8 @@ mod tests {
     use std::time::Duration;
 
     use hallkeep_core::{
-        AppChange, KeyStorage, Management, NewKey, Page, Ref, SessionId, Sessions, SignedInBy,
-        decide_access, decide_inside, decide_key,
+        AppChange, Connections, KeyStorage, Management, NewKey, Page, Ref, SessionId, Sessions,
+        SignedInBy, decide_access, decide_inside, decide_key,
     };
     use sqlx::{AssertSqlSafe, Executor};
     use time::OffsetDateTime;
@@ -391,6 +489,29 @@ mod tests {
             tokio::task::yield_now().await;
         }
         panic!("they never came into the line");
+    }
+
+    /// The next step did not wait for what the one before waited for.
+    #[tokio::test]
+    async fn a_turn_that_is_kept_is_waited_for_once() {
+        let turns = Arc::new(Turns::default());
+        let (line, caller) = (Uuid::now_v7(), Some(Caller::Unknown));
+        let until = Instant::now() + Duration::from_secs(60);
+        let first = turns.wait(line, caller, until).await.unwrap();
+        let waits = async {
+            let mut turn = turns.wait(line, caller, until).await.unwrap();
+            let kept = Kept::default();
+            assert!(turn.waited() > Duration::ZERO);
+            turn.keep_in(Some(&kept));
+            turn.done();
+            assert_eq!(kept.take(line).unwrap().waited(), Duration::ZERO);
+        };
+        let release = async {
+            until_there(&turns, |line| !line.callers.is_empty()).await;
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            drop(first);
+        };
+        tokio::join!(waits, release);
     }
 
     /// As much as it may ask for until the first of it has waited too long, and not one more: what is
@@ -504,8 +625,13 @@ mod tests {
         let first = turns.wait(id, None, far).await.unwrap();
         let order = Arc::new(Mutex::new(Vec::new()));
         let mut all = JoinSet::new();
+        let plan = Caller::Applying {
+            through: Through::Key(KeyId::new()),
+            role: Role::Owner,
+        };
         for (there, (name, end)) in [
             ("change", None),
+            ("plan", Some(plan)),
             ("thief", Some(thief)),
             ("thief", Some(thief)),
             ("thief", Some(thief)),
@@ -543,7 +669,7 @@ mod tests {
                 .iter()
                 .all(|(_, ends)| !ends.is_empty())
         );
-        assert_eq!(turns.lines().of[&id].callers.len(), 4);
+        assert_eq!(turns.lines().of[&id].callers.len(), 5);
         // Nor one who goes away at the moment that their turn comes.
         let (go, _) = oneshot::channel();
         let gone = Waiting { number: 0, go };
@@ -554,7 +680,7 @@ mod tests {
         let order = order.lock().unwrap().join(" ");
         assert_eq!(
             order,
-            "owner person thief admin thief admin thief change change"
+            "owner person thief admin thief admin thief plan change change"
         );
         assert!(turns.lines().of.is_empty());
     }
@@ -610,32 +736,33 @@ mod tests {
         assert!(changed.is_ok());
     }
 
-    /// Half of the connections serve one person, so their line takes twice as long as one for all of
-    /// them. A slow server lets a person in late, and does not turn them away.
+    /// Half of the connections serve one line, so it takes longer than one for all of them, and longest
+    /// where all who use an app wait. A slow server lets them in late, and does not turn them away.
     #[tokio::test]
-    async fn a_person_waits_twice_as_long_for_their_turn_as_for_a_connection() {
+    async fn a_person_waits_longer_for_their_turn_than_for_a_connection_and_an_app_longest() {
         let fixture = Fixture::create().await;
-        let store = fixture.store.with_patience(Duration::from_secs(4));
-        let (person, now) = (fixture.a.admin.person, OffsetDateTime::now_utc());
-        let started = store.start_session(person, SignedInBy::Passkey, [1; 32], now);
-        started.await.unwrap().unwrap();
-        let mut others = Vec::new();
-        for _ in 0..store.people.at_once {
-            let other = Caller::SignedIn(Uuid::now_v7());
-            others.push(store.for_person(person, other).await.unwrap());
-        }
+        let page = fixture.store.with_patience(Duration::from_secs(4));
         // No connection is asked for from here on, so the time that passes need not be real.
         tokio::time::pause();
-        let one_more = || store.for_person(person, Caller::SignedIn(Uuid::now_v7()));
-        let started = Instant::now();
-        assert_eq!(one_more().await.err(), Some(Error::Busy));
-        assert_eq!(started.elapsed().as_secs(), 8);
-        let release = async {
-            sleep(Duration::from_secs(7)).await;
-            drop(others);
-        };
-        let (turn, ()) = tokio::join!(one_more(), release);
-        assert!(turn.is_ok());
+        let person = fixture.a.admin.person;
+        // The API has 15 seconds for a whole answer.
+        let api = fixture.store.with_patience(Duration::from_secs(10));
+        for (store, seconds) in [(page.asked_by(fixture.a.app), 16), (page, 8), (api, 10)] {
+            let one_more = || store.for_person(person, Caller::SignedIn(Uuid::now_v7()));
+            let mut others = Vec::new();
+            for _ in 0..store.people.at_once {
+                others.push(one_more().await.unwrap());
+            }
+            let started = Instant::now();
+            assert_eq!(one_more().await.err(), Some(Error::Busy));
+            assert_eq!(started.elapsed().as_secs(), seconds);
+            let release = async {
+                sleep(Duration::from_secs(seconds - 1)).await;
+                drop(others);
+            };
+            let (turn, ()) = tokio::join!(one_more(), release);
+            assert!(turn.is_ok());
+        }
     }
 
     /// A change that hangs begins again, as long as nobody waits for it to end something.
@@ -728,7 +855,9 @@ mod tests {
     #[tokio::test]
     async fn the_keys_of_an_organization_are_looked_up_over_half_of_the_connections() {
         let fixture = Fixture::create().await;
-        let store = fixture.store.with_patience(Duration::from_millis(400));
+        let store = &fixture.store;
+        // Only for what waits in vain: a slow server takes longer than that for what does not.
+        let hurried = store.with_patience(Duration::from_millis(400));
         let (a, b, now) = (&fixture.a, &fixture.b, OffsetDateTime::now_utc());
         for (side, hash) in [(a, 1), (a, 2), (b, 3)] {
             let new = NewKey {
@@ -741,19 +870,20 @@ mod tests {
             let by = Acting::operator(side.organization);
             store.add_key(&by, &new, None, now).await.unwrap();
         }
-        let look_up = async |hash| decide_key(&store, [hash; 32], now).await;
+        let look_up = async |hash| decide_key(store, [hash; 32], now).await;
         let thief = look_up(1).await.unwrap().unwrap();
         let (id, caller) = (a.organization.as_uuid(), Some((&thief).into()));
         let (_, first) = store.judge(id, caller).await.unwrap();
         let (_, _second) = store.judge(id, caller).await.unwrap();
         // The first time, it is not known whose a key is.
         assert!(look_up(2).await.is_ok());
-        assert_eq!(look_up(2).await.err(), Some(Error::Busy));
-        assert_eq!(store.whoami(&thief).await.err(), Some(Error::Busy));
+        let known = decide_key(&hurried, [2; 32], now).await;
+        assert_eq!(known.err(), Some(Error::Busy));
+        assert_eq!(hurried.whoami(&thief).await.err(), Some(Error::Busy));
         for _ in 0..2 {
             assert!(look_up(3).await.is_ok());
         }
-        let inside = decide_inside(&store, a.admin.person, a.organization, a.admin.session, now);
+        let inside = decide_inside(store, a.admin.person, a.organization, a.admin.session, now);
         assert!(store.whoami(&inside.await.unwrap().unwrap()).await.is_ok());
         first.done();
         assert!(look_up(2).await.is_ok());
@@ -764,7 +894,7 @@ mod tests {
     async fn an_organization_reads_over_half_of_the_connections() {
         let fixture = Fixture::create().await;
         let store = fixture.store.with_connections(20);
-        let store = store.with_patience(Duration::from_millis(400));
+        let hurried = store.with_patience(Duration::from_millis(400));
         let [a, b] = [&fixture.a, &fixture.b].map(|side| Acting::operator(side.organization));
         let page = Page {
             after: None,
@@ -772,7 +902,8 @@ mod tests {
         };
         let (_, first) = store.reader(&a).await.unwrap();
         let (_, _second) = store.reader(&a).await.unwrap();
-        assert_eq!(store.groups(&a, None, page).await.err(), Some(Error::Busy));
+        let waits = hurried.groups(&a, None, page).await;
+        assert_eq!(waits.err(), Some(Error::Busy));
         assert!(store.groups(&b, None, page).await.is_ok());
         first.done();
         assert!(store.groups(&a, None, page).await.is_ok());
@@ -788,12 +919,13 @@ mod tests {
             let pools = [&store.pool, judging, reading, changing];
             pools.map(|pool| pool.options().get_max_connections())
         };
-        let usual = Store::open(&fixture.database.url()).await.unwrap();
-        assert_eq!(sizes(&usual), [8, 4, 4, 4]);
+        let usual = &fixture.store;
+        assert_eq!(sizes(usual), [8, 4, 4, 4]);
         assert_eq!(sizes(&usual.with_connections(20)), [8, 4, 4, 4]);
         let store = usual.with_connections(8);
         assert_eq!(sizes(&store), [3, 1, 2, 2]);
-        let store = store.with_patience(Duration::from_millis(500));
+        // Only for what waits in vain.
+        let hurried = store.with_patience(Duration::from_millis(500));
         let (person, now) = (fixture.a.admin.person, OffsetDateTime::now_utc());
         let started = store.start_session(person, SignedInBy::Passkey, [1; 32], now);
         started.await.unwrap().unwrap();
@@ -811,22 +943,24 @@ mod tests {
         for _ in 0..2 {
             taken.push(reading.begin(System::Upkeep).await.unwrap());
         }
-        assert_eq!(store.groups(&by, None, page).await.err(), Some(Error::Busy));
+        let read = hurried.groups(&by, None, page).await;
+        assert_eq!(read.err(), Some(Error::Busy));
         assert!(store.organizations_of(&session).await.is_ok());
         let changed = store.change_app(&by, &app, None, &title, now).await;
         assert!(changed.is_ok());
         for _ in 0..2 {
             taken.push(changing.begin(System::Upkeep).await.unwrap());
         }
-        let changed = store.change_app(&by, &app, None, &title, now).await;
+        let changed = hurried.change_app(&by, &app, None, &title, now).await;
         assert_eq!(changed.err(), Some(Error::Busy));
         // Whoever calls is found out all the same.
         assert!(store.whoami(&by).await.is_ok());
         assert_eq!(store.key_row([1; 32]).await, Ok(None));
         taken.push(judging.begin(System::Upkeep).await.unwrap());
-        assert_eq!(store.whoami(&by).await.err(), Some(Error::Busy));
-        assert_eq!(store.key_row([1; 32]).await.err(), Some(Error::Busy));
-        let own = store.organizations_of(&session).await;
+        assert_eq!(hurried.whoami(&by).await.err(), Some(Error::Busy));
+        let known = hurried.key_row([1; 32]).await;
+        assert_eq!(known.err(), Some(Error::Busy));
+        let own = hurried.organizations_of(&session).await;
         assert_eq!(own.err(), Some(Error::Busy));
         // Or a database that is away would be called busy.
         assert_eq!(store.open.load(Ordering::Relaxed), 0);

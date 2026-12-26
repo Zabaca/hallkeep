@@ -11,7 +11,7 @@ use hallkeep_core::{
     MOST_LINKS, MailedCode, Means, MeansChange, MeansVersion, MembershipId, Method, NewJob,
     NewMeans, NotAllowed, Opens, OrganizationId, OwnAddress, OwnKey, OwnMeans, OwnPlace,
     Permission, PersonId, RecoverWith, Recovering, RecoveryRow, RequestId, SecondStep, SessionId,
-    SignedInBy, StartedBy, Thing, ToRecover, TriedCode, WaysIn, recovery_needs,
+    SignedInBy, StartedBy, Thing, ToRecover, TriedCode, WaysIn, highest, recovery_needs,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
@@ -21,7 +21,6 @@ use uuid::Uuid;
 use crate::Store;
 use crate::error::{Error, Result, Taken};
 use crate::manage::missing;
-use crate::roles::highest;
 use crate::scope::{AsPerson, System, Tx};
 use crate::sessions::{hold, not_disabled, still_open};
 

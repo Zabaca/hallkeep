@@ -395,6 +395,12 @@ pub enum Event {
     FrontCheckEnded {
         app: Mention<AppId>,
     },
+    /// Whoever runs the installation took the host from the app, so that another organization can have
+    /// it, and the front check ended with that.
+    HostFreed {
+        app: Mention<AppId>,
+        host: String,
+    },
 
     // 16
     /// Each thing that it changed has an entry of its own.
@@ -533,6 +539,7 @@ impl Event {
             // 15
             | Self::ProxyKeyMade { .. }
             | Self::FrontCheckEnded { .. }
+            | Self::HostFreed { .. }
             // 17
             | Self::AgentEnded { .. } => true,
             Self::SessionStarted { .. }
@@ -660,6 +667,7 @@ impl Event {
         "front_check_changed",
         "proxy_key_made",
         "front_check_ended",
+        "host_freed",
         // 16
         "plan_applied",
         // 17
@@ -1190,6 +1198,13 @@ mod tests {
                 Event::FrontCheckEnded { app: app.clone() },
                 json!({ "kind": "front_check_ended", "app": wiki }),
             ),
+            (
+                Event::HostFreed {
+                    app: app.clone(),
+                    host: "wiki.example.com".to_owned(),
+                },
+                json!({ "kind": "host_freed", "app": wiki, "host": "wiki.example.com" }),
+            ),
             // 16
             (
                 Event::PlanApplied {
@@ -1307,6 +1322,10 @@ mod tests {
             ),
             ("proxy_key_made", app.clone()),
             ("front_check_ended", app.clone()),
+            (
+                "host_freed",
+                json!({ "app": mention, "host": "a.example.com" }),
+            ),
             (
                 "approval_answered",
                 json!({ "approval": id, "approved": false }),

@@ -23,14 +23,25 @@ ALTER TABLE jobs ADD COLUMN unsure integer NOT NULL DEFAULT 0;
 -- For what is asked before one more is made: whether somebody is invited, and how many letters went out.
 DROP INDEX invitations_of_organization;
 CREATE INDEX invitations_of_organization ON invitations (organization_id, id);
-ALTER TABLE invitations ADD COLUMN address_key text COLLATE "C" NOT NULL
-    GENERATED ALWAYS AS (lower(address COLLATE "C")) STORED;
-CREATE INDEX invitations_of_address ON invitations (organization_id, address_key);
+CREATE INDEX invitations_of_address ON invitations (organization_id, lower(address COLLATE "C"));
 CREATE INDEX invitations_made ON invitations (organization_id, created_at);
 
 -- Whether the person gave the address: they typed it, or accepted an invitation to it. One that only an
 -- organization showed of them is here once the operator vouched for it.
 ALTER TABLE person_emails ADD COLUMN given boolean NOT NULL DEFAULT true;
+
+-- The last change of the name or the address of somebody here, and who made it. Null while they are as
+-- they were when the person first joined. Whoever comes back is shown as the invitation says, so then it is
+-- whoever made that.
+ALTER TABLE memberships
+    ADD COLUMN changed_at timestamptz,
+    ADD COLUMN changed_by_membership uuid,
+    ADD COLUMN changed_by_agent uuid,
+    ADD CHECK (num_nonnulls(changed_by_membership, changed_by_agent) <= 1),
+    ADD CHECK (changed_at IS NOT NULL OR num_nonnulls(changed_by_membership, changed_by_agent) = 0),
+    ADD FOREIGN KEY (organization_id, changed_by_membership)
+        REFERENCES memberships (organization_id, id),
+    ADD FOREIGN KEY (organization_id, changed_by_agent) REFERENCES agents (organization_id, id);
 
 -- An invitation goes three weeks after its time is over, before the job does that says what came of its
 -- letter. The audit log keeps who was invited by whom.

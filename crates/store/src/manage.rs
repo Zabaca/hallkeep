@@ -7,7 +7,7 @@ use hallkeep_core::{
     Failure, Grant, GrantFilter, Group, GroupId, Holder, Key, KeyId, Listed, MOST_KEYS,
     MOST_KEYS_OF_AGENT, Made, Management, Member, MemberFilter, MembershipId, Mention, Named,
     NewApp, NewGroup, NewKey, NotAllowed, ONCE_LASTS, Once, OrganizationFailure, OrganizationId,
-    Page, Permission, Ref, Role, RoleId, Session, Thing, Through, Whoami, Words,
+    Page, Permission, PlanFailure, Ref, Role, RoleId, Session, Thing, Through, Whoami, Words,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -28,6 +28,12 @@ impl From<Failure> for Error {
 impl From<OrganizationFailure> for Error {
     fn from(failure: OrganizationFailure) -> Self {
         Failure::Organization(failure).into()
+    }
+}
+
+impl From<PlanFailure> for Error {
+    fn from(failure: PlanFailure) -> Self {
+        Failure::Plan(failure).into()
     }
 }
 
@@ -88,6 +94,32 @@ pub struct Judged(Role);
 /// The same from [`Store::take_away`] and from nothing else. So what asks for one cannot be made to wait
 /// behind the changes of whoever is to be kept out, and the apps are told.
 pub struct TakingAway(Judged);
+
+/// The same for a plan, which takes something away or does not. It was said which when it was made.
+pub(crate) enum ByPlan {
+    Changing(Judged),
+    Taking(TakingAway),
+}
+
+impl std::ops::Deref for ByPlan {
+    type Target = Judged;
+
+    fn deref(&self) -> &Judged {
+        match self {
+            Self::Changing(judged) => judged,
+            Self::Taking(taking) => taking,
+        }
+    }
+}
+
+impl ByPlan {
+    pub(crate) fn taking(&self) -> Option<&TakingAway> {
+        match self {
+            Self::Changing(_) => None,
+            Self::Taking(taking) => Some(taking),
+        }
+    }
+}
 
 fn not_too_long<T>(found: Result<T>) -> Result<T> {
     match found {
@@ -161,7 +193,7 @@ impl Store {
     }
 
     /// What belongs to finding out who calls, which waits for no list.
-    async fn about_caller<'a, T, W, F>(&self, by: &'a Acting, work: W) -> Result<T>
+    pub(crate) async fn about_caller<'a, T, W, F>(&self, by: &'a Acting, work: W) -> Result<T>
     where
         W: Fn(Tx<InOrganization>) -> F + 'a,
         F: Future<Output = Result<(Tx<InOrganization>, T)>>,
@@ -216,6 +248,37 @@ impl Store {
         self.change_in(by.organization(), Some(by.into()), |mut tx| async move {
             let role = tx.still_may(by, permission).await?;
             let (tx, done, _) = work(tx, TakingAway(Judged(role))).await?;
+            Ok((tx, done))
+        })
+        .await
+    }
+}
+
+impl Store {
+    /// What a plan does, all at once. It goes behind whoever takes one thing away, and makes room for
+    /// them. `permission` is what everyone needs who applies one, and each thing that it does is judged
+    /// beside that.
+    pub(crate) async fn do_plan<T, W, F>(
+        &self,
+        by: &Acting,
+        permission: Permission,
+        takes_away: bool,
+        work: W,
+    ) -> Result<T>
+    where
+        W: Fn(Tx<InOrganization>, ByPlan) -> F,
+        F: Future<Output = Result<(Tx<InOrganization>, T, Ended)>>,
+    {
+        let work = &work;
+        self.plan_in(by, takes_away, |mut tx| async move {
+            let judged = Judged(tx.still_may(by, permission).await?);
+            let judged = if takes_away {
+                ByPlan::Taking(TakingAway(judged))
+            } else {
+                ByPlan::Changing(judged)
+            };
+            let (mut tx, done, _) = work(tx, judged).await?;
+            tx.write_entries().await?;
             Ok((tx, done))
         })
         .await
@@ -283,6 +346,131 @@ impl Tx<InOrganization> {
             Err(Failure::OnceReused.into())
         }
     }
+}
+
+/// Changes of an app, for a request about that app and for a plan about many things. Each is judged and
+/// written down here, so that neither way in can do what the other may not.
+impl Tx<InOrganization> {
+    pub(crate) async fn add_app(&mut self, by: &Acting, id: AppId, new: &NewApp) -> Result<App> {
+        self.add_apps(by, &[(id, new)]).await?;
+        self.app(&Ref::Id(id)).await
+    }
+
+    pub(crate) async fn add_apps(&mut self, by: &Acting, new: &[(AppId, &NewApp)]) -> Result<()> {
+        self.create_apps(new).await?;
+        for (id, new) in new {
+            let app = Mention {
+                id: *id,
+                name: new.name.clone(),
+                title: new.title.clone(),
+            };
+            self.record(by.actor(), &Event::AppAdded { app }).await?;
+        }
+        Ok(())
+    }
+
+    /// Turning it off is taking something away, and needs `taking`.
+    pub(crate) async fn change_app(
+        &mut self,
+        taking: Option<&TakingAway>,
+        by: &Acting,
+        app: &Ref<AppId>,
+        version: Option<i64>,
+        change: &AppChange,
+        now: OffsetDateTime,
+    ) -> Result<(App, Ended)> {
+        let was = self.app_to_change(app, version).await?;
+        let (becomes, changes) = was.changed(change);
+        if changes.is_empty() {
+            return Ok((was, Ended::no_access()));
+        }
+        if becomes.oidc.public && !becomes.oidc.pkce_required {
+            return Err(Failure::PublicNeedsPkce.into());
+        }
+        let off = was.enabled && !becomes.enabled;
+        if off && taking.is_none() {
+            return Err(Error::NotAllowed(NotAllowed::Permission));
+        }
+        self.save_app(&was, &becomes, now).await?;
+        let becomes = App {
+            version: was.version + 1,
+            ..becomes
+        };
+        if off {
+            // Whoever was given access elsewhere loses it as well. What else was changed is not told
+            // there.
+            let off = changes.iter().filter(|change| change.field == "enabled");
+            let event = Event::AppChanged {
+                app: app_named(&becomes),
+                changes: off.cloned().collect(),
+            };
+            let others = self.others_with_access(was.id, None).await?;
+            let what: Vec<_> = others.map(|there| (there, event.clone())).collect();
+            self.record_there(&what).await?;
+        }
+        let event = Event::AppChanged {
+            app: app_named(&becomes),
+            changes,
+        };
+        self.record(by.actor(), &event).await?;
+        Ok((becomes, Ended::by_the_database()))
+    }
+
+    pub(crate) async fn remove_apps(
+        &mut self,
+        _: &TakingAway,
+        by: &Acting,
+        apps: &[Mention<AppId>],
+    ) -> Result<Ended> {
+        let ids = each(apps, |app| app.id);
+        // An organization that accepts an offer meanwhile is waited for, or it would not be told below. One
+        // that comes later waits, and finds no offer.
+        sqlx::query(
+            "SELECT FROM apps WHERE organization_id = $1 AND id = ANY ($2) ORDER BY id FOR UPDATE",
+        )
+        .bind(self.organization())
+        .bind(each(&ids, |id| id.as_uuid()))
+        .execute(self.connection())
+        .await?;
+        // Their people there lose them as well.
+        let others = self.others_served(&ids).await?.into_iter();
+        let closed = others.filter_map(|(id, there, organization)| {
+            let app = apps.iter().find(|app| app.id == id)?.clone();
+            Some((there, Event::AppClosedTo { app, organization }))
+        });
+        self.record_there(&closed.collect::<Vec<_>>()).await?;
+        let ended = self.delete_apps(&ids).await?;
+        for app in apps {
+            let app = app.clone();
+            self.record(by.actor(), &Event::AppRemoved { app }).await?;
+        }
+        Ok(ended)
+    }
+
+    pub(crate) async fn new_app_secret(
+        &mut self,
+        _: &TakingAway,
+        by: &Acting,
+        app: &Ref<AppId>,
+        version: Option<i64>,
+        secret: &[u8; 32],
+    ) -> Result<App> {
+        let app = self.app_to_change(app, version).await?;
+        if app.oidc.public {
+            return Err(Failure::AppIsPublic.into());
+        }
+        self.set_app_secret(app.id, secret).await?;
+        let event = Event::AppSecretMade {
+            app: app_named(&app),
+        };
+        self.record(by.actor(), &event).await?;
+        self.app(&Ref::Id(app.id)).await
+    }
+}
+
+/// One column of rows to write.
+pub(crate) fn each<T, V>(rows: &[T], value: impl Fn(&T) -> V) -> Vec<V> {
+    rows.iter().map(value).collect()
 }
 
 /// What was created before can have been removed since.
@@ -478,12 +666,7 @@ impl Management for Store {
                 let app = tx.app(&Ref::Id(AppId::from_uuid(id))).await;
                 return Ok((tx, before(app)?));
             }
-            tx.create_app(id, new).await?;
-            let app = tx.app(&Ref::Id(id)).await?;
-            let event = Event::AppAdded {
-                app: app_named(&app),
-            };
-            tx.record(by.actor(), &event).await?;
+            let app = tx.add_app(by, id, new).await?;
             Ok((tx, Made::Now(app)))
         })
         .await
@@ -497,63 +680,28 @@ impl Management for Store {
         change: &AppChange,
         now: OffsetDateTime,
     ) -> Result<App> {
-        let work = |mut tx: Tx<InOrganization>| async move {
-            let was = tx.app_to_change(app, version).await?;
-            let (becomes, changes) = was.changed(change);
-            if changes.is_empty() {
-                return Ok((tx, was, Ended::no_access()));
-            }
-            if becomes.oidc.public && !becomes.oidc.pkce_required {
-                return Err(Failure::PublicNeedsPkce.into());
-            }
-            tx.save_app(&becomes, now).await?;
-            if was.enabled && !becomes.enabled {
-                // Whoever was given access elsewhere loses it as well. What else was changed is not
-                // told there.
-                let off = changes.iter().filter(|change| change.field == "enabled");
-                let event = Event::AppChanged {
-                    app: app_named(&becomes),
-                    changes: off.cloned().collect(),
-                };
-                let others = tx.others_with_access(was.id, None).await?;
-                let what: Vec<_> = others.map(|there| (there, event.clone())).collect();
-                tx.record_there(&what).await?;
-            }
-            let event = Event::AppChanged {
-                app: app_named(&becomes),
-                changes,
-            };
-            tx.record(by.actor(), &event).await?;
-            let app = tx.app(&Ref::Id(was.id)).await?;
-            Ok((tx, app, Ended::by_the_database()))
+        let work = |mut tx: Tx<InOrganization>, taking: Option<TakingAway>| async move {
+            let is = tx.change_app(taking.as_ref(), by, app, version, change, now);
+            let (is, ended) = is.await?;
+            Ok((tx, is, ended))
         };
         let permission = Permission::ManageApps;
         if change.enabled == Some(false) {
-            self.take_away(by, permission, |tx, _| work(tx)).await
+            self.take_away(by, permission, |tx, taking| work(tx, Some(taking)))
+                .await
         } else {
             self.change(by, permission, |tx, _| async {
-                let (tx, app, _) = work(tx).await?;
-                Ok((tx, app))
+                let (tx, is, _) = work(tx, None).await?;
+                Ok((tx, is))
             })
             .await
         }
     }
 
     async fn remove_app(&self, by: &Acting, app: &Ref<AppId>, version: Option<i64>) -> Result<App> {
-        self.take_away(by, Permission::ManageApps, |mut tx, _| async move {
+        self.take_away(by, Permission::ManageApps, |mut tx, taking| async move {
             let app = tx.app_to_change(app, version).await?;
-            // Its people there lose it as well.
-            let others = tx.others_served(app.id).await?.into_iter();
-            let closed = others.map(|(there, organization)| {
-                let app = app_named(&app);
-                (there, Event::AppClosedTo { app, organization })
-            });
-            tx.record_there(&closed.collect::<Vec<_>>()).await?;
-            let ended = tx.delete_app(app.id).await?;
-            let event = Event::AppRemoved {
-                app: app_named(&app),
-            };
-            tx.record(by.actor(), &event).await?;
+            let ended = tx.remove_apps(&taking, by, &[app_named(&app)]).await?;
             Ok((tx, app, ended))
         })
         .await
@@ -566,17 +714,9 @@ impl Management for Store {
         version: Option<i64>,
         secret: [u8; 32],
     ) -> Result<App> {
-        self.take_away(by, Permission::ManageApps, |mut tx, _| async move {
-            let app = tx.app_to_change(app, version).await?;
-            if app.oidc.public {
-                return Err(Failure::AppIsPublic.into());
-            }
-            tx.set_app_secret(app.id, &secret).await?;
-            let event = Event::AppSecretMade {
-                app: app_named(&app),
-            };
-            tx.record(by.actor(), &event).await?;
-            let app = tx.app(&Ref::Id(app.id)).await?;
+        self.take_away(by, Permission::ManageApps, |mut tx, taking| async move {
+            let app = tx.new_app_secret(&taking, by, app, version, &secret);
+            let app = app.await?;
             Ok((tx, app, Ended::no_access()))
         })
         .await
@@ -877,8 +1017,9 @@ pub(crate) mod tests {
         let mut new = key(name, hash);
         new.may_end_sooner = true;
         let made = store.add_key(by, &new, None, now).await;
+        let id = made.unwrap().into_inner().id;
         let agent = decide_key(store, hash, now).await.unwrap().unwrap();
-        (agent, made.unwrap().into_inner().id)
+        (agent, id)
     }
 
     pub(crate) async fn inside(store: &Store, side: &Side, person: &Person) -> Acting {
@@ -1203,18 +1344,32 @@ pub(crate) mod tests {
         let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
         let now = OffsetDateTime::now_utc();
         let admin = inside(store, a, &a.admin).await;
-        // Three copies, or the changes would never meet.
+        // Three copies, or the changes would never meet. They wait for as long as a slow machine takes for
+        // all of it: this is about whoever would wait for good.
         let copies = [
             store.clone(),
             another(&fixture).await,
             another(&fixture).await,
-        ];
+        ]
+        .map(|copy| copy.with_patience(std::time::Duration::from_secs(60)));
+        let store = &copies[0];
+        // Whoever takes something away goes first, and a change that hangs meanwhile gives way to them. On a
+        // slow machine they all do.
+        let gave_way = |error: &Error| matches!(error, Error::Unavailable | Error::TooLong);
+        let operator = Acting::operator(a.organization);
+        let new_agent = async |name: String, hash| loop {
+            let made = store.add_key(&operator, &key(&name, hash), None, now).await;
+            if !made.as_ref().is_err_and(gave_way) {
+                let id = made.unwrap().into_inner().id;
+                break (decide_key(store, hash, now).await.unwrap().unwrap(), id);
+            }
+        };
         let mut in_turn = copies.iter().cycle();
         let mut tasks = JoinSet::new();
         for round in 0..3_u8 {
             let of = move |which: u8| [round * 10 + which + 1; 32];
-            let (one, one_id) = agent(store, a, &format!("one-{round}"), of(0)).await;
-            let (two, two_id) = agent(store, a, &format!("two-{round}"), of(1)).await;
+            let (one, one_id) = new_agent(format!("one-{round}"), of(0)).await;
+            let (two, two_id) = new_agent(format!("two-{round}"), of(1)).await;
             for (by, id) in [
                 (one.clone(), two_id),
                 (two.clone(), one_id),
@@ -1228,7 +1383,11 @@ pub(crate) mod tests {
                 let change = titled(&format!("Title {round}"));
                 tasks.spawn(async move {
                     let done = store.change_app(&by, &app, None, &change, now).await;
-                    done.map(drop)
+                    done.map(drop).or_else(
+                        |error| {
+                            if gave_way(&error) { Ok(()) } else { Err(error) }
+                        },
+                    )
                 });
             }
             let (person, session) = (a.admin.person, a.admin.session);
@@ -1264,11 +1423,17 @@ pub(crate) mod tests {
 
         // Postgres counts them when a connection ends.
         for copy in &copies {
-            for pool in [&copy.pool, &copy.reading.pool, &copy.changing.pool] {
+            let lanes = [&copy.judging, &copy.reading, &copy.changing].map(|lane| &lane.pool);
+            for pool in lanes.into_iter().chain([&copy.pool]) {
                 pool.close().await;
             }
         }
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let open = "SELECT count(*) FROM pg_stat_activity
+            WHERE datname = current_database() AND pid <> pg_backend_pid()";
+        let own = fixture.database.pool().size();
+        while fixture.database.value(open).await.parse::<u32>().unwrap() > own {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
         let deadlocks = "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()";
         assert_eq!(fixture.database.value(deadlocks).await, "0");
     }

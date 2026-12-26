@@ -71,6 +71,10 @@ CREATE INDEX person_emails_address ON person_emails (address_key);
 ALTER TABLE memberships ADD COLUMN address_key text COLLATE "C" NOT NULL
     GENERATED ALWAYS AS (lower(address COLLATE "C")) STORED;
 CREATE INDEX memberships_of_address ON memberships (address_key, organization_id);
+DROP INDEX invitations_of_address;
+ALTER TABLE invitations ADD COLUMN address_key text COLLATE "C" NOT NULL
+    GENERATED ALWAYS AS (lower(address COLLATE "C")) STORED;
+CREATE INDEX invitations_of_address ON invitations (organization_id, address_key);
 ALTER TABLE email_codes ADD COLUMN address_key text COLLATE "C" NOT NULL
     GENERATED ALWAYS AS (lower(address COLLATE "C")) STORED;
 CREATE INDEX email_codes_of_address ON email_codes (address_key);

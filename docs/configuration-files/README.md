@@ -1,0 +1,118 @@
+# Configuration files
+
+An organization's setup in one file: sign-in rules, roles, groups, apps, who can open them, front checks. You change the file, `hallkeep plan` says what that would do and to whom, and `hallkeep apply` does just that, or nothing.
+
+```sh
+hallkeep export hallkeep.toml     # what is there now, as a file
+hallkeep check hallkeep.toml      # what is wrong with it, without a server
+hallkeep plan hallkeep.toml       # what it would change; changes nothing, prints an id
+hallkeep apply 0193e0a2-...       # does what that plan says
+```
+
+`plan` and `apply` need a server and a key, as every command does (`hallkeep whoami` says whether they are set). A key with the role auditor can plan. Applying takes the role admin, and what only an owner may do takes an owner.
+
+## The file
+
+It is TOML. `hallkeep check --example` prints [one with every setting](../../crates/config/src/example.toml) and what each is for, and this is a whole one for a small company:
+
+```toml
+[rules]
+methods = ["passkey"]
+
+[groups.office]
+title = "Office"
+members = ["ada@example.com", "bo@example.com"]
+
+[groups.dev]
+title = "Developers"
+members = ["cy@example.com"]
+
+[apps.grafana]
+title = "Grafana"
+redirect_addresses = ["https://grafana.example.com/login/generic_oauth"]
+secret = { variable = "GRAFANA_SECRET" }
+roles = { admin = "Admin", viewer = "Viewer" }
+access = [{ to = "dev", role = "admin" }, { to = "office", role = "viewer" }]
+
+# An app that knows nothing of sign-in: the proxy before it asks Hallkeep (docs/front-check).
+[apps.status]
+title = "Status page"
+access = ["office", "dev"]
+
+[apps.status.front_check]
+host = "status.example.com"
+proxy_key = { variable = "STATUS_PROXY_KEY" }
+```
+
+- **What the file does not say stays as it is.** A group without `members` keeps those it has. A list that is there is the whole list.
+- **People are named and not added.** They are in the organization already, and a file names them by their address. Where two people have one address, use the id from `hallkeep person list`. When an admin changes somebody's address, change it in the files too: the next plan refuses the old one as `person_not_found`.
+- **A new owner is named by their id**, not by their address (`owner_by_address`). An admin can change with which address somebody is shown, and may not make an owner. `hallkeep person show` says who changed the name or the address of somebody last. For whoever is an owner already the address will do, since only an owner changes that one. An admin can still give the same address to somebody else, and then the file is refused (`several_people`) until it has the id.
+- **Whoever left and came back is made an owner by hand**, once, with `hallkeep person give-role` (`owner_came_back`). Coming back brings nothing back of what they had, and an admin alone can invite them. After that the file fits again.
+- **There is no word for everyone.** Access is given to groups and people. For everyone, make a group with all of them, such as `[groups.everyone]`, and add whoever joins.
+- **A new name for something** is `renamed_from = "its old name"`. Without it, a new name is a new thing, and the old one stays without its file.
+
+For an editor that knows JSON Schema, put this first in the file: `#:schema https://raw.githubusercontent.com/Zabaca/hallkeep/main/docs/configuration-files/schema.json`. `hallkeep check --schema` prints the one of your version.
+
+## Removing
+
+Taking something out of the file removes nothing by itself. Every plan of the file lists it under "Not done without --allow-remove" for as long as it is there, whether or not you applied one in between. To remove it, plan with `--allow-remove`, now or in a month: that removes what this file set before and does not name now, and whatever is in one of its lists there and not here. It never removes something that no file set. A group that goes is also taken out of the invitations that are still open, and the plan does not say so: `hallkeep invitation list --state open` shows them. Whoever moves or removes many people at once needs several plans: one takes away at most 1000 grants and places in groups (see "What a plan is worth").
+
+To keep it without the file, plan with `--let-go` and apply that: it stays as it is, and no file sets it from then on. The rules, the roles inside Hallkeep, the organization and the access to an app of another organization cannot be removed, so leaving them out always lets go of them.
+
+A shorter `audit_kept_days` also needs `--allow-remove`, since the entries that are older go for good.
+
+## Secrets
+
+A file says where a secret is and never what it is. `hallkeep plan` reads it on the machine where it runs, from a variable or from a file whose path begins in the folder of the configuration file, and Hallkeep keeps only its hash.
+
+```sh
+hallkeep new-secret app        # what an app shows: its client secret
+hallkeep new-secret proxy      # what the proxy before an app shows
+```
+
+Give the same secret to the app. A new one also needs its client id and the issuer, which nobody knows before: the answer to `hallkeep apply` has both, and once the app has them too, people can sign in to it. Without a `secret` line a new app gets one that nobody knows; `hallkeep app new-secret NAME` then makes one and shows it. When the secret in the variable is another than before, the plan says that it changes, and the one before stops working when you apply it.
+
+## What a plan is worth
+
+- It can be applied for an hour, once, by anyone in the organization who may make each of its changes alone. It is of no use to whoever may not.
+- It is refused as `plan_outdated` when anything that it rests on was changed since, also by another plan. Plan again and read what is different.
+- All of it is done or nothing. If the answer to `apply` is lost, send it again: it says `plan_applied` if it was done.
+- Whether a host or an owner's way to sign in fits is known only when it is applied. It is refused then with the reason, and nothing is done.
+- Whoever ends a key, takes access or removes someone meanwhile goes first. A plan that is in the way of that makes room and answers `database_busy`: apply it again. Every other change in the organization waits until it is done. One that takes longer than 8 seconds is refused as `plan_too_long`: apply a part of the file first, without `--allow-remove`, and then the whole file under the same name. (200 new apps and 5000 people in 200 groups took about 2.5 seconds, and about 3 with a database that answers 4 milliseconds later.)
+- An app of yours can be open to other organizations. The plan says which of them lose it, can open it again because the file turns it on, or sign in to it in another way. It does not say how many people that is, since that is theirs to know.
+- Whoever loses an app by it is signed out of that app when it is applied, and the app is told if it has a `tell_sign_out_address`. Whoever still has the app in another way at the end stays signed in.
+- One plan takes away at most 1000 grants, places in groups, groups and roles in apps, taken together. A whole group counts once, however many are in it, and an app that goes does not count. More is refused as `plan_too_large`: leave a part of them in the file, plan and apply it, and take out the rest after that.
+- An app has at most 1000 roles, whichever way they are added.
+- A file is at most 1 MiB. A few are worked on at a time, one for each caller and each organization. The others wait up to 5 seconds and are then told `plans_busy`: try again.
+
+Each change has its own entry in the audit log, by whoever applied it and with the plan's id.
+
+## More than one file
+
+Each group, each app with its access, each front check, each role inside Hallkeep, the rules and the organization itself is set by one file at most. So one file can have the groups and another an app, and the second can give access to the groups of the first. A second file that sets the same thing is refused, and the message names the first. When a file is called something else now, plan it once with `--takes-over OLD-NAME`. Files are known by their names without the folder; `--name` gives another.
+
+To move something from one file to another, take it out of the first, plan that with `--let-go` and apply it, and then plan the second. Every file can begin with `[organization]` and its `name`, so that it is never applied to another organization. The name alone sets nothing.
+
+Whoever changes something by hand that a file sets is told so. The file's next plan changes back what the file says otherwise. What was added by hand to a list in the file, such as someone in a group, is listed and stays, until a plan with `--allow-remove` takes it away. The same goes for whoever joins by an invitation that gives a group or a role: name them in the file once they are here. So a plan of an unchanged file, once a day, shows what was changed beside it. `hallkeep app show` and `hallkeep group show` say which file sets one.
+
+## In a pipeline
+
+On a proposed change, `hallkeep check` and then `hallkeep plan` with an auditor's key, and show what it prints. Once it is agreed to, plan again and apply that:
+
+```sh
+set -e
+hallkeep plan hallkeep.toml --json >plan.json
+jq --raw-output '.changes[].says, .effects[].says, (.left[] | "Not done: " + .says),
+  (.notes[] | "Note: " + .detail)' plan.json
+hallkeep apply "$(jq --raw-output .id plan.json)"
+```
+
+With `--json`, `empty` says whether the organization is as the file says already (a shorter log that is not allowed yet makes it false, though nothing changes), `takes_away` whether someone loses something or something that an app could do before stops, `needs_role` who can apply it, and `effects` who can open what from then on. `left` is what the file has otherwise and what stays all the same, and `notes` is what comes with the changes and does not show in them, such as that apps are told the new name of a group. The answer to `apply` has `new_apps`: each app that it added, with the `client_id` and the `issuer` that its own settings ask for next. An error has a `code` that never changes, `done` when something was done all the same, and in `faults` each thing that is wrong with its `line`, its `column` and what to write there. The exit codes are in `hallkeep --help`.
+
+## What is not in a file
+
+People and their invitations, keys and agents, and what one organization offers to another. They are given once, end by themselves or need someone else's answer, so there is no state to keep in a file. No plan puts anybody out of the organization: `hallkeep person end` does.
+
+An organization's own mail server is not in one either. Only a letter shows whether a server, its login and its password work together, so they are set with `hallkeep mail change` and tried with `hallkeep mail test`. No plan changes or removes them.
+
+An exported file says all this in its first lines, and whether there is such a mail server. To set up the same organization elsewhere, invite its people first, set the mail server, and give its owners by the ids that they have there.

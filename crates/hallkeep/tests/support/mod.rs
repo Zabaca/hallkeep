@@ -16,7 +16,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hallkeep_keys::{KeyRing, TokenHash, TokenKind};
 use hallkeep_store::Store;
-use hallkeep_store::testing::TestDatabase;
+use hallkeep_store::testing::{TestDatabase, open};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::redirect::Policy;
 use serde_json::{Value, json};
@@ -62,28 +62,32 @@ pub struct Server {
     pub base: String,
     /// Where it may reach apps beside public addresses. The apps of the tests are on this machine.
     pub networks: &'static str,
-    /// What else it is told, such as which mail server it has.
-    settings: Vec<(&'static str, String)>,
+    /// The port on this machine where its mail server is, if it has one.
+    pub mail: Option<u16>,
+    /// Which addresses it believes about where a request comes from.
+    pub proxies: Option<&'static str>,
+    /// How many threads answer requests, in place of one for each processor.
+    pub threads: Option<u8>,
     process: Option<Child>,
     log: Arc<Mutex<String>>,
 }
 
-fn mail_at(port: u16) -> Vec<(&'static str, String)> {
-    vec![
-        ("HALLKEEP_MAIL_HOST", "127.0.0.1".to_owned()),
-        ("HALLKEEP_MAIL_PORT", port.to_string()),
-        ("HALLKEEP_MAIL_SECURITY", "none".to_owned()),
-        ("HALLKEEP_MAIL_SENDER", "login@example.com".to_owned()),
-    ]
+/// Another copy of the program over the same database, which stops when this is dropped.
+pub struct Copy {
+    process: Child,
+    pub base: String,
 }
 
-/// Another copy of the program over the same database, which stops when this is dropped.
-pub struct Copy(Child);
+/// Where the program listens that said this as it started.
+fn base_in(said: &str) -> String {
+    let (_, port) = said.rsplit_once("listening=127.0.0.1:").unwrap();
+    format!("http://127.0.0.1:{}", port.trim())
+}
 
 impl Drop for Copy {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.process.kill();
+        let _ = self.process.wait();
     }
 }
 
@@ -93,49 +97,46 @@ impl Drop for Server {
             let _ = process.kill();
             let _ = process.wait();
         }
+        // What the program had to say of it, for whoever reads why a test failed.
+        if std::thread::panicking()
+            && let Ok(log) = self.log.lock()
+        {
+            eprintln!("the program's log:\n{log}");
+        }
     }
 }
 
 impl Server {
     pub async fn start() -> Self {
-        Self::start_as(Vec::new()).await
+        Self::start_with(None).await
     }
 
-    /// With a mail server at this port, which has no TLS and asks for no password.
-    pub async fn start_with_mail(port: u16) -> Self {
-        Self::start_as(mail_at(port)).await
-    }
-
-    /// Stops, and starts over the same database with no mail server.
-    pub fn start_without_mail(&mut self) {
+    /// Stops, and starts over the same database, with a mail server or without one.
+    pub fn restart_with(&mut self, mail: Option<u16>) {
         self.stop();
-        self.settings.clear();
-        self.start_again();
-    }
-
-    pub fn start_with_mail_again(&mut self, port: u16) {
-        self.stop();
-        self.settings = mail_at(port);
+        self.mail = mail;
         self.start_again();
     }
 
     /// Starts again, and believes this machine about where a request comes from.
-    pub fn start_behind_a_proxy(&mut self) {
+    pub fn restart_behind_a_proxy(&mut self) {
         self.stop();
-        self.settings
-            .push(("HALLKEEP_PROXIES", "127.0.0.1".to_owned()));
+        self.proxies = Some("127.0.0.1");
         self.start_again();
     }
 
-    async fn start_as(settings: Vec<(&'static str, String)>) -> Self {
-        let database = TestDatabase::create().await;
+    /// With a mail server at this port, which has no TLS and asks for no password.
+    pub async fn start_with(mail: Option<u16>) -> Self {
+        let database = TestDatabase::ready().await;
         let mut server = Self {
-            store: Store::open(&database.url()).await.unwrap(),
+            store: open(&database.url()).await,
             database,
             ring: KeyRing::new_line().unwrap().to_string(),
             base: String::new(),
             networks: "127.0.0.0/8",
-            settings,
+            mail,
+            proxies: None,
+            threads: None,
             process: None,
             log: Arc::default(),
         };
@@ -147,8 +148,20 @@ impl Server {
         let mut command = command(&self.database, &["serve"]);
         command
             .env(KeyRing::VARIABLE, &self.ring)
-            .env("HALLKEEP_OUTGOING_NETWORKS", self.networks)
-            .envs(self.settings.iter().map(|(name, value)| (name, value)));
+            .env("HALLKEEP_OUTGOING_NETWORKS", self.networks);
+        if let Some(port) = self.mail {
+            command
+                .env("HALLKEEP_MAIL_HOST", "127.0.0.1")
+                .env("HALLKEEP_MAIL_PORT", port.to_string())
+                .env("HALLKEEP_MAIL_SECURITY", "none")
+                .env("HALLKEEP_MAIL_SENDER", "login@example.com");
+        }
+        if let Some(proxies) = self.proxies {
+            command.env("HALLKEEP_PROXIES", proxies);
+        }
+        if let Some(threads) = self.threads {
+            command.env("TOKIO_WORKER_THREADS", threads.to_string());
+        }
         command
     }
 
@@ -158,13 +171,31 @@ impl Server {
         command.stdout(Stdio::null()).stderr(Stdio::piped());
         let mut process = command.spawn().unwrap();
         let mut log = BufReader::new(process.stderr.take().unwrap()).lines();
-        let started = |line: String| line.contains("Hallkeep has started.");
-        assert!(log.any(|line| started(line.unwrap())));
+        let mut lines = log.by_ref().map(Result::unwrap);
+        let started = lines.find(|line| line.contains("Hallkeep has started."));
         std::thread::spawn(move || log.map_while(Result::ok).for_each(drop));
-        Copy(process)
+        Copy {
+            process,
+            base: base_in(&started.unwrap()),
+        }
     }
 
+    /// As whoever runs it does: when the database has not answered in time, once more.
     pub fn start_again(&mut self) {
+        for _ in 0..10 {
+            let said = self.try_to_start();
+            if said.contains("Hallkeep has started.") {
+                return;
+            }
+            let late = ["unavailable", "connection_failed", "interrupted"];
+            let is_late = late.map(|why| said.contains(&format!("[database_{why}]")));
+            assert!(is_late.contains(&true), "{said}");
+        }
+        panic!("the database never answered in time");
+    }
+
+    /// What it said until it had started, or until it ended.
+    fn try_to_start(&mut self) -> String {
         let mut process = self
             .serve()
             .stdout(Stdio::piped())
@@ -175,7 +206,9 @@ impl Server {
         self.process = Some(process);
         let mut said = String::new();
         while !said.contains("Hallkeep has started.") {
-            assert_ne!(log.read_line(&mut said).unwrap(), 0, "{said}");
+            if log.read_line(&mut said).unwrap() == 0 {
+                return said;
+            }
         }
         // Read on, or the program would come to a stop when the pipe is full.
         let kept = self.log.clone();
@@ -184,8 +217,8 @@ impl Server {
                 kept.lock().unwrap().push_str(&format!("{line}\n"));
             }
         });
-        let (_, port) = said.rsplit_once("listening=127.0.0.1:").unwrap();
-        self.base = format!("http://127.0.0.1:{}", port.trim());
+        self.base = base_in(&said);
+        said
     }
 
     /// What was logged since this was last asked. A request is logged before it is answered, so all

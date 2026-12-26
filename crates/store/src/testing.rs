@@ -10,18 +10,20 @@
 use std::str::FromStr;
 use std::sync::atomic::Ordering;
 use std::thread;
+use std::time::Duration;
 
 use hallkeep_core::{Acting, KeyLowered, MembershipId, Permission};
 use sqlx::postgres::{PgConnectOptions, PgPool};
 use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Executor, PgConnection};
 use time::OffsetDateTime;
-use tokio::time::Instant;
+use tokio::time::{Instant, sleep, timeout};
 use uuid::Uuid;
 
 use crate::turns::Caller;
-use crate::{Result, Store};
+use crate::{Result, SetupError, Store};
 
 mod fixture;
+mod ready;
 
 pub use fixture::{Fixture, Member, Roles, Side};
 
@@ -55,6 +57,36 @@ pub async fn hold_line(store: &Store, of: Uuid) -> impl Sized + use<> {
     turns
 }
 
+/// Until so many wait for a turn there.
+pub async fn until_waiting(store: &Store, line: Uuid, count: usize) {
+    let there = async {
+        while store.people.waiting(line) < count {
+            sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let there = timeout(Duration::from_secs(60), there).await;
+    there.expect("they wait there within a minute");
+}
+
+/// Waits there behind those who do, and has a turn until this is dropped.
+pub async fn turn_in(store: &Store, line: Uuid) -> impl Sized + use<> {
+    let until = Instant::now() + Duration::from_secs(60);
+    let turn = store.people.wait(line, Some(Caller::Unknown), until);
+    turn.await.expect("there is a turn in a minute")
+}
+
+/// Opens the store as whoever runs the program does: when a slow server has not answered in time, once
+/// more.
+pub async fn open(url: &str) -> Store {
+    for _ in 0..10 {
+        match Store::open(url).await {
+            Err(SetupError::Connect { .. }) => {}
+            opened => return opened.expect("the store opens on this database"),
+        }
+    }
+    panic!("the test server does not answer");
+}
+
 /// How many transactions this store and its clones began.
 pub fn begun(store: &Store) -> u32 {
     store.begun.load(Ordering::Relaxed)
@@ -86,16 +118,18 @@ impl TestDatabase {
     }
 
     async fn create_with(options: &str) -> Self {
+        let created = Self::try_create(options).await;
+        created.expect("a test database can be created")
+    }
+
+    async fn try_create(options: &str) -> std::result::Result<Self, sqlx::Error> {
         let server = server();
-        // `scripts/test-postgres` reads the age of a database left behind out of this id.
-        let name = format!("hallkeep_test_{}", Uuid::now_v7().simple());
-        execute(&server, format!("CREATE DATABASE {name} {options}"))
-            .await
-            .expect("a test database can be created");
+        let name = new_name();
+        execute(&server, format!("CREATE DATABASE {name} {options}")).await?;
         let pool = PgPool::connect_with(server.clone().database(&name))
             .await
             .expect("the new test database can be reached");
-        Self { server, name, pool }
+        Ok(Self { server, name, pool })
     }
 
     pub fn pool(&self) -> &PgPool {
@@ -155,6 +189,18 @@ impl TestDatabase {
                 return;
             }
             assert!(begun.elapsed().as_secs() < 60, "nothing waits for a lock");
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+
+    /// Waits until a statement in this database sleeps, which a test has put into a trigger.
+    #[cfg(test)]
+    pub(crate) async fn until_one_sleeps(&self) {
+        let sleeping = "SELECT count(*) FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event = 'PgSleep'";
+        let begun = std::time::Instant::now();
+        while self.value(sleeping).await == "0" {
+            assert!(begun.elapsed().as_secs() < 60, "nothing sleeps");
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
     }
@@ -221,6 +267,11 @@ impl Drop for TestDatabase {
             );
         }
     }
+}
+
+/// `scripts/test-postgres` reads the age of a database left behind out of the id in it.
+fn new_name() -> String {
+    format!("hallkeep_test_{}", Uuid::now_v7().simple())
 }
 
 fn server() -> PgConnectOptions {

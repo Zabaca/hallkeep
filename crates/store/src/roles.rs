@@ -6,7 +6,8 @@ use std::collections::BTreeSet;
 
 use hallkeep_core::{
     Acting, Actor, AgentId, Event, KeyId, KeyLowered, MembershipId, Named, NotAllowed,
-    OrganizationFailure, Permission, PersonId, Role, RoleChange, Standing, Through, within_makers,
+    OrganizationFailure, Permission, PersonId, Role, RoleChange, Standing, Through, highest,
+    within_makers,
 };
 use sqlx::Row;
 use time::OffsetDateTime;
@@ -24,11 +25,6 @@ pub(crate) struct Whom {
     pub name: Named<MembershipId>,
     pub person: PersonId,
     pub held: BTreeSet<Role>,
-}
-
-/// Everyone in an organization is at least a member.
-pub(crate) fn highest(held: &BTreeSet<Role>) -> Role {
-    held.last().copied().unwrap_or(Role::Member)
 }
 
 impl Tx<InOrganization> {

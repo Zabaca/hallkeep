@@ -62,17 +62,21 @@ impl Rules {
 
 /// The rules that a person's own means are held against, each with the usual in place of what nobody
 /// can meet. The usual ones, when no organization takes any means of theirs.
-pub(crate) fn asked_of_own<'a>(rules: impl IntoIterator<Item = &'a Rules>) -> Vec<Rules> {
-    let mut asked: Vec<_> = rules
-        .into_iter()
-        .filter(|rules| !rules.take_only_outside())
-        .map(|rules| Rules {
-            unread: rules.unread,
-            ..rules.or_usual()
+pub(crate) fn asked_of_own(belongs_to: &[RulesRow]) -> Vec<(Option<OrganizationId>, Rules)> {
+    let asked = belongs_to
+        .iter()
+        .filter(|row| !row.rules.take_only_outside());
+    let mut asked: Vec<_> = asked
+        .map(|row| {
+            let rules = Rules {
+                unread: row.rules.unread,
+                ..row.rules.or_usual()
+            };
+            (Some(row.organization), rules)
         })
         .collect();
     if asked.is_empty() {
-        asked.push(Rules::default());
+        asked.push((None, Rules::default()));
     }
     asked
 }
@@ -95,11 +99,11 @@ impl Has {
         if self.passkeys > 0 {
             return true;
         }
-        let asked = asked_of_own(belongs_to.iter().map(|row| &row.rules));
-        let needs_two = asked.iter().any(Rules::asks_for_two);
+        let asked = asked_of_own(belongs_to);
+        let needs_two = asked.iter().any(|(_, rules)| rules.asks_for_two());
         let takes_codes = asked
             .iter()
-            .any(|rules| rules.methods.contains(&Method::EmailCode));
+            .any(|(_, rules)| rules.methods.contains(&Method::EmailCode));
         let first = self.has_password() || (self.gets_codes && takes_codes);
         first && (!needs_two || self.second_step)
     }
@@ -247,8 +251,8 @@ impl Has {
             Show::EmailCode => !code,
             Show::SecondStep => !second,
         };
-        let asked = asked_of_own(belongs_to.iter().map(|row| &row.rules));
-        let wanted = asked.iter().filter_map(|rules| {
+        let asked = asked_of_own(belongs_to);
+        let wanted = asked.iter().filter_map(|(_, rules)| {
             let rules = Rules {
                 second_step: rules.second_step || self.second_step,
                 ..rules.clone()
@@ -1384,7 +1388,6 @@ mod tests {
                     row(&methods.into_iter().collect::<Vec<_>>(), second_step)
                 })
                 .collect();
-            let rules: Vec<_> = belongs_to.iter().map(|row| row.rules.clone()).collect();
             let has = Has {
                 passkeys, second_step, address,
                 password_since: has_password.then_some(NOW - Duration::DAY),
@@ -1395,10 +1398,10 @@ mod tests {
             let is_in = |shown: &[Proven]| {
                 let session = crate::SessionRow {
                     person_disabled_at: None, revoked_at: None, expires_at: NOW + Duration::HOUR,
-                    last_seen_at: NOW, idle: Duration::ZERO,
+                    last_seen_at: NOW, idle: Duration::ZERO, seen_in: vec![],
                     proofs: shown.iter().map(|proven| ProofRow::new(*proven, NOW)).collect(),
                 };
-                session.fully_signed_in(&rules, &has, NOW).is_ok()
+                session.fully_signed_in(&belongs_to, &has, NOW).is_ok()
             };
             let all = all_of(&has);
             let first = all.get(begins_with).filter(|proven| matches!(proven, Proven::SignIn(_)));

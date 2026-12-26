@@ -1,5 +1,6 @@
 //! What each command asks of the server, and what it says of the answer.
 
+use std::io::Write;
 use std::path::Path;
 
 use clap::Args;
@@ -44,9 +45,27 @@ pub async fn run<M: Args>(
     let profiles = Profiles::of(variable);
     let said = if let Command::Profile { command, .. } = command {
         profile(place, command, variable, &profiles).await?
+    } else if let Command::ConfigFiles(command) = command {
+        config_files::run(command, variable, &profiles).await?
     } else {
         let server = Server::meet(&place.find(variable, &profiles)?).await?;
-        ask(&server, command).await?
+        let mut said = ask(&server, command).await;
+        if let Some(warning) = server.warning() {
+            match &mut said {
+                Ok(Said {
+                    answer: Value::Object(answer),
+                    ..
+                }) if place.json => {
+                    answer.insert("warning".to_owned(), warning.into());
+                }
+                // For a program there is one object in either place, and the problem has it already.
+                Err(_) if place.json => {}
+                _ => {
+                    let _ = writeln!(std::io::stderr(), "hallkeep: {warning}");
+                }
+            }
+        }
+        said?
     };
     Ok(if place.json {
         format!("{:#}", said.answer)
@@ -57,8 +76,8 @@ pub async fn run<M: Args>(
 
 async fn ask<M: Args>(server: &Server, command: &Command<M>) -> Done {
     match command {
-        // Handled by `run`, which has no server to ask.
-        Command::Whoami { .. } | Command::Profile { .. } => {
+        // The last two are handled by `run`, and may have no server to ask.
+        Command::Whoami { .. } | Command::Profile { .. } | Command::ConfigFiles(_) => {
             Ok(Said::new(server.me.clone(), whoami))
         }
         Command::App { command, .. } => app(server, command).await,
@@ -70,7 +89,6 @@ async fn ask<M: Args>(server: &Server, command: &Command<M>) -> Done {
         Command::People(command) => people::run(server, command).await,
         Command::Organization(command) => organization::run(server, command).await,
         Command::FrontCheck(command) => front_check::run(server, command).await,
-        Command::ConfigFiles(command) => config_files::run(server, command).await,
         Command::Approvals(command) => approvals::run(server, command).await,
         Command::Explain(command) => explain::run(server, command).await,
     }
@@ -127,6 +145,9 @@ pub(crate) fn notes(answer: &Value) -> String {
             "secret_not_shown" if answer.get("oidc").is_some() => format!(
                 "If it is lost, make another with \"hallkeep app new-secret {name}\". The one before then stops working."
             ),
+            "no_redirect_address" => format!(
+                "Put a front check before it with \"hallkeep front-check add {name} --host HOST\". If the app signs people in by itself, give where it takes them back with \"hallkeep app change {name} --redirect ADDRESS\"."
+            ),
             "app_is_off" => {
                 format!("Turn it on again with \"hallkeep app change {name} --enabled true\".")
             }
@@ -164,7 +185,6 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
             let mut body = json!({
                 "name": name,
                 "oidc": {
-                    "redirect_addresses": redirects,
                     "logout_addresses": logouts,
                     "public": public,
                     "pkce_required": !no_pkce,
@@ -182,6 +202,10 @@ async fn app(server: &Server, command: &AppCommand) -> Done {
                 if let (Some(given), Some(place)) = (given, place) {
                     place.insert(name.to_owned(), json!(given));
                 }
+            }
+            let oidc = body.pointer_mut("/oidc").and_then(Value::as_object_mut);
+            if let Some(oidc) = oidc.filter(|_| !redirects.is_empty()) {
+                oidc.insert("redirect_addresses".to_owned(), json!(redirects));
             }
             let ask = Ask::post(&["apps"], body).once(once.idempotency_key.as_deref());
             let app = server.ask(ask).await?;
@@ -319,7 +343,7 @@ fn app_shown(app: &Value) -> String {
             text
         }
     };
-    let about = pairs(&[
+    let mut about = vec![
         ("Name", text(app, "/name")),
         ("Id", text(app, "/id")),
         ("Version", text(app, "/version")),
@@ -328,6 +352,12 @@ fn app_shown(app: &Value) -> String {
         (
             "After sign-in",
             joined(app, "/oidc/redirect_addresses", "nowhere"),
+        ),
+        (
+            "At its front check",
+            Some(text(app, "/oidc/front_check_address"))
+                .filter(|address| !address.is_empty())
+                .unwrap_or_else(|| "it has none".to_owned()),
         ),
         (
             "After sign-out",
@@ -339,7 +369,9 @@ fn app_shown(app: &Value) -> String {
         ("They outlast sign-out", yes("/oidc/outlasts_sign_out")),
         ("Told of sign-out at", or_not("/oidc/tell_sign_out_address")),
         ("Opens at", or_not("/launch_address")),
-    ]);
+    ];
+    about.extend(from_file(app));
+    let about = pairs(&about);
     let begins = format!(
         "{}\n{about}\n\nIts own settings page asks for some of these:",
         text(app, "/title")
@@ -422,6 +454,19 @@ pub(crate) async fn person_id(server: &Server, sent: &str) -> Result<String, Pro
             ))
         }
     }
+}
+
+/// An admin may not make an owner, and can change with which address and name somebody is shown.
+fn owner_by_address(address: &str) -> Problem {
+    let address = crate::shown::clean(address.trim());
+    Problem::new(
+        Exit::Refused,
+        "owner_by_address",
+        "An owner is made by their id, because an admin can change with which address somebody is shown. Nothing was done.",
+        format!(
+            "Look at \"hallkeep person show {address}\": it says who has the address now, and who changed their name or address last. If that is who you mean, give the id from there."
+        ),
+    )
 }
 
 async fn holder(
@@ -705,7 +750,14 @@ fn about_group(group: &Value) -> String {
     if !outside.is_empty() {
         about.push(("Outside id", outside));
     }
+    about.extend(from_file(group));
     pairs(&about)
+}
+
+/// The configuration file that sets something, when one does.
+fn from_file(of: &Value) -> Option<(&'static str, String)> {
+    let file = text(of, "/set_by_file");
+    (!file.is_empty()).then_some(("Set by the file", file))
 }
 
 pub(crate) fn group_names(person: &Value) -> String {
@@ -794,6 +846,9 @@ async fn person(server: &Server, command: &PersonCommand) -> Done {
             ))
         }
         PersonCommand::GiveRole { person, role } => {
+            if role.trim().eq_ignore_ascii_case("owner") && person.contains('@') {
+                return Err(owner_by_address(person));
+            }
             let id = person_id(server, person).await?;
             let ask = Ask::post(&["people", &id, "roles"], json!({ "role": role }));
             Ok(Said::new(server.ask(ask).await?, with_roles))
@@ -821,6 +876,11 @@ async fn person(server: &Server, command: &PersonCommand) -> Done {
                 let left = time(person, "/ended_at");
                 if !left.is_empty() {
                     about.push(("Left", left));
+                }
+                let changed = time(person, "/changed/at");
+                if !changed.is_empty() {
+                    let by = whoever(person, "/changed/by");
+                    about.push(("Last changed", format!("{changed}, {by}")));
                 }
                 format!("{}\n{}", text(person, "/name"), pairs(&about))
             }))
@@ -871,13 +931,18 @@ async fn key<M: Args>(server: &Server, command: &KeyCommand<M>) -> Done {
     }
 }
 
-/// Who made a key. Whoever did it at the machine itself has no name.
+/// Who made a key.
 fn maker(key: &Value) -> String {
-    let kind = text(key, "/made_by/kind");
+    whoever(key, "/made_by")
+}
+
+/// Who did something. Whoever did it at the machine itself has no name.
+fn whoever(of: &Value, at: &str) -> String {
+    let kind = text(of, &format!("{at}/kind"));
     if kind == "operator" {
         return "at the machine".to_owned();
     }
-    format!("{kind} {}", text(key, "/made_by/name"))
+    format!("{kind} {}", text(of, &format!("{at}/name")))
 }
 
 async fn create_key<M: Args>(server: &Server, new: &KeyToCreate<M>) -> Done {

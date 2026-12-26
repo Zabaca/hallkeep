@@ -5,7 +5,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use hallkeep_core::{
     Acting, Actor, AgentId, Key, KeyId, KeyRow, KeyStorage, Listed, Maker, MembershipId, Named,
-    OrganizationId, Page, PersonId, Role, Thing, Through, within_makers,
+    OrganizationId, Page, PersonId, Role, Thing, Through, highest, within_makers,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -16,7 +16,6 @@ use crate::Store;
 use crate::access::role;
 use crate::error::Result;
 use crate::manage::{listed, missing, role_in, rows_of};
-use crate::roles::highest;
 use crate::scope::{InOrganization, System, Tx};
 use crate::turns::Caller;
 

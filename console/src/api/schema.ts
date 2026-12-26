@@ -328,7 +328,7 @@ export interface paths {
         put?: never;
         /**
          * Adds a role to an app, which access to it can then be given with.
-         * @description The app is told the short name, so give the one that the app knows. Needs the permission `manage_apps`.
+         * @description The app is told the short name, so give the one that the app knows. An app has at most 1000 roles. Needs the permission `manage_apps`.
          */
         post: operations["add_app_role"];
         delete?: never;
@@ -417,6 +417,26 @@ export interface paths {
          * @description The newest first, as in the list, and to the end without pages. Each line is JSON. When something goes wrong in the middle, or the caller may not read the log any more, the connection is cut, so an answer that ends well is whole. A person or an agent can have two at once, and one that nobody reads for two minutes makes room for another. Needs the permission `read_audit_log`.
          */
         get: operations["export_audit_log"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Writes all that a configuration file can set as such a file, as it is now.
+         * @description Planned again as it is, the file changes nothing. It has no secret in it: where an app has one, a comment says how to refer to it. People, invitations, keys, offers and mail settings are not in it either, and it says so. Needs the permission `read`.
+         */
+        get: operations["export_organization"];
         put?: never;
         post?: never;
         delete?: never;
@@ -869,6 +889,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{organization}/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Says what a configuration file would change, and for whom, without changing anything.
+         * @description The plan is saved for an hour, and applied by its id. What the file does not say stays as it is. Something that this file set before and does not name any more, and whatever is in a list there and not in the file's, is removed only with "allow_remove"; without it, "left" says what that would be. The last 20 plans of each caller are kept. Needs the permission `read`.
+         */
+        post: operations["make_plan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/plans/{plan}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Shows a plan again, as it was when it was made.
+         * @description Needs the permission `read`.
+         */
+        get: operations["get_plan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{organization}/plans/{plan}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Does all that a plan says, or nothing.
+         * @description It is refused when anything that the plan rests on was changed since, and when the caller may not make one of the changes alone. Each change has an entry of its own in the audit log, which names the plan. A plan is applied once: sending this again answers "plan_applied", so it is safe when an answer was lost. Needs the permission `change_organization`.
+         */
+        post: operations["apply_plan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{organization}/rules": {
         parameters: {
             query?: never;
@@ -1249,6 +1329,14 @@ export interface components {
              */
             to: string;
         };
+        /** @description An app, with the configuration file that it comes from. */
+        AppToShow: components["schemas"]["AppInFull"] & {
+            /**
+             * @description The configuration file that sets this. Null when none does.
+             * @example hallkeep.toml
+             */
+            set_by_file: string | null;
+        };
         /** @description Where each kind of proxy asks, at the address by which it reaches Hallkeep. */
         AsksAt: {
             /** @example /front-check/caddy */
@@ -1292,6 +1380,11 @@ export interface components {
             from?: components["schemas"]["Holding"];
             group?: components["schemas"]["Short"];
             groups?: components["schemas"]["Short"][];
+            /**
+             * @description Where people opened the app until its host was freed for another organization.
+             * @example wiki.example.com
+             */
+            host?: string;
             /**
              * Format: uuid
              * @description The id of the invitation, whom it is for, and what comes with it.
@@ -1402,7 +1495,7 @@ export interface components {
              * @example app_added
              * @enum {string}
              */
-            kind: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended";
+            kind: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended";
             /**
              * Format: uuid
              * @description The plan that this was a part of.
@@ -1442,20 +1535,67 @@ export interface components {
          * @description Every code there is. A code never changes, so programs decide by it and not by the words.
          * @enum {string}
          */
-        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken";
+        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "own_recovery" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy";
+        /** @description What a plan means for the people who can open an app. */
+        EffectShown: {
+            /**
+             * @description The app's short name.
+             * @example wiki
+             */
+            app: string;
+            /** @description Those who can open it from then on, and could not. */
+            gain: components["schemas"]["PeopleShown"];
+            /** @description Those who cannot open it any more. */
+            lose: components["schemas"]["PeopleShown"];
+            /** @description Those who can open it before and after, with other roles in it. */
+            other_roles: components["schemas"]["PeopleShown"];
+            /**
+             * @description All of it in words.
+             * @example 1 person loses "Wiki" (wiki): "Robin Vega" <robin@example.com>.
+             */
+            says: string;
+            /** @example Wiki */
+            title: string;
+        };
+        /** @description An organization as a configuration file. */
+        Exported: {
+            /**
+             * @description The files that set something here now. Only one file can set a thing.
+             * @example [
+             *       "hallkeep.toml"
+             *     ]
+             */
+            files: string[];
+            /**
+             * @description The file, in TOML.
+             * @example [groups.staff]
+             *     title = "Staff"
+             */
+            text: string;
+        };
         /** @description One thing that is wrong with what was sent. */
         Fault: {
             code: components["schemas"]["Code"];
+            /**
+             * Format: int32
+             * @description The place in that line, counted from 1.
+             */
+            column?: number;
             /** @description What is wrong. */
             detail: string;
             /**
              * @description Where it is: a field such as `oidc.redirect_addresses[0]`, or the name of a parameter or a
-             *     header.
+             *     header. In a configuration file, the setting, such as `apps.wiki.access`.
              * @example oidc.redirect_addresses[0]
              */
             field: string;
             /** @description What to do about it. */
             fix: string;
+            /**
+             * Format: int32
+             * @description In a configuration file, the line where it stands, counted from 1.
+             */
+            line?: number;
         };
         /** @description The front check of an app. */
         FrontCheck: {
@@ -1610,6 +1750,14 @@ export interface components {
             /** @description Files, commands and apps that use the old name no longer find it. */
             name?: string;
             title?: string;
+        };
+        /** @description A group, with the configuration file that it comes from. */
+        GroupToShow: components["schemas"]["Group"] & {
+            /**
+             * @description The configuration file that sets this. Null when none does.
+             * @example hallkeep.toml
+             */
+            set_by_file: string | null;
         };
         /** @description With a role it is the person, and with access it is one of the two others. */
         Holding: components["schemas"]["Who"] | {
@@ -1962,6 +2110,21 @@ export interface components {
             /** @example Northwind Dental */
             title: string;
         };
+        /** @description An app that a plan added. */
+        NewAppShown: {
+            /**
+             * @description Its short name.
+             * @example wiki
+             */
+            app: string;
+            /** @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e */
+            client_id: string;
+            /**
+             * @description The address of Hallkeep, which the app reads all else from.
+             * @example https://login.example.com
+             */
+            issuer: string;
+        };
         /**
          * @description Something to know about the answer, with what to do about it.
          * @example {
@@ -2024,6 +2187,12 @@ export interface components {
         Oidc: {
             /** @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e */
             client_id: string;
+            /**
+             * @description Where the app's front check takes people back after they signed in, which is allowed beside the
+             *     list. It comes and goes with the front check, and cannot be changed here.
+             * @example null
+             */
+            front_check_address: string | null;
             /**
              * @description Whether the ID token names the person's groups and roles too, for an app that reads them only
              *     there.
@@ -2090,9 +2259,10 @@ export interface components {
             public?: boolean;
             /**
              * @description Where people may be sent after they signed in, which the app's documentation calls its
-             *     redirect URI or callback URL. Compared exactly. `https`, or `http` on the same machine.
+             *     redirect URI or callback URL. Compared exactly. `https`, or `http` on the same machine. Leave it
+             *     out for an app that knows nothing of sign-in and gets a front check, which brings its own.
              */
-            redirect_addresses: string[];
+            redirect_addresses?: string[];
             /** @description Where it is told that someone signed out, which its documentation calls back-channel logout. */
             tell_sign_out_address?: string;
         };
@@ -2102,9 +2272,13 @@ export interface components {
             /** @description All of them. */
             logout_addresses?: string[];
             offline_access?: boolean;
+            /** @description For those who sign in to the app from then on. Whoever signed in before keeps what counted then. */
             outlasts_sign_out?: boolean;
             pkce_required?: boolean;
-            /** @description All of them: those that are left out stop working. */
+            /**
+             * @description All of them: those that are left out stop working. That of the app's front check is not among
+             *     them and stays. Only with a front check can the list be empty.
+             */
             redirect_addresses?: string[];
             /** @description With null it is no longer told. */
             tell_sign_out_address?: string | null;
@@ -2173,6 +2347,16 @@ export interface components {
             /** @description What people read, on the sign-in page too. */
             title?: string;
         };
+        /** @description Some people. */
+        PeopleShown: {
+            /** @example 1 */
+            count: number;
+            /**
+             * @description All of them. When a plan means something for very many, only the first 20 are here for some
+             *     apps, and `count` is more than there are here.
+             */
+            who: components["schemas"]["WhoShown"][];
+        };
         /** @description A person, as this organization knows them. */
         Person: {
             /**
@@ -2180,6 +2364,7 @@ export interface components {
              * @example robin@example.com
              */
             address: string;
+            changed: components["schemas"]["PersonLastChanged"] | null;
             /**
              * Format: date-time
              * @description When they left. Null while they belong here.
@@ -2219,6 +2404,15 @@ export interface components {
         PersonChanged: components["schemas"]["Person"] & {
             /** @description What else to know. Often there is nothing. */
             notes: components["schemas"]["Note"][];
+        };
+        /** @description When what somebody is called or shown with was changed last, and by whom. */
+        PersonLastChanged: {
+            /**
+             * Format: date-time
+             * @example 2027-01-10T09:30:00Z
+             */
+            at: string;
+            by: components["schemas"]["Actor"];
         };
         /** @description Part of a list. */
         PersonList: {
@@ -2285,6 +2479,155 @@ export interface components {
              *     it is sent when there is a mail server.
              */
             send?: boolean;
+        };
+        /** @description What a configuration file changes. */
+        Plan: {
+            /**
+             * Format: date-time
+             * @description Null until it was applied.
+             * @example null
+             */
+            applied_at: string | null;
+            /** @description All that it does. */
+            changes: components["schemas"]["PlannedChange"][];
+            /**
+             * Format: date-time
+             * @example 2027-01-10T09:30:00Z
+             */
+            created_at: string;
+            /**
+             * @description What that means for who can open which app in this organization. A note names the others that an
+             *     app is open to, when they lose or gain it too.
+             */
+            effects: components["schemas"]["EffectShown"][];
+            /**
+             * @description Whether the organization is as the file says already: nothing changes, and no setting of the file is
+             *     among what is `left`. There can be more than the file names, which is in `left` too.
+             * @example false
+             */
+            empty: boolean;
+            /**
+             * Format: date-time
+             * @description Until when it can be applied.
+             * @example 2027-01-10T10:30:00Z
+             */
+            expires_at: string;
+            /**
+             * @description What the file is called.
+             * @example hallkeep.toml
+             */
+            file: string;
+            /**
+             * Format: uuid
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            id: string;
+            /** @description What stays as it is, and is only done with `allow_remove`. */
+            left: components["schemas"]["PlannedChange"][];
+            /**
+             * @description The least role that can apply it: `admin` or `owner`.
+             * @example admin
+             */
+            needs_role: string;
+            /**
+             * @description Each new app that signs people in itself, with what it has to be told of Hallkeep. Empty until the
+             *     plan was applied. An app that has only a front check needs none of this.
+             */
+            new_apps: components["schemas"]["NewAppShown"][];
+            /** @description What else there is to know, with what to do about it. */
+            notes: components["schemas"]["Note"][];
+            /**
+             * @description Whether it takes something away from someone, or something that an app could do before stops, such as
+             *     sending people back to an address or refreshing its tokens.
+             * @example false
+             */
+            takes_away: boolean;
+        };
+        /** @description A configuration file to plan. */
+        PlanToMake: {
+            /**
+             * @description Whether to remove what the file set before and does not name any more, and whatever is in a list
+             *     there and not in the file's. Without it, false.
+             * @example false
+             */
+            allow_remove?: boolean;
+            /**
+             * @description What the file is called. It is written beside all that the file sets, so give it the same name
+             *     each time.
+             * @example hallkeep.toml
+             */
+            file: string;
+            /**
+             * @description Whether what the file set before and does not name any more stays, and is set by no file from then
+             *     on. Without it, false: such a thing stays the file's until it is removed. It does not go together
+             *     with `allow_remove`.
+             * @example false
+             */
+            let_go?: boolean;
+            /**
+             * @description The secrets that the file refers to, by the setting that does, such as `apps.wiki.secret`. Only
+             *     their hashes are kept.
+             * @example {}
+             */
+            secrets?: {
+                [key: string]: string;
+            };
+            /**
+             * @description The name of another file whose place this one takes, such as the name that it had before.
+             * @example before.toml
+             */
+            takes_over?: string;
+            /**
+             * @description What is in it. docs/configuration-files has every setting.
+             * @example [groups.staff]
+             *     title = "All staff"
+             */
+            text: string;
+        };
+        /** @description One thing that a plan does. */
+        PlannedChange: {
+            /**
+             * @description The setting in the file.
+             * @example groups.staff
+             */
+            at: string;
+            /**
+             * @description `add`, `change` or `remove`.
+             * @example change
+             */
+            does: string;
+            /**
+             * @description What it does that to: `organization`, `sign_in_rules`, `role`, `group`, `group_members`, `app`,
+             *     `app_secret`, `app_role`, `access`, `front_check` or `proxy_key`.
+             * @example group
+             */
+            kind: string;
+            /**
+             * @description The short name of what it is about, or the role.
+             * @example staff
+             */
+            name: string;
+            /**
+             * @description The app that a role in it belongs to, by its title.
+             * @example Wiki
+             */
+            of?: string;
+            /**
+             * @description The role in the app that access comes with.
+             * @example editor
+             */
+            role?: string;
+            /**
+             * @description All of it in a sentence, which names up to 10 people and groups.
+             * @example Change the group "All staff" (staff): title becomes "All staff" and was "Staff".
+             */
+            says: string;
+            /** @description Each setting, with what it was and what it becomes. */
+            settings: components["schemas"]["SettingShown"][];
+            /** @example All staff */
+            title: string;
+            /** @description Everyone who is put in, taken out or given something. */
+            who: components["schemas"]["WhoShown"][];
         };
         /**
          * Problem
@@ -2365,13 +2708,29 @@ export interface components {
          *     }
          */
         RulesToChange: {
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description A page behind a front check that asks by itself in an open tab counts as a sign of its person, so
+             *     only `longest_hours` ends such a session.
+             */
             idle_minutes?: number;
             /** Format: int32 */
             longest_hours?: number;
             /** @description All of them: those that are left out no longer count. */
             methods?: components["schemas"]["SignInMethod"][];
             second_step?: boolean;
+        };
+        /** @description A setting that changes. A secret is never among them. */
+        SettingShown: {
+            /** @example title */
+            field: string;
+            /**
+             * @description Empty for none.
+             * @example Staff
+             */
+            from: string;
+            /** @example All staff */
+            to: string;
         };
         /**
          * @description What the app's own settings page asks for. Many apps need only `issuer`, `client_id` and
@@ -2445,7 +2804,10 @@ export interface components {
         SignInRules: {
             /**
              * Format: int32
-             * @description After how many minutes without a sign of them they have to sign in again.
+             * @description After how many minutes without a sign of them they have to sign in again, or up to a minute
+             *     sooner. Each request to an app behind a front check that they open through this organization is a
+             *     sign of them, and what they do in another organization's apps is none. A page that asks by itself
+             *     in an open tab counts too, so only `longest_hours` ends such a session.
              * @example 1440
              */
             idle_minutes: number;
@@ -2480,6 +2842,25 @@ export interface components {
             id: string;
             /** @example Robin Vega */
             name: string;
+        };
+        /**
+         * @description A person or a group.
+         * @example {
+         *       "address": "robin@example.com",
+         *       "kind": "person",
+         *       "name": "Robin Vega"
+         *     }
+         */
+        WhoShown: {
+            address: string;
+            /** @enum {string} */
+            kind: "person";
+            name: string;
+        } | {
+            /** @enum {string} */
+            kind: "group";
+            name: string;
+            title: string;
         };
     };
     responses: {
@@ -2577,6 +2958,28 @@ export interface components {
          *     | `front_check_not_found` | 404 | The app has no front check |
          *     | `front_check_exists` | 409 | The app has a front check |
          *     | `host_taken` | 409 | The host is in use |
+         *     | `too_many_app_roles` | 409 | The app has too many roles |
+         *     | `file_wrong` | 422 | The file cannot be taken as it is |
+         *     | `file_too_long` | 422 | The file is too long |
+         *     | `file_not_toml` | 422 | The file is not TOML |
+         *     | `setting_unknown` | 422 | There is no such setting |
+         *     | `setting_missing` | 422 | A setting is missing |
+         *     | `named_twice` | 422 | The file names it twice |
+         *     | `secret_in_file` | 422 | A secret stands in the file |
+         *     | `secret_not_sent` | 422 | A secret that the file refers to was not sent |
+         *     | `other_organization` | 422 | The file is for another organization |
+         *     | `several_people` | 422 | Several people have this address |
+         *     | `owner_by_address` | 422 | A new owner has to be named by their id |
+         *     | `owner_came_back` | 422 | Whoever came back is made an owner by hand |
+         *     | `group_goes` | 422 | The plan removes the group |
+         *     | `set_by_another_file` | 409 | Another file sets this |
+         *     | `nothing_to_rename` | 422 | There is nothing with the name before |
+         *     | `never_changes` | 409 | This never changes |
+         *     | `plan_applied` | 409 | The plan was applied before |
+         *     | `plan_outdated` | 409 | What the plan rests on has changed |
+         *     | `plan_too_long` | 409 | The plan takes too long |
+         *     | `plan_too_large` | 422 | The file is too much for one plan |
+         *     | `plans_busy` | 503 | Other files are being worked on |
          */
         Problem: {
             headers: {
@@ -3024,6 +3427,7 @@ export interface operations {
                      *           "name": "grafana-prod",
                      *           "oidc": {
                      *             "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "front_check_address": null,
                      *             "groups_in_id_token": false,
                      *             "logout_addresses": [],
                      *             "offline_access": false,
@@ -3114,6 +3518,7 @@ export interface operations {
                      *       ],
                      *       "oidc": {
                      *         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "front_check_address": null,
                      *         "groups_in_id_token": false,
                      *         "logout_addresses": [],
                      *         "offline_access": false,
@@ -3184,6 +3589,7 @@ export interface operations {
                      *       ],
                      *       "oidc": {
                      *         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "front_check_address": null,
                      *         "groups_in_id_token": false,
                      *         "logout_addresses": [],
                      *         "offline_access": false,
@@ -3357,6 +3763,7 @@ export interface operations {
                      *       ],
                      *       "oidc": {
                      *         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "front_check_address": null,
                      *         "groups_in_id_token": false,
                      *         "logout_addresses": [],
                      *         "offline_access": false,
@@ -3368,6 +3775,7 @@ export interface operations {
                      *         ],
                      *         "tell_sign_out_address": null
                      *       },
+                     *       "set_by_file": "hallkeep.toml",
                      *       "settings": {
                      *         "authorization_address": "https://login.example.com/oauth/authorize",
                      *         "client_authentication": [
@@ -3396,7 +3804,7 @@ export interface operations {
                      *       "version": 1
                      *     }
                      */
-                    "application/json": components["schemas"]["AppInFull"];
+                    "application/json": components["schemas"]["AppToShow"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -3438,6 +3846,7 @@ export interface operations {
                      *       "name": "grafana-prod",
                      *       "oidc": {
                      *         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "front_check_address": null,
                      *         "groups_in_id_token": false,
                      *         "logout_addresses": [],
                      *         "offline_access": false,
@@ -3519,6 +3928,7 @@ export interface operations {
                      *       ],
                      *       "oidc": {
                      *         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "front_check_address": null,
                      *         "groups_in_id_token": false,
                      *         "logout_addresses": [],
                      *         "offline_access": false,
@@ -3530,6 +3940,7 @@ export interface operations {
                      *         ],
                      *         "tell_sign_out_address": null
                      *       },
+                     *       "set_by_file": "hallkeep.toml",
                      *       "settings": {
                      *         "authorization_address": "https://login.example.com/oauth/authorize",
                      *         "client_authentication": [
@@ -3558,7 +3969,7 @@ export interface operations {
                      *       "version": 1
                      *     }
                      */
-                    "application/json": components["schemas"]["AppInFull"];
+                    "application/json": components["schemas"]["AppToShow"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -4551,6 +4962,7 @@ export interface operations {
                      *       ],
                      *       "oidc": {
                      *         "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "front_check_address": null,
                      *         "groups_in_id_token": false,
                      *         "logout_addresses": [],
                      *         "offline_access": false,
@@ -4603,7 +5015,7 @@ export interface operations {
                  * @description Only this kind of entry.
                  * @example access_given
                  */
-                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended";
+                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended";
                 /**
                  * @description Only what this person or agent did. Their id.
                  * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
@@ -4697,7 +5109,7 @@ export interface operations {
                  * @description Only this kind of entry.
                  * @example access_given
                  */
-                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended";
+                kind?: "session_started" | "session_stepped_up" | "session_ended" | "sign_in_refused" | "passkey_added" | "organization_made" | "recovery_link_made" | "app_opened" | "app_refused" | "app_request_refused" | "role_given" | "role_taken" | "membership_ended" | "group_added" | "group_removed" | "group_member_added" | "group_member_removed" | "app_added" | "app_changed" | "app_removed" | "app_secret_made" | "access_given" | "access_taken" | "agent_added" | "key_made" | "key_ended" | "ring_key_added" | "signing_key_added" | "signing_key_activated" | "signing_key_retired" | "signing_key_removed" | "tries_refused" | "app_signed_out" | "refresh_replayed" | "sign_out_not_told" | "passkey_removed" | "password_set" | "password_removed" | "second_step_set" | "second_step_removed" | "recovery_codes_made" | "recovery_codes_removed" | "signed_out_elsewhere" | "recovery_started" | "recovered" | "invitation_made" | "invitation_ended" | "invitation_accepted" | "member_changed" | "address_vouched" | "address_taken_back" | "address_given_up" | "mail_settings_changed" | "mail_settings_removed" | "organization_changed" | "sign_in_rules_changed" | "group_changed" | "app_role_added" | "app_role_changed" | "app_role_removed" | "app_offered" | "app_offer_answered" | "app_closed_to" | "front_check_added" | "front_check_changed" | "proxy_key_made" | "front_check_ended" | "host_freed" | "plan_applied" | "approval_asked" | "approval_answered" | "agent_ended";
                 /**
                  * @description Only what this person or agent did. Their id.
                  * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
@@ -4764,6 +5176,38 @@ export interface operations {
                      *     }
                      */
                     "application/x-ndjson": components["schemas"]["AuditEntry"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    export_organization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "files": [
+                     *         "hallkeep.toml"
+                     *       ],
+                     *       "text": "[groups.staff]\ntitle = \"Staff\"\n"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Exported"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -4939,11 +5383,12 @@ export interface operations {
                      *       "external_id": null,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "name": "staff",
+                     *       "set_by_file": "hallkeep.toml",
                      *       "title": "Staff",
                      *       "version": 1
                      *     }
                      */
-                    "application/json": components["schemas"]["Group"];
+                    "application/json": components["schemas"]["GroupToShow"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -5031,11 +5476,12 @@ export interface operations {
                      *       "external_id": null,
                      *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
                      *       "name": "staff",
+                     *       "set_by_file": "hallkeep.toml",
                      *       "title": "Staff",
                      *       "version": 1
                      *     }
                      */
-                    "application/json": components["schemas"]["Group"];
+                    "application/json": components["schemas"]["GroupToShow"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -5077,6 +5523,14 @@ export interface operations {
                      *       "items": [
                      *         {
                      *           "address": "robin@example.com",
+                     *           "changed": {
+                     *             "at": "2027-01-10T09:30:00Z",
+                     *             "by": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "kind": "agent",
+                     *               "name": "deploy-agent"
+                     *             }
+                     *           },
                      *           "ended_at": null,
                      *           "external_id": "e-1042",
                      *           "groups": [
@@ -5136,6 +5590,14 @@ export interface operations {
                     /**
                      * @example {
                      *       "address": "robin@example.com",
+                     *       "changed": {
+                     *         "at": "2027-01-10T09:30:00Z",
+                     *         "by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         }
+                     *       },
                      *       "ended_at": null,
                      *       "external_id": "e-1042",
                      *       "groups": [
@@ -5185,6 +5647,14 @@ export interface operations {
                     /**
                      * @example {
                      *       "address": "robin@example.com",
+                     *       "changed": {
+                     *         "at": "2027-01-10T09:30:00Z",
+                     *         "by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         }
+                     *       },
                      *       "ended_at": null,
                      *       "external_id": "e-1042",
                      *       "groups": [
@@ -6218,6 +6688,14 @@ export interface operations {
                      *       "items": [
                      *         {
                      *           "address": "robin@example.com",
+                     *           "changed": {
+                     *             "at": "2027-01-10T09:30:00Z",
+                     *             "by": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "kind": "agent",
+                     *               "name": "deploy-agent"
+                     *             }
+                     *           },
                      *           "ended_at": null,
                      *           "external_id": "e-1042",
                      *           "groups": [
@@ -6273,6 +6751,14 @@ export interface operations {
                     /**
                      * @example {
                      *       "address": "robin@example.com",
+                     *       "changed": {
+                     *         "at": "2027-01-10T09:30:00Z",
+                     *         "by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         }
+                     *       },
                      *       "ended_at": null,
                      *       "external_id": "e-1042",
                      *       "groups": [
@@ -6320,6 +6806,14 @@ export interface operations {
                     /**
                      * @example {
                      *       "address": "robin@example.com",
+                     *       "changed": {
+                     *         "at": "2027-01-10T09:30:00Z",
+                     *         "by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         }
+                     *       },
                      *       "ended_at": null,
                      *       "external_id": "e-1042",
                      *       "groups": [
@@ -6397,6 +6891,14 @@ export interface operations {
                     /**
                      * @example {
                      *       "address": "robin@example.com",
+                     *       "changed": {
+                     *         "at": "2027-01-10T09:30:00Z",
+                     *         "by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         }
+                     *       },
                      *       "ended_at": null,
                      *       "external_id": "e-1042",
                      *       "groups": [
@@ -6577,6 +7079,14 @@ export interface operations {
                     /**
                      * @example {
                      *       "address": "robin@example.com",
+                     *       "changed": {
+                     *         "at": "2027-01-10T09:30:00Z",
+                     *         "by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         }
+                     *       },
                      *       "ended_at": null,
                      *       "external_id": "e-1042",
                      *       "groups": [
@@ -6626,6 +7136,14 @@ export interface operations {
                     /**
                      * @example {
                      *       "address": "robin@example.com",
+                     *       "changed": {
+                     *         "at": "2027-01-10T09:30:00Z",
+                     *         "by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         }
+                     *       },
                      *       "ended_at": null,
                      *       "external_id": "e-1042",
                      *       "groups": [
@@ -6655,6 +7173,441 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["PersonLowered"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    make_plan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "allow_remove": false,
+                 *       "file": "hallkeep.toml",
+                 *       "let_go": false,
+                 *       "secrets": {},
+                 *       "takes_over": "before.toml",
+                 *       "text": "[groups.staff]\ntitle = \"All staff\"\n"
+                 *     }
+                 */
+                "application/json": components["schemas"]["PlanToMake"];
+            };
+        };
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "applied_at": null,
+                     *       "changes": [
+                     *         {
+                     *           "at": "groups.staff",
+                     *           "does": "change",
+                     *           "kind": "group",
+                     *           "name": "staff",
+                     *           "of": "Wiki",
+                     *           "role": "editor",
+                     *           "says": "Change the group \"All staff\" (staff): title becomes \"All staff\" and was \"Staff\".",
+                     *           "settings": [
+                     *             {
+                     *               "field": "title",
+                     *               "from": "Staff",
+                     *               "to": "All staff"
+                     *             }
+                     *           ],
+                     *           "title": "All staff",
+                     *           "who": [
+                     *             {
+                     *               "address": "robin@example.com",
+                     *               "kind": "person",
+                     *               "name": "Robin Vega"
+                     *             }
+                     *           ]
+                     *         }
+                     *       ],
+                     *       "created_at": "2027-01-10T09:30:00Z",
+                     *       "effects": [
+                     *         {
+                     *           "app": "wiki",
+                     *           "gain": {
+                     *             "count": 1,
+                     *             "who": [
+                     *               {
+                     *                 "address": "robin@example.com",
+                     *                 "kind": "person",
+                     *                 "name": "Robin Vega"
+                     *               }
+                     *             ]
+                     *           },
+                     *           "lose": {
+                     *             "count": 1,
+                     *             "who": [
+                     *               {
+                     *                 "address": "robin@example.com",
+                     *                 "kind": "person",
+                     *                 "name": "Robin Vega"
+                     *               }
+                     *             ]
+                     *           },
+                     *           "other_roles": {
+                     *             "count": 1,
+                     *             "who": [
+                     *               {
+                     *                 "address": "robin@example.com",
+                     *                 "kind": "person",
+                     *                 "name": "Robin Vega"
+                     *               }
+                     *             ]
+                     *           },
+                     *           "says": "1 person loses \"Wiki\" (wiki): \"Robin Vega\" <robin@example.com>.",
+                     *           "title": "Wiki"
+                     *         }
+                     *       ],
+                     *       "empty": false,
+                     *       "expires_at": "2027-01-10T10:30:00Z",
+                     *       "file": "hallkeep.toml",
+                     *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "left": [
+                     *         {
+                     *           "at": "groups.staff",
+                     *           "does": "change",
+                     *           "kind": "group",
+                     *           "name": "staff",
+                     *           "of": "Wiki",
+                     *           "role": "editor",
+                     *           "says": "Change the group \"All staff\" (staff): title becomes \"All staff\" and was \"Staff\".",
+                     *           "settings": [
+                     *             {
+                     *               "field": "title",
+                     *               "from": "Staff",
+                     *               "to": "All staff"
+                     *             }
+                     *           ],
+                     *           "title": "All staff",
+                     *           "who": [
+                     *             {
+                     *               "address": "robin@example.com",
+                     *               "kind": "person",
+                     *               "name": "Robin Vega"
+                     *             }
+                     *           ]
+                     *         }
+                     *       ],
+                     *       "needs_role": "admin",
+                     *       "new_apps": [
+                     *         {
+                     *           "app": "wiki",
+                     *           "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "issuer": "https://login.example.com"
+                     *         }
+                     *       ],
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
+                     *       "takes_away": false
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Plan"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    get_plan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The id of a plan, from the answer that made it. */
+                plan: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "applied_at": null,
+                     *       "changes": [
+                     *         {
+                     *           "at": "groups.staff",
+                     *           "does": "change",
+                     *           "kind": "group",
+                     *           "name": "staff",
+                     *           "of": "Wiki",
+                     *           "role": "editor",
+                     *           "says": "Change the group \"All staff\" (staff): title becomes \"All staff\" and was \"Staff\".",
+                     *           "settings": [
+                     *             {
+                     *               "field": "title",
+                     *               "from": "Staff",
+                     *               "to": "All staff"
+                     *             }
+                     *           ],
+                     *           "title": "All staff",
+                     *           "who": [
+                     *             {
+                     *               "address": "robin@example.com",
+                     *               "kind": "person",
+                     *               "name": "Robin Vega"
+                     *             }
+                     *           ]
+                     *         }
+                     *       ],
+                     *       "created_at": "2027-01-10T09:30:00Z",
+                     *       "effects": [
+                     *         {
+                     *           "app": "wiki",
+                     *           "gain": {
+                     *             "count": 1,
+                     *             "who": [
+                     *               {
+                     *                 "address": "robin@example.com",
+                     *                 "kind": "person",
+                     *                 "name": "Robin Vega"
+                     *               }
+                     *             ]
+                     *           },
+                     *           "lose": {
+                     *             "count": 1,
+                     *             "who": [
+                     *               {
+                     *                 "address": "robin@example.com",
+                     *                 "kind": "person",
+                     *                 "name": "Robin Vega"
+                     *               }
+                     *             ]
+                     *           },
+                     *           "other_roles": {
+                     *             "count": 1,
+                     *             "who": [
+                     *               {
+                     *                 "address": "robin@example.com",
+                     *                 "kind": "person",
+                     *                 "name": "Robin Vega"
+                     *               }
+                     *             ]
+                     *           },
+                     *           "says": "1 person loses \"Wiki\" (wiki): \"Robin Vega\" <robin@example.com>.",
+                     *           "title": "Wiki"
+                     *         }
+                     *       ],
+                     *       "empty": false,
+                     *       "expires_at": "2027-01-10T10:30:00Z",
+                     *       "file": "hallkeep.toml",
+                     *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "left": [
+                     *         {
+                     *           "at": "groups.staff",
+                     *           "does": "change",
+                     *           "kind": "group",
+                     *           "name": "staff",
+                     *           "of": "Wiki",
+                     *           "role": "editor",
+                     *           "says": "Change the group \"All staff\" (staff): title becomes \"All staff\" and was \"Staff\".",
+                     *           "settings": [
+                     *             {
+                     *               "field": "title",
+                     *               "from": "Staff",
+                     *               "to": "All staff"
+                     *             }
+                     *           ],
+                     *           "title": "All staff",
+                     *           "who": [
+                     *             {
+                     *               "address": "robin@example.com",
+                     *               "kind": "person",
+                     *               "name": "Robin Vega"
+                     *             }
+                     *           ]
+                     *         }
+                     *       ],
+                     *       "needs_role": "admin",
+                     *       "new_apps": [
+                     *         {
+                     *           "app": "wiki",
+                     *           "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "issuer": "https://login.example.com"
+                     *         }
+                     *       ],
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
+                     *       "takes_away": false
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Plan"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    apply_plan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The id of a plan, from the answer that made it. */
+                plan: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "applied_at": null,
+                     *       "changes": [
+                     *         {
+                     *           "at": "groups.staff",
+                     *           "does": "change",
+                     *           "kind": "group",
+                     *           "name": "staff",
+                     *           "of": "Wiki",
+                     *           "role": "editor",
+                     *           "says": "Change the group \"All staff\" (staff): title becomes \"All staff\" and was \"Staff\".",
+                     *           "settings": [
+                     *             {
+                     *               "field": "title",
+                     *               "from": "Staff",
+                     *               "to": "All staff"
+                     *             }
+                     *           ],
+                     *           "title": "All staff",
+                     *           "who": [
+                     *             {
+                     *               "address": "robin@example.com",
+                     *               "kind": "person",
+                     *               "name": "Robin Vega"
+                     *             }
+                     *           ]
+                     *         }
+                     *       ],
+                     *       "created_at": "2027-01-10T09:30:00Z",
+                     *       "effects": [
+                     *         {
+                     *           "app": "wiki",
+                     *           "gain": {
+                     *             "count": 1,
+                     *             "who": [
+                     *               {
+                     *                 "address": "robin@example.com",
+                     *                 "kind": "person",
+                     *                 "name": "Robin Vega"
+                     *               }
+                     *             ]
+                     *           },
+                     *           "lose": {
+                     *             "count": 1,
+                     *             "who": [
+                     *               {
+                     *                 "address": "robin@example.com",
+                     *                 "kind": "person",
+                     *                 "name": "Robin Vega"
+                     *               }
+                     *             ]
+                     *           },
+                     *           "other_roles": {
+                     *             "count": 1,
+                     *             "who": [
+                     *               {
+                     *                 "address": "robin@example.com",
+                     *                 "kind": "person",
+                     *                 "name": "Robin Vega"
+                     *               }
+                     *             ]
+                     *           },
+                     *           "says": "1 person loses \"Wiki\" (wiki): \"Robin Vega\" <robin@example.com>.",
+                     *           "title": "Wiki"
+                     *         }
+                     *       ],
+                     *       "empty": false,
+                     *       "expires_at": "2027-01-10T10:30:00Z",
+                     *       "file": "hallkeep.toml",
+                     *       "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *       "left": [
+                     *         {
+                     *           "at": "groups.staff",
+                     *           "does": "change",
+                     *           "kind": "group",
+                     *           "name": "staff",
+                     *           "of": "Wiki",
+                     *           "role": "editor",
+                     *           "says": "Change the group \"All staff\" (staff): title becomes \"All staff\" and was \"Staff\".",
+                     *           "settings": [
+                     *             {
+                     *               "field": "title",
+                     *               "from": "Staff",
+                     *               "to": "All staff"
+                     *             }
+                     *           ],
+                     *           "title": "All staff",
+                     *           "who": [
+                     *             {
+                     *               "address": "robin@example.com",
+                     *               "kind": "person",
+                     *               "name": "Robin Vega"
+                     *             }
+                     *           ]
+                     *         }
+                     *       ],
+                     *       "needs_role": "admin",
+                     *       "new_apps": [
+                     *         {
+                     *           "app": "wiki",
+                     *           "client_id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "issuer": "https://login.example.com"
+                     *         }
+                     *       ],
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
+                     *       "takes_away": false
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Plan"];
                 };
             };
             default: components["responses"]["Problem"];

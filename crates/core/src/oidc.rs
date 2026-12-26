@@ -62,6 +62,7 @@ pub struct ConnectedApp {
     /// The hash of its secret. None for an app that cannot keep one.
     pub secret: Option<[u8; 32]>,
     pub pkce_required: bool,
+    /// Those of its list, and its front check's.
     pub redirect_addresses: Vec<String>,
     /// Where someone may be sent back to who signed out by way of the app.
     pub logout_addresses: Vec<String>,
@@ -179,6 +180,13 @@ pub trait Connections: AccessStorage {
     /// and never in that of a person, which others stand in. When it is one already, it stays the first
     /// app's.
     fn asked_by(&self, app: AppId) -> Self
+    where
+        Self: Sized;
+
+    /// The same storage, for one request that asks for several things about someone. It waits for its
+    /// turn once, before the first, and has it until [`decide_again`](crate::decide_again), which is the
+    /// last. So what the first of them used up is not lost for want of a turn for the next.
+    fn in_one_turn(&self) -> Self
     where
         Self: Sized;
 

@@ -2,7 +2,8 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    Group, GroupChange, GroupId, Made, MemberFilter, MembershipId, NewGroup, Permission, Ref, Thing,
+    Group, GroupChange, GroupId, Made, MemberFilter, MembershipId, NewGroup, Permission, Pointed,
+    Ref, Thing,
 };
 use serde::Serialize;
 use time::OffsetDateTime;
@@ -47,7 +48,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             "get_group",
             "Shows one group.",
             Permission::Read,
-            Shape::of::<GroupShown>(),
+            Shape::of::<GroupToShow>(),
             show,
         )
         .tells_version(),
@@ -57,7 +58,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             "change_group",
             "Changes what is sent of a group, and leaves the rest as it is.",
             Permission::ManageGroups,
-            Shape::of::<GroupShown>(),
+            Shape::of::<GroupToShow>(),
             change,
         )
         .more("Apps that read the groups of a person are told the short name, from the next sign-in on.")
@@ -126,6 +127,16 @@ pub struct GroupShown {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
     created_at: OffsetDateTime,
+}
+
+/// A group, with the configuration file that it comes from.
+#[derive(Serialize, ToSchema)]
+pub struct GroupToShow {
+    #[serde(flatten)]
+    group: GroupShown,
+    /// The configuration file that sets this. Null when none does.
+    #[schema(required = true, example = "hallkeep.toml")]
+    set_by_file: Option<String>,
 }
 
 impl From<Group> for GroupShown {
@@ -227,8 +238,13 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 
 async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let group = call.storage.group(&call.by, &wanted(&call)?).await;
-    let group = GroupShown::from(group.map_err(failed)?);
-    Ok(Answer::of(&group).at_version(group.version))
+    let group = group.map_err(failed)?;
+    let what = Pointed::Group(Ref::Id(group.id));
+    let shown = GroupToShow {
+        set_by_file: call.storage.set_by(&call.by, &what).await.map_err(failed)?,
+        group: group.into(),
+    };
+    Ok(Answer::of(&shown).at_version(shown.group.version))
 }
 
 async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
@@ -240,12 +256,19 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         external_id: body.may_end("external_id", rules::outside_id),
     };
     body.done(Some(()))?;
+    // Asked before, so that a change that was done is not answered with an error.
+    let what = Pointed::Group(wanted.clone());
+    let set_by_file = call.storage.set_by(&call.by, &what).await;
+    let set_by_file = set_by_file.map_err(failed)?;
     let group = call
         .storage
         .change_group(&call.by, &wanted, call.version, &change)
         .await;
-    let group = GroupShown::from(group.map_err(failed)?);
-    Ok(Answer::of(&group).at_version(group.version))
+    let group = GroupToShow {
+        group: group.map_err(failed)?.into(),
+        set_by_file,
+    };
+    Ok(Answer::of(&group).at_version(group.group.version))
 }
 
 async fn remove<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {

@@ -13,6 +13,7 @@ axum.workspace = true
 clap.workspace = true
 hallkeep-api.workspace = true
 hallkeep-cli.workspace = true
+hallkeep-config.workspace = true
 hallkeep-console.workspace = true
 hallkeep-core.workspace = true
 hallkeep-front-check.workspace = true

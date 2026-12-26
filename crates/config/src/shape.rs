@@ -1,0 +1,465 @@
+//! Every setting that a file can have, in one table. The reader takes its names from here, the JSON
+//! Schema is made of it, and a test holds it against the API's description: what can be set there and
+//! not in a file is a gap.
+
+use hallkeep_core::AUDIT_KEPT_DAYS;
+
+/// The settings of one table of a file.
+pub struct Section {
+    /// Where the table is, with a * for a name of one's own.
+    pub at: &'static str,
+    pub what: &'static str,
+    pub settings: &'static [Setting],
+}
+
+pub struct Setting {
+    pub name: &'static str,
+    pub takes: Takes,
+    pub what: &'static str,
+}
+
+/// What a setting is given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Takes {
+    /// A section of its own.
+    Table,
+    /// A section for each name in it.
+    Named,
+    /// A short name.
+    Name,
+    /// What people read.
+    Title,
+    Flag,
+    /// From one to the other.
+    Number(u16, u16),
+    /// Text, where "" stands for none.
+    TextOrNone,
+    /// An address, where "" stands for none.
+    AddressOrNone,
+    /// Some of these.
+    Some(&'static [&'static str]),
+    Addresses,
+    Networks,
+    Host,
+    /// People by their addresses.
+    People,
+    /// Groups and people, each with a role in the app if it says so.
+    Access,
+    /// Where a secret is kept.
+    Secret,
+    /// The app's own roles, each with its title.
+    AppRoles,
+}
+
+pub const WAYS: &[&str] = &["passkey", "password", "email_code", "outside_login"];
+
+const RENAMED: &str = "What it is called now, when this file calls it something else. It keeps all that it has. Leave it out once that was applied.";
+
+const fn setting(name: &'static str, takes: Takes, what: &'static str) -> Setting {
+    Setting { name, takes, what }
+}
+
+pub const SECTIONS: &[Section] = &[
+    Section {
+        at: "",
+        what: "How an organization in Hallkeep is to be. What is not said stays as it is.",
+        settings: &[
+            setting("organization", Takes::Table, "The organization itself."),
+            setting(
+                "rules",
+                Takes::Table,
+                "What everyone needs to sign in to anything here.",
+            ),
+            setting(
+                "roles",
+                Takes::Table,
+                "Who may do what inside Hallkeep. Each list is all who have the role.",
+            ),
+            setting(
+                "groups",
+                Takes::Named,
+                "The groups, each by its short name.",
+            ),
+            setting("apps", Takes::Named, "The apps, each by its short name."),
+            setting(
+                "opened_apps",
+                Takes::Named,
+                "Apps of other organizations that are open to this one, each by its id.",
+            ),
+        ],
+    },
+    Section {
+        at: "organization",
+        what: "The organization itself.",
+        settings: &[
+            setting(
+                "name",
+                Takes::Name,
+                "The short name of the organization that the file is for. Alone it is checked and sets nothing.",
+            ),
+            setting(
+                "title",
+                Takes::Title,
+                "What people read, on the sign-in page too.",
+            ),
+            setting(
+                "audit_kept_days",
+                Takes::Number(*AUDIT_KEPT_DAYS.start(), *AUDIT_KEPT_DAYS.end()),
+                "After how many days an entry of the audit log goes by itself. Shorter takes an owner and --allow-remove.",
+            ),
+        ],
+    },
+    Section {
+        at: "rules",
+        what: "What everyone needs to sign in to anything here.",
+        settings: &[
+            setting(
+                "methods",
+                Takes::Some(WAYS),
+                "The ways to sign in that count here.",
+            ),
+            setting(
+                "second_step",
+                Takes::Flag,
+                "Whether a password or an emailed code needs a second step.",
+            ),
+            setting(
+                "idle_minutes",
+                Takes::Number(1, 44640),
+                "How long someone may be away before they sign in again.",
+            ),
+            setting(
+                "longest_hours",
+                Takes::Number(1, 8760),
+                "How long a sign-in counts, however busy they are.",
+            ),
+        ],
+    },
+    Section {
+        at: "roles",
+        what: "Who may do what inside Hallkeep. Each list is all who have the role.",
+        settings: &[
+            setting(
+                "owner",
+                Takes::People,
+                "They change everything, and only another owner changes them. Whoever a file makes an owner is named by their id.",
+            ),
+            setting(
+                "admin",
+                Takes::People,
+                "They change everything, but for who is an owner.",
+            ),
+            setting(
+                "helper",
+                Takes::People,
+                "They read everything, and start the recovery of someone who cannot sign in.",
+            ),
+            setting(
+                "auditor",
+                Takes::People,
+                "They read everything and change nothing.",
+            ),
+        ],
+    },
+    Section {
+        at: "groups.*",
+        what: "A group.",
+        settings: &[
+            setting("renamed_from", Takes::Name, RENAMED),
+            setting(
+                "title",
+                Takes::Title,
+                "What people read. A new group without it is called by its name.",
+            ),
+            setting(
+                "external_id",
+                Takes::TextOrNone,
+                "What another system calls it. Empty text for none.",
+            ),
+            setting(
+                "members",
+                Takes::People,
+                "All who are in it. Without this the file leaves that alone.",
+            ),
+        ],
+    },
+    Section {
+        at: "apps.*",
+        what: "An app that people sign in to.",
+        settings: &[
+            setting("renamed_from", Takes::Name, RENAMED),
+            setting(
+                "title",
+                Takes::Title,
+                "What people read. A new app without it is called by its name.",
+            ),
+            setting(
+                "enabled",
+                Takes::Flag,
+                "With false nobody can sign in to it, and nothing else about it is lost.",
+            ),
+            setting(
+                "launch_address",
+                Takes::AddressOrNone,
+                "Where the page with a person's apps leads. Empty text for none.",
+            ),
+            setting(
+                "public",
+                Takes::Flag,
+                "Whether it cannot keep a secret, as in a browser or on a phone. It never changes.",
+            ),
+            setting(
+                "redirect_addresses",
+                Takes::Addresses,
+                "Where people may be sent after they signed in, which the app's documentation calls its redirect URI or callback URL. A new app needs one, unless it has a front check, whose own address is not listed.",
+            ),
+            setting(
+                "logout_addresses",
+                Takes::Addresses,
+                "Where people may be sent after they signed out.",
+            ),
+            setting(
+                "pkce_required",
+                Takes::Flag,
+                "Turn it off only for an app that cannot do PKCE.",
+            ),
+            setting(
+                "groups_in_id_token",
+                Takes::Flag,
+                "Whether the ID token names the person's groups and roles too.",
+            ),
+            setting(
+                "offline_access",
+                Takes::Flag,
+                "Whether it gets a refresh token when it asks for one.",
+            ),
+            setting(
+                "outlasts_sign_out",
+                Takes::Flag,
+                "Whether that token goes on working when the person signs out of Hallkeep.",
+            ),
+            setting(
+                "tell_sign_out_address",
+                Takes::AddressOrNone,
+                "Where it is told that someone signed out (back-channel logout). Empty text for none.",
+            ),
+            setting(
+                "secret",
+                Takes::Secret,
+                "Where the app's client secret is kept. Never the secret itself.",
+            ),
+            setting(
+                "roles",
+                Takes::AppRoles,
+                "The roles that the app knows, each with its title. At most 1000.",
+            ),
+            setting(
+                "access",
+                Takes::Access,
+                "All who can open it. Without this the file leaves that alone.",
+            ),
+            setting(
+                "front_check",
+                Takes::Table,
+                "The front check of an app that knows nothing of sign-ins.",
+            ),
+        ],
+    },
+    Section {
+        at: "apps.*.front_check",
+        what: "The front check of an app that knows nothing of sign-ins: its proxy asks Hallkeep about each request.",
+        settings: &[
+            setting(
+                "host",
+                Takes::Host,
+                "Where people open the app, without https://. A new front check needs it.",
+            ),
+            setting(
+                "proxy_networks",
+                Takes::Networks,
+                "From where the proxy has to ask, beside showing its key. Empty when that does not matter.",
+            ),
+            setting(
+                "refuse_sent_headers",
+                Takes::Flag,
+                "Whether a request is refused that arrives with one of Hallkeep's own headers.",
+            ),
+            setting(
+                "proxy_key",
+                Takes::Secret,
+                "Where the key is kept that the proxy shows. Never the key itself.",
+            ),
+        ],
+    },
+    Section {
+        at: "opened_apps.*",
+        what: "An app of another organization that is open to this one.",
+        settings: &[setting(
+            "access",
+            Takes::Access,
+            "All here who can open it.",
+        )],
+    },
+];
+
+/// The settings of the table at `at`.
+pub fn settings(at: &str) -> &'static [Setting] {
+    let section = SECTIONS.iter().find(|section| section.at == at);
+    section.map_or(&[], |section| section.settings)
+}
+
+/// Each setting that the API can change, with the place that sets it in a file. One that takes nothing,
+/// such as a route that removes, is there by the route's name alone.
+///
+/// `every_setting_of_the_api_is_in_a_file_or_left_out`, in the `hallkeep` crate, fails for one that is
+/// neither here nor in [`LEFT_OUT`].
+pub const COVERED: &[(&str, &str)] = &[
+    ("change_organization.title", "organization.title"),
+    (
+        "change_organization.audit_kept_days",
+        "organization.audit_kept_days",
+    ),
+    ("change_rules.methods", "rules.methods"),
+    ("change_rules.second_step", "rules.second_step"),
+    ("change_rules.idle_minutes", "rules.idle_minutes"),
+    ("change_rules.longest_hours", "rules.longest_hours"),
+    ("give_role.role", "roles.admin"),
+    ("take_role", "roles.admin"),
+    ("add_group.name", "groups.*"),
+    ("add_group.title", "groups.*.title"),
+    ("add_group.external_id", "groups.*.external_id"),
+    ("change_group.name", "groups.*.renamed_from"),
+    ("change_group.title", "groups.*.title"),
+    ("change_group.external_id", "groups.*.external_id"),
+    ("remove_group", "groups.*"),
+    ("add_group_member.person", "groups.*.members"),
+    ("remove_group_member", "groups.*.members"),
+    ("add_app.name", "apps.*"),
+    ("add_app.title", "apps.*.title"),
+    ("add_app.oidc.public", "apps.*.public"),
+    ("add_app.launch_address", "apps.*.launch_address"),
+    (
+        "add_app.oidc.redirect_addresses",
+        "apps.*.redirect_addresses",
+    ),
+    ("add_app.oidc.logout_addresses", "apps.*.logout_addresses"),
+    ("add_app.oidc.pkce_required", "apps.*.pkce_required"),
+    (
+        "add_app.oidc.groups_in_id_token",
+        "apps.*.groups_in_id_token",
+    ),
+    ("add_app.oidc.offline_access", "apps.*.offline_access"),
+    ("add_app.oidc.outlasts_sign_out", "apps.*.outlasts_sign_out"),
+    (
+        "add_app.oidc.tell_sign_out_address",
+        "apps.*.tell_sign_out_address",
+    ),
+    ("change_app.name", "apps.*.renamed_from"),
+    ("change_app.title", "apps.*.title"),
+    ("change_app.enabled", "apps.*.enabled"),
+    ("change_app.launch_address", "apps.*.launch_address"),
+    (
+        "change_app.oidc.redirect_addresses",
+        "apps.*.redirect_addresses",
+    ),
+    (
+        "change_app.oidc.logout_addresses",
+        "apps.*.logout_addresses",
+    ),
+    ("change_app.oidc.pkce_required", "apps.*.pkce_required"),
+    (
+        "change_app.oidc.groups_in_id_token",
+        "apps.*.groups_in_id_token",
+    ),
+    ("change_app.oidc.offline_access", "apps.*.offline_access"),
+    (
+        "change_app.oidc.outlasts_sign_out",
+        "apps.*.outlasts_sign_out",
+    ),
+    (
+        "change_app.oidc.tell_sign_out_address",
+        "apps.*.tell_sign_out_address",
+    ),
+    ("remove_app", "apps.*"),
+    ("new_app_secret", "apps.*.secret"),
+    ("add_app_role.name", "apps.*.roles"),
+    ("add_app_role.title", "apps.*.roles"),
+    ("change_app_role.name", "apps.*.roles"),
+    ("change_app_role.title", "apps.*.roles"),
+    ("remove_app_role", "apps.*.roles"),
+    ("grant_access.app", "opened_apps.*"),
+    ("grant_access.group", "apps.*.access"),
+    ("grant_access.person", "apps.*.access"),
+    ("grant_access.role", "apps.*.access"),
+    ("remove_access", "opened_apps.*.access"),
+    ("add_front_check.host", "apps.*.front_check.host"),
+    (
+        "add_front_check.proxy_networks",
+        "apps.*.front_check.proxy_networks",
+    ),
+    (
+        "add_front_check.refuse_sent_headers",
+        "apps.*.front_check.refuse_sent_headers",
+    ),
+    ("change_front_check.host", "apps.*.front_check.host"),
+    (
+        "change_front_check.proxy_networks",
+        "apps.*.front_check.proxy_networks",
+    ),
+    (
+        "change_front_check.refuse_sent_headers",
+        "apps.*.front_check.refuse_sent_headers",
+    ),
+    ("end_front_check", "apps.*.front_check"),
+    ("new_proxy_key", "apps.*.front_check.proxy_key"),
+];
+
+/// What the API can change and no file says, with the reason. One with a dot is a setting, and one
+/// without is a whole route.
+pub const LEFT_OUT: &[(&str, &str)] = &[
+    (
+        "change_organization.name",
+        "Files, commands and addresses find the organization by it, so it is changed by itself and by hand. In a file it says which organization the file is for.",
+    ),
+    (
+        "add_key",
+        "A key is a secret that is shown once to whoever makes it, and it ends by itself. It is no setup to keep.",
+    ),
+    ("end_key", "As for making one."),
+    (
+        "offer_app",
+        "It asks another organization, which answers. A file cannot say how it is afterwards.",
+    ),
+    (
+        "close_app",
+        "It ends what two organizations agreed on, and both know of it.",
+    ),
+    ("accept_offer", "It is an answer, given once."),
+    ("refuse_offer", "It is an answer, given once."),
+    (
+        "give_up_app",
+        "It ends what two organizations agreed on, and both know of it.",
+    ),
+    (
+        "invite",
+        "It asks somebody, who answers once, and it ends by itself. A file names whoever has joined.",
+    ),
+    ("invite_again", "As for inviting."),
+    ("end_invitation", "As for inviting."),
+    (
+        "change_person",
+        "What somebody is called and shown with is theirs, and a file finds them by it.",
+    ),
+    (
+        "end_membership",
+        "Nobody is put out of the organization because a line is missing in a file.",
+    ),
+    (
+        "change_mail",
+        "Only a letter shows whether a mail server, its login and its password work together, so they are set and tried by hand. An exported file says when there are such settings.",
+    ),
+    ("remove_mail", "As for changing it."),
+    ("test_mail", "It sends a letter and sets nothing."),
+    ("make_plan", "It is how a file is used."),
+    ("apply_plan", "It is how a file is used."),
+];

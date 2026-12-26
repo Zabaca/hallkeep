@@ -3,11 +3,11 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    AUDIT_KEPT_DAYS, AccessId, AgentId, AppId, AppRole, AppRoleChange, GroupId, KeyLowered, Made,
-    Member, MembershipId, Method as Way, Missing, NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING, Offer,
-    OfferId, OpenedApp, Opening, OpeningFilter, OrganizationFailure, OrganizationId, Page,
-    Permission, Reason, Ref, Role, RoleId, RulesChange, RulesFault, RulesNow, Served, Settings,
-    SettingsChange, Thing,
+    AUDIT_KEPT_DAYS, AccessId, AgentId, AppId, AppRole, AppRoleChange, GroupId, KeyLowered,
+    MOST_APP_ROLES, Made, Member, MembershipId, Method as Way, Missing, NewAppRole, OFFERS_TO_ONE,
+    OFFERS_WAITING, Offer, OfferId, OpenedApp, Opening, OpeningFilter, OrganizationFailure,
+    OrganizationId, Page, Permission, Reason, Ref, Role, RoleId, RulesChange, RulesFault, RulesNow,
+    Served, Settings, SettingsChange, Thing,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -154,7 +154,7 @@ fn of_roles<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<AppRoleShown>(),
             add_app_role,
         )
-        .more("The app is told the short name, so give the one that the app knows.")
+        .more("The app is told the short name, so give the one that the app knows. An app has at most 1000 roles.")
         .takes::<AppRoleToAdd>()
         .creates()
         .tells_version(),
@@ -417,7 +417,10 @@ pub struct SignInRules {
     /// Whether a second step is asked for after a password, a code or an outside login.
     #[schema(example = true)]
     second_step: bool,
-    /// After how many minutes without a sign of them they have to sign in again.
+    /// After how many minutes without a sign of them they have to sign in again, or up to a minute
+    /// sooner. Each request to an app behind a front check that they open through this organization is a
+    /// sign of them, and what they do in another organization's apps is none. A page that asks by itself
+    /// in an open tab counts too, so only `longest_hours` ends such a session.
     #[schema(example = 1440)]
     idle_minutes: u16,
     /// After how many hours they have to sign in again in any case.
@@ -468,6 +471,8 @@ pub struct RulesToChange {
     methods: Option<Vec<WayShown>>,
     #[schema(nullable = false)]
     second_step: Option<bool>,
+    /// A page behind a front check that asks by itself in an open tab counts as a sign of its person, so
+    /// only `longest_hours` ends such a session.
     #[schema(minimum = 1, maximum = 44640, nullable = false)]
     idle_minutes: Option<u16>,
     #[schema(minimum = 1, maximum = 8760, nullable = false)]
@@ -1300,6 +1305,11 @@ impl From<OrganizationFailure> for Problem {
                     "Ask someone there first whether they want this one. It can be offered from {} on.",
                     from.format(&Rfc3339).unwrap_or_default()
                 ),
+            ),
+            OrganizationFailure::TooManyAppRoles => Self::new(
+                Code::TooManyAppRoles,
+                format!("The app has {MOST_APP_ROLES} roles, which is the most there can be. No role was added."),
+                "Remove a role that nobody needs. \"GET /api/v1/organizations/{organization}/apps/{app}/roles\" lists them, with how often each was given.",
             ),
             OrganizationFailure::TooManyOffersToOne => Self::new(
                 Code::TooManyOffers,

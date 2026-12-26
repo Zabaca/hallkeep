@@ -3,6 +3,7 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
+import { writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { test as base, expect, type Page } from "@playwright/test";
@@ -17,6 +18,7 @@ if (!server) throw new Error("HALLKEEP_TEST_DATABASE_URL is not set. Run scripts
 export class Hallkeep {
   private process: ChildProcess | undefined;
   private printed = "";
+  private log = "";
 
   private constructor(
     private readonly env: NodeJS.ProcessEnv,
@@ -60,10 +62,12 @@ export class Hallkeep {
     child.stdout.on("data", (text) => {
       this.printed += text;
     });
+    // Only of this start, since it says so again after each.
     let log = "";
     await new Promise<void>((started, failed) => {
       child.stderr.on("data", (text) => {
         log += text;
+        this.log += text;
         if (log.includes("Hallkeep has started.")) started();
       });
       child.on("exit", () => failed(new Error(log)));
@@ -91,6 +95,20 @@ export class Hallkeep {
 
   recoveryLink(): string {
     return linkIn(this.run("recover-owner"));
+  }
+
+  /** What the program logged, and what its database is doing at this moment. */
+  async evidence(): Promise<string> {
+    const name = new URL(this.env.HALLKEEP_DATABASE_URL as string).pathname.slice(1);
+    // Its own connection, because the test's may be the one that waits.
+    const admin = postgres(server as string, { max: 1 });
+    const doing = await admin`
+      SELECT pid, state, wait_event_type, wait_event, pg_blocking_pids(pid) AS waits_for,
+        now() - xact_start AS in_transaction, now() - query_start AS since, query
+      FROM pg_stat_activity WHERE datname = ${name} ORDER BY xact_start`;
+    await admin.end();
+    const at = new Date().toISOString();
+    return `${this.log}\nPostgres at ${at}:\n${JSON.stringify(doing, null, 2)}\n`;
   }
 
   async stop() {
@@ -135,9 +153,12 @@ interface Fixtures {
 
 export const test = base.extend<Fixtures>({
   // biome-ignore lint/correctness/noEmptyPattern: Playwright reads what is asked for from here.
-  hallkeep: async ({}, use) => {
+  hallkeep: async ({}, use, info) => {
     const hallkeep = await Hallkeep.start();
     await use(hallkeep);
+    if (info.status !== info.expectedStatus) {
+      await writeFile(info.outputPath("program.txt"), await hallkeep.evidence());
+    }
     await hallkeep.stop();
   },
   device: async ({ context, page }, use) => {

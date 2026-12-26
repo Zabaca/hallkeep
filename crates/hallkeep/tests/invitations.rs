@@ -15,6 +15,8 @@ use mail_server::{Answers, HANGS_UP, REFUSED, Security, TestServer, UNKNOWN};
 use reqwest::Url;
 use serde_json::{Value, json};
 use support::{Browser, ISSUER, Page, Passkey, SESSION, Server, altered, link_in, run, text};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 use tokio::task::JoinSet;
 
 const HERE: &str = "/api/v1/organizations/northwind-dental";
@@ -209,7 +211,7 @@ async fn link_in_letter(mail: &TestServer, letters: usize) -> String {
 #[tokio::test]
 async fn a_letter_brings_somebody_new_in_and_to_an_app_with_their_address() {
     let mail = TestServer::start(Security::None, Answers::default()).await;
-    let server = Server::start_with_mail(mail.port).await;
+    let server = Server::start_with(Some(mail.port)).await;
     let (mut owner, _) = server.set_up().await;
     let app = App::add(&mut owner).await;
     let sam = json!({ "address": SAM, "name": "Sam Ito", "groups": ["staff"] });
@@ -313,6 +315,95 @@ async fn a_link_that_was_passed_on_proves_no_address_and_the_operators_word_does
     );
 }
 
+/// Somebody signs in with the address already, and has the letter that says so. They are told before they
+/// make a passkey for nothing. Both pages say until when the link works.
+#[tokio::test]
+async fn whoever_signs_in_already_is_told_before_they_make_a_passkey() {
+    let mail = TestServer::start(Security::None, Answers::default()).await;
+    let server = Server::start_with(Some(mail.port)).await;
+    let (mut owner, _) = server.set_up().await;
+    let sam = json!({ "address": SAM });
+    owner.post(&format!("{HERE}/invitations"), &sam).await;
+    let link = link_in_letter(&mail, 1).await;
+    let mut sams = server.browser();
+    let done = sams.make(&link, called("Sam"), &mut Passkey::new()).await;
+    assert_eq!(done.onward(), "/");
+
+    let create = [
+        "organization",
+        "create",
+        "Southwind",
+        "--owner",
+        "kim@example.com",
+    ];
+    let link = link_in(&run(&server.database, &create).1).unwrap();
+    let mut kim = server.browser();
+    let done = kim.make(&link, called("Kim"), &mut Passkey::new()).await;
+    assert_eq!(done.onward(), "/");
+    let invitations = "/api/v1/organizations/southwind/invitations";
+    let made = kim.post(invitations, &sam).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let until = made.json()["expires_at"].as_str().unwrap().to_owned();
+    let until = OffsetDateTime::parse(&until, &Rfc3339).unwrap();
+    let until = format!("It works until {}.", hallkeep_core::day_and_time(until));
+    let link = link_in_letter(&mail, 2).await;
+    let mut browser = server.browser();
+    let page = browser.get(&link).await;
+    assert!(page.body.contains(&until), "{until} {}", page.body);
+    let start = json!({ "form": page.form_token(), "data": called("Sam") });
+    let start = browser.post(&format!("{link}/start"), &start).await;
+    assert_eq!(start.code(), "signs_in_already");
+    let page = sams.get(&link).await;
+    assert!(page.body.contains(&until), "{until} {}", page.body);
+    assert_eq!(press_join(&mut sams, &link, &page).await.onward(), "/");
+}
+
+/// Who presses the button is signed out at that moment. They sign in, and come back to the invitation.
+#[tokio::test]
+async fn whoever_is_signed_out_while_they_join_comes_back_to_the_invitation() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let create = ["organization", "create", "Southwind", "--owner", SAM];
+    let link = link_in(&run(&server.database, &create).1).unwrap();
+    let mut passkey = Passkey::new();
+    let mut sam = server.browser();
+    let done = sam.make(&link, called("Sam"), &mut passkey).await;
+    assert_eq!(done.onward(), "/");
+    let link = invite(&mut owner, json!({ "address": SAM })).await;
+    let page = sam.get(&link).await;
+    let session = hidden(&page, "session");
+
+    // Whoever joins waits for the organization, and is signed out by then.
+    let ends = format!(
+        "BEGIN; SELECT FROM organizations FOR UPDATE; SELECT pg_advisory_xact_lock(11);
+        DO $$ BEGIN FOR tries IN 1..1000 LOOP
+            PERFORM pg_stat_clear_snapshot();
+            EXIT WHEN EXISTS (SELECT FROM pg_stat_activity
+                WHERE datname = current_database() AND wait_event_type = 'Lock');
+            PERFORM pg_sleep(0.01);
+        END LOOP; END $$;
+        UPDATE sessions SET revoked_at = now() WHERE id = '{session}'; COMMIT"
+    );
+    let presses = async {
+        let held = "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database
+            WHERE d.datname = current_database() AND l.locktype = 'advisory'
+                AND l.classid = 0 AND l.objid = 11";
+        while server.database.value(held).await == "0" {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        press_join(&mut sam, &link, &page).await
+    };
+    let ((), pressed) = tokio::join!(server.database.run(ends), presses);
+    let to = pressed.onward();
+    assert_ne!(to, "/");
+    assert_eq!(members(&server).await.matches("Sam").count(), 1);
+    let back = sam.sign_in(&to, &mut passkey).await.onward();
+    let page = sam.get(&back).await;
+    let joined = press_join(&mut sam, &place_of(&page), &page).await;
+    assert_eq!(joined.onward(), "/");
+    assert_eq!(members(&server).await.matches("Sam").count(), 2);
+}
+
 /// An organization learns from its apps no name or address that somebody has elsewhere, whatever it shows of
 /// them and whenever.
 #[tokio::test]
@@ -384,7 +475,7 @@ async fn an_app_is_told_what_its_organization_shows() {
 async fn somebody_new_joins_with_a_password_by_the_link_in_a_letter() {
     const PASSWORD: &str = "eight red kites here";
     let mail = TestServer::start(Security::None, Answers::default()).await;
-    let server = Server::start_with_mail(mail.port).await;
+    let server = Server::start_with(Some(mail.port)).await;
     let (mut owner, _) = server.set_up().await;
     let invitations = format!("{HERE}/invitations");
     let sam = json!({ "address": SAM, "name": "Sam Ito" });
@@ -484,7 +575,7 @@ async fn somebody_new_joins_with_a_password_by_the_link_in_a_letter() {
 #[tokio::test]
 async fn a_link_alone_has_no_password_after_password_hashed() {
     let mail = TestServer::start(Security::None, Answers::default()).await;
-    let server = Server::start_with_mail(mail.port).await;
+    let server = Server::start_with(Some(mail.port)).await;
     let (mut owner, _) = server.set_up().await;
     let body = json!({ "address": SAM, "name": "Sam Ito" });
     let made = owner.post(&format!("{HERE}/invitations"), &body).await;
@@ -524,7 +615,7 @@ async fn letter_with(mail: &TestServer, to: &str, has: &str) -> String {
 #[tokio::test]
 async fn whoever_has_the_mailbox_of_somebody_who_left_is_somebody_else() {
     let mail = TestServer::start(Security::None, Answers::default()).await;
-    let server = Server::start_with_mail(mail.port).await;
+    let server = Server::start_with(Some(mail.port)).await;
     let (mut owner, _) = server.set_up().await;
     let app = App::add(&mut owner).await;
     let rules = "UPDATE organizations SET rules =
@@ -626,7 +717,7 @@ async fn whoever_has_the_mailbox_of_somebody_who_left_is_somebody_else() {
 #[tokio::test]
 async fn whoever_belonged_elsewhere_is_asked_whether_they_are_new() {
     let mail = TestServer::start(Security::None, Answers::default()).await;
-    let server = Server::start_with_mail(mail.port).await;
+    let server = Server::start_with(Some(mail.port)).await;
     let (mut owner, _) = server.set_up().await;
     let create = ["organization", "create", "Southwind", "--owner", SAM];
     let link = link_in(&run(&server.database, &create).1).unwrap();
@@ -690,7 +781,7 @@ async fn digits_in_letter(mail: &TestServer, letters: usize, to: &str) -> String
 #[tokio::test]
 async fn an_app_is_told_an_address_once_a_code_has_shown_whose_it_is() {
     let mail = TestServer::start(Security::None, Answers::default()).await;
-    let server = Server::start_with_mail(mail.port).await;
+    let server = Server::start_with(Some(mail.port)).await;
     let (mut owner, _) = server.set_up().await;
     let app = App::add(&mut owner).await;
     let (private, work) = ("private@example.com", "work@example.com");
@@ -794,7 +885,7 @@ async fn asks_in_vain(app: &App, browser: &mut Browser) -> Page {
 #[tokio::test]
 async fn whoever_joined_by_a_link_passed_on_is_told_that_apps_get_no_address() {
     let mail = TestServer::start(Security::None, Answers::default()).await;
-    let mut server = Server::start_with_mail(mail.port).await;
+    let mut server = Server::start_with(Some(mail.port)).await;
     let (mut owner, _) = server.set_up().await;
     let app = App::add(&mut owner).await;
     let sam = json!({ "address": SAM, "groups": ["staff"] });
@@ -852,7 +943,7 @@ async fn whoever_joined_by_a_link_passed_on_is_told_that_apps_get_no_address() {
     // Without a mail server nobody is offered a code.
     let taken_back = "UPDATE person_emails SET verified_at = NULL";
     server.database.run(taken_back).await;
-    server.start_without_mail();
+    server.restart_with(None);
     browser.base = server.base.clone();
     let page = browser.get("/apps").await;
     assert!(
@@ -867,7 +958,7 @@ async fn whoever_joined_by_a_link_passed_on_is_told_that_apps_get_no_address() {
 #[tokio::test]
 async fn an_invitation_says_what_the_organization_asks_for_beside_a_passkey() {
     let mail = TestServer::start(Security::None, Answers::default()).await;
-    let server = Server::start_with_mail(mail.port).await;
+    let server = Server::start_with(Some(mail.port)).await;
     let (mut owner, _) = server.set_up().await;
     let by_hand = invite(&mut owner, json!({ "address": SAM })).await;
     let kim = json!({ "address": "kim@example.com" });
@@ -910,7 +1001,7 @@ async fn an_invitation_says_what_the_organization_asks_for_beside_a_passkey() {
 #[tokio::test]
 async fn an_address_that_is_somebody_elses_does_not_go_over_by_a_code() {
     let mail = TestServer::start(Security::None, Answers::default()).await;
-    let server = Server::start_with_mail(mail.port).await;
+    let server = Server::start_with(Some(mail.port)).await;
     let (mut owner, _) = server.set_up().await;
     let create = ["organization", "create", "Southwind", "--owner", SAM];
     let link = link_in(&run(&server.database, &create).1).unwrap();
@@ -961,7 +1052,7 @@ async fn send_a_code(browser: &mut Browser, page: &str, address: &str) -> String
 #[tokio::test]
 async fn a_code_shows_an_address_only_for_the_person_who_asked_for_it() {
     let mail = TestServer::start(Security::None, Answers::default()).await;
-    let server = Server::start_with_mail(mail.port).await;
+    let server = Server::start_with(Some(mail.port)).await;
     let (mut browser, mut robins) = server.set_up().await;
     let link = invite(&mut browser, json!({ "address": SAM })).await;
     let to = send_a_code(&mut browser, "/ways-in", "robin@example.com").await;
@@ -1134,7 +1225,7 @@ async fn joins_by_a_forwarded_letter(
 #[tokio::test]
 async fn no_admin_gets_into_another_organization_by_a_letter_that_they_passed_on() {
     let mail = TestServer::start(Security::None, Answers::default()).await;
-    let server = Server::start_with_mail(mail.port).await;
+    let server = Server::start_with(Some(mail.port)).await;
     let (mut owner, _) = server.set_up().await;
     let (mut sam, link) = joins_by_a_forwarded_letter(&server, &mail, &mut owner).await;
 
@@ -1182,7 +1273,7 @@ async fn no_admin_gets_into_another_organization_by_a_letter_that_they_passed_on
 #[tokio::test]
 async fn whoever_got_in_before_does_not_come_along_to_another_organization() {
     let mail = TestServer::start(Security::None, Answers::default()).await;
-    let server = Server::start_with_mail(mail.port).await;
+    let server = Server::start_with(Some(mail.port)).await;
     let (mut owner, _) = server.set_up().await;
     let (mut sam, link) = joins_by_a_forwarded_letter(&server, &mail, &mut owner).await;
     let before = sam.get(&link).await;
@@ -1238,7 +1329,7 @@ async fn whoever_got_in_before_does_not_come_along_to_another_organization() {
 async fn whoever_joins_is_asked_about_every_passkey_also_when_their_address_is_gone() {
     for goes_over in [true, false] {
         let mail = TestServer::start(Security::None, Answers::default()).await;
-        let server = Server::start_with_mail(mail.port).await;
+        let server = Server::start_with(Some(mail.port)).await;
         let (mut owner, _) = server.set_up().await;
         let create = [
             "organization",
@@ -1329,7 +1420,7 @@ async fn whoever_joins_is_asked_about_every_passkey_also_when_their_address_is_g
 #[tokio::test]
 async fn whoever_joins_at_the_address_that_an_admin_reads_is_asked_about_the_admins_passkey() {
     let mail = TestServer::start(Security::None, Answers::default()).await;
-    let server = Server::start_with_mail(mail.port).await;
+    let server = Server::start_with(Some(mail.port)).await;
     let (mut owner, _) = server.set_up().await;
     let work = "sam@northwind.example.com";
     let invited = owner
@@ -1629,7 +1720,7 @@ async fn a_letter_that_may_have_arrived_is_not_sent_every_few_minutes() {
         ..Answers::default()
     };
     let mail = TestServer::start(Security::None, answers).await;
-    let server = Server::start_with_mail(mail.port).await;
+    let server = Server::start_with(Some(mail.port)).await;
     let (mut owner, _) = server.set_up().await;
     let made = owner
         .post(&format!("{HERE}/invitations"), &json!({ "address": SAM }))
@@ -1661,7 +1752,7 @@ async fn a_letter_with_a_link_that_does_not_work_is_not_sent() {
         ..Answers::default()
     };
     let mail = TestServer::start(Security::None, busy).await;
-    let server = Server::start_with_mail(mail.port).await;
+    let server = Server::start_with(Some(mail.port)).await;
     let (mut owner, _) = server.set_up().await;
     let key = json!({ "agent": "nightly", "role": "admin", "expires_in_days": 1 });
     let key = owner.post(&format!("{HERE}/keys"), &key).await;
@@ -1719,7 +1810,7 @@ async fn a_letter_with_a_link_that_does_not_work_is_not_sent() {
 #[tokio::test]
 async fn a_letter_for_a_server_that_was_removed_goes_no_other_way() {
     let mail = TestServer::start(Security::None, Answers::default()).await;
-    let server = Server::start_with_mail(mail.port).await;
+    let server = Server::start_with(Some(mail.port)).await;
     let (mut owner, _) = server.set_up().await;
     // Nobody listens there. With a login of its own the organization can send as many as it likes.
     let own = json!({
@@ -1837,7 +1928,7 @@ async fn letters_through_a_mail_server_without_a_login_are_counted() {
 #[tokio::test]
 async fn a_letter_waits_behind_none_that_is_refused() {
     let mail = TestServer::start(Security::None, Answers::default()).await;
-    let server = Server::start_with_mail(mail.port).await;
+    let server = Server::start_with(Some(mail.port)).await;
     let (mut owner, _) = server.set_up().await;
     let invitations = format!("{HERE}/invitations");
     for number in 0..12 {
@@ -2017,7 +2108,7 @@ async fn whoever_has_no_passkey_makes_one_to_join_where_it_takes_one() {
 #[tokio::test]
 async fn whoever_keeps_no_address_makes_a_passkey_to_join() {
     let mail = TestServer::start(Security::None, Answers::default()).await;
-    let server = Server::start_with_mail(mail.port).await;
+    let server = Server::start_with(Some(mail.port)).await;
     let (mut owner, _) = server.set_up().await;
     let rules = "UPDATE organizations
         SET rules = '{\"methods\": [\"password\"], \"second_step\": false}'";
@@ -2066,7 +2157,7 @@ async fn whoever_keeps_no_address_makes_a_passkey_to_join() {
 #[tokio::test]
 async fn a_link_leads_to_the_issuer_and_is_not_logged() {
     let mail = TestServer::start(Security::None, Answers::default()).await;
-    let server = Server::start_with_mail(mail.port).await;
+    let server = Server::start_with(Some(mail.port)).await;
     let (owner, _) = server.set_up().await;
     let mut hostile = owner
         .with("host", "evil.example.net")
@@ -2230,7 +2321,7 @@ async fn another_organization_is_made_without_a_word_of_whom_hallkeep_knows() {
 async fn whoever_has_the_mailbox_does_not_get_in_beside_a_password_that_they_do_not_know() {
     const PASSWORD: &str = "eight red kites here";
     let mail = TestServer::start(Security::None, Answers::default()).await;
-    let server = Server::start_with_mail(mail.port).await;
+    let server = Server::start_with(Some(mail.port)).await;
     let (mut owner, _) = server.set_up().await;
     let rules = "UPDATE organizations SET rules =
         '{\"methods\": [\"passkey\", \"password\", \"email_code\"], \"second_step\": false}'";
@@ -2289,7 +2380,7 @@ async fn whoever_has_the_mailbox_does_not_get_in_beside_a_password_that_they_do_
 #[tokio::test]
 async fn whoever_got_in_and_removed_what_they_used_does_not_come_along() {
     let mail = TestServer::start(Security::None, Answers::default()).await;
-    let server = Server::start_with_mail(mail.port).await;
+    let server = Server::start_with(Some(mail.port)).await;
     let (mut owner, _) = server.set_up().await;
     let work = "sam@northwind.example.com";
     let new = json!({ "address": work });

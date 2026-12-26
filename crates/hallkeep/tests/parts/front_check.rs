@@ -38,6 +38,10 @@ POST   /api/v1/organizations/{organization}/apps/{app}/front-check/proxy-key man
             "front_check_ended",
             r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" } }"#,
         ),
+        (
+            "host_freed",
+            r#"{ "app": { "id": "{id}", "name": "wiki", "title": "Wiki" }, "host": "wiki.example.com" }"#,
+        ),
     ],
     ..Part::NONE
 };
