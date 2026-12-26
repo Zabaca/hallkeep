@@ -15,6 +15,8 @@
 //!    exchanges a refresh token there each time its tokens expire.
 //! 4. The person signs out at the app, which sends them to `sign_out`.
 //!
+//! Someone who looks after an app can try all of it up to the code, at `trial`. That makes nothing.
+//!
 //! Someone is sent to an app's address only by [`redirect::Back`], which is made only for an address
 //! that the app has registered. Everything else that goes wrong ends on a page of our own.
 //!
@@ -25,6 +27,7 @@
 
 use std::sync::{Arc, OnceLock};
 
+use axum::Extension;
 use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, header};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
@@ -32,8 +35,8 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::{Router, routing::post};
 use hallkeep_core::{
-    AccessStorage, ConnectedApp, Connections, Explains, OidcAddresses, Sessions, SignIns, Tokens,
-    Tries, Waiting,
+    AccessStorage, AskedAt, CameFrom, ConnectedApp, Connections, Explains, OidcAddresses, Sessions,
+    SignIns, Tokens, Tries, Waiting,
 };
 use hallkeep_keys::{Keys, KeysNow, new_reference};
 use time::{Duration, OffsetDateTime};
@@ -51,6 +54,7 @@ mod redirect;
 mod refresh;
 mod sign_out;
 mod token;
+mod trial;
 mod tries;
 mod userinfo;
 mod wanted;
@@ -58,12 +62,19 @@ mod wanted;
 pub use authorize::{Choose, Choosing};
 pub use problem::PageProblem;
 pub use sign_out::SignedOut;
+pub use trial::{Trial, TrialFault};
 
 use authorize::no_head;
 use problem::{Failed, Wrong};
 
 /// Where a person comes back to from the sign-in pages.
 pub const CONTINUE: &str = "/oauth/continue";
+
+/// Where an admin tries an app: "/oauth/try?client_id=...", or with all that the app sends.
+const TRY: &str = "/oauth/try";
+
+/// Where they come back to when they had to sign in first.
+const TRIED: &str = "/oauth/tried";
 
 /// Where a person comes back to from the page that asks whether to sign out.
 const SIGNED_OUT: &str = "/oauth/signed-out";
@@ -112,6 +123,9 @@ pub trait Pages: Clone + Send + Sync + 'static {
 
     /// Says that they are signed out, with the way back to the app if there is one.
     fn signed_out(&self, signed_out: SignedOut) -> Response;
+
+    /// Shows an admin what came of trying an app.
+    fn tried(&self, trial: Trial) -> Response;
 }
 
 #[derive(Clone)]
@@ -121,6 +135,10 @@ struct App<S, P> {
     keys: KeysNow,
     /// Read once: it never changes after setup.
     issuer: Arc<OnceLock<Arc<str>>>,
+    /// Where the app came with what is being answered, for what is written down of it.
+    asked_at: AskedAt,
+    /// Where that came from, because there is an end to what is written down for one network.
+    from: Option<CameFrom>,
 }
 
 pub fn routes<S: Storage, P: Pages>(storage: S, pages: P, keys: KeysNow) -> Router {
@@ -129,6 +147,8 @@ pub fn routes<S: Storage, P: Pages>(storage: S, pages: P, keys: KeysNow) -> Rout
         pages,
         keys,
         issuer: Arc::default(),
+        asked_at: AskedAt::SignIn,
+        from: None,
     };
     let for_scripts = Router::new()
         .route(
@@ -172,6 +192,11 @@ pub fn routes<S: Storage, P: Pages>(storage: S, pages: P, keys: KeysNow) -> Rout
                 .head(async || no_head("GET, POST")),
         )
         .route(SIGNED_OUT, get(sign_out::done::<S, P>))
+        .route(TRY, get(trial::begin::<S, P>).head(async || no_head("GET")))
+        .route(
+            TRIED,
+            get(trial::go_on::<S, P>).head(async || no_head("GET")),
+        )
         // Not for a script: it needs the app's secret.
         .route(OidcAddresses::INTROSPECTION, post(held::introspect::<S, P>))
         .merge(for_scripts)
@@ -202,6 +227,15 @@ async fn protect(request: Request, next: Next) -> Response {
 }
 
 impl<S: Storage, P: Pages> App<S, P> {
+    fn at(self, asked_at: AskedAt) -> Self {
+        Self { asked_at, ..self }
+    }
+
+    fn from(self, from: Option<Extension<CameFrom>>) -> Self {
+        let from = from.map(|Extension(from)| from);
+        Self { from, ..self }
+    }
+
     /// The stored one, whatever the request says it was sent to (refusal R14). None before setup.
     async fn issuer(&self) -> Result<Option<Arc<str>>, Failed> {
         if let Some(issuer) = self.issuer.get() {
@@ -240,15 +274,46 @@ impl<S: Storage, P: Pages> App<S, P> {
         app.map_err(Failed::stored::<S>)
     }
 
-    /// Writes down what was wrong with a request of an app, and gives the number it is found by.
+    /// Writes down what was wrong with a request of an app that the person reads of on a page, and gives
+    /// the number it is found by.
     async fn note(&self, app: Option<&ConnectedApp>, wrong: &Wrong) -> Result<String, Failed> {
+        self.write_down(app, wrong, false).await
+    }
+
+    /// The same for what is said to the app.
+    async fn note_told(&self, app: Option<&ConnectedApp>, wrong: &Wrong) -> Result<String, Failed> {
+        self.write_down(app, wrong, true).await
+    }
+
+    async fn write_down(
+        &self,
+        app: Option<&ConnectedApp>,
+        wrong: &Wrong,
+        is_told: bool,
+    ) -> Result<String, Failed> {
         let reference = new_reference().map_err(Failed::new)?;
-        let event = wrong.event(app.map(|app| app.app.clone()));
+        let event = wrong.event(app.map(|app| app.app.clone()), self.asked_at, is_told);
         let owner = app.map(|app| app.owner);
         let noted = self
             .storage
-            .app_request_refused(owner, wrong.person, &event, &reference);
-        noted.await.map_err(Failed::stored::<S>)?;
-        Ok(reference)
+            .app_request_refused(
+                owner,
+                wrong.person.as_deref().copied(),
+                &event,
+                &reference,
+                self.from,
+            )
+            .await;
+        Ok(self.noted(noted, reference))
+    }
+
+    /// The reference to tell. What is wrong was found out before it is written down, so it is said also
+    /// when the database went away in between. The reference then finds the line in the program's own
+    /// log.
+    fn noted(&self, noted: Result<(), S::Error>, reference: String) -> String {
+        match noted {
+            Ok(()) => reference,
+            Err(error) => Failed::stored::<S>(error).reference.unwrap_or(reference),
+        }
     }
 }

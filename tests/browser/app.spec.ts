@@ -153,6 +153,17 @@ for (const colorScheme of ["light", "dark"] as const) {
         await fits(page, "app address");
         await page.goto(`${hallkeep.address}/oauth/continue?request=none`);
         await fits(page, "request over");
+        const tries = `${hallkeep.address}/oauth/try?client_id=${client_id}`;
+        await page.goto(tries);
+        await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+          "Wiki does not open for you yet",
+        );
+        await fits(page, "trial");
+        await page.goto(`${tries}&redirect_uri=${encodeURIComponent(`${app.address}/Callback/`)}`);
+        await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+          "Wiki is not set up right yet",
+        );
+        await fits(page, "trial of a wrong address");
 
         hallkeep.run("access", "grant", ...access);
         await anotherOrganization(hallkeep);

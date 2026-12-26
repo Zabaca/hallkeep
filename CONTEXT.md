@@ -83,7 +83,20 @@ What Hallkeep already knows about connecting one well-known product, so that an 
 _Avoid_: Integration, catalog entry
 
 **Test sign-in**:
-An admin trying an app's connection before anyone depends on it, shown step by step with what was sent and what came back.
+Someone who looks after an app opening it as themselves without anything coming of it: what the app asks for, whether it opens for them, and what it would be told.
+_Avoid_: Dry run, simulation
+
+**Explanation**:
+What happened when somebody opened an app, or what would: the steps in order, where it stopped, why, and the fix. It is told from the audit log and the decision, and is kept nowhere itself.
+_Avoid_: Diagnosis, trace
+
+**Fault**:
+Something wrong with what an app sent, such as an address that it does not have here. Why a person is not let in is a reason, and never a fault.
+_Avoid_: Error, misconfiguration
+
+**Reference**:
+The short number that somebody is shown when something stops them, and an app when it is refused. It finds the entry in the audit log, and opens nothing.
+_Avoid_: Trace id, correlation id
 
 **Access**:
 Whether a member may sign in to an app, granted to them directly or through a group.

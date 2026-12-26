@@ -78,6 +78,9 @@ const CODE: Ask = |store, known| {
         assert!(matches!(taken, Ok(hallkeep_core::CodeTaken::Unknown)));
     })
 };
+const CODE_OF: Ask = |store, known| {
+    Box::pin(async move { assert_eq!(store.code_of(known.app, made_up()).await, Ok(None)) })
+};
 const REFRESH: Ask = |store, known| {
     Box::pin(async move {
         let now = OffsetDateTime::now_utc();
@@ -133,12 +136,16 @@ const HELD: &[(&str, Held)] = &[
     ("sessions::session", Together(&[SESSION])),
     ("oidc::connected_apps", Together(&[APP])),
     ("oidc::origins", Together(&[ORIGIN])),
-    ("oidc::codes", Together(&[CODE])),
+    ("oidc::codes", Together(&[CODE, CODE_OF])),
     ("oidc::take_code", Together(&[CODE])),
     ("oidc::issue_code", Not("someone who was let in, in turn")),
     ("oidc::app_sessions", Together(&[SIGN_IN])),
     ("tokens::refresh", Together(&[REFRESH])),
     ("tokens::refresh_rows", Together(&[REFRESH_TOKEN, REFRESH])),
+    (
+        "explain::works",
+        Not("someone who may ask why, about an app of their organization, in turn"),
+    ),
     ("tokens::forget_salts", Not("the program itself")),
     ("sessions::to_sign_out", Together(&[SIGN_OUT])),
     (
@@ -152,7 +159,9 @@ const HELD: &[(&str, Held)] = &[
     ("jobs::note_given_up", Not("the program itself")),
     (
         "oidc::app_request_refused",
-        Not("so many for each organization, and then counted into one: `Memory::is_noted`"),
+        Not(
+            "so many for each network, app and organization, and then counted into one: `Memory::is_noted`. And one for each sign-in that it ended",
+        ),
     ),
     (
         "access::access_rows",

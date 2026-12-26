@@ -7,8 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use hallkeep_core::{
-    AppId, AppSessionId, ConnectedApp, Guarded, Installation, Outage, PersonId, RefreshRow,
-    RequestId,
+    AppId, ConnectedApp, Guarded, Installation, Outage, PersonId, RefreshRow, RequestId,
 };
 use sqlx::PgPool;
 use tokio::sync::Semaphore;
@@ -125,7 +124,7 @@ struct Pages {
     /// Those of apps.
     origins: Together<String, ()>,
     /// Whose they are, and of which sign-in to an app.
-    codes: Together<[u8; 32], (PersonId, AppSessionId)>,
+    codes: Together<[u8; 32], oidc::FoundCode>,
     refresh_tokens: Together<[u8; 32], RefreshRow>,
     /// By the ids that apps know them by.
     app_sessions: Together<Uuid, oidc::FoundSignIn>,

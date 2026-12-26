@@ -16,6 +16,9 @@
 //! | an agent, with its key | [`decide_key`] | [`Acting`] |
 //! | a person, to change how they sign in | [`decide_fully_signed_in`] | [`FullySignedIn`] |
 //!
+//! [`decide_trying`] is no door. It tells someone who looks after an app what the first would say to
+//! them, and the [`SignInTells`] in it open nothing.
+//!
 //! **Where the rows come from.** Each takes an id, or the hash of a key, and never rows. It asks
 //! [`AccessStorage`] or [`KeyStorage`] for everything there is to judge, all of it from one moment,
 //! each time it is called. So a caller cannot hand in something it read earlier, and cannot leave a check
@@ -114,11 +117,13 @@ mod waiting;
 
 pub use access::{
     AccessRows, AccessStorage, AppRow, AppSessionRows, Choice, Decision, FullySignedIn, Granted,
-    MembershipRow, Missing, OrganizationRow, Place, Reason, Refused, StillThere, ThereRows,
-    decide_access, decide_again, decide_fully_signed_in, decide_inside, decide_while_there,
-    judge_opening,
+    MembershipRow, Missing, OrganizationRow, Place, Reason, Refused, SignInTells, StillThere,
+    ThereRows, Tried, decide_access, decide_again, decide_fully_signed_in, decide_inside,
+    decide_trying, decide_while_there, judge_opening,
 };
-pub use audit::{Actor, Change, Entry, EntryActor, EntryFilter, Event, Named, RequestFault, Word};
+pub use audit::{
+    Actor, Change, Entry, EntryActor, EntryFilter, Event, Named, RequestFault, ToldApp, Word,
+};
 pub use id::*;
 pub use manage::{
     App, AppChange, Failure, Grant, GrantFilter, Holder, Key, KeyLowered, Listed, MOST_KEYS,
@@ -126,8 +131,8 @@ pub use manage::{
     NewApp, NewKey, ONCE_LASTS, OidcConnection, Once, Page, Ref, Thing, Whoami, Words,
 };
 pub use oidc::{
-    AppSignIn, ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp, Connections,
-    KnownSignIn, NewCode, OidcAddresses, Profile,
+    AppSignIn, CameAs, ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp,
+    Connections, KnownSignIn, NewCode, OidcAddresses, Profile, may_return_to, to_register,
 };
 pub use record::{Group, NewGroup};
 pub use roles::{
