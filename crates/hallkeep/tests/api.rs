@@ -11,10 +11,10 @@ use std::sync::Arc;
 
 use hallkeep_api::{Code, Route, description, routes, table};
 use hallkeep_core::{
-    Acting, Event, GroupId, KeyId, Mail, Management, NewKey, OrganizationId, Organizations,
-    OwnMailServer, PersonId, Postbox, Role, Sessions, SignedInBy, Undelivered,
+    ASKS, Acting, Asking, Event, GroupId, KeyId, Mail, Management, MayTry, NewKey, OrganizationId,
+    Organizations, OwnMailServer, PersonId, Postbox, Role, Sessions, SignedInBy, Undelivered,
 };
-use hallkeep_keys::{KeyRing, RandomToken, TokenKind};
+use hallkeep_keys::{KeyRing, RandomToken, TokenHash, TokenKind};
 use hallkeep_store::Store;
 use hallkeep_store::testing::{Fixture, Side, keys_after_ending};
 use reqwest::{Method, RequestBuilder};
@@ -2090,19 +2090,30 @@ async fn a_caller_who_asks_too_much_is_told_to_wait_and_others_are_not() {
     let api = Api::start().await;
     let a = &api.fixture.a;
     let (one, other) = (api.admin(a).await, api.admin(a).await);
-    let mut running = tokio::task::JoinSet::new();
     api.get("/api/v1/me", &one).await.good();
-    for _ in 0..300 {
-        running.spawn(api.request(&Method::GET, "/api/v1/me", &one).send());
+    // All that they may ask at once, and that in a minute: on a slow machine each tenth of a second
+    // would give them another one before it is asked for.
+    let As::Key(key) = &one else {
+        panic!("an admin has a key");
+    };
+    let hash = TokenHash::of_presented(TokenKind::Key, key).unwrap();
+    let in_a_minute = OffsetDateTime::now_utc() + Duration::MINUTE;
+    let mut asked = 0;
+    while api
+        .fixture
+        .store
+        .may_ask(*hash.as_bytes(), in_a_minute)
+        .await
+        == Ok(MayTry::Now)
+    {
+        asked += 1;
     }
-    let answers = running.join_all().await.into_iter().map(Result::unwrap);
-    let (good, held): (Vec<_>, Vec<_>) = answers.partition(|one| one.status() == 200);
-    // 99 are left, and each tenth of a second gives another one.
-    assert!((99..150).contains(&good.len()), "{}", good.len());
-    for answer in held {
-        assert_eq!(answer.status(), 429);
-        assert_eq!(answer.headers()["retry-after"], "1");
-    }
+    assert_eq!(asked, ASKS.at_once);
+    let held = api.get("/api/v1/me", &one).await;
+    assert_eq!(held.problem(), "too_many_requests");
+    assert_eq!(held.status, 429);
+    let wait: u64 = held.header("retry-after").parse().unwrap();
+    assert!((1..=61).contains(&wait), "{wait}");
     api.get("/api/v1/me", &other).await.good();
 }
 
