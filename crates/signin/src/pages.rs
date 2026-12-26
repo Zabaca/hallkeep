@@ -1,5 +1,6 @@
 //! What each page shows. The words are in `templates/`.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use askama::Template;
@@ -83,7 +84,7 @@ pub struct AskRecoveryPage {
     pub asked: Asked,
     pub address: String,
     pub sends_mail: bool,
-    pub wrong: Option<&'static str>,
+    pub wrong: Option<Cow<'static, str>>,
 }
 
 #[derive(Template)]
@@ -192,7 +193,7 @@ pub struct PasswordPage {
     pub frame: Frame,
     pub asked: Asked,
     pub address: String,
-    pub wrong_address: Option<&'static str>,
+    pub wrong_address: Option<Cow<'static, str>>,
     pub wrong: Option<Wrong>,
 }
 
@@ -202,7 +203,7 @@ pub struct AskCodePage {
     pub frame: Frame,
     pub asked: Asked,
     pub address: String,
-    pub wrong: Option<&'static str>,
+    pub wrong: Option<Cow<'static, str>>,
 }
 
 /// Asks for the six digits of a letter.

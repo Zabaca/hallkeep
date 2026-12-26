@@ -2,7 +2,9 @@
 //! that has the same person knows them by another one (ADR 0002).
 
 use axum::http::Method;
-use hallkeep_core::{GroupId, Member, MemberFilter, MembershipId, Permission, Thing};
+use hallkeep_core::{
+    GroupId, Member, MemberFilter, MembershipId, Permission, Thing, Words, mail_address,
+};
 use serde::Serialize;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
@@ -11,9 +13,10 @@ use uuid::Uuid;
 use crate::Storage;
 use crate::caller::failed;
 use crate::description::Shape;
-use crate::fields::{text, wrong};
+use crate::fields::wrong;
 use crate::problem::Problem;
 use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, page, search};
+use crate::rules;
 use crate::shown::{ActorShown, List, RoleShown, Short};
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
@@ -144,17 +147,16 @@ pub fn one(person: Member) -> Answer {
 async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let mut query = std::mem::take(&mut call.query);
     let page = page(&mut query, MembershipId::from_uuid);
-    let search = search(&mut query);
-    let address = query.may("address", |value| {
-        let address = text(value)?;
-        if address.contains('\0') {
-            return wrong(
-                "This is not an address.",
-                "Give one such as robin@example.com.",
-            );
-        }
-        Ok(address.to_owned())
+    // An address is found however its domain is written.
+    let search = search(&mut query).map(|Words(words)| {
+        let words = words.into_iter();
+        Words(
+            words
+                .map(|word| mail_address(&word).unwrap_or(word))
+                .collect(),
+        )
     });
+    let address = query.may("address", rules::mail_address);
     let group = query.may("group", |value| a_reference(value, GroupId::from_uuid));
     let ended = query.may("ended", |value| match value.as_str() {
         Some("true") => Ok(true),

@@ -230,6 +230,8 @@ pub struct InvitationMade {
 #[schema(example = json!({ "address": "robin@example.com", "name": "Robin Vega", "groups": ["staff"] }))]
 #[allow(dead_code, reason = "it describes what `invite` reads")]
 pub struct PersonToInvite {
+    /// Plain letters before the @. A domain in another alphabet is kept and shown as `xn--`, so that no
+    /// address looks like somebody else's. Look at the answer for the one that was taken.
     #[schema(max_length = 254)]
     address: String,
     /// What to call them until they say it themselves.
@@ -267,7 +269,7 @@ pub struct PersonToChange {
     #[schema(max_length = 200, nullable = false)]
     name: Option<String>,
     /// Apps are told it once the person has shown that it is theirs. Until then they are told the first
-    /// address that the person has shown, or none.
+    /// address that the person has shown, or none. A domain in another alphabet is kept and shown as `xn--`.
     #[schema(max_length = 254, nullable = false)]
     address: Option<String>,
 }
@@ -335,16 +337,7 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             Ok,
         )
     });
-    let address = query.may("address", |value| {
-        let address = text(value)?;
-        if address.contains('\0') {
-            return wrong(
-                "This is not an address.",
-                "Give one such as robin@example.com.",
-            );
-        }
-        Ok(address.to_owned())
-    });
+    let address = query.may("address", rules::mail_address);
     query.done(Some(()))?;
     let filter = InvitationFilter { state, address };
     let found = call.storage.invitations(&call.by, &filter, page, call.now);

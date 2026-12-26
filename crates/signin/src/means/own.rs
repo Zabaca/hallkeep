@@ -281,7 +281,10 @@ pub async fn rename<S: Storage>(
     let name = typed.name.trim().to_owned();
     if let Some(message) = wrong_title(&name) {
         let name = "name";
-        return Err(Problem::Fields(vec![WrongField { name, message }]));
+        return Err(Problem::Fields(vec![WrongField {
+            name,
+            message: message.into(),
+        }]));
     }
     change(&app, &full, &MeansChange::RenamePasskey { id, name }).await?;
     Ok(Redirect::to(&Said::PasskeyRenamed.page(&here)).into_response())

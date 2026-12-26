@@ -680,7 +680,10 @@ async fn start<S: Storage>(
             let name = fields.name.trim().to_owned();
             if let Some(message) = wrong_title(&name) {
                 let name = "name";
-                return Err(Problem::Fields(vec![WrongField { name, message }]));
+                return Err(Problem::Fields(vec![WrongField {
+                    name,
+                    message: message.into(),
+                }]));
             }
             (PersonId::new(), name.clone(), Some(name), Vec::new())
         }

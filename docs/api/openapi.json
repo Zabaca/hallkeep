@@ -3354,7 +3354,7 @@
         },
         "properties": {
           "address": {
-            "description": "Apps are told it once the person has shown that it is theirs. Until then they are told the first\naddress that the person has shown, or none.",
+            "description": "Apps are told it once the person has shown that it is theirs. Until then they are told the first\naddress that the person has shown, or none. A domain in another alphabet is kept and shown as `xn--`.",
             "maxLength": 254,
             "type": "string"
           },
@@ -3377,6 +3377,7 @@
         },
         "properties": {
           "address": {
+            "description": "Plain letters before the @. A domain in another alphabet is kept and shown as `xn--`, so that no\naddress looks like somebody else's. Look at the answer for the one that was taken.",
             "maxLength": 254,
             "type": "string"
           },

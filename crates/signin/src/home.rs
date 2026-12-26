@@ -258,7 +258,10 @@ pub async fn passkey_start<S: Storage>(
     let name = fields.name.trim().to_owned();
     if let Some(message) = wrong_title(&name) {
         let name = "name";
-        return Err(Problem::Fields(vec![WrongField { name, message }]));
+        return Err(Problem::Fields(vec![WrongField {
+            name,
+            message: message.into(),
+        }]));
     }
     let means = app.storage.own_means(person).await;
     let means = means.map_err(Problem::stored::<S>)?;

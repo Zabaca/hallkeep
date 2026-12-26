@@ -471,7 +471,9 @@ pub(crate) async fn person_among(
 
 /// An admin may not make an owner, and can change with which address and name somebody is shown.
 fn owner_by_address(address: &str) -> Problem {
-    let address = crate::shown::clean(address.trim());
+    let address = address.trim();
+    let address = hallkeep_config::values::mail_address(address)
+        .unwrap_or_else(|_| crate::shown::clean(address));
     Problem::new(
         Exit::Refused,
         "owner_by_address",

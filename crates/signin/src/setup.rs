@@ -1,12 +1,15 @@
 //! Setting an installation up: its first organization, with its owner and their passkey. It is there
 //! until it has been done once.
 
+use std::borrow::Cow;
 use std::time::Duration;
 
 use axum::Extension;
 use axum::extract::State;
 use axum::response::Response;
-use hallkeep_core::{JustShown, MeansVersion, NewInstallation, PersonId, SignedInBy, Try};
+use hallkeep_core::{
+    JustShown, MeansVersion, NewInstallation, NoAddress, PersonId, SignedInBy, Try, mail_address,
+};
 use hallkeep_keys::{TokenHash, TokenKind};
 use serde::Deserialize;
 use time::OffsetDateTime;
@@ -87,19 +90,24 @@ pub async fn start<S: Storage>(
 ) -> Result<Response, Problem> {
     let link = working(&app, &here, &link).await?;
     let mut wrong = Vec::new();
-    let mut read = |name, value: &str, check: fn(&str) -> Option<&'static str>| {
+    let mut read = |name, value: &str| {
         let value = value.trim();
-        if let Some(message) = check(value) {
+        if let Some(message) = wrong_title(value) {
+            let message = message.into();
             wrong.push(WrongField { name, message });
         }
         value.to_owned()
     };
-    let organization = read("organization", &fields.organization, wrong_title);
-    let name = read("name", &fields.name, wrong_title);
-    let address = read("address", &fields.address, wrong_address);
-    if !wrong.is_empty() {
+    let organization = read("organization", &fields.organization);
+    let name = read("name", &fields.name);
+    let address = typed_address(&fields.address);
+    let address = address.map_err(|message| {
+        let name = "address";
+        wrong.push(WrongField { name, message });
+    });
+    let (true, Ok(address)) = (wrong.is_empty(), address) else {
         return Err(Problem::Fields(wrong));
-    }
+    };
     let person = PersonId::new();
     let (options, state) = here.site.passkeys.ask_new(person, &name, Vec::new())?;
     let step = Step::SetUp {
@@ -175,21 +183,17 @@ pub fn wrong_title(value: &str) -> Option<&'static str> {
     }
 }
 
-/// Whether it can be an address. Whether it is theirs only a mail to it can show.
-pub fn wrong_address(value: &str) -> Option<&'static str> {
-    let parts = value.split_once('@');
-    let fits = parts
-        .is_some_and(|(name, host)| !name.is_empty() && !host.is_empty() && !host.contains('@'));
-    if value.is_empty() {
-        Some("Fill this in.")
-    } else if !fits || value.contains(|letter: char| letter.is_whitespace() || letter.is_control())
-    {
-        Some("Write the whole address, such as robin@example.com.")
-    } else if value.chars().count() > 254 {
-        Some("Use an address of at most 254 characters.")
-    } else {
-        None
+/// The email address that somebody typed, as Hallkeep writes it, or what to say beside the field.
+pub fn typed_address(typed: &str) -> Result<String, Cow<'static, str>> {
+    let typed = typed.trim();
+    if typed.is_empty() {
+        return Err("Fill this in.".into());
     }
+    mail_address(typed).map_err(|why| match why {
+        NoAddress::Malformed => "Write the whole address, such as robin@example.com.".into(),
+        NoAddress::TooLong => "Use an address of at most 254 characters.".into(),
+        why => format!("{why} {}", why.fix()).into(),
+    })
 }
 
 #[cfg(test)]
@@ -207,22 +211,20 @@ mod tests {
     }
 
     #[test]
-    fn an_address_has_a_name_and_a_host() {
-        let long = |length: usize| format!("{}@example.com", "a".repeat(length - 12));
-        for good in ["robin@example.com", "a@b", &long(254)] {
-            assert_eq!(wrong_address(good), None, "{good}");
-        }
-        for bad in [
-            "",
-            "robin",
-            "@example.com",
-            "robin@",
-            "robin@a@b",
-            "robin vega@example.com",
-            "robin@example.com\0",
-            &long(255),
+    fn whoever_types_an_address_reads_what_is_wrong_with_it() {
+        assert_eq!(
+            typed_address(" robin@m\u{fc}ller.example ").as_deref(),
+            Ok("robin@xn--mller-kva.example")
+        );
+        let long = format!("robin@{}example.com", "a.".repeat(130));
+        for (typed, says) in [
+            (" ", "Fill this in."),
+            ("robin", "Write the whole address"),
+            (&long, "at most 254 characters"),
+            ("s\u{430}m@example.com", "looks like \"a\". Type it anew"),
         ] {
-            assert!(wrong_address(bad).is_some(), "{bad:?}");
+            let said = typed_address(typed).unwrap_err();
+            assert!(said.contains(says), "{said}");
         }
     }
 }

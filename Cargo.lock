@@ -1426,6 +1426,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.24",
  "time",
+ "url",
  "uuid",
 ]
 

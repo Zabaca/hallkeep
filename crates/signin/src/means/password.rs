@@ -16,7 +16,7 @@ use crate::means::NO_ADDRESS;
 use crate::means::own::{Said, change, fresh, fresh_to_change};
 use crate::pages::{Frame, PasswordPage, SetPasswordPage, Wrong, show, show_as};
 use crate::problem::Problem;
-use crate::setup::wrong_address;
+use crate::setup::typed_address;
 use crate::sign_in::{Asked, Own, with_cookie};
 use crate::site::Here;
 use crate::steps::{Nothing, Posted};
@@ -51,18 +51,20 @@ pub async fn typed<S: Storage>(
     Posted(here, asked, typed): Posted<Typed>,
 ) -> Result<Response, Problem> {
     let came = Instant::now();
-    let address = typed.address.trim().to_owned();
     let again = |wrong_address, wrong| PasswordPage {
         frame: Frame::of(&here),
         asked: asked.clone(),
-        address: address.clone(),
+        address: typed.address.trim().to_owned(),
         wrong_address,
         wrong,
     };
-    if let Some(message) = wrong_address(&address) {
-        let page = again(Some(message), None);
-        return show_as(StatusCode::UNPROCESSABLE_ENTITY, &page);
-    }
+    let address = match typed_address(&typed.address) {
+        Ok(address) => address,
+        Err(message) => {
+            let page = again(Some(message), None);
+            return show_as(StatusCode::UNPROCESSABLE_ENTITY, &page);
+        }
+    };
     let attempt = here.attempt(Try::Password, Some(address.as_bytes()));
     app.may_try(attempt).await?;
     let kept = app.storage.password_of(&address).await;

@@ -18,16 +18,15 @@ use std::time::Duration;
 
 use clap::Args;
 use hallkeep_core::{
-    LETTERS_IN_A_DAY, MOST_LETTERS_IN_A_DAY, Mail, MailSecurity, MailServer, OrganizationId,
-    OwnMailServer, Postbox, Undelivered,
+    LETTERS_IN_A_DAY, MOST_LETTERS_IN_A_DAY, Mail, MailSecurity, MailServer, NoAddress,
+    OrganizationId, OwnMailServer, Postbox, Undelivered, mail_address,
 };
 use hallkeep_keys::KeyRing;
-use lettre::Address;
 use lettre::transport::smtp::Error as SmtpError;
 use lettre::transport::smtp::authentication::{Credentials, Mechanism};
 use lettre::transport::smtp::client::{AsyncSmtpConnection, AsyncTokioStream, TlsParameters};
 use lettre::transport::smtp::commands;
-use lettre::transport::smtp::extension::{ClientId, Extension, MailParameter};
+use lettre::transport::smtp::extension::ClientId;
 use lettre::transport::smtp::response::Severity;
 use serde_json::json;
 use time::OffsetDateTime;
@@ -40,13 +39,12 @@ use zeroize::Zeroizing;
 
 use crate::config::{AddressSetting, Faults, Setting};
 use crate::jobs::letters::opened;
+use crate::links::typed_address;
 use crate::outgoing::{Counted, NotTaken, Outgoing, OutgoingSettings, tls_name, why};
 
 mod letter;
 #[cfg(test)]
 pub mod test_server;
-
-pub use letter::is_address;
 
 /// How long sending one letter takes at most.
 #[derive(Clone, Copy, Debug)]
@@ -274,14 +272,19 @@ impl MailSettings {
                 "With HALLKEEP_MAIL_SECURITY=none anybody on the way could read the password at the mail server. Use tls or starttls, or take HALLKEEP_MAIL_LOGIN and HALLKEEP_MAIL_PASSWORD out. [mail_password_open]",
             );
         }
+        let sender = sender.as_ref().map(|sender| mail_address(sender));
         match &sender {
             None => wrong(
                 "The address that letters come from is not given. Set HALLKEEP_MAIL_SENDER to it, such as login@example.com. The mail server has to let Hallkeep send as it. [mail_sender_missing]",
             ),
-            Some(sender) if !is_address(sender) => wrong(
+            Some(Err(NoAddress::Malformed)) => wrong(
                 "HALLKEEP_MAIL_SENDER cannot be used. Give one address and nothing else, such as login@example.com. The name goes in HALLKEEP_MAIL_SENDER_NAME. [mail_sender_wrong]",
             ),
-            Some(_) => {}
+            Some(Err(why)) => wrong(&format!(
+                "HALLKEEP_MAIL_SENDER cannot be used. {why} {} [mail_sender_wrong]",
+                why.fix()
+            )),
+            Some(Ok(_)) => {}
         }
         if is_wrong {
             return None;
@@ -293,7 +296,7 @@ impl MailSettings {
                 port,
                 security,
                 login: login.map(kept),
-                sender: sender.map(kept)?,
+                sender: sender?.ok()?,
                 sender_name: sender_name.map_or_else(|| "Hallkeep".to_owned(), kept),
             },
             password,
@@ -308,6 +311,7 @@ pub async fn test(
     to: &str,
     json: bool,
 ) -> Result<String, String> {
+    let to = typed_address("The address", to)?;
     let mut faults = Faults::default();
     let own = settings.read(&mut faults);
     // Only organizations' mail servers are held to the networks that are allowed.
@@ -318,7 +322,7 @@ pub async fn test(
     };
     let mailer = Mailer::new(own, &outgoing, name.domain().to_owned());
     let mail = Mail {
-        to: to.trim().to_owned(),
+        to,
         subject: "A test from Hallkeep".to_owned(),
         text: "The mail server works: this letter came through it.\n\nYou need not do anything."
             .to_owned(),
@@ -432,7 +436,7 @@ pub enum NotSent {
     )]
     NotConfirmed,
     /// The letter itself is at fault, and no server would take it.
-    #[error("The letter is for something that is no address, or that this mail server cannot use.")]
+    #[error("The letter is for something that is no address, or that no mail server takes.")]
     NoAddress,
 }
 
@@ -695,16 +699,7 @@ async fn announce(
     message: &lettre::Message,
 ) -> Result<(), NotSent> {
     let envelope = message.envelope();
-    let mut parameters = Vec::new();
-    let is_ascii = |address: &Address| AsRef::<str>::as_ref(address).is_ascii();
-    if !envelope.from().is_none_or(is_ascii) || !envelope.to().iter().all(is_ascii) {
-        let info = connection.server_info();
-        if !info.supports_feature(Extension::SmtpUtfEight) {
-            return Err(NotSent::NoAddress);
-        }
-        parameters.push(MailParameter::SmtpUtfEight);
-    }
-    let sender = commands::Mail::new(envelope.from().cloned(), parameters);
+    let sender = commands::Mail::new(envelope.from().cloned(), Vec::new());
     let taken = connection.command(sender).await;
     taken.map_err(|error| at(&error, NotSent::Sender))?;
     for to in envelope.to() {

@@ -21,7 +21,7 @@ use crate::means::own::{Said, change, fresh, fresh_to_change};
 use crate::means::{GONE, NO_MAIL};
 use crate::pages::{AskCodePage, CodePage, Frame, Wrong, show, show_as};
 use crate::problem::Problem;
-use crate::setup::wrong_address;
+use crate::setup::typed_address;
 use crate::sign_in::{Asked, Own};
 use crate::site::{Here, Part};
 use crate::steps::{Nothing, Posted};
@@ -104,19 +104,23 @@ pub async fn asked<S: Storage>(
     if !app.sends_mail {
         return Err(Problem::from(&NO_MAIL));
     }
-    let address = typed.address.trim();
-    if let Some(message) = wrong_address(address) {
-        let page = AskCodePage {
-            frame: Frame::of(&here),
-            asked,
-            address: address.to_owned(),
-            wrong: Some(message),
-        };
-        return show_as(StatusCode::UNPROCESSABLE_ENTITY, &page);
-    }
+    let address = match typed_address(&typed.address) {
+        Ok(address) => address,
+        Err(message) => {
+            let page = AskCodePage {
+                frame: Frame::of(&here),
+                asked,
+                address: typed.address.trim().to_owned(),
+                wrong: Some(message),
+            };
+            return show_as(StatusCode::UNPROCESSABLE_ENTITY, &page);
+        }
+    };
     let attempt = here.attempt(Try::EmailCodeSent, Some(address.as_bytes()));
     app.may_try(attempt).await?;
-    let id = app.send_code(&here, address, CodeFor::SignIn, None).await?;
+    let id = app
+        .send_code(&here, &address, CodeFor::SignIn, None)
+        .await?;
     let to = asked.at(&format!("/sign-in/code/{id}"));
     Ok(Redirect::to(&here.link(&to)).into_response())
 }

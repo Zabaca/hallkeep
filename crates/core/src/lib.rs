@@ -93,6 +93,7 @@
 //! this file is not changed for it.
 
 mod access;
+mod address;
 mod approvals;
 mod audit;
 mod explain;
@@ -150,6 +151,7 @@ pub use signin::{
     SignIns, ToShow,
 };
 
+pub use address::*;
 pub use approvals::*;
 pub use explain::*;
 pub use front_check::*;

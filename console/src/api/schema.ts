@@ -2582,7 +2582,7 @@ export interface components {
         PersonToChange: {
             /**
              * @description Apps are told it once the person has shown that it is theirs. Until then they are told the first
-             *     address that the person has shown, or none.
+             *     address that the person has shown, or none. A domain in another alphabet is kept and shown as `xn--`.
              */
             address?: string;
             /** @description It is what apps are told when somebody comes to them through this organization. */
@@ -2599,6 +2599,10 @@ export interface components {
          *     }
          */
         PersonToInvite: {
+            /**
+             * @description Plain letters before the @. A domain in another alphabet is kept and shown as `xn--`, so that no
+             *     address looks like somebody else's. Look at the answer for the one that was taken.
+             */
             address: string;
             /** @description The ids or short names of the groups that they come into, which give them access to apps. */
             groups?: string[];

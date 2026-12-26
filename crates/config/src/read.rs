@@ -4,9 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hallkeep_core::{
-    AppId, At, Effort, Holder, MembershipId, Method, Role, RulesChange, Spot, Wanted, WantedAccess,
-    WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedOpenedApp, WantedOrganization,
-    WantedRole, WantedRules, Who,
+    AppId, At, Effort, Holder, MembershipId, Method, NoAddress, Role, RulesChange, Spot, Wanted,
+    WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedOpenedApp,
+    WantedOrganization, WantedRole, WantedRules, Who, mail_address,
 };
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
@@ -20,7 +20,6 @@ use crate::{LONGEST, LONGEST_NAME};
 const TOLD: usize = 20;
 /// How many are kept to choose the first from. A file can have a fault for every few letters.
 const KEPT: usize = 1000;
-const LONGEST_ADDRESS: usize = 320;
 /// How many bytes are counted at most to say in which column something is.
 const BLOCK: usize = 256;
 const SPLIT: &str = "Split it into several files: each can set its own part of the organization.";
@@ -284,7 +283,7 @@ fn shown(name: &str) -> String {
         return short;
     }
     let seen = short.chars().map(|letter| {
-        let hidden = letter != ' ' && (letter.is_control() || values::is_unseen(letter));
+        let hidden = letter != ' ' && (letter.is_control() || hallkeep_core::is_unseen(letter));
         if hidden { '\u{fffd}' } else { letter }
     });
     format!("\"{}\"", seen.collect::<String>())
@@ -778,20 +777,16 @@ impl<'t> Reader<'t> {
         if let Some(id) = values::uuid(text) {
             return Some(Who::Id(MembershipId::from_uuid(id)));
         }
-        let fits = text.len() <= LONGEST_ADDRESS
-            && text.contains('@')
-            && !text
-                .chars()
-                .any(|letter| letter.is_control() || letter == ' ');
-        if fits {
-            return Some(Who::Address(text.to_owned()));
+        match mail_address(text) {
+            Ok(address) => Some(Who::Address(address)),
+            Err(NoAddress::Malformed) => self.wrong(
+                spot,
+                at,
+                "This is not the email address of a person.",
+                "Give an address, such as \"ada@example.com\". A person can be named by their id as well, from \"hallkeep person list\".",
+            ),
+            Err(why) => self.wrong(spot, at, why.to_string(), why.fix()),
         }
-        self.wrong(
-            spot,
-            at,
-            "This is not the email address of a person.",
-            "Give an address, such as \"ada@example.com\". A person can be named by their id as well, from \"hallkeep person list\".",
-        )
     }
 
     fn people(&mut self, part: &mut Part<'_>, name: &str) -> Option<Vec<At<Who>>> {
