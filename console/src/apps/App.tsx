@@ -8,7 +8,6 @@ import { Loaded } from "../kit/Loaded.tsx";
 import type { AuditEntry } from "../log/Sentence.tsx";
 import { words } from "./App.words.ts";
 import { placeOf } from "./address.ts";
-import { commandOf, fileOf } from "./as-text.ts";
 import { Connect } from "./Connect.tsx";
 import { words as connectWords } from "./Connect.words.ts";
 import { Connection } from "./Connection.tsx";
@@ -16,13 +15,16 @@ import { Ends } from "./Ends.tsx";
 import { FrontCheck } from "./FrontCheck.tsx";
 import { words as frontWords } from "./FrontCheck.words.ts";
 import { Lately } from "./Lately.tsx";
-import { kept } from "./made.ts";
+import { useMade, wasAddedHere } from "./made.ts";
 import { Settings } from "./Settings.tsx";
+import { Stopped } from "./Stopped.tsx";
 import { type Again, stageOf } from "./stage.ts";
 import { fromLog, lastIn, signInsOf } from "./standing.ts";
 import { Top } from "./Top.tsx";
 import { Try } from "./Try.tsx";
 import { words as tryWords } from "./Try.words.ts";
+import { useAsText } from "./use-as-text.ts";
+import { useUsers } from "./use-users.ts";
 import { useWatch } from "./use-watch.ts";
 import { Who } from "./Who.tsx";
 import "./apps.css";
@@ -111,25 +113,29 @@ const Logged = (parts: Parts) => {
 
 const All = ({ read, app, front, log }: Parts & { log: readonly AuditEntry[] | undefined }) => {
   const organization = useOrganization();
-  const opens = useList("/apps/{app}/people", { app: app.id }, { opens: true });
-  const access = useList("/access", {}, { app: app.id });
-  const users =
-    opens.load.state === "ready"
-      ? { n: opens.load.value.length, more: opens.more !== undefined }
-      : undefined;
-  const [added] = useState(
-    () => kept(app.id, "secret") !== undefined || kept(app.id, "key") !== undefined,
-  );
+  const users = useUsers(app.id);
+  const secret = useMade(app.id, "secret");
+  const key = useMade(app.id, "key");
   /** Whether a secret is on the screen that is still to be saved. */
-  const [unsaved, setUnsaved] = useState(added);
+  const unsaved = secret.value !== undefined || key.value !== undefined;
   /** Kept as it was on arriving, so that the steps do not change places under somebody's hand. */
   const [nobody] = useState(app.grants === 0);
   const [again, setAgain] = useState<Again>();
+  /** What was typed when the app was added, once another address has been allowed beside it. */
+  const [spare, setSpare] = useState<string>();
   const watch = useWatch(app.id);
+  const asText = useAsText(app, front);
 
-  const signIns = signInsOf(app) ?? (log === undefined ? undefined : fromLog(log));
+  const said = signInsOf(app);
+  const signIns = said ?? (log === undefined ? undefined : fromLog(log));
   const last = log === undefined ? undefined : lastIn(log);
-  const worked = last !== undefined || signIns?.state === "works";
+  const added = wasAddedHere(app.id);
+  const worked = said?.ever_worked ?? (last !== undefined || signIns?.state === "works");
+  // Said for certain, or not taken for so: the program's word, or that it was added just now here.
+  const neverWorked =
+    said?.ever_worked === undefined ? added && !worked : said.ever_worked === false;
+  /** Whether a try of the reader's own may be put as the next question of setting it up. */
+  const mayAsk = neverWorked && front === undefined && users?.others === 0;
   const stage = stageOf({
     enabled: app.enabled,
     nowhere: app.notes.some((note) => note.code === "no_redirect_address"),
@@ -142,9 +148,17 @@ const All = ({ read, app, front, log }: Parts & { log: readonly AuditEntry[] | u
   const address = addressOf(app);
   const may = organization.may("manage_apps");
   const isNew = stage.is === "new";
-  const onAgain = (after: Again) => {
-    setAgain(after);
-    watch.start();
+
+  const onOpen = () => {
+    // After a mend the page goes on saying what was done.
+    setAgain((was) => (was?.mended === true ? was : { mended: false }));
+    return watch.start();
+  };
+  const onMended = (allowed?: string) => {
+    const { launch_address: typed, oidc } = app;
+    if (mayAsk && typed !== null && oidc.redirect_addresses.includes(typed)) setSpare(typed);
+    setAgain({ mended: true, address: allowed });
+    watch.rest();
   };
   /** To Advanced, open, with a new line for an address and the cursor in it. */
   const onType = () => {
@@ -152,15 +166,6 @@ const All = ({ read, app, front, log }: Parts & { log: readonly AuditEntry[] | u
     if (advanced === null) return;
     advanced.open = true;
     advanced.querySelector<HTMLElement>('[data-add="oidc.redirect_addresses"]')?.click();
-  };
-
-  const given = access.load.state === "ready" ? access.load.value : [];
-  const text = {
-    ...app,
-    ...app.oidc,
-    host: front?.load.state === "ready" ? front.load.value.host : undefined,
-    groups: given.flatMap((one) => (one.group === null ? [] : [one.group.name])),
-    people: given.some((one) => one.person !== null),
   };
 
   /**
@@ -185,6 +190,7 @@ const All = ({ read, app, front, log }: Parts & { log: readonly AuditEntry[] | u
         client: front === undefined ? app.settings.client_id : undefined,
       }}
       watch={watch}
+      onOpen={watch.start}
       waits={isNew && app.grants > 0 && !unsaved}
     />
   );
@@ -206,9 +212,9 @@ const All = ({ read, app, front, log }: Parts & { log: readonly AuditEntry[] | u
       waits={unsaved}
     >
       {front === undefined ? (
-        <Connect read={read} app={app} step={step} users={users} onSecret={setUnsaved} />
+        <Connect read={read} app={app} step={step} users={users} />
       ) : (
-        <FrontCheck read={front} title={app.title} onSecret={setUnsaved} />
+        <FrontCheck read={front} title={app.title} users={users} />
       )}
       {/* Where the top of the page waits for a try, it is not watched here as well. */}
       {(stage.is === "works" || stage.is === "unknown") && tried}
@@ -220,6 +226,15 @@ const All = ({ read, app, front, log }: Parts & { log: readonly AuditEntry[] | u
     try: (
       <Section key="try" title={numbered("try", tryWords.title)}>
         {tried}
+        {/* Not at the top, and nothing to do: anybody can send this to an app nobody got into. */}
+        {signIns?.state === "stopped" && signIns.reference !== null && (
+          <Stopped
+            key={signIns.reference}
+            reference={signIns.reference}
+            since={signIns.stopped_since}
+            onType={onType}
+          />
+        )}
       </Section>
     ),
   };
@@ -235,10 +250,14 @@ const All = ({ read, app, front, log }: Parts & { log: readonly AuditEntry[] | u
           stage={stage}
           added={added}
           last={last}
+          spare={spare}
+          onSpareGone={() => setSpare(undefined)}
           address={address}
           first={!worked}
+          ask={mayAsk}
           watching={watch.watching}
-          onAgain={onAgain}
+          onOpen={onOpen}
+          onMended={onMended}
           onType={onType}
         />
       )}
@@ -254,9 +273,11 @@ const All = ({ read, app, front, log }: Parts & { log: readonly AuditEntry[] | u
         front={front}
         end={may && <Ends read={read} app={app} users={users} />}
       />
-      <div>
-        <CopyAs command={commandOf(text)} file={fileOf(text)} />
-      </div>
+      {asText !== undefined && (
+        <div>
+          <CopyAs {...asText} />
+        </div>
+      )}
     </>
   );
 };

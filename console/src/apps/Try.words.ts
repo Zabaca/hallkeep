@@ -1,5 +1,6 @@
 export const words = {
   title: "Try it",
+  stopped: (when: string) => `Something in this app's name was stopped${when}`,
   open: (app: string) => `Open ${app} and sign in`,
   again: (app: string) => `Open ${app} again`,
   how: (app: string) =>

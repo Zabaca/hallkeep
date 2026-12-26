@@ -5,6 +5,8 @@ import { useOpen } from "../frame/use-open.ts";
 import { Confirm } from "../kit/Confirm.tsx";
 import { words } from "./App.words.ts";
 import { heldTo } from "./held-to.ts";
+import type { Users } from "./Secret.tsx";
+import { words as secretWords } from "./Secret.words.ts";
 
 type AppInFull = Answer<"get", "/apps/{app}">;
 
@@ -16,13 +18,16 @@ export const Ends = ({
 }: {
   read: Read<AppInFull>;
   app: AppInFull;
-  users: { n: number; more: boolean } | undefined;
+  users: Users | undefined;
 }) => {
   const api = useApi();
   const inLists = useInLists();
   const { close } = useOpen();
   const { title } = app;
-  const who = users === undefined || users.n === 0 ? [] : [words.who(users.n, users.more, title)];
+  const ours = users === undefined || users.n === 0 ? [] : [words.who(users.n, users.more, title)];
+  const theirs =
+    users === undefined || users.others === 0 ? [] : [secretWords.others(users.others)];
+  const who = [...ours, ...theirs];
   const front = app.oidc.front_check_address === null ? [] : [words.remove.front];
   return (
     <div className="buttons">

@@ -8,6 +8,9 @@ import { ready } from "../lib/load.ts";
 import { addedAtSamePlace } from "./address.ts";
 import { type About, words } from "./Explained.words.ts";
 import { forPeople, type Safe, safeOf } from "./explaining.ts";
+import { useMade } from "./made.ts";
+import { ClientSecret, NewSecret } from "./Secret.tsx";
+import { useUsers } from "./use-users.ts";
 
 export type Explanation = components["schemas"]["Explanation"];
 
@@ -68,11 +71,18 @@ export const Explained = ({
   of,
   onMended,
   onType,
-  first = false,
+  ask = false,
+  secretHere = false,
 }: {
   of: Explanation;
-  /** Whether nobody has got in yet, as far as this page knows. */
-  first?: boolean;
+  /**
+   * Whether this may be put as the next question and not as a failure. Only for a try that the page
+   * itself watched, of an app that nobody has got into: anybody can send a request in the name of an
+   * app, and it must not be taken for what the reader is doing.
+   */
+  ask?: boolean;
+  /** Whether a new secret is shown here, where the page has no other place for it. */
+  secretHere?: boolean;
   /** After a button of it was pressed, with the address that it added. */
   onMended?: ((address?: string) => void) | undefined;
   /** Where the reader can type an address that is not offered as a button. */
@@ -83,21 +93,24 @@ export const Explained = ({
   const self = of.person?.id === caller.id;
   const { compared, fix } = of;
   const safe = fix?.yours === true ? safeOf(fix.requests) : undefined;
-  if (first && safe !== undefined && compared !== null && of.app !== null && asks(of)) {
-    // Nobody could have known it beforehand: it is the next question, and not a failure.
+  if (ask && safe !== undefined && compared !== null && of.app !== null && asks(of)) {
+    // Nobody could have known it beforehand: it is the next question.
     return (
       <div className="waiting fix stack-tight">
         <p className="works">
           {words.question(app)} <code>{pathOf(compared.sent)}</code>
         </p>
         <p>{words.usual}</p>
-        <Fix safe={safe} app={of.app} person={of.person} self={self} onMended={onMended} first />
+        <Fix safe={safe} app={of.app} person={of.person} self={self} onMended={onMended} ask />
       </div>
     );
   }
   const said = self ? toThem(of, app) : of;
   // Not all of what was sent is written down, so it cannot be added as it stands.
   const partly = !of.mended && safe === undefined && compared?.sent.includes("...") === true;
+  const address = !of.mended && safe?.kind === "address";
+  // The fix says to make a new secret, and the button for that stands there.
+  const secret = !of.mended && of.code === "app_not_proven" && may("manage_apps");
   return (
     <div className="stack-tight">
       <p className="explained-title">{said.title}</p>
@@ -125,15 +138,22 @@ export const Explained = ({
         </div>
       ) : (
         fix !== null && (
-          <p>{forPeople(fix.detail, compared === null ? undefined : words.underAdvanced)}</p>
+          <p>
+            {forPeople(
+              // "As here" points at a button, which is here for a secret alone.
+              secret ? fix.detail : fix.detail.replace(/,? as here/g, words.there),
+              compared === null ? undefined : words.underAdvanced,
+            )}
+          </p>
         )
       )}
+      {secret && of.app !== null && <Renew app={of.app.id} here={secretHere} />}
       {/* How far it got, of something that happened: of what would, the reason says it. */}
       {of.at !== null && <Steps of={ready(stepsOf(of, { app, self }))} />}
       {of.notes
         .filter((note) => !LEFT_UNSAID.includes(note.code))
-        // Of their own try, whoever reads it knows who sent it.
-        .filter((note) => !(self && note.code === "sender_not_known"))
+        // Said beside the address, and of their own try they know who sent it.
+        .filter((note) => !((self || address) && note.code === "sender_not_known"))
         .map((note) => (
           <p key={note.code} className="soft small">
             {forPeople(note.detail)}
@@ -145,17 +165,34 @@ export const Explained = ({
 
 type Short = NonNullable<Explanation["app"]>;
 
+/** A new secret for the app that showed a wrong one. */
+const Renew = ({ app, here }: { app: string; here: boolean }) => {
+  const read = useRead("/apps/{app}", { app });
+  const users = useUsers(app);
+  const { value } = useMade(app, "secret");
+  if (read.load.state !== "ready" || read.load.value.oidc.public) return null;
+  const known = { read, app: read.load.value, users };
+  if (here) return <ClientSecret {...known} />;
+  return value === undefined ? (
+    <div>
+      <NewSecret {...known} />
+    </div>
+  ) : (
+    <p role="status">{words.below}</p>
+  );
+};
+
 const Fix = ({
   safe,
   app,
   person,
   self,
   onMended,
-  first = false,
+  ask = false,
 }: {
   safe: Safe;
   /** Whether the button answers the question of a new app. */
-  first?: boolean;
+  ask?: boolean;
   app: Short;
   person: Explanation["person"];
   self: boolean;
@@ -209,27 +246,25 @@ const Fix = ({
   const button = (
     <ActionButton
       tone="main"
-      label={first ? words.yes : words.allow}
+      label={ask ? words.yes : words.allow}
       busyLabel={words.allowing}
       action={async () => {
-        // To what is there now, so that nothing that was added meanwhile is lost.
+        // It only ever adds, and to what is there now: nothing that works is taken away.
         const now = await there.fresh();
         const all = now.value.oidc[safe.field];
-        // What was typed when it was added was where the app is, and stood in for this one.
-        const typed = first && all.length === 1 && all[0] === now.value.launch_address;
-        const kept = typed ? [] : all;
-        const oidc = { [safe.field]: [...kept, ...added.filter((one) => !kept.includes(one))] };
+        const oidc = { [safe.field]: [...all, ...added.filter((one) => !all.includes(one))] };
         await api.patch("/apps/{app}", { app: app.id }, { oidc }, { version: now.version });
         done(added.join(" "));
       }}
     />
   );
-  return first ? (
+  return ask ? (
     button
   ) : (
-    <div className="waiting fix stack-tight">
+    <div className="stack-tight">
       <p>{words.allowOnly(app.title)}</p>
-      {button}
+      <p>{words.anyone(app.title)}</p>
+      <div>{button}</div>
     </div>
   );
 };

@@ -37,11 +37,14 @@ type Watch = ReturnType<typeof useWatch>;
 export const Try = ({
   app,
   watch,
+  onOpen,
   waits,
 }: {
   app: Tried;
   /** For the reader's own next sign-in. */
   watch: Watch;
+  /** When they press the button that opens the app. */
+  onOpen: () => Promise<void>;
   /** Whether trying it is what there is to do now. */
   waits: boolean;
 }) => {
@@ -50,7 +53,7 @@ export const Try = ({
   if (!organization.may("read_audit_log")) return <TestLink app={app} />;
   return (
     <>
-      <Now app={app} watch={watch} waits={waits} />
+      <Now app={app} watch={watch} onOpen={onOpen} waits={waits} />
       <TestLink app={app} />
       <details className="quiet-details">
         <summary>{words.other}</summary>
@@ -60,9 +63,19 @@ export const Try = ({
   );
 };
 
-const Now = ({ app, watch, waits }: { app: Tried; watch: Watch; waits: boolean }) => {
+const Now = ({
+  app,
+  watch,
+  onOpen,
+  waits,
+}: {
+  app: Tried;
+  watch: Watch;
+  onOpen: () => Promise<void>;
+  waits: boolean;
+}) => {
   const { caller } = useOrganization();
-  const { watching, seen, start } = watch;
+  const { watching, seen } = watch;
   const about = { app: app.title, self: seen?.person?.id === caller.id };
   return (
     <div className="stack-tight">
@@ -81,7 +94,7 @@ const Now = ({ app, watch, waits }: { app: Tried; watch: Watch; waits: boolean }
         address={app.address}
         label={watching ? words.again(app.title) : words.open(app.title)}
         waits={waits && !watching}
-        onPress={start}
+        onPress={onOpen}
       />
     </div>
   );

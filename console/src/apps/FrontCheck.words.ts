@@ -11,15 +11,4 @@ export const words = {
   file: (file: string) => `The configuration (${file})`,
   copy: "configuration",
   noFile: "The configuration could not be loaded. Load the page again.",
-  keyLabel: "proxy key",
-  keyName: "Proxy key",
-  newKey: "Make a new one",
-  confirm: {
-    title: (app: string) => `Make a new proxy key for ${app}?`,
-    old: "The key that the proxy has now stops working at once.",
-    closed: (app: string) => `Nobody reaches ${app} until the proxy has the new one.`,
-    yes: "Yes, make a new key",
-    busy: "Making it…",
-    no: "Keep the one it has",
-  },
 } as const;

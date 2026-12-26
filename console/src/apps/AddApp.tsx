@@ -12,7 +12,7 @@ import { useAdding } from "../save/use-saving.ts";
 import { words } from "./AddApp.words.ts";
 import { hostOf, launchOf, withScheme } from "./address.ts";
 import { Choice } from "./Choice.tsx";
-import { keep } from "./made.ts";
+import { addedHere, keep, unseen } from "./made.ts";
 import "./apps.css";
 
 const OFFERED = 6;
@@ -55,6 +55,9 @@ export default function AddApp() {
         throw new ProblemError({ code, title: words.taken, detail: "", field: "title" });
       });
       const app = made.value;
+      addedHere(app.id);
+      // Without it in the answer, one was made all the same, and nobody saw it.
+      if (app.settings.client_secret === null && !app.oidc.public) unseen(app.id, "secret");
       keep(app.id, "secret", app.settings.client_secret);
       if (front) {
         try {
@@ -64,6 +67,7 @@ export default function AddApp() {
             { host: hostOf(values.address) },
             { once: `${once}-front`, version: made.version },
           );
+          if (check.value.proxy_key === null) unseen(app.id, "key");
           keep(app.id, "key", check.value.proxy_key);
         } catch (thrown) {
           // Without its front check nobody can sign in to it, and the name would be taken.

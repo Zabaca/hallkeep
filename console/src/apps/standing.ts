@@ -11,6 +11,8 @@ export interface SignIns {
   /** Of the last that went wrong, for the explanation. */
   reference: string | null;
   stopped_since: string | null;
+  /** Whether anybody ever got in, once the program says it. */
+  ever_worked?: boolean;
 }
 
 export interface Happening {

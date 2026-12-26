@@ -42,6 +42,10 @@ export const words = {
   may: "It may use",
   mend: "How to mend it",
   allow: "Allow this address",
+  anyone: (app: string) =>
+    `It is not known that ${app} sent this: a link on any page can ask for this in its name.`,
+  there: ", under Advanced",
+  below: "The new secret is under Connection, below.",
   question: (app: string) => `${app} wants people sent back to`,
   usual: "That is usual: an app has a page of its own for it.",
   yes: "Allow it",

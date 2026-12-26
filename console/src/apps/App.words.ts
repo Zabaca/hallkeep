@@ -2,7 +2,7 @@ export const words = {
   kind: "App",
   file: (file: string) =>
     `${file} sets this app. What is changed here is put back by its next plan, unless the file is changed too.`,
-  connection: (date: string) => `Connection: set up on ${date}`,
+  connection: (date: string) => `Connection: added on ${date}`,
   lately: "What happened lately",
   /** A request of the app that was wrong, in the log on its page. */
   wrong: (self: boolean, who: string | null) => {

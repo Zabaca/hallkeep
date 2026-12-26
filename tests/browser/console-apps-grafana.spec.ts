@@ -86,7 +86,7 @@ test("Grafana is added in the console, tried, and opened", async ({ browser }) =
     "/login/generic_oauth",
   );
   await page.getByRole("button", { name: "Allow it" }).click();
-  await expect(page.getByText("Waiting for Grafana to send you to Hallkeep")).toBeVisible();
+  await expect(page.getByText("Done. Now open Grafana again.")).toBeVisible();
 
   const second = await signInFrom(page);
   await expect(second).toHaveURL((url) => url.origin === grafana && url.pathname === "/");

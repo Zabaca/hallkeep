@@ -63,6 +63,8 @@ export const stageOf = ({
     case "works":
       return { is: "works", just: false, at: signIns.last_at };
     case "stopped":
+      // Of an app that nobody got into, anybody's request would do it: it is still being set up.
+      if (!worked) return { is: "new" };
       return signIns.reference === null
         ? { is: "unfinished" }
         : { is: "stuck", reference: signIns.reference, since: signIns.stopped_since };

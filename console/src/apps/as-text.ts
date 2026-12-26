@@ -1,10 +1,18 @@
 /*
- * An app as the command that makes it and as a part of a configuration file, for "Copy as".
+ * An app as the commands that make it and as a part of a configuration file, for "Copy as". The file,
+ * planned again as it stands, changes nothing.
  */
+
+export interface Given {
+  /** A group by its short name, or a person by their id, which a file takes as well. */
+  to: { group: string } | { person: string };
+  role: string | null;
+}
 
 export interface AsText {
   name: string;
   title: string;
+  enabled: boolean;
   launch_address: string | null;
   public: boolean;
   redirect_addresses: readonly string[];
@@ -14,12 +22,12 @@ export interface AsText {
   offline_access: boolean;
   outlasts_sign_out: boolean;
   tell_sign_out_address: string | null;
-  /** The host of its front check, when it has one. */
-  host: string | undefined;
-  /** The groups that have access, by their short names. */
-  groups: readonly string[];
-  /** Whether people have access of their own, whom a file names by their address. */
-  people: boolean;
+  front:
+    | { host: string; proxy_networks: readonly string[]; refuse_sent_headers: boolean }
+    | undefined;
+  /** All of them, or undefined when not all were read: a list in a file is the whole list. */
+  roles: readonly { name: string; title: string }[] | undefined;
+  access: readonly Given[] | undefined;
 }
 
 /** As a shell reads it as it stands. */
@@ -29,6 +37,8 @@ const shell = (value: string): string =>
 /** As TOML reads it as it stands: its strings are those of JSON. */
 const toml = (value: string): string => JSON.stringify(value);
 const list = (values: readonly string[]): string => `[${values.map(toml).join(", ")}]`;
+
+const holder = (to: Given["to"]): string => ("group" in to ? to.group : to.person);
 
 export const commandOf = (app: AsText): string => {
   const lines = [`hallkeep app add ${app.name} --title ${shell(app.title)}`];
@@ -44,17 +54,28 @@ export const commandOf = (app: AsText): string => {
     lines.push(`--tell-sign-out ${shell(app.tell_sign_out_address)}`);
   }
   const commands = [lines.join(" \\\n  ")];
-  if (app.host !== undefined) {
-    commands.push(`hallkeep front-check add ${app.name} --host ${shell(app.host)}`);
+  if (app.front !== undefined) {
+    const { host, proxy_networks, refuse_sent_headers } = app.front;
+    const check = [`hallkeep front-check add ${app.name} --host ${shell(host)}`];
+    for (const network of proxy_networks) check.push(`--network ${shell(network)}`);
+    if (!refuse_sent_headers) check.push("--allow-sent-headers");
+    commands.push(check.join(" \\\n  "));
   }
-  for (const group of app.groups) {
-    commands.push(`hallkeep access grant --app ${app.name} --group ${group}`);
+  for (const role of app.roles ?? []) {
+    commands.push(`hallkeep app-role add ${app.name} ${role.name} --title ${shell(role.title)}`);
   }
+  for (const { to, role } of app.access ?? []) {
+    const who = "group" in to ? `--group ${to.group}` : `--person ${to.person}`;
+    const as = role === null ? "" : ` --role ${role}`;
+    commands.push(`hallkeep access grant --app ${app.name} ${who}${as}`);
+  }
+  if (!app.enabled) commands.push(`hallkeep app change ${app.name} --enabled false`);
   return commands.join("\n");
 };
 
 export const fileOf = (app: AsText): string => {
   const lines = [`[apps.${app.name}]`, `title = ${toml(app.title)}`];
+  if (!app.enabled) lines.push("enabled = false");
   if (app.launch_address !== null) lines.push(`launch_address = ${toml(app.launch_address)}`);
   if (app.public) lines.push("public = true");
   if (app.redirect_addresses.length > 0) {
@@ -70,11 +91,21 @@ export const fileOf = (app: AsText): string => {
   if (app.tell_sign_out_address !== null) {
     lines.push(`tell_sign_out_address = ${toml(app.tell_sign_out_address)}`);
   }
-  // A list in a file is the whole list, so it is left out when it would not be.
-  if (app.people) lines.push('# "access" is left out: people have it too. See "hallkeep export".');
-  else if (app.groups.length > 0) lines.push(`access = ${list(app.groups)}`);
-  if (app.host !== undefined) {
-    lines.push("", `[apps.${app.name}.front_check]`, `host = ${toml(app.host)}`);
+  if (app.access !== undefined && app.access.length > 0) {
+    const given = app.access.map(({ to, role }) =>
+      role === null ? toml(holder(to)) : `{ to = ${toml(holder(to))}, role = ${toml(role)} }`,
+    );
+    lines.push(`access = [${given.join(", ")}]`);
+  }
+  if (app.roles !== undefined && app.roles.length > 0) {
+    lines.push("", `[apps.${app.name}.roles]`);
+    for (const role of app.roles) lines.push(`${role.name} = ${toml(role.title)}`);
+  }
+  if (app.front !== undefined) {
+    const { host, proxy_networks, refuse_sent_headers } = app.front;
+    lines.push("", `[apps.${app.name}.front_check]`, `host = ${toml(host)}`);
+    if (proxy_networks.length > 0) lines.push(`proxy_networks = ${list(proxy_networks)}`);
+    if (!refuse_sent_headers) lines.push("refuse_sent_headers = false");
   }
   return lines.join("\n");
 };

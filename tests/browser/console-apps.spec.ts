@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import { App } from "./app.ts";
 import { ask, beside, held, northwind, pictures } from "./console.ts";
@@ -92,7 +93,6 @@ async function walk(
   await page.getByRole("button", { name: "Allow it" }).click();
   await expect(page.getByText("Done. Now open Metrics again.")).toBeVisible();
   await expect(page.getByText("People are now sent back to")).toContainText("/login/generic_oauth");
-  await expect(page.getByText("Waiting for Metrics to send you to Hallkeep")).toBeVisible();
   await see("allowed");
 
   const second = await open(page, /^Open Metrics/);
@@ -100,12 +100,18 @@ async function walk(
   await second.close();
   await expect(page.getByText("You signed in to Metrics just now.")).toBeVisible();
   await expect(page.getByText("It works.")).toHaveCount(1);
-  // The address that was typed stood in for the one that the app has now.
-  const made = await ask<Made>(page, hallkeep, "GET", "/apps/metrics");
-  expect(made.oidc.redirect_addresses).toEqual([`${app.address}/login/generic_oauth`]);
+  // The press added, and took nothing away.
+  const addresses = async () =>
+    (await ask<Made>(page, hallkeep, "GET", "/apps/metrics")).oidc.redirect_addresses.sort();
+  expect(await addresses()).toEqual([app.address, `${app.address}/login/generic_oauth`]);
+  // The app never asked for what was typed, which one press now removes.
+  await expect(page.getByText("Nobody was ever sent to")).toContainText(app.address);
+  await see("works");
+  await page.getByRole("button", { name: "Remove it" }).click();
+  await expect(page.getByText("Nobody was ever sent to")).toHaveCount(0);
+  expect(await addresses()).toEqual([`${app.address}/login/generic_oauth`]);
   // The connection is one line until somebody wants it.
   await expect(page.locator("details.connection")).not.toHaveAttribute("open");
-  await see("works");
   return app;
 }
 
@@ -129,11 +135,17 @@ test("an app is added, its values copied, tried, its address mended, and others 
   await expect(everyone.getByRole("listitem").filter({ hasText: "Jonas Weber" })).toContainText(
     "through Front desk",
   );
+  // The typed address was removed, which is a change: what worked before it says nothing of now.
+  await page.reload();
+  await expect(page.getByText("so it is not known whether it works")).toBeVisible();
+  const again = await open(page, /^Open Metrics/);
+  await expect(again.getByText("Hello Robin Vega")).toBeVisible();
+  await again.close();
+  await expect(page.getByText("You signed in to Metrics just now.")).toBeVisible();
   // Loaded again, it says at its top that it works and who last got in.
   await page.reload();
-  await expect(page.getByText("It works.")).toBeVisible();
   await expect(page.getByText("Last sign-in: you, today at")).toBeVisible();
-  await expect(page.getByText(/^Connection: set up on /)).toBeVisible();
+  await expect(page.getByText(/^Connection: added on /)).toBeVisible();
   await page.goto(`${home}/apps`);
   // A row says something only when something is wrong.
   await expect(page.getByRole("button", { name: /Metrics/ })).toHaveText("App Metrics");
@@ -271,8 +283,10 @@ test("a path that is not written down whole is typed in, where the page leads", 
     app: made.id,
     person: await me(page, hallkeep),
   });
-  await reference(page, app);
   await page.goto(`${home}/apps?open=app.${made.id}`);
+  const tried = await open(page, /^Open Files/);
+  await expect(tried.getByRole("heading", { level: 1 })).toBeVisible();
+  await tried.close();
   await expect(page.getByText("There is no button for this one")).toBeVisible();
   await expect(page.getByRole("button", { name: /Allow/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Type the address in" }).click();
@@ -308,6 +322,107 @@ test("an address at another place is shown and never added with a press", async 
   app.stop();
 });
 
+test("a wrong secret says so, and the button for a new one stands there", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  const app = await App.listen();
+  const made = await ask<Made>(page, hallkeep, "POST", "/apps", {
+    name: "metrics",
+    title: "Metrics",
+    oidc: { redirect_addresses: [`${app.address}/callback`] },
+  });
+  app.use({ ...made.settings, client_secret: "not-the-secret" });
+  await ask(page, hallkeep, "POST", "/access", { app: made.id, person: await me(page, hallkeep) });
+  await page.goto(`${home}/apps?open=app.${made.id}`);
+  const tab = await open(page, /^Open Metrics/);
+  await tab.waitForLoadState("networkidle");
+  await tab.close();
+  const top = page.locator(".top");
+  await expect(top.getByText("make a new one, as here")).toBeVisible();
+  await top.getByRole("button", { name: "Make a new one" }).click();
+  await page.getByRole("button", { name: "Yes, make a new secret" }).click();
+  await expect(page.getByRole("heading", { name: "Copy the client secret now" })).toBeVisible();
+  app.stop();
+});
+
+test("what others lose is said, when the app is open to them", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, apps } = await northwind(hallkeep, page);
+  await page.route("**/apps/*/organizations*", async (route) => {
+    const answer = await route.fetch();
+    const body = await answer.json();
+    body.items.push({ ...body.items[0], id: crypto.randomUUID(), open: true });
+    await route.fulfill({ response: answer, json: body });
+  });
+  await page.goto(`${home}/apps?open=app.${apps.get("wiki")}`);
+  const dialog = page.getByRole("alertdialog");
+  const others = "People of another organization use it too";
+  await page.getByRole("button", { name: "Make a new one" }).click();
+  await expect(dialog).toContainText(others);
+  await dialog.getByRole("button", { name: "Keep the one it has" }).click();
+  await page.locator("details.advanced > summary").click();
+  for (const [button, keep] of [
+    ["Turn Wiki off", "Keep Wiki on"],
+    ["Remove Wiki", "Keep Wiki"],
+  ] as const) {
+    await page.getByRole("button", { name: button }).click();
+    await expect(dialog).toContainText(others);
+    await dialog.getByRole("button", { name: keep, exact: true }).click();
+  }
+});
+
+test("what is copied as a file, planned again, changes nothing", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, groups } = await northwind(hallkeep, page);
+  const made = await ask<Made>(page, hallkeep, "POST", "/apps", {
+    name: "metrics",
+    title: 'Metrics "live"',
+    launch_address: "https://metrics.example.com/",
+    oidc: {
+      redirect_addresses: ["https://metrics.example.com/a", "https://metrics.example.com/b"],
+      logout_addresses: ["https://metrics.example.com/bye"],
+      pkce_required: false,
+      groups_in_id_token: true,
+      offline_access: true,
+      outlasts_sign_out: true,
+      tell_sign_out_address: "https://metrics.example.com/out",
+    },
+  });
+  const there = `/apps/${made.id}`;
+  await ask(page, hallkeep, "POST", `${there}/front-check`, {
+    host: "metrics.example.com",
+    proxy_networks: ["192.0.2.0/24"],
+    refuse_sent_headers: false,
+  });
+  await ask(page, hallkeep, "POST", `${there}/roles`, { name: "editor", title: "Editor" });
+  await ask(page, hallkeep, "POST", `${there}/roles`, { name: "viewer", title: "Can look" });
+  const give = (to: object) => ask(page, hallkeep, "POST", "/access", { app: made.id, ...to });
+  await give({ group: groups.get("front-desk"), role: "editor" });
+  await give({ group: groups.get("bookkeeping") });
+  await give({ person: await me(page, hallkeep), role: "viewer" });
+  await ask(page, hallkeep, "PATCH", there, { enabled: false });
+
+  await page.goto(`${home}/apps?open=app.${made.id}`);
+  await page.getByRole("button", { name: "Copy as…" }).last().click();
+  const file = await copy(page, "file");
+  const path = test.info().outputPath("hallkeep.toml");
+  await writeFile(path, file);
+  hallkeep.manage();
+  const plan = JSON.parse(hallkeep.run("plan", path, "--json"));
+  expect(plan.changes, `${file}\n${JSON.stringify(plan, null, 2)}`).toEqual([]);
+  expect(plan.left).toEqual([]);
+  expect(plan.empty).toBe(true);
+});
+
 test("turning off, removing and a new secret say first who loses what", async ({
   hallkeep,
   device: _,
@@ -327,7 +442,7 @@ test("turning off, removing and a new secret say first who loses what", async ({
   // Somebody else changes it: nothing is done, it is said, and the next press is on what is there.
   await ask(page, hallkeep, "PATCH", `/apps/${apps.get("wiki")}`, { title: "Handbook" });
   await expect(page.getByRole("button", { name: "Remove Wiki" })).toBeHidden();
-  await page.getByText("Advanced").click();
+  await page.locator("details.advanced > summary").click();
   await page.getByRole("button", { name: "Turn Wiki off" }).click();
   await expect(dialog).toContainText("6 people can no longer sign in to Wiki.");
   await dialog.getByRole("button", { name: "Yes, turn Wiki off" }).click();
@@ -344,6 +459,197 @@ test("turning off, removing and a new secret say first who loses what", async ({
   await expect(page.getByRole("button", { name: /Handbook/ })).toHaveCount(0);
 });
 
+test("a secret that nobody saved is called lost, and another is offered", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await setUp(hallkeep, page);
+  page.on("dialog", (dialog) => dialog.accept());
+  const apps = `${hallkeep.address}/console/northwind-dental/apps`;
+  await page.goto(`${apps}?open=new-app`);
+  await add(page, "Wiki", "wiki.example.com");
+  await expect(page.getByRole("heading", { name: "Copy the client secret now" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("Lost: nobody saved it")).toBeVisible();
+  await expect(page.getByText("Saved, not shown again")).toHaveCount(0);
+  await page.getByRole("button", { name: "Make a new one" }).click();
+  await page.getByRole("button", { name: "Yes, make a new secret" }).click();
+  await page.getByRole("button", { name: "I have saved it" }).click();
+  await page.reload();
+  await expect(page.getByText("Saved, not shown again")).toBeVisible();
+});
+
+test("a secret whose answer was lost is not called saved", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await setUp(hallkeep, page);
+  await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app`);
+  await page.route("**/organizations/*/apps", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await route.fetch();
+    await route.abort();
+  });
+  await page.getByLabel("What is it called?").fill("Wiki");
+  await page.getByLabel("Its address").fill("wiki.example.com");
+  await page.getByRole("button", { name: "Add the app" }).click();
+  await expect(page.getByText("may have been added or not")).toBeVisible();
+  await page.unroute("**/organizations/*/apps");
+  await page.getByRole("button", { name: "Add the app" }).click();
+  await expect(page.getByText("Lost: nobody saved it")).toBeVisible();
+});
+
+/** Asks to sign in to an app as anybody may who knows its client id, with no session at all. */
+async function stranger(hallkeep: Hallkeep, app: Made, address: string) {
+  const asked = new URLSearchParams({
+    client_id: app.settings.client_id,
+    redirect_uri: address,
+    response_type: "code",
+    scope: "openid",
+    code_challenge: "a".repeat(43),
+    code_challenge_method: "S256",
+  });
+  const answer = await fetch(`${hallkeep.address}/oauth/authorize?${asked}`, {
+    redirect: "manual",
+  });
+  expect(answer.status).toBe(400);
+}
+
+/** What stands in the place of the question for anything but the reader's own watched try. */
+async function careful(page: Page) {
+  await expect(page.getByText("wants people sent back to")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Allow it" })).toHaveCount(0);
+  await expect(page.getByText("It may use").first()).toBeVisible();
+  await expect(page.getByText("Only if that address belongs to")).toBeVisible();
+  await expect(page.getByText("a link on any page can ask for this")).toBeVisible();
+}
+
+test("a stranger's request does not make the page of a new app ask", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await setUp(hallkeep, page);
+  await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app`);
+  const app = await App.listen();
+  // Added here just now, with its right address.
+  await add(page, "Metrics", `${app.address}/callback`);
+  const made = await ask<Made>(page, hallkeep, "GET", "/apps/metrics");
+  const logout = `${app.address}/logout`;
+  await stranger(hallkeep, made, logout);
+
+  // Before the page watches: it stays a new app, and what was stopped is there for who asks.
+  await page.reload();
+  await expect(page.getByText("Nobody has signed in to Metrics yet.")).toBeVisible();
+  await expect(page.getByText("wants people sent back to")).toHaveCount(0);
+  await page.getByText("Something in this app's name was stopped").click();
+  await careful(page);
+
+  // While it watches: a request without the reader's session is not the reader's try.
+  const tab = await open(page, /^Open Metrics/);
+  await tab.close();
+  await stranger(hallkeep, made, logout);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.waitForTimeout(2500);
+  await expect(page.getByText("wants people sent back to")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Allow it" })).toHaveCount(0);
+  const after = await ask<Made>(page, hallkeep, "GET", "/apps/metrics");
+  expect(after.oidc.redirect_addresses).toEqual([`${app.address}/callback`]);
+  app.stop();
+});
+
+test("what a link on a page asked before the button was pressed is not the try", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await setUp(hallkeep, page);
+  await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app`);
+  const app = await App.listen("/login/generic_oauth");
+  await add(page, "Metrics", app.address);
+  const made = await ask<Made>(page, hallkeep, "GET", "/apps/metrics");
+  // With the reader's own browser, as a link that they pressed elsewhere would be.
+  const asked = new URLSearchParams({
+    client_id: made.settings.client_id,
+    redirect_uri: `${app.address}/logout`,
+  });
+  await page.request.get(`${hallkeep.address}/oauth/authorize?${asked}`);
+  // The app of this test is never opened: nothing is tried after the press.
+  await page.getByRole("link", { name: /^Open Metrics/ }).evaluate((link) => {
+    link.setAttribute("href", "about:blank");
+  });
+  await (await open(page, /^Open Metrics/)).close();
+  await page.waitForTimeout(2500);
+  await expect(page.getByText("wants people sent back to")).toHaveCount(0);
+  await expect(page.getByText("Waiting for Metrics to send you to Hallkeep")).toBeVisible();
+  app.stop();
+});
+
+test("an app that worked long ago is told the careful way", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  const app = await App.listen("/oauth/callback");
+  const made = await ask<Made>(page, hallkeep, "POST", "/apps", {
+    name: "metrics",
+    title: "Metrics",
+    oidc: { redirect_addresses: [`${app.address}/callback`] },
+  });
+  app.use(made.settings);
+  await ask(page, hallkeep, "POST", "/access", { app: made.id, person: await me(page, hallkeep) });
+  await page.goto(`${home}/apps?open=app.${made.id}`);
+  const tab = await open(page, /^Open Metrics/);
+  await expect(tab.getByRole("heading", { level: 1 })).toBeVisible();
+  await tab.close();
+  await expect(page.getByText("You did not get in.")).toBeVisible();
+  await careful(page);
+  app.stop();
+});
+
+test("an app behind a front check is told the careful way", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await setUp(hallkeep, page);
+  await page.goto(`${hallkeep.address}/console/northwind-dental/apps?open=new-app`);
+  await page.getByLabel("No, it has none").check();
+  await add(page, "Status page", "status.example.com");
+  await page.getByRole("button", { name: "I have saved it" }).click();
+  const made = await ask<Made>(page, hallkeep, "GET", "/apps/status-page");
+  await page.getByRole("link", { name: /^Open Status page/ }).evaluate((link) => {
+    link.setAttribute("href", "about:blank");
+  });
+  await (await open(page, /^Open Status page/)).close();
+  const asked = new URLSearchParams({
+    client_id: made.settings.client_id,
+    redirect_uri: "https://status.example.com/logout",
+    response_type: "code",
+    scope: "openid",
+  });
+  await page.request.get(`${hallkeep.address}/oauth/authorize?${asked}`);
+  await expect(page.getByText("You did not get in.")).toBeVisible();
+  await careful(page);
+});
+
+test("that an app can do without a secret is said, with the command for it", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, apps } = await northwind(hallkeep, page);
+  await page.goto(`${home}/apps?open=app.${apps.get("wiki")}`);
+  await page.getByText("It asks for more addresses").click();
+  await expect(page.getByText("where no secret can be kept")).toBeVisible();
+  expect(await copy(page, "The command")).toBe(
+    "hallkeep app add wiki --public --redirect 'https://wiki.example.com/callback'",
+  );
+});
+
 test("an app without single sign-on gets a front check, its file and its key once", async ({
   hallkeep,
   device: _,
@@ -358,6 +664,9 @@ test("an app without single sign-on gets a front check, its file and its key onc
   const file = await copy(page, "configuration");
   expect(file).toContain("status.example.com {");
   expect(file).not.toContain("wiki.example.com");
+  // Whoever copies it does not have the page beside it, so it is named in full.
+  expect(file).toContain("https://github.com/Zabaca/hallkeep/blob/main/docs/front-check/README.md");
+  expect(file).not.toContain("../README.md");
   expect(file).not.toContain(key);
   await page.getByLabel("nginx").check();
   await expect(page.getByText("The configuration (wiki.conf.template)")).toBeVisible();
@@ -413,7 +722,7 @@ test("every setting that was made through the API is on the page and stays", asy
   await expect(page.getByText("Nobody can use Metrics yet")).toBeVisible();
   await expect(page.locator("details.advanced")).not.toHaveAttribute("open");
   await expect(page.getByText("10 settings, 6 not the usual")).toBeVisible();
-  await page.getByText("Advanced").click();
+  await page.locator("details.advanced > summary").click();
   const form = page.getByRole("form", { name: "Its settings" });
   for (const value of [...oidc.redirect_addresses, ...oidc.logout_addresses]) {
     await expect(form.locator(`input[value="${value}"]`)).toBeVisible();
@@ -444,7 +753,7 @@ test("the settings of a front check are on the page too", async ({
   await page.goto(`${home}/apps?open=app.${apps.get("wiki")}`);
   await expect(page.getByText("13 settings, 2 not the usual")).toBeVisible();
   await expect(page.getByText("does not look whether a visitor sent headers")).toBeVisible();
-  await page.getByText("Advanced").click();
+  await page.locator("details.advanced > summary").click();
   const form = page.getByRole("form", { name: "Its front check" });
   await expect(form.getByLabel("Its host")).toHaveValue(check.host);
   await expect(form.locator('input[value="192.0.2.0/24"]')).toBeVisible();
@@ -477,7 +786,7 @@ test("somebody else changed the same setting, and both are shown", async ({
 }) => {
   const { home, apps } = await northwind(hallkeep, page);
   await page.goto(`${home}/apps?open=app.${apps.get("wiki")}`);
-  await page.getByText("Advanced").click();
+  await page.locator("details.advanced > summary").click();
   await page.getByLabel("What people call it").fill("Handbook");
   await ask(page, hallkeep, "PATCH", `/apps/${apps.get("wiki")}`, { title: "Knowledge" });
   await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -530,7 +839,7 @@ test("whoever may only look is offered no change", async ({ hallkeep, device: _,
     await expect(page.getByRole("button", { name })).toHaveCount(0);
   }
   await expect(page.getByLabel("Let someone in")).toHaveCount(0);
-  await page.getByText("Advanced").click();
+  await page.locator("details.advanced > summary").click();
   await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
   await page.goto(`${home}/apps?open=new-app`);
   await expect(page.getByLabel("What is it called?")).toHaveCount(0);
@@ -575,11 +884,29 @@ pictures(async ({ look, page, hallkeep, apps }) => {
   await look("app-front-check", `/apps?open=app.${front.id}`, () =>
     expect(page.getByText("Let nothing but the proxy reach Status page")).toBeVisible(),
   );
+  // The careful way, of a request that nobody watched being sent; and a secret that nobody saved.
+  const [{ client_id }] = await hallkeep.database`SELECT client_id FROM oidc_connections
+    WHERE app_id = ${apps.get("wiki")}`;
+  const asked = new URLSearchParams({
+    client_id,
+    redirect_uri: "https://wiki.example.com/logout",
+  });
+  await page.request.get(`${hallkeep.address}/oauth/authorize?${asked}`);
+  await look("app-careful", `/apps?open=app.${apps.get("wiki")}`, async () => {
+    await page.getByText("Something in this app's name was stopped").click();
+    await expect(page.getByText("a link on any page can ask for this")).toBeVisible();
+  });
+  await look("app-lost-secret", `/apps?open=app.${apps.get("nextcloud")}`, async () => {
+    const mark = `hallkeep:secret:${apps.get("nextcloud")}`;
+    await page.evaluate((name) => localStorage.setItem(name, "waiting"), mark);
+    await page.reload({ waitUntil: "networkidle" });
+    await expect(page.getByText("Lost: nobody saved it")).toBeVisible();
+  });
   await look("app-advanced", `/apps?open=app.${apps.get("grafana")}`, async () => {
-    await page.getByText("Advanced").click();
+    await page.locator("details.advanced > summary").click();
   });
   await look("app-remove", `/apps?open=app.${apps.get("nextcloud")}`, async () => {
-    await page.getByText("Advanced").click();
+    await page.locator("details.advanced > summary").click();
     await page.getByRole("button", { name: "Remove Nextcloud" }).click();
     await expect(page.getByRole("alertdialog")).toBeVisible();
   });

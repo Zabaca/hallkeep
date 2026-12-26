@@ -1,15 +1,10 @@
-import { useState } from "react";
 import type { Answer } from "../api/client.ts";
-import { useApi, useOrganization } from "../api/organization.ts";
-import { type Read, readAgain } from "../api/read.ts";
-import { Confirm } from "../kit/Confirm.tsx";
-import { SecretOnce } from "../kit/SecretOnce.tsx";
+import { useOrganization } from "../api/organization.ts";
+import type { Read } from "../api/read.ts";
 import { Values } from "../kit/Values.tsx";
 import { ready } from "../lib/load.ts";
 import { words } from "./Connect.words.ts";
-import { heldTo } from "./held-to.ts";
-import { forget, keep, kept } from "./made.ts";
-import { Saved } from "./Saved.tsx";
+import { ClientSecret, type Users } from "./Secret.tsx";
 
 type AppInFull = Answer<"get", "/apps/{app}">;
 
@@ -19,69 +14,23 @@ export const Connect = ({
   app,
   step,
   users,
-  onSecret,
 }: {
   read: Read<AppInFull>;
   app: AppInFull;
   step?: number | undefined;
   /** How many can open it, for what a new secret would stop. */
-  users: { n: number; more: boolean } | undefined;
-  /** Whether a secret is on the screen that is still to be saved. */
-  onSecret: (waits: boolean) => void;
+  users: Users | undefined;
 }) => {
-  const api = useApi();
   const organization = useOrganization();
   const { settings } = app;
-  const [secret, setSecret] = useState(() => kept(app.id, "secret"));
   const exact = (label: string, value: string) => ({ label, value, exact: true });
-  const renew = organization.may("manage_apps") && (
-    <Confirm
-      trigger={words.lost}
-      tone="plain"
-      title={words.confirm.title(app.title)}
-      lost={[
-        words.confirm.old,
-        words.confirm.stops(app.title),
-        ...(users === undefined || users.n === 0
-          ? []
-          : [words.confirm.who(users.n, users.more, app.title)]),
-      ]}
-      yes={{
-        label: words.confirm.yes,
-        busyLabel: words.confirm.busy,
-        action: () =>
-          heldTo(read, async (version) => {
-            const path = "/apps/{app}/secret";
-            const made = await api.post(path, { app: app.id }, undefined, { version });
-            const value = made.value.settings.client_secret;
-            keep(app.id, "secret", value);
-            setSecret(value ?? undefined);
-            onSecret(true);
-            readAgain();
-          }),
-      }}
-      no={words.confirm.no}
-    />
-  );
+  const [back] = app.oidc.redirect_addresses;
+  const command = `hallkeep app add ${app.name} --public --redirect '${back ?? "ADDRESS"}'`;
   return (
     <>
       {step !== undefined && <p>{words.where(app.title)}</p>}
       <Values label={words.client} of={ready([exact(words.client, settings.client_id)])} />
-      {app.oidc.public ? (
-        <p>{words.none}</p>
-      ) : secret === undefined ? (
-        <Saved label={words.secret}>{renew}</Saved>
-      ) : (
-        <SecretOnce
-          label={words.secretLabel}
-          value={secret}
-          onKept={() => {
-            forget(app.id, "secret");
-            setSecret(undefined);
-            onSecret(false);
-          }}
-        />
-      )}
+      {app.oidc.public ? <p>{words.none}</p> : <ClientSecret read={read} app={app} users={users} />}
       <div>
         <Values label={words.issuer} of={ready([exact(words.issuer, settings.issuer)])} />
         <p className="help">{words.also}</p>
@@ -100,6 +49,12 @@ export const Connect = ({
             exact(words.scopes, settings.scopes.join(" ")),
           ])}
         />
+        {!app.oidc.public && organization.may("manage_apps") && (
+          <div className="stack-tight">
+            <p>{words.public}</p>
+            <Values label={words.command} of={ready([exact(words.command, command)])} />
+          </div>
+        )}
       </details>
     </>
   );

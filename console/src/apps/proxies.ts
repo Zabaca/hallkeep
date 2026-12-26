@@ -35,6 +35,11 @@ export const proxies: Record<
   },
 };
 
+/** The page beside them, which whoever copies one of them does not have. */
+const README = "https://github.com/Zabaca/hallkeep/blob/main/docs/front-check/README.md";
+
 export const forHost = (configuration: string, host: string): string =>
-  // A port belongs to the address, and a configuration names the host that it answers as.
-  configuration.replaceAll(SAMPLE, host.replace(/:\d+$/, ""));
+  configuration
+    .replaceAll("../README.md", README)
+    // A port belongs to the address, and a configuration names the host that it answers as.
+    .replaceAll(SAMPLE, host.replace(/:\d+$/, ""));

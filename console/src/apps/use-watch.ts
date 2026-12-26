@@ -70,13 +70,29 @@ export const useWatch = (app: string) => {
     };
   }, [since, done, reads, ask]);
 
-  const start = useCallback(() => {
-    setSeen((last) => {
-      if (last !== undefined) before.current = last.at;
-      return undefined;
-    });
+  /**
+   * For the reader's press on a button that opens the app, and for nothing else. Done once what
+   * there is at the press is noted, which is before the app may be opened: that was not tried by
+   * it, since a link on any page may have asked before.
+   */
+  const start = useCallback(async () => {
+    setSeen(undefined);
+    setSince(undefined);
+    if (!reads) return;
+    before.current = undefined;
+    try {
+      before.current = (await ask(new AbortController().signal)).at;
+    } catch {
+      // The first look takes its place.
+    }
     setSince(Date.now());
+  }, [reads, ask]);
+
+  /** Forgets what was seen, until the app is opened again. */
+  const rest = useCallback(() => {
+    setSeen(undefined);
+    setSince(undefined);
   }, []);
 
-  return { watching: since !== undefined, seen, start };
+  return { watching: since !== undefined, seen, start, rest };
 };

@@ -48,10 +48,16 @@ describe("what a page of an app leads with", () => {
   });
 
   test("what the API says of it", () => {
-    expect(stageOf({ ...page, signIns: said("works") }).is).toBe("works");
-    expect(stageOf({ ...page, signIns: said("stopped", { reference: "A" }) }).is).toBe("stuck");
-    expect(stageOf({ ...page, signIns: said("stopped") }).is).toBe("unfinished");
+    const worked = { ...page, worked: true };
+    expect(stageOf({ ...worked, signIns: said("works") }).is).toBe("works");
+    expect(stageOf({ ...worked, signIns: said("stopped", { reference: "A" }) }).is).toBe("stuck");
+    expect(stageOf({ ...worked, signIns: said("stopped") }).is).toBe("unfinished");
     expect(stageOf(page).is).toBe("new");
+  });
+
+  test("a request in the name of an app that nobody got into does not lead its page", () => {
+    expect(stageOf({ ...page, signIns: said("stopped", { reference: "A" }) }).is).toBe("new");
+    expect(stageOf({ ...page, signIns: said("stopped") }).is).toBe("new");
   });
 
   test("changed and never in is still being set up, and changed after it worked is not", () => {

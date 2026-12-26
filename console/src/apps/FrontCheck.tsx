@@ -1,17 +1,12 @@
 import { useEffect, useState } from "react";
 import type { Answer } from "../api/client.ts";
-import { useApi, useOrganization } from "../api/organization.ts";
-import { type Read, readAgain } from "../api/read.ts";
-import { Confirm } from "../kit/Confirm.tsx";
+import type { Read } from "../api/read.ts";
 import { CopyButton } from "../kit/CopyButton.tsx";
 import { Loaded } from "../kit/Loaded.tsx";
-import { SecretOnce } from "../kit/SecretOnce.tsx";
 import { Choice } from "./Choice.tsx";
 import { words } from "./FrontCheck.words.ts";
-import { heldTo } from "./held-to.ts";
-import { forget, keep, kept } from "./made.ts";
 import { forHost, type ProxyKind, proxies } from "./proxies.ts";
-import { Saved } from "./Saved.tsx";
+import { ProxyKeyPlace, type Users } from "./Secret.tsx";
 
 type Check = Answer<"get", "/apps/{app}/front-check">;
 
@@ -26,15 +21,14 @@ const chosenBefore = (): ProxyKind => {
 export const FrontCheck = ({
   read,
   title,
-  onSecret,
+  users,
 }: {
   read: Read<Check>;
   title: string;
-  /** Whether a key is on the screen that is still to be saved. */
-  onSecret: (waits: boolean) => void;
+  users: Users | undefined;
 }) => (
   <Loaded of={read.load} what={words.title}>
-    {(check) => <Setup read={read} check={check} title={title} onSecret={onSecret} />}
+    {(check) => <Setup read={read} check={check} title={title} users={users} />}
   </Loaded>
 );
 
@@ -42,19 +36,16 @@ const Setup = ({
   read,
   check,
   title,
-  onSecret,
+  users,
 }: {
   read: Read<Check>;
   check: Check;
   title: string;
-  onSecret: (waits: boolean) => void;
+  users: Users | undefined;
 }) => {
-  const api = useApi();
-  const organization = useOrganization();
   const app = check.app.id;
   const [proxy, setProxy] = useState(chosenBefore);
   const [file, setFile] = useState<{ of: ProxyKind; text: string | undefined }>();
-  const [key, setKey] = useState(() => kept(app, "key"));
   useEffect(() => {
     let wanted = true;
     proxies[proxy].load().then(
@@ -104,42 +95,7 @@ const Setup = ({
       )}
       <p>{words.change(title)}</p>
       <p>{words.key}</p>
-      {key === undefined ? (
-        <Saved label={words.keyName}>
-          {organization.may("manage_apps") && (
-            <Confirm
-              trigger={words.newKey}
-              tone="plain"
-              title={words.confirm.title(title)}
-              lost={[words.confirm.old, words.confirm.closed(title)]}
-              yes={{
-                label: words.confirm.yes,
-                busyLabel: words.confirm.busy,
-                action: () =>
-                  heldTo(read, async (version) => {
-                    const path = "/apps/{app}/front-check/proxy-key";
-                    const made = await api.post(path, { app }, undefined, { version });
-                    keep(app, "key", made.value.proxy_key);
-                    setKey(made.value.proxy_key ?? undefined);
-                    onSecret(true);
-                    readAgain();
-                  }),
-              }}
-              no={words.confirm.no}
-            />
-          )}
-        </Saved>
-      ) : (
-        <SecretOnce
-          label={words.keyLabel}
-          value={key}
-          onKept={() => {
-            forget(app, "key");
-            setKey(undefined);
-            onSecret(false);
-          }}
-        />
-      )}
+      <ProxyKeyPlace read={read} app={app} title={title} users={users} />
       <p>
         <b>{words.only(title)}</b>
       </p>
