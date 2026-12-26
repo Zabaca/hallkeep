@@ -141,7 +141,8 @@ impl Store {
         let hashes: &Vec<&[u8]> = &hashes.iter().map(|hash| &hash[..]).collect();
         let found = store.system(System::FindKey, |mut tx| async move {
             let there: Vec<(Uuid, Vec<[u8; 32]>)> = sqlx::query_as(
-                "SELECT organization_id, array_agg(hash::bytea) FROM keys WHERE hash = ANY($1)
+                "SELECT organization_id, array_agg(hash::bytea) FROM (
+                    SELECT organization_id, hash FROM keys WHERE hash = ANY($1) ORDER BY hash) AS found
                 GROUP BY organization_id",
             )
             .bind(hashes)

@@ -36,7 +36,7 @@ impl Store {
                 "SELECT id, browser_hash::bytea, app_id, app_name::text, app_title::text,
                     continue_at, data::text, expires_at
                 FROM pending_requests
-                WHERE (id, browser_hash) IN (SELECT * FROM unnest($1::uuid[], $2::bytea[]))",
+                WHERE id = ANY($1) AND browser_hash = ANY($2) ORDER BY id",
             )
             .bind(ids)
             .bind(browsers)
