@@ -257,6 +257,9 @@ pub fn owner() -> Value {
     json!({ "organization": "Northwind Dental", "name": "Robin Vega", "address": "robin@example.com" })
 }
 
+/// What a page says whose button was pressed without its script.
+pub const SCRIPT_LOST: &str = "A part of this page did not load. Press again.";
+
 pub struct Page {
     pub status: u16,
     pub headers: HeaderMap,
@@ -411,6 +414,24 @@ impl Browser {
             .header("content-type", "application/x-www-form-urlencoded")
             .body(body);
         self.send(request).await
+    }
+
+    /// Presses the button for a passkey on a page that lost its script: the browser sends the form
+    /// itself, with what is hidden in it and what was typed.
+    pub async fn press_without_script(&mut self, page: &Page, typed: &[(&str, &str)]) -> Page {
+        let (before, form) = page.body.split_once(" data-passkey=").unwrap();
+        let (_, tag) = before.rsplit_once("<form ").unwrap();
+        let path = tag.strip_prefix(&format!("method=\"post\" action=\"{ISSUER}"));
+        let path = path.unwrap().strip_suffix('"').unwrap();
+        let (form, _) = form.split_once("</form>").unwrap();
+        let mut url = reqwest::Url::parse(ISSUER).unwrap();
+        for hidden in form.split("<input type=\"hidden\" name=\"").skip(1) {
+            let (name, value) = hidden.split_once("\" value=\"").unwrap();
+            let (value, _) = value.split_once('"').unwrap();
+            url.query_pairs_mut().append_pair(name, value);
+        }
+        url.query_pairs_mut().extend_pairs(typed);
+        self.submit(path, url.query().unwrap().to_owned()).await
     }
 
     /// As a program sends it, or a page of another site: nothing says that it is ours.

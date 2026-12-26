@@ -13,7 +13,7 @@ use webauthn_rs::prelude::RegisterPublicKeyCredential;
 use crate::pages::{Frame, SetupPage, show};
 use crate::problem::{Problem, WrongField};
 use crate::site::{Here, Part};
-use crate::steps::{Answer, Sent, Step, go};
+use crate::steps::{Answer, Lost, Sent, Step, go};
 use crate::{App, Storage};
 
 const OVER: Problem = Problem::LinkOver {
@@ -21,14 +21,14 @@ const OVER: Problem = Problem::LinkOver {
 };
 
 /// As the person typed them.
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub struct Fields {
     #[serde(default)]
-    organization: String,
+    pub organization: String,
     #[serde(default)]
-    name: String,
+    pub name: String,
     #[serde(default)]
-    address: String,
+    pub address: String,
 }
 
 /// The hash of a link that still works.
@@ -56,6 +56,20 @@ pub async fn page<S: Storage>(
     show(&SetupPage {
         frame: Frame::of(&here),
         link,
+        typed: Fields::default(),
+    })
+}
+
+pub async fn page_again<S: Storage>(
+    State(app): State<App<S>>,
+    Part(link): Part<String>,
+    Lost(here, typed): Lost<Fields>,
+) -> Result<Response, Problem> {
+    working(&app, &here, &link).await?;
+    show(&SetupPage {
+        frame: Frame::without_script(&here),
+        link,
+        typed,
     })
 }
 

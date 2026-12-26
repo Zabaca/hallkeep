@@ -1,12 +1,12 @@
 //! The two steps of using a passkey: Hallkeep asks, and the browser answers. What is needed to check
 //! the answer stays in the database in between, for one use.
 
-use axum::Json;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{FromRequest, Request};
 use axum::http::StatusCode;
 use axum::http::header::{HeaderValue, SET_COOKIE};
 use axum::response::{IntoResponse, Response};
+use axum::{Form, Json};
 use hallkeep_core::{OrganizationId, RequestId, StepId};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -91,6 +91,30 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Sent<T> {
         })?;
         let here = here.of_form(&sent.form).ok_or(Problem::PageOver)?;
         Ok(Self(here, sent.data))
+    }
+}
+
+/// What such a page sends when its script did not load: its button is one of a plain form then. The
+/// answer is the page once more, with what was typed.
+pub struct Lost<T>(pub Here, pub T);
+
+#[derive(Deserialize)]
+struct Plain<T> {
+    form: String,
+    #[serde(flatten)]
+    typed: T,
+}
+
+impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Lost<T> {
+    type Rejection = Problem;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, Problem> {
+        let here = request.extensions().get::<Here>().cloned();
+        let here = here.ok_or(Problem::NotFound)?;
+        let sent = Form::<Plain<T>>::from_request(request, state).await;
+        let Form(sent) = sent.map_err(|_| Problem::Unreadable)?;
+        let here = here.of_form(&sent.form).ok_or(Problem::PageOver)?;
+        Ok(Self(here, sent.typed))
     }
 }
 

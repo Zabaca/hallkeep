@@ -88,20 +88,32 @@ pub fn routes<S: Storage>(
         .route("/", get(home::front::<S>))
         .route("/apps", get(home::apps::<S>))
         .route("/no-access", get(home::no_access::<S>))
-        .route("/sign-in", get(sign_in::page::<S>))
+        .route(
+            "/sign-in",
+            get(sign_in::page::<S>).post(sign_in::page_again::<S>),
+        )
         .route("/sign-in/start", post(sign_in::start::<S>))
         .route("/sign-in/finish", post(sign_in::finish::<S>))
         .route(
             "/sign-out",
             get(sign_out::page::<S>).post(sign_in::out::<S>),
         )
-        .route("/passkeys/new", get(home::passkey_page::<S>))
+        .route(
+            "/passkeys/new",
+            get(home::passkey_page::<S>).post(home::passkey_page_again::<S>),
+        )
         .route("/passkeys/new/start", post(home::passkey_start::<S>))
         .route("/passkeys/new/finish", post(home::passkey_finish::<S>))
-        .route("/recover/{link}", get(recover::page::<S>))
+        .route(
+            "/recover/{link}",
+            get(recover::page::<S>).post(recover::page_again::<S>),
+        )
         .route("/recover/{link}/start", post(recover::start::<S>))
         .route("/recover/{link}/finish", post(recover::finish::<S>))
-        .route("/setup/{link}", get(setup::page::<S>))
+        .route(
+            "/setup/{link}",
+            get(setup::page::<S>).post(setup::page_again::<S>),
+        )
         .route("/setup/{link}/start", post(setup::start::<S>))
         .route("/setup/{link}/finish", post(setup::finish::<S>))
         .merge(means::routes())

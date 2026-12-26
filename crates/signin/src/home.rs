@@ -18,7 +18,7 @@ use crate::problem::{Problem, WrongField};
 use crate::setup::wrong_title;
 use crate::sign_in::{Asked, onward};
 use crate::site::Here;
-use crate::steps::{Answer, Sent, Step, go};
+use crate::steps::{Answer, Lost, Sent, Step, go};
 use crate::{App, Storage};
 
 /// How old a sign-in may be to add a passkey with. Whoever finds an open browser is not to make
@@ -171,14 +171,28 @@ pub async fn passkey_page<S: Storage>(
     State(app): State<App<S>>,
     Extension(here): Extension<Here>,
 ) -> Result<Response, Problem> {
-    if fresh(&app, &here).await?.is_none() {
+    passkey_shown(&app, &here, Frame::of(&here), String::new()).await
+}
+
+pub async fn passkey_page_again<S: Storage>(
+    State(app): State<App<S>>,
+    Lost(here, typed): Lost<Fields>,
+) -> Result<Response, Problem> {
+    passkey_shown(&app, &here, Frame::without_script(&here), typed.name).await
+}
+
+async fn passkey_shown<S: Storage>(
+    app: &App<S>,
+    here: &Here,
+    frame: Frame,
+    name: String,
+) -> Result<Response, Problem> {
+    if fresh(app, here).await?.is_none() {
         return app
-            .sign_in_first(&here, "/passkeys/new", "{}".to_owned())
+            .sign_in_first(here, "/passkeys/new", "{}".to_owned())
             .await;
     }
-    show(&PasskeyPage {
-        frame: Frame::of(&here),
-    })
+    show(&PasskeyPage { frame, name })
 }
 
 #[derive(Deserialize)]
