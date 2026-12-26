@@ -1483,6 +1483,17 @@ mod tests {
             assert_eq!(read.server.security.as_str(), security.unwrap_or("tls"));
             assert_eq!(read.server.sender_name, "Hallkeep");
         }
+        let typed = settings(&[host, ("sender", "login@m\u{fc}ller.example")]);
+        let read = typed.read(&mut faults).unwrap().unwrap();
+        assert_eq!(read.server.sender, "login@xn--mller-kva.example");
+        let typed = settings(&[host, ("sender", "log\u{456}n@example.com")]);
+        let mut faults = Faults::default();
+        assert!(typed.read(&mut faults).is_none());
+        let said = faults.to_string();
+        assert!(
+            said.contains("looks like \"i\"") && said.contains("[mail_sender_wrong]"),
+            "{said}"
+        );
         for (given, code) in [
             (vec![("port", "25")], "mail_host_missing"),
             (vec![host], "mail_sender_missing"),
