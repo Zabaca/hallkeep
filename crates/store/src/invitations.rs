@@ -3339,7 +3339,7 @@ mod tests {
         };
         let there = member(elsewhere).await.unwrap();
         let begun = store.change_means(&there, &begin, now()).await;
-        assert!(matches!(begun, Ok(Changed::Done(_))));
+        assert!(matches!(begun, Ok(Changed::Done(_))), "{begun:?}");
         let link = format!(
             "DELETE FROM recovery_links WHERE person_id = '{id}';
             INSERT INTO recovery_links (person_id, token_hash, expires_at)

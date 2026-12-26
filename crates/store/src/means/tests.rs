@@ -62,7 +62,7 @@ async fn begin_totp(store: &Store, by: &FullySignedIn) -> Uuid {
     let (id, sealed) = (Uuid::now_v7(), vec![1]);
     let begin = MeansChange::BeginTotp { id, sealed };
     let begun = store.change_means(by, &begin, now()).await;
-    assert!(matches!(begun, Ok(Changed::Done(_))));
+    assert!(matches!(begun, Ok(Changed::Done(_))), "{begun:?}");
     id
 }
 
@@ -286,10 +286,8 @@ async fn digits_and_recovery_codes_count_once() {
         store.change_means(&other, &confirm, now()).await,
         Ok(Changed::Gone)
     );
-    assert!(matches!(
-        store.change_means(&by, &confirm, now()).await,
-        Ok(Changed::Done(_))
-    ));
+    let done = store.change_means(&by, &confirm, now()).await;
+    assert!(matches!(done, Ok(Changed::Done(_))), "{done:?}");
     assert_eq!(
         store.change_means(&by, &confirm, now()).await,
         Ok(Changed::Gone)
@@ -354,10 +352,8 @@ async fn digits_and_recovery_codes_count_once() {
         store.use_recovery_code(person, [4; 32], now()).await,
         Ok(None)
     );
-    assert!(matches!(
-        store.use_recovery_code(person, [50; 32], now()).await,
-        Ok(Some(_))
-    ));
+    let done = store.use_recovery_code(person, [50; 32], now()).await;
+    assert!(matches!(done, Ok(Some(_))), "{done:?}");
 }
 
 async fn passkeys_of(store: &Store, person: PersonId) -> Vec<Uuid> {
@@ -375,7 +371,7 @@ async fn of_two_ways_in_that_are_removed_at_once_one_stays() {
         let add = store
             .add_passkey(&by, "login.example.com", &passkey(1), now())
             .await;
-        assert!(matches!(add, Ok(Some(_))));
+        assert!(matches!(add, Ok(Some(_))), "{add:?}");
         let ids = passkeys_of(store, member.person).await;
         assert_eq!(ids.len(), 2);
         // The password is no way in where a second step is asked for.
@@ -408,12 +404,11 @@ async fn the_last_way_in_stays() {
     );
     assert_eq!(change(MeansChange::RemoveSecondStep).await, Changed::Gone);
     let begun = begin_totp(store, &by).await;
-    assert!(matches!(change(confirm(begun)).await, Changed::Done(_)));
+    let done = change(confirm(begun)).await;
+    assert!(matches!(done, Changed::Done(_)), "{done:?}");
     // Now the password and the app are one.
-    assert!(matches!(
-        change(MeansChange::RemovePasskey { id }).await,
-        Changed::Done(_)
-    ));
+    let done = change(MeansChange::RemovePasskey { id }).await;
+    assert!(matches!(done, Changed::Done(_)), "{done:?}");
     assert_eq!(
         change(MeansChange::RemovePasskey { id }).await,
         Changed::Gone
@@ -428,10 +423,8 @@ async fn the_last_way_in_stays() {
     );
     let one_step = "UPDATE organizations SET rules = '{\"second_step\": false}'";
     database.run(one_step).await;
-    assert!(matches!(
-        change(MeansChange::RemoveSecondStep).await,
-        Changed::Done(_)
-    ));
+    let done = change(MeansChange::RemoveSecondStep).await;
+    assert!(matches!(done, Changed::Done(_)), "{done:?}");
     assert_eq!(
         change(MeansChange::RemovePassword).await,
         Changed::LastWayIn
@@ -460,11 +453,11 @@ async fn a_code_that_cannot_be_sent_is_no_way_in_that_is_left() {
         store.change_means(&by, &change, now()).await
     };
     let done = remove(MeansChange::RemovePasskey { id }, false).await;
-    assert!(matches!(done, Ok(Changed::Done(_))));
+    assert!(matches!(done, Ok(Changed::Done(_))), "{done:?}");
     let last = remove(MeansChange::RemovePassword, false).await;
     assert_eq!(last, Ok(Changed::LastWayIn));
     let done = remove(MeansChange::RemovePassword, true).await;
-    assert!(matches!(done, Ok(Changed::Done(_))));
+    assert!(matches!(done, Ok(Changed::Done(_))), "{done:?}");
 }
 
 /// Whoever knew the old password can be why there is a new one.
@@ -508,7 +501,7 @@ async fn a_password_from_before_it_was_replaced_counts_for_nothing_beside_anythi
         let by = decide_fully_signed_in(store, person, session, now()).await;
         let by = by.unwrap().unwrap();
         let done = store.change_means(&by, &another_password(), now()).await;
-        assert!(matches!(done, Ok(Changed::Done(_))), "{beside:?}");
+        assert!(matches!(done, Ok(Changed::Done(_))), "{beside:?} {done:?}");
         assert_eq!(opens(session).await, after, "{beside:?}");
 
         // Where it was all that they showed they are not signed in, and nothing takes it along.
@@ -575,10 +568,8 @@ async fn a_second_step_that_was_begun_belongs_to_its_session() {
     let set = MeansChange::SetPassword {
         hash: "new".to_owned(),
     };
-    assert!(matches!(
-        store.change_means(&two, &set, now()).await,
-        Ok(Changed::Done(_))
-    ));
+    let done = store.change_means(&two, &set, now()).await;
+    assert!(matches!(done, Ok(Changed::Done(_))), "{done:?}");
     assert_eq!(begun(&two).await, None);
     let left = format!(
         "SELECT count(*) FROM second_steps WHERE person_id = '{}'",
@@ -587,7 +578,7 @@ async fn a_second_step_that_was_begun_belongs_to_its_session() {
     assert_eq!(fixture.database.value(left).await, "0");
     let last = begin_totp(store, &two).await;
     let done = store.change_means(&two, &confirm(last), now()).await;
-    assert!(matches!(done, Ok(Changed::Done(_))));
+    assert!(matches!(done, Ok(Changed::Done(_))), "{done:?}");
     assert_eq!(store.totp(person).await.unwrap().unwrap().id, last);
 }
 
@@ -600,7 +591,7 @@ async fn a_recovery_under_way_ends_when_something_is_taken_away() {
         let (person, by) = (member.person, full(store, member).await);
         let set = confirm(begin_totp(store, &by).await);
         let done = store.change_means(&by, &set, now()).await;
-        assert!(matches!(done, Ok(Changed::Done(_))));
+        assert!(matches!(done, Ok(Changed::Done(_))), "{done:?}");
         send(&fixture, None, LINK).await;
         let step = SecondStep::RecoveryCode;
         let shown = store.shown_in_recovery(LINK, BROWSER, person, step, now());
@@ -611,7 +602,7 @@ async fn a_recovery_under_way_ends_when_something_is_taken_away() {
             _ => rename(passkeys_of(store, person).await[0]),
         };
         let done = store.change_means(&by, &change, now()).await;
-        assert!(matches!(done, Ok(Changed::Done(_))));
+        assert!(matches!(done, Ok(Changed::Done(_))), "{done:?}");
         let recovery = recover_with(person, a_passkey(1));
         let recovered = store.recover(&recovery, now()).await;
         assert_eq!(recovered.map(|done| done.is_some()), Ok(!ends), "{which}");
@@ -633,7 +624,7 @@ async fn whoever_got_in_with_what_is_taken_away_is_out() {
     let add = store
         .add_passkey(&by, "login.example.com", &passkey(1), now())
         .await;
-    assert!(matches!(add, Ok(Some(_))));
+    assert!(matches!(add, Ok(Some(_))), "{add:?}");
 
     let own = begin([20; 32]).await;
     let by = decide_fully_signed_in(store, person, own, now()).await;
@@ -673,7 +664,7 @@ async fn whoever_got_in_with_what_is_taken_away_is_out() {
     ] {
         begin([at; 32]).await;
         let done = store.change_means(&by, &change, now()).await;
-        assert!(matches!(done, Ok(Changed::Done(_))), "{at}");
+        assert!(matches!(done, Ok(Changed::Done(_))), "{at} {done:?}");
         assert_eq!(is_open([at; 32]).await, !ends, "{at}");
         assert!(is_open([20; 32]).await, "{at}");
     }
@@ -783,7 +774,7 @@ async fn what_is_shown_while_a_change_waits_signs_nobody_in() {
         kept.version
     };
     let (done, version) = tokio::join!(change, meanwhile);
-    assert!(matches!(done, Ok(Changed::Done(_))));
+    assert!(matches!(done, Ok(Changed::Done(_))), "{done:?}");
     is_late(store, person, own, version).await;
 }
 
@@ -861,7 +852,8 @@ async fn an_admins_word_is_for_the_links_that_admins_started() {
         link: [6; 32],
         ..recover_with(person, a_passkey(1))
     };
-    assert!(matches!(store.recover(&theirs, now()).await, Ok(Some(_))));
+    let done = store.recover(&theirs, now()).await;
+    assert!(matches!(done, Ok(Some(_))), "{done:?}");
 }
 
 #[tokio::test]
@@ -918,7 +910,8 @@ async fn an_address_is_verified_for_one_person() {
     assert_eq!(verified(SHARED).await, Ok(Changed::Taken));
     // One that nobody had written down is theirs all the same, and to show an address is to give it.
     for address in ["elsewhere@example.com", "New@example.com"] {
-        assert!(matches!(verified(address).await, Ok(Changed::Done(_))));
+        let done = verified(address).await;
+        assert!(matches!(done, Ok(Changed::Done(_))), "{done:?}");
         let theirs = fixture.person_at(address).await;
         assert_eq!(theirs, Ok(Some(person)));
     }
@@ -1190,7 +1183,7 @@ async fn a_second_step_on_the_page_of_a_link_counts_in_that_browser() {
     let (person, by) = (member.person, full(store, member).await);
     let confirm = confirm(begin_totp(store, &by).await);
     let done = store.change_means(&by, &confirm, now()).await;
-    assert!(matches!(done, Ok(Changed::Done(_))));
+    assert!(matches!(done, Ok(Changed::Done(_))), "{done:?}");
     let to = send(&fixture, None, LINK).await;
     assert_eq!(to.needs, Some(RecoveryNeeds::SecondStep));
     let shown = |browser, person| {
@@ -1208,7 +1201,8 @@ async fn a_second_step_on_the_page_of_a_link_counts_in_that_browser() {
         keeps_old: false,
         ..recover_with(person, a_passkey(1))
     };
-    assert!(matches!(store.recover(&own, now()).await, Ok(Some(_))));
+    let done = store.recover(&own, now()).await;
+    assert!(matches!(done, Ok(Some(_))), "{done:?}");
     // The app was seen to be theirs, so it stays. Nothing else does.
     let has = store.has(person).await.unwrap();
     assert!(has.second_step && has.recovery_codes == 0);
@@ -1257,7 +1251,8 @@ async fn what_they_had_goes_when_they_say_so() {
             keeps_old,
             ..recover_with(person, means)
         };
-        assert!(matches!(store.recover(&recovery, now()).await, Ok(Some(_))));
+        let done = store.recover(&recovery, now()).await;
+        assert!(matches!(done, Ok(Some(_))), "{done:?}");
         let has = store.has(person).await.unwrap();
         assert_eq!(has.passkeys, passkeys, "{keeps_old}");
         assert_eq!(has.password_since.is_some(), has_password);
@@ -1339,7 +1334,8 @@ async fn an_admin_vouches_for_their_own_organization_alone() {
     let recovery = recover_with(fixture.shared, a_passkey(1));
     assert_eq!(store.recover(&recovery, now()).await, Ok(None));
     assert_eq!(start(b, [6; 32]).await.needs, None);
-    assert!(matches!(store.recover(&recovery, now()).await, Ok(Some(_))));
+    let done = store.recover(&recovery, now()).await;
+    assert!(matches!(done, Ok(Some(_))), "{done:?}");
 }
 
 #[tokio::test]
@@ -1542,10 +1538,8 @@ async fn a_password_from_a_recovery_opens_no_app_before_the_second_step() {
             codes: vec![],
         },
     ] {
-        assert!(matches!(
-            store.change_means(&by, &change, now()).await,
-            Ok(Changed::Done(_))
-        ));
+        let done = store.change_means(&by, &change, now()).await;
+        assert!(matches!(done, Ok(Changed::Done(_))), "{done:?}");
     }
     assert!(!opens(session, now()).await);
     let shown = Proven::SecondStep(SecondStep::Totp);
@@ -1635,7 +1629,8 @@ async fn keys_that_go_back_to_them_end_with_what_they_had() {
             keeps_old,
             ..recover_with(fixture.shared, a_passkey(1))
         };
-        assert!(matches!(store.recover(&recovery, now()).await, Ok(Some(_))));
+        let done = store.recover(&recovery, now()).await;
+        assert!(matches!(done, Ok(Some(_))), "{done:?}");
         for (number, works) in [
             (1, keeps_old),
             (3, keeps_old),
@@ -1703,7 +1698,8 @@ async fn no_key_that_is_made_meanwhile_outlasts_a_recovery() {
         keeps_old: false,
         ..recover_with(person, a_passkey(1))
     };
-    assert!(matches!(store.recover(&recovery, now()).await, Ok(Some(_))));
+    let done = store.recover(&recovery, now()).await;
+    assert!(matches!(done, Ok(Some(_))), "{done:?}");
     // Each of them was in the middle of it.
     assert!(thieves.join_all().await.into_iter().all(|refused| refused));
     assert_eq!(store.own_keys(person, now()).await, Ok(vec![]));
