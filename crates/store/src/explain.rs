@@ -301,19 +301,19 @@ impl Tx<InOrganization> {
         // go no sooner, with their sign-in. So the sign-ins from before that which nobody ended are looked
         // for as well, and what somebody opens and never fetches hides nothing.
         let by_code = format!(
-            "SELECT app_session_id AS id, hash FROM auth_codes
+            "SELECT app_session_id AS id, used_at AS newest FROM auth_codes
             WHERE organization_id = $1 AND app_id = $2 AND used_at IS NOT NULL
             ORDER BY used_at DESC LIMIT {LOOKED_THROUGH}"
         );
         let by_sign_in = format!(
-            "SELECT id, NULL::sha256 AS hash FROM app_sessions
+            "SELECT id, created_at AS newest FROM app_sessions
             WHERE organization_id = $1 AND app_id = $2 AND ended_at IS NULL
                 AND created_at < now() - interval '1 hour'
             ORDER BY created_at DESC LIMIT {LOOKED_THROUGH}"
         );
         let mut last = None;
-        for (among, newest) in [(by_code, "c.used_at"), (by_sign_in, "s.created_at")] {
-            last = last.max(self.last_fetched(&among, newest, app.as_uuid()).await?);
+        for among in [by_code, by_sign_in] {
+            last = last.max(self.last_fetched(&among, app.as_uuid()).await?);
         }
         let Some(last) = last else {
             return Ok(None);
@@ -332,38 +332,37 @@ impl Tx<InOrganization> {
         let app = app.as_uuid();
         // Their ids are in the order in which they were made.
         let theirs = format!(
-            "SELECT id, NULL::sha256 AS hash FROM app_sessions
+            "SELECT id, id AS newest FROM app_sessions
             WHERE organization_id = $1 AND app_id = '{app}'
                 AND person_id = (SELECT person_id FROM memberships WHERE id = $2)
             ORDER BY id DESC LIMIT {LOOKED_AT}"
         );
-        self.last_fetched(&theirs, "s.id", person.as_uuid()).await
+        self.last_fetched(&theirs, person.as_uuid()).await
     }
 
-    /// The first of these sign-ins that an app came for, in the order of `newest`. Both texts are ours;
-    /// `value` is the $2 of the first.
+    /// The newest of these sign-ins that an app came for. `among` is ours and never what somebody sent;
+    /// `value` is its $2.
     ///
     /// A code that was used and then found to be wrong in another way ended the sign-in, and is in the
     /// log. The end of a sign-in uses up its code in the same moment.
-    async fn last_fetched(
-        &mut self,
-        among: &str,
-        newest: &str,
-        value: Uuid,
-    ) -> Result<Option<OffsetDateTime>> {
+    async fn last_fetched(&mut self, among: &str, value: Uuid) -> Result<Option<OffsetDateTime>> {
         let faults = RequestFault::ALL.into_iter();
         let faults = faults.filter(|why| why.step(Some(AskedAt::Token)) == Step::Fetched);
         let faults: Vec<_> = faults.map(RequestFault::code).collect();
+        // One after the other, so that this ends at the first that fits. Without `OFFSET 0` all of them
+        // can be joined with the whole log.
         let sql = format!(
             "SELECT coalesce(c.used_at, s.created_at) FROM ({among}) o
-            JOIN app_sessions s ON s.id = o.id AND s.organization_id = $1
-            LEFT JOIN auth_codes c ON c.app_session_id = s.id
+            CROSS JOIN LATERAL (SELECT * FROM app_sessions WHERE id = o.id OFFSET 0) s
+            LEFT JOIN LATERAL (
+                SELECT * FROM auth_codes WHERE app_session_id = o.id OFFSET 0) c ON true
             WHERE {WAS_FETCHED}
                 AND NOT EXISTS (
                     SELECT FROM audit_log_about r JOIN audit_log l ON l.id = r.entry_id
                     WHERE r.organization_id = $1 AND r.about = s.sid AND l.organization_id = $1
-                        AND l.kind = 'app_request_refused' AND l.details ->> 'why' = ANY($3))
-            ORDER BY {newest} DESC LIMIT 1"
+                        AND l.kind = 'app_request_refused' AND l.details ->> 'why' = ANY($3)
+                    OFFSET 0)
+            ORDER BY o.newest DESC LIMIT 1"
         );
         let last = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(self.organization())
