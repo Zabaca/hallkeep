@@ -513,10 +513,13 @@ async fn others_are_answered_while_a_file_is_read() {
     let mut plans = TcpStream::connect(address).await.unwrap();
     plans.write_all(head.as_bytes()).await.unwrap();
     plans.write_all(most.as_bytes()).await.unwrap();
-    // The same thread answers this, and asks nobody else: a slow database would be counted too.
     let mut browser = server.browser();
-    // By then it has all but the last of it, and knows who asks.
+    // By then it knows who asks, which it finds out as it does for these.
     for _ in 0..20 {
+        assert_eq!(browser.get("/sign-in").await.status, 200);
+    }
+    // And has all but the last of it: between two answers it reads on, and more than this each time.
+    for _ in 0..most.len() / 4096 {
         assert_eq!(browser.get("/healthz").await.status, 200);
     }
     plans.write_all(last.as_bytes()).await.unwrap();
@@ -525,6 +528,7 @@ async fn others_are_answered_while_a_file_is_read() {
         plans.read_to_string(&mut answer).await.unwrap();
         answer
     });
+    // The same thread answers this, and asks nobody else: a slow database would be counted too.
     let mut answered = 0;
     while !answer.is_finished() {
         assert_eq!(browser.get("/healthz").await.status, 200);
