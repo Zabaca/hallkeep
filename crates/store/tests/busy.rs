@@ -613,7 +613,11 @@ async fn whoever_makes_a_change_that_hangs_signs_in_and_out_meanwhile() {
     let fixture = Fixture::create().await;
     let (a, store, now) = (&fixture.a, &fixture.store, OffsetDateTime::now_utc());
     let [admin, _, b] = visitors(&fixture).await;
-    let pages = store.with_patience(PAGE);
+    // The change hangs until the test lets go of the row, and whoever signs in is done before that, however
+    // long either takes on a slow machine. Those who waited for it would give up first.
+    let (pages, hangs) = [30, 120]
+        .map(|seconds| store.with_patience(Duration::from_secs(seconds)))
+        .into();
     let start = async |store: &Store| {
         let started = store.start_session(admin.person, SignedInBy::Passkey, cookie(), now);
         started.await.unwrap().unwrap()
@@ -629,7 +633,7 @@ async fn whoever_makes_a_change_that_hangs_signs_in_and_out_meanwhile() {
     for session in [a.admin.session, admin.session] {
         let (by, store, app) = (
             inside(store, a, admin.person, session).await,
-            store.clone(),
+            hangs.clone(),
             Ref::Id(a.app),
         );
         changes.push(tokio::spawn(async move {
@@ -656,12 +660,12 @@ async fn whoever_makes_a_change_that_hangs_signs_in_and_out_meanwhile() {
     assert!(browsers.join_all().await.iter().all(Result::is_ok));
     let all = started.elapsed();
     println!("a member of B signed in in {took:?}, and the admin 12 times in {all:?}");
-    assert!(all < Duration::from_secs(1));
+    assert!(changes.iter().all(|change| !change.is_finished()));
 
     // Nor is the very session waited for that the change is made with, and then nothing is saved.
     let ended = pages.end_session(admin.person, a.admin.session, now).await;
     assert_eq!(ended, Ok(()));
-    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!(!changes[1].is_finished());
     holder.execute("ROLLBACK").await.unwrap();
     let refused = Err(Error::NotAllowed(NotAllowed::Permission));
     let mut done = Vec::new();

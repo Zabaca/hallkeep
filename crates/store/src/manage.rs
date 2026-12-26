@@ -1017,8 +1017,9 @@ pub(crate) mod tests {
         let mut new = key(name, hash);
         new.may_end_sooner = true;
         let made = store.add_key(by, &new, None, now).await;
+        let id = made.unwrap().into_inner().id;
         let agent = decide_key(store, hash, now).await.unwrap().unwrap();
-        (agent, made.unwrap().into_inner().id)
+        (agent, id)
     }
 
     pub(crate) async fn inside(store: &Store, side: &Side, person: &Person) -> Acting {
@@ -1343,39 +1344,52 @@ pub(crate) mod tests {
         let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
         let now = OffsetDateTime::now_utc();
         let admin = inside(store, a, &a.admin).await;
-        // Three copies, or the changes would never meet.
+        // Three copies, or the changes would never meet. They wait for as long as a slow machine takes for
+        // all of it: this is about whoever would wait for good.
         let copies = [
             store.clone(),
             another(&fixture).await,
             another(&fixture).await,
-        ];
+        ]
+        .map(|copy| copy.with_patience(std::time::Duration::from_secs(60)));
+        let store = &copies[0];
+        let mut agents = Vec::new();
+        for round in 0..3_u8 {
+            for (which, name) in [(1, "one"), (2, "two")] {
+                let hash = [round * 10 + which; 32];
+                agents.push(agent(store, a, &format!("{name}-{round}"), hash).await);
+            }
+        }
         let mut in_turn = copies.iter().cycle();
         let mut tasks = JoinSet::new();
-        for round in 0..3_u8 {
-            let of = move |which: u8| [round * 10 + which + 1; 32];
-            let (one, one_id) = agent(store, a, &format!("one-{round}"), of(0)).await;
-            let (two, two_id) = agent(store, a, &format!("two-{round}"), of(1)).await;
-            for (by, id) in [
-                (one.clone(), two_id),
-                (two.clone(), one_id),
-                (two.clone(), two_id),
-            ] {
+        for (round, pair) in (0_u8..).zip(agents.chunks(2)) {
+            let [(one, one_id), (two, two_id)] = pair else {
+                panic!("two of each round");
+            };
+            for (by, id) in [(one, *two_id), (two, *one_id), (two, *two_id)] {
+                let by = by.clone();
                 let store = in_turn.next().unwrap().clone();
                 tasks.spawn(async move { store.end_key(&by, id, now).await.map(drop) });
             }
-            for by in [one, two, admin.clone()] {
+            for by in [one, two, &admin] {
+                let by = by.clone();
                 let (store, app) = (in_turn.next().unwrap().clone(), Ref::Id(a.app));
                 let change = titled(&format!("Title {round}"));
                 tasks.spawn(async move {
                     let done = store.change_app(&by, &app, None, &change, now).await;
-                    done.map(drop)
+                    // Whoever takes something away goes first, and a change that hangs meanwhile gives
+                    // way to them. On a slow machine they all do.
+                    match done.map(drop) {
+                        Err(Error::Unavailable | Error::TooLong) => Ok(()),
+                        done => done,
+                    }
                 });
             }
             let (person, session) = (a.admin.person, a.admin.session);
             let store = store.clone();
             tasks.spawn(async move {
                 let totp = Proven::SecondStep(SecondStep::Totp);
-                let step_up = store.step_up(person, session, totp, of(2), now);
+                let step_up = store.step_up(person, session, totp, [round * 10 + 3; 32], now);
                 step_up.await.map(drop)
             });
         }
@@ -1404,11 +1418,17 @@ pub(crate) mod tests {
 
         // Postgres counts them when a connection ends.
         for copy in &copies {
-            for pool in [&copy.pool, &copy.reading.pool, &copy.changing.pool] {
+            let lanes = [&copy.judging, &copy.reading, &copy.changing].map(|lane| &lane.pool);
+            for pool in lanes.into_iter().chain([&copy.pool]) {
                 pool.close().await;
             }
         }
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let open = "SELECT count(*) FROM pg_stat_activity
+            WHERE datname = current_database() AND pid <> pg_backend_pid()";
+        let own = fixture.database.pool().size();
+        while fixture.database.value(open).await.parse::<u32>().unwrap() > own {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
         let deadlocks = "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()";
         assert_eq!(fixture.database.value(deadlocks).await, "0");
     }
