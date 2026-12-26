@@ -6,7 +6,6 @@ Rewritten by the lead at each step. Git wins where they disagree.
 
 | Ticket | Branch | Worktree | Agent | State |
 |---|---|---|---|---|
-| 10b | merged: PR 19, 28, 29. Now `refresh-one-turn`, PR 31 (draft) at 47e5cf5; 7373fe2 in the worktree, not pushed | `../hallkeep-wt/10b-steady` | hk-r11-1 says merge. 46 mutants judged here, none left. hk-b10b still keeps salts 20 s longer (`forget_salts` turned an honest second ask into a replay), then pushes as a draft. Green: merge | at its end |
 | 03, a mend | `first-key`, PR 34 (draft) at 34fa941, green | `../hallkeep-wt/first-key` | a new installation has its first signing key at once, and says "starting" until then. Mutants judged here, none of its lines left. both reviewers say merge. hk-b16 makes one push of what they found: a stored key that never opens has words of its own instead of "starting", a change worked out more than a minute ago is not stored, readiness and what works agree. The lead reads it. Then merge | at its end |
 | 17 | `17-agents`, from main e859c9b, migration 0015 | `../hallkeep-wt/17` | hk-b17 makes two pull requests of it: first approval, narrower keys, ending an agent and what 12, 14 and 16 left; then MCP on `17b-mcp`, built on the first, migration 0018 | doing |
 | 18 | `18-explain`, PR 23 at c057010, ready, joined with main (16, 32, 33) | `../hallkeep-wt/18` | cleared; its mutants run in CI. hk-b18 deals with survivors in one push; then merge | mutants |
@@ -22,7 +21,7 @@ Rewritten by the lead at each step. Git wins where they disagree.
 
 **Open question:** the browser test `console.spec.ts:74` hung once for 30 s in CI. hk-r10b-2 looked: the program cannot hold a session's row for more than some seconds (limits of 4 s for a lock, 5 s for an idle transaction; cut requests tried), and Postgres's log of that run shows no lock. What hung is not known. hk-bmut has CI keep the page's snapshot and Postgres say who waits, so that the next time tells.
 
-**Next:** 10b and 16 are on main. One pull request at a time gets its mutants and is merged: 18, 13, 15b, 12 with 13, and `refresh-one-turn` in between when it is judged here (whichever is ready goes). Tell the others each time that main moved; whoever joins second makes `openapi.json` and `schema.ts` again. 22 to 24 build on 21 and on those routes.
+**Next:** 10b with all its mends (PR 19, 28, 29, 31) and 16 are on main. One pull request at a time gets its mutants and is merged: 18, 13, 15b, 12 with 13 (whichever is ready goes). Tell the others each time that main moved; whoever joins second makes `openapi.json` and `schema.ts` again. 22 to 24 build on 21 and on those routes.
 
 **To keep in mind:** the claim `organization` costs one warning in the OpenID suite (`oidcc-server`, a claim not asked for), kept on purpose, since many apps read only the ID token. The console's kit is at 143 KB of its 150 (`console/scripts/size.ts`): what one area alone needs is loaded with that area. All specs to the end are written; a spec is brought up to date before its builder starts.
 
