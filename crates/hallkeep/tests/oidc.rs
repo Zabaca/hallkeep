@@ -1038,7 +1038,8 @@ async fn lose_access_meanwhile(server: &Server, asked: impl Future<Output = Page
     let waits = |kind: &str| {
         format!(
             "SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
-            WHERE c.relname = 'person_emails' AND {kind}"
+            JOIN pg_database d ON d.oid = l.database
+            WHERE d.datname = current_database() AND c.relname = 'person_emails' AND {kind}"
         )
     };
     let until = async |kind: &str| {

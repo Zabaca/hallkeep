@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use hallkeep_core::{
     Acting, App, AppFound, AppId, AppState, AskedAt, Attempted, EndedBy, Event, Explains, Failure,
     Fetched, Member, MembershipId, Mention, Named, OrganizationId, Proven, Reason, Ref,
-    RequestFault, SignInFound, Step, Thing, Works,
+    RequestFault, SignInFound, SignInStep, Thing, Works,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -421,7 +421,7 @@ impl Tx<InOrganization> {
     /// to be wrong in another way ended the sign-in, and is in the log.
     async fn first_without_fault(&mut self, among: Vec<CameFor>) -> Result<Option<OffsetDateTime>> {
         let faults = RequestFault::ALL.into_iter();
-        let faults = faults.filter(|why| why.step(Some(AskedAt::Token)) == Step::Fetched);
+        let faults = faults.filter(|why| why.step(Some(AskedAt::Token)) == SignInStep::Fetched);
         let faults: Vec<_> = faults.map(RequestFault::code).collect();
         // One after the other, so that this ends at the first that fits. Of what is about one of them the
         // oldest is looked at: that comes with its code, and an app can go on asking for ever after.

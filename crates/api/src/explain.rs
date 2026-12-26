@@ -21,8 +21,8 @@ use axum::http::Method;
 use hallkeep_core::{
     Acting, App, AppFound, AppId, AppState, AskedAt, Attempted, Cause, Compared, Difference,
     Differs, EndedBy, Event, ExplainFailure, Fetched, LEFT_OUT, MembershipId, Mention,
-    Method as Way, Missing, Permission, Reason, Ref, RequestFault, Role, Rules, SignInFound, Step,
-    Works, compare, could_be, is_as_sent, may_return_to, to_register,
+    Method as Way, Missing, Permission, Reason, Ref, RequestFault, Role, Rules, SignInFound,
+    SignInStep, Works, compare, could_be, is_as_sent, may_return_to, to_register,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -179,19 +179,19 @@ pub enum StepName {
     SignedOut,
 }
 
-impl From<Step> for StepName {
-    fn from(step: Step) -> Self {
+impl From<SignInStep> for StepName {
+    fn from(step: SignInStep) -> Self {
         match step {
-            Step::Request => Self::Request,
-            Step::SignedIn => Self::SignedIn,
-            Step::App => Self::App,
-            Step::Membership => Self::Membership,
-            Step::Access => Self::Access,
-            Step::Rules => Self::Rules,
-            Step::Answered => Self::Answered,
-            Step::Fetched => Self::Fetched,
-            Step::Renewed => Self::Renewed,
-            Step::SignedOut => Self::SignedOut,
+            SignInStep::Request => Self::Request,
+            SignInStep::SignedIn => Self::SignedIn,
+            SignInStep::App => Self::App,
+            SignInStep::Membership => Self::Membership,
+            SignInStep::Access => Self::Access,
+            SignInStep::Rules => Self::Rules,
+            SignInStep::Answered => Self::Answered,
+            SignInStep::Fetched => Self::Fetched,
+            SignInStep::Renewed => Self::Renewed,
+            SignInStep::SignedOut => Self::SignedOut,
         }
     }
 }
@@ -751,7 +751,7 @@ impl<'a> Teller<'a> {
     fn title(
         &self,
         outcome: Outcome,
-        stopped: Option<Step>,
+        stopped: Option<SignInStep>,
         attempt: Option<&Attempted>,
     ) -> String {
         let app = self.app();
@@ -767,17 +767,19 @@ impl<'a> Teller<'a> {
             Outcome::WouldStop => format!("{who} cannot open {app}."),
             Outcome::Stopped => match stopped {
                 // It is about the app, whoever comes.
-                Some(Step::Request) if !is_known => format!("Nobody gets into {app} this way."),
-                Some(Step::Renewed) if !is_known => {
+                Some(SignInStep::Request) if !is_known => {
+                    format!("Nobody gets into {app} this way.")
+                }
+                Some(SignInStep::Renewed) if !is_known => {
                     format!("{} could not go on with a sign-in.", self.the_app())
                 }
-                Some(Step::Renewed) => {
+                Some(SignInStep::Renewed) => {
                     format!("{who} was in {app}, and their sign-in there did not go on.")
                 }
-                Some(Step::SignedOut) if !is_known => {
+                Some(SignInStep::SignedOut) if !is_known => {
                     format!("Nobody gets back to {app} from signing out this way.")
                 }
-                Some(Step::SignedOut) => {
+                Some(SignInStep::SignedOut) => {
                     format!("{who} did not get back to {app} from signing out.")
                 }
                 // They were in as well, and somebody else may have made this request.
@@ -798,13 +800,13 @@ impl<'a> Teller<'a> {
 
     /// Where it stopped. Someone whom the decision turned away when the app came for tokens had got as
     /// far as that.
-    fn stopped_at(&self, attempt: Option<&Attempted>, cause: &Cause) -> Option<Step> {
+    fn stopped_at(&self, attempt: Option<&Attempted>, cause: &Cause) -> Option<SignInStep> {
         let opened = attempt.and_then(|one| Some((one.at, one.opened.as_ref()?.0)));
         match (cause, opened) {
             (Cause::Refused(_), Some((at, opened_at))) if at - opened_at > CODE_LASTS => {
-                Some(Step::Renewed)
+                Some(SignInStep::Renewed)
             }
-            (Cause::Refused(_), Some(_)) => Some(Step::Fetched),
+            (Cause::Refused(_), Some(_)) => Some(SignInStep::Fetched),
             _ => cause.step(),
         }
     }
@@ -1529,10 +1531,10 @@ impl<'a> Teller<'a> {
         &self,
         attempt: Option<&Attempted>,
         cause: &Cause,
-        stopped: Option<Step>,
+        stopped: Option<SignInStep>,
         why: &str,
     ) -> Vec<StepShown> {
-        let shown = Step::ALL
+        let shown = SignInStep::ALL
             .into_iter()
             .filter(|step| step.is_on_the_way_in() || stopped == Some(*step));
         shown
@@ -1559,7 +1561,12 @@ impl<'a> Teller<'a> {
     }
 
     /// A step before the one where it stopped. Nothing is said of what was not looked at.
-    fn step(&self, step: Step, attempt: Option<&Attempted>, cause: &Cause) -> (State, String) {
+    fn step(
+        &self,
+        step: SignInStep,
+        attempt: Option<&Attempted>,
+        cause: &Cause,
+    ) -> (State, String) {
         let app = self.app();
         let own = attempt.filter(|attempt| !is_of_another_app(attempt));
         let opened = own.and_then(|attempt| attempt.opened.as_ref());
@@ -1572,9 +1579,9 @@ impl<'a> Teller<'a> {
         let done = |detail: String| (State::Done, detail);
         let unknown = (State::Unknown, String::new());
         match step {
-            Step::Request if attempt.is_none() => unknown,
-            Step::Request => done(format!("{} sent them to Hallkeep.", self.the_app())),
-            Step::SignedIn => match opened.map(|(_, with)| with) {
+            SignInStep::Request if attempt.is_none() => unknown,
+            SignInStep::Request => done(format!("{} sent them to Hallkeep.", self.the_app())),
+            SignInStep::SignedIn => match opened.map(|(_, with)| with) {
                 Some(with) if !with.is_empty() => done(format!(
                     "They signed in with {}.",
                     listed(with.iter().map(proof))
@@ -1584,23 +1591,23 @@ impl<'a> Teller<'a> {
                 }
                 _ => unknown,
             },
-            Step::App if was_decided || attempt.is_none() => {
+            SignInStep::App if was_decided || attempt.is_none() => {
                 done(format!("{} is turned on.", self.the_app()))
             }
-            Step::Membership if was_decided || attempt.is_none() => done(format!(
+            SignInStep::Membership if was_decided || attempt.is_none() => done(format!(
                 "They belong to an organization that {app} is open to."
             )),
-            Step::Access if was_decided || attempt.is_none() => {
+            SignInStep::Access if was_decided || attempt.is_none() => {
                 done(format!("They have access to {app}."))
             }
-            Step::Rules if was_decided => {
+            SignInStep::Rules if was_decided => {
                 done("How they signed in is enough for the organization.".to_owned())
             }
-            Step::Answered if opened.is_some() => {
+            SignInStep::Answered if opened.is_some() => {
                 done(format!("Hallkeep sent them back to {app} with a code."))
             }
-            Step::Fetched if own.is_none() && attempt.is_some() => unknown,
-            Step::Fetched => match attempt.map(|attempt| attempt.fetched) {
+            SignInStep::Fetched if own.is_none() && attempt.is_some() => unknown,
+            SignInStep::Fetched => match attempt.map(|attempt| attempt.fetched) {
                 Some(Fetched::Yes) => done(format!(
                     "{} exchanged the code for its tokens.",
                     self.the_app()
@@ -1615,33 +1622,35 @@ impl<'a> Teller<'a> {
                 None => (State::NotReached, String::new()),
                 Some(Fetched::Never | Fetched::NotKnown) => unknown,
             },
-            Step::Answered if attempt.is_none() => (State::NotReached, String::new()),
-            Step::App
-            | Step::Membership
-            | Step::Access
-            | Step::Rules
-            | Step::Answered
-            | Step::Renewed
-            | Step::SignedOut => unknown,
+            SignInStep::Answered if attempt.is_none() => (State::NotReached, String::new()),
+            SignInStep::App
+            | SignInStep::Membership
+            | SignInStep::Access
+            | SignInStep::Rules
+            | SignInStep::Answered
+            | SignInStep::Renewed
+            | SignInStep::SignedOut => unknown,
         }
     }
 
     /// What a step would tell, for one that was not reached or is not known.
-    fn not_known(&self, step: Step) -> String {
+    fn not_known(&self, step: SignInStep) -> String {
         let app = self.app();
         match step {
-            Step::Request => format!("What {app} asks for."),
-            Step::SignedIn => "Who signs in, and how.".to_owned(),
-            Step::App => format!("Whether {app} is turned on."),
-            Step::Membership => {
+            SignInStep::Request => format!("What {app} asks for."),
+            SignInStep::SignedIn => "Who signs in, and how.".to_owned(),
+            SignInStep::App => format!("Whether {app} is turned on."),
+            SignInStep::Membership => {
                 format!("Whether they belong to an organization that {app} is open to.")
             }
-            Step::Access => format!("Whether they have access to {app}."),
-            Step::Rules => "Whether how they signed in is enough for the organization.".to_owned(),
-            Step::Answered => format!("Hallkeep sends them back to {app} with a code."),
-            Step::Fetched => format!("{} exchanges the code for its tokens.", self.the_app()),
-            Step::Renewed => format!("{} uses a token that it has.", self.the_app()),
-            Step::SignedOut => format!("{} sends them to sign out.", self.the_app()),
+            SignInStep::Access => format!("Whether they have access to {app}."),
+            SignInStep::Rules => {
+                "Whether how they signed in is enough for the organization.".to_owned()
+            }
+            SignInStep::Answered => format!("Hallkeep sends them back to {app} with a code."),
+            SignInStep::Fetched => format!("{} exchanges the code for its tokens.", self.the_app()),
+            SignInStep::Renewed => format!("{} uses a token that it has.", self.the_app()),
+            SignInStep::SignedOut => format!("{} sends them to sign out.", self.the_app()),
         }
     }
 
@@ -1684,9 +1693,12 @@ impl<'a> Teller<'a> {
             && self.could_be_anyones(attempt)
             && !self.is_mended(cause, Some(attempt))
         {
-            let is_from_a_browser = cause
-                .step()
-                .is_none_or(|step| matches!(step, Step::Request | Step::Rules | Step::SignedOut));
+            let is_from_a_browser = cause.step().is_none_or(|step| {
+                matches!(
+                    step,
+                    SignInStep::Request | SignInStep::Rules | SignInStep::SignedOut
+                )
+            });
             let mut detail = match &self.found.person {
                 None => format!(
                     "It is not known who sent this. Anyone can send such a request in the name of {app}, so it need not be its own."

@@ -61,6 +61,13 @@ jobs:
           bun-version-file: tests/browser/package.json
       - run: bunx playwright@1.66.1 install-deps chromium
       - run: scripts/check
+      # Of a page that hung: what it showed, what the program logged, and what Postgres was doing.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: browser-failures
+          path: tests/browser/test-results
+          if-no-files-found: ignore
 
   mutants:
     # Not for a draft: they take many machines for up to an hour each.
@@ -87,7 +94,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
-          tool: cargo-mutants@27.1.0
+          tool: cargo-mutants@27.1.0,nextest@0.9.154
       # In place, because nobody else works in this checkout, so it can use the build cache.
       - run: scripts/mutants "origin/$GITHUB_BASE_REF" --in-place --shard "$SHARD/16"
         env:

@@ -16,7 +16,7 @@
 //! | a person, to change how they sign in | [`decide_fully_signed_in`] | [`FullySignedIn`] |
 //!
 //! [`decide_trying`] is no door. It tells someone who looks after an app what the first would say to
-//! them, and the [`Tells`] in it open nothing.
+//! them, and the [`SignInTells`] in it open nothing.
 //!
 //! **Where the rows come from.** Each takes an id, or the hash of a key, and never rows. It asks
 //! [`AccessStorage`] or [`KeyStorage`] for everything there is to judge, all of it from one moment,
@@ -116,8 +116,9 @@ mod waiting;
 
 pub use access::{
     AccessRows, AccessStorage, AppRow, AppSessionRows, Choice, Decision, FullySignedIn, Granted,
-    MembershipRow, Missing, OrganizationRow, Place, Reason, Refused, Tells, Tried, decide_access,
-    decide_again, decide_fully_signed_in, decide_inside, decide_trying, judge_opening,
+    MembershipRow, Missing, OrganizationRow, Place, Reason, Refused, SignInTells, Tried,
+    decide_access, decide_again, decide_fully_signed_in, decide_inside, decide_trying,
+    judge_opening,
 };
 pub use audit::{
     Actor, Change, Entry, EntryActor, EntryFilter, Event, Named, RequestFault, ToldApp, Word,
@@ -135,7 +136,7 @@ pub use oidc::{
 pub use record::{Group, NewGroup};
 pub use roles::{
     Acting, KeyRefused, KeyRow, KeyStorage, NotAllowed, Permission, Role, RoleChange, Standing,
-    Through, decide_key, within_makers,
+    Through, decide_key, highest, within_makers,
 };
 pub use rules::{Rules, RulesFault};
 pub use session::{

@@ -111,12 +111,12 @@ pub struct Granted {
     person: PersonId,
     session: Option<SessionId>,
     place: Place,
-    tells: Tells,
+    tells: SignInTells,
 }
 
 /// What the decision has for an app to be told. Nobody gets in with it: that takes a [`Granted`].
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Tells {
+pub struct SignInTells {
     /// The organization the access was given in, as its name is now. What the person belongs to
     /// besides is not told.
     pub organization: Named<OrganizationId>,
@@ -139,7 +139,7 @@ pub struct Tried {
     pub now: Result<(), Reason>,
     /// What the app would be told of them, if it were turned on and open to its own organization, and
     /// they had access to it.
-    pub tells: Tells,
+    pub tells: SignInTells,
 }
 
 /// One of a person's places: an organization, and their membership there.
@@ -259,7 +259,7 @@ impl Granted {
     }
 
     /// All that there is for the app to be told.
-    pub fn tells(&self) -> &Tells {
+    pub fn tells(&self) -> &SignInTells {
         &self.tells
     }
 
@@ -470,7 +470,7 @@ impl Live {
         proofs: Counted,
     ) -> Granted {
         let place = self.row.place();
-        let tells = Tells {
+        let tells = SignInTells {
             organization: Named {
                 id: place.organization,
                 name: self.organization.name,
@@ -724,7 +724,7 @@ mod tests {
     use time::macros::datetime;
 
     use super::*;
-    use crate::Step;
+    use crate::SignInStep;
 
     const NOW: OffsetDateTime = datetime!(2027-01-10 12:00 UTC);
 
@@ -1074,7 +1074,7 @@ mod tests {
                 // Without a session nobody is refused: they are asked to sign in.
                 let nobody = refused.places.is_empty()
                     && refused.reason == Reason::ProofMissing(Missing::SignIn);
-                let step = if nobody { Step::Request } else { refused.reason.step() };
+                let step = if nobody { SignInStep::Request } else { refused.reason.step() };
                 prop_assert!(stopped_at <= Some(step), "{:?} after {:?}", refused, stopped_at);
                 stopped_at = Some(step);
                 let at = through.unwrap_or(here);

@@ -29,8 +29,8 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 14 | Groups, roles, access and audit log in the API | 10 | merged |
 | 15 | Front check behind nginx, Caddy, Traefik, Envoy | 10 | merged |
 | 15b | The front check keeps the idle limit; whose host it is | 15, 10b, 14 | review |
-| 16 | Configuration files: export, plan, apply | 14 | review |
-| 17 | Agent keys, approval, MCP | 14 | todo |
+| 16 | Configuration files: export, plan, apply | 14 | merged |
+| 17 | Agent keys, approval, MCP | 14 | doing |
 | 18 | Sign-in explainer and test sign-in | 11, 14 | review |
 | | **3. Console** | | |
 | 20 | Three design directions, one chosen | 00 | merged |

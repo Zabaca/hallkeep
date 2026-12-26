@@ -3,11 +3,11 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    AUDIT_KEPT_DAYS, AccessId, AgentId, AppId, AppRole, AppRoleChange, GroupId, KeyLowered, Made,
-    MembershipId, Method as Way, Missing, NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING, Offer,
-    OfferId, OpenedApp, Opening, OpeningFilter, OrganizationFailure, OrganizationId, Page,
-    Permission, Reason, Ref, Role, RoleId, RulesChange, RulesFault, RulesNow, Served, Settings,
-    SettingsChange, Thing,
+    AUDIT_KEPT_DAYS, AccessId, AgentId, AppId, AppRole, AppRoleChange, GroupId, KeyLowered,
+    MOST_APP_ROLES, Made, MembershipId, Method as Way, Missing, NewAppRole, OFFERS_TO_ONE,
+    OFFERS_WAITING, Offer, OfferId, OpenedApp, Opening, OpeningFilter, OrganizationFailure,
+    OrganizationId, Page, Permission, Reason, Ref, Role, RoleId, RulesChange, RulesFault, RulesNow,
+    Served, Settings, SettingsChange, Thing,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -154,7 +154,7 @@ fn of_roles<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<AppRoleShown>(),
             add_app_role,
         )
-        .more("The app is told the short name, so give the one that the app knows.")
+        .more("The app is told the short name, so give the one that the app knows. An app has at most 1000 roles.")
         .takes::<AppRoleToAdd>()
         .creates()
         .tells_version(),
@@ -1294,6 +1294,11 @@ impl From<OrganizationFailure> for Problem {
                     "Ask someone there first whether they want this one. It can be offered from {} on.",
                     from.format(&Rfc3339).unwrap_or_default()
                 ),
+            ),
+            OrganizationFailure::TooManyAppRoles => Self::new(
+                Code::TooManyAppRoles,
+                format!("The app has {MOST_APP_ROLES} roles, which is the most there can be. No role was added."),
+                "Remove a role that nobody needs. \"GET /api/v1/organizations/{organization}/apps/{app}/roles\" lists them, with how often each was given.",
             ),
             OrganizationFailure::TooManyOffersToOne => Self::new(
                 Code::TooManyOffers,

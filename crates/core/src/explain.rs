@@ -202,7 +202,7 @@ pub enum AskedAt {
 /// it to the decision.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Step {
+pub enum SignInStep {
     /// The app sends the person, and says what it wants.
     Request,
     /// They sign in.
@@ -225,7 +225,7 @@ pub enum Step {
     SignedOut,
 }
 
-impl Step {
+impl SignInStep {
     pub const ALL: [Self; 10] = [
         Self::Request,
         Self::SignedIn,
@@ -286,12 +286,12 @@ impl Cause {
     }
 
     /// Where it stopped.
-    pub fn step(&self) -> Option<Step> {
+    pub fn step(&self) -> Option<SignInStep> {
         match self {
             Self::Refused(reason) => Some(reason.step()),
             Self::Request(why, asked_at) => Some(why.step(*asked_at)),
-            Self::Replayed => Some(Step::Renewed),
-            Self::NotFetched => Some(Step::Fetched),
+            Self::Replayed => Some(SignInStep::Renewed),
+            Self::NotFetched => Some(SignInStep::Fetched),
             Self::Opened => None,
         }
     }
@@ -299,20 +299,20 @@ impl Cause {
 
 impl Reason {
     /// Where on the way it is found.
-    pub fn step(&self) -> Step {
+    pub fn step(&self) -> SignInStep {
         match self {
-            Self::Disabled => Step::SignedIn,
-            Self::AppOff => Step::App,
+            Self::Disabled => SignInStep::SignedIn,
+            Self::AppOff => SignInStep::App,
             // Whoever came through an outside login is told this in place of whether they belong
             // anywhere.
             Self::NotAMember | Self::Ended | Self::ProofMissing(Missing::AnotherWay) => {
-                Step::Membership
+                SignInStep::Membership
             }
-            Self::NoAccess => Step::Access,
+            Self::NoAccess => SignInStep::Access,
             // Someone who is not signed in at all is asked to, and that is no refusal. What is one is
             // a sign-in that is too old for the organization.
             Self::ProofMissing(Missing::SignIn | Missing::Method(_) | Missing::SecondStep) => {
-                Step::Rules
+                SignInStep::Rules
             }
         }
     }
@@ -417,12 +417,12 @@ impl RequestFault {
     }
 
     /// Where on the way it is found. The same fault can be in several requests.
-    pub fn step(self, asked_at: Option<AskedAt>) -> Step {
+    pub fn step(self, asked_at: Option<AskedAt>) -> SignInStep {
         match self {
             Self::RedirectAddress | Self::Scope | Self::PkceMissing | Self::PkceMethod => {
-                Step::Request
+                SignInStep::Request
             }
-            Self::SomeoneElse | Self::WayOfSignIn => Step::Rules,
+            Self::SomeoneElse | Self::WayOfSignIn => SignInStep::Rules,
             Self::CodeUnknown
             | Self::CodeOfAnotherApp
             | Self::CodeExpired
@@ -430,24 +430,24 @@ impl RequestFault {
             | Self::CodeOver
             | Self::CodeRedirectAddress
             | Self::VerifierWrong
-            | Self::VerifierNotExpected => Step::Fetched,
+            | Self::VerifierNotExpected => SignInStep::Fetched,
             Self::RefreshNotAllowed
             | Self::RefreshUnknown
             | Self::RefreshOfAnotherApp
             | Self::RefreshExpired
             | Self::RefreshOver
             | Self::RefreshScope
-            | Self::TokenOfAnotherApp => Step::Renewed,
-            Self::SignOutAddress | Self::SignOutHint => Step::SignedOut,
+            | Self::TokenOfAnotherApp => SignInStep::Renewed,
+            Self::SignOutAddress | Self::SignOutHint => SignInStep::SignedOut,
             Self::AppNotProven | Self::AppUnknown | Self::Unreadable | Self::NotSupported => {
                 match asked_at {
-                    None if self == Self::AppNotProven => Step::Fetched,
-                    None | Some(AskedAt::SignIn) => Step::Request,
-                    Some(AskedAt::Token) => Step::Fetched,
+                    None if self == Self::AppNotProven => SignInStep::Fetched,
+                    None | Some(AskedAt::SignIn) => SignInStep::Request,
+                    Some(AskedAt::Token) => SignInStep::Fetched,
                     Some(AskedAt::Refresh | AskedAt::Revocation | AskedAt::Introspection) => {
-                        Step::Renewed
+                        SignInStep::Renewed
                     }
-                    Some(AskedAt::SignOut) => Step::SignedOut,
+                    Some(AskedAt::SignOut) => SignInStep::SignedOut,
                 }
             }
         }
@@ -867,25 +867,27 @@ mod tests {
 
     #[test]
     fn the_steps_are_in_their_order() {
-        assert!(Step::ALL.is_sorted());
-        let on_the_way = Step::ALL.iter().filter(|step| step.is_on_the_way_in());
+        assert!(SignInStep::ALL.is_sorted());
+        let on_the_way = SignInStep::ALL
+            .iter()
+            .filter(|step| step.is_on_the_way_in());
         assert_eq!(on_the_way.count(), 8);
     }
 
     #[test]
     fn the_same_fault_is_where_the_app_made_it() {
         for (asked_at, step) in [
-            (None, Step::Request),
-            (Some(AskedAt::SignIn), Step::Request),
-            (Some(AskedAt::Token), Step::Fetched),
-            (Some(AskedAt::Refresh), Step::Renewed),
-            (Some(AskedAt::Revocation), Step::Renewed),
-            (Some(AskedAt::SignOut), Step::SignedOut),
+            (None, SignInStep::Request),
+            (Some(AskedAt::SignIn), SignInStep::Request),
+            (Some(AskedAt::Token), SignInStep::Fetched),
+            (Some(AskedAt::Refresh), SignInStep::Renewed),
+            (Some(AskedAt::Revocation), SignInStep::Renewed),
+            (Some(AskedAt::SignOut), SignInStep::SignedOut),
         ] {
             assert_eq!(RequestFault::Unreadable.step(asked_at), step);
         }
         // Only the token endpoint said this before it was written down where.
-        assert_eq!(RequestFault::AppNotProven.step(None), Step::Fetched);
+        assert_eq!(RequestFault::AppNotProven.step(None), SignInStep::Fetched);
     }
 
     const REGISTERED: &str = "https://wiki.example.com/callback";
@@ -1104,7 +1106,7 @@ mod tests {
         let request = |why| {
             Some((
                 Cause::Request(why, Some(AskedAt::Token)),
-                Some(Step::Fetched),
+                Some(SignInStep::Fetched),
             ))
         };
         let because = |cause, step| Some((cause, Some(step)));
@@ -1112,19 +1114,19 @@ mod tests {
             (
                 refused,
                 Fetched::Yes,
-                because(Cause::Refused(Reason::NoAccess), Step::Access),
+                because(Cause::Refused(Reason::NoAccess), SignInStep::Access),
                 None,
             ),
             (
                 replayed,
                 Fetched::Yes,
-                because(Cause::Replayed, Step::Renewed),
+                because(Cause::Replayed, SignInStep::Renewed),
                 Some((EndedBy::TokenTwice, true)),
             ),
             (
                 opened.clone(),
                 Fetched::Never,
-                because(Cause::NotFetched, Step::Fetched),
+                because(Cause::NotFetched, SignInStep::Fetched),
                 None,
             ),
             (

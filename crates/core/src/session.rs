@@ -539,6 +539,16 @@ mod tests {
     const EMAIL_CODE: Proven = Proven::SignIn(SignedInBy::EmailCode);
     const TOTP: Proven = Proven::SecondStep(SecondStep::Totp);
 
+    #[test]
+    fn what_was_proven_is_told_by_its_name() {
+        let recovery = Proven::SecondStep(SecondStep::RecoveryCode);
+        let names = [PASSKEY, PASSWORD, EMAIL_CODE, TOTP, recovery].map(|proven| proven.name());
+        assert_eq!(
+            names,
+            ["passkey", "password", "email_code", "totp", "recovery_code"]
+        );
+    }
+
     /// Proven and seen an hour ago.
     fn session(proven: &[Proven]) -> SessionRow {
         SessionRow {

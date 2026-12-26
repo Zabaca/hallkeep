@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use hallkeep_core::{ClaimsAsked, Profile, ProofRow, Proven, SignedInBy, Tells};
+use hallkeep_core::{ClaimsAsked, Profile, ProofRow, Proven, SignInTells, SignedInBy};
 use serde_json::{Map, Value, json};
 
 /// The scopes there are. Any other that an app asks for is passed over.
@@ -96,9 +96,9 @@ pub fn within(names: &[String], given: &[String], asked: &[String]) -> Vec<Strin
 }
 
 /// The organization, and those of the claims that there is something to say about. Without an address
-/// that the person showed to be theirs, there is none, and [`Tells::groups`] says when there are no
+/// that the person showed to be theirs, there is none, and [`SignInTells::groups`] says when there are no
 /// groups.
-pub fn tell(names: &[String], tells: &Tells, profile: &Profile) -> Map<String, Value> {
+pub fn tell(names: &[String], tells: &SignInTells, profile: &Profile) -> Map<String, Value> {
     let list = |set: &BTreeSet<String>| Value::from_iter(set.iter().cloned());
     let value = |name: &str| match name {
         "name" => Some(profile.name.clone().into()),
@@ -119,7 +119,11 @@ pub fn tell(names: &[String], tells: &Tells, profile: &Profile) -> Map<String, V
 }
 
 /// What an ID token says of someone, without what is of this one token and of the sign-in it came with.
-pub fn tell_in_id_token(names: &[String], tells: &Tells, profile: &Profile) -> Map<String, Value> {
+pub fn tell_in_id_token(
+    names: &[String],
+    tells: &SignInTells,
+    profile: &Profile,
+) -> Map<String, Value> {
     let mut told = tell(names, tells, profile);
     if let Some(subject) = profile.subject {
         told.insert("sub".to_owned(), json!(subject));

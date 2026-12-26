@@ -1,5 +1,6 @@
 //! What each command asks of the server, and what it says of the answer.
 
+use std::io::Write;
 use std::path::Path;
 
 use clap::Args;
@@ -44,9 +45,27 @@ pub async fn run<M: Args>(
     let profiles = Profiles::of(variable);
     let said = if let Command::Profile { command, .. } = command {
         profile(place, command, variable, &profiles).await?
+    } else if let Command::ConfigFiles(command) = command {
+        config_files::run(command, variable, &profiles).await?
     } else {
         let server = Server::meet(&place.find(variable, &profiles)?).await?;
-        ask(&server, command).await?
+        let mut said = ask(&server, command).await;
+        if let Some(warning) = server.warning() {
+            match &mut said {
+                Ok(Said {
+                    answer: Value::Object(answer),
+                    ..
+                }) if place.json => {
+                    answer.insert("warning".to_owned(), warning.into());
+                }
+                // For a program there is one object in either place, and the problem has it already.
+                Err(_) if place.json => {}
+                _ => {
+                    let _ = writeln!(std::io::stderr(), "hallkeep: {warning}");
+                }
+            }
+        }
+        said?
     };
     Ok(if place.json {
         format!("{:#}", said.answer)
@@ -57,8 +76,8 @@ pub async fn run<M: Args>(
 
 async fn ask<M: Args>(server: &Server, command: &Command<M>) -> Done {
     match command {
-        // Handled by `run`, which has no server to ask.
-        Command::Whoami { .. } | Command::Profile { .. } => {
+        // The last two are handled by `run`, and may have no server to ask.
+        Command::Whoami { .. } | Command::Profile { .. } | Command::ConfigFiles(_) => {
             Ok(Said::new(server.me.clone(), whoami))
         }
         Command::App { command, .. } => app(server, command).await,
@@ -70,7 +89,6 @@ async fn ask<M: Args>(server: &Server, command: &Command<M>) -> Done {
         Command::People(command) => people::run(server, command).await,
         Command::Organization(command) => organization::run(server, command).await,
         Command::FrontCheck(command) => front_check::run(server, command).await,
-        Command::ConfigFiles(command) => config_files::run(server, command).await,
         Command::Approvals(command) => approvals::run(server, command).await,
         Command::Explain(command) => explain::run(server, command).await,
     }
@@ -311,7 +329,7 @@ fn app_shown(app: &Value) -> String {
             text
         }
     };
-    let about = pairs(&[
+    let mut about = vec![
         ("Name", text(app, "/name")),
         ("Id", text(app, "/id")),
         ("Version", text(app, "/version")),
@@ -331,7 +349,9 @@ fn app_shown(app: &Value) -> String {
         ("They outlast sign-out", yes("/oidc/outlasts_sign_out")),
         ("Told of sign-out at", or_not("/oidc/tell_sign_out_address")),
         ("Opens at", or_not("/launch_address")),
-    ]);
+    ];
+    about.extend(from_file(app));
+    let about = pairs(&about);
     let begins = format!(
         "{}\n{about}\n\nIts own settings page asks for some of these:",
         text(app, "/title")
@@ -710,7 +730,14 @@ fn about_group(group: &Value) -> String {
     if !outside.is_empty() {
         about.push(("Outside id", outside));
     }
+    about.extend(from_file(group));
     pairs(&about)
+}
+
+/// The configuration file that sets something, when one does.
+fn from_file(of: &Value) -> Option<(&'static str, String)> {
+    let file = text(of, "/set_by_file");
+    (!file.is_empty()).then_some(("Set by the file", file))
 }
 
 fn group_names(person: &Value) -> String {
