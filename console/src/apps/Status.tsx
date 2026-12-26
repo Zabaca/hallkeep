@@ -1,11 +1,10 @@
-import { useState } from "react";
 import type { Answer } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
 import { type Read, readAgain, useRead } from "../api/read.ts";
-import { ActionButton, Button } from "../kit/Button.tsx";
+import { ActionButton } from "../kit/Button.tsx";
 import { Icon } from "../kit/Icon.tsx";
 import { Loaded } from "../kit/Loaded.tsx";
-import { Explained } from "./Explained.tsx";
+import { asks, Explained } from "./Explained.tsx";
 import { heldTo } from "./held-to.ts";
 import { words } from "./Status.words.ts";
 import type { Standing } from "./standing.ts";
@@ -28,6 +27,8 @@ export const Status = ({
   standing,
   added,
   isNew,
+  tried,
+  onMended,
 }: {
   read: Read<AppInFull>;
   app: AppInFull;
@@ -37,6 +38,9 @@ export const Status = ({
   added: boolean;
   /** Whether the page leads through setting it up. */
   isNew: boolean;
+  /** Whether what came of a try is on the page already, where it was tried. */
+  tried: boolean;
+  onMended: () => void;
 }) => {
   const api = useApi();
   const organization = useOrganization();
@@ -78,12 +82,47 @@ export const Status = ({
     return <Says>{words.untried(app.title)}</Says>;
   }
   if (standing.state === "opened") return <Opened app={app} at={standing.at} by={standing.by} />;
-  const when = inASentence(standing.since);
+  // Said where it was tried, and once.
+  if (tried || standing.reference === null) return null;
   return (
-    <div className="stack-tight">
-      <Says mark="bad">{standing.openedBefore ? words.stopped(when) : words.never(when)}</Says>
-      {standing.reference !== null && <Why key={standing.reference} of={standing.reference} />}
-    </div>
+    <Stuck
+      key={standing.reference}
+      of={standing.reference}
+      since={standing.since}
+      openedBefore={standing.openedBefore}
+      onMended={onMended}
+    />
+  );
+};
+
+/** The last that it asked for was wrong: why, and what mends it. */
+const Stuck = ({
+  of,
+  since,
+  openedBefore,
+  onMended,
+}: {
+  of: string;
+  since: string;
+  openedBefore: boolean;
+  onMended: () => void;
+}) => {
+  const explanation = useRead("/explanation", {}, { reference: of });
+  return (
+    <Loaded of={explanation.load} what={words.title}>
+      {(one) => {
+        const explained = <Explained of={one} onMended={onMended} first={!openedBefore} />;
+        // A first try that stopped at a page of the app's own is a question, and no failure.
+        if (!openedBefore && asks(one)) return explained;
+        const when = inASentence(since);
+        return (
+          <div className="stack-tight">
+            <Says mark="bad">{openedBefore ? words.stopped(when) : words.never(when)}</Says>
+            {explained}
+          </div>
+        );
+      }}
+    </Loaded>
   );
 };
 
@@ -122,27 +161,4 @@ const Opened = ({
   }
   const isWaiting = one.steps.some((s) => s.step === "fetched" && s.state === "not_reached");
   return <p>{isWaiting ? words.waiting(who, app.title) : words.sent(app.title, when)}</p>;
-};
-
-const Why = ({ of }: { of: string }) => {
-  const [open, setOpen] = useState(false);
-  if (!open) {
-    return (
-      <div className="buttons">
-        <Button tone="go" onClick={() => setOpen(true)}>
-          {words.why}
-        </Button>
-      </div>
-    );
-  }
-  return <Reason of={of} />;
-};
-
-const Reason = ({ of }: { of: string }) => {
-  const explanation = useRead("/explanation", {}, { reference: of });
-  return (
-    <Loaded of={explanation.load} what={words.why}>
-      {(one) => <Explained of={one} />}
-    </Loaded>
-  );
 };

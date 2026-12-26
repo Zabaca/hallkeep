@@ -2,6 +2,7 @@ export const words = {
   kind: "App",
   file: (file: string) =>
     `${file} sets this app. What is changed here is put back by its next plan, unless the file is changed too.`,
+  show: "Show it",
   lately: "What happened lately",
   why: "Why?",
   nothing: "Nothing has happened to it yet",

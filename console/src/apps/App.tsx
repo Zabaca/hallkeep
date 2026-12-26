@@ -17,6 +17,7 @@ import { Settings } from "./Settings.tsx";
 import { Status } from "./Status.tsx";
 import { type Standing, standingOf } from "./standing.ts";
 import { Try } from "./Try.tsx";
+import { useWatch } from "./use-watch.ts";
 import { Who } from "./Who.tsx";
 import "./apps.css";
 
@@ -116,8 +117,10 @@ const All = ({ read, app, front, standing }: Parts & { standing: Standing | unde
   // Decided when the page is opened, and kept: nothing moves while somebody is going through it.
   const [plan] = useState(() => ({
     isNew: added || (standing?.state === "untried" && !standing.openedBefore),
+    works: standing?.state === "opened",
     nobody: app.grants === 0,
   }));
+  const watch = useWatch(app.id);
   const may = organization.may("manage_apps");
   const isNew = plan.isNew && may;
 
@@ -138,9 +141,22 @@ const All = ({ read, app, front, standing }: Parts & { standing: Standing | unde
     who: <Who key="who" app={app.id} title={app.title} step={stepOf("who")} />,
     connect:
       front === undefined ? (
-        <Connect key="connect" read={read} app={app} step={stepOf("connect")} users={users} />
+        <Connect
+          key="connect"
+          read={read}
+          app={app}
+          step={stepOf("connect")}
+          users={users}
+          closed={plan.works}
+        />
       ) : (
-        <FrontCheck key="connect" read={front} title={app.title} step={stepOf("connect")} />
+        <FrontCheck
+          key="connect"
+          read={front}
+          title={app.title}
+          step={stepOf("connect")}
+          closed={plan.works}
+        />
       ),
     try: (
       <Try
@@ -151,6 +167,7 @@ const All = ({ read, app, front, standing }: Parts & { standing: Standing | unde
           address: addressOf(app),
           client: front === undefined ? app.settings.client_id : undefined,
         }}
+        watch={watch}
         step={stepOf("try")}
         waits={isNew && !plan.nobody && standing?.state !== "opened"}
       />
@@ -161,7 +178,15 @@ const All = ({ read, app, front, standing }: Parts & { standing: Standing | unde
   return (
     <>
       {app.set_by_file !== null && <p>{words.file(app.set_by_file)}</p>}
-      <Status read={read} app={app} standing={standing} added={added} isNew={isNew} />
+      <Status
+        read={read}
+        app={app}
+        standing={standing}
+        added={added}
+        isNew={isNew}
+        tried={watch.seen !== undefined}
+        onMended={watch.start}
+      />
       {shown.map((part) => parts[part])}
       {organization.may("read_audit_log") && (
         <Section title={words.lately}>

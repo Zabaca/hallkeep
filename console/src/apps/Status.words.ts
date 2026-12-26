@@ -17,7 +17,6 @@ export const words = {
   you: "you",
   You: "You",
   somebody: "Somebody",
-  why: "Why, and how to mend it",
   off: (app: string) => `${app} is turned off. Nobody can sign in to it.`,
   turnOn: (app: string) => `Turn ${app} on`,
   nowhere: (app: string) =>

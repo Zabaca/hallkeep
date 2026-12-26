@@ -11,7 +11,7 @@ import { Steps } from "../kit/Steps.tsx";
 import { ready } from "../lib/load.ts";
 import { Explained, type Explanation, stepsOf } from "./Explained.tsx";
 import { words } from "./Try.words.ts";
-import { isIn, useWatch } from "./use-watch.ts";
+import { isIn, type useWatch } from "./use-watch.ts";
 
 interface Tried {
   id: string;
@@ -32,12 +32,17 @@ const TestLink = ({ app }: { app: Tried }) =>
     </p>
   );
 
+type Watch = ReturnType<typeof useWatch>;
+
 export const Try = ({
   app,
+  watch,
   step,
   waits,
 }: {
   app: Tried;
+  /** For the reader's own next sign-in. */
+  watch: Watch;
   /** Its number among the steps of a new app. */
   step?: number | undefined;
   /** Whether trying it is what there is to do now. */
@@ -55,7 +60,7 @@ export const Try = ({
   }
   return (
     <Section title={title}>
-      <Watched app={app} waits={waits} />
+      <Watched app={app} watch={watch} step={step} waits={waits} />
       <TestLink app={app} />
       <details className="quiet-details">
         <summary>{words.other}</summary>
@@ -65,9 +70,19 @@ export const Try = ({
   );
 };
 
-const Watched = ({ app, waits }: { app: Tried; waits: boolean }) => {
+const Watched = ({
+  app,
+  watch,
+  step,
+  waits,
+}: {
+  app: Tried;
+  watch: Watch;
+  step: number | undefined;
+  waits: boolean;
+}) => {
   const { caller } = useOrganization();
-  const { watching, seen, start } = useWatch(app.id);
+  const { watching, seen, start } = watch;
   const about = { app: app.title, self: seen?.person?.id === caller.id };
   const works = seen !== undefined && isIn(seen);
   const stopped = seen?.outcome === "stopped";
@@ -103,7 +118,9 @@ const Watched = ({ app, waits }: { app: Tried; waits: boolean }) => {
             <Steps of={ready(stepsOf(seen, about))} />
           </div>
         )}
-        {seen !== undefined && !works && stopped && <Explained of={seen} onMended={start} />}
+        {seen !== undefined && !works && stopped && (
+          <Explained of={seen} onMended={start} first={step !== undefined} />
+        )}
         {seen !== undefined && !works && !stopped && <Steps of={ready(stepsOf(seen, about))} />}
       </div>
     </div>

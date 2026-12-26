@@ -78,7 +78,7 @@ async function walk(
   const first = await open(page, /^Open Metrics/);
   await expect(first.getByRole("heading", { level: 1 })).toBeVisible();
   await first.close();
-  await expect(page.getByText("an address that it does not have here")).toBeVisible();
+  await expect(page.getByText("Is this a page of Metrics?")).toBeVisible();
   await see("wrong-address");
   await page.getByRole("button", { name: "Allow this address" }).click();
   await expect(page.getByText("Waiting for Metrics to send you to Hallkeep")).toBeVisible();
@@ -307,6 +307,7 @@ test("a host that is taken leaves no app behind", async ({ hallkeep, device: _, 
   await page.getByLabel("Its address").fill("other.example.com");
   await page.getByRole("button", { name: "Add the app" }).click();
   await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText("Status page");
+  await expect(page.getByText("The configuration (Caddyfile)")).toBeVisible();
 });
 
 test("every setting that was made through the API is on the page and stays", async ({

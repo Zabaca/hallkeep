@@ -32,14 +32,28 @@ export const stepsOf = (explanation: Explanation, about: About): Step[] => {
 };
 
 /**
+ * Whether all that is wrong is a page of the app's own that Hallkeep did not know: nobody can be
+ * expected to know it beforehand, so a new app is asked about it.
+ */
+export const asks = (of: Explanation): boolean =>
+  !of.mended &&
+  of.fix?.yours === true &&
+  safeOf(of.fix.requests)?.kind === "address" &&
+  of.compared?.differences.every((one) => one.what === "path" || one.what === "slash_at_end") ===
+    true;
+
+/**
  * What happened when somebody opened an app, or what would: where it stopped, why, and what mends
  * it, as a button when that is safe.
  */
 export const Explained = ({
   of,
   onMended,
+  first = false,
 }: {
   of: Explanation;
+  /** Whether nobody has got in yet, as far as this page knows. */
+  first?: boolean;
   /** After a button of it was pressed. */
   onMended?: (() => void) | undefined;
 }) => {
@@ -48,6 +62,19 @@ export const Explained = ({
   const self = of.person?.id === caller.id;
   const { compared, fix } = of;
   const safe = fix?.yours === true ? safeOf(fix.requests) : undefined;
+  if (first && safe !== undefined && compared !== null && of.app !== null && asks(of)) {
+    return (
+      <div className="stack-tight">
+        <p className="works">{words.question(app)}</p>
+        <p>{words.asked(app)}</p>
+        <Addresses
+          sent={{ label: words.sent(app), address: compared.sent }}
+          allowed={{ label: words.may, address: compared.registered }}
+        />
+        <Fix safe={safe} app={of.app} person={of.person} self={self} onMended={onMended} yes />
+      </div>
+    );
+  }
   return (
     <div className="stack-tight">
       <p className="explained-title">{of.title}</p>
@@ -89,8 +116,11 @@ const Fix = ({
   person,
   self,
   onMended,
+  yes = false,
 }: {
   safe: Safe;
+  /** Whether the button answers a question. */
+  yes?: boolean;
   app: Short;
   person: Explanation["person"];
   self: boolean;
@@ -146,7 +176,7 @@ const Fix = ({
       <p>{words.allowOnly(app.title)}</p>
       <ActionButton
         tone="main"
-        label={words.allow}
+        label={yes ? words.yes : words.allow}
         busyLabel={words.allowing}
         action={async () => {
           // To what is there now, so that nothing that was added meanwhile is lost.

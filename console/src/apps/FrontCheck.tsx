@@ -10,6 +10,7 @@ import { SecretOnce } from "../kit/SecretOnce.tsx";
 import { Values } from "../kit/Values.tsx";
 import { ready } from "../lib/load.ts";
 import { Choice } from "./Choice.tsx";
+import { Folded } from "./Folded.tsx";
 import { words } from "./FrontCheck.words.ts";
 import { heldTo } from "./held-to.ts";
 import { forget, keep, kept } from "./made.ts";
@@ -29,15 +30,19 @@ export const FrontCheck = ({
   read,
   title,
   step,
+  closed,
 }: {
   read: Read<Check>;
   title: string;
   step?: number | undefined;
+  closed: boolean;
 }) => (
   <Section title={step === undefined ? words.title : words.step(step)}>
-    <Loaded of={read.load} what={words.title}>
-      {(check) => <Setup read={read} check={check} title={title} />}
-    </Loaded>
+    <Folded closed={closed}>
+      <Loaded of={read.load} what={words.title}>
+        {(check) => <Setup read={read} check={check} title={title} />}
+      </Loaded>
+    </Folded>
   </Section>
 );
 
@@ -46,18 +51,25 @@ const Setup = ({ read, check, title }: { read: Read<Check>; check: Check; title:
   const organization = useOrganization();
   const app = check.app.id;
   const [proxy, setProxy] = useState(chosenBefore);
-  const [file, setFile] = useState<{ of: ProxyKind; text: string }>();
+  const [file, setFile] = useState<{ of: ProxyKind; text: string | undefined }>();
   const [key, setKey] = useState(() => kept(app, "key"));
   useEffect(() => {
     let wanted = true;
-    proxies[proxy].load().then((text) => {
-      if (wanted) setFile({ of: proxy, text });
-    });
+    proxies[proxy].load().then(
+      (text) => {
+        if (wanted) setFile({ of: proxy, text });
+      },
+      // Gone after an update of Hallkeep, or nobody answered.
+      () => {
+        if (wanted) setFile({ of: proxy, text: undefined });
+      },
+    );
     return () => {
       wanted = false;
     };
   }, [proxy]);
-  const text = file?.of === proxy ? forHost(file.text, check.host) : undefined;
+  const got = file?.of === proxy ? file : undefined;
+  const text = got?.text === undefined ? undefined : forHost(got.text, check.host);
 
   return (
     <div className="stack-tight">
@@ -75,6 +87,7 @@ const Setup = ({ read, check, title }: { read: Read<Check>; check: Check; title:
         }}
         note={words.none}
       />
+      {got !== undefined && text === undefined && <p role="status">{words.noFile}</p>}
       {text !== undefined && (
         <figure className="file">
           <figcaption>

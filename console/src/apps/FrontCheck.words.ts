@@ -10,6 +10,7 @@ export const words = {
     `Let nothing but the proxy reach ${app}: whoever gets to it another way can say who they are.`,
   file: (file: string) => `The configuration (${file})`,
   copy: "configuration",
+  noFile: "The configuration could not be loaded. Load the page again.",
   keyLabel: "proxy key",
   keyName: "Proxy key",
   kept: "Shown only when it was made",

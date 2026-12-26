@@ -42,6 +42,10 @@ export const words = {
   may: "It may use",
   mend: "How to mend it",
   allow: "Allow this address",
+  question: (app: string) => `Almost there. Is this a page of ${app}?`,
+  asked: (app: string) =>
+    `To finish signing you in, ${app} asks to have you sent back to an address that Hallkeep did not know yet.`,
+  yes: "Yes, allow this address",
   allowing: "Allowing…",
   allowOnly: (app: string) =>
     `Only if that address belongs to ${app}. People are sent there with what signs them in.`,
