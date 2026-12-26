@@ -165,10 +165,12 @@ const HELD: &[(&str, Held)] = &[
     ("front_check::front_cookies", Together(&[FRONT_COOKIE])),
     ("front_check::guarded", Together(&[HOST, FRONT_COOKIE])),
     ("invitations::find_invitations", Together(&[INVITATION])),
+    ("invitations::holder", Together(&[INVITATION])),
     ("invitations::join_as_new", After(&[Try::Link])),
+    ("invitations::let_go", After(&[Try::Link])),
     (
         "invitations::take_back",
-        Not("someone who joins and is signed in, and the machine itself"),
+        Not("someone who joins by a link that works, and the machine itself"),
     ),
     ("mail::mail_server_of", Not("the program itself")),
     ("people::create_organization", Not("the machine itself")),

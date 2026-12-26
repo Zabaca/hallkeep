@@ -990,9 +990,9 @@ async fn keep_link(store: &Store, link: [u8; 32], to: &ToRecover, by: Option<Org
     store.link_was_sent(link, to.person, now()).await.unwrap();
 }
 
-/// They belong nowhere, so it opens nothing. Once an organization has them that asks for two, it is one step.
+/// Their mailbox can be somebody else's by now, and nobody can say that it is them.
 #[tokio::test]
-async fn a_link_is_enough_for_someone_only_while_they_belong_nowhere() {
+async fn a_link_opens_nobody_while_they_belong_nowhere() {
     let fixture = Fixture::create().await;
     let (store, database, member) = (&fixture.store, &fixture.database, &fixture.a.member);
     let belongs = async |ended_at: &str| {
@@ -1003,25 +1003,21 @@ async fn a_link_is_enough_for_someone_only_while_they_belong_nowhere() {
         );
         database.run(change).await;
     };
-    let needs = async || {
-        let found = store.recovering(LINK, BROWSER, now()).await.unwrap();
-        found.unwrap().needs
-    };
-    belongs("now()").await;
     let to = store.to_recover(Some("member-a@example.com"), None, JobId::new(), now());
     keep_link(store, LINK, &to.await.unwrap().unwrap(), None).await;
-    assert_eq!(needs().await, None);
-    belongs("NULL").await;
-    assert_eq!(needs().await, Some(RecoveryNeeds::AnAdmin));
-    let with = recover_with(member.person, a_passkey(9));
-    assert_eq!(store.recover(&with, now()).await, Ok(false));
-    belongs("now()").await;
-    assert!(with.keeps_old);
-    assert_eq!(store.recover(&with, now()).await, Ok(true));
-    // Nobody waits unseen beside whoever they were: what was there before is gone, though they chose to
-    // keep it.
-    let left = store.own_means(member.person).await.unwrap().has;
-    assert_eq!((left.passkeys, left.password_since), (1, None));
+    let before = store.own_means(member.person).await.unwrap().has;
+    for (ended_at, needs) in [
+        ("now()", RecoveryNeeds::AnInvitation),
+        ("NULL", RecoveryNeeds::AnAdmin),
+        ("now()", RecoveryNeeds::AnInvitation),
+    ] {
+        belongs(ended_at).await;
+        let found = store.recovering(LINK, BROWSER, now()).await.unwrap();
+        assert_eq!(found.unwrap().needs, Some(needs));
+        let with = recover_with(member.person, a_passkey(9));
+        assert_eq!(store.recover(&with, now()).await, Ok(false));
+    }
+    assert_eq!(store.own_means(member.person).await.unwrap().has, before);
 }
 
 /// The link alone is one step, and their organization asks for two.
