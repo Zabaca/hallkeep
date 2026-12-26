@@ -32,11 +32,12 @@ const COMMON_LENGTH: usize = 5;
 /// What each hash of ours begins with: the library's own numbers, which are those that OWASP names.
 const OURS: &str = "$argon2id$v=19$m=19456,t=2,p=1$";
 /// A hash of a password that nobody knows. Whoever has none is checked against it, which takes as long
-/// as against anyone's.
+/// as against one of ours.
 const NOBODYS: &str = "$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
-/// The most that checking a hash from elsewhere may cost. One that costs more would let whoever
-/// brought it keep the machine busy, and tell by the time it takes that its person is known.
+/// The most that checking a hash from elsewhere may cost. It takes other time than one of ours, so it
+/// has to be done before whoever was wrong is told so, on a small server too. Whoever has one that
+/// costs more comes back by a recovery.
 const MOST_ROUNDS: u32 = 1_500_000;
 const MOST_BCRYPT: u32 = 12;
 const MOST_MEMORY: u32 = 64 * 1024;
@@ -140,7 +141,7 @@ impl Password {
                 let checked = argon2().verify_password(self.plain().as_bytes(), &*hash);
                 // Nobody's is no one's password, whatever is typed.
                 let right = checked.is_ok() && stored.is_some();
-                if stored.is_none_or(|stored| stored.starts_with(OURS)) {
+                if !stored.is_some_and(is_from_elsewhere) {
                     is_ours(right)
                 } else {
                     is_old(right)
@@ -158,6 +159,11 @@ impl Password {
             None => Checked::Unreadable,
         }
     }
+}
+
+/// Whether this is anything but a whole hash of ours. Checking it takes another time than one of ours.
+pub fn is_from_elsewhere(stored: &str) -> bool {
+    !stored.starts_with(OURS) || PasswordHash::new(stored).is_err()
 }
 
 fn argon2() -> Argon2<'static> {
@@ -271,6 +277,21 @@ mod tests {
         let ours = typed(GOOD).hash().unwrap();
         let length = |text: &str| text.split('$').map(str::len).collect::<Vec<_>>();
         assert_eq!(length(&ours), length(NOBODYS));
+        assert!(!is_from_elsewhere(&ours) && !is_from_elsewhere(NOBODYS));
+        // By the clock, and by the fastest of a few, which a busy machine does not make slower.
+        let fastest = |stored: Option<&str>| {
+            let took = (0..8).map(|_| {
+                let began = std::time::Instant::now();
+                assert_eq!(typed("another").check(stored), Checked::Wrong);
+                began.elapsed().as_secs_f64()
+            });
+            took.fold(f64::MAX, f64::min)
+        };
+        let (nobodys, ours) = (fastest(None), fastest(Some(&ours)));
+        assert!(
+            nobodys > ours / 2.0 && ours > nobodys / 2.0,
+            "{nobodys} {ours}"
+        );
     }
 
     /// An accent is one character on one keyboard and two on another.
@@ -298,6 +319,7 @@ mod tests {
         let other = other.hash_password_with_salt(GOOD.as_bytes(), &[7; 16]);
         let other = other.unwrap().to_string();
         for stored in [&django, &bcrypt, &weak, &other] {
+            assert!(is_from_elsewhere(stored), "{stored}");
             let good = typed(GOOD).check(Some(stored));
             assert_eq!(good, Checked::RightAndOld, "{stored}");
             let bad = typed("correct horse battery").check(Some(stored));
@@ -334,7 +356,9 @@ mod tests {
         ] {
             let checked = typed(GOOD).check(Some(stored));
             assert_eq!(checked, Checked::Unreadable, "{stored}");
+            assert!(is_from_elsewhere(stored), "{stored}");
         }
+        assert!(is_from_elsewhere(&format!("{OURS}cut")));
     }
 
     #[test]

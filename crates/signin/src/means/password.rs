@@ -5,11 +5,13 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
-use hallkeep_core::{MeansChange, OwnMeans, SignInRefusal, SignedInBy, Try};
-use hallkeep_keys::{Checked, LONGEST, Password, SHORTEST, Unfit};
+use hallkeep_core::{MeansChange, OwnMeans, PersonId, SignInRefusal, SignedInBy, Try};
+use hallkeep_keys::{LONGEST, Password, SHORTEST, Unfit};
 use serde::Deserialize;
 use time::OffsetDateTime;
+use tokio::time::Instant;
 
+use crate::hashing::BUSY;
 use crate::means::NO_ADDRESS;
 use crate::means::own::{Said, change, fresh, fresh_to_change};
 use crate::pages::{Frame, PasswordPage, SetPasswordPage, Wrong, show, show_as};
@@ -43,11 +45,12 @@ pub struct Typed {
 }
 
 /// An address that nobody has, one whose password is another and one that has none go through the same
-/// steps in the same time, and get the same answer (refusal R13).
+/// steps, and get the same answer at a moment that was set before any of it (refusal R13).
 pub async fn typed<S: Storage>(
     State(app): State<App<S>>,
     Posted(here, asked, typed): Posted<Typed>,
 ) -> Result<Response, Problem> {
+    let came = Instant::now();
     let address = typed.address.trim().to_owned();
     let again = |wrong_address, wrong| PasswordPage {
         frame: Frame::of(&here),
@@ -67,34 +70,27 @@ pub async fn typed<S: Storage>(
     let kept = app.storage.password_of(&address).await;
     let kept = kept.map_err(Problem::stored::<S>)?;
     let password = Password::typed(typed.password);
-    let looked = app.look_at_password(&attempt, password, kept.hash.clone());
-    let looked = looked.await?;
-    let is_right = match looked.checked {
-        Checked::Right | Checked::RightAndOld => true,
-        Checked::Wrong => false,
-        Checked::Unreadable => {
-            tracing::error!(
-                "the hash of a password cannot be read or takes too long to check, so its person cannot sign in with it. They can get back in by a recovery and set another."
-            );
-            false
-        }
-    };
+    let looked = app.is_their_password(&attempt, came, password, kept.person, kept.hash);
+    let (is_right, answer) = looked.await?;
     let Some(person) = kept.person.filter(|_| is_right) else {
         let reference = app.refused(kept.person, SignInRefusal::PasswordWrong);
-        let reference = reference.await?;
-        looked.until_told().await;
+        let reference = Some(reference.await?);
+        answer.is_due().await;
+        if answer.is_cut {
+            return Err(Problem::Told {
+                told: &BUSY,
+                reference,
+            });
+        }
         let wrong = Wrong {
             title: "That address and that password do not go together",
             detail: "Check both and try again. If you are not sure of your password, sign in another way.",
-            reference: Some(reference),
+            reference,
         };
         return show_as(StatusCode::FORBIDDEN, &again(None, Some(wrong)));
     };
+    app.hashing.was_right(here.from);
     app.storage.it_worked(attempt).await;
-    if let (Some(anew), Some(was)) = (&looked.anew, &kept.hash) {
-        let kept = app.storage.hash_password_again(person, was, anew);
-        kept.await.map_err(Problem::stored::<S>)?;
-    }
     app.first_shown(&here, person, SignedInBy::Password, began, &asked)
         .await
 }
@@ -107,11 +103,12 @@ pub enum New {
     Unfit(&'static str),
 }
 
-/// Looks whether a new password may be one, and hashes it. `about` is what others would try first: the
-/// person's name and addresses.
+/// Looks whether a new password of this person may be one, and hashes it. `about` is what others would
+/// try first: their name and addresses.
 pub async fn new_password<S: Storage>(
     app: &App<S>,
     here: &Here,
+    person: PersonId,
     password: String,
     about: &[&str],
 ) -> Result<New, Problem> {
@@ -124,7 +121,7 @@ pub async fn new_password<S: Storage>(
     let password = Password::typed(password);
     let of_the_place = [here.site.title.as_str(), here.site.domain.as_str()];
     Ok(match password.is_fit(&[about, &of_the_place].concat()) {
-        Ok(()) => New::Kept(app.hash_password(here, password).await?),
+        Ok(()) => New::Kept(app.hash_password(here, person, password).await?),
         Err(Unfit::TooShort) => {
             New::Unfit("Use at least 12 characters. A few words in a row are easy to remember.")
         }
@@ -195,7 +192,8 @@ pub async fn set<S: Storage>(
     if !means.has.address {
         return Err(Problem::from(&NO_ADDRESS));
     }
-    let hash = match new_password(&app, &here, typed.password, &about(&means)).await? {
+    let (person, about) = (full.person(), about(&means));
+    let hash = match new_password(&app, &here, person, typed.password, &about).await? {
         New::Kept(hash) => hash,
         New::Unfit(message) => {
             let page = set_as(&here, asked, &means, Some(message));
@@ -204,8 +202,7 @@ pub async fn set<S: Storage>(
     };
     let set_at = change(&app, &full, &MeansChange::SetPassword { hash }).await?;
     // Whoever set it knows it.
-    let (person, by) = (full.person(), SignedInBy::Password);
-    let shown = here.shown(&app, person, by, None, set_at);
+    let shown = here.shown(&app, person, SignedInBy::Password, None, set_at);
     let cookie = shown.await?.map_err(|_| Problem::SignInAgain)?;
     let to = Said::PasswordSet.then_on(&app, &here, &asked).await?;
     Ok(with_cookie(&to, cookie))

@@ -1268,6 +1268,7 @@ fn a_millisecond_among_two_that_are_scattered_would_be_seen() {
 }
 
 /// Refusal R13, by the clock: over 200 tries, nobody can tell an address that is known from another.
+/// Passwords have a test of their own below.
 #[tokio::test]
 async fn no_clock_tells_a_known_address_from_an_unknown_one() {
     const EACH: usize = 100;
@@ -1279,44 +1280,27 @@ async fn no_clock_tells_a_known_address_from_an_unknown_one() {
             "INSERT INTO people (id, name) SELECT md5('p' || n)::uuid, 'Person' FROM generate_series(1, {EACH}) n;
             INSERT INTO person_emails (id, person_id, address, verified_at)
                 SELECT gen_random_uuid(), md5('p' || n)::uuid, 'known' || n || '@example.com', now()
-                FROM generate_series(1, {EACH}) n;
-            INSERT INTO passwords (person_id, hash)
-                SELECT md5('p' || n)::uuid, hash FROM passwords, generate_series(1, {EACH}) n"
+                FROM generate_series(1, {EACH}) n"
         ))
         .await;
-    // A wrong password is answered after a second, so ten of each wait that out together.
-    let password = Some(("password", "not their password"));
-    for (path, more, at_once) in [
-        ("/sign-in/password", password, 10),
-        ("/sign-in/code", None, 1),
-        ("/recover", None, 1),
-    ] {
+    for path in ["/sign-in/code", "/recover"] {
         let mut took = [Vec::new(), Vec::new()];
-        for round in 0..EACH / at_once {
+        for n in 1..=EACH {
             // What was asked before is counted by network, and is not what is measured.
             place.run("DELETE FROM tries").await;
-            let mut both = JoinSet::new();
-            for each in 0..2 * at_once {
-                let (n, at) = (round * at_once + each / 2 + 1, each % 2);
+            for turn in 0..2 {
+                // They take turns in going first.
+                let at = (n + turn) % 2;
                 let who = ["known", "nobody"][at];
                 let mut browser = place.server.browser();
                 let form = browser.get(path).await.form_token();
-                both.spawn(async move {
-                    // The two of a pair never meet on their way, and take turns in going first.
-                    let first = (n + at) % 2 == 0;
-                    sleep(Duration::from_millis(if first { 0 } else { 40 })).await;
-                    let address = format!("{who}{n}@example.com");
-                    let mut sent = vec![("address", address.as_str())];
-                    sent.extend(more);
-                    let began = Instant::now();
-                    let page = browser.send_in(path, &form, &sent).await;
-                    let took = began.elapsed().as_secs_f64();
-                    assert!(page.status == 303 || page.status == 403, "{}", page.body);
-                    (at, took)
-                });
-            }
-            for (at, time) in both.join_all().await {
-                took[at].push(time);
+                let address = format!("{who}{n}@example.com");
+                let began = Instant::now();
+                let page = browser
+                    .send_in(path, &form, &[("address", address.as_str())])
+                    .await;
+                took[at].push(began.elapsed().as_secs_f64());
+                assert_eq!(page.status, 303, "{}", page.body);
             }
         }
         let sure = differ(&took[0], &took[1]);
@@ -1391,4 +1375,251 @@ async fn whoever_recovers_is_told_which_keys_go() {
         "SELECT string_agg(actor_name || ' ' || (details -> 'agent' ->> 'name'), ', ' ORDER BY id)
         FROM audit_log WHERE kind = 'key_ended' AND organization_id IS NOT NULL";
     assert_eq!(place.value(log).await, "Kim Aziz deploy, Kim Aziz backup");
+}
+
+/// What came with someone from another login server.
+const ELSEWHERE: &str = "correct horse battery staple";
+/// Its hash as authentik keeps it, with as many rounds as Django 5.2 makes.
+const AUTHENTIKS: &str =
+    "pbkdf2_sha256$1000000$Jm2sQ0dVbT7xYp4cRk9LwA$LCIqolhHUvuyW9ecXmNkmXeMiTXI+sttKJPOtTUlcnk=";
+
+impl Place {
+    /// So many people of each kind, by whose hash they have: `ours1@example.com`, `authentik1` and
+    /// `bcrypt1`. Nobody has `nobody1`.
+    async fn people_from_everywhere(&self, each: usize) {
+        let bcrypt = bcrypt::hash(ELSEWHERE, 12).unwrap();
+        let ours = self.value("SELECT hash FROM passwords").await;
+        for (kind, hash) in [
+            ("ours", ours.as_str()),
+            ("authentik", AUTHENTIKS),
+            ("bcrypt", &bcrypt),
+        ] {
+            self.run(&format!(
+                "INSERT INTO people (id, name)
+                    SELECT md5('{kind}' || n)::uuid, 'Person' FROM generate_series(1, {each}) n;
+                INSERT INTO person_emails (id, person_id, address, verified_at)
+                    SELECT gen_random_uuid(), md5('{kind}' || n)::uuid, '{kind}' || n || '@example.com', now()
+                    FROM generate_series(1, {each}) n;
+                INSERT INTO passwords (person_id, hash)
+                    SELECT md5('{kind}' || n)::uuid, '{hash}' FROM generate_series(1, {each}) n;
+                INSERT INTO memberships (id, organization_id, person_id, name, address)
+                    SELECT gen_random_uuid(), id, md5('{kind}' || n)::uuid, 'Person', '{kind}' || n || '@example.com'
+                    FROM organizations, generate_series(1, {each}) n"
+            ))
+            .await;
+        }
+    }
+
+    /// Someone in a network of their own, with the form that they fill in.
+    async fn at_the_form(&self, network: &str) -> (Browser, String) {
+        let mut browser = self.server.browser().with("x-forwarded-for", network);
+        let form = browser.get("/sign-in/password").await.form_token();
+        (browser, form)
+    }
+}
+
+const KINDS: [&str; 4] = ["nobody", "ours", "authentik", "bcrypt"];
+
+/// Refusal R13, by the clock, for people who came from another login server and have not signed in here
+/// yet. Alone and ten at once, how long the answer takes says nothing of whose hash was looked at.
+#[tokio::test]
+async fn no_clock_tells_where_a_hash_came_from() {
+    let mut place = Place::with_a_password().await;
+    place.rules(ONE_STEP).await;
+    place.server.start_behind_a_proxy();
+    place.people_from_everywhere(16).await;
+    for (rounds, at_once) in [(16, 1), (6, 10)] {
+        let mut took = [const { Vec::new() }; 4];
+        for round in 1..=rounds {
+            place.run("DELETE FROM tries").await;
+            let mut all = JoinSet::new();
+            for turn in 0..KINDS.len() {
+                // None of them is always the first.
+                let kind = (turn + round) % KINDS.len();
+                let network = format!("192.0.2.{}", 1 + kind);
+                for n in 0..at_once {
+                    let (mut browser, form) = place.at_the_form(&network).await;
+                    let address = format!("{}{}@example.com", KINDS[kind], round + n);
+                    all.spawn(async move {
+                        let sent = [
+                            ("address", address.as_str()),
+                            ("password", "not their password"),
+                        ];
+                        let began = Instant::now();
+                        let page = browser.send_in("/sign-in/password", &form, &sent).await;
+                        let took = began.elapsed().as_secs_f64();
+                        assert_eq!(page.status, 403, "{address}: {}", page.body);
+                        (kind, took)
+                    });
+                }
+            }
+            for (kind, time) in all.join_all().await {
+                took[kind].push(time);
+            }
+        }
+        for one in &mut took {
+            one.sort_by(f64::total_cmp);
+        }
+        for (kind, one) in KINDS.iter().zip(&took).skip(1) {
+            let sure = differ(&took[0], one);
+            println!(
+                "{at_once} at once, {kind}: {sure:.2} standard deviations from nobody, {:.3} s and {:.3} s in the middle",
+                one[one.len() / 2],
+                took[0][took[0].len() / 2]
+            );
+            assert!(sure < 4.0, "{at_once} at once, {kind}: {sure} {took:?}");
+        }
+    }
+    // Or all of them could be answered at that moment with nothing looked at.
+    place.run("DELETE FROM tries").await;
+    for kind in &KINDS[1..] {
+        let typed = if *kind == "ours" { PASSWORD } else { ELSEWHERE };
+        let address = format!("{kind}1@example.com");
+        let (mut browser, form) = place.at_the_form("192.0.2.9").await;
+        let began = Instant::now();
+        let sent = [("address", address.as_str()), ("password", typed)];
+        let page = browser.send_in("/sign-in/password", &form, &sent).await;
+        assert_eq!(page.onward(), "/", "{kind}");
+        assert!(began.elapsed() < Duration::from_secs(1), "{kind}");
+        let hash = format!("SELECT hash FROM passwords WHERE person_id = md5('{kind}1')::uuid");
+        assert!(
+            place
+                .value(&hash)
+                .await
+                .starts_with("$argon2id$v=19$m=19456,t=2,p=1$")
+        );
+    }
+}
+
+/// The same for whoever asks beside them. Someone tries many addresses, and signs in as themselves from
+/// the same place: hashes that take long hold up nobody, so that says nothing either.
+#[tokio::test]
+async fn a_hash_from_elsewhere_holds_up_nobody() {
+    const BESIDE: usize = 40;
+    let mut place = Place::with_a_password().await;
+    place.rules(ONE_STEP).await;
+    place.server.start_behind_a_proxy();
+    place.people_from_everywhere(BESIDE).await;
+    // The fastest of a few, which a busy machine does not make slower.
+    let mut fastest = [f64::MAX; 2];
+    for _ in 0..3 {
+        for (at, kind) in ["nobody", "bcrypt"].into_iter().enumerate() {
+            place.run("DELETE FROM tries").await;
+            let (browser, form) = place.at_the_form("192.0.2.1").await;
+            let mut beside = JoinSet::new();
+            for n in 1..=BESIDE {
+                let (mut browser, form) = (browser.clone(), form.clone());
+                let address = format!("{kind}{n}@example.com");
+                beside.spawn(async move {
+                    let sent = [
+                        ("address", address.as_str()),
+                        ("password", "not their password"),
+                    ];
+                    browser.send_in("/sign-in/password", &form, &sent).await
+                });
+            }
+            let (mut robin, form) = place.at_the_form("192.0.2.1").await;
+            sleep(Duration::from_millis(60)).await;
+            let began = Instant::now();
+            let sent = [("address", ROBIN), ("password", PASSWORD)];
+            let page = robin.send_in("/sign-in/password", &form, &sent).await;
+            fastest[at] = began.elapsed().as_secs_f64().min(fastest[at]);
+            assert_eq!(page.onward(), "/");
+            // Until all of them are answered, and none is looked at any more.
+            beside.join_all().await;
+        }
+    }
+    println!(
+        "beside nobody {:.3} s, beside slow hashes {:.3} s",
+        fastest[0], fastest[1]
+    );
+    assert!(fastest[1] < 2.0 * fastest[0] + 0.1, "{fastest:?}");
+}
+
+/// An organization has come from another login server, and all its people come at nine.
+#[tokio::test]
+async fn an_office_with_hashes_from_elsewhere_gets_in_at_once() {
+    const PEOPLE: usize = 12;
+    let place = Place::with_a_password().await;
+    place.rules(ONE_STEP).await;
+    place.people_from_everywhere(PEOPLE).await;
+    let mut all = JoinSet::new();
+    for n in 1..=PEOPLE {
+        let mut browser = place.server.browser();
+        all.spawn(async move {
+            let address = format!("authentik{n}@example.com");
+            password(&mut browser, &address, ELSEWHERE).await.status
+        });
+    }
+    assert_eq!(all.join_all().await, vec![303; PEOPLE]);
+}
+
+/// Whoever is in goes before those who are not yet, but not without end.
+#[tokio::test]
+async fn one_member_who_never_stops_changing_their_password_keeps_nobody_out() {
+    let place = Place::with_a_password().await;
+    place.rules(ONE_STEP).await;
+    place.kim().await;
+    let mut kim = place.server.browser();
+    password(&mut kim, KIM, PASSWORD).await.onward();
+    let mut flood = JoinSet::new();
+    let form = kim.get("/ways-in/password").await.form_token();
+    let latest = std::sync::Arc::new(std::sync::Mutex::new(kim));
+    for one in 0..200 {
+        let (latest, form) = (latest.clone(), form.clone());
+        flood.spawn(async move {
+            for n in 0.. {
+                let mut kim = latest.lock().unwrap().clone();
+                let new = format!("nine blue kites {one} {n}");
+                let sent = [("password", new.as_str())];
+                if kim.send_in("/ways-in/password", &form, &sent).await.status == 303 {
+                    *latest.lock().unwrap() = kim;
+                }
+            }
+        });
+    }
+    sleep(Duration::from_secs(2)).await;
+    let began = Instant::now();
+    let page = password(&mut place.server.browser(), ROBIN, PASSWORD).await;
+    let took = began.elapsed();
+    flood.abort_all();
+    assert_eq!(page.status, 303, "after {took:?}: {}", page.body);
+    assert!(took < Duration::from_secs(3), "{took:?}");
+    // They are counted, and those that were good count as well.
+    let counted =
+        "SELECT counted FROM tries WHERE kind = 'password_set' ORDER BY counted DESC LIMIT 1";
+    assert!(place.value(counted).await.parse::<i32>().unwrap() >= 10);
+}
+
+/// A link is good until it was used, and what it is used for costs a hash.
+#[tokio::test]
+async fn a_recovery_link_hashes_only_so_many_passwords() {
+    let place = Place::with_a_password().await;
+    place.rules(ONE_STEP).await;
+    let mut browser = place.server.browser();
+    browser
+        .fill_in("/recover", &[("address", ROBIN)])
+        .await
+        .onward();
+    let link = recovery_link_in(&place.letter(ROBIN, 0).await);
+    let path = format!("{link}/password");
+    let form = browser.get(&path).await.form_token();
+    // As if ten were hashed already, and the link not used for any.
+    let attempt = |n: u32| {
+        let mut browser = browser.clone();
+        let (path, form) = (path.clone(), form.clone());
+        async move {
+            let new = format!("eight red kites {n}");
+            let sent = [("password", new.as_str()), ("old", "keep")];
+            browser.send_in(&path, &form, &sent).await.status
+        }
+    };
+    let mut all = JoinSet::new();
+    for n in 0..30 {
+        all.spawn(attempt(n));
+    }
+    let answers = all.join_all().await;
+    let count = |status| answers.iter().filter(|one| **one == status).count();
+    assert_eq!(count(303), 1, "{answers:?}");
+    assert_eq!(count(429), 20, "{answers:?}");
 }

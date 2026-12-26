@@ -748,6 +748,7 @@ async fn use_up(store: &Store, from: CameFrom) {
         Try::SecondStep,
         Try::RecoveryCode,
         Try::RecoveryAsked,
+        Try::PasswordSet,
     ] {
         let attempt = Attempt {
             what,

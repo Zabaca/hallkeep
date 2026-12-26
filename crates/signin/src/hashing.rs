@@ -2,20 +2,31 @@
 //!
 //! Hashing takes long on purpose, so it is the cheapest way there is to keep Hallkeep busy. What waits
 //! for it stands in a line, in which a browser that knows its person goes before all others, and the
-//! networks of the others take turns. So whoever sends thousands waits behind themselves, and someone
-//! elsewhere is next.
+//! others take turns by network. So whoever sends thousands waits behind themselves, and someone
+//! elsewhere is next. Of one person there is one hash at a time, whichever page it is for.
+//!
+//! How long an answer takes tells nothing of what was looked at (refusal R13), and that takes three
+//! things:
+//!
+//! - Every try makes one hash of our own kind, also for nobody and for someone whose hash came from
+//!   elsewhere. So those who wait behind it wait as long whoever it was about.
+//! - A hash from elsewhere costs what whoever made it chose. It is looked at after that, in a line of
+//!   its own, where it holds up nobody else.
+//! - Whatever is not right is said to be so at a moment that is set when the try comes, by how many
+//!   came before it from there. What was not looked at by then gets the same answer, and is looked at
+//!   all the same: the next try finds a hash of our own.
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use axum::http::StatusCode;
-use hallkeep_core::{Attempt, CameFrom, Means};
-use hallkeep_keys::{Checked, Password};
-use tokio::sync::oneshot;
+use hallkeep_core::{Attempt, CameFrom, PersonId, Try};
+use hallkeep_keys::{Checked, LibraryFailed, Password, is_from_elsewhere};
+use tokio::sync::{OwnedMutexGuard, oneshot};
 use tokio::task::spawn_blocking;
-use tokio::time::{Instant, sleep_until, timeout};
+use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 
 use crate::problem::{Problem, Told};
 use crate::site::Here;
@@ -23,29 +34,59 @@ use crate::{App, Storage};
 
 /// How long someone waits for their turn before they are told that it is too much.
 const PATIENCE: Duration = Duration::from_secs(10);
+/// The same of a hash from elsewhere, for which nobody waits that long.
+const LONG_PATIENCE: Duration = Duration::from_secs(60);
 /// How many wait at most. The last one gives way to one that is before it.
 const MOST: usize = 2000;
-/// A password that was wrong is said to be so no sooner than this after it was looked at. A hash that
-/// came from elsewhere takes another time than ours, which would tell that its person exists. The
-/// slowest that is taken is done by then.
-const SOONEST: Duration = Duration::from_secs(1);
 
-const BUSY: Told = Told {
+/// A password that was not right is said to be so this long after it came.
+const SOONEST: Duration = Duration::from_secs(1);
+/// And no sooner than this after the one before it from the same network. The slowest hash that is
+/// taken is looked at in less, also with one processor.
+const EACH: Duration = Duration::from_millis(500);
+/// Nobody waits longer than this for an answer. Those who come when so many are before them are told
+/// that there are too many, whatever they typed.
+const LATEST: Duration = Duration::from_secs(10);
+/// The end of the time in which a hash from elsewhere is waited for comes this long before the answer,
+/// for the refusal to be written down.
+const TO_WRITE: Duration = Duration::from_millis(200);
+/// How many networks are remembered before those are forgotten that nobody waits in.
+const MANY: usize = 10_000;
+
+pub const BUSY: Told = Told {
     status: StatusCode::SERVICE_UNAVAILABLE,
     code: "passwords_busy",
     title: "Too many people are signing in at once",
-    detail: "Nothing is wrong with your password, and it was not looked at yet. Try again in a minute, or use your passkey.",
+    detail: "Hallkeep cannot say yet whether your password is right. Try again in a minute, or use your passkey.",
 };
 
+/// Whose turn it is. Persons go before networks, and those of a kind take turns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Who {
+    /// In a browser that knows them, or changing what is theirs.
+    Person(PersonId),
+    Network(Option<IpAddr>),
+}
+
 #[derive(Clone)]
-pub struct Hashing(Arc<Inner>);
+pub struct Hashing {
+    ours: Places,
+    /// For hashes that came from elsewhere.
+    elsewhere: Places,
+    /// When the last one from each network is told that it was not right.
+    answers: Arc<Mutex<HashMap<Option<IpAddr>, Instant>>>,
+}
+
+/// A line, and the few that work at once.
+#[derive(Clone)]
+struct Places(Arc<Inner>);
 
 struct Inner {
     at_once: usize,
     line: Mutex<Line>,
 }
 
-/// Whether they are a stranger, the turn of their network, and the order in which they came.
+/// Whether they are a stranger, their turn among those like them, and the order in which they came.
 type Place = (bool, u64, u64);
 
 #[derive(Default)]
@@ -54,9 +95,11 @@ struct Line {
     came: u64,
     /// The turn that is had now.
     now: u64,
-    /// The last turn that each network has taken.
-    taken: HashMap<(bool, Option<IpAddr>), u64>,
+    /// The last turn that each has taken.
+    taken: HashMap<Who, u64>,
     waiting: BTreeMap<Place, oneshot::Sender<Turn>>,
+    /// Held by the one hash that each person has under way or in the line.
+    persons: HashMap<PersonId, Weak<tokio::sync::Mutex<()>>>,
 }
 
 /// One of the few that work now. The next one's turn comes when this is dropped.
@@ -100,40 +143,46 @@ fn network(from: Option<CameFrom>) -> Option<IpAddr> {
     })
 }
 
-impl Hashing {
-    /// Four at once take 76 MiB, and an office of 500 is through in a few seconds.
-    pub fn new() -> Self {
-        let threads = std::thread::available_parallelism().map_or(2, usize::from);
-        Self::with(threads.clamp(1, 4))
-    }
-
-    fn with(at_once: usize) -> Self {
+impl Places {
+    fn new(at_once: usize) -> Self {
         Self(Arc::new(Inner {
             at_once,
             line: Mutex::default(),
         }))
     }
 
+    /// Waits until nothing else is hashed for them. A network waits for nobody here.
+    async fn alone(&self, who: Who) -> Option<OwnedMutexGuard<()>> {
+        let Who::Person(person) = who else {
+            return None;
+        };
+        let own = {
+            let persons = &mut self.0.lock().persons;
+            let there = persons.get(&person).and_then(Weak::upgrade);
+            there.unwrap_or_else(|| {
+                persons.retain(|_, own| own.strong_count() > 0);
+                let own = Arc::default();
+                persons.insert(person, Arc::downgrade(&own));
+                own
+            })
+        };
+        Some(own.lock_owned().await)
+    }
+
     /// None when it does not come in time, or too many are before them.
-    async fn turn(
-        &self,
-        is_known: bool,
-        from: Option<CameFrom>,
-        patience: Duration,
-    ) -> Option<Turn> {
+    async fn turn(&self, who: Who, patience: Duration) -> Option<Turn> {
         let wait = {
             let mut line = self.0.lock();
             if line.working < self.0.at_once {
                 line.working += 1;
                 return Some(Turn(Some(self.0.clone())));
             }
-            let (is_stranger, now) = (!is_known, line.now);
-            let taken = line.taken.entry((is_stranger, network(from)));
-            let taken = taken.or_insert(now);
+            let now = line.now;
+            let taken = line.taken.entry(who).or_insert(now);
             *taken = (*taken).max(now) + 1;
             let turn = *taken;
             line.came += 1;
-            let place = (is_stranger, turn, line.came);
+            let place = (matches!(who, Who::Network(_)), turn, line.came);
             let (give, wait) = oneshot::channel();
             line.waiting.insert(place, give);
             if line.waiting.len() > MOST {
@@ -148,70 +197,167 @@ impl Hashing {
     /// has left, and only then is it the next one's turn.
     async fn work<T: Send + 'static>(
         &self,
-        is_known: bool,
-        from: Option<CameFrom>,
+        who: Who,
+        patience: Duration,
         work: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T, Problem> {
-        let turn = self.turn(is_known, from, PATIENCE).await;
-        let turn = turn.ok_or(Problem::Told {
-            told: &BUSY,
-            reference: None,
-        })?;
+        let until = Instant::now() + patience;
+        let busy = || Problem::from(&BUSY);
+        let alone = timeout_at(until, self.alone(who)).await;
+        let alone = alone.map_err(|_| busy())?;
+        let turn = self.turn(who, until.duration_since(Instant::now())).await;
+        let turn = turn.ok_or_else(busy)?;
         let done = spawn_blocking(move || {
             let done = work();
-            drop(turn);
+            drop((turn, alone));
             done
         });
         done.await.map_err(Problem::failed)
     }
 }
 
-/// What came of looking at a password.
-pub struct Looked {
-    pub checked: Checked,
-    /// A hash to keep in place of the one that was there, when that was from elsewhere.
-    pub anew: Option<String>,
-    began: Instant,
+/// When someone whose password was not right is told so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Answer {
+    at: Instant,
+    /// Whether so many came before it from there that nobody is told more than that.
+    pub is_cut: bool,
 }
 
-impl Looked {
-    /// Waits until whoever was wrong may be told so, in no one's way.
-    pub async fn until_told(&self) {
-        sleep_until(self.began + SOONEST).await;
+impl Answer {
+    /// Waits for it, in no one's way.
+    pub async fn is_due(&self) {
+        sleep_until(self.at).await;
+    }
+}
+
+impl Hashing {
+    /// Four at once take 76 MiB, and an office of 500 is through in a few seconds.
+    pub fn new() -> Self {
+        let threads = std::thread::available_parallelism().map_or(2, usize::from);
+        Self {
+            ours: Places::new(threads.clamp(1, 4)),
+            elsewhere: Places::new((threads / 2).clamp(1, 2)),
+            answers: Arc::default(),
+        }
+    }
+
+    fn answers(&self) -> MutexGuard<'_, HashMap<Option<IpAddr>, Instant>> {
+        self.answers.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Sets the moment for a try that came now. It depends on nothing but the others from there.
+    pub fn answer(&self, from: Option<CameFrom>, came: Instant) -> Answer {
+        let mut answers = self.answers();
+        if answers.len() >= MANY {
+            answers.retain(|_, last| *last > came);
+        }
+        let last = answers.entry(network(from)).or_insert(came);
+        let latest = came + LATEST;
+        let at = (*last + EACH).max(came + SOONEST).min(latest);
+        *last = at;
+        Answer {
+            at,
+            is_cut: at == latest,
+        }
+    }
+
+    /// One of them was right, so those who come after it do not wait for it.
+    pub fn was_right(&self, from: Option<CameFrom>) {
+        if let Some(last) = self.answers().get_mut(&network(from)) {
+            *last = last.checked_sub(EACH).unwrap_or(*last);
+        }
     }
 }
 
 impl<S: Storage> App<S> {
-    /// Holds a password against a hash. The try has to be counted before.
-    pub async fn look_at_password(
+    /// Whether this is the password of that person, and when to say so if it is not. The try came at
+    /// `came`, and has to be counted before.
+    pub async fn is_their_password(
         &self,
         attempt: &Attempt<'_>,
+        came: Instant,
         password: Password,
+        person: Option<PersonId>,
         hash: Option<String>,
-    ) -> Result<Looked, Problem> {
-        let known = Means::is_known_there(&self.storage, attempt);
+    ) -> Result<(bool, Answer), Problem> {
+        let known = self.storage.who_is_known_there(attempt);
         let known = known.await.map_err(Problem::stored::<S>)?;
-        let look = move || {
-            let began = Instant::now();
-            let checked = password.check(hash.as_deref());
-            let anew = match checked {
-                Checked::RightAndOld => password.hash().ok(),
-                Checked::Wrong | Checked::Right | Checked::Unreadable => None,
-            };
-            Looked {
-                checked,
-                anew,
-                began,
-            }
+        let who = known.map_or(Who::Network(network(attempt.from)), Who::Person);
+        let password = Arc::new(password);
+        let (ours, elsewhere) = match hash {
+            Some(hash) if is_from_elsewhere(&hash) => (None, Some(hash)),
+            ours => (ours, None),
         };
-        self.hashing.work(known, attempt.from, look).await
+        let look = {
+            let password = password.clone();
+            move || password.check(ours.as_deref())
+        };
+        // Not before, so that those who wait in the line are due in the order in which they stand there.
+        let answer = self.hashing.answer(attempt.from, came);
+        let checked = self.hashing.ours.work(who, PATIENCE, look).await?;
+        let Some((person, hash)) = person.zip(elsewhere) else {
+            return Ok((checked == Checked::Right, answer));
+        };
+        // Apart, so that it goes on when the answer is given.
+        let looking = tokio::spawn(self.clone().look_elsewhere(who, password, person, hash));
+        match timeout_at(answer.at - TO_WRITE, looking).await {
+            Ok(looked) => Ok((looked.map_err(Problem::failed)?, answer)),
+            Err(_) => {
+                tracing::warn!(
+                    "a password whose hash came from elsewhere was not looked at in time, so its person was turned away. It is looked at now, and their next try is not held up by it."
+                );
+                Ok((false, answer))
+            }
+        }
     }
 
-    /// The hash of a new password, for someone who has shown who they are.
-    pub async fn hash_password(&self, here: &Here, password: Password) -> Result<String, Problem> {
-        let hash = move || password.hash();
-        let hash = self.hashing.work(true, here.from, hash).await?;
-        hash.map_err(Problem::failed)
+    async fn look_elsewhere(
+        self,
+        who: Who,
+        password: Arc<Password>,
+        person: PersonId,
+        hash: String,
+    ) -> bool {
+        let was = hash.clone();
+        let look = move || {
+            let checked = password.check(Some(&hash));
+            let is_right = checked == Checked::RightAndOld;
+            (checked, is_right.then(|| password.hash()))
+        };
+        let looked = self.hashing.elsewhere.work(who, LONG_PATIENCE, look).await;
+        let Ok((checked, anew)) = looked else {
+            return false;
+        };
+        if checked == Checked::Unreadable {
+            tracing::error!(
+                "the hash of a password cannot be read or takes too long to check, so its person cannot sign in with it. They can get back in by a recovery and set another."
+            );
+        }
+        if let Some(Ok(anew)) = &anew {
+            let kept = self.storage.hash_password_again(person, &was, anew).await;
+            // They are right all the same, and it is made anew the next time.
+            if let Err(error) = kept {
+                tracing::warn!("a password keeps its hash from elsewhere: {error}");
+            }
+        }
+        checked == Checked::RightAndOld
+    }
+
+    /// The hash of a new password, for someone who has shown who they are. Each is counted, whatever
+    /// becomes of it: they are work that no wrong password holds back.
+    pub async fn hash_password(
+        &self,
+        here: &Here,
+        person: PersonId,
+        password: Password,
+    ) -> Result<String, Problem> {
+        let id = person.as_uuid();
+        let attempt = here.attempt(Try::PasswordSet, Some(id.as_bytes()));
+        self.may_try(attempt).await?;
+        let hash = move || -> Result<String, LibraryFailed> { password.hash() };
+        let hash = self.hashing.ours.work(Who::Person(person), PATIENCE, hash);
+        hash.await?.map_err(Problem::failed)
     }
 }
 
@@ -229,17 +375,24 @@ mod tests {
         Some(CameFrom(IpAddr::V4(Ipv4Addr::new(192, 0, 2, last))))
     }
 
+    fn at(last: u8) -> Who {
+        Who::Network(network(from(last)))
+    }
+
+    fn known() -> Who {
+        Who::Person(PersonId::new())
+    }
+
     /// Waits in the line, and says its name when its turn has come.
     async fn waits(
-        hashing: &Hashing,
+        places: &Places,
         order: &Arc<Mutex<Vec<String>>>,
         name: String,
-        is_known: bool,
-        network: u8,
+        who: Who,
     ) -> JoinHandle<()> {
-        let (hashing, order) = (hashing.clone(), order.clone());
+        let (places, order) = (places.clone(), order.clone());
         let waiting = tokio::spawn(async move {
-            let turn = hashing.turn(is_known, from(network), LONG).await;
+            let turn = places.turn(who, LONG).await;
             if turn.is_some() {
                 order.lock().unwrap().push(name);
             }
@@ -251,16 +404,16 @@ mod tests {
 
     #[tokio::test]
     async fn one_who_sends_thousands_waits_behind_themselves() {
-        let hashing = Hashing::with(1);
+        let places = Places::new(1);
         let order = Arc::default();
-        let first = hashing.turn(false, from(1), LONG).await.unwrap();
+        let first = places.turn(at(1), LONG).await.unwrap();
         let mut all = Vec::new();
-        for at in 0..50 {
-            let name = format!("flood {at}");
-            all.push(waits(&hashing, &order, name, false, 1).await);
+        for n in 0..50 {
+            let name = format!("flood {n}");
+            all.push(waits(&places, &order, name, at(1)).await);
         }
-        all.push(waits(&hashing, &order, "another".to_owned(), false, 2).await);
-        all.push(waits(&hashing, &order, "known".to_owned(), true, 1).await);
+        all.push(waits(&places, &order, "another".to_owned(), at(2)).await);
+        all.push(waits(&places, &order, "known".to_owned(), known()).await);
         drop(first);
         for one in all {
             one.await.unwrap();
@@ -268,39 +421,39 @@ mod tests {
         let order = order.lock().unwrap();
         assert_eq!(order[..4], ["known", "flood 0", "another", "flood 1"]);
         assert_eq!(order.len(), 52);
-        let line = hashing.0.lock();
+        let line = places.0.lock();
         assert!(line.working == 0 && line.taken.is_empty() && line.waiting.is_empty());
     }
 
     #[tokio::test]
     async fn whoever_left_costs_nobody_their_turn() {
-        let hashing = Hashing::with(1);
-        let first = hashing.turn(false, from(1), LONG).await.unwrap();
+        let places = Places::new(1);
+        let first = places.turn(at(1), LONG).await.unwrap();
         let order = Arc::default();
-        let gone = waits(&hashing, &order, "gone".to_owned(), false, 1).await;
-        let late = hashing.turn(false, from(2), Duration::from_millis(1)).await;
+        let gone = waits(&places, &order, "gone".to_owned(), at(1)).await;
+        let late = places.turn(at(2), Duration::from_millis(1)).await;
         assert!(late.is_none());
-        let stays = waits(&hashing, &order, "stays".to_owned(), false, 3).await;
+        let stays = waits(&places, &order, "stays".to_owned(), at(3)).await;
         gone.abort();
         assert!(gone.await.is_err());
         drop(first);
         stays.await.unwrap();
         assert_eq!(*order.lock().unwrap(), ["stays"]);
-        assert!(hashing.turn(false, None, LONG).await.is_some());
+        assert!(places.turn(Who::Network(None), LONG).await.is_some());
     }
 
     #[tokio::test]
     async fn the_line_has_an_end_and_someone_known_still_gets_in_it() {
-        let hashing = Hashing::with(1);
-        let first = hashing.turn(false, from(1), LONG).await.unwrap();
+        let places = Places::new(1);
+        let first = places.turn(at(1), LONG).await.unwrap();
         let order = Arc::default();
         let mut flood = Vec::new();
-        for at in 0..MOST {
-            flood.push(waits(&hashing, &order, format!("{at}"), false, 1).await);
+        for n in 0..MOST {
+            flood.push(waits(&places, &order, format!("{n}"), at(1)).await);
         }
-        assert!(hashing.turn(false, from(1), LONG).await.is_none());
-        let known = waits(&hashing, &order, "known".to_owned(), true, 1).await;
-        assert_eq!(hashing.0.lock().waiting.len(), MOST);
+        assert!(places.turn(at(1), LONG).await.is_none());
+        let known = waits(&places, &order, "known".to_owned(), known()).await;
+        assert_eq!(places.0.lock().waiting.len(), MOST);
         drop(first);
         known.await.unwrap();
         assert_eq!(order.lock().unwrap()[0], "known");
@@ -308,16 +461,85 @@ mod tests {
 
     #[tokio::test]
     async fn no_more_work_at_once_than_there_are_places() {
-        let hashing = Hashing::with(2);
-        let (one, two) = tokio::join!(
-            hashing.turn(false, None, LONG),
-            hashing.turn(false, None, LONG)
-        );
+        let places = Places::new(2);
+        let (one, two) = tokio::join!(places.turn(at(1), LONG), places.turn(at(1), LONG));
         let short = Duration::from_millis(1);
-        assert!(hashing.turn(true, None, short).await.is_none());
+        assert!(places.turn(known(), short).await.is_none());
         drop(one);
-        assert!(hashing.turn(false, None, short).await.is_some());
+        assert!(places.turn(at(1), short).await.is_some());
         drop(two);
+    }
+
+    /// Someone who never stops changing their password would otherwise go before everyone who signs in.
+    #[tokio::test]
+    async fn of_one_person_there_is_one_at_a_time() {
+        let places = Places::new(2);
+        let (me, busy) = (known(), Arc::new(Mutex::new((0, 0))));
+        let mut all = Vec::new();
+        for _ in 0..20 {
+            let (places, busy) = (places.clone(), busy.clone());
+            all.push(tokio::spawn(async move {
+                let count = busy.clone();
+                let work = move || {
+                    let mut count = count.lock().unwrap();
+                    count.0 += 1;
+                    count.1 = count.1.max(count.0);
+                    drop(count);
+                    std::thread::sleep(Duration::from_millis(5));
+                };
+                places.work(me, LONG, work).await.unwrap();
+                busy.lock().unwrap().0 -= 1;
+            }));
+        }
+        for _ in 0..5 {
+            yield_now().await;
+        }
+        // The other place is free all the time.
+        assert_eq!(places.0.lock().working, 1);
+        assert!(places.0.lock().waiting.is_empty());
+        let other = places.turn(at(1), Duration::ZERO).await;
+        assert!(other.is_some());
+        drop(other);
+        for one in all {
+            one.await.unwrap();
+        }
+        assert_eq!(places.0.lock().working, 0);
+        places.work(known(), LONG, || ()).await.unwrap();
+        assert_eq!(places.0.lock().persons.len(), 1);
+    }
+
+    /// Refusal R13: nothing of what was looked at is in it, since it is set before.
+    #[test]
+    fn an_answer_is_due_by_how_many_came_before_it_from_there() {
+        let (hashing, now) = (Hashing::new(), Instant::now());
+        let due = |from, came| {
+            let answer = hashing.answer(from, now + came);
+            (answer.at - now, answer.is_cut)
+        };
+        let ms = Duration::from_millis;
+        assert_eq!(due(from(1), ms(0)), (ms(1000), false));
+        for n in 1..18 {
+            assert_eq!(due(from(1), ms(0)), (ms(1000 + 500 * n), false));
+        }
+        for _ in 0..50 {
+            assert_eq!(due(from(1), ms(0)), (LATEST, true));
+        }
+        assert_eq!(due(from(1), ms(100)), (LATEST + ms(100), true));
+        // Nobody elsewhere waits for that.
+        assert_eq!(due(from(2), ms(0)), (ms(1000), false));
+        assert_eq!(due(None, ms(0)), (ms(1000), false));
+        // Whoever was right leaves room, and what is over is over.
+        assert_eq!(due(from(2), ms(100)), (ms(1500), false));
+        hashing.was_right(from(2));
+        assert_eq!(due(from(2), ms(200)), (ms(1500), false));
+        assert_eq!(due(from(2), ms(5000)), (ms(6000), false));
+        // Those that nobody waits in are forgotten, so that no stranger fills the memory.
+        for n in 0..u32::try_from(MANY).unwrap() {
+            let from = CameFrom(IpAddr::V4(Ipv4Addr::from(n)));
+            hashing.answer(Some(from), now + LONG);
+        }
+        hashing.answer(from(3), now + 2 * LONG);
+        assert_eq!(hashing.answers().len(), 1);
     }
 
     #[test]

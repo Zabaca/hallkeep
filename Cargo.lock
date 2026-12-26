@@ -1317,6 +1317,7 @@ dependencies = [
  "aws-lc-rs",
  "axum",
  "base64 0.23.1",
+ "bcrypt",
  "clap",
  "hallkeep-api",
  "hallkeep-cli",

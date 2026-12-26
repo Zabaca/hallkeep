@@ -121,6 +121,16 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# Hashing takes as long in a test as it does for people, or a test of how long it takes says nothing.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+[profile.dev.package.bcrypt]
+opt-level = 3
+[profile.dev.package.blowfish]
+opt-level = 3
+
 # Unwinding is what keeps one bad request from ending the program. `main.rs` refuses to compile
 # without it.
 [profile.release]

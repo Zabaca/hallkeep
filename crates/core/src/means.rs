@@ -582,12 +582,12 @@ pub enum Changed {
 
 /// What `signin` needs of the database for them.
 pub trait Means: Storage {
-    /// Whether whoever this try is about signed in before in the browser that it comes from. Those go
+    /// Whom this try is about, when they signed in before in the browser that it comes from. Those go
     /// first where people wait for their password to be looked at.
-    fn is_known_there(
+    fn who_is_known_there(
         &self,
         attempt: &Attempt<'_>,
-    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Option<PersonId>, Self::Error>> + Send;
 
     /// The password of whoever has this address. The same work whether anyone does.
     fn password_of(

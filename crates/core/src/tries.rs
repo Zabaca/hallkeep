@@ -22,7 +22,7 @@ pub struct CameFrom(pub IpAddr);
 pub struct ConnectedFrom(pub IpAddr);
 
 /// What is tried. What only leaves something behind (a passkey asked for, a sign-in begun, the page
-/// about access, a code sent) never "works": it is counted each time. A failure at one holds back
+/// about access, a code sent, a password set) never "works": it is counted each time. A failure at one holds back
 /// nothing else, so nobody loses their passkey to a stranger who guesses passwords.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Try {
@@ -51,6 +51,9 @@ pub enum Try {
     /// Asking for a recovery link. It is a letter as [`Try::EmailCodeSent`] is, and counted by itself:
     /// whoever has used up somebody's codes has not taken their way back.
     RecoveryAsked,
+    /// Setting a password. Whoever does has shown who they are, so it is counted for the work: hashing
+    /// costs the most of all that a member can ask for.
+    PasswordSet,
 
     // 15
     ProxyKey,
@@ -73,6 +76,7 @@ impl Try {
             Self::SecondStep => "second_step",
             Self::RecoveryCode => "recovery_code",
             Self::RecoveryAsked => "recovery_asked",
+            Self::PasswordSet => "password_set",
             Self::ProxyKey => "proxy_key",
         }
     }
@@ -184,6 +188,8 @@ impl Try {
             // would shut out the person. A password is long, so is a recovery code, and of a code by
             // email each has its own few tries.
             Self::Password | Self::EmailCode | Self::RecoveryCode => guessed,
+            // As many for whoever changes theirs as for whoever guesses it.
+            Self::PasswordSet => guessed,
         }
     }
 
@@ -197,6 +203,7 @@ impl Try {
                 | Self::SecondStep
                 | Self::RecoveryCode
                 | Self::RecoveryAsked
+                | Self::PasswordSet
         )
     }
 }
@@ -270,6 +277,7 @@ mod tests {
             Try::SecondStep,
             Try::RecoveryCode,
             Try::RecoveryAsked,
+            Try::PasswordSet,
             Try::ProxyKey,
         ];
         let mut names = all.map(Try::as_str);

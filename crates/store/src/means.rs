@@ -31,8 +31,8 @@ fn nobody() -> PersonId {
 }
 
 impl Means for Store {
-    async fn is_known_there(&self, attempt: &Attempt<'_>) -> Result<bool> {
-        Ok(self.known_there(attempt).await?.is_some())
+    async fn who_is_known_there(&self, attempt: &Attempt<'_>) -> Result<Option<PersonId>> {
+        self.known_there(attempt).await
     }
 
     async fn password_of(&self, address: &str) -> Result<KeptPassword> {

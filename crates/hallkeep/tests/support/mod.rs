@@ -119,6 +119,14 @@ impl Server {
         self.start_again();
     }
 
+    /// Starts again, and believes this machine about where a request comes from.
+    pub fn start_behind_a_proxy(&mut self) {
+        self.stop();
+        self.settings
+            .push(("HALLKEEP_PROXIES", "127.0.0.1".to_owned()));
+        self.start_again();
+    }
+
     async fn start_with(settings: Vec<(&'static str, String)>) -> Self {
         let database = TestDatabase::create().await;
         let mut server = Self {
