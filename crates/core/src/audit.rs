@@ -286,6 +286,8 @@ pub enum Event {
     RecoveryCodesRemoved {
         why: CodesGone,
     },
+    /// They joined another organization, so every session of theirs ended but the one they did it in.
+    SignedOutElsewhere,
     /// Whoever started it does not see the link.
     RecoveryStarted {
         member: Named<MembershipId>,
@@ -514,6 +516,7 @@ impl Event {
             | Self::SecondStepRemoved
             | Self::RecoveryCodesMade
             | Self::RecoveryCodesRemoved { .. }
+            | Self::SignedOutElsewhere
             // 13
             | Self::InvitationEnded { .. }
             | Self::AddressTakenBack { .. }
@@ -624,6 +627,7 @@ impl Event {
         "second_step_removed",
         "recovery_codes_made",
         "recovery_codes_removed",
+        "signed_out_elsewhere",
         "recovery_started",
         "recovered",
         // 13
@@ -1025,6 +1029,10 @@ mod tests {
                 json!({ "kind": "recovery_codes_removed", "why": "joined" }),
             ),
             (
+                Event::SignedOutElsewhere,
+                json!({ "kind": "signed_out_elsewhere" }),
+            ),
+            (
                 Event::RecoveryStarted {
                     member: member.clone(),
                 },
@@ -1253,6 +1261,7 @@ mod tests {
             ("second_step_removed", json!({})),
             ("recovery_codes_made", json!({})),
             ("recovery_codes_removed", json!({ "why": "recovered" })),
+            ("signed_out_elsewhere", json!({})),
             (
                 "invitation_ended",
                 json!({ "invitation": id, "address": "a@example.com" }),

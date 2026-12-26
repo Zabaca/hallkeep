@@ -133,6 +133,9 @@ async function withMore(hallkeep: Hallkeep): Promise<string> {
     FROM passkeys`;
   await db`INSERT INTO passwords (person_id, hash, changed_at)
     SELECT DISTINCT person_id, 'none', now() - interval '1 day' FROM passkeys`;
+  await db`INSERT INTO sessions (id, person_id, cookie_hash, expires_at)
+    SELECT gen_random_uuid(), person_id, pg_catalog.sha256('elsewhere'::bytea), expires_at
+    FROM sessions`;
   return linkIn(made);
 }
 
@@ -150,6 +153,7 @@ test("whoever joins ticks what is theirs, and reads what stops working", async (
   const password = page.getByRole("checkbox", { name: /^The password/ });
   const address = page.getByRole("checkbox", { name: /^robin@example.com/ });
   for (const box of [laptop, password, address]) await expect(box).not.toBeChecked();
+  await expect(page.getByText("On your other devices you sign in again.")).toBeVisible();
   await password.check();
   await page.getByRole("button", { name: "Join as Robin Vega" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("This stops working");

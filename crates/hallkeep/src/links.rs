@@ -241,14 +241,19 @@ pub async fn vouch(
     }
 }
 
-/// For programs: whose address it is, or was, whether it counts as theirs now, and whether that is new.
+/// For programs: whose address it is, or was, whether it counts as theirs now, and whether that is new. And
+/// when they had said that it is not theirs, if they did.
 fn as_json(address: &str, one: &Holder, counts: bool, changed: bool) -> String {
-    let said = json!({
+    let mut said = json!({
         "address": address,
         "person": { "name": one.name, "organizations": one.organizations },
         "counts": counts,
         "changed": changed,
     });
+    if let (Some(at), Some(said)) = (one.gave_it_up_at, said.as_object_mut()) {
+        let at = at.format(&Rfc3339).unwrap_or_default();
+        said.insert("gave_it_up_at".to_owned(), json!(at));
+    }
     format!("{said:#}")
 }
 

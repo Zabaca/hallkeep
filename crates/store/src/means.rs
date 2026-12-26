@@ -888,8 +888,8 @@ impl Tx<AsPerson> {
         })
     }
 
-    /// Takes away what somebody who joins an organization did not say is theirs, behind [`hold`]. Whoever is
-    /// in or halfway in as them is out, but for the session it is done in.
+    /// Takes away what somebody who joins an organization did not say is theirs, behind [`hold`]. Their other
+    /// sessions are ended before.
     pub(crate) async fn lose(
         mut self,
         lost: &[&Opens],
@@ -912,9 +912,6 @@ impl Tx<AsPerson> {
                     self.gives_no_more(address, now).await?;
                 }
             }
-        }
-        if !lost.is_empty() {
-            self.end_other_sessions(Some(session), now).await?;
         }
         Ok(self)
     }
@@ -1250,35 +1247,50 @@ impl Tx<AsPerson> {
 
     /// Whoever got in with what was taken away is out, and so is whoever is halfway in, by a link or with
     /// a second step that they began. `but` is the session it was done in, or the one that took its place
-    /// since.
+    /// since. Gives whether one was still open.
     pub(crate) async fn end_other_sessions(
         &mut self,
         but: Option<SessionId>,
         now: OffsetDateTime,
-    ) -> Result<()> {
-        sqlx::query("UPDATE people SET means_taken_at = $2 WHERE id = $1")
-            .bind(self.person())
-            .bind(now)
-            .execute(self.connection())
-            .await?;
+    ) -> Result<bool> {
+        // One that waited for another change began before it, and does not make up for it.
+        sqlx::query(
+            "UPDATE people SET means_taken_at = greatest(means_taken_at, $2) WHERE id = $1",
+        )
+        .bind(self.person())
+        .bind(now)
+        .execute(self.connection())
+        .await?;
         self.end_recovery_links(now).await?;
         self.forget_begun_steps().await?;
         let but = match but {
             Some(id) => self.last_session(id).await?,
             None => None,
         };
-        sqlx::query(
+        let were_open: Vec<bool> = sqlx::query_scalar(
             "UPDATE sessions SET revoked_at = $3 WHERE id IN (
                 SELECT id FROM sessions
                 WHERE person_id = $1 AND revoked_at IS NULL AND id IS DISTINCT FROM $2
-                ORDER BY id FOR UPDATE)",
+                ORDER BY id FOR UPDATE)
+            RETURNING expires_at > $3",
         )
         .bind(self.person())
         .bind(but.map(SessionId::as_uuid))
         .bind(now)
-        .execute(self.connection())
+        .fetch_all(self.connection())
         .await?;
-        Ok(())
+        Ok(were_open.contains(&true))
+    }
+
+    /// Whether they are signed in anywhere but in this session.
+    pub(crate) async fn signed_in_elsewhere(&mut self, session: SessionId) -> Result<bool> {
+        let is_open = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM sessions WHERE person_id = $1 AND id <> $2
+                AND revoked_at IS NULL AND expires_at > now())",
+        )
+        .bind(self.person())
+        .bind(session.as_uuid());
+        Ok(is_open.fetch_one(self.connection()).await?)
     }
 
     /// How a recovery with this link came about. Without a link, one that is about to be sent.

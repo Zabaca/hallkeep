@@ -86,6 +86,8 @@ Browser tests go through each path, wrong turns included. A timing test over 200
 - *An address of somebody who belongs nowhere,* which a member shows by a code on `/ways-in`, still counts as taken. `hallkeep vouch` moves it.
 - *The first signing key is made inside an open transaction,* a moment after setup (`rotate_keys_of`). If the program gets no processor for five seconds, twice in a row, Postgres ends both tries, and the next is a minute later. Until then `/oauth/token` answers 503 and no letter goes out. Seen once in 16 runs on a Mac at a load of 77, with the program held back and Postgres at 0.3 of a processor. It belongs to ticket 03, and nothing was changed there.
 - *In a flood from 3000 networks* people with a hash from elsewhere hardly get in by password. A passkey, a code and a recovery work.
+- *A sign-in that begins while something is being taken away can still get in.* The moment that `still_counts` goes by is read before the change waits for a connection and for the lock on the person. Somebody who types the old password in that wait, and whose hash is looked at before the change is saved, has shown it "later" than the change. It takes the old password and a try within that wait: milliseconds usually, longer on a busy server. To close it a sign-in has to carry which state of the person's ways in it was read from, and not when. Found by reading, not shown by a test.
+- *Whoever changes their password when Hallkeep is too busy* can be told so after it was changed. A session that rests on the password alone is over then, and they sign in with the new one.
 - *The clocks of the copies have to agree* to the second, or a sign-in right after a password was changed is asked for again.
 - *Somebody new at an organization that takes only codes by email* makes a passkey to join, and then shows their address by a code, though the letter with the link would have been enough. The page of the invitation says so.
 - *A passkey of an address that the installation had before* works nowhere now, so it is not asked about. If whoever runs it goes back to that address, it works again.
@@ -106,8 +108,25 @@ Its own commits begin with 80d7af0, the merge of `13-people` at abe4567 into d97
 - *A code by mail shows an address to be somebody's that an organization shows of them,* on `/ways-in` and on the page of their apps, for each that does not count yet. To show it is to give it. Where an organization takes a password or a code, someone without an address is led there first (`SetUp::Address`). The page that asks to join says nothing of it any more: it asks one thing.
 - *Whatever takes an address away ends what came of it* (`take_back`): the recovery links that wait, codes that are on their way, what was begun, and all sessions but the one that joins. So `hallkeep vouch --take-back` signs them out.
 - *Whoever joins another organization is asked about all that lets somebody in as them.* An admin of theirs can have got in as them: by a letter that they passed on, by the mailbox, by an address that has gone over since. Three such ways were found one after the other, so it does not matter any more how something came about. What counts is what this person has just shown, and what else lets somebody in as them (`WaysIn::besides` in `core`). Never asked about: the passkey that they used, which the proof of the session names (`session_proofs.passkey_id`); the password, when they typed it; the digits or a recovery code, when they typed those; and the address that was invited. Everything else is a row of its own: every other passkey with its name, when it was made and last used, the password, the second step, every other address that counts. Nothing is ticked.
-- *What is not ticked stops working in the same change,* with all that came in by it: other sessions, links and codes on their way, and what was begun. It is in every organization. Before that a short page says "This stops working", with "Go on" and "Back".
-- *An address that was given up* counts again by a code, on `/ways-in`. Without a mail server it takes `hallkeep vouch`, and the short page says so. `vouch` then says when the person gave the address up and that only they can say it is theirs after all, and does nothing without `--yes`. They are not in the way of somebody else who has the address (`person_emails.given_up_at`).
+- *What is not ticked stops working in the same change,* with the links and codes that are on their way to an address that goes. It is in every organization. Before that a short page says "This stops working", with "Go on" and "Back".
+- *Joining ends every other session of theirs,* whatever they tick. An admin who got in as them can have removed what they used, and then nothing is left to ask about. The page says "On your other devices you sign in again." where there is another session, and their log has `signed_out_elsewhere`. All that was begun as them ends with it:
+
+  | Begun before they join | What refuses it |
+  |---|---|
+  | A sign-in that waits for its second step, or whose answer is under way | `still_counts` in `start_session` and `start_session_after`: it was shown before `means_taken_at` |
+  | Showing something more in another session | `open_session` in `step_up`, and `still_counts` before it |
+  | A recovery link, also one whose page is open | `end_recovery_links`; `recover` looks for it again behind the lock |
+  | A recovery that an admin started and whose letter is not made yet | nothing: the link goes to their own address, and an admin's word is judged again in `recover` |
+  | A second step that was begun | `forget_begun_steps` |
+  | A code to sign in, sent to an address that they do not keep | `take_back` uses it up, and `person_at` finds nobody there when it is typed |
+  | The same, to one that they keep | nothing: whoever types it reads that mailbox now, and they said that it is theirs |
+  | A code to show an address, a passkey that is being added, any change on `/ways-in` | `fresh_to_change`: the session is over. `change_means` looks again behind the lock |
+  | Joining somewhere else, or here, in another session | `as_shown`; behind the lock `is_by`, which finds the session over |
+  | An app's sign-in that waits for an answer | `last_session` in `start_app_session` |
+  | An app's code that was given out and not used, and what the app holds by that session | `sign_in_is_over` |
+  | An app that outlasts signing out | goes on, in the organization in which it was opened, and opens no other |
+
+- *An address that was given up* counts again by a code, on `/ways-in`. Without a mail server it takes `hallkeep vouch`, and the short page says so. `vouch` then says when the person gave the address up and that only they can say it is theirs after all, and does nothing without `--yes`. With `--json` it is `gave_it_up_at`. They are not in the way of somebody else who has the address (`person_emails.given_up_at`).
 - *Recovery codes that stop working are in the log* as `recovery_codes_removed`, with the reason: they joined an organization, came back by a recovery, or removed the second step. Like all about a person's own sign-in it is in their own entries and in no organization's. No page shows those yet.
 - *What is new since the page was shown* is not on the form, so nothing is done and the page is shown again. The store looks behind the lock on the person.
 - *Whoever has one passkey, signed in with it and has nothing else* is asked nothing: a page with one button.
@@ -127,8 +146,9 @@ Its own commits begin with 80d7af0, the merge of `13-people` at abe4567 into d97
 - *What they showed is what this sign-in rests on,* and nothing older from the same session: somebody else can have used the browser before.
 - *A code by mail names no address,* so whoever signed in with one is asked about each, but the one that was invited.
 - *A second step is a row,* though it opens nothing alone. Whoever holds it gets in as them beside a mailed link or a password, which is what an admin who reads a mailbox lacks. The recovery codes go with it. They are a row by themselves only when they were made another time than the app whose digits were typed: whoever set the app up saw the codes of that moment, and new ones are seen by whoever asks for them.
-- *Keys are no row.* A key of a person or of an agent opens the organization in which it was made and no other, so it does not open the one that they join. *Nor are sessions:* each began with something that is asked about or was just shown, and all others end as soon as one thing is not ticked. *Nor addresses that do not count,* by which nobody gets in.
+- *Keys are no row.* A key of a person or of an agent opens the organization in which it was made and no other, so it does not open the one that they join. *Nor are sessions:* nobody could tell theirs from another's by a browser and a time, so all the others end. *Nor addresses that do not count,* by which nobody gets in.
 - *A row for a passkey has its name, when it was made and when it was last used,* and not the device: Hallkeep keeps nothing that tells it.
+- *What was taken away stays so* when a change that began earlier is saved later: `means_taken_at` never goes back.
 - *Recoveries do not wait for the 200 letters a day of an organization,* though they count among them: nobody stays out because many were invited.
 - *Someone who owns or helps to run an organization* goes to the console after joining, which says nothing of their address. The page of their apps does.
 - *A mailbox changes hands,* such as reception@, and does not say who had it before. So whoever left and has only the mailbox comes back as somebody new, and apps do not know them from before. A link by mail with their second step still opens who they were: the step is theirs and not the mailbox's. So does a code by mail with their password. A code alone begins a session that joins nothing and changes nothing.
@@ -149,11 +169,13 @@ Its own commits begin with 80d7af0, the merge of `13-people` at abe4567 into d97
   | Somebody whose address was another's | which of the two they are | 101 | 71 |
   | | "I am new here" | 143 | 88 |
   | A member with one address joins a second organization | the page that joins, 1 row | 219 | 59 |
-  | | what stops working | none | 36 |
+  | | what stops working | none | 25 |
   | | their apps, with two addresses to show | 158 | 63 |
   | The same, invited at the address that they have | the page that joins, no rows | 79 | 31 |
   | Three other addresses, and a password typed just before | the page that joins, 3 rows | 261 | 76 |
-  | | what stops working, all of it, with a passkey to make | 212 | 72 |
+  | | what stops working, all of it, with a passkey to make | 212 | 61 |
+
+  Eight words more on the page that joins where somebody is signed in on another device. Those two of what stops working are counted from the text, not walked again.
 
 - *Grafana 13.4.1 and an address that went over:* it refuses the new person with "User sync failed" until an admin there has removed the old one, and then lets them in. The same run shows it, and `examples/grafana/README.md` says it.
 - Grafana in containers, by `scripts/test-containers grafana.spec.ts` on a Mac: the owner of another organization is invited, joins, shows the address by a code, and Grafana has that address. *Not run on Linux,* where the test finds the machine at the gateway of the network.

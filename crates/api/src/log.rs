@@ -561,6 +561,10 @@ fn did(event: &Event) -> String {
             };
             format!("lost their recovery codes, because they {why}")
         }
+        Event::SignedOutElsewhere => {
+            "was signed out on their other devices, because they joined another organization"
+                .to_owned()
+        }
         Event::RecoveryStarted { member } => format!("started a recovery for {}", member.name),
         Event::Recovered => "came back by a recovery".to_owned(),
         // 13

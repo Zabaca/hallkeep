@@ -8,6 +8,7 @@ mod support;
 #[path = "../src/mail/test_server.rs"]
 mod test_server;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use hallkeep_core::{PersonId, Sessions, SignedInBy};
@@ -16,7 +17,7 @@ use serde_json::json;
 use support::{Browser, ISSUER, Page, Passkey, SESSION, Server, altered, link_in, run};
 use test_server::{Answers, HANGS_UP, Security, TestServer};
 use time::OffsetDateTime;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep};
 
@@ -1739,26 +1740,40 @@ async fn an_office_with_hashes_from_elsewhere_gets_in_at_once() {
     assert!(all.iter().all(|(status, _)| *status == 303), "{all:?}");
 }
 
-/// Whoever is in goes before those who are not yet, but not without end.
+/// Of two changes from one browser at once, the later one ends the session that the other has begun. Their
+/// answers can come the other way round, and with the cookie of the first nobody could go on.
+async fn keep_if_it_works(latest: &Mutex<Browser>, mut one: Browser) {
+    let mut latest = latest.lock().await;
+    loop {
+        match one.get("/ways-in").await.status {
+            200 => break *latest = one,
+            503 => sleep(Duration::from_millis(20)).await,
+            _ => break,
+        }
+    }
+}
+
+/// Whoever is in goes before those who are not yet, but not without end. They are in with a passkey: a
+/// session that rests on the password alone is over with the first change whose answer is lost in the
+/// crowd, and all the others are turned away before they are counted.
 #[tokio::test]
 async fn one_member_who_never_stops_changing_their_password_keeps_nobody_out() {
-    let place = Place::alone().await;
+    let mut place = Place::alone().await;
     place.rules(ONE_STEP).await;
     place.kim().await;
-    let mut kim = place.server.browser();
-    password(&mut kim, KIM, PASSWORD).await.onward();
     let mut flood = JoinSet::new();
-    let form = kim.get("/ways-in/password").await.form_token();
-    let latest = std::sync::Arc::new(std::sync::Mutex::new(kim));
+    let form = place.browser.get("/ways-in/password").await.form_token();
+    let latest = Arc::new(Mutex::new(place.browser.clone()));
     for one in 0..200 {
         let (latest, form) = (latest.clone(), form.clone());
         flood.spawn(async move {
             for n in 0.. {
-                let mut kim = latest.lock().unwrap().clone();
+                let mut one_of_them = latest.lock().await.clone();
                 let new = format!("nine blue kites {one} {n}");
                 let sent = [("password", new.as_str())];
-                if kim.send_in("/ways-in/password", &form, &sent).await.status == 303 {
-                    *latest.lock().unwrap() = kim;
+                let set = one_of_them.send_in("/ways-in/password", &form, &sent);
+                if set.await.status == 303 {
+                    keep_if_it_works(&latest, one_of_them).await;
                 }
             }
         });
@@ -1776,7 +1791,7 @@ async fn one_member_who_never_stops_changing_their_password_keeps_nobody_out() {
         sleep(Duration::from_millis(100)).await;
     }
     // Who waits without end is told after ten seconds that there are too many.
-    let page = password(&mut place.server.browser(), ROBIN, PASSWORD).await;
+    let page = password(&mut place.server.browser(), KIM, PASSWORD).await;
     flood.abort_all();
     assert_eq!(page.status, 303, "{}", page.body);
 }

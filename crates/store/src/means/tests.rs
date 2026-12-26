@@ -703,13 +703,18 @@ async fn what_was_shown_before_something_was_taken_away_signs_nobody_in() {
         .await;
     let own = own.unwrap().unwrap();
     let by = decide_fully_signed_in(store, person, own, now()).await;
-    let shown_at = now();
+    // Apart, because the clock can say the same twice, and what is shown in that very moment counts.
+    let shown_at = now() - Duration::milliseconds(1);
+    let began = shown_at - Duration::milliseconds(1);
     let change = MeansChange::SetPassword {
         hash: "new".to_owned(),
     };
     let by = by.unwrap().unwrap();
-    let done = store.change_means(&by, &change, now()).await;
-    assert_eq!(done, Ok(Changed::Done));
+    // The second began before the first and had to wait for it.
+    for at in [now(), began] {
+        let done = store.change_means(&by, &change, at).await;
+        assert_eq!(done, Ok(Changed::Done));
+    }
     for (by, why) in ways {
         let start = store.start_session(person, by, [71; 32], shown_at).await;
         assert_eq!(start, Ok(Err(why)));

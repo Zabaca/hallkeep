@@ -345,9 +345,13 @@ impl Invitations for Store {
             if needs_passkey && passkey.is_none() {
                 return Ok((tx, Accepted::NeedsPasskey));
             }
-            // Whoever else has it would get into this organization too.
+            // Whoever else has it would get into this organization too. So would whoever is signed in as
+            // them, and what they got in with can be gone by now.
             let lost = joins.lost(keeps);
-            let own = tx.as_person(person).await?;
+            let mut own = tx.as_person(person).await?;
+            if own.end_other_sessions(Some(by.session()), now).await? {
+                own.record(None, None, &Event::SignedOutElsewhere).await?;
+            }
             let mut own = own.lose(&lost, by.session(), now).await?;
             if let Some(passkey) = passkey.filter(|_| needs_passkey) {
                 own.add_own_passkey(passkey, now).await?;
@@ -1191,6 +1195,10 @@ impl Tx<InOrganization> {
             has: own.has().await?,
             rules,
             belongs_to: own.belongs_to().await?,
+            signed_in_elsewhere: match by {
+                Some(by) => own.signed_in_elsewhere(by.session()).await?,
+                None => false,
+            },
         };
         Ok((own.in_organization(organization).await?, joins))
     }
@@ -1509,9 +1517,10 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 mod tests {
     use hallkeep_core::Means;
     use hallkeep_core::{
-        Doing, Job, Jobs, JustShown, LETTERS_IN_A_DAY, Letter, Mailing, Management, Met, NewJob,
-        NewKey, Organizations, Proven, SecondStep, Sessions, SignIns, SignedInBy, Whose, Work,
-        decide_fully_signed_in, decide_inside, decide_key,
+        Changed, Decision, Doing, Job, Jobs, JustShown, LETTERS_IN_A_DAY, Letter, Mailing,
+        Management, MeansChange, Met, NewJob, NewKey, Organizations, Proven, SecondStep, Sessions,
+        SignIns, SignedInBy, Whose, Work, decide_access, decide_fully_signed_in, decide_inside,
+        decide_key,
     };
     use sqlx::{AssertSqlSafe, Executor};
     use std::sync::Arc;
@@ -3265,6 +3274,159 @@ mod tests {
             fixture.database.value(log).await,
             "recovery_codes_removed joined, passkey_removed"
         );
+    }
+
+    /// What somebody got in with can be gone by the time that they join, and then nothing asks about it. So
+    /// all that was begun as them is over, though they say that all of it is theirs.
+    #[tokio::test]
+    async fn nothing_that_was_begun_goes_on_once_they_join() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by = inside(store, b, &b.admin).await;
+        invite(store, &by, &new("work@example.com", hash(1))).await;
+        let person = a.member.person;
+        let id = person.as_uuid();
+        let start = async |cookie| {
+            let started = store.start_session(person, SignedInBy::Passkey, hash(cookie), now());
+            started.await.unwrap().unwrap()
+        };
+        let shown_before = now();
+        let (here, elsewhere) = (start(90).await, start(91).await);
+        let member = async |session| {
+            let member = decide_fully_signed_in(store, person, session, now()).await;
+            member.unwrap()
+        };
+        let begin = MeansChange::BeginTotp {
+            id: Uuid::now_v7(),
+            sealed: vec![1],
+        };
+        let there = member(elsewhere).await.unwrap();
+        let begun = store.change_means(&there, &begin, now()).await;
+        assert_eq!(begun, Ok(Changed::Done));
+        let link = format!(
+            "DELETE FROM recovery_links WHERE person_id = '{id}';
+            INSERT INTO recovery_links (person_id, token_hash, expires_at)
+            VALUES ('{id}', pg_catalog.sha256('link'::bytea), now() + interval '1 hour')"
+        );
+        fixture.database.run(link).await;
+        let open = format!(
+            "SELECT concat_ws(' ',
+                (SELECT count(*) FROM sessions WHERE person_id = '{id}' AND revoked_at IS NULL
+                    AND id <> '{}'),
+                (SELECT count(*) FROM second_steps WHERE person_id = '{id}' AND confirmed_at IS NULL
+                    AND kind = 'totp' AND session_id IS NOT NULL),
+                (SELECT count(*) FROM recovery_links WHERE person_id = '{id}' AND used_at IS NULL),
+                (SELECT count(*) FROM audit_log WHERE person_id = '{id}'
+                    AND kind = 'signed_out_elsewhere'))",
+            here.as_uuid()
+        );
+        let open = async || fixture.database.value(&*open).await;
+        // The one of the fixture is open as well.
+        assert_eq!(open().await, "2 1 1 0");
+
+        let joins = async |link, session| {
+            let member = member(session).await.unwrap();
+            let joins = asked(store, link, &member).await;
+            let keeps = ticks(&joins, |_| true);
+            let joined = store.join(link, &member, &keeps, None, now()).await;
+            assert_eq!(joined, Ok(Accepted::Joined));
+            joins.signed_in_elsewhere
+        };
+        assert!(joins(hash(1), here).await);
+        assert_eq!(open().await, "0 0 0 1");
+        assert_eq!(store.session(hash(91), now()).await, Ok(None));
+        assert!(store.session(hash(90), now()).await.unwrap().is_some());
+        // Nor does it open an app, or take on anything more.
+        assert!(member(elsewhere).await.is_err());
+        let app = decide_access(store, person, a.app, None, elsewhere, now()).await;
+        assert!(!matches!(app.unwrap(), Decision::Granted(_)));
+        let digits = Proven::SecondStep(SecondStep::Totp);
+        let more = store.step_up(person, elsewhere, digits, hash(92), now());
+        assert_eq!(more.await, Ok(None));
+        // Whoever was halfway in stays out, whatever they showed.
+        for by in [
+            SignedInBy::Passkey,
+            SignedInBy::Password,
+            SignedInBy::EmailCode,
+        ] {
+            let late = store.start_session(person, by, hash(93), shown_before);
+            assert!(late.await.unwrap().is_err(), "{by:?}");
+        }
+        let late = store.step_up(person, here, digits, hash(94), shown_before);
+        assert_eq!(late.await, Ok(None));
+
+        // Where nobody is signed in elsewhere there is nothing to tell. One that ran out is none.
+        let ends = format!(
+            "UPDATE memberships SET ended_at = now() WHERE person_id = '{id}'
+                AND organization_id = '{}';
+            INSERT INTO sessions (id, person_id, cookie_hash, expires_at)
+                VALUES (uuidv7(), '{id}', pg_catalog.sha256('over'::bytea), now() - interval '1 hour')",
+            b.organization
+        );
+        fixture.database.run(ends).await;
+        invite(store, &by, &new("work@example.com", hash(3))).await;
+        assert!(!joins(hash(3), here).await);
+        assert_eq!(open().await, "0 0 0 1");
+    }
+
+    /// A session goes on for days, and what was shown at its beginning says nothing of who is there now.
+    #[tokio::test]
+    async fn what_was_shown_before_this_sign_in_is_asked_about() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by = inside(store, b, &b.admin).await;
+        invite(store, &by, &new("work@example.com", hash(1))).await;
+        let person = a.member.person;
+        let set = format!(
+            "DELETE FROM passwords WHERE person_id = '{0}';
+            INSERT INTO passwords VALUES ('{0}', 'hash', '2026-05-01')",
+            person.as_uuid()
+        );
+        fixture.database.run(set).await;
+        let before = now() - Duration::hours(9);
+        let session = store.start_session(person, SignedInBy::Password, hash(90), before);
+        let session = session.await.unwrap().unwrap();
+        let passkey = Proven::SignIn(SignedInBy::Passkey);
+        let session = store.step_up(person, session, passkey, hash(91), now());
+        let session = session.await.unwrap().unwrap();
+        let member = decide_fully_signed_in(store, person, session, now()).await;
+        let joins = asked(store, hash(1), &member.unwrap().unwrap()).await;
+        let is_password = |one: &Opens| matches!(one, Opens::Password { .. });
+        assert!(joins.opens.iter().any(is_password), "{joins:?}");
+    }
+
+    /// Between the look and the lock they say that the address is not theirs. Whoever vouches has not read
+    /// that, so it does not count yet.
+    #[tokio::test]
+    async fn the_operators_word_does_not_count_when_they_give_the_address_up_meanwhile() {
+        let fixture = Fixture::create().await;
+        let store = &fixture.store;
+        let person = fixture.a.member.person.as_uuid();
+        let prepare = format!(
+            "INSERT INTO person_emails (id, person_id, address, given)
+            VALUES (uuidv7(), '{person}', 'robin@example.com', true)"
+        );
+        fixture.database.run(prepare).await;
+        let mut other = fixture.database.superuser().await;
+        let hold = format!("BEGIN; SELECT pg_advisory_xact_lock(hashtextextended('{person}', 0))");
+        other.execute(AssertSqlSafe(hold)).await.unwrap();
+        let vouches = store.vouch("robin@example.com", None, true, now());
+        let gives_up = async {
+            fixture.database.until_one_waits().await;
+            let sql = "UPDATE person_emails SET given = false, given_up_at = now()
+                WHERE address = 'robin@example.com'; COMMIT";
+            other.execute(sql).await.unwrap();
+        };
+        let (vouched, ()) = tokio::join!(vouches, gives_up);
+        let Ok(Vouched::Would(one, None)) = vouched else {
+            panic!("{vouched:?}");
+        };
+        assert!(one.gave_it_up_at.is_some());
+        assert_eq!(verified(&fixture, "robin@example.com").await, "false");
+        // Now they have read it.
+        let vouched = store.vouch("robin@example.com", None, true, now()).await;
+        assert!(matches!(vouched, Ok(Vouched::Now(..))), "{vouched:?}");
+        assert_eq!(verified(&fixture, "robin@example.com").await, "true");
     }
 
     /// Between the look at whose an address is and the lock, they join another organization. Then they keep it.

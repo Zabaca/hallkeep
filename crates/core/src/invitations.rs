@@ -366,6 +366,8 @@ pub struct ToJoin {
     /// Those of the organization that they join.
     pub rules: Rules,
     pub belongs_to: Vec<RulesRow>,
+    /// Another session of theirs is open, which ends when they join.
+    pub signed_in_elsewhere: bool,
 }
 
 impl ToJoin {
@@ -735,6 +737,7 @@ mod tests {
                 organization: OrganizationId::new(),
                 rules: only_password,
             }],
+            signed_in_elsewhere: false,
         };
         let but = |lost: &[&Opens]| {
             let all: BTreeSet<_> = joins.opens.iter().map(Opens::key).collect();

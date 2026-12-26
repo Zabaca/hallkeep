@@ -157,6 +157,8 @@ struct JoinPage {
     /// They signed in too long ago to join without doing so again.
     signs_in_first: bool,
     makes_passkey: bool,
+    /// They are signed in on another device, where joining signs them out.
+    is_elsewhere: bool,
     /// What they are asked about.
     asks: Vec<Row>,
     /// Something of it is new since they were asked.
@@ -343,6 +345,7 @@ async fn join_page<S: Storage>(
         // Whoever is asked about something is told on the next page, once it is known what is left.
         makes_passkey: asks.is_empty()
             && joins.is_some_and(|joins| joins.needs_passkey(&Keeps::default())),
+        is_elsewhere: joins.is_some_and(|joins| joins.signed_in_elsewhere),
         asks,
         is_new: false,
     })

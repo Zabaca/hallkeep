@@ -9,7 +9,8 @@
 {% endif %}{% if makes_passkey %}<form data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/invitation/{{ link }}" data-form="{{ frame.form }}" novalidate>
 <input type="hidden" name="session" value="{{ session }}">
 <p>{{ invited.to }} lets people in with a passkey, and you have none yet.</p>
-{% include "trouble.html" %}
+{% if is_elsewhere %}<p class="hint">On your other devices you sign in again.</p>
+{% endif %}{% include "trouble.html" %}
 <button class="b yes key">{% include "key.html" %}<span>Make a passkey and join<small>Your fingerprint, face or screen lock</small></span></button>
 </form>
 {% else %}<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/join"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="session" value="{{ session }}">
@@ -18,6 +19,7 @@
 <p class="hint">Each of these gets somebody in as you. What you do not tick stops working.</p>
 {% for row in &asks %}<input type="hidden" name="asked-{{ row.key }}" value="yes"><label><input type="checkbox" name="mine-{{ row.key }}" value="yes"><span><b class="address">{{ row.what }}</b><small>{{ row.more }}</small></span></label>
 {% endfor %}</fieldset>
+{% endif %}{% if is_elsewhere %}<p class="hint">On your other devices you sign in again.</p>
 {% endif %}<div class="stack"><button class="b yes">{% if signs_in_first %}Sign in again to join{% else %}Join as {{ name }}{% endif %}</button></div></form>
 {% endif %}<details class="other">
 <summary>I am not {{ name }}</summary>
