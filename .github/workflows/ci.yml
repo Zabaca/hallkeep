@@ -66,8 +66,9 @@ jobs:
     # Not for a draft: they take many machines for up to an hour each.
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
-    # The slowest of a large change took 58 minutes, and one did not finish in 60.
-    timeout-minutes: 100
+    # The same share takes 26 minutes on one machine and more than 100 on another. One that is cut off
+    # has to be judged all over again.
+    timeout-minutes: 200
     strategy:
       # One run names every survivor.
       fail-fast: false
