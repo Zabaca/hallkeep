@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::error::{Error, Result};
+use crate::manage::each;
 use crate::oidc::{code_of, sign_in};
 use crate::scope::{AsPerson, InOrganization, System, Tx};
 use crate::turns::Caller;
@@ -351,6 +352,18 @@ pub(crate) enum Gives {
     Role(RoleId),
 }
 
+impl Gives {
+    /// What the functions of the database are told.
+    fn parts(&self) -> (&'static str, Uuid, Option<Uuid>) {
+        match self {
+            Self::Grant(id) => ("access", id.as_uuid(), None),
+            Self::Group(id) => ("group", id.as_uuid(), None),
+            Self::GroupMember(id, member) => ("member", id.as_uuid(), Some(member.as_uuid())),
+            Self::Role(id) => ("role", id.as_uuid(), None),
+        }
+    }
+}
+
 /// That a change has ended the sign-ins to apps which rested on what it takes away. Whoever takes
 /// something away has to show one ([`Store::take_away`]), and has it only from what does that.
 ///
@@ -371,6 +384,11 @@ impl Ended {
     pub(crate) fn by_the_database() -> Self {
         Self(())
     }
+
+    /// For a plan, of which each step shows its own.
+    pub(crate) fn all(_: Vec<Self>) -> Self {
+        Self(())
+    }
 }
 
 impl Tx<InOrganization> {
@@ -380,12 +398,7 @@ impl Tx<InOrganization> {
     /// down after it and tells the apps, as with every other end (migration 0009).
     pub(crate) async fn end_what_rests_on(&mut self, what: Gives) -> Result<Ended> {
         self.confirm_before_ends().await?;
-        let (kind, id, membership) = match what {
-            Gives::Grant(id) => ("access", id.as_uuid(), None),
-            Gives::Group(id) => ("group", id.as_uuid(), None),
-            Gives::GroupMember(id, member) => ("member", id.as_uuid(), Some(member.as_uuid())),
-            Gives::Role(id) => ("role", id.as_uuid(), None),
-        };
+        let (kind, id, membership) = what.parts();
         sqlx::query("SELECT end_admissions_by($1, $2, $3)")
             .bind(kind)
             .bind(id)
@@ -395,18 +408,36 @@ impl Tx<InOrganization> {
         self.told().await
     }
 
+    /// The same for many ways of one kind, a trip to the database for all of them, and here they are gone
+    /// afterwards. None when one of them was not there.
+    pub(crate) async fn take_ways(&mut self, ways: &[Gives]) -> Result<Option<Ended>> {
+        self.confirm_before_ends().await?;
+        let ended = self.told().await?;
+        let Some(first) = ways.first() else {
+            return Ok(None);
+        };
+        let ways: Vec<_> = ways.iter().map(Gives::parts).collect();
+        let gone: i32 = sqlx::query_scalar("SELECT take_ways($1, $2, $3)")
+            .bind(first.parts().0)
+            .bind(each(&ways, |(_, id, _)| *id))
+            .bind(each(&ways, |(.., membership)| *membership))
+            .fetch_one(self.connection())
+            .await?;
+        Ok((usize::try_from(gone) == Ok(ways.len())).then_some(ended))
+    }
+
     /// Before an app is removed, or closed to an organization: with that, every sign-in to
     /// the app is over, or with `at` those of that organization, and this has the ends written down. It
     /// looks at no one of them, so it is quick for any number.
     pub(crate) async fn tell_before_removal(
         &mut self,
-        app: AppId,
+        apps: &[AppId],
         at: Option<OrganizationId>,
     ) -> Result<Ended> {
         self.confirm_before_ends().await?;
         // This transaction does not see what is other organizations'.
-        sqlx::query("SELECT queue_ends_to_own($1, $2)")
-            .bind(app.as_uuid())
+        sqlx::query("SELECT queue_ends_to_own(app, $2) FROM unnest($1::uuid[]) AS app")
+            .bind(each(apps, |app| app.as_uuid()))
             .bind(at.map(OrganizationId::as_uuid))
             .execute(self.connection())
             .await?;
@@ -1556,6 +1587,58 @@ mod tests {
         }
     }
 
+    /// Refusal: whoever sets `outlasts_sign_out` back leaves those who signed in before with a token that
+    /// outlasts it. Turning the app off and on again ends that token for good, whether or not the ends were
+    /// written down in between, and a new sign-in does not bring it back. A plan advises just this.
+    #[tokio::test]
+    async fn an_app_turned_off_and_on_again_takes_no_token_from_before() {
+        // None is not turned off, and else whether the ends are written down before it is on again.
+        for turned_off in [None, Some(false), Some(true)] {
+            let fixture = Fixture::create().await;
+            let (store, a) = (&fixture.store, &fixture.a);
+            let owner = Acting::operator(a.organization);
+            let change = async |change: AppChange| {
+                let app = Ref::Id(a.app);
+                let done = store.change_app(&owner, &app, None, &change, now());
+                done.await.unwrap();
+            };
+            let outlasts = |offline, outlasts| AppChange {
+                offline_access: offline,
+                outlasts_sign_out: Some(outlasts),
+                ..AppChange::default()
+            };
+            let enabled = |enabled| AppChange {
+                enabled: Some(enabled),
+                ..AppChange::default()
+            };
+            change(outlasts(Some(true), true)).await;
+            let id = AppSessionId::new();
+            let begin = sign_in_to(a.app, id, a.member.app_session);
+            fixture.database.run(begin).await;
+            let sign_in = known(&fixture, a, &a.member, id).await;
+            assert!(give(store, &sign_in).await);
+            change(outlasts(None, false)).await;
+            if let Some(written) = turned_off {
+                change(enabled(false)).await;
+                if written {
+                    fixture.write_ends().await;
+                }
+                change(enabled(true)).await;
+                let again = AppSessionId::new();
+                let begin = sign_in_to(a.app, again, a.member.app_session);
+                fixture.database.run(begin).await;
+                let again = known(&fixture, a, &a.member, again).await;
+                assert!(is_open(&fixture, &again).await, "{written}");
+            } else {
+                End::SignedOut.happens(&fixture).await;
+            }
+            let works = turned_off.is_none();
+            assert_eq!(is_open(&fixture, &sign_in).await, works, "{turned_off:?}");
+            let sent = send(store, a, FIRST, 32, now()).await;
+            assert_eq!(matches!(sent, Refreshed::Given(..)), works, "{sent:?}");
+        }
+    }
+
     #[tokio::test]
     async fn signing_in_again_keeps_the_sign_ins_to_apps_and_somebody_else_does_not() {
         let fixture = Fixture::create().await;
@@ -1635,7 +1718,7 @@ mod tests {
         };
         let end = async |by, app, at| {
             let mut tx = store.begin(InOrganization::from(by)).await.unwrap();
-            let _ = tx.tell_before_removal(app, at).await.unwrap();
+            let _ = tx.tell_before_removal(&[app], at).await.unwrap();
             let close = match at {
                 Some(at) => format!(
                     "DELETE FROM app_organizations

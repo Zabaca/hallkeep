@@ -1,0 +1,427 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "How an organization in Hallkeep is to be. What is not said stays as it is.",
+  "properties": {
+    "apps": {
+      "additionalProperties": false,
+      "description": "The apps, each by its short name.",
+      "patternProperties": {
+        "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$": {
+          "additionalProperties": false,
+          "description": "An app that people sign in to.",
+          "properties": {
+            "access": {
+              "description": "All who can open it. Without this the file leaves that alone.",
+              "items": {
+                "oneOf": [
+                  {
+                    "maxLength": 320,
+                    "type": "string"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "role": {
+                        "description": "What it makes them in the app: one of its roles.",
+                        "type": "string"
+                      },
+                      "to": {
+                        "description": "The short name of a group, or the email address of a person.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "to"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "type": "array",
+              "uniqueItems": true
+            },
+            "enabled": {
+              "description": "With false nobody can sign in to it, and nothing else about it is lost.",
+              "type": "boolean"
+            },
+            "front_check": {
+              "additionalProperties": false,
+              "description": "The front check of an app that knows nothing of sign-ins.",
+              "properties": {
+                "host": {
+                  "description": "Where people open the app, without https://. A new front check needs it.",
+                  "maxLength": 259,
+                  "type": "string"
+                },
+                "proxy_key": {
+                  "description": "Where the key is kept that the proxy shows. Never the key itself.",
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "variable": {
+                          "description": "The name of a variable where \"hallkeep plan\" runs.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "variable"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "file": {
+                          "description": "The path of a file there. It begins at this file's folder.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "file"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "proxy_networks": {
+                  "description": "From where the proxy has to ask, beside showing its key. Empty when that does not matter.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 50,
+                  "type": "array",
+                  "uniqueItems": true
+                },
+                "refuse_sent_headers": {
+                  "description": "Whether a request is refused that arrives with one of Hallkeep's own headers.",
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
+            },
+            "groups_in_id_token": {
+              "description": "Whether the ID token names the person's groups and roles too.",
+              "type": "boolean"
+            },
+            "launch_address": {
+              "description": "Where the page with a person's apps leads. Empty text for none.",
+              "maxLength": 2000,
+              "type": "string"
+            },
+            "logout_addresses": {
+              "description": "Where people may be sent after they signed out.",
+              "items": {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              "maxItems": 50,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "offline_access": {
+              "description": "Whether it gets a refresh token when it asks for one.",
+              "type": "boolean"
+            },
+            "outlasts_sign_out": {
+              "description": "Whether that token goes on working when the person signs out of Hallkeep.",
+              "type": "boolean"
+            },
+            "pkce_required": {
+              "description": "Turn it off only for an app that cannot do PKCE.",
+              "type": "boolean"
+            },
+            "public": {
+              "description": "Whether it cannot keep a secret, as in a browser or on a phone. It never changes.",
+              "type": "boolean"
+            },
+            "redirect_addresses": {
+              "description": "Where people may be sent after they signed in, which the app's documentation calls its redirect URI or callback URL. A new app needs one, unless it has a front check, whose own address is not listed.",
+              "items": {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              "maxItems": 50,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "renamed_from": {
+              "description": "What it is called now, when this file calls it something else. It keeps all that it has. Leave it out once that was applied.",
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+              "type": "string"
+            },
+            "roles": {
+              "additionalProperties": false,
+              "description": "The roles that the app knows, each with its title. At most 1000.",
+              "patternProperties": {
+                "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$": {
+                  "oneOf": [
+                    {
+                      "maxLength": 200,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "renamed_from": {
+                          "maxLength": 63,
+                          "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+                          "type": "string"
+                        },
+                        "title": {
+                          "maxLength": 200,
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "secret": {
+              "description": "Where the app's client secret is kept. Never the secret itself.",
+              "oneOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "variable": {
+                      "description": "The name of a variable where \"hallkeep plan\" runs.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "variable"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "file": {
+                      "description": "The path of a file there. It begins at this file's folder.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "file"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "tell_sign_out_address": {
+              "description": "Where it is told that someone signed out (back-channel logout). Empty text for none.",
+              "maxLength": 2000,
+              "type": "string"
+            },
+            "title": {
+              "description": "What people read. A new app without it is called by its name.",
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "groups": {
+      "additionalProperties": false,
+      "description": "The groups, each by its short name.",
+      "patternProperties": {
+        "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$": {
+          "additionalProperties": false,
+          "description": "A group.",
+          "properties": {
+            "external_id": {
+              "description": "What another system calls it. Empty text for none.",
+              "maxLength": 200,
+              "type": "string"
+            },
+            "members": {
+              "description": "All who are in it. Without this the file leaves that alone.",
+              "items": {
+                "maxLength": 320,
+                "type": "string"
+              },
+              "type": "array",
+              "uniqueItems": true
+            },
+            "renamed_from": {
+              "description": "What it is called now, when this file calls it something else. It keeps all that it has. Leave it out once that was applied.",
+              "maxLength": 63,
+              "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+              "type": "string"
+            },
+            "title": {
+              "description": "What people read. A new group without it is called by its name.",
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "opened_apps": {
+      "additionalProperties": false,
+      "description": "Apps of other organizations that are open to this one, each by its id.",
+      "patternProperties": {
+        "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$": {
+          "additionalProperties": false,
+          "description": "An app of another organization that is open to this one.",
+          "properties": {
+            "access": {
+              "description": "All here who can open it.",
+              "items": {
+                "oneOf": [
+                  {
+                    "maxLength": 320,
+                    "type": "string"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "role": {
+                        "description": "What it makes them in the app: one of its roles.",
+                        "type": "string"
+                      },
+                      "to": {
+                        "description": "The short name of a group, or the email address of a person.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "to"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "type": "array",
+              "uniqueItems": true
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "organization": {
+      "additionalProperties": false,
+      "description": "The organization itself.",
+      "properties": {
+        "audit_kept_days": {
+          "description": "After how many days an entry of the audit log goes by itself. Shorter takes an owner and --allow-remove.",
+          "maximum": 3660,
+          "minimum": 30,
+          "type": "integer"
+        },
+        "name": {
+          "description": "The short name of the organization that the file is for. Alone it is checked and sets nothing.",
+          "maxLength": 63,
+          "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+          "type": "string"
+        },
+        "title": {
+          "description": "What people read, on the sign-in page too.",
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "roles": {
+      "additionalProperties": false,
+      "description": "Who may do what inside Hallkeep. Each list is all who have the role.",
+      "properties": {
+        "admin": {
+          "description": "They change everything, but for who is an owner.",
+          "items": {
+            "maxLength": 320,
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "auditor": {
+          "description": "They read everything and change nothing.",
+          "items": {
+            "maxLength": 320,
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "helper": {
+          "description": "They read everything, and start the recovery of someone who cannot sign in.",
+          "items": {
+            "maxLength": 320,
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "owner": {
+          "description": "They change everything, and only another owner changes them.",
+          "items": {
+            "maxLength": 320,
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "type": "object"
+    },
+    "rules": {
+      "additionalProperties": false,
+      "description": "What everyone needs to sign in to anything here.",
+      "properties": {
+        "idle_minutes": {
+          "description": "How long someone may be away before they sign in again.",
+          "maximum": 44640,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "longest_hours": {
+          "description": "How long a sign-in counts, however busy they are.",
+          "maximum": 8760,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "methods": {
+          "description": "The ways to sign in that count here.",
+          "items": {
+            "enum": [
+              "passkey",
+              "password",
+              "email_code",
+              "outside_login"
+            ]
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "second_step": {
+          "description": "Whether a password or an emailed code needs a second step.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "title": "A Hallkeep configuration file",
+  "type": "object"
+}

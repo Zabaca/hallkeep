@@ -2,6 +2,7 @@
 //! that nothing asked for is refused with the name it was probably meant to have: an agent that
 //! guessed a name would otherwise be told that all went well.
 
+use hallkeep_config::names::nearest;
 use serde_json::{Map, Value};
 
 use crate::problem::{Code, Fault, MOST_FAULTS, Problem};
@@ -21,33 +22,6 @@ pub struct Fields {
     unknown: Vec<String>,
     faults: Vec<Fault>,
 }
-
-/// What others call our fields. These are the names an agent has learned elsewhere.
-const ELSEWHERE: &[(&str, &str)] = &[
-    ("callback_url", "redirect_addresses"),
-    ("callback_urls", "redirect_addresses"),
-    ("callbacks", "redirect_addresses"),
-    ("client_name", "title"),
-    ("description", "title"),
-    ("display_name", "title"),
-    ("email", "address"),
-    ("expires_in", "expires_in_days"),
-    ("group_id", "group"),
-    ("group_name", "group"),
-    ("label", "title"),
-    ("member", "person"),
-    ("member_id", "person"),
-    ("membership", "person"),
-    ("pkce", "pkce_required"),
-    ("post_logout_redirect_uris", "logout_addresses"),
-    ("redirect_uri", "redirect_addresses"),
-    ("redirect_uris", "redirect_addresses"),
-    ("redirect_urls", "redirect_addresses"),
-    ("slug", "name"),
-    ("user", "person"),
-    ("user_id", "person"),
-    ("username", "person"),
-];
 
 /// One fault with the whole of a value.
 pub fn wrong<T>(detail: impl Into<String>, fix: impl Into<String>) -> Read<T> {
@@ -139,6 +113,11 @@ impl Fields {
     /// Whether a field that was not read yet was sent, right or wrong.
     pub fn has(&self, name: &str) -> bool {
         self.left.contains_key(name)
+    }
+
+    /// A field that was not read yet, as it was sent.
+    pub fn peek(&self, name: &str) -> Option<&Value> {
+        self.left.get(name)
     }
 
     /// A field that has to be there. `such_as` is shown to whoever left it out.
@@ -283,34 +262,6 @@ pub fn unknown_field(what: &str, name: &str, known: &[impl AsRef<str>]) -> Fault
 /// A name that was sent is shown again, and not more of it than a name can be.
 pub fn shortened(name: &str) -> String {
     name.chars().take(100).collect()
-}
-
-fn last(name: &str) -> &str {
-    name.rsplit('.').next().unwrap_or(name)
-}
-
-/// The known name that this one was probably meant to be.
-fn nearest<'a>(name: &str, known: &[&'a str]) -> Option<&'a str> {
-    let sent = last(name).to_lowercase().replace('-', "_");
-    // Comparing takes the product of the lengths, and no field's name is this long.
-    if sent.len() > 64 {
-        return None;
-    }
-    let named = |other: &str| known.iter().copied().find(|known| last(known) == other);
-    let elsewhere = ELSEWHERE.iter().filter(|(theirs, _)| *theirs == sent);
-    let meant = elsewhere.filter_map(|(_, ours)| named(ours)).next();
-    let near = || {
-        let scored = known.iter().map(|known| {
-            (
-                strsim::normalized_damerau_levenshtein(&sent, last(known)),
-                *known,
-            )
-        });
-        let best = scored.max_by(|one, other| one.0.total_cmp(&other.0));
-        best.filter(|(score, _)| *score >= 0.6)
-            .map(|(_, known)| known)
-    };
-    named(&sent).or(meant).or_else(near)
 }
 
 #[cfg(test)]

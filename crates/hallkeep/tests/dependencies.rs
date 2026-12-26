@@ -156,6 +156,14 @@ fn makes_an_operator(text: &str) -> bool {
     false
 }
 
+/// Whether this is the file `x/tests.rs`, which `x.rs` has in builds for tests alone.
+fn only_for_tests(file: &Path) -> bool {
+    let folder = file.parent().unwrap();
+    let has_it = std::fs::read_to_string(folder.with_extension("rs"));
+    file.ends_with("tests.rs")
+        && has_it.is_ok_and(|text| text.ends_with("\n#[cfg(test)]\nmod tests;\n"))
+}
+
 #[test]
 fn only_the_store_gives_the_decisions_their_rows() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
@@ -173,6 +181,7 @@ fn only_the_program_itself_acts_as_the_operator() {
     let elsewhere: Vec<_> = files(crates, &makes_an_operator)
         .into_iter()
         .filter(|file| !Path::new(file).starts_with(crates.join("hallkeep")))
+        .filter(|file| !only_for_tests(Path::new(file)))
         .collect();
     assert_eq!(elsewhere, Vec::<String>::new());
 
@@ -190,4 +199,9 @@ fn only_the_program_itself_acts_as_the_operator() {
     ] {
         assert!(makes_an_operator(&found), "{found}");
     }
+    let store = crates.join("store/src");
+    assert!(only_for_tests(&store.join("plans/tests.rs")));
+    // One that nobody has for tests alone, and one that is no such file.
+    assert!(!only_for_tests(&store.join("tests.rs")));
+    assert!(!only_for_tests(&store.join("plans/work.rs")));
 }

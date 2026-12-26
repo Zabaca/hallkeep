@@ -1,0 +1,582 @@
+//! What a file is read as, and what is said of one that is wrong.
+
+use hallkeep_core::{Holder, Method, Role, Who};
+use serde_json::Value;
+use toml::de::{DeTable, DeValue};
+
+use super::*;
+use crate::shape::{COVERED, LEFT_OUT, SECTIONS, Section};
+
+const ISSUER: &str = "https://login.example.com";
+
+fn good(text: &str) -> File {
+    read(text, "hallkeep.toml", Some(ISSUER)).unwrap_or_else(|faults| panic!("{faults:#?}"))
+}
+
+fn faults(text: &str) -> Vec<Fault> {
+    let faults = read(text, "hallkeep.toml", Some(ISSUER)).unwrap_err();
+    assert_eq!(faults.count, faults.first.len(), "{faults:?}");
+    faults.first
+}
+
+/// The one thing that is wrong, as `line:column setting code`, and what to do.
+fn fault(text: &str) -> (String, String) {
+    let mut all = faults(text);
+    assert_eq!(all.len(), 1, "{all:#?}");
+    let one = all.remove(0);
+    let place = format!(
+        "{}:{} {} {}",
+        one.spot.line,
+        one.spot.column,
+        one.at,
+        one.code.as_str()
+    );
+    (place, format!("{} {}", one.detail, one.fix))
+}
+
+#[test]
+fn an_empty_file_asks_for_nothing() {
+    for text in ["", "\n# Nothing yet.\n", "[apps]\n[groups]\n"] {
+        let file = good(text);
+        assert!(file.secrets.is_empty());
+        let wanted = file.wanted;
+        assert_eq!(wanted.file, "hallkeep.toml");
+        assert!(wanted.organization.is_none() && wanted.rules.is_none());
+        assert!(wanted.apps.is_empty() && wanted.groups.is_empty());
+    }
+}
+
+/// Everything in the example is read, and it has every setting there is: whoever has only the command
+/// learns from it what a file can say.
+#[test]
+fn the_example_is_good_and_has_every_setting() {
+    let file = good(EXAMPLE);
+    let there = DeTable::parse(EXAMPLE).unwrap();
+    let mut has = std::collections::BTreeSet::new();
+    fn walk(table: &DeTable<'_>, at: &str, has: &mut std::collections::BTreeSet<String>) {
+        for (name, value) in table {
+            let own = matches!(at, "groups" | "apps" | "opened_apps");
+            let name = if own { "*" } else { name.get_ref().as_ref() };
+            let at = if at.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{at}.{name}")
+            };
+            has.insert(at.clone());
+            if let DeValue::Table(table) = value.get_ref() {
+                walk(table, &at, has);
+            }
+        }
+    }
+    walk(there.get_ref(), "", &mut has);
+    for Section { at, settings, .. } in SECTIONS {
+        for setting in *settings {
+            let place = if at.is_empty() {
+                setting.name.to_owned()
+            } else {
+                format!("{at}.{}", setting.name)
+            };
+            assert!(has.contains(&place), "{place} is not in example.toml");
+        }
+    }
+    let app = &file.wanted.apps[0];
+    assert_eq!(app.name, "grafana");
+    assert_eq!(app.redirect_addresses.as_ref().unwrap().is.len(), 1);
+    assert_eq!(app.tell_sign_out_address.as_deref(), Some(""));
+    let roles = app.roles.as_ref().unwrap();
+    assert_eq!((&*roles[1].name, &*roles[1].title), ("editor", "Editor"));
+    assert_eq!(roles[1].renamed_from.as_ref().unwrap().is, "writer");
+    let access = app.access.as_ref().unwrap();
+    assert_eq!(access[0].to, Holder::Group("staff".to_owned()));
+    let robin = Who::Address("robin@example.com".to_owned());
+    assert_eq!(access[1].to, Holder::Person(robin));
+    assert_eq!(access[2].role.as_deref(), Some("admin"));
+    let secrets: Vec<_> = file
+        .secrets
+        .iter()
+        .map(|one| (&*one.at, &one.from))
+        .collect();
+    let variable = Kept::Variable("GRAFANA_SECRET".to_owned());
+    let path = Kept::File("/run/secrets/wiki-proxy-key".to_owned());
+    assert_eq!(
+        secrets,
+        [
+            ("apps.grafana.secret", &variable),
+            ("apps.wiki.front_check.proxy_key", &path)
+        ]
+    );
+    let rules = file.wanted.rules.unwrap().change;
+    assert!(rules.methods.unwrap().contains(&Method::Passkey));
+    assert_eq!(
+        (rules.idle_minutes, rules.longest_hours),
+        (Some(1440), Some(168))
+    );
+    let roles: Vec<_> = file.wanted.roles.iter().map(|one| one.role).collect();
+    assert_eq!(
+        roles,
+        [Role::Owner, Role::Admin, Role::Helper, Role::Auditor]
+    );
+}
+
+/// Only the hash of a secret goes into what is planned, under the app that it is for.
+#[test]
+fn a_secret_is_put_where_the_file_refers_to_it() {
+    let hash = |secret: &SecretRef| match (&*secret.app, secret.kind) {
+        ("grafana", SecretKind::App) => Some([1; 32]),
+        ("wiki", SecretKind::ProxyKey) => Some([2; 32]),
+        _ => None,
+    };
+    let mut next = 100;
+    let wanted = good(EXAMPLE).with_hashes(hash, |_| {
+        next += 1;
+        [next; 32]
+    });
+    let [grafana, wiki] = wanted.apps.as_slice() else {
+        panic!()
+    };
+    assert_eq!(grafana.secret.as_ref().unwrap().is, [1; 32]);
+    assert_eq!(wiki.secret, None);
+    let check = wiki.front_check.as_ref().unwrap();
+    assert_eq!(check.proxy_key.as_ref().unwrap().is, [2; 32]);
+    let unknown = [
+        grafana.unknown_secret,
+        wiki.unknown_secret,
+        check.unknown_key,
+    ];
+    assert_eq!(unknown, [[101; 32], [102; 32], [103; 32]]);
+}
+
+#[test]
+fn a_fault_says_its_line_its_column_and_what_was_meant() {
+    for (text, place, says) in [
+        (
+            "[app.wiki]\n",
+            "1:2 app setting_unknown",
+            "\"apps\", as in [apps.NAME]",
+        ),
+        (
+            "[apps.wiki]\ntitel = \"Wiki\"\n",
+            "2:1 apps.wiki.titel setting_unknown",
+            "meant \"title\"",
+        ),
+        (
+            "[apps.wiki]\n  redirect_uris = []\n",
+            "2:3 apps.wiki.redirect_uris setting_unknown",
+            "meant \"redirect_addresses\"",
+        ),
+        (
+            "[apps.wiki]\nmailer = 1\n",
+            "2:1 apps.wiki.mailer setting_unknown",
+            "In [apps.wiki] there can be: renamed_from, title",
+        ),
+        ("[apps.Wiki]\n", "1:7 apps.Wiki value_wrong", "\"wiki\""),
+        (
+            "[apps]\ntitle = \"Wiki\"\n",
+            "2:1 apps.title value_wrong",
+            "[apps.NAME]",
+        ),
+        (
+            "[apps]\nwiki = \"Wiki\"\n",
+            "2:1 apps.wiki value_wrong",
+            "[apps.wiki]",
+        ),
+        ("apps = []\n", "1:1 apps value_wrong", "[apps.NAME]"),
+        ("rules = 1\n", "1:1 rules value_wrong", "[rules]"),
+        (
+            "[apps.wiki]\ntitle = 1\n",
+            "2:9 apps.wiki.title value_wrong",
+            "a number, and it has to be text",
+        ),
+        (
+            "[apps.wiki]\nenabled = \"yes\"\n",
+            "2:11 apps.wiki.enabled value_wrong",
+            "without quotes",
+        ),
+        (
+            "[apps.wiki]\ntitle = \"\"\n",
+            "2:9 apps.wiki.title value_wrong",
+            "nothing in this",
+        ),
+        (
+            "[rules]\nidle_minutes = 0\n",
+            "2:16 rules.idle_minutes value_wrong",
+            "from 1 to 44640",
+        ),
+        (
+            "[rules]\nidle_minutes = 0x10\n",
+            "2:16 rules.idle_minutes value_wrong",
+            "whole number",
+        ),
+        (
+            "[rules]\nidle_minutes = 1.5\n",
+            "2:16 rules.idle_minutes value_wrong",
+            "whole number",
+        ),
+        (
+            "[organization]\naudit_kept_days = 29\n",
+            "2:19 organization.audit_kept_days value_wrong",
+            "from 30 to 3660",
+        ),
+        (
+            "[rules]\nmethods = [\"passkeys\"]\n",
+            "2:12 rules.methods[0] value_wrong",
+            "meant \"passkey\"",
+        ),
+        (
+            "[rules]\nmethods = []\n",
+            "2:11 rules.methods value_wrong",
+            "at least one",
+        ),
+        (
+            "[rules]\nmethods = \"passkey\"\n",
+            "2:11 rules.methods value_wrong",
+            "square brackets",
+        ),
+        (
+            "[roles]\nmember = []\n",
+            "2:1 roles.member setting_unknown",
+            "owner, admin, helper, auditor",
+        ),
+        (
+            "[roles]\nadmin = [\"ada\"]\n",
+            "2:10 roles.admin[0] value_wrong",
+            "email address",
+        ),
+        (
+            "[groups.staff]\nmembers = [\n  \"ada@example.com\",\n  \"Ada@Example.com\",\n]\n",
+            "4:3 groups.staff.members[1] named_twice",
+            "Leave it out",
+        ),
+        (
+            "[groups.staff]\nmembers = [\"ops\"]\n",
+            "2:12 groups.staff.members[0] value_wrong",
+            "person",
+        ),
+        (
+            "[groups.staff]\nrenamed_from = \"staff\"\n",
+            "2:16 groups.staff.renamed_from value_wrong",
+            "before",
+        ),
+        (
+            "[groups.a]\nrenamed_from = \"c\"\n[groups.b]\nrenamed_from = \"c\"\n",
+            "4:16 groups.b.renamed_from value_wrong",
+            "one cannot become two",
+        ),
+        (
+            "[apps.a]\nrenamed_from = \"b\"\n[apps.b]\n",
+            "2:16 apps.a.renamed_from value_wrong",
+            "something else by this name",
+        ),
+        (
+            "[apps.a.roles]\nr = \"R\"\ns = { renamed_from = \"r\" }\n",
+            "3:22 apps.a.roles.s.renamed_from value_wrong",
+            "something else by this name",
+        ),
+        (
+            "[apps.wiki]\naccess = [\"All Staff\"]\n",
+            "2:11 apps.wiki.access[0] value_wrong",
+            "A title is not a name",
+        ),
+        (
+            "[apps.wiki]\naccess = [1]\n",
+            "2:11 apps.wiki.access[0] value_wrong",
+            "a number, and says nobody",
+        ),
+        (
+            "[apps.wiki]\naccess = [\"a\", \"a\"]\n",
+            "2:16 apps.wiki.access[1] named_twice",
+            "before",
+        ),
+        (
+            "[apps.wiki]\naccess = [{ role = \"admin\" }]\n",
+            "2:11 apps.wiki.access[0].to setting_missing",
+            "who has access",
+        ),
+        (
+            "[apps.wiki]\naccess = [{ to = \"a\", as = \"b\" }]\n",
+            "2:23 apps.wiki.access[0].as setting_unknown",
+            "\"role\"",
+        ),
+        (
+            "[apps.wiki]\nredirect_addresses = []\n",
+            "2:22 apps.wiki.redirect_addresses value_wrong",
+            "at least one",
+        ),
+        (
+            "[apps.wiki]\nredirect_addresses = [\"http://wiki.example.com/\"]\n",
+            "2:23 apps.wiki.redirect_addresses[0] value_wrong",
+            "begins with https://",
+        ),
+        (
+            "[apps.wiki]\npublic = true\npkce_required = false\n",
+            "3:17 apps.wiki.pkce_required value_wrong",
+            "make it true",
+        ),
+        (
+            "[apps.wiki]\npublic = true\nsecret = { variable = \"A\" }\n",
+            "3:10 apps.wiki.secret value_wrong",
+            "The app is public",
+        ),
+        (
+            "[apps.wiki]\nsecret = { variable = \"$A\" }\n",
+            "2:23 apps.wiki.secret.variable value_wrong",
+            "without a $",
+        ),
+        (
+            "[apps.wiki]\nsecret = { file = \"\" }\n",
+            "2:19 apps.wiki.secret.file value_wrong",
+            "wiki.secret",
+        ),
+        (
+            "[apps.wiki]\nsecret = {}\n",
+            "2:10 apps.wiki.secret value_wrong",
+            "{ file = \"PATH\" }",
+        ),
+        (
+            "[apps.wiki]\nsecret = { file = \"a\", variable = \"A\" }\n",
+            "2:10 apps.wiki.secret value_wrong",
+            "one place",
+        ),
+        (
+            "[apps.wiki]\nsecret = { file = \"a\", env = \"A\" }\n",
+            "2:10 apps.wiki.secret value_wrong",
+            "one place",
+        ),
+        (
+            "[apps.wiki.roles]\nAdmin = \"Admin\"\n",
+            "2:1 apps.wiki.roles.Admin value_wrong",
+            "\"admin\"",
+        ),
+        (
+            "[apps.wiki]\nroles = [\"admin\"]\n",
+            "2:9 apps.wiki.roles value_wrong",
+            "admin = \"Admin\"",
+        ),
+        (
+            "[apps.wiki.roles]\na = { titel = \"A\" }\n",
+            "2:7 apps.wiki.roles.a.titel setting_unknown",
+            "renamed_from",
+        ),
+        (
+            "[apps.wiki.front_check]\nhost = \"login.example.com\"\n",
+            "2:8 apps.wiki.front_check.host value_wrong",
+            "a name of its own",
+        ),
+        (
+            "[opened_apps.wiki]\n",
+            "1:14 opened_apps.wiki value_wrong",
+            "by its id",
+        ),
+        (
+            "[apps.wiki]\ntitle \"Wiki\"\n",
+            "2:7  file_not_toml",
+            "in quotes",
+        ),
+        (
+            "[apps.wiki]\ntitle = \"a\"\ntitle = \"b\"\n",
+            "3:1  file_not_toml",
+            "duplicate key",
+        ),
+    ] {
+        let (told, words) = fault(text);
+        assert_eq!(told, place, "{text}\n{words}");
+        assert!(words.contains(says), "{text}\n{words}");
+    }
+}
+
+/// A column counts letters and not bytes, as an editor does.
+#[test]
+fn a_column_is_the_one_an_editor_shows() {
+    let (told, _) = fault("[groups.a]\nmembers = [\"ünï@example.com\", \"x\"]\n");
+    assert!(told.starts_with("2:31 "), "{told}");
+}
+
+#[test]
+fn everything_that_is_wrong_is_told_from_the_top_and_the_rest_is_counted() {
+    let text = "[rules]\nidle = 1\n[apps.wiki]\ntitel = 1\n[groups.a]\nx = 1\n";
+    let lines: Vec<_> = faults(text).iter().map(|one| one.spot.line).collect();
+    assert_eq!(lines, [2, 4, 6]);
+    let many: String = (0..5000).map(|at| format!("x{at} = 1\n")).collect();
+    let faults = read(&many, "hallkeep.toml", None).unwrap_err();
+    assert_eq!((faults.count, faults.first.len()), (5000, 20));
+}
+
+/// Refusal: a secret in the file itself, wherever it stands, and it is not said again.
+#[test]
+fn a_secret_in_the_file_is_refused_and_never_repeated() {
+    const SECRET: &str = "hk_app_0123456789012345678901234567890123456789abc";
+    for text in [
+        format!("[apps.wiki]\nsecret = \"{SECRET}\"\n"),
+        "[apps.wiki]\nsecret = \"correct horse\"\n".to_owned(),
+        format!("[apps.wiki]\nsecret = {{ variable = \"{SECRET}\" }}\n"),
+        format!("[apps.wiki]\nsecret = {{ file = \"{SECRET}\" }}\n"),
+        format!("[apps.wiki]\ntitle = \"{SECRET}\"\n"),
+        format!("[apps.wiki.front_check]\nproxy_key = \"hk_proxy_{SECRET}\"\n"),
+    ] {
+        let told = faults(&text);
+        assert_eq!(told[0].code, Code::SecretInFile, "{text}");
+        let words = format!("{told:?}");
+        assert!(
+            !words.contains("hk_") && !words.contains("horse"),
+            "{words}"
+        );
+    }
+    // What stands where no text belongs is not shown either.
+    let odd = format!("[apps.wiki]\nenabled = \"{SECRET}\"\nname = \"{SECRET}\"\n");
+    assert!(!format!("{:?}", faults(&odd)).contains("hk_app"));
+    // Nor by the parser, for a file that is none.
+    let odd = format!("[apps.wiki]\nsecret = {SECRET}\n");
+    assert!(!format!("{:?}", faults(&odd)).contains("hk_app"));
+}
+
+#[test]
+fn a_file_has_a_name_and_an_end() {
+    for name in ["", "a\nb", &"a".repeat(201), "hk_key_1"] {
+        assert!(read("", name, None).is_err(), "{name:?}");
+    }
+    let long = "#".repeat(LONGEST + 1);
+    let told = read(&long, "a.toml", None).unwrap_err();
+    assert_eq!(told.first[0].code, Code::TooLong);
+}
+
+/// What someone else wrote is not shown to a terminal as it stands.
+#[test]
+fn a_name_that_moves_the_cursor_is_not_shown_as_it_is() {
+    for text in [
+        "\"\\u001b[31m\" = 1\n",
+        "[apps.\"a\\nb\"]\n",
+        "[apps.\"\\u202eikiw\"]\n",
+        "[apps.wiki.roles]\n\"\\u0007\" = \"A\"\n",
+        "[apps.wiki]\naccess = [{ to = \"a\", \"\\u001b\" = 1 }]\n",
+    ] {
+        for fault in faults(text) {
+            let words = format!("{}{}{}", fault.at, fault.detail, fault.fix);
+            assert!(
+                !words
+                    .chars()
+                    .any(|one| one.is_control() || one == '\u{202e}'),
+                "{words:?}"
+            );
+        }
+    }
+}
+
+/// Deep nesting, odd numbers and halves of things are refused and never a panic.
+#[test]
+fn nothing_that_is_sent_panics() {
+    let deep = format!("a = {}1{}", "[".repeat(100_000), "]".repeat(100_000));
+    for text in [
+        &deep,
+        "\u{feff}[apps.wiki]\n",
+        "[",
+        "a.b.c.d = 1",
+        "[[apps]]\n",
+        "[[apps.wiki]]\n",
+        "apps.wiki.access.to = 1",
+        "[apps.\"\"]\n",
+        "[rules]\nidle_minutes = 99999999999999999999999\n",
+        "[rules]\nidle_minutes = 1979-05-27\n",
+        "\r\n\r\n[x]\r\n",
+        "\0",
+    ] {
+        let _ = read(text, "hallkeep.toml", None);
+    }
+    for end in 0..EXAMPLE.len() {
+        if let Some(part) = EXAMPLE.get(..end) {
+            let _ = read(part, "hallkeep.toml", None);
+        }
+    }
+}
+
+/// An address that the file has for the app's own front check is the front check's, and is not listed.
+#[test]
+fn the_front_checks_own_address_goes_without_saying() {
+    let text = "[apps.wiki]\nredirect_addresses = [\"https://wiki.example.com/_hallkeep/back\"]\n[apps.wiki.front_check]\nhost = \"wiki.example.com\"\n";
+    let app = &good(text).wanted.apps[0];
+    assert!(app.redirect_addresses.as_ref().unwrap().is.is_empty());
+}
+
+#[test]
+fn the_schema_has_every_setting_and_knows_the_example() {
+    let schema = schema();
+    let example: Value = toml::from_str(EXAMPLE).unwrap();
+    assert_eq!(unknown(&example, &schema), Vec::<String>::new());
+    let odd: Value = toml::from_str("[apps.wiki]\ntitel = 1\n[apps.Wiki]\n").unwrap();
+    assert_eq!(unknown(&odd, &schema), ["Wiki", "titel"]);
+    let app = &schema["properties"]["apps"]["patternProperties"];
+    let app = app.as_object().unwrap().values().next().unwrap();
+    for setting in shape::settings("apps.*") {
+        let what = &app["properties"][setting.name]["description"];
+        assert_eq!(what, setting.what);
+    }
+}
+
+/// The names in a file that a schema does not have. It knows of a schema what ours says.
+fn unknown(value: &Value, schema: &Value) -> Vec<String> {
+    let Value::Object(fields) = value else {
+        return Vec::new();
+    };
+    // Of several forms the one whose required names are there.
+    let has = |form: &&Value| {
+        let mut needs = form["required"].as_array().into_iter().flatten();
+        form["type"] == "object" && needs.all(|name| fields.contains_key(name.as_str().unwrap()))
+    };
+    let mut forms = schema["oneOf"].as_array().into_iter().flatten();
+    let schema = forms.find(has).unwrap_or(schema);
+    let mut names = Vec::new();
+    for (name, value) in fields {
+        let own = schema["patternProperties"].as_object();
+        let own = own.and_then(|own| own.values().next());
+        let own = own.filter(|_| values::is_name(name));
+        match schema["properties"].get(name).or(own) {
+            Some(schema) => names.extend(unknown(value, schema)),
+            None => names.push(name.clone()),
+        }
+    }
+    names
+}
+
+/// What the lists for the API name is there in a file, and each setting of a file sets something.
+#[test]
+fn what_covers_a_setting_of_the_api_is_a_setting_of_a_file() {
+    let mut places = std::collections::BTreeSet::new();
+    for Section { at, settings, .. } in SECTIONS {
+        places.insert((*at).to_owned());
+        for setting in *settings {
+            places.insert(if at.is_empty() {
+                setting.name.to_owned()
+            } else {
+                format!("{at}.{}", setting.name)
+            });
+        }
+    }
+    for (setting, place) in COVERED {
+        assert!(
+            places.contains(*place),
+            "{setting} is said to be set by {place}, and no file has that"
+        );
+    }
+    let without = [
+        "organization.name",
+        "roles.owner",
+        "roles.helper",
+        "roles.auditor",
+    ];
+    for Section { at, settings, .. } in SECTIONS.iter().filter(|section| !section.at.is_empty()) {
+        for setting in *settings {
+            let place = format!("{at}.{}", setting.name);
+            let covers = COVERED.iter().any(|(_, covers)| *covers == place);
+            assert!(
+                covers || without.contains(&&*place),
+                "{place} sets nothing of the API"
+            );
+        }
+    }
+    for (setting, why) in LEFT_OUT {
+        assert!(why.ends_with('.'), "{setting}");
+        assert!(
+            COVERED.iter().all(|(covered, _)| covered != setting),
+            "{setting} is in both lists"
+        );
+    }
+}

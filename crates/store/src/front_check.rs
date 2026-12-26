@@ -4,17 +4,18 @@ use std::collections::HashMap;
 
 use hallkeep_core::{
     Acting, AppId, AppSessionId, Event, Failure, FrontCheck, FrontCheckChange, FrontCheckFailure,
-    FrontChecks, FrontSession, Guarded, Made, NewFrontCheck, NewFrontSession, Once, OrganizationId,
-    Permission, PersonId, Ref, SessionId, back_address,
+    FrontChecks, FrontSession, Guarded, Made, Mention, NewFrontCheck, NewFrontSession, NotAllowed,
+    Once, OrganizationId, Permission, PersonId, Ref, SessionId, back_address,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
+use sqlx::types::Json;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::Store;
 use crate::error::{Error, Result};
-use crate::manage::before;
+use crate::manage::{TakingAway, app_named, before, each};
 use crate::scope::{AsPerson, InOrganization, Mode, System, Tx};
 use crate::sessions::open_now;
 use crate::tokens::Ended;
@@ -52,14 +53,7 @@ impl FrontChecks for Store {
                 let found = tx.front_check(app).await;
                 return Ok((tx, before_or_gone(found)?));
             }
-            let id = tx.app_to_change(&Ref::Id(app), version).await?.id;
-            tx.create_front_check(id, new).await?;
-            tx.send_back_to(id, None, Some(&new.host)).await?;
-            let made = tx.front_check(id).await?;
-            let event = Event::FrontCheckAdded {
-                app: made.app.clone(),
-            };
-            tx.record(by.actor(), &event).await?;
+            let made = tx.add_front_check(by, &Ref::Id(app), version, new).await?;
             Ok((tx, Made::Now(made)))
         })
         .await
@@ -72,33 +66,19 @@ impl FrontChecks for Store {
         version: Option<i64>,
         change: &FrontCheckChange,
     ) -> Result<FrontCheck> {
-        let work = |mut tx: Tx<InOrganization>| async move {
-            let id = tx.app_to_change(app, version).await?.id;
-            let was = tx.front_check(id).await?;
-            let (becomes, changes) = was.changed(change);
-            if changes.is_empty() {
-                return Ok((tx, was, Ended::no_access()));
-            }
-            tx.save_front_check(&becomes).await?;
-            if becomes.host != was.host {
-                tx.send_back_to(id, Some(&was.host), Some(&becomes.host))
-                    .await?;
-            }
-            let event = Event::FrontCheckChanged {
-                app: was.app,
-                changes,
-            };
-            tx.record(by.actor(), &event).await?;
-            let is = tx.front_check(id).await?;
+        let work = |mut tx: Tx<InOrganization>, taking: Option<TakingAway>| async move {
+            let is = tx.change_front_check(taking.as_ref(), by, app, version, change);
+            let is = is.await?;
             Ok((tx, is, Ended::no_access()))
         };
         // A proxy that is left out may not ask any more, and nor may any at the old host.
         if change.proxy_networks.is_some() || change.host.is_some() {
-            self.take_away(by, Permission::ManageApps, |tx, _| work(tx))
+            let permission = Permission::ManageApps;
+            self.take_away(by, permission, |tx, taking| work(tx, Some(taking)))
                 .await
         } else {
             self.change(by, Permission::ManageApps, |tx, _| async {
-                let (tx, is, _) = work(tx).await?;
+                let (tx, is, _) = work(tx, None).await?;
                 Ok((tx, is))
             })
             .await
@@ -112,15 +92,8 @@ impl FrontChecks for Store {
         version: Option<i64>,
         hash: [u8; 32],
     ) -> Result<FrontCheck> {
-        self.take_away(by, Permission::ManageApps, |mut tx, _| async move {
-            let id = tx.app_to_change(app, version).await?.id;
-            tx.front_check(id).await?;
-            tx.set_proxy_key(id, &hash).await?;
-            let is = tx.front_check(id).await?;
-            let event = Event::ProxyKeyMade {
-                app: is.app.clone(),
-            };
-            tx.record(by.actor(), &event).await?;
+        self.take_away(by, Permission::ManageApps, |mut tx, taking| async move {
+            let is = tx.new_proxy_key(&taking, by, app, version, &hash).await?;
             Ok((tx, is, Ended::no_access()))
         })
         .await
@@ -132,15 +105,8 @@ impl FrontChecks for Store {
         app: &Ref<AppId>,
         version: Option<i64>,
     ) -> Result<FrontCheck> {
-        self.take_away(by, Permission::ManageApps, |mut tx, _| async move {
-            let id = tx.app_to_change(app, version).await?.id;
-            let was = tx.front_check(id).await?;
-            tx.delete_front_check(id).await?;
-            tx.send_back_to(id, Some(&was.host), None).await?;
-            let event = Event::FrontCheckEnded {
-                app: was.app.clone(),
-            };
-            tx.record(by.actor(), &event).await?;
+        self.take_away(by, Permission::ManageApps, |mut tx, taking| async move {
+            let was = tx.end_front_check(&taking, by, app, version).await?;
             Ok((tx, was, Ended::no_access()))
         })
         .await
@@ -230,6 +196,105 @@ impl FrontChecks for Store {
     }
 }
 
+/// Changes of a front check, for a request about one and for a plan about many. Each is judged and
+/// written down here, so that neither way in can do what the other may not.
+impl Tx<InOrganization> {
+    pub(crate) async fn add_front_check(
+        &mut self,
+        by: &Acting,
+        app: &Ref<AppId>,
+        version: Option<i64>,
+        new: &NewFrontCheck,
+    ) -> Result<FrontCheck> {
+        let app = app_named(&self.app_to_change(app, version).await?);
+        let id = app.id;
+        self.add_front_checks(by, &[(app, new)]).await?;
+        self.front_check(id).await
+    }
+
+    pub(crate) async fn add_front_checks(
+        &mut self,
+        by: &Acting,
+        new: &[(Mention<AppId>, &NewFrontCheck)],
+    ) -> Result<()> {
+        self.create_front_checks(new).await?;
+        for (app, _) in new {
+            let app = app.clone();
+            self.record(by.actor(), &Event::FrontCheckAdded { app })
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Another host or other networks keep a proxy from asking that could, and need `taking`.
+    pub(crate) async fn change_front_check(
+        &mut self,
+        taking: Option<&TakingAway>,
+        by: &Acting,
+        app: &Ref<AppId>,
+        version: Option<i64>,
+        change: &FrontCheckChange,
+    ) -> Result<FrontCheck> {
+        let id = self.app_to_change(app, version).await?.id;
+        let was = self.front_check(id).await?;
+        let (becomes, changes) = was.changed(change);
+        if changes.is_empty() {
+            return Ok(was);
+        }
+        let event = Event::FrontCheckChanged {
+            app: was.app.clone(),
+            changes,
+        };
+        if event.takes_away() && taking.is_none() {
+            return Err(Error::NotAllowed(NotAllowed::Permission));
+        }
+        self.save_front_check(&becomes).await?;
+        if becomes.host != was.host {
+            self.send_back_to(id, Some(&was.host), Some(&becomes.host))
+                .await?;
+        }
+        self.record(by.actor(), &event).await?;
+        self.front_check(id).await
+    }
+
+    pub(crate) async fn new_proxy_key(
+        &mut self,
+        _: &TakingAway,
+        by: &Acting,
+        app: &Ref<AppId>,
+        version: Option<i64>,
+        hash: &[u8; 32],
+    ) -> Result<FrontCheck> {
+        let id = self.app_to_change(app, version).await?.id;
+        self.front_check(id).await?;
+        self.set_proxy_key(id, hash).await?;
+        let is = self.front_check(id).await?;
+        let event = Event::ProxyKeyMade {
+            app: is.app.clone(),
+        };
+        self.record(by.actor(), &event).await?;
+        Ok(is)
+    }
+
+    pub(crate) async fn end_front_check(
+        &mut self,
+        _: &TakingAway,
+        by: &Acting,
+        app: &Ref<AppId>,
+        version: Option<i64>,
+    ) -> Result<FrontCheck> {
+        let id = self.app_to_change(app, version).await?.id;
+        let was = self.front_check(id).await?;
+        self.delete_front_check(id).await?;
+        self.send_back_to(id, Some(&was.host), None).await?;
+        let event = Event::FrontCheckEnded {
+            app: was.app.clone(),
+        };
+        self.record(by.actor(), &event).await?;
+        Ok(was)
+    }
+}
+
 impl Store {
     async fn guarded_at(self, hosts: Vec<String>) -> Result<HashMap<String, Guarded>> {
         let hosts = &hosts;
@@ -309,22 +374,47 @@ impl Tx<InOrganization> {
         })
     }
 
-    async fn create_front_check(&mut self, app: AppId, new: &NewFrontCheck) -> Result<()> {
+    /// People are sent back to each host from signing in.
+    async fn create_front_checks(
+        &mut self,
+        new: &[(Mention<AppId>, &NewFrontCheck)],
+    ) -> Result<()> {
+        let apps = each(new, |(app, _)| app.id.as_uuid());
+        sqlx::query(
+            "UPDATE apps SET version = version + 1 WHERE organization_id = $1 AND id = ANY($2)",
+        )
+        .bind(self.organization())
+        .bind(&apps)
+        .execute(self.connection())
+        .await?;
         sqlx::query(
             "INSERT INTO front_checks (organization_id, app_id, host, proxy_key_hash,
                 proxy_networks, refuse_sent_headers)
-            VALUES ($1, $2, $3, $4, $5, $6)",
+            SELECT $1, app, host, key, ARRAY(SELECT jsonb_array_elements_text(networks)), refuse
+            FROM unnest($2::uuid[], $3::text[], $4::bytea[], $5::jsonb[], $6::bool[])
+                AS new (app, host, key, networks, refuse)",
         )
         .bind(self.organization())
-        .bind(app.as_uuid())
-        .bind(&new.host)
-        .bind(new.proxy_key.as_slice())
-        .bind(&new.proxy_networks)
-        .bind(new.refuse_sent_headers)
+        .bind(&apps)
+        .bind(each(new, |(_, new)| new.host.clone()))
+        .bind(each(new, |(_, new)| Vec::from(new.proxy_key)))
+        .bind(each(new, |(_, new)| Json(new.proxy_networks.clone())))
+        .bind(each(new, |(_, new)| new.refuse_sent_headers))
         .execute(self.connection())
         .await
         .map_err(host_taken)?;
-        self.count_change(app).await
+        sqlx::query(
+            "UPDATE oidc_connections c
+            SET redirect_addresses = array_append(array_remove(redirect_addresses, address), address)
+            FROM unnest($2::uuid[], $3::text[]) AS new (app, address)
+            WHERE c.organization_id = $1 AND c.app_id = new.app",
+        )
+        .bind(self.organization())
+        .bind(&apps)
+        .bind(each(new, |(_, new)| back_address(&new.host)))
+        .execute(self.connection())
+        .await?;
+        Ok(())
     }
 
     async fn save_front_check(&mut self, front_check: &FrontCheck) -> Result<()> {
@@ -363,6 +453,15 @@ impl Tx<InOrganization> {
             .bind(app.as_uuid())
             .execute(self.connection())
             .await?;
+        // One that is made later by hand is not the file's.
+        sqlx::query(
+            "DELETE FROM managed
+            WHERE organization_id = $1 AND kind = 'front_check' AND object_id = $2",
+        )
+        .bind(self.organization())
+        .bind(app.as_uuid())
+        .execute(self.connection())
+        .await?;
         self.count_change(app).await
     }
 

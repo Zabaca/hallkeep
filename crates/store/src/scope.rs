@@ -8,10 +8,12 @@
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
-use hallkeep_core::{Acting, NotAllowed, OrganizationId, PersonId, SessionId, Word};
+use hallkeep_core::{
+    Acting, Actor, Event, NotAllowed, OrganizationId, PersonId, PlanFailure, SessionId, Word,
+};
 use sqlx::postgres::PgArguments;
 use sqlx::query::QueryScalar;
 use sqlx::{AssertSqlSafe, Executor, PgConnection, Postgres, Row, Transaction};
@@ -54,6 +56,16 @@ impl Limits {
         statement: Duration::from_secs(1),
     };
 }
+
+/// How long a plan goes on while someone waits for it who takes something away...
+const PLAN_ALONE: Duration = Duration::from_millis(500);
+/// ...and how long at most. In another copy of the program nobody sees who waits here, and whoever does
+/// there has this and a little more.
+const PLAN_LONGEST: Duration = Duration::from_secs(8);
+const LOOKS_WHO_WAITS: Duration = Duration::from_millis(20);
+/// How many rows one statement of a plan writes. The database ends a statement before it hears that
+/// whoever sent it has given up.
+pub(crate) const ROWS_AT_ONCE: usize = 1000;
 
 /// The rows of one organization.
 #[derive(Clone, Copy, Debug)]
@@ -230,6 +242,8 @@ pub struct Tx<S> {
     by: Option<(PersonId, Option<SessionId>)>,
     /// On what word it is made, for every entry of the audit log that it writes.
     pub(crate) word: Word,
+    /// What a plan did so far. It is written down in the end: see [`Tx::record`].
+    pub(crate) entries: Vec<(Actor, Event)>,
 }
 
 /// Counts as an open transaction until it is dropped.
@@ -281,6 +295,7 @@ impl<S> Tx<S> {
             open: self.open,
             by: self.by,
             word: self.word,
+            entries: self.entries,
         }
     }
 
@@ -293,6 +308,7 @@ impl<S> Tx<S> {
             open: self.open,
             by: self.by,
             word: self.word,
+            entries: self.entries,
         })
     }
 
@@ -508,11 +524,7 @@ impl Store {
     {
         self.leave_line();
         let now = Instant::now();
-        let mut turn = self
-            .turns
-            .wait(id.as_uuid(), end, now + self.patience / 2)
-            .await?;
-        turn.begin(&self.changing);
+        let turn = self.turn_to_change(id, end, now).await?;
         let limits = end.map_or(Limits::CHANGE, |_| Limits::USUAL);
         let store = self.over(&self.changing, limits);
         let deadline = now + self.patience;
@@ -521,6 +533,68 @@ impl Store {
         let scope = InOrganization(id);
         let done = store.run_until(deadline, goes_on, Mode::Changes, scope, work);
         let done = done.await;
+        turn.done();
+        done
+    }
+
+    async fn turn_to_change(
+        &self,
+        id: OrganizationId,
+        end: Option<Caller>,
+        now: Instant,
+    ) -> Result<Turn> {
+        let until = now + self.patience / 2;
+        let mut turn = self.turns.wait(id.as_uuid(), end, until).await?;
+        turn.begin(&self.changing);
+        Ok(turn)
+    }
+
+    /// A plan. It does many things, so it is given up when someone waits for it who takes one thing away,
+    /// such as the key that it is applied with. Nothing of it is done then, and it can be applied again.
+    pub(crate) async fn plan_in<T, W, F>(&self, by: &Acting, takes_away: bool, work: W) -> Result<T>
+    where
+        W: Fn(Tx<InOrganization>) -> F,
+        F: Future<Output = Result<(Tx<InOrganization>, T)>>,
+    {
+        let now = Instant::now();
+        let (id, caller) = (by.organization(), takes_away.then(|| Caller::of_plan(by)));
+        let turn = self.turn_to_change(id, caller, now).await?;
+        let store = self.over(&self.changing, Limits::CHANGE);
+        // Another try waits for nobody longer than the first would: `makes_room` ends both.
+        let (deadline, goes_on) = (now + self.patience, || true);
+        // Once it is being saved, nobody could say any more whether it was.
+        let is_saved = AtomicBool::new(false);
+        let work = |tx| {
+            is_saved.store(false, Ordering::Relaxed);
+            let working = work(tx);
+            let is_saved = &is_saved;
+            async move {
+                let done = working.await?;
+                is_saved.store(true, Ordering::Relaxed);
+                Ok(done)
+            }
+        };
+        let done = store.run_until(deadline, goes_on, Mode::Changes, InOrganization(id), work);
+        let makes_room = async {
+            let began = Instant::now();
+            loop {
+                sleep(LOOKS_WHO_WAITS).await;
+                if is_saved.load(Ordering::Relaxed) {
+                    continue;
+                }
+                if began.elapsed() >= PLAN_LONGEST {
+                    return PlanFailure::TooLong.into();
+                }
+                if began.elapsed() >= PLAN_ALONE && turn.holds_up_a_single_end() {
+                    return Error::Busy;
+                }
+            }
+        };
+        let done = tokio::select! {
+            done = done => done,
+            // Without `done`, whoever is next waits until the connection of this one is let go of.
+            why = makes_room => return Err(why),
+        };
         turn.done();
         done
     }
@@ -683,6 +757,7 @@ impl Store {
             open: Open::new(&self.open),
             by: None,
             word: Word::default(),
+            entries: Vec::new(),
         })
     }
 }

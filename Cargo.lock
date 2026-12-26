@@ -1303,6 +1303,7 @@ dependencies = [
  "clap",
  "hallkeep-api",
  "hallkeep-cli",
+ "hallkeep-config",
  "hallkeep-console",
  "hallkeep-core",
  "hallkeep-front-check",
@@ -1343,10 +1344,8 @@ dependencies = [
  "hallkeep-config",
  "hallkeep-core",
  "hallkeep-keys",
- "ipnet",
  "serde",
  "serde_json",
- "strsim",
  "time",
  "tokio",
  "tower-http 0.7.1",
@@ -1375,12 +1374,14 @@ name = "hallkeep-config"
 version = "0.0.0"
 dependencies = [
  "hallkeep-core",
- "schemars 1.2.3",
- "serde",
+ "ipnet",
+ "proptest",
  "serde_json",
  "strsim",
- "thiserror 2.0.24",
+ "time",
  "toml",
+ "url",
+ "uuid",
 ]
 
 [[package]]
@@ -1513,6 +1514,7 @@ dependencies = [
  "aws-lc-rs",
  "hallkeep-core",
  "hallkeep-store",
+ "serde",
  "serde_json",
  "sqlx",
  "thiserror 2.0.24",
