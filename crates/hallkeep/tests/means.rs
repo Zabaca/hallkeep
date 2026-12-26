@@ -963,6 +963,38 @@ async fn where_organizations_differ_the_page_says_how() {
     assert!(page.body.contains(asks), "{}", page.body);
 }
 
+/// They have lost something before, and what they show from then on is added to their session.
+#[tokio::test]
+async fn whoever_lost_something_shows_more_as_anybody_does() {
+    let mut place = Place::with_a_password().await;
+    let (_, codes) = second_step(&mut place.browser).await;
+    let shown = async |place: &Place| {
+        let methods = "SELECT string_agg(method, ' ' ORDER BY p.id)
+            FROM session_proofs p JOIN sessions s ON s.id = p.session_id
+            WHERE s.id = (SELECT id FROM sessions WHERE revoked_at IS NULL
+                ORDER BY created_at DESC, id DESC LIMIT 1)";
+        place.value(methods).await
+    };
+    let mut browser = place.server.browser();
+    browser.sign_in("/sign-in", &mut place.passkey).await;
+    assert_eq!(shown(&place).await, "passkey");
+    let more = browser
+        .fill_in("/sign-in/second-step", &[("code", &codes[0])])
+        .await;
+    assert_eq!(more.onward(), "/");
+    assert_eq!(shown(&place).await, "passkey recovery_code");
+    let last = "SELECT coalesce(passkey_id, id)
+            = (SELECT id FROM passkeys ORDER BY created_at DESC LIMIT 1)
+        FROM session_proofs ORDER BY proven_at DESC LIMIT 1";
+    assert_eq!(place.value(last).await, "false");
+    let name = json!({ "name": "Another" });
+    let made = browser
+        .make("/passkeys/new", name, &mut Passkey::new())
+        .await;
+    assert_eq!(made.onward(), "/ways-in?said=passkey-added");
+    assert_eq!(place.value(last).await, "true");
+}
+
 #[tokio::test]
 async fn an_address_is_shown_by_a_code_in_ones_own_browser() {
     let mut place = Place::new().await;

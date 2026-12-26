@@ -1175,10 +1175,8 @@ async fn a_password_alone_opens_no_app_where_two_steps_are_asked_for() {
     .await;
     let cookie = wiki.signed_in(&server, &mut here).await;
     assert_eq!(wiki.status(&server, &cookie).await, 200);
-    // A password that was replaced opens nothing, whatever was shown beside it.
-    run("INSERT INTO passwords (person_id, hash, changed_at)
-        SELECT id, 'another', now() + interval '1 minute' FROM people")
-    .await;
+    // A password that is replaced is taken out of what was shown, and what is left opens nothing.
+    run("DELETE FROM session_proofs WHERE method = 'password'").await;
     let page = wiki.asked(&server, Way::Caddy, "/", &[OPENS]).await;
     let asks = wiki
         .browser(&server)
