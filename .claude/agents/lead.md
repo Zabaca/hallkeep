@@ -45,3 +45,5 @@ Opus for `core`, `store`, `keys`, the protocols and every review. Sonnet at high
 ## Needs the owner's word
 
 A public release or a published image, an announcement, spending, a public address, and moving any real login onto Hallkeep. Everything else goes ahead.
+
+A decision that changes what people meet and that the owner did not make himself gets a line in `docs/tickets/60-hand-over.md`, in the same commit that records it.
