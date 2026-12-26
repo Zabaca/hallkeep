@@ -20,6 +20,7 @@ table             | a    | in a | was  | join | system
 access            | siud | s    |      |      |
 access_lost       | si   |      |      |      |
 admissions        |      | s    | s    |      |
+agent_sign_ins    | siu  |      |      |      | find_key s
 agents            | siud |      |      |      |
 app_offers        | siud |      |      |      |
 app_organizations | siud | s    |      |      | find_app s
@@ -1033,6 +1034,10 @@ async fn keys_do_not_reach_across_organizations() {
     )
     .await;
     let expected = [
+        "agent_sign_ins_access_key",
+        "agent_sign_ins_code_key",
+        "agent_sign_ins_refresh_before_key",
+        "agent_sign_ins_refresh_key",
         "app_organizations_pkey",
         "app_sessions_sid_key",
         "auth_codes_pkey",
