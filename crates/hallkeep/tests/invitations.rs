@@ -108,7 +108,7 @@ impl App {
             ("client_id", self.client_id.as_str()),
             ("redirect_uri", CALLBACK),
             ("response_type", "code"),
-            ("scope", "openid email groups"),
+            ("scope", "openid profile email groups"),
             ("code_challenge", &challenge),
             ("code_challenge_method", "S256"),
         ]);
@@ -222,7 +222,13 @@ async fn a_link_that_was_passed_on_proves_no_address_and_the_operators_word_does
 
     let (good, said) = run(&server.database, &["vouch", "nobody@example.com"]);
     assert!(!good && said.contains("[address_not_found]"), "{said}");
+    // First it says whose it would be, for whoever types it to see.
     let (good, said) = run(&server.database, &["vouch", "SAM@example.com"]);
+    assert!(!good && said.contains("[not_sure]"), "{said}");
+    assert!(said.contains("Sam Ito (northwind-dental)"), "{said}");
+    let claims = app.opened_by(&mut browser).await;
+    assert_eq!(claims.get("email"), None, "{claims}");
+    let (good, said) = run(&server.database, &["vouch", "SAM@example.com", "--yes"]);
     assert!(
         good && said.contains("Sam Ito (northwind-dental)"),
         "{said}"
@@ -234,8 +240,124 @@ async fn a_link_that_was_passed_on_proves_no_address_and_the_operators_word_does
         (&claims["email"], &claims["email_verified"]),
         (&json!(SAM), &json!(true))
     );
-    let written = "SELECT string_agg(actor, ', ') FROM audit_log WHERE kind = 'address_vouched'";
-    assert_eq!(server.database.value(written).await, "operator");
+    let back = ["vouch", SAM, "--take-back"];
+    let (good, said) = run(&server.database, &back);
+    assert!(good && said.contains("Sam Ito"), "{said}");
+    let (good, said) = run(&server.database, &back);
+    assert!(!good && said.contains("[address_not_found]"), "{said}");
+    let claims = app.opened_by(&mut browser).await;
+    assert_eq!(claims.get("email"), None, "{claims}");
+    let written = "SELECT string_agg(actor || ' ' || kind, ', ' ORDER BY id) FROM audit_log
+        WHERE kind LIKE 'address_%'";
+    assert_eq!(
+        server.database.value(written).await,
+        "operator address_vouched, operator address_taken_back"
+    );
+}
+
+/// An organization learns from its apps no name that somebody has elsewhere, and an address only when the
+/// page has said so before they joined.
+#[tokio::test]
+async fn an_app_is_told_what_its_organization_shows() {
+    let server = Server::start().await;
+    let (mut owner, _) = server.set_up().await;
+    let app = App::add(&mut owner).await;
+    let private = "private@example.com";
+    let create = ["organization", "create", "Southwind", "--owner", private];
+    let link = link_in(&run(&server.database, &create).1).unwrap();
+    let mut browser = server.browser();
+    let new = browser
+        .make(&link, called("Private Sam"), &mut Passkey::new())
+        .await;
+    assert_eq!(new.onward(), "/");
+    let work = json!({ "address": "work@example.com", "name": "Work Sam", "groups": ["staff"] });
+    let link = invite(&mut owner, work).await;
+    let page = browser.get(&link).await;
+    assert!(page.body.contains("will see no address of yours"));
+    let (good, said) = run(&server.database, &["vouch", private, "--yes"]);
+    assert!(good, "{said}");
+    let page = browser.get(&link).await;
+    let says = format!("Its apps will see your address <b class=\"address\">{private}</b>");
+    assert!(page.body.contains(&says), "{}", page.body);
+    assert_eq!(press_join(&mut browser, &link, &page).await.onward(), "/");
+
+    let told = app.opened_by(&mut browser).await;
+    let shown = |told: &Value| (told["name"].clone(), told["email"].clone());
+    assert_eq!(shown(&told), (json!("Work Sam"), json!(private)));
+    // As it is once they have typed a code that was sent there.
+    let shown_now = "INSERT INTO person_emails (id, person_id, address, verified_at)
+        SELECT uuidv7(), person_id, address, now() FROM memberships WHERE address LIKE 'work@%'";
+    server.database.run(shown_now).await;
+    let told = app.opened_by(&mut browser).await;
+    assert_eq!(shown(&told), (json!("Work Sam"), json!("work@example.com")));
+}
+
+/// Refusal R19: what goes through the installation's mail server is counted, whatever an admin does with
+/// a server of their own.
+#[tokio::test]
+async fn a_letter_for_a_server_that_was_removed_goes_no_other_way() {
+    let mail = TestServer::start(Security::None, Answers::default()).await;
+    let server = Server::start_with(Some(mail.port)).await;
+    let (mut owner, _) = server.set_up().await;
+    // Nobody listens there.
+    let own =
+        json!({ "host": "127.0.0.1", "port": 2525, "security": "none", "sender": "a@example.com" });
+    let mut last: Option<String> = None;
+    for _ in 1..=7 {
+        let set = owner.patch(&format!("{HERE}/mail"), &own).await;
+        assert_eq!(set.status, 200, "{}", set.body);
+        let much = json!({ "address": "much@example.com" });
+        let made = match &last {
+            None => owner.post(&format!("{HERE}/invitations"), &much).await,
+            Some(id) => {
+                let again = format!("{HERE}/invitations/{id}/send-again");
+                owner.post(&again, &json!({})).await
+            }
+        };
+        assert!(made.status < 300, "{}", made.body);
+        let id = made.json()["id"].as_str().unwrap().to_owned();
+        let removed = owner.delete(&format!("{HERE}/mail")).await;
+        assert!(removed.status < 300, "{}", removed.body);
+        let one = owner.get(&format!("{HERE}/invitations/{id}")).await;
+        assert!(
+            one.body.contains("Send the invitation again"),
+            "{}",
+            one.body
+        );
+        last = Some(id);
+    }
+    // Nor one that was made in the moment before they were removed, and is found after.
+    owner.patch(&format!("{HERE}/mail"), &own).await;
+    let late = json!({ "address": "late@example.com" });
+    let late = owner.post(&format!("{HERE}/invitations"), &late).await;
+    assert_eq!(late.status, 201, "{}", late.body);
+    let found = "DELETE FROM mail_settings; DELETE FROM silent_lines;
+        UPDATE jobs SET next_at = now() WHERE done_at IS NULL";
+    server.database.run(found).await;
+    let late = late.json()["id"].as_str().unwrap().to_owned();
+    let late = format!("{HERE}/invitations/{late}");
+    let mut said = String::new();
+    for _ in 0..600 {
+        said = owner.get(&late).await.body;
+        if said.contains("Send the invitation again") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(said.contains("Send the invitation again"), "{said}");
+    assert_eq!(mail.letters().len(), 0);
+    // Sent again it goes through the installation's, and counts there.
+    let mut id = last.unwrap();
+    for number in 1..=6 {
+        let again = format!("{HERE}/invitations/{id}/send-again");
+        let sent = owner.post(&again, &json!({})).await;
+        assert_eq!(sent.status < 300, number <= 5, "{number}: {}", sent.body);
+        if number <= 5 {
+            id = sent.json()["id"].as_str().unwrap().to_owned();
+            link_in_letter(&mail, number).await;
+        }
+    }
+    assert_eq!(mail.letters().len(), 5);
 }
 
 /// Refusal R12: someone who is signed in is asked, and joins as who they are or not at all.

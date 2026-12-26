@@ -455,21 +455,22 @@ impl Tx<AsPerson> {
         owner: OrganizationId,
     ) -> Result<FrontSession> {
         let app_session = AppSessionId::from_uuid(row.try_get("app_session_id")?);
-        let session: Option<Option<Uuid>> = sqlx::query_scalar(
-            "SELECT session_id FROM app_sessions WHERE person_id = $1 AND id = $2",
+        let sign_in: Option<(Option<Uuid>, Uuid)> = sqlx::query_as(
+            "SELECT session_id, organization_id FROM app_sessions WHERE person_id = $1 AND id = $2",
         )
         .bind(person.as_uuid())
         .bind(app_session.as_uuid())
         .fetch_optional(self.connection())
         .await?;
         // One that is over is removed after a while.
-        let signed_in = match session.flatten() {
+        let signed_in = match sign_in.and_then(|(session, _)| session) {
             Some(session) => {
                 let open = open_now(person, SessionId::from_uuid(session));
                 open.fetch_optional(self.connection()).await? == Some(true)
             }
             None => false,
         };
+        let through = sign_in.map(|(_, through)| OrganizationId::from_uuid(through));
         Ok(FrontSession {
             person,
             app: AppId::from_uuid(row.try_get("app_id")?),
@@ -478,7 +479,7 @@ impl Tx<AsPerson> {
             created_at: row.try_get("created_at")?,
             expires_at: row.try_get("expires_at")?,
             signed_in,
-            profile: self.profile(owner).await?,
+            profile: self.profile(owner, through).await?,
         })
     }
 }

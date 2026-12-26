@@ -2,7 +2,7 @@
 
 use hallkeep_core::{
     Acting, Event, Failure, MailChange, MailFailure, MailSecurity, MailServer, MailSettings,
-    Mailing, OrganizationId, OwnMailServer, Permission, SealedPassword,
+    Mailing, OWN_SERVER_GONE, OrganizationId, OwnMailServer, Permission, SealedPassword,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -64,6 +64,14 @@ impl Mailing for Store {
                 .bind(tx.organization())
                 .execute(tx.connection())
                 .await?;
+            sqlx::query(
+                "UPDATE jobs SET done_at = now(), last_error = $2
+                WHERE organization_id = $1 AND kind = 'send_own_mail' AND done_at IS NULL",
+            )
+            .bind(tx.organization())
+            .bind(OWN_SERVER_GONE)
+            .execute(tx.connection())
+            .await?;
             tx.record(by.actor(), &Event::MailSettingsRemoved).await?;
             Ok((tx, was, Ended::no_access()))
         })

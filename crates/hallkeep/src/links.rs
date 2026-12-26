@@ -50,6 +50,7 @@ pub async fn setup_link(
 pub async fn recover_owner(
     database: &DatabaseSetting,
     address: Option<&str>,
+    organization: Option<&str>,
 ) -> Result<String, String> {
     let url = database.alone().map_err(|faults| faults.to_string())?;
     let store = open(&url).await?;
@@ -60,7 +61,7 @@ pub async fn recover_owner(
     let token = RandomToken::new(TokenKind::Recovery)
         .map_err(|error| format!("{error} [{}]", error.code()))?;
     let hash = *token.hash().as_bytes();
-    let made = store.add_recovery_link(address, hash, OffsetDateTime::now_utc());
+    let made = store.add_recovery_link(address, organization, hash, OffsetDateTime::now_utc());
     match made.await.map_err(coded)? {
         Recovery::Made(owner) => Ok(format!(
             "{} ({}) makes a new passkey at this address. The link works once, within an hour, for whoever has it. The audit log says that it was made:\n\n  {}/recover/{}\n",
@@ -81,13 +82,13 @@ fn which(owners: &[Owner]) -> String {
         .iter()
         .map(|owner| {
             format!(
-                "\n  {}  {}, {}",
-                owner.address, owner.name, owner.organization
+                "\n  {}  {}, {} (--organization {})",
+                owner.address, owner.name, owner.organization, owner.organization_name
             )
         })
         .collect();
     format!(
-        "Say which owner with --address and one of these. Nothing was made. [owner_unclear]{list}"
+        "Say which owner with --address, and with --organization when several have the same address. Nothing was made. [owner_unclear]{list}"
     )
 }
 
@@ -159,17 +160,22 @@ pub async fn vouch(
     database: &DatabaseSetting,
     address: &str,
     organization: Option<&str>,
+    is_sure: bool,
 ) -> Result<String, String> {
     let url = database.alone().map_err(|faults| faults.to_string())?;
     let store = open(&url).await?;
     let address = address.trim();
-    let vouched = store.vouch(address, organization, OffsetDateTime::now_utc());
+    let vouched = store.vouch(address, organization, is_sure, OffsetDateTime::now_utc());
     let vouched = vouched
         .await
         .map_err(|error| format!("{error} [{}]", error.code()))?;
     match vouched {
         Vouched::Now(one) => Ok(format!(
-            "{address} counts as the address of {} from now on. Apps are told it at the next sign-in. The audit log says that you vouched for it.",
+            "{address} counts as the address of {} from now on. Apps are told it at the next sign-in. The audit log says that you vouched for it. To take it back: \"hallkeep vouch {address} --take-back\".",
+            called(&one)
+        )),
+        Vouched::Would(one) => Err(format!(
+            "{address} would count as the address of {}, in every organization and for every app that asks. Whoever invited them wrote it down, or they typed it themselves, and nobody has shown that it is theirs. If you know that it is, say so with --yes. Nothing was changed. [not_sure]",
             called(&one)
         )),
         Vouched::Before(one) => Ok(format!(
@@ -193,6 +199,24 @@ pub async fn vouch(
         }
         Vouched::Another => Err("Somebody who belongs to no organization now has shown that this address is theirs, so it is not given to another. Nothing was changed. [address_taken]".to_owned()),
     }
+}
+
+/// Takes back that an address counts as somebody's.
+pub async fn take_back(database: &DatabaseSetting, address: &str) -> Result<String, String> {
+    let url = database.alone().map_err(|faults| faults.to_string())?;
+    let store = open(&url).await?;
+    let address = address.trim();
+    let taken = store.take_back_address(address).await;
+    let taken = taken.map_err(|error| format!("{error} [{}]", error.code()))?;
+    taken.map_or_else(
+        || Err(format!("{address} counts as nobody's address. Nothing was changed. [address_not_found]")),
+        |one| {
+            Ok(format!(
+                "{address} does not count as the address of {} any more. Apps are not told it from now on, but they keep what they wrote down before. The audit log says that you took it back.",
+                called(&one)
+            ))
+        },
+    )
 }
 
 /// Such as "Robin Vega (northwind, southwind)".

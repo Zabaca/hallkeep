@@ -76,7 +76,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<MailShown>(),
             remove,
         )
-        .more("Letters that wait go through the mail server of whoever runs Hallkeep, if there is one. The answer is how invitations are sent from now on.")
+        .more("Letters that still wait for it are not sent any more, and their invitations say so: send those again. The answer is how invitations are sent from now on.")
         .versioned()
         .tells_version(),
     ]
@@ -163,7 +163,7 @@ pub struct MailToChange {
     #[schema(nullable = false)]
     security: Option<MailSecurityShown>,
     /// Null takes the login and the password away.
-    #[schema(max_length = 500)]
+    #[schema(max_length = 320)]
     login: Option<String>,
     /// It is kept sealed, and never shown again. A login that is new needs one.
     #[schema(max_length = 500, nullable = false)]
@@ -272,12 +272,18 @@ fn security(value: &Value) -> Read<MailSecurity> {
     )
 }
 
+/// How long a login can be, which the database holds it to, and a password.
+const LOGIN: usize = 320;
+const PASSWORD: usize = 500;
+
 /// A login or a password. What it is, is not repeated.
-fn credential(value: &Value) -> Read<String> {
+fn credential(value: &Value, most: usize) -> Read<String> {
     let sent = text(value)?;
-    if sent.is_empty() || sent.chars().count() > 500 || sent.contains(char::is_control) {
+    if sent.is_empty() || sent.chars().count() > most || sent.contains(char::is_control) {
         return wrong(
-            "This is empty, longer than 500 characters, or has a character in it that cannot be seen.",
+            format!(
+                "This is empty, longer than {most} characters, or has a character in it that cannot be seen."
+            ),
             "Copy it again, as the mail server's own settings show it.",
         );
     }
@@ -286,8 +292,8 @@ fn credential(value: &Value) -> Read<String> {
 
 async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let mut body = std::mem::take(&mut call.body);
-    let login = body.may_end("login", credential);
-    let password = body.may("password", credential);
+    let login = body.may_end("login", |value| credential(value, LOGIN));
+    let password = body.may("password", |value| credential(value, PASSWORD));
     let mut change = MailChange {
         host: body.may("host", host),
         port: body.may("port", port),
@@ -491,8 +497,12 @@ mod tests {
         ] {
             assert!(port(&bad).is_err(), "{bad}");
         }
-        assert!(credential(&json!("a\0b")).is_err());
-        let wrong = credential(&json!("secret\n")).unwrap_err();
+        for (most, good) in [(LOGIN, 320), (LOGIN, 321), (PASSWORD, 500), (PASSWORD, 501)] {
+            let read = credential(&json!("a".repeat(good)), most);
+            assert_eq!(read.is_ok(), good <= most, "{good}");
+        }
+        assert!(credential(&json!("a\0b"), PASSWORD).is_err());
+        let wrong = credential(&json!("secret\n"), PASSWORD).unwrap_err();
         assert!(!format!("{wrong:?}").contains("secret"));
     }
 

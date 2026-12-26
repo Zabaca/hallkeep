@@ -1,6 +1,6 @@
 //! Sending the letter that is sealed with a job (ticket 13).
 
-use hallkeep_core::{Job, Mailing, OrganizationId, OwnMailServer};
+use hallkeep_core::{Job, Mailing, OWN_SERVER_GONE, OrganizationId, OwnMailServer};
 use hallkeep_keys::{KeyRing, OpenError, Sealed, mail_password_place, open_letter};
 use zeroize::Zeroizing;
 
@@ -13,12 +13,12 @@ pub async fn send(with: &With, job: &Job) -> Result<(), NotDone> {
     Ok(with.mailer.send(&mail).await?)
 }
 
-/// Through the organization's own mail server. When that was taken out meanwhile, whoever did it wants
-/// nothing more to go that way, and the letter goes through the installation's.
+/// Through the organization's own mail server and never through the installation's, also when its own was
+/// removed a moment ago: the letter was not counted for that one.
 pub async fn send_own(with: &With, job: &Job, organization: OrganizationId) -> Result<(), NotDone> {
     let own = with.store.mail_server_of(organization).await;
     let Some(own) = own.map_err(NotDone::silence)? else {
-        return send(with, job).await;
+        return Err(NotDone::gone(OWN_SERVER_GONE));
     };
     let own = opened(&with.ring, organization, own).map_err(NotDone::silence)?;
     let mail = open_letter(&with.ring, job).map_err(NotDone::silence)?;

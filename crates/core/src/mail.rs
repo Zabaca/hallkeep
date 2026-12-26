@@ -191,6 +191,11 @@ impl MailChange {
     }
 }
 
+/// What is said of a letter that waited for an organization's own mail server when that was removed. It
+/// goes no other way: the installation's server has limits that it was not held against, and is taken
+/// for proof of whose an address is.
+pub const OWN_SERVER_GONE: &str = "The organization's own mail server was removed before this letter went out. Send the invitation again.";
+
 /// How an organization sends its mail, as the store keeps it.
 pub trait Mailing: Storage {
     /// None when it has no mail server of its own.
@@ -208,8 +213,8 @@ pub trait Mailing: Storage {
         change: &MailChange,
     ) -> impl Future<Output = Result<MailSettings, Self::Error>> + Send;
 
-    /// Removes them, so that letters go through the installation's server again, if there is one. Gives
-    /// them as they were.
+    /// Removes them, so that new letters go through the installation's server again, if there is one.
+    /// Those that wait are not sent any more ([`OWN_SERVER_GONE`]). Gives the settings as they were.
     fn remove_mail_settings(
         &self,
         by: &Acting,

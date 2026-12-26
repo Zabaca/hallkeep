@@ -1030,6 +1030,7 @@
               "invitation_accepted",
               "member_changed",
               "address_vouched",
+              "address_taken_back",
               "mail_settings_changed",
               "mail_settings_removed",
               "organization_changed",
@@ -2082,7 +2083,7 @@
           },
           "login": {
             "description": "Null takes the login and the password away.",
-            "maxLength": 500,
+            "maxLength": 320,
             "type": [
               "string",
               "null"
@@ -2814,11 +2815,12 @@
         },
         "properties": {
           "address": {
+            "description": "Apps are told it once the person has shown that it is theirs. Until then they are told the first\naddress that the person has shown, or none.",
             "maxLength": 254,
             "type": "string"
           },
           "name": {
-            "description": "It goes to the organization's apps when they sign in next.",
+            "description": "It is what apps are told when somebody comes to them through this organization.",
             "maxLength": 200,
             "type": "string"
           }
@@ -5933,6 +5935,7 @@
                 "invitation_accepted",
                 "member_changed",
                 "address_vouched",
+                "address_taken_back",
                 "mail_settings_changed",
                 "mail_settings_removed",
                 "organization_changed",
@@ -6149,6 +6152,7 @@
                 "invitation_accepted",
                 "member_changed",
                 "address_vouched",
+                "address_taken_back",
                 "mail_settings_changed",
                 "mail_settings_removed",
                 "organization_changed",
@@ -7649,7 +7653,7 @@
     },
     "/api/v1/organizations/{organization}/mail": {
       "delete": {
-        "description": "Letters that wait go through the mail server of whoever runs Hallkeep, if there is one. The answer is how invitations are sent from now on. Needs the permission `change_organization`.",
+        "description": "Letters that still wait for it are not sent any more, and their invitations say so: send those again. The answer is how invitations are sent from now on. Needs the permission `change_organization`.",
         "operationId": "remove_mail",
         "parameters": [
           {

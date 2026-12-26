@@ -90,20 +90,24 @@ impl Store {
     async fn app_sessions(self, sids: Vec<Uuid>) -> Result<HashMap<Uuid, FoundSignIn>> {
         let sids = &sids;
         self.system(System::FindToken, |mut tx| async move {
-            let found: Vec<(Uuid, Uuid, Uuid, Option<Uuid>)> = sqlx::query_as(
-                "SELECT sid, person_id, id, session_id FROM app_sessions WHERE sid = ANY($1)",
+            let found: Vec<(Uuid, Uuid, Uuid, Uuid, Option<Uuid>)> = sqlx::query_as(
+                "SELECT sid, person_id, organization_id, id, session_id FROM app_sessions
+                WHERE sid = ANY($1)",
             )
             .bind(sids)
             .fetch_all(tx.connection())
             .await?;
-            let found = found.into_iter().map(|(sid, person, id, session)| {
-                let found = FoundSignIn {
-                    person: PersonId::from_uuid(person),
-                    app_session: AppSessionId::from_uuid(id),
-                    session: session.map(SessionId::from_uuid),
-                };
-                (sid, found)
-            });
+            let found = found
+                .into_iter()
+                .map(|(sid, person, through, id, session)| {
+                    let found = FoundSignIn {
+                        person: PersonId::from_uuid(person),
+                        through: OrganizationId::from_uuid(through),
+                        app_session: AppSessionId::from_uuid(id),
+                        session: session.map(SessionId::from_uuid),
+                    };
+                    (sid, found)
+                });
             Ok((tx, found.collect()))
         })
         .await
@@ -114,6 +118,7 @@ impl Store {
 #[derive(Clone, Copy)]
 pub(crate) struct FoundSignIn {
     person: PersonId,
+    through: OrganizationId,
     app_session: AppSessionId,
     session: Option<SessionId>,
 }
@@ -230,7 +235,7 @@ impl Connections for Store {
             }
             let taken = if tx.use_auth_code(&hash, now).await?.is_some() {
                 tx.make_room_beside(app_session).await?;
-                let profile = tx.profile(owner).await?;
+                let profile = tx.profile(owner, Some(of.organization)).await?;
                 let sign_in = sign_in(&row, of, app_session, profile)?;
                 CodeTaken::Taken(Box::new(code_row(&row, sign_in)?))
             } else if !tx.was_used(&hash).await? {
@@ -265,6 +270,7 @@ impl Connections for Store {
         let found = self.together(|store| &store.pages.app_sessions, sid, Self::app_sessions);
         let Some(FoundSignIn {
             person,
+            through,
             app_session,
             session,
         }) = found.await?
@@ -278,7 +284,7 @@ impl Connections for Store {
                 person,
                 app_session,
                 session,
-                profile: tx.profile(owner).await?,
+                profile: tx.profile(owner, Some(through)).await?,
             };
             Ok((tx, known))
         });
@@ -296,7 +302,7 @@ impl Connections for Store {
         let browser = Caller::SignedIn(session.as_uuid());
         let (store, turn) = self.for_person(person, browser).await?;
         let profile = store.as_person(person, |mut tx| async move {
-            let profile = tx.profile(owner).await?;
+            let profile = tx.profile(owner, None).await?;
             Ok((tx, profile))
         });
         let profile = profile.await;
@@ -431,20 +437,42 @@ impl Tx<System> {
     }
 }
 
-impl Tx<AsPerson> {
-    pub(crate) async fn profile(&mut self, owner: OrganizationId) -> Result<Profile> {
-        // The address they showed to be theirs first, so that it stays the same.
-        let row = sqlx::query(
-            "SELECT p.name::text,
-                (SELECT subject FROM subjects WHERE organization_id = $2 AND person_id = p.id)
-                    AS subject,
-                (SELECT address::text FROM person_emails
-                    WHERE person_id = p.id AND verified_at IS NOT NULL
-                    ORDER BY verified_at, id LIMIT 1) AS address
-            FROM people p WHERE p.id = $1",
+/// Of the addresses that a person has shown to be theirs, the one that an organization shows of them, or
+/// else the one they showed first, so that it stays the same.
+macro_rules! told_address {
+    ($person:literal, $shown:literal) => {
+        concat!(
+            "(SELECT e.address::text FROM person_emails e
+                WHERE e.person_id = ",
+            $person,
+            " AND e.verified_at IS NOT NULL
+                ORDER BY lower(e.address COLLATE \"C\") = lower(",
+            $shown,
+            " COLLATE \"C\") DESC NULLS LAST, e.verified_at, e.id LIMIT 1)"
         )
+    };
+}
+
+impl Tx<AsPerson> {
+    /// What the apps of `owner` are told of someone who comes `through` this organization.
+    pub(crate) async fn profile(
+        &mut self,
+        owner: OrganizationId,
+        through: Option<OrganizationId>,
+    ) -> Result<Profile> {
+        let row = sqlx::query(concat!(
+            "SELECT coalesce(m.name::text, p.name::text) AS name,
+                (SELECT subject FROM subjects WHERE organization_id = $2 AND person_id = p.id)
+                    AS subject, ",
+            told_address!("p.id", "m.address"),
+            " AS address
+            FROM people p
+            LEFT JOIN memberships m ON m.organization_id = $3 AND m.person_id = p.id
+            WHERE p.id = $1",
+        ))
         .bind(self.person())
         .bind(owner.as_uuid())
+        .bind(through.map(OrganizationId::as_uuid))
         .fetch_optional(self.connection())
         .await?;
         let row = row.ok_or(Error::Reference)?;
@@ -453,6 +481,13 @@ impl Tx<AsPerson> {
             name: row.try_get("name")?,
             address: row.try_get("address")?,
         })
+    }
+
+    /// The address that apps would be told if an organization showed this one of the person.
+    pub(crate) async fn address_told(&mut self, shown: &str) -> Result<Option<String>> {
+        let told = sqlx::query_scalar(concat!("SELECT ", told_address!("$1", "$2::text")));
+        let told = told.bind(self.person()).bind(shown);
+        Ok(told.fetch_one(self.connection()).await?)
     }
 
     /// Whether there is an address that they have shown to be theirs.
@@ -1529,6 +1564,48 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(theirs.subject, None);
+    }
+
+    /// Someone in two organizations opens the same app of the first through each of them.
+    #[tokio::test]
+    async fn an_app_is_told_what_the_organization_shows_that_they_came_through() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let person = fixture.shared;
+        fixture
+            .database
+            .run(format!(
+                "UPDATE memberships SET name = 'Work Sam', address = 'Work@example.com' WHERE id = '{}';
+                INSERT INTO person_emails (id, person_id, address, verified_at)
+                    VALUES (uuidv7(), '{}', 'work@example.com', NULL)",
+                b.shared.membership,
+                person.as_uuid()
+            ))
+            .await;
+        let told = async |through: OrganizationId| {
+            let told = store.as_person(person, |mut tx| async move {
+                let profile = tx.profile(a.organization, Some(through)).await?;
+                Ok((tx, profile))
+            });
+            let told = told.await.unwrap();
+            (told.name, told.address.unwrap())
+        };
+        let of = |name: &str, address: &str| (name.to_owned(), address.to_owned());
+        let first = of("shared", "shared@example.com");
+        assert_eq!(told(a.organization).await, first);
+        // What it shows was not shown to be theirs yet.
+        assert_eq!(
+            told(b.organization).await,
+            of("Work Sam", "shared@example.com")
+        );
+        let shown =
+            "UPDATE person_emails SET verified_at = now() WHERE address = 'work@example.com'";
+        fixture.database.run(shown).await;
+        assert_eq!(
+            told(b.organization).await,
+            of("Work Sam", "work@example.com")
+        );
+        assert_eq!(told(a.organization).await, first);
     }
 
     #[tokio::test]

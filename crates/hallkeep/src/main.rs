@@ -68,16 +68,26 @@ enum Command {
         /// The owner's email address, when there are several owners.
         #[arg(long)]
         address: Option<String>,
+        /// The short name of the organization, when owners of several have the same address
+        #[arg(long)]
+        organization: Option<String>,
     },
     /// Say that an email address is the person's who gave it, because you know it. Apps are told only an
     /// address that somebody has shown to be theirs, by a letter or by your word. It counts in every
-    /// organization, so only whoever runs Hallkeep can say it.
+    /// organization, so only whoever runs Hallkeep can say it. Without --yes it says whose it would be, and
+    /// changes nothing.
     Vouch {
         /// The address
         address: String,
         /// The short name of an organization that they belong to, when several people gave the same
         #[arg(long)]
         organization: Option<String>,
+        /// You know that the address belongs to that person
+        #[arg(long)]
+        yes: bool,
+        /// Say that it does not count as anybody's any more, whether you vouched for it or a letter showed it
+        #[arg(long, conflicts_with_all = ["yes", "organization"])]
+        take_back: bool,
         #[command(flatten)]
         database: DatabaseSetting,
     },
@@ -136,14 +146,24 @@ async fn run(command: Command) -> Result<String, (String, Exit)> {
         Command::Ready(listen) => ready::ready(&listen),
         Command::Migrate(database) => migrate(&database).await,
         Command::SetupLink { database, address } => links::setup_link(&database, &address).await,
-        Command::RecoverOwner { database, address } => {
-            links::recover_owner(&database, address.as_deref()).await
-        }
+        Command::RecoverOwner {
+            database,
+            address,
+            organization,
+        } => links::recover_owner(&database, address.as_deref(), organization.as_deref()).await,
+        Command::Vouch {
+            address,
+            take_back: true,
+            database,
+            ..
+        } => links::take_back(&database, &address).await,
         Command::Vouch {
             address,
             organization,
+            yes,
             database,
-        } => links::vouch(&database, &address, organization.as_deref()).await,
+            ..
+        } => links::vouch(&database, &address, organization.as_deref(), yes).await,
         Command::TestMail { to, mail, address } => mail::test(&mail, &address, &to).await,
         Command::Remote(command) => return remote(&command).await,
     };
@@ -183,7 +203,7 @@ fn failed(said: String, json: bool) -> (String, Exit) {
         .and_then(|said| said.rsplit_once(" ["))
         .unwrap_or((&said, "failed"));
     let exit = match code {
-        "value_wrong" | "organization_unclear" | "address_unclear" => Exit::Usage,
+        "value_wrong" | "organization_unclear" | "address_unclear" | "not_sure" => Exit::Usage,
         "address_not_found" => Exit::NotFound,
         "agent_has_another_role" | "name_taken" | "address_taken" => Exit::Conflict,
         _ => Exit::Failed,

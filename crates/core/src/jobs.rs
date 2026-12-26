@@ -395,6 +395,8 @@ pub enum Met {
     Silence,
     /// The place answered, and does not take this one. That says nothing about any other.
     Refusal,
+    /// There is no such place any more, so this one is over.
+    Gone,
 }
 
 /// How long to wait when a place was silent this many times in a row.
@@ -422,6 +424,7 @@ impl Job {
                 let pause = ASKED_AGAIN_AFTER.get(before).copied();
                 (now + pause.unwrap_or(LONGEST_PAUSE), pause.is_none())
             }
+            Met::Gone => return None,
         };
         (!is_over || !self.work.can_be_given_up()).then_some(at)
     }
@@ -834,6 +837,7 @@ mod tests {
         job.attempts = u32::MAX;
         assert_eq!(job.again_at(Met::Silence, before), Some(before));
         assert_eq!(job.again_at(Met::Silence, day), None);
+        assert_eq!(job.again_at(Met::Gone, before), None);
         // A place that answers late has answered.
         for start in [job.created_at, day] {
             let mut at = start;

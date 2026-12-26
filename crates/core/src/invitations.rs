@@ -81,11 +81,12 @@ pub enum Sending {
 /// Why a letter did not go out, as far as it is the organization's to know.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NotSentWhy {
-    /// In the words of what the organization's own mail server answered, or of what an answer about this
-    /// address or this letter was.
+    /// In the words of what the organization's own mail server answered, or what Hallkeep itself found.
     Said(String),
     /// Something is wrong with the installation's mail server, which is whoever runs it's to know.
     Installation,
+    /// The installation's mail server did not take this letter. What it answered is not told either.
+    InstallationRefused,
 }
 
 /// Which invitations to list. What is None leaves nothing out.
@@ -189,13 +190,17 @@ pub struct Invited {
 }
 
 /// What it is for someone who is signed in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InvitedAs {
     /// They belong there already, and the invitation stays as it is.
     MemberAlready,
     /// They can join. `needs_passkey` when the organization takes nothing but passkeys and they have none:
-    /// once they belong there, they could not add one any more.
-    CanJoin { needs_passkey: bool },
+    /// once they belong there, they could not add one any more. `told` is the address that the
+    /// organization's apps would see: the one that was invited only when they have shown it to be theirs.
+    CanJoin {
+        needs_passkey: bool,
+        told: Option<String>,
+    },
 }
 
 /// Somebody who signs in here for the first time.
@@ -307,10 +312,10 @@ pub trait Invitations: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<Invited>, Self::Error>> + Send;
 
-    /// What an invitation to this organization is for someone who is signed in.
+    /// What an invitation is for someone who is signed in.
     fn invited_as(
         &self,
-        organization: OrganizationId,
+        invited: &Invited,
         person: PersonId,
     ) -> impl Future<Output = Result<InvitedAs, Self::Error>> + Send;
 

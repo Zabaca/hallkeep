@@ -222,21 +222,19 @@ impl Invitations for Store {
             .map(|(invited, _)| invited))
     }
 
-    async fn invited_as(
-        &self,
-        organization: OrganizationId,
-        person: PersonId,
-    ) -> Result<InvitedAs> {
-        self.in_organization(organization, |mut tx| async move {
-            let is_here = matches!(tx.place_of(person).await?, Some((_, None)));
-            let invited = if is_here {
-                InvitedAs::MemberAlready
-            } else {
-                InvitedAs::CanJoin {
-                    needs_passkey: tx.needs_passkey(person).await?,
-                }
+    async fn invited_as(&self, invited: &Invited, person: PersonId) -> Result<InvitedAs> {
+        self.in_organization(invited.organization, |mut tx| async move {
+            if let Some((_, None)) = tx.place_of(person).await? {
+                return Ok((tx.anywhere(), InvitedAs::MemberAlready));
+            }
+            let needs_passkey = tx.needs_passkey(person).await?;
+            let mut own = tx.as_person(person).await?;
+            let told = own.address_told(&invited.address).await?;
+            let can = InvitedAs::CanJoin {
+                needs_passkey,
+                told,
             };
-            Ok((tx, invited))
+            Ok((own.anywhere(), can))
         })
         .await
     }
@@ -438,8 +436,8 @@ macro_rules! select_invitations {
     };
 }
 
-/// What came of the letter. What goes wrong with the installation's own mail server is not told, but for
-/// what it says of this address or this letter.
+/// What came of the letter. What the installation's own mail server says is not told, only whether it
+/// refused this letter or something else is wrong.
 fn sending(row: &PgRow) -> Result<Sending> {
     if row.try_get::<Option<Uuid>, _>("letter_id")?.is_none() {
         return Ok(Sending::ByHand);
@@ -449,12 +447,10 @@ fn sending(row: &PgRow) -> Result<Sending> {
         .try_get::<Option<bool>, _>("letter_refused")?
         .unwrap_or(false);
     let by_mail: bool = row.try_get("by_mail")?;
-    let why = error.map(|error| {
-        if by_mail && !is_refused && error != NOT_NEEDED {
-            NotSentWhy::Installation
-        } else {
-            NotSentWhy::Said(error)
-        }
+    let why = error.map(|error| match (by_mail && error != NOT_NEEDED, is_refused) {
+        (false, _) => NotSentWhy::Said(error),
+        (true, true) => NotSentWhy::InstallationRefused,
+        (true, false) => NotSentWhy::Installation,
     });
     let done_at: Option<OffsetDateTime> = row.try_get("letter_done_at")?;
     Ok(match (done_at, why) {
@@ -1151,9 +1147,10 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 #[cfg(test)]
 mod tests {
     use hallkeep_core::{
-        Letter, Management, NewJob, NewKey, Organizations, Sessions, SignIns, SignedInBy, Whose,
-        Work, decide_fully_signed_in, decide_inside, decide_key,
+        Letter, Mailing, Management, NewJob, NewKey, OWN_SERVER_GONE, Organizations, Sessions,
+        SignIns, SignedInBy, Whose, Work, decide_fully_signed_in, decide_inside, decide_key,
     };
+    use sqlx::Executor;
     use std::sync::Arc;
 
     use tokio::task::JoinSet;
@@ -1482,6 +1479,70 @@ mod tests {
         }
     }
 
+    /// Refusal R12: one of the two goes first, and an invitation that comes second gives nothing.
+    #[tokio::test]
+    async fn a_role_that_is_taken_while_the_invitation_is_used_counts() {
+        for take_first in [true, false] {
+            let fixture = Fixture::create().await;
+            let (store, a) = (&fixture.store, &fixture.a);
+            let by = inside(store, a, &a.admin).await;
+            let new = NewInvitation {
+                role: Role::Admin,
+                ..new("robin@example.com", hash(1))
+            };
+            invite(store, &by, &new).await;
+            // The first of them stands still halfway, until the second waits as well.
+            let halfway = if take_first {
+                "SELECT FROM membership_roles WHERE membership_id = $1 FOR UPDATE"
+            } else {
+                "SELECT FROM invitations WHERE made_by_membership = $1 FOR UPDATE"
+            };
+            // Another copy, because within one they wait for each other before the database.
+            let copy = Store::open(&fixture.database.url()).await.unwrap();
+            let mut holds = fixture.database.superuser().await;
+            holds.execute("BEGIN").await.unwrap();
+            let membership = a.admin.membership.as_uuid();
+            let held = sqlx::query(halfway).bind(membership).execute(&mut holds);
+            assert_eq!(held.await.unwrap().rows_affected(), 1);
+
+            let operator = Acting::operator(a.organization);
+            let take = async {
+                fixture
+                    .database
+                    .until_waiting(i64::from(!take_first), || false)
+                    .await;
+                store
+                    .take_role(&operator, a.admin.membership, Role::Admin)
+                    .await
+            };
+            let join = async {
+                fixture
+                    .database
+                    .until_waiting(i64::from(take_first), || false)
+                    .await;
+                copy.join_as_new(hash(1), &person(), now()).await
+            };
+            let release = async {
+                fixture.database.until_waiting(2, || false).await;
+                holds.execute("COMMIT").await.unwrap();
+            };
+            let (taken, joined, ()) = tokio::join!(take, join, release);
+            taken.unwrap();
+            let expected = if take_first {
+                Accepted::LinkOver
+            } else {
+                Accepted::Joined
+            };
+            assert_eq!(joined, Ok(expected), "take first: {take_first}");
+            let there = if take_first {
+                ""
+            } else {
+                "Robin Vega robin@example.com admin"
+            };
+            assert_eq!(members(&fixture, a).await, there);
+        }
+    }
+
     #[tokio::test]
     async fn nobody_invites_or_ends_above_their_own_role() {
         let fixture = Fixture::create().await;
@@ -1626,11 +1687,13 @@ mod tests {
             ..new("robin@example.com", hash(1))
         };
         invite(store, &by, &named).await;
+        // Its apps would see the address that they have shown, and not the one that was invited.
         let can = InvitedAs::CanJoin {
             needs_passkey: false,
+            told: Some("member-b@example.com".to_owned()),
         };
-        let invited = store.invited_as(a.organization, robin.person()).await;
-        assert_eq!(invited, Ok(can));
+        let link = store.invited(hash(1), now()).await.unwrap().unwrap();
+        assert_eq!(store.invited_as(&link, robin.person()).await, Ok(can));
         let people = "SELECT count(*) FROM people";
         let before = fixture.database.value(people).await;
         let joined = store.join(hash(1), &robin, None, now()).await;
@@ -1646,7 +1709,7 @@ mod tests {
         invite(store, &by, &new("second@example.com", hash(2))).await;
         let joined = store.join(hash(2), &robin, None, now()).await;
         assert_eq!(joined, Ok(Accepted::MemberAlready));
-        let invited = store.invited_as(a.organization, robin.person()).await;
+        let invited = store.invited_as(&link, robin.person()).await;
         assert_eq!(invited, Ok(InvitedAs::MemberAlready));
         assert!(store.invited(hash(2), now()).await.unwrap().is_some());
 
@@ -1782,10 +1845,11 @@ mod tests {
             .run(format!("{rules}'{}'", a.organization))
             .await;
         invite(store, &by, &new("robin@example.com", hash(1))).await;
-        let needs = InvitedAs::CanJoin {
-            needs_passkey: true,
-        };
-        assert_eq!(store.invited_as(a.organization, person).await, Ok(needs));
+        let link = store.invited(hash(1), now()).await.unwrap().unwrap();
+        let invited = store.invited_as(&link, person).await.unwrap();
+        let needs =
+            |invited| matches!(invited, InvitedAs::CanJoin { needs_passkey, .. } if needs_passkey);
+        assert!(needs(invited));
         let joined = store.join(hash(1), &robin, None, now()).await;
         assert_eq!(joined, Ok(Accepted::NeedsPasskey));
         assert_eq!(members(&fixture, a).await, "");
@@ -1922,12 +1986,16 @@ mod tests {
             ),
             (
                 "last_error = 'Why.', refusals = 1",
-                Sending::Waiting { why: Some(said()) },
+                Sending::Waiting {
+                    why: Some(NotSentWhy::InstallationRefused),
+                },
                 Sending::Waiting { why: Some(said()) },
             ),
             (
                 "last_error = 'Why.', done_at = '2027-01-01Z'",
-                Sending::NotSent { why: Some(said()) },
+                Sending::NotSent {
+                    why: Some(NotSentWhy::InstallationRefused),
+                },
                 Sending::NotSent { why: Some(said()) },
             ),
             (
@@ -1951,8 +2019,25 @@ mod tests {
         assert_eq!(ended.sending, Sending::NotSent { why });
         let waiting = "SELECT count(*) FROM jobs WHERE done_at IS NULL AND kind LIKE 'send%mail'";
         assert_eq!(fixture.database.value(waiting).await, "0");
+
+        // Nothing is left to go to a server of its own that was removed, and the other letters stay.
+        for (number, route) in [(5, MailRoute::Organization), (6, MailRoute::Installation)] {
+            let letter = NewInvitation {
+                link: by_mail(hash(number), a.organization, route),
+                ..tests_new(number)
+            };
+            ids.push(invite(store, &by, &letter).await.id);
+        }
+        store.remove_mail_settings(&by, None).await.unwrap();
+        let why = Some(NotSentWhy::Said(OWN_SERVER_GONE.to_owned()));
+        assert_eq!(sending(ids[2]).await, Sending::NotSent { why });
+        assert_eq!(sending(ids[3]).await, Sending::Waiting { why: None });
         let hand = invite(store, &by, &tests_hand()).await;
         assert_eq!(hand.sending, Sending::ByHand);
+    }
+
+    fn tests_new(number: u8) -> NewInvitation {
+        new(&format!("sam-{number}@example.com"), hash(number))
     }
 
     fn tests_hand() -> NewInvitation {
@@ -2037,7 +2122,17 @@ mod tests {
             assert_eq!(joined, Ok(Accepted::Joined));
         }
         let vouch = async |address: &str, organization: Option<&str>| {
-            store.vouch(address, organization, now()).await.unwrap()
+            let asked = store.vouch(address, organization, false, now()).await;
+            let done = store
+                .vouch(address, organization, true, now())
+                .await
+                .unwrap();
+            match &done {
+                Vouched::Now(one) => assert_eq!(asked, Ok(Vouched::Would(one.clone()))),
+                Vouched::Another => {}
+                other => assert_eq!(asked.as_ref(), Ok(other)),
+            }
+            done
         };
         assert_eq!(vouch("who@example.com", None).await, Vouched::Nobody);
         let Vouched::Which(two) = vouch("robin@example.com", None).await else {
@@ -2076,5 +2171,16 @@ mod tests {
             .await;
         let another = vouch("robin@example.com", Some("org-a")).await;
         assert_eq!(another, Vouched::Another);
+        // It is taken back also from them, and then it can be somebody else's.
+        let left = store.take_back_address("ROBIN@example.com").await.unwrap();
+        assert_eq!(left.unwrap().organizations, ["org-b"]);
+        let none = store.take_back_address("robin@example.com").await;
+        assert_eq!(none, Ok(None));
+        let now = vouch("robin@example.com", Some("org-a")).await;
+        assert!(matches!(now, Vouched::Now(_)), "{now:?}");
+        let log = "SELECT string_agg(actor || organization_id, '') FROM audit_log
+            WHERE kind = 'address_taken_back'";
+        let written = format!("operator{}", b.organization);
+        assert_eq!(fixture.database.value(log).await, written);
     }
 }

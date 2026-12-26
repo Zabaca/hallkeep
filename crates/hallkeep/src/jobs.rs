@@ -60,6 +60,14 @@ impl NotDone {
             why: why.to_string(),
         }
     }
+
+    /// It can never be done, because where it was to go is there no more.
+    pub fn gone(why: impl Display) -> Self {
+        Self {
+            met: Met::Gone,
+            why: why.to_string(),
+        }
+    }
 }
 
 /// A letter that its own server refuses is the letter's fault. Anything else is about all that go there.

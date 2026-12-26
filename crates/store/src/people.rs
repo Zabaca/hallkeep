@@ -88,6 +88,8 @@ pub struct Holder {
 /// What came of saying that an address is somebody's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Vouched {
+    /// It would be this one's. Nothing was changed, because it was only asked.
+    Would(Holder),
     /// It counts as theirs from now on.
     Now(Holder),
     /// They have shown it before, or somebody vouched for it.
@@ -176,11 +178,13 @@ impl Store {
 
     /// Takes the word of whoever runs the machine that an address belongs to the person who has given it
     /// as theirs. It counts in every organization of theirs, so no admin can do it. `organization` is the
-    /// short name of one that they belong to, for when several people gave the same.
+    /// short name of one that they belong to, for when several people gave the same. Without `is_sure` it
+    /// only says whose it would be: anybody can be invited with any address and accept that themselves.
     pub async fn vouch(
         &self,
         address: &str,
         organization: Option<&str>,
+        is_sure: bool,
         now: OffsetDateTime,
     ) -> Result<Vouched> {
         let vouched = self.system(System::Operator, |mut tx| async move {
@@ -199,6 +203,9 @@ impl Store {
             if one.is_verified {
                 return Ok((tx, Vouched::Before(one.shown())));
             }
+            if !is_sure {
+                return Ok((tx, Vouched::Would(one.shown())));
+            }
             sqlx::query(
                 "UPDATE person_emails SET verified_at = $3 WHERE verified_at IS NULL AND id = (
                     SELECT id FROM person_emails WHERE person_id = $1
@@ -210,18 +217,8 @@ impl Store {
             .bind(now)
             .execute(tx.connection())
             .await?;
-            // Where it is shown, or else everywhere: somewhere it has to be written.
-            let is_shown = one.places.iter().any(|place| place.shows_it);
-            for place in &one.places {
-                if is_shown && !place.shows_it {
-                    continue;
-                }
-                let mut inside = tx.in_organization(place.organization.id).await?;
-                let member = place.member.clone();
-                let event = Event::AddressVouched { member };
-                inside.record(Actor::Operator, &event).await?;
-                tx = inside.enter(System::Operator).await?;
-            }
+            let event = |member| Event::AddressVouched { member };
+            let tx = tx.record_of(one, event).await?;
             Ok((tx, Vouched::Now(one.shown())))
         });
         match vouched.await {
@@ -229,11 +226,64 @@ impl Store {
             vouched => vouched,
         }
     }
+
+    /// Takes back that an address counts as somebody's, whether it was vouched for or a letter showed it,
+    /// and says whose it was. Also from someone who has left, who would keep it from whoever it belongs to.
+    pub async fn take_back_address(&self, address: &str) -> Result<Option<Holder>> {
+        self.system(System::Operator, |mut tx| async move {
+            let all = tx.places_with(address, true).await?;
+            let Some(one) = all.iter().find(|one| one.is_verified) else {
+                return Ok((tx, None));
+            };
+            sqlx::query(
+                "UPDATE person_emails SET verified_at = NULL WHERE person_id = $1
+                    AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\")",
+            )
+            .bind(one.person.as_uuid())
+            .bind(address)
+            .execute(tx.connection())
+            .await?;
+            let event = |member| Event::AddressTakenBack { member };
+            let tx = tx.record_of(one, event).await?;
+            Ok((tx, Some(one.shown())))
+        })
+        .await
+    }
 }
 
 impl Tx<System> {
+    /// Writes it down where the organization shows the address, or else everywhere: somewhere it has to be.
+    async fn record_of(
+        self,
+        one: &Candidate,
+        event: impl Fn(Named<MembershipId>) -> Event,
+    ) -> Result<Self> {
+        let mut tx = self;
+        let is_shown = one.places.iter().any(|place| place.shows_it);
+        for place in &one.places {
+            if is_shown && !place.shows_it {
+                continue;
+            }
+            let mut inside = tx.in_organization(place.organization.id).await?;
+            let event = event(place.member.clone());
+            inside.record(Actor::Operator, &event).await?;
+            tx = inside.enter(System::Operator).await?;
+        }
+        Ok(tx)
+    }
+
     /// Everybody who has given this address as theirs and belongs to an organization now.
     async fn who_gave(&mut self, address: &str) -> Result<Vec<Candidate>> {
+        let mut all = self.places_with(address, false).await?;
+        // Whoever has shown that it is theirs is the one, whoever else typed it.
+        if let Some(at) = all.iter().position(|one| one.is_verified) {
+            return Ok(vec![all.swap_remove(at)]);
+        }
+        Ok(all)
+    }
+
+    /// The same with every place of theirs, and with those that they have left if that is asked for.
+    async fn places_with(&mut self, address: &str, with_left: bool) -> Result<Vec<Candidate>> {
         let rows = sqlx::query(
             "SELECT m.person_id, m.id AS member_id, m.name::text AS member_name,
                 o.id, o.name::text, o.title::text,
@@ -242,11 +292,12 @@ impl Tx<System> {
                     AND lower(v.address COLLATE \"C\") = lower($1 COLLATE \"C\")
                     AND v.verified_at IS NOT NULL) AS is_verified
             FROM memberships m JOIN organizations o ON o.id = m.organization_id
-            WHERE m.ended_at IS NULL AND m.person_id IN (SELECT person_id FROM person_emails
+            WHERE (m.ended_at IS NULL OR $2) AND m.person_id IN (SELECT person_id FROM person_emails
                 WHERE lower(address COLLATE \"C\") = lower($1 COLLATE \"C\"))
             ORDER BY m.person_id, o.name",
         )
         .bind(address)
+        .bind(with_left)
         .fetch_all(self.connection())
         .await?;
         let mut all: Vec<Candidate> = Vec::new();
@@ -268,10 +319,6 @@ impl Tx<System> {
                     places: vec![place],
                 }),
             }
-        }
-        // Whoever has shown that it is theirs is the one, whoever else typed it.
-        if let Some(at) = all.iter().position(|one| one.is_verified) {
-            return Ok(vec![all.swap_remove(at)]);
         }
         Ok(all)
     }

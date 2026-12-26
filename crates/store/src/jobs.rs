@@ -220,6 +220,10 @@ impl Jobs for Store {
                     tx.note_answer(&job.line).await?;
                     (refused_at.unwrap_or(now), None)
                 }
+                Met::Gone => {
+                    tx.note_answer(&job.line).await?;
+                    (now, None)
+                }
             };
             if let Work::TellSignedOut(end) = &job.work {
                 for (organization, count) in counts(&lost, end.told.owner) {

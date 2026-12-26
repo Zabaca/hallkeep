@@ -336,9 +336,22 @@ impl Browser {
 
     /// As the script of a page of ours sends it.
     pub async fn post(&mut self, path: &str, body: &Value) -> Page {
+        self.send_json(reqwest::Method::POST, path, body).await
+    }
+
+    pub async fn patch(&mut self, path: &str, body: &Value) -> Page {
+        self.send_json(reqwest::Method::PATCH, path, body).await
+    }
+
+    pub async fn delete(&mut self, path: &str) -> Page {
+        self.send_json(reqwest::Method::DELETE, path, &json!({}))
+            .await
+    }
+
+    async fn send_json(&mut self, method: reqwest::Method, path: &str, body: &Value) -> Page {
         let request = self
             .http
-            .post(format!("{}{path}", self.base))
+            .request(method, format!("{}{path}", self.base))
             .header("origin", ISSUER)
             .header("sec-fetch-site", "same-origin")
             .header("accept", "application/json")

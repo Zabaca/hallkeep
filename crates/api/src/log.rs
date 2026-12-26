@@ -563,6 +563,9 @@ fn did(event: &Event) -> String {
         Event::AddressVouched { member } => {
             format!("vouched for the address of {}", member.name)
         }
+        Event::AddressTakenBack { member } => {
+            format!("took back that the address is {}'s", member.name)
+        }
         Event::MailSettingsChanged { changes } => {
             format!("changed {} of the mail settings", fields(changes))
         }

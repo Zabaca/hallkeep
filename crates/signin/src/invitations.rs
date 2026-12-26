@@ -102,6 +102,15 @@ struct JoinPage {
     /// They signed in too long ago to join without doing so again.
     signs_in_first: bool,
     makes_passkey: bool,
+    /// The address of theirs that the organization's apps would be told.
+    told: Option<String>,
+}
+
+impl JoinPage {
+    fn told_as_invited(&self) -> bool {
+        let told = self.told.as_ref();
+        told.is_some_and(|told| told.eq_ignore_ascii_case(&self.invited.address))
+    }
 }
 
 /// What a pending request keeps of an invitation.
@@ -185,7 +194,7 @@ async fn shown<S: Storage>(
             invited,
         });
     };
-    let makes_passkey = needs_passkey(app, &invited, session.person).await?;
+    let (makes_passkey, told) = can_join(app, &invited, session.person).await?;
     let signs_in_first = fresh(app, here).await?.is_none();
     let home = app.storage.home(&session).await;
     show(&JoinPage {
@@ -196,18 +205,23 @@ async fn shown<S: Storage>(
         session: session.id.as_uuid().to_string(),
         signs_in_first,
         makes_passkey: makes_passkey && !signs_in_first,
+        told,
     })
 }
 
-async fn needs_passkey<S: Storage>(
+/// Whether they need a passkey for it, and the address that the organization's apps would be told.
+async fn can_join<S: Storage>(
     app: &App<S>,
     invited: &Invited,
     person: PersonId,
-) -> Result<bool, Problem> {
-    let invited_as = app.storage.invited_as(invited.organization, person).await;
+) -> Result<(bool, Option<String>), Problem> {
+    let invited_as = app.storage.invited_as(invited, person).await;
     match invited_as.map_err(Problem::stored::<S>)? {
         InvitedAs::MemberAlready => Err(MEMBER_ALREADY),
-        InvitedAs::CanJoin { needs_passkey } => Ok(needs_passkey),
+        InvitedAs::CanJoin {
+            needs_passkey,
+            told,
+        } => Ok((needs_passkey, told)),
     }
 }
 
@@ -317,7 +331,7 @@ async fn start<S: Storage>(
             let person = full.person();
             let home = app.storage.home(&session).await;
             let called = home.map_err(Problem::stored::<S>)?.name;
-            needs_passkey(&app, &invited, person).await?;
+            can_join(&app, &invited, person).await?;
             let have = app.storage.passkey_ids(person, &here.site.domain);
             let have = have.await.map_err(Problem::stored::<S>)?;
             (person, called, None, have)

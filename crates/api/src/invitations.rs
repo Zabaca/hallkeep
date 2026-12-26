@@ -252,9 +252,11 @@ pub struct LinkToMake {
 #[schema(example = json!({ "name": "Robin Vega" }))]
 #[allow(dead_code, reason = "it describes what `change_person` reads")]
 pub struct PersonToChange {
-    /// It goes to the organization's apps when they sign in next.
+    /// It is what apps are told when somebody comes to them through this organization.
     #[schema(max_length = 200, nullable = false)]
     name: Option<String>,
+    /// Apps are told it once the person has shown that it is theirs. Until then they are told the first
+    /// address that the person has shown, or none.
     #[schema(max_length = 254, nullable = false)]
     address: Option<String>,
 }
@@ -272,6 +274,7 @@ impl From<Invitation> for InvitationShown {
             match why {
             NotSentWhy::Said(said) => said,
             NotSentWhy::Installation => "Something is wrong with the mail server of whoever runs Hallkeep. Tell them. Until it works, send the invitation again with \"send\": false, and pass the link on by hand.".to_owned(),
+            NotSentWhy::InstallationRefused => "The mail server of whoever runs Hallkeep did not take this letter. Check the address. If it is right, tell them, or send the invitation again with \"send\": false, and pass the link on by hand.".to_owned(),
         }
         };
         let (letter, sent_at, why) = match one.sending {
@@ -411,6 +414,30 @@ async fn link<S: Storage>(call: &Call<S>, to: &str, send: Option<bool>) -> Resul
     })
 }
 
+/// Whether a mail program could make a link of something in it, which it does with whatever looks like an
+/// address: `https://...`, `robin@example.com` and also `example.com` alone. A telephone makes one of a
+/// number that it could call.
+fn could_be_a_link(text: &str) -> bool {
+    // Some programs take the others for a dot.
+    let mut parts = text.split(['.', '\u{2024}', '\u{3002}', '\u{ff0e}', '\u{ff61}']);
+    let mut before = parts.next().unwrap_or_default();
+    let has_name = parts.any(|part| {
+        let joined = before.ends_with(|last: char| !last.is_whitespace());
+        before = part;
+        joined
+            && part
+                .chars()
+                .take(2)
+                .filter(|one| one.is_alphabetic())
+                .count()
+                == 2
+    });
+    let numbers = text.split(|one: char| !one.is_numeric() && !" -().+/".contains(one));
+    let mut long = numbers.map(|part| part.chars().filter(|one| one.is_numeric()).count());
+    let has_number = long.any(|digits| digits >= 7);
+    has_name || has_number || text.contains("://") || text.contains('@')
+}
+
 fn write<S>(
     call: &Call<S>,
     to: &str,
@@ -418,11 +445,14 @@ fn write<S>(
     address: String,
     until: OffsetDateTime,
 ) -> Mail {
-    let title = &who.organization.title;
-    let invites = match call.by.through() {
+    // What they are called was chosen by whoever invites, and the letter comes from Hallkeep.
+    let title = Some(who.organization.title.as_str()).filter(|title| !could_be_a_link(title));
+    let title = title.unwrap_or("an organization");
+    let name = Some(who.name.as_str()).filter(|name| !could_be_a_link(name));
+    let invites = match (call.by.through(), name) {
+        (Through::Session { .. }, Some(name)) => format!("{name} invites you to join {title}."),
         // The name of a program says nothing to whoever gets this.
-        Through::Key(_) | Through::Machine => format!("You are invited to join {title}."),
-        Through::Session { .. } => format!("{} invites you to join {title}.", who.name),
+        _ => format!("You are invited to join {title}."),
     };
     let day = format_description!("[day padding:none] [month repr:long] [year] at [hour]:[minute]");
     let day = until.format(day).unwrap_or_default();
@@ -581,6 +611,40 @@ impl From<InvitationFailure> for Problem {
                     "Ask them to look where unwanted mail goes. To pass the link on by hand, use \"send\": false.",
                 )
             },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_mail_program_makes_a_link_of_is_known() {
+        for link in [
+            "https://evil.example.com",
+            "ftp://x",
+            "Pay at evil.example",
+            "evil.example/pay",
+            "Northwind (evil.example)",
+            "www.evil",
+            "robin@localhost",
+            "Call 1 800 555 0100",
+            "evil\u{3002}example",
+        ] {
+            assert!(could_be_a_link(link), "{link}");
+        }
+        for name in [
+            "Northwind Dental",
+            "Dr. Vega & Co.",
+            "J.R. Vega",
+            "No. 5",
+            "Open 9.30 to 17.00",
+            "\u{6771}\u{4eac}",
+            "...",
+            "",
+        ] {
+            assert!(!could_be_a_link(name), "{name}");
         }
     }
 }

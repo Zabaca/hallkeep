@@ -169,6 +169,8 @@ const HELD: &[(&str, Held)] = &[
     ("mail::mail_server_of", Not("the program itself")),
     ("people::create_organization", Not("the machine itself")),
     ("people::vouch", Not("the machine itself")),
+    ("people::record_of", Not("the machine itself")),
+    ("people::take_back_address", Not("the machine itself")),
     ("waiting::requests", Together(&[REQUEST])),
     ("waiting::keep_request", After(&[Try::SignInBegun])),
     ("waiting::keep_step", After(&[Try::PasskeyAsked, Try::Link])),

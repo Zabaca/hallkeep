@@ -23,6 +23,8 @@ pub struct Owner {
     pub name: String,
     pub address: String,
     pub organization: String,
+    /// The organization's short name.
+    pub organization_name: String,
 }
 
 /// What came of asking for a recovery link.
@@ -379,13 +381,17 @@ impl Store {
     pub async fn add_recovery_link(
         &self,
         address: Option<&str>,
+        organization: Option<&str>,
         link: [u8; 32],
         now: OffsetDateTime,
     ) -> Result<Recovery> {
         self.system(System::Operator, |mut tx| async move {
             let owners = tx.owners().await?;
+            // Anybody can be shown with any address in an organization of their own.
             let meant = |owner: &&FoundOwner| {
-                address.is_none_or(|address| owner.shown.address.eq_ignore_ascii_case(address))
+                let shown = &owner.shown;
+                address.is_none_or(|address| shown.address.eq_ignore_ascii_case(address))
+                    && organization.is_none_or(|name| shown.organization_name == name)
             };
             let mut found = owners.iter().filter(meant);
             let one = found
@@ -523,7 +529,7 @@ impl Tx<System> {
     async fn owners(&mut self) -> Result<Vec<FoundOwner>> {
         let rows = sqlx::query(
             "SELECT m.person_id, m.organization_id, m.id, m.name::text, m.address::text,
-                o.title::text
+                o.title::text, o.name::text AS organization_name
             FROM memberships m
             JOIN people p ON p.id = m.person_id
             JOIN organizations o ON o.id = m.organization_id
@@ -545,6 +551,7 @@ impl Tx<System> {
                     name: row.try_get("name")?,
                     address: row.try_get("address")?,
                     organization: row.try_get("title")?,
+                    organization_name: row.try_get("organization_name")?,
                 },
             })
         };
@@ -904,17 +911,44 @@ mod tests {
     async fn an_owner_is_recovered_once_and_it_is_written_down() {
         let fixture = Fixture::create().await;
         let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
-        let nobody = store.add_recovery_link(None, LINK, now()).await;
+        let nobody = store.add_recovery_link(None, None, LINK, now()).await;
         assert_eq!(nobody, Ok(Recovery::Which(vec![])));
         own(&fixture, a.organization, a.shared.membership).await;
         own(&fixture, b.organization, b.shared.membership).await;
+        // Someone else is shown with the same address in an organization of theirs.
+        own(&fixture, b.organization, b.member.membership).await;
+        let same = "UPDATE memberships SET address = 'Shared@example.com' WHERE id = ";
+        let same = format!("{same}'{}'", b.member.membership);
+        fixture.database.run(same).await;
+        let address = Some("shared@example.com");
+        let unclear = store.add_recovery_link(address, None, LINK, now()).await;
+        let Ok(Recovery::Which(all)) = unclear else {
+            panic!("{unclear:?}")
+        };
+        let whose = |one: &Owner| (one.name.clone(), one.organization_name.clone());
+        let of = |name: &str, place: &str| (name.to_owned(), place.to_owned());
+        assert_eq!(
+            all.iter().map(whose).collect::<Vec<_>>(),
+            [
+                of("shared", "org-a"),
+                of("member", "org-b"),
+                of("shared", "org-b")
+            ]
+        );
+        let other = store
+            .add_recovery_link(address, Some("org-c"), LINK, now())
+            .await;
+        assert!(matches!(other, Ok(Recovery::Which(_))));
 
         let made = now();
-        let recovery = store.add_recovery_link(None, LINK, made).await;
+        let recovery = store
+            .add_recovery_link(address, Some("org-a"), LINK, made)
+            .await;
         let owner = Owner {
             name: "shared".to_owned(),
             address: "shared@example.com".to_owned(),
             organization: "Organization a".to_owned(),
+            organization_name: "org-a".to_owned(),
         };
         assert_eq!(recovery, Ok(Recovery::Made(owner)));
         // Each organization they own is told, and of nothing but its own.
@@ -967,7 +1001,9 @@ mod tests {
             .map(|at| ("shared@example.com", [at; 32]))
             .chain([("member@example.com", elsewhere)])
         {
-            let made = store.add_recovery_link(Some(address), link, now()).await;
+            let made = store
+                .add_recovery_link(Some(address), None, link, now())
+                .await;
             assert!(matches!(made, Ok(Recovery::Made(_))), "{made:?}");
         }
         // One that does not work ends nothing.
@@ -1005,7 +1041,10 @@ mod tests {
             let fixture = Fixture::create().await;
             let (store, a) = (&fixture.store, &fixture.a);
             own(&fixture, a.organization, own_membership(&fixture)).await;
-            store.add_recovery_link(None, LINK, now()).await.unwrap();
+            store
+                .add_recovery_link(None, None, LINK, now())
+                .await
+                .unwrap();
             assert!(store.recovering(LINK, now()).await.unwrap().is_some());
             let id = own_membership(&fixture).to_string();
             fixture.database.run(change.replace("{}", &id)).await;
@@ -1013,7 +1052,7 @@ mod tests {
             let key = passkey(2);
             let done = store.recover(LINK, a.member.person, &key, now()).await;
             assert_eq!(done, Ok(false), "{change}");
-            let none = store.add_recovery_link(None, [6; 32], now()).await;
+            let none = store.add_recovery_link(None, None, [6; 32], now()).await;
             assert_eq!(none, Ok(Recovery::Which(vec![])), "{change}");
         }
     }
@@ -1025,8 +1064,10 @@ mod tests {
         own(&fixture, a.organization, a.shared.membership).await;
         own(&fixture, a.organization, a.member.membership).await;
         for address in [None, Some("admin@example.com")] {
-            let Recovery::Which(owners) =
-                store.add_recovery_link(address, LINK, now()).await.unwrap()
+            let Recovery::Which(owners) = store
+                .add_recovery_link(address, None, LINK, now())
+                .await
+                .unwrap()
             else {
                 panic!("{address:?} was enough");
             };
@@ -1035,7 +1076,7 @@ mod tests {
         }
         assert_eq!(store.recovering(LINK, now()).await, Ok(None));
         let made = store
-            .add_recovery_link(Some("Member@Example.com"), LINK, now())
+            .add_recovery_link(Some("Member@Example.com"), None, LINK, now())
             .await;
         assert!(matches!(made, Ok(Recovery::Made(owner)) if owner.name == "member"));
         let (person, _) = store.recovering(LINK, now()).await.unwrap().unwrap();
