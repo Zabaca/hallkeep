@@ -1695,6 +1695,14 @@ mod tests {
                 None,
             ),
             (
+                "somebody in the moment it was set so",
+                known,
+                vec![let_in(1000)],
+                vec![],
+                changed,
+                None,
+            ),
+            (
                 "never changed",
                 Known {
                     was_changed: false,
