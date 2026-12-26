@@ -1454,7 +1454,8 @@ fn where_something_led_is_told_as_it_was() {
         host: "d.example.com".to_owned(),
     };
     let before = "a.example.com b.example.com c.example.com";
-    assert_eq!(was(id, vec![added]), before);
+    assert_eq!(was(id, vec![added.clone()]), before);
+    assert_eq!(was(AppId::new(), vec![added]), all);
 
     let member = Named {
         id: MembershipId::new(),
