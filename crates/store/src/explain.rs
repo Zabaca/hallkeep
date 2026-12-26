@@ -1711,6 +1711,22 @@ mod tests {
                 None,
             ),
             (
+                "in the same moment",
+                failed(worked(4), 4),
+                vec![],
+                vec![],
+                works(4),
+                None,
+            ),
+            (
+                "three, with the one that worked",
+                worked(3),
+                row(),
+                lost.to_vec(),
+                works(3),
+                None,
+            ),
+            (
                 "two closed tabs",
                 worked(9),
                 row()[..2].to_vec(),
