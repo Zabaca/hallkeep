@@ -9,8 +9,8 @@ use std::collections::BTreeSet;
 
 use hallkeep_core::{
     Acting, AppFound, AppId, AppState, AskedAt, Attempted, EndedBy, Event, Explains, Failure,
-    Fetched, Member, MembershipId, Mention, Named, Proven, Reason, Ref, RequestFault, SignInFound,
-    Step, Thing,
+    Fetched, Member, MembershipId, Mention, Named, OrganizationId, Proven, Reason, Ref,
+    RequestFault, SignInFound, Step, Thing,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::error::{Error, Result};
-use crate::scope::{InOrganization, Tx};
+use crate::scope::{InOrganization, System, Tx};
 
 /// The kinds of entry that tell of somebody on the way to an app.
 const KINDS: &str = "('app_opened', 'app_refused', 'app_request_refused', 'refresh_replayed')";
@@ -64,8 +64,12 @@ impl Explains for Store {
                 Some(who) => Some(tx.person_here(who).await?),
                 None => None,
             };
+            let (mut tx, works) = match &app {
+                Some(app) => tx.works(app).await?,
+                None => (tx, None),
+            };
             let found = tx.found(Some(entry), app, person, now).await?;
-            Ok((tx, Some(found)))
+            Ok((tx, Some(SignInFound { works, ..found })))
         })
         .await
     }
@@ -95,8 +99,14 @@ impl Explains for Store {
                 fetched: Fetched::NotKnown,
                 ended: None,
             });
+            let (mut tx, works) = tx.works(&app).await?;
             let found = tx.found(entry, Some(app), Some(person), now).await?;
-            Ok((tx, SignInFound { of_nobody, ..found }))
+            let found = SignInFound {
+                of_nobody,
+                works,
+                ..found
+            };
+            Ok((tx, found))
         })
         .await
     }
@@ -149,6 +159,31 @@ fn sign_in_of(event: &Event) -> Option<Uuid> {
         | Event::RefreshReplayed { sign_in, .. }
         | Event::AppRequestRefused { sign_in, .. } => *sign_in,
         _ => None,
+    }
+}
+
+/// Sign-ins that an app came for, by what it knows them by, and when. The newest first.
+type CameFor = Vec<(Uuid, OffsetDateTime)>;
+
+impl<S> Tx<S> {
+    /// Those of these sign-ins that the app came for. `among` is ours and never what somebody sent;
+    /// `value` is its $1. The end of a sign-in uses up its code in the same moment.
+    async fn came_for(&mut self, among: &str, value: Uuid) -> Result<CameFor> {
+        // One after the other, so that this ends when there are enough. Without `OFFSET 0` all of them
+        // can be joined with whole tables.
+        let sql = format!(
+            "SELECT s.sid, coalesce(c.used_at, s.created_at) FROM ({among}) o
+            CROSS JOIN LATERAL (SELECT * FROM app_sessions WHERE id = o.id OFFSET 0) s
+            LEFT JOIN LATERAL (
+                SELECT * FROM auth_codes WHERE app_session_id = o.id OFFSET 0) c ON true
+            WHERE {WAS_FETCHED}
+            ORDER BY o.newest DESC LIMIT {LOOKED_AT}"
+        );
+        let found = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(value)
+            .fetch_all(self.connection())
+            .await?;
+        Ok(found)
     }
 }
 
@@ -267,10 +302,6 @@ impl Tx<InOrganization> {
             (Some(app), Some(person)) => Some(self.opens_now(app, person, now).await?),
             _ => None,
         };
-        let works = match &app {
-            Some(app) if matches!(app.state, AppState::Own(_)) => self.works(app.name.id).await?,
-            _ => None,
-        };
         let got_in = match (&app, &person) {
             (Some(app), Some(person)) => self.got_in(person.id, app.name.id).await?,
             _ => None,
@@ -292,7 +323,7 @@ impl Tx<InOrganization> {
             }),
             opens,
             of_nobody: None,
-            works,
+            works: None,
             got_in,
             rules,
         })
@@ -316,83 +347,91 @@ impl Tx<InOrganization> {
         self.last_about(app, of_nobody).await
     }
 
-    /// When the app last came for tokens and got them, as it is set now: what it was set to before says
-    /// nothing of whether it would get them again.
-    async fn works(&mut self, app: AppId) -> Result<Option<OffsetDateTime>> {
+    /// When one of the organization's own apps last came for tokens and got them, as it is set now: what
+    /// it was set to before says nothing of whether it would get them again. Somebody of any
+    /// organization that it is open to can have been the one, and no more of them than the time comes
+    /// out of here.
+    async fn works(self, app: &AppFound) -> Result<(Self, Option<OffsetDateTime>)> {
+        if !matches!(app.state, AppState::Own(_)) {
+            return Ok((self, None));
+        }
+        let app = app.name.id;
         // A used code tells it, and goes an hour or more after it was given. Those for which nobody came
         // go no sooner, with their sign-in. So the sign-ins from before that which nobody ended are looked
         // for as well, and what somebody opens and never fetches hides nothing.
         let by_code = format!(
             "SELECT app_session_id AS id, used_at AS newest FROM auth_codes
-            WHERE organization_id = $1 AND app_id = $2 AND used_at IS NOT NULL
+            WHERE app_id = $1 AND used_at IS NOT NULL
             ORDER BY used_at DESC LIMIT {LOOKED_THROUGH}"
         );
         let by_sign_in = format!(
             "SELECT id, created_at AS newest FROM app_sessions
-            WHERE organization_id = $1 AND app_id = $2 AND ended_at IS NULL
-                AND created_at < now() - interval '1 hour'
+            WHERE app_id = $1 AND ended_at IS NULL AND created_at < now() - interval '1 hour'
             ORDER BY created_at DESC LIMIT {LOOKED_THROUGH}"
         );
-        let mut last = None;
-        for among in [by_code, by_sign_in] {
-            last = last.max(self.last_fetched(&among, app.as_uuid()).await?);
-        }
+        let organization = OrganizationId::from_uuid(self.organization());
+        let mut everywhere = self.enter(System::FindToken).await?;
+        let by_code = everywhere.came_for(&by_code, app.as_uuid()).await?;
+        let by_sign_in = everywhere.came_for(&by_sign_in, app.as_uuid()).await?;
+        let mut tx = everywhere.in_organization(organization).await?;
+        // What was wrong with a request of the app is in this log, whoever it was about.
+        let last = tx.first_without_fault(by_code).await?;
+        let last = last.max(tx.first_without_fault(by_sign_in).await?);
         let Some(last) = last else {
-            return Ok(None);
+            return Ok((tx, None));
         };
         for kind in ["app_changed", "app_secret_made"] {
-            let changed = self.last_entry("l.kind = $2", kind, Some(app)).await?;
+            let changed = tx.last_entry("l.kind = $2", kind, Some(app)).await?;
             if changed.is_some_and(|changed| changed.at >= last) {
-                return Ok(None);
+                return Ok((tx, None));
             }
         }
-        Ok(Some(last))
+        Ok((tx, Some(last)))
     }
 
     /// When an app last came for the tokens of a sign-in of this person to it and got them.
     async fn got_in(&mut self, person: MembershipId, app: AppId) -> Result<Option<OffsetDateTime>> {
-        let app = app.as_uuid();
+        let (app, organization) = (app.as_uuid(), self.organization());
         // Their ids are in the order in which they were made.
         let theirs = format!(
             "SELECT id, id AS newest FROM app_sessions
-            WHERE organization_id = $1 AND app_id = '{app}'
-                AND person_id = (SELECT person_id FROM memberships WHERE id = $2)
+            WHERE organization_id = '{organization}' AND app_id = '{app}'
+                AND person_id = (SELECT person_id FROM memberships WHERE id = $1)
             ORDER BY id DESC LIMIT {LOOKED_AT}"
         );
-        self.last_fetched(&theirs, person.as_uuid()).await
+        let theirs = self.came_for(&theirs, person.as_uuid()).await?;
+        self.first_without_fault(theirs).await
     }
 
-    /// The newest of these sign-ins that an app came for. `among` is ours and never what somebody sent;
-    /// `value` is its $2.
-    ///
-    /// A code that was used and then found to be wrong in another way ended the sign-in, and is in the
-    /// log. The end of a sign-in uses up its code in the same moment.
-    async fn last_fetched(&mut self, among: &str, value: Uuid) -> Result<Option<OffsetDateTime>> {
+    /// The first of these sign-ins that the app got its tokens for. A code that was used and then found
+    /// to be wrong in another way ended the sign-in, and is in the log.
+    async fn first_without_fault(&mut self, among: CameFor) -> Result<Option<OffsetDateTime>> {
         let faults = RequestFault::ALL.into_iter();
         let faults = faults.filter(|why| why.step(Some(AskedAt::Token)) == Step::Fetched);
         let faults: Vec<_> = faults.map(RequestFault::code).collect();
-        // One after the other, so that this ends at the first that fits. Without `OFFSET 0` all of them
-        // can be joined with the whole log.
+        // One after the other, so that this ends at the first that fits. Of what is about one of them the
+        // oldest is looked at: that comes with its code, and an app can go on asking for ever after.
         let sql = format!(
-            "SELECT coalesce(c.used_at, s.created_at) FROM ({among}) o
-            CROSS JOIN LATERAL (SELECT * FROM app_sessions WHERE id = o.id OFFSET 0) s
-            LEFT JOIN LATERAL (
-                SELECT * FROM auth_codes WHERE app_session_id = o.id OFFSET 0) c ON true
-            WHERE {WAS_FETCHED}
-                AND NOT EXISTS (
-                    SELECT FROM audit_log_about r JOIN audit_log l ON l.id = r.entry_id
-                    WHERE r.organization_id = $1 AND r.about = s.sid AND l.organization_id = $1
-                        AND l.kind = 'app_request_refused' AND l.details ->> 'why' = ANY($3)
-                    OFFSET 0)
-            ORDER BY o.newest DESC LIMIT 1"
+            "SELECT o.at FROM unnest($2::uuid[], $3::timestamptz[]) WITH ORDINALITY o (sid, at, n)
+            WHERE NOT EXISTS (
+                SELECT FROM (SELECT entry_id FROM audit_log_about
+                    WHERE organization_id = $1 AND about = o.sid
+                    ORDER BY at, entry_id LIMIT {LOOKED_AT}) r
+                CROSS JOIN LATERAL (SELECT * FROM audit_log WHERE id = r.entry_id OFFSET 0) l
+                WHERE l.organization_id = $1 AND l.kind = 'app_request_refused'
+                    AND l.details ->> 'why' = ANY($4)
+                OFFSET 0)
+            ORDER BY o.n LIMIT 1"
         );
-        let last = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        let (sids, at): (Vec<_>, Vec<_>) = among.into_iter().unzip();
+        let first = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(self.organization())
-            .bind(value)
+            .bind(sids)
+            .bind(at)
             .bind(faults)
             .fetch_optional(self.connection())
             .await?;
-        Ok(last)
+        Ok(first)
     }
 
     async fn attempted(&mut self, entry: Read, now: OffsetDateTime) -> Result<Attempted> {
@@ -432,7 +471,8 @@ impl Tx<InOrganization> {
 
     /// What had ended a sign-in before the app came with this. What the log has about the sign-in itself
     /// is sure, and comes first. Otherwise it is looked at what was taken from the person or from the app
-    /// since the sign-in began.
+    /// since the sign-in began. What came after its end was not it: they can have signed out of Hallkeep
+    /// before, which this log does not say. When it ended is known for a day.
     async fn ended(
         &mut self,
         came: &Read,
@@ -473,6 +513,8 @@ impl Tx<InOrganization> {
             CROSS JOIN LATERAL (
                 SELECT * FROM audit_log
                 WHERE organization_id = $1 AND kind = k.kind AND at > $2 AND at < $3
+                    AND at <= coalesce((SELECT ended_at FROM app_sessions
+                        WHERE organization_id = $1 AND sid = $7), $3)
                 ORDER BY at, id LIMIT $6) l
             WHERE CASE l.kind
                 WHEN 'app_changed' THEN l.details #>> '{app,id}' = $4
@@ -486,6 +528,7 @@ impl Tx<InOrganization> {
         .bind(app_of(&came.event).map(|app| app.id.to_string()))
         .bind(came.who.map(|who| who.to_string()))
         .bind(i64::from(LOOKED_AT))
+        .bind(sign_in)
         .fetch_all(self.connection())
         .await?;
         let read = rows.iter().map(Read::of).collect::<Result<Vec<_>>>()?;
@@ -587,20 +630,22 @@ mod tests {
     async fn an_explanation_waits_with_what_its_organization_reads() {
         let fixture = Fixture::create().await;
         let store = fixture.store.with_connections(20);
-        let store = store.with_patience(std::time::Duration::from_millis(400));
+        // Whoever is to be answered waits as long as a busy machine takes.
+        let hurried = store.with_patience(std::time::Duration::from_millis(400));
         let [a, b] = [&fixture.a, &fixture.b].map(|side| Acting::operator(side.organization));
         let (_, _first) = store.reader(&a).await.unwrap();
         let (_, second) = store.reader(&a).await.unwrap();
         let app = Ref::Id(fixture.a.app);
-        let by_reference = async |by| store.sign_in_by_reference(by, "NEVER", now()).await;
+        let by_reference =
+            async |store: &Store, by| store.sign_in_by_reference(by, "NEVER", now()).await;
         let person = fixture.a.member.membership;
-        let of = async || store.sign_in_of(&a, person, &app, now()).await;
-        assert_eq!(by_reference(&a).await, Err(Error::Busy));
-        assert_eq!(of().await.err(), Some(Error::Busy));
-        assert_eq!(by_reference(&b).await, Ok(None));
+        let of = async |store: &Store| store.sign_in_of(&a, person, &app, now()).await;
+        assert_eq!(by_reference(&hurried, &a).await, Err(Error::Busy));
+        assert_eq!(of(&hurried).await.err(), Some(Error::Busy));
+        assert_eq!(by_reference(&store, &b).await, Ok(None));
         second.done();
-        assert_eq!(by_reference(&a).await, Ok(None));
-        assert!(of().await.is_ok());
+        assert_eq!(by_reference(&store, &a).await, Ok(None));
+        assert!(of(&store).await.is_ok());
     }
 
     /// Whoever has a reference learns from it only what is their own organization's.
@@ -816,6 +861,15 @@ mod tests {
                 vec![("app_changed", set("enabled", false), 20)],
                 Some(EndedBy::AppOff),
             ),
+            // Access that was taken may not have been all that let them in.
+            (
+                vec![
+                    ("access_taken", taken(&wiki, &person(me)), 30),
+                    ("app_changed", set("enabled", false), 20),
+                    ("membership_ended", ended(me), 15),
+                ],
+                Some(EndedBy::AppOff),
+            ),
             (vec![("app_changed", set("enabled", true), 20)], None),
             (vec![("app_changed", set("public", false), 20)], None),
             (vec![("refresh_replayed", replayed(elsewhere), 20)], None),
@@ -857,6 +911,51 @@ mod tests {
             let clear = "SET session_replication_role = replica; DELETE FROM audit_log";
             fixture.database.run(clear.to_owned()).await;
         }
+    }
+
+    /// An app can go on asking for ever for what is over. What was wrong with its code comes before that.
+    #[tokio::test]
+    async fn of_what_is_about_a_sign_in_the_oldest_is_looked_at() {
+        let fixture = Fixture::create().await;
+        let (a, b) = (&fixture.a, &fixture.b);
+        let write = async |sid: Uuid, why: &str, in_a: bool, after: u32, times: u32| {
+            let organization = if in_a { a } else { b }.organization;
+            let sql = format!(
+                "INSERT INTO audit_log (id, organization_id, actor, kind, details, at)
+                SELECT gen_random_uuid(), '{organization}', 'person', 'app_request_refused',
+                    jsonb_build_object('why', '{why}', 'sign_in', '{sid}'),
+                    now() + {after} * interval '1 minute' FROM generate_series(1, {times})"
+            );
+            fixture.database.run(sql).await;
+        };
+        let [good, wrong, elsewhere, too_late] = [(); 4].map(|()| Uuid::now_v7());
+        write(good, "refresh_over", true, 1, 5).await;
+        write(wrong, "verifier_wrong", true, 1, 1).await;
+        write(wrong, "refresh_over", true, 2, LOOKED_AT).await;
+        write(elsewhere, "verifier_wrong", false, 1, 1).await;
+        write(too_late, "refresh_over", true, 1, LOOKED_AT).await;
+        write(too_late, "verifier_wrong", true, 2, 1).await;
+        let start = OffsetDateTime::from_unix_timestamp(1_900_000_000).unwrap();
+        let first = async |sids: &[Uuid]| {
+            let sids = sids.iter().zip(1..);
+            let among: CameFor = sids
+                .map(|(sid, n)| (*sid, start - Duration::hours(n)))
+                .collect();
+            let found = fixture.store.in_organization(a.organization, |mut tx| {
+                let among = among.clone();
+                async move {
+                    let first = tx.first_without_fault(among).await?;
+                    Ok((tx, first))
+                }
+            });
+            found.await.unwrap().map(|at| (start - at).whole_hours())
+        };
+        assert_eq!(first(&[]).await, None);
+        assert_eq!(first(&[wrong]).await, None);
+        assert_eq!(first(&[good, wrong]).await, Some(1));
+        assert_eq!(first(&[wrong, good, elsewhere]).await, Some(2));
+        assert_eq!(first(&[wrong, elsewhere]).await, Some(2));
+        assert_eq!(first(&[wrong, wrong, too_late]).await, Some(3));
     }
 
     /// Its own organization knows that it was removed. Another one, to which it was open, knows only that

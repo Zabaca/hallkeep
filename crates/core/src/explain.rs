@@ -66,7 +66,8 @@ pub struct SignInFound {
     /// Anyone can send one.
     pub of_nobody: Option<Attempted>,
     /// When the app last came for the tokens of a sign-in and got them: it had an address that is its
-    /// own, had shown its secret if it has one, and kept to PKCE. None when that was too long ago to be
+    /// own, had shown its secret if it has one, and kept to PKCE. Through which organization somebody
+    /// came for it is not looked at and not told. None when that was too long ago to be
     /// known or before the app was last changed, and for an app of another organization.
     pub works: Option<OffsetDateTime>,
     /// When an app last came for the tokens of a sign-in of this person to it and got them, however it

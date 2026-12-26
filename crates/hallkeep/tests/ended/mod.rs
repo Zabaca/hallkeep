@@ -831,7 +831,7 @@ async fn tell_at(server: &Server, app: &App, address: &str) {
     server.database.run(set).await;
 }
 
-async fn until_value(server: &Server, sql: &str, expected: &str) {
+pub async fn until_value(server: &Server, sql: &str, expected: &str) {
     let mut value = String::new();
     for _ in 0..3000 {
         value = server.database.value(sql).await;

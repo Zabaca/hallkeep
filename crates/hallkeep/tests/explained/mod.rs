@@ -1047,6 +1047,18 @@ async fn an_organization_is_told_of_its_own_people_alone() {
     not_told(&here.said);
     not_told(&here.json.to_string());
 
+    // That the app works is known here too, whoever it got in, and nothing else of it.
+    let without = [("code_challenge", ""), ("code_challenge_method", "")];
+    let mut stranger = world.server.browser();
+    let page = stranger.get(&world.wiki.asking(&without)).await;
+    let reference = reference_in(&page).unwrap();
+    assert_eq!(world.helper.explain(&reference).commands().len(), 1);
+    world.wiki.open(&world.server, &mut sam).await;
+    let here = world.helper.explain(&reference);
+    assert_eq!(here.commands(), [""; 0], "{}", here.said);
+    here.has(&["Wiki has got people in with PKCE, last at"]);
+    not_told(&here.json.to_string());
+
     // Turned off here: who came is told nowhere, and by the person it is explained there.
     world
         .helper
@@ -1235,7 +1247,8 @@ async fn nothing_is_to_be_changed_about_an_app_that_works() {
             if why == RequestFault::RedirectAddress {
                 after.has(&[
                     "look at that twice, because whoever answers there can sign in",
-                    "add it to those that the app has",
+                    "send it as \"--redirect\" with \"hallkeep app change wiki\", together with every one that is there now",
+                    "one that is left out stops working",
                 ]);
             } else {
                 after.has(&["There is nothing to change here"]);
@@ -1578,6 +1591,12 @@ async fn a_code_that_was_wrong_is_what_ended_the_sign_in() {
     }
 }
 
+/// When a sign-in ended is written a moment after it did.
+async fn all_ends_are_written(world: &World) {
+    let open = "SELECT count(*) FROM app_sessions s WHERE ended_at IS NULL AND sign_in_is_over(s)";
+    crate::ended::until_value(&world.server, open, "0").await;
+}
+
 /// What people and admins do. It is told by what the log has, and where that has nothing it is said that
 /// it is not known: that someone signed out of Hallkeep is theirs alone.
 #[tokio::test]
@@ -1596,12 +1615,15 @@ async fn what_ended_a_sign_in_is_told_as_far_as_the_log_has_it() {
         (vec![take, give], "Access to Wiki was taken from Robin Vega"),
         // The first of them left nothing to end.
         (vec![off, on, take, give], "Wiki was turned off at "),
-        // It may not have ended this one, and then that the app was turned off did.
-        (vec![take, give, off, on], "Wiki was turned off at "),
+        (
+            vec![take, give, off, on],
+            "Access to Wiki was taken from Robin Vega",
+        ),
     ] {
         let tokens = world.tokens().await;
         for line in &typed {
             world.helper.good(line);
+            all_ends_are_written(&world).await;
         }
         let page = world.refresh(&tokens, &[]).await;
         // The app works as it is set now.
@@ -1610,6 +1632,20 @@ async fn what_ended_a_sign_in_is_told_as_far_as_the_log_has_it() {
         assert_eq!((told.code(), told.who_mends()), ("refresh_over", "person"));
         told.has(&[says, "Open Wiki again and sign in", NOT_WRONG]);
     }
+
+    // They had signed out of Hallkeep before, so it was not the app that ended it.
+    let mut elsewhere = world.elsewhere().await;
+    let tokens = world.wiki.open(&world.server, &mut elsewhere).await;
+    elsewhere.sign_out().await;
+    all_ends_are_written(&world).await;
+    for line in [off, on, take, give] {
+        world.helper.good(line);
+    }
+    let page = world.refresh(&tokens, &[]).await;
+    let told = world.helper.explain(&reference_in(&page).unwrap());
+    assert_eq!(told.code(), "refresh_over");
+    told.has(&["is not known", "signed out of Hallkeep"]);
+    assert!(!told.said.contains("was turned off"), "{}", told.said);
 
     // Before anybody came for tokens again nothing shows that the app is set right.
     let tokens = world.tokens().await;

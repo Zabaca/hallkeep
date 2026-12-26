@@ -1396,9 +1396,9 @@ impl<'a> Teller<'a> {
             compared.registered
         );
         let add = format!(
-            "add it to those that the app has, with \"PATCH {}/apps/{}\".",
-            self.at(),
-            self.app_name()
+            "send it as \"{field}\" with \"PATCH {at}/apps/{name}\", together with every one that is there now, which \"GET {at}/apps/{name}\" shows. What is sent takes the place of all of them, and one that is left out stops working.",
+            at = self.at(),
+            name = self.app_name()
         );
         if let Some(last) = self.found.works.filter(|_| field == REDIRECT) {
             return elsewhere(

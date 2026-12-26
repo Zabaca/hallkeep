@@ -136,6 +136,10 @@ const HELD: &[(&str, Held)] = &[
     ("oidc::app_sessions", Together(&[SIGN_IN])),
     ("tokens::refresh", Together(&[REFRESH])),
     ("tokens::refresh_rows", Together(&[REFRESH_TOKEN, REFRESH])),
+    (
+        "explain::works",
+        Not("someone who may ask why, about an app of their organization, in turn"),
+    ),
     ("tokens::forget_salts", Not("the program itself")),
     ("sessions::to_sign_out", Together(&[SIGN_OUT])),
     (

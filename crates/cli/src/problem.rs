@@ -222,6 +222,9 @@ fn command_for(request: &str) -> Option<String> {
     ) {
         return Some(given(request));
     }
+    if matches!(request, "redirect_addresses" | "logout_addresses") {
+        return Some(given(&format!("oidc.{request}")));
+    }
     let (method, path) = request.split_once(' ')?;
     let inside = path.strip_prefix("/api/v1/organizations/")?;
     let (_, path) = inside.split_once('/')?;
@@ -300,6 +303,10 @@ mod tests {
             (
                 "\"GET /api/v1/organizations/northwind/explanation?reference=7F3K-20QX\" explains it.",
                 "\"hallkeep explain 7F3K-20QX\" explains it.",
+            ),
+            (
+                "Send it as \"logout_addresses\" with \"PATCH /api/v1/organizations/northwind/apps/wiki\".",
+                "Send it as \"--logout\" with \"hallkeep app change wiki\".",
             ),
             (
                 "\"GET /api/v1/organizations/northwind/audit-log?kind=tries_refused\" shows how often.",
