@@ -373,6 +373,11 @@ async fn a_button_that_lost_its_script_gives_the_page_back_with_what_was_typed()
     // It still leads to where they were going.
     let request = format!("name=\"request\" value=\"{id}\"");
     assert!(again.body.contains(&request), "{}", again.body);
+    // In another browser it is nobody's, and does not go along.
+    let page = format!("/sign-in?request={id}");
+    let page = server.browser().get(&page).await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    assert!(!page.body.contains("name=\"request\""), "{}", page.body);
     let sent = json!({ "form": again.form_token(), "data": { "request": id } });
     let asked = guest.post("/sign-in/start", &sent).await.json();
     let used = passkey.sign(&asked["options"]);

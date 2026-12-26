@@ -23,6 +23,8 @@ use tokio::time::{Instant, sleep};
 
 const ROBIN: &str = "robin@example.com";
 const KIM: &str = "kim@example.com";
+/// What the page to sign in says where a code by mail is taken.
+const BY_CODE: &str = "Get a code by email";
 const PASSWORD: &str = "seven green boats";
 /// What an organization takes that wants one thing and no more.
 const ONE_STEP: &str = r#"{"methods":["passkey","password","email_code"],"second_step":false}"#;
@@ -556,6 +558,9 @@ async fn asking_for_a_code_or_a_link_tells_nothing() {
         letter.contains("does not let you sign in that way"),
         "{letter}"
     );
+    // Nor does the page offer one.
+    let page = place.server.browser().get("/sign-in").await;
+    assert!(!page.body.contains(BY_CODE), "{}", page.body);
     let digits = |line: &str| line.trim().len() == 6 && line.trim().parse::<u32>().is_ok();
     assert!(!letter.lines().any(digits), "{letter}");
 }
@@ -755,7 +760,10 @@ async fn a_recovery_link_and_a_second_step_bring_someone_back_once() {
     assert_eq!(old.code(), "passkey_refused");
     let old = password(&mut place.server.browser(), ROBIN, PASSWORD).await;
     assert_eq!(old.status, 403);
-    assert!(place.letter(ROBIN, 1).await.contains("got back in as you"));
+    let letter = place.letter(ROBIN, 1).await;
+    assert!(letter.contains("got back in as you"));
+    let gone = "What you signed in with before does not work any more";
+    assert!(letter.contains(gone), "{letter}");
     assert!(
         browser
             .get("/apps")
@@ -1255,6 +1263,7 @@ async fn an_old_password_sets_up_no_second_step_after_a_recovery() {
         letter.contains("The password you had before does not work any more"),
         "{letter}"
     );
+    assert!(letter.contains("sign in at Northwind Dental. "), "{letter}");
     // They are signed out, and the new password being new is nothing to them.
     for path in ["/ways-in/second-step", "/ways-in", "/apps"] {
         let to = thief.get(path).await.onward();
@@ -1399,7 +1408,11 @@ async fn nobody_vouches_for_themselves() {
 async fn without_mail_a_code_is_not_the_way_in_that_is_left() {
     let mut place = Place::with_a_password().await;
     place.rules(ONE_STEP).await;
+    let page = place.server.browser().get("/sign-in").await;
+    assert!(page.body.contains(BY_CODE), "{}", page.body);
     place.server.restart_with(None);
+    let page = place.server.browser().get("/sign-in").await;
+    assert!(!page.body.contains(BY_CODE), "{}", page.body);
     place.browser.base = place.server.base.clone();
     let id = place.value("SELECT id FROM passkeys").await;
     let form = place.browser.get("/ways-in").await.form_token();

@@ -551,6 +551,14 @@ mod tests {
         assert_eq!(places.0.lock().working, 0);
         places.work(known(), LONG, || ()).await.unwrap();
         assert_eq!(places.0.lock().persons.len(), 1);
+        // Whoever comes meanwhile does not make them forgotten who are being seen to.
+        let first = places.alone(me).await;
+        let other = places.alone(known()).await;
+        assert!(first.is_some() && other.is_some());
+        let again = timeout(Duration::from_millis(50), places.alone(me)).await;
+        assert!(again.is_err());
+        drop(first);
+        assert!(places.alone(me).await.is_some());
     }
 
     /// Refusal R13: nothing of what was looked at is in it, since it is set before.
@@ -583,7 +591,7 @@ mod tests {
             let from = CameFrom(IpAddr::V4(Ipv4Addr::from(n)));
             hashing.answer(Some(from), now + LONG);
         }
-        hashing.answer(from(3), now + 2 * LONG);
+        hashing.answer(from(3), now + LONG + ms(2000));
         assert_eq!(hashing.answers().len(), 1);
     }
 
