@@ -75,7 +75,7 @@ const Recovery = ({ id, name, roles }: { id: string; name: string; roles: Role[]
       <details className="more">
         <summary>{words.recovery.title}</summary>
         <div className="stack-tight">
-          <p>{words.recovery.detail}</p>
+          {note === undefined && <p>{words.recovery.detail}</p>}
           {note === undefined ? (
             <ActionButton
               label={words.recovery.send(name)}

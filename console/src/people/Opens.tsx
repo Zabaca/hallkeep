@@ -26,7 +26,7 @@ export const Opens = ({ id }: { id: string }) => {
   const count = opens.load.state === "ready" ? opens.load.value.length : undefined;
   return (
     <>
-      <Section title={text.title(count, opens.more !== undefined)}>
+      <Section title={text.title(count === 0 ? undefined : count, opens.more !== undefined)}>
         <Loaded
           of={opens.load}
           what={text.title(undefined, false)}

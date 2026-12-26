@@ -26,6 +26,7 @@ export const words = {
       n === undefined ? "Who is in it" : `${more ? "More than " : ""}${people(n)} in it`,
     label: "Who is in it",
     none: "Nobody is in it yet",
+    removeSaid: (name: string) => `Take out ${name}`,
     remove: "Take out",
     removing: "Taking out…",
     find: "Put someone in",
@@ -43,12 +44,44 @@ export const words = {
     as: (role: string) => `as ${role}`,
   },
   lately: "What happened lately",
+  byFile: (file: string) =>
+    `The configuration file ${file} manages this group. Applying it again may undo a change made here.`,
+  coming: { title: "Invited, and joining this group" },
+  settings: {
+    form: "Its names",
+    title: "What people call it",
+    short: "Short name",
+    shortHelp:
+      "Apps that read groups are told this from the next sign-in on. Files and commands that use the old one no longer find it.",
+    outside: "Outside id",
+    outsideHelp: "What another system calls it, when that system says who is in it.",
+    none: "None",
+    save: "Save",
+    busy: "Saving…",
+    copy: (name: string) => `hallkeep group show ${name}`,
+  },
+  search: "Find a group",
+  nobody: "No group is called that",
   remove: {
     trigger: "Remove this group",
     title: (group: string) => `Remove ${group}?`,
-    members: (n: number, more: boolean) =>
-      `${more ? "More than " : ""}${people(n)} ${n === 1 && !more ? "is" : "are"} no longer in it.`,
+    members: (names: readonly string[], n: number, more: boolean) => {
+      const rest = n - names.length;
+      const who =
+        rest > 0 || more
+          ? `${names.join(", ")} and ${more ? "many more" : `${rest} more`}`
+          : names.length < 2
+            ? names.join("")
+            : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+      const count = `${more ? "More than " : ""}${people(n)}`;
+      return `${count} ${n === 1 && !more ? "is" : "are"} no longer in it: ${who}.`;
+    },
     apps: (apps: string) => `They can no longer open ${apps}, unless they have it some other way.`,
+    invitations: (n: number) =>
+      n === 1
+        ? "1 open invitation includes it: whoever joins by it is not put in it."
+        : `${n} open invitations include it: whoever joins by one is not put in it.`,
+    unread: "Hallkeep could not read which open invitations include it.",
     group: "The group itself, which cannot be brought back.",
     yes: (group: string) => `Yes, remove ${group}`,
     busy: "Removing…",

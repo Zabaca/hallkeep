@@ -59,7 +59,7 @@ export const words = {
     sending: "Starting…",
     started: (when: string, by: string) => `A recovery was started ${when} by ${by}.`,
     underWay:
-      "Its link works once, for an hour after it was sent. Whether it was used is not told here, and there is no way to stop it from here.",
+      "A link went out only if they have shown that their address is theirs, and it works once, for an hour. Whether it was used is not told here, and there is no way to stop it from here.",
     you: "you",
     someone: "someone",
     self: "Nobody starts a recovery for themselves. Change how you sign in on your own page, and if you are locked out, another admin starts one for you, or whoever runs Hallkeep does.",
@@ -75,13 +75,15 @@ export const words = {
     save: "Save",
     busy: "Saving…",
     form: "Their name and address",
-    changed: (when: string, by: string) => `Name or address last written ${when} by ${by}.`,
+    changed: (when: string, by: string | undefined) =>
+      by === undefined
+        ? `Name or address last written ${when}.`
+        : `Name or address last written ${when} by ${by}.`,
     waysIn:
       "They confirm it on their own page about how they sign in, at /ways-in, which sends a code there.",
     noServer:
       "Whoever runs Hallkeep has named no mail server for codes, so ask them to confirm the address.",
     role: "Role in Hallkeep",
-    roles: "Their roles",
     outside: "Outside id",
     outsideHelp: "What another system calls them. It is set through the API, and kept as it is.",
     none: "None",

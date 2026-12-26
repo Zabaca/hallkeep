@@ -14,7 +14,7 @@ export const words = {
   }) => {
     const parts = [
       "their membership",
-      of.apps === undefined
+      of.apps === undefined || of.apps === 0
         ? undefined
         : `${of.more ? "more than " : ""}${count(of.apps, "app", "apps")}`,
       of.groups === 0 ? undefined : count(of.groups, "group", "groups"),

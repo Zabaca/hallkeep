@@ -1,6 +1,6 @@
 import type { Browser, Page } from "@playwright/test";
 import { App } from "./app.ts";
-import { ask, beside, held, northwind, pictures, title } from "./console.ts";
+import { addPeople, ask, beside, held, northwind, pictures, title } from "./console.ts";
 import { Device } from "./device.ts";
 import { expect, type Hallkeep, test } from "./hallkeep.ts";
 
@@ -9,6 +9,17 @@ async function somebody(browser: Browser): Promise<Page> {
   const context = await browser.newContext();
   const page = await context.newPage();
   await Device.in(context, page);
+  return page;
+}
+
+/** Somebody who was invited opens their letter and joins. */
+async function joins(browser: Browser, hallkeep: Hallkeep, address: string, name: string) {
+  const page = await somebody(browser);
+  await page.goto(await hallkeep.mailbox.invitation(address));
+  await page.getByLabel("Your name").fill(name);
+  await page.getByLabel("Your name").press("Enter");
+  // Whoever looks after something lands in the console, everyone else at their apps.
+  await expect(page).toHaveURL(/\/(apps|console\/northwind-dental)$/);
   return page;
 }
 
@@ -24,6 +35,7 @@ async function timeClock(hallkeep: Hallkeep): Promise<App> {
 
 /** With SHOTS=1, what is on the screen now at both widths, light and dark, held to the rules. */
 async function shown(page: Page, name: string) {
+  const was = page.viewportSize() ?? { width: 1440, height: 900 };
   for (const colorScheme of ["light", "dark"] as const) {
     for (const width of [360, 1440]) {
       await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
@@ -35,83 +47,354 @@ async function shown(page: Page, name: string) {
     }
   }
   await page.emulateMedia({ colorScheme: "light" });
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize(was);
 }
 
-test("someone is added, joins, opens an app, and loses it when they leave", async ({
+for (const width of [1440, 360]) {
+  test(`at ${width} px someone is added, joins, opens an app, and loses it when they leave`, async ({
+    hallkeep,
+    device: _,
+    page,
+    browser,
+  }) => {
+    test.setTimeout(120_000);
+    const phone = width === 360;
+    const { home } = await northwind(hallkeep, page);
+    const app = await timeClock(hallkeep);
+    const height = phone ? 780 : 900;
+    await page.setViewportSize({ width, height });
+
+    await page.goto(`${home}/people`);
+    await expect(title(page)).toHaveText("7 people");
+    await page.getByRole("button", { name: "Add someone" }).click();
+    await page.getByLabel("Email address").fill("lena@example.com\nNoor Haddad <noor@example.com>");
+    await page.getByRole("checkbox", { name: "Everyone at the practice" }).check();
+    if (!phone) await shown(page, "walk-add");
+    await page.getByRole("button", { name: "Send 2 invitations" }).click();
+    await expect(page.getByRole("heading", { name: "Both are invited" })).toBeVisible();
+    if (!phone) await shown(page, "walk-added");
+
+    const lena = await joins(browser, hallkeep, "lena@example.com", "Lena Ortiz");
+    await lena.goto(app.address);
+    await expect(lena.locator("body")).toContainText("Hello Lena Ortiz");
+    expect(await app.refresh()).toBe(200);
+
+    await page.goto(`${home}/people`);
+    await expect(title(page)).toHaveText("8 people");
+    await expect(page.getByText("1 invitation is still open.")).toBeVisible();
+    if (!phone) await shown(page, "walk-list");
+    await page.getByRole("button", { name: /Noor Haddad/ }).click();
+    await expect(beside(page)).toContainText("A letter with the link went to noor@example.com");
+    await expect(beside(page)).toContainText("The group Everyone at the practice.");
+    if (!phone) await shown(page, "walk-invitation");
+
+    await page.goto(`${home}/people`);
+    await page.getByLabel("Find by name or address").fill("lena");
+    await page.getByRole("button", { name: /Lena Ortiz/ }).click();
+    await expect(beside(page)).toContainText("Can open 3 apps");
+    await expect(beside(page)).toContainText("The last app they opened was Time clock");
+    if (!phone) await shown(page, "walk-person");
+
+    await page.getByRole("button", { name: "Lena Ortiz is leaving" }).click();
+    await expect(beside(page)).toContainText("Ends at once: their membership, 3 apps, 1 group");
+    const yes = page.getByRole("button", { name: "Yes, end Lena Ortiz's membership" });
+    // On a wide screen the question is on the first screen, and on a phone at most one away.
+    await expect(yes).toBeVisible();
+    const box = await yes.boundingBox();
+    expect((box?.y ?? Number.MAX_VALUE) + (box?.height ?? 0)).toBeLessThan(
+      phone ? 2 * height : height,
+    );
+    if (!phone) await shown(page, "walk-leaving");
+    await page.getByText("Ends at once:").click();
+    await expect(beside(page)).toContainText(
+      "Their access to 3 apps: Nextcloud, Time clock and Wiki.",
+    );
+    await expect(beside(page)).toContainText("Their place in Everyone at the practice.");
+    await yes.click();
+
+    const report = beside(page);
+    await expect(report.getByRole("heading", { level: 1 })).toHaveText("Lena Ortiz is out");
+    await expect(report).toContainText(
+      "They can no longer sign in to anything at Northwind Dental.",
+    );
+    await expect(report).toContainText(/Ended today at \d\d:\d\d by you\./);
+    // What they used stands open, what they never used is folded, and no app is named twice.
+    await expect(report.getByRole("button", { name: /Time clock/ })).toHaveCount(1);
+    await expect(report).toContainText("They last signed in today at");
+    await expect(report.getByText("2 more that they could open.")).toBeVisible();
+    await expect(report.getByRole("button", { name: /Nextcloud/ })).toBeHidden();
+    await expect(report).toContainText("may still accept them");
+    // They stay in the list beside, though they are gone from the organization.
+    if (!phone) {
+      await expect(page.getByRole("button", { name: /Lena Ortiz/ })).toContainText("Left today");
+    }
+    expect(await app.refresh()).toBe(400);
+    if (!phone) await shown(page, "walk-left");
+
+    // After the five minutes, nothing is said of them.
+    await page.clock.install({ time: Date.now() + 6 * 60_000 });
+    await page.reload();
+    await expect(report).toContainText("Lena Ortiz is out");
+    await expect(report).not.toContainText("may still accept them");
+    app.stop();
+  });
+}
+
+test("a link to pass on is shown once, and a new one ends the one before", async ({
   hallkeep,
   device: _,
   page,
   browser,
 }) => {
-  test.setTimeout(120_000);
   const { home } = await northwind(hallkeep, page);
-  const app = await timeClock(hallkeep);
+  await page.goto(`${home}/people?open=new-person`);
+  await page.getByLabel("Email address").fill("lena@example.com");
+  await page.getByText("Advanced").click();
+  await page.getByRole("checkbox", { name: "I will pass the link on myself" }).check();
+  await page.getByRole("button", { name: "Make the link" }).click();
+  await expect(page.getByRole("heading", { name: "lena@example.com is invited" })).toBeVisible();
+  const first = await page.locator(".secret-value code").innerText();
+  expect(first).toContain("/invitation/");
+  // Going on without saving it asks.
+  await page.getByRole("button", { name: "Add more people" }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("You have not saved");
+  await page.getByRole("button", { name: "Back to the invitation link" }).click();
+  await shown(page, "link");
+  await page.getByRole("button", { name: "I have saved it" }).click();
+  await expect(page.getByText("You saved the link.")).toBeVisible();
+  await page.getByRole("button", { name: "Done" }).click();
 
-  await page.goto(`${home}/people`);
-  await expect(title(page)).toHaveText("7 people");
-  await page.getByRole("button", { name: "Add someone" }).click();
-  await page.getByLabel("Email address").fill("lena@example.com\nNoor Haddad <noor@example.com>");
-  await page.getByRole("checkbox", { name: "Everyone at the practice" }).check();
-  await shown(page, "walk-add");
-  await page.getByRole("button", { name: "Send 2 invitations" }).click();
-  await expect(page.getByRole("heading", { name: "Both are invited" })).toBeVisible();
-  await shown(page, "walk-added");
+  await page.getByRole("button", { name: /lena@example.com/ }).click();
+  await expect(beside(page)).toContainText("No letter was sent.");
+  await page.getByRole("button", { name: "Make a new link to hand on" }).click();
+  const second = await page.locator(".secret-value code").innerText();
+  expect(second).not.toBe(first);
+  await page.getByRole("button", { name: "I have saved it" }).click();
 
   const lena = await somebody(browser);
-  await lena.goto(await hallkeep.mailbox.invitation("lena@example.com"));
-  await lena.getByLabel("Your name").fill("Lena Ortiz");
-  await lena.getByLabel("Your name").press("Enter");
-  await expect(lena).toHaveURL(`${hallkeep.address}/apps`);
-  await lena.goto(app.address);
-  await expect(lena.locator("body")).toContainText("Hello Lena Ortiz");
-  expect(await app.refresh()).toBe(200);
+  await lena.goto(first);
+  await expect(lena.getByRole("heading", { level: 1 })).toHaveText(
+    "This invitation does not work any more",
+  );
+  await lena.goto(second);
+  await expect(lena.getByRole("heading", { level: 1 })).toHaveText("Join Northwind Dental");
 
+  await page.getByRole("button", { name: "Open the new invitation" }).click();
+  await page.getByRole("button", { name: "End the invitation" }).click();
+  await page.getByRole("button", { name: "Yes, end it" }).click();
+  await expect(page.getByRole("button", { name: /lena@example.com/ })).toHaveCount(0);
+});
+
+test("without a mail server the form says so, and an invitation that ran out can be sent anew", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.route("**/api/v1/organizations/*/mail", async (route) => {
+    const answer = await route.fetch();
+    const body = await answer.json();
+    await route.fulfill({ response: answer, json: { ...body, through: "nothing" } });
+  });
+  await page.goto(`${home}/people?open=new-person`);
+  await expect(beside(page)).toContainText("No mail server is set up");
+  await expect(beside(page)).toContainText("hallkeep mail change");
+  await expect(page.getByRole("button", { name: "Make the link" })).toBeVisible();
+  await page.unroute("**/api/v1/organizations/*/mail");
+
+  await ask(page, hallkeep, "POST", "/invitations", { address: "lena@example.com" });
+  await hallkeep.database`UPDATE invitations
+    SET created_at = now() - interval '10 days', expires_at = now() - interval '3 days'`;
   await page.goto(`${home}/people`);
-  await expect(title(page)).toHaveText("8 people");
-  await expect(page.getByText("1 invitation is still open.")).toBeVisible();
-  await shown(page, "walk-list");
-  await page.getByRole("button", { name: /Noor Haddad/ }).click();
-  await expect(beside(page)).toContainText("A letter with the link went to noor@example.com");
-  await shown(page, "walk-invitation");
+  await page.getByRole("button", { name: /lena@example.com.*Link ran out/ }).click();
+  await expect(beside(page)).toContainText("The link ran out");
+  await shown(page, "expired");
+  await page.getByRole("button", { name: "Send a new invitation" }).click();
+  await expect(beside(page)).toContainText("A new letter is on its way to lena@example.com.");
+});
 
-  await page.getByLabel("Find by name or address").fill("lena");
-  await page.getByRole("button", { name: /Lena Ortiz/ }).click();
-  await expect(beside(page)).toContainText("Can open 3 apps");
-  await expect(beside(page)).toContainText("The last app they opened was Time clock");
-  await shown(page, "walk-person");
+test("addresses that are taken are said one by one, with the way to them", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/people?open=new-person`);
+  await page.getByRole("button", { name: "Send the invitation" }).click();
+  await expect(page.getByText("Type an email address")).toBeVisible();
+  // One alone keeps what was typed, with the problem at its field.
+  await page.getByLabel("Email address").fill("ana.duarte@example.com");
+  await page.getByRole("button", { name: "Send the invitation" }).click();
+  await expect(page.locator("textarea[aria-invalid=true]")).toHaveValue("ana.duarte@example.com");
 
-  await page.getByRole("button", { name: "Lena Ortiz is leaving" }).click();
-  await expect(beside(page)).toContainText("Ends at once: their membership, 3 apps, 1 group");
-  // The question is on the first screen.
-  await expect(page.getByRole("button", { name: "Yes, end Lena Ortiz's membership" })).toBeInViewport();
-  await shown(page, "walk-leaving");
-  await page.getByText("Ends at once:").click();
-  await expect(beside(page)).toContainText("Their access to 3 apps: Nextcloud, Time clock and Wiki.");
-  await expect(beside(page)).toContainText("Their place in Everyone at the practice.");
-  await page.getByRole("button", { name: "Yes, end Lena Ortiz's membership" }).click();
+  await page.getByLabel("Email address").fill("ana.duarte@example.com, lena@example.com, nonsense");
+  await page.getByRole("button", { name: "Send 3 invitations" }).click();
+  await expect(page.getByRole("heading", { name: "1 of 3 invited" })).toBeVisible();
+  await shown(page, "partly");
+  await page.getByRole("button", { name: "Try those again" }).click();
+  await expect(page.getByLabel("Email address")).toHaveValue("ana.duarte@example.com\nnonsense");
+  await page.getByRole("button", { name: "Send 2 invitations" }).click();
+  await page.getByRole("button", { name: "Open their page" }).click();
+  await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText("Ana Duarte");
+});
 
-  const report = beside(page);
-  await expect(report.getByRole("heading", { level: 1 })).toHaveText("Lena Ortiz is out");
-  await expect(report).toContainText("They can no longer sign in to anything at Northwind Dental.");
-  await expect(report).toContainText(/Ended today at \d\d:\d\d by you\./);
-  // What they used stands open, what they never used is folded, and no app is named twice.
-  await expect(report.getByRole("button", { name: /Time clock/ })).toHaveCount(1);
-  await expect(report).toContainText("They last signed in today at");
-  await expect(report.getByText("2 more that they could open.")).toBeVisible();
-  await expect(report.getByRole("button", { name: /Nextcloud/ })).toBeHidden();
-  await expect(report).toContainText("may still accept them");
-  // They stay in the list beside, though they are gone from the organization.
-  await expect(page.getByRole("button", { name: /Lena Ortiz/ })).toContainText("Left today");
-  expect(await app.refresh()).toBe(400);
-  await shown(page, "walk-left");
+test("the last owner cannot leave, and is told what to do; nobody recovers themselves", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(`${home}/people`);
+  // The one in the list, and not the menu at the top.
+  const list = page.getByRole("list", { name: "People" });
+  await list.getByRole("button", { name: /Robin Vega/ }).click();
+  await expect(beside(page)).toContainText("This is you");
+  await expect(beside(page)).toContainText("Nobody starts a recovery for themselves.");
+  await expect(beside(page).getByRole("link", { name: "How you sign in" })).toHaveAttribute(
+    "href",
+    "/ways-in",
+  );
+  await page.getByRole("button", { name: "Leave Northwind Dental" }).click();
+  await expect(beside(page)).toContainText("An organization always has an owner.");
+  await page.getByRole("button", { name: "Yes, end Robin Vega's membership" }).click();
+  await expect(beside(page)).toContainText("Make somebody else an owner first");
+  await shown(page, "last-owner");
+});
 
-  // After the five minutes, nothing is said of them.
-  await page.clock.install({ time: Date.now() + 6 * 60_000 });
+test("a helper starts a recovery and changes nothing else; it is told while it is under way", async ({
+  hallkeep,
+  device: _,
+  page,
+  browser,
+}) => {
+  const { home, people } = await northwind(hallkeep, page);
+  hallkeep.manage();
+  hallkeep.run("person", "invite", "kim@example.com", "--role", "helper");
+  hallkeep.run("person", "invite", "lena@example.com");
+  const kim = await joins(browser, hallkeep, "kim@example.com", "Kim Lund");
+  await joins(browser, hallkeep, "lena@example.com", "Lena Ortiz");
+
+  await kim.goto(`${home}/people`);
+  await expect(kim.getByRole("button", { name: "Add someone" })).toHaveCount(0);
+  await kim.getByRole("button", { name: /Lena Ortiz/ }).click();
+  await expect(beside(kim)).toContainText("They can open no app yet");
+  await expect(kim.getByRole("button", { name: /is leaving/ })).toHaveCount(0);
+  await expect(beside(kim).getByRole("button", { name: "Take out" })).toHaveCount(0);
+  await kim.getByText("They cannot sign in").click();
+  await kim.getByRole("button", { name: "Send Lena Ortiz a recovery link" }).click();
+  await expect(beside(kim)).toContainText("A letter with the link goes to their own address");
+  await expect(beside(kim)).toContainText("A recovery was started today at");
+  await shown(kim, "recovery");
+  expect(await hallkeep.mailbox.link("lena@example.com")).toContain("/recover/");
+
+  // An owner is out of a helper's reach.
+  await kim.goto(`${home}/people?open=person.${people.get("Ana Duarte")}`);
+  await expect(beside(kim)).toContainText("They cannot sign in");
+  const [owner] = await hallkeep.database`
+    SELECT id FROM memberships WHERE address = 'robin@example.com'`;
+  await kim.goto(`${home}/people?open=person.${owner?.id}`);
+  await expect(beside(kim)).toContainText("What they can open");
+  await expect(beside(kim)).not.toContainText("They cannot sign in");
+  await kim.goto(`${home}/people?open=new-person`);
+  await expect(kim.getByRole("heading", { name: /not yours|cannot|allowed/i })).toBeVisible();
+});
+
+test("roles are given and taken, and taking asks first", async ({ hallkeep, device: _, page }) => {
+  const { home, people } = await northwind(hallkeep, page);
+  await page.goto(`${home}/people?open=person.${people.get("Ana Duarte")}`);
+  await page.getByText("Advanced").click();
+  await page.getByLabel("Give a role").selectOption("admin");
+  await expect(beside(page)).toContainText("An admin changes the settings");
+  await page.getByRole("button", { name: "Give the admin role" }).click();
+  await expect(page.getByRole("button", { name: "Take the admin role" })).toBeVisible();
+  await expect(beside(page)).toContainText("1 not the usual");
+  await shown(page, "roles");
+  await page.getByRole("button", { name: "Take the admin role" }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("They can no longer change settings");
+  await page.getByRole("button", { name: "Yes, take the admin role" }).click();
+  await expect(beside(page)).toContainText("all as usual");
+});
+
+test("a name that somebody else changed meanwhile is not written over", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, people } = await northwind(hallkeep, page);
+  const ana = people.get("Ana Duarte");
+  await page.goto(`${home}/people?open=person.${ana}`);
+  await page.getByText("Advanced").click();
+  await page.getByLabel("What they are called").fill("Ana D.");
+  await hallkeep.database`UPDATE memberships SET name = 'Ana Maria Duarte', version = version + 1
+    WHERE id = ${ana as string}`;
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Someone changed this while you were at it")).toBeVisible();
+  await expect(beside(page)).toContainText("Ana Maria Duarte");
+});
+
+test("a changed address says that they confirm it themselves", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, people } = await northwind(hallkeep, page);
+  await page.goto(`${home}/people?open=person.${people.get("Ana Duarte")}`);
+  await page.getByText("Advanced").click();
+  await page.getByLabel("Address", { exact: true }).fill("ana@example.com");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(beside(page)).toContainText("Apps are told ana@example.com once they have shown");
+  await expect(beside(page)).toContainText("at /ways-in");
+});
+
+test("someone who left meanwhile is said to have, and the line finds who is leaving", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, people } = await northwind(hallkeep, page);
+  await page.goto(`${home}/people`);
+  const line = page.getByRole("combobox", { name: "Find something, or say what you want done" });
+  await line.fill("jonas is leaving");
+  await page.getByRole("option", { name: /Jonas Weber is leaving/ }).click();
+  await expect(beside(page).getByRole("heading", { level: 1 })).toHaveText(
+    "What ends when Jonas Weber leaves",
+  );
+  await ask(page, hallkeep, "DELETE", `/people/${people.get("Jonas Weber")}`);
+  await page.getByRole("button", { name: "Yes, end Jonas Weber's membership" }).click();
+  await expect(beside(page)).toContainText("Find them again");
   await page.reload();
-  await expect(report).toContainText("Lena Ortiz is out");
-  await expect(report).not.toContainText("may still accept them");
-  app.stop();
+  await expect(beside(page)).toContainText("They left already");
+});
+
+test("5,000 people are looked through by the server, and two of one name told apart", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  const many = Array.from({ length: 5000 }, (_none, at) => ({
+    name: `Member Number${at}`,
+    address: `n${at}@example.com`,
+  }));
+  await addPeople(hallkeep, many);
+  await addPeople(hallkeep, [{ name: "Ana Duarte", address: "ana.d@example.com" }]);
+  await page.goto(`${home}/people`);
+  await expect(title(page)).toHaveText("People");
+  const people = page.getByRole("list", { name: "People" });
+  await expect(people.getByRole("listitem")).toHaveCount(50);
+  await page.getByRole("button", { name: "Show what came before" }).click();
+  await expect(people.getByRole("listitem")).toHaveCount(100);
+  const began = Date.now();
+  await page.getByLabel("Find by name or address").fill("number4777");
+  await expect(people.getByRole("listitem")).toHaveText([/Member Number4777/]);
+  console.log(`found among 5,000 people after ${Date.now() - began} ms`);
+  await page.getByLabel("Find by name or address").fill("duarte");
+  await expect(people.getByRole("listitem")).toHaveText([
+    /Ana Duarte, ana\.d@example\.com|Ana Duarte, ana\.duarte@example\.com/,
+    /Ana Duarte, ana/,
+  ]);
+  await page.getByLabel("Find by name or address").fill("nobody at all");
+  await expect(page.getByText("Nobody is called that")).toBeVisible();
 });
 
 pictures(async ({ look, page, hallkeep, people }) => {

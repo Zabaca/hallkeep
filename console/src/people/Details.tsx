@@ -2,7 +2,6 @@ import { useState } from "react";
 import type { Answer, Got } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
 import { type Read, readAgain, useRead } from "../api/read.ts";
-import { Line, Lines } from "../app/Lines.tsx";
 import { Advanced } from "../kit/Advanced.tsx";
 import { ActionButton } from "../kit/Button.tsx";
 import { Confirm } from "../kit/Confirm.tsx";
@@ -62,9 +61,11 @@ export const Details = ({ person, read }: { person: Person; read: Read<Person> }
       {person.external_id !== null && <p className="help">{text.outsideHelp}</p>}
       {may && <Roles person={person} />}
       {changed !== null && (
-        <p className="soft">{text.changed(moment(changed.at), changed.by.name ?? "")}</p>
+        <p className="soft">{text.changed(moment(changed.at), changed.by.name ?? undefined)}</p>
       )}
-      <CopyAs command={text.copy(person.id)} />
+      <div className="buttons">
+        <CopyAs command={text.copy(person.id)} />
+      </div>
     </Advanced>
   );
 };
@@ -135,24 +136,22 @@ const Roles = ({ person }: { person: Person }) => {
   return (
     <>
       {has.length > 0 && (
-        <Lines label={text.roles}>
+        <div className="buttons">
           {has.map((role) => (
-            <Line key={role}>
-              <span>{shared.roles[role]}</span>{" "}
-              <Confirm
-                trigger={words.role.take(role)}
-                title={words.role.title(role, person.name)}
-                lost={[words.role.lost[role] ?? "", words.role.keys]}
-                yes={{
-                  label: words.role.yes(role),
-                  busyLabel: words.role.busy,
-                  action: () => take(role),
-                }}
-                no={words.role.no}
-              />
-            </Line>
+            <Confirm
+              key={role}
+              trigger={words.role.take(role)}
+              title={words.role.title(role, person.name)}
+              lost={[words.role.lost[role] ?? "", words.role.keys]}
+              yes={{
+                label: words.role.yes(role),
+                busyLabel: words.role.busy,
+                action: () => take(role),
+              }}
+              no={words.role.no}
+            />
           ))}
-        </Lines>
+        </div>
       )}
       {lowered.length > 0 && <p role="status">{words.role.lowered(shared.list(lowered))}</p>}
       {giving !== undefined && (
