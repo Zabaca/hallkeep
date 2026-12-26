@@ -29,7 +29,7 @@ export const words = {
     not: "The letter was not sent.",
   },
   failed: {
-    title: "Letters that did not go",
+    title: "Letters of invitations that did not go",
     none: "None of the open invitations has a letter that failed.",
     to: (address: string) => `To ${address}`,
     open: "Open the invitation",

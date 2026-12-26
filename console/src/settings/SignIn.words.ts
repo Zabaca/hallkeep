@@ -21,6 +21,8 @@ export const words = {
     added: (ways: string) => `People can also sign in with ${ways}.`,
     secondOn:
       "Whoever has a password and no second step is asked to set one up when they next sign in.",
+    secondWithoutMail:
+      "There is no mail server, so whoever has a password and no second step cannot set one up: they would need a recovery.",
     secondOff: "A password or a code alone lets people in.",
     noPasskeyOnly:
       "Without passkeys, people who have only a passkey cannot sign in until they set up a password.",

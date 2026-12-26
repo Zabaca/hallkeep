@@ -62,8 +62,6 @@ const Inside = ({ entry }: { entry: AuditEntry }) => {
       : [];
   });
   const changes = details.changes ?? [];
-  // The address that it came from is given with an entry by its own route, later.
-  const cameFrom: string | undefined = undefined;
   return (
     <>
       <p className="theirs">
@@ -81,7 +79,6 @@ const Inside = ({ entry }: { entry: AuditEntry }) => {
         </Row>
         <Row label={words.when}>{exactTime(new Date(entry.at))}</Row>
         {entry.key !== null && <Key id={entry.key} />}
-        {cameFrom !== undefined && <Row label={words.from}>{cameFrom}</Row>}
       </dl>
       {changes.length > 0 && (
         <Section title={words.changes}>

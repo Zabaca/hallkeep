@@ -4,7 +4,6 @@ export const words = {
   gone: "This entry is not in the log any more.",
   when: "When",
   who: "Who",
-  from: "Came from",
   whoKind: {
     person: "a person",
     agent: "an agent",

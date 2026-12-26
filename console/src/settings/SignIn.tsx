@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useApi, useOrganization } from "../api/organization.ts";
-import type { Read } from "../api/read.ts";
+import { type Read, useRead } from "../api/read.ts";
 import { Checks } from "../kit/Form.tsx";
 import { ProblemError } from "../lib/problem.ts";
 import { SavingForm } from "../save/SavingForm.tsx";
@@ -24,6 +24,8 @@ export const SignIn = ({ rules, read }: { rules: Rules; read: Read<Rules> }) => 
   const api = useApi();
   const may = useOrganization().may("change_organization");
   const file = useFileWord();
+  const mail = useRead("/mail", {});
+  const noMail = mail.load.state === "ready" && mail.load.value.through === "nothing";
   const [refused, setRefused] = useState<string>();
   const saving = useSaving({
     name: "rules.signin",
@@ -67,7 +69,9 @@ export const SignIn = ({ rules, read }: { rules: Rules; read: Read<Rules> }) => 
     return {
       stricter: [
         ...(removed.length > 0 ? [text.effect.removed(ways(removed))] : []),
-        ...(second_step === true ? [text.effect.secondOn] : []),
+        ...(second_step === true
+          ? [noMail ? text.effect.secondWithoutMail : text.effect.secondOn]
+          : []),
         ...(removed.length > 0 || second_step === true ? [text.effect.atOnce] : []),
       ],
       looser: [

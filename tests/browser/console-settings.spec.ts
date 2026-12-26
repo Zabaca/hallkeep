@@ -177,6 +177,22 @@ test("what a change does to people is said with how many, the gravest first", as
   await page.getByRole("button", { name: "Put it back as it was" }).click();
   await expect(said).toHaveCount(0);
 
+  // Where nobody counted and there is no mail server, nobody is said to be asked for a second step.
+  await page.route("**/api/v1/organizations/*/mail", async (route) => {
+    await route.fulfill({ json: { through: "nothing", notes: [] } });
+  });
+  answer = async () => ({ status: 404, json: { code: "not_found", title: "Not found" } });
+  await page.route("**/api/v1/organizations/*/rules", async (route) => {
+    const read = await route.fetch();
+    await route.fulfill({ response: read, json: { ...(await read.json()), second_step: false } });
+  });
+  await page.goto(`${home}/settings?open=setting.signin`);
+  await page.getByRole("checkbox", { name: "Ask for a second step" }).check();
+  await expect(said).toContainText("There is no mail server");
+  await expect(said).toContainText("could not be counted");
+  await expect(said).not.toContainText("is asked to set one up");
+  await page.getByRole("button", { name: "Put it back as it was" }).click();
+
   answer = async () => touches({}, 1);
   await page.goto(`${home}/settings?open=setting.lasting`);
   await page.getByLabel("Sign in again after at most").fill("1");

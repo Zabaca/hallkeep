@@ -41,4 +41,4 @@ Changed outside these folders:
 
 The counts come from `POST /rules/touches` of ticket "for-the-console-3", which the program does not have yet: the tests make its answers up, and until it is there the pages say what a change does without numbers, and that nobody could count. Its shape gives totals, so a change that takes one way and adds another can leave the total as it was while other people are the ones who lose.
 
-Left out, since the API does not say it yet, with places for it in the pages: which settings a file sets, one entry by its id with the address that it came from, and letters that failed lately. There is no setting for how long an invitation lasts. What needs approval comes with 24b.
+Left out, since the API does not say it yet, with places for it in the pages: which settings a file sets, one entry by its id, and letters that failed lately. The log holds no address that somebody came from, so an entry shows none. There is no setting for how long an invitation lasts. What needs approval comes with 24b.
