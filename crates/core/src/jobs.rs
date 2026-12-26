@@ -753,6 +753,32 @@ mod tests {
         assert!(doing.slow.is_empty());
     }
 
+    #[test]
+    fn what_ends_is_the_one_that_was_begun_then() {
+        let (one, other) = (line("tell", 1, 0), line("tell", 2, 0));
+        let before = NOW - Duration::SECOND;
+        let mut doing = nothing();
+        // Another at the same time, and the same at another time.
+        doing.begins(&other, NOW);
+        doing.begins(&one, before);
+        doing.begins(&one, NOW);
+        doing.ends(&one, NOW, NOW);
+        assert_eq!(doing.lines, [(other, NOW), (one, before)]);
+    }
+
+    #[test]
+    fn who_is_slow_stays_so_when_others_end() {
+        let (slow, quick) = (line("tell", 1, 0), line("tell", 2, 0));
+        let mut doing = nothing();
+        doing.ends(&slow, NOW - QUICK, NOW);
+        let later = NOW + Duration::SECOND;
+        doing.ends(&quick, later, later);
+        assert!(doing.slow_now(later).contains("tell 1"));
+        let forgotten = NOW + SLOW_FOR;
+        doing.ends(&quick, forgotten, forgotten);
+        assert!(doing.slow.is_empty());
+    }
+
     /// What everybody's codes go through does not wait with the servers that organizations chose.
     #[test]
     fn the_installations_own_mail_server_never_counts_as_slow() {

@@ -1574,11 +1574,12 @@ mod tests {
         over(hash(2), now(), "sent again").await;
         assert!(store.invited(hash(3), now()).await.unwrap().is_some());
 
-        let late = now() + INVITATION_LASTS;
+        // To the very moment that it says.
+        let late = second.expires_at;
         over(hash(3), late, "expired").await;
         let is = store.invitation(&by, second.id, late).await.unwrap();
         assert_eq!(is.state, InvitationState::Expired);
-        let just = late - Duration::minutes(1);
+        let just = late - Duration::MICROSECOND;
         assert!(store.invited(hash(3), just).await.unwrap().is_some());
     }
 

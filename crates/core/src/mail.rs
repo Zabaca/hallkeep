@@ -299,6 +299,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_sealed_password_shows_nothing_of_itself() {
+        let sealed = SealedPassword(vec![7, 9]);
+        assert_eq!(format!("{sealed:?}"), "SealedPassword");
+    }
+
+    #[test]
     fn a_letter_does_not_show_itself() {
         let mail = Mail {
             to: "robin@example.com".to_owned(),
