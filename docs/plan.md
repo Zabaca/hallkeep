@@ -22,7 +22,7 @@ Status: `todo`, `doing`, `review`, `merged`, `held`.
 | 07 | Container image, real Grafana, OpenID suite | 06 | merged |
 | | **2. Company login** | | |
 | 10 | Contract: schema, types, routes, dependencies for stage 2 | 07 | merged |
-| 10b | Limits on tries: nobody is kept out by a stranger | 10 | review |
+| 10b | Limits on tries: nobody is kept out by a stranger | 10 | merged |
 | 11 | OIDC complete: refresh, revocation, both logouts | 10 | merged |
 | 12 | Passwords with a second step, emailed codes, recovery | 10b | review |
 | 13 | People, invitations and mail | 10b, 11 | review |
