@@ -36,7 +36,8 @@ env:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # It takes 14 minutes on one machine and about 23 on another.
+    timeout-minutes: 40
     services:
       postgres: &postgres
         # The version in scripts/test-postgres.
