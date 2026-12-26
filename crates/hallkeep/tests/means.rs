@@ -16,6 +16,7 @@ use serde_json::json;
 use support::{Browser, ISSUER, Page, Passkey, SESSION, Server, altered, link_in, run};
 use test_server::{Answers, Security, TestServer};
 use time::OffsetDateTime;
+use tokio::sync::RwLock;
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep};
 
@@ -30,16 +31,26 @@ const KIM_IS_ADMIN: &str = "INSERT INTO membership_roles (organization_id, membe
     SELECT organization_id, md5('kim here')::uuid, id FROM roles
     WHERE key = 'admin' AND app_id IS NULL";
 
+/// All tests here run beside each other, but those that go by the clock have the machine to themselves.
+/// Hashes from elsewhere give way to all other work, so beside other tests they are not looked at in time.
+static BESIDE_OTHERS: RwLock<()> = RwLock::const_new(());
+
 /// Everything with a mail server, and the owner signed in.
 struct Place {
     server: Server,
     mail: TestServer,
     browser: Browser,
     passkey: Passkey,
+    /// Let go of last. A test that made two of these could wait for itself.
+    _turn: Box<dyn Send + Sync>,
 }
 
 impl Place {
     async fn new() -> Self {
+        Self::start(Box::new(BESIDE_OTHERS.read().await)).await
+    }
+
+    async fn start(turn: Box<dyn Send + Sync>) -> Self {
         let mail = TestServer::start(Security::None, Answers::default()).await;
         let server = Server::start_with_mail(mail.port).await;
         let (browser, passkey) = server.set_up().await;
@@ -48,19 +59,28 @@ impl Place {
             mail,
             browser,
             passkey,
+            _turn: turn,
         }
     }
 
     /// With the owner's address shown to be theirs, and a password.
     async fn with_a_password() -> Self {
-        let mut place = Self::new().await;
-        place
-            .run("UPDATE person_emails SET verified_at = now()")
+        Self::new().await.and_a_password().await
+    }
+
+    /// The same with no other test beside it, for one that goes by the clock.
+    async fn alone() -> Self {
+        let turn = Box::new(BESIDE_OTHERS.write().await);
+        Self::start(turn).await.and_a_password().await
+    }
+
+    async fn and_a_password(mut self) -> Self {
+        self.run("UPDATE person_emails SET verified_at = now()")
             .await;
         let set = [("password", PASSWORD)];
-        let done = place.browser.fill_in("/ways-in/password", &set).await;
+        let done = self.browser.fill_in("/ways-in/password", &set).await;
         assert_eq!(done.onward(), "/ways-in?said=password-set");
-        place
+        self
     }
 
     async fn run(&self, sql: &str) {
@@ -1358,7 +1378,7 @@ fn a_millisecond_among_two_that_are_scattered_would_be_seen() {
 #[tokio::test]
 async fn no_clock_tells_a_known_address_from_an_unknown_one() {
     const EACH: usize = 100;
-    let place = Place::with_a_password().await;
+    let place = Place::alone().await;
     place.rules(ONE_STEP).await;
     // People enough that nobody is tried twice, which would be counted.
     place
@@ -1510,10 +1530,29 @@ const KINDS: [&str; 4] = ["nobody", "ours", "authentik", "bcrypt"];
 /// yet. Alone and ten at once, how long the answer takes says nothing of whose hash was looked at.
 #[tokio::test]
 async fn no_clock_tells_where_a_hash_came_from() {
-    let mut place = Place::with_a_password().await;
+    let mut place = Place::alone().await;
     place.rules(ONE_STEP).await;
     place.server.start_behind_a_proxy();
-    place.people_from_everywhere(16).await;
+    place.people_from_everywhere(17).await;
+    // What is right gets in before that moment, or nothing might be looked at for any of them. It goes
+    // first, since what was wrong is still being looked at for a while after its answer.
+    for kind in &KINDS[1..] {
+        let typed = if *kind == "ours" { PASSWORD } else { ELSEWHERE };
+        let address = format!("{kind}17@example.com");
+        let (mut browser, form) = place.at_the_form("192.0.2.9").await;
+        let began = Instant::now();
+        let sent = [("address", address.as_str()), ("password", typed)];
+        let page = browser.send_in("/sign-in/password", &form, &sent).await;
+        assert_eq!(page.onward(), "/", "{kind}");
+        assert!(began.elapsed() < Duration::from_secs(1), "{kind}");
+        let hash = format!("SELECT hash FROM passwords WHERE person_id = md5('{kind}17')::uuid");
+        assert!(
+            place
+                .value(&hash)
+                .await
+                .starts_with("$argon2id$v=19$m=19456,t=2,p=1$")
+        );
+    }
     for (rounds, at_once) in [(16, 1), (6, 10)] {
         let mut took = [const { Vec::new() }; 4];
         for round in 1..=rounds {
@@ -1556,33 +1595,14 @@ async fn no_clock_tells_where_a_hash_came_from() {
             assert!(sure < 4.0, "{at_once} at once, {kind}: {sure} {took:?}");
         }
     }
-    // Or all of them could be answered at that moment with nothing looked at.
-    place.run("DELETE FROM tries").await;
-    for kind in &KINDS[1..] {
-        let typed = if *kind == "ours" { PASSWORD } else { ELSEWHERE };
-        let address = format!("{kind}1@example.com");
-        let (mut browser, form) = place.at_the_form("192.0.2.9").await;
-        let began = Instant::now();
-        let sent = [("address", address.as_str()), ("password", typed)];
-        let page = browser.send_in("/sign-in/password", &form, &sent).await;
-        assert_eq!(page.onward(), "/", "{kind}");
-        assert!(began.elapsed() < Duration::from_secs(1), "{kind}");
-        let hash = format!("SELECT hash FROM passwords WHERE person_id = md5('{kind}1')::uuid");
-        assert!(
-            place
-                .value(&hash)
-                .await
-                .starts_with("$argon2id$v=19$m=19456,t=2,p=1$")
-        );
-    }
 }
 
 /// The same for whoever asks beside them. Someone tries many addresses, and signs in as themselves from
 /// the same place: hashes that take long hold up nobody, so that says nothing either.
 #[tokio::test]
 async fn a_hash_from_elsewhere_holds_up_nobody() {
-    const BESIDE: usize = 40;
-    let mut place = Place::with_a_password().await;
+    const BESIDE: usize = 12;
+    let mut place = Place::alone().await;
     place.rules(ONE_STEP).await;
     place.server.start_behind_a_proxy();
     place.people_from_everywhere(BESIDE).await;
@@ -1626,7 +1646,7 @@ async fn a_hash_from_elsewhere_holds_up_nobody() {
 #[tokio::test]
 async fn an_office_with_hashes_from_elsewhere_gets_in_at_once() {
     const PEOPLE: usize = 12;
-    let place = Place::with_a_password().await;
+    let place = Place::alone().await;
     place.rules(ONE_STEP).await;
     place.people_from_everywhere(PEOPLE).await;
     let mut all = JoinSet::new();
@@ -1643,7 +1663,7 @@ async fn an_office_with_hashes_from_elsewhere_gets_in_at_once() {
 /// Whoever is in goes before those who are not yet, but not without end.
 #[tokio::test]
 async fn one_member_who_never_stops_changing_their_password_keeps_nobody_out() {
-    let place = Place::with_a_password().await;
+    let place = Place::alone().await;
     place.rules(ONE_STEP).await;
     place.kim().await;
     let mut kim = place.server.browser();

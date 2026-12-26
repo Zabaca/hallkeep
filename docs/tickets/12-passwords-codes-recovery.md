@@ -74,7 +74,7 @@ Browser tests go through each path, wrong turns included. A timing test over 200
 - *Adding or changing an address* of one's own is not in this ticket.
 - *Guessing a code by email* is bounded by the letters: five tries each, 40 letters and one more each 14 minutes for a person, over all networks.
 - *A stranger with several networks can use up someone's letters.* That person then waits, or uses a passkey or a password. It is as 10b left it.
-- *Someone whose hash from elsewhere was not looked at in time* is told once that the password is wrong, though it is right. That happens only while many are trying. Hallkeep goes on looking, so the next try gets in. Hashes that cost more than the limits in `passwords.rs` are not checked at all: those people need a recovery.
+- *Someone whose hash from elsewhere was not looked at in time* is told once that the password is wrong, though it is right. That happens when other such hashes, or other work on all processors, keep it waiting for most of a second: on one processor a few wrong tries at such hashes are enough, and in CI, beside 33 other tests, it was six of twelve people. Hallkeep goes on looking, so the next try gets in. Hashes that cost more than the limits in `passwords.rs` are not checked at all: those people need a recovery.
 - *Someone whose own hash is still from elsewhere* waits in the second line when their password is right, and could tell by that, once, that others there have such hashes.
 - *The clocks of the copies have to agree* to the second, or a sign-in right after a password was changed is asked for again.
 - *With 13:* its `Postbox` knows whether mail is sent. Whoever joins `main` second has `start_recovery` answer `NoMailServer` when it is not.
