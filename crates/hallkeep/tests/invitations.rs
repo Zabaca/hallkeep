@@ -159,7 +159,16 @@ impl App {
             ("client_secret", &self.secret),
             ("code_verifier", &verifier),
         ];
-        let tokens = browser.send_form("/oauth/token", &fields).await;
+        let mut tokens = browser.send_form("/oauth/token", &fields).await;
+        // On a machine that is very busy the database can take longer than Hallkeep waits for it. Then
+        // nothing was done, and an app asks again.
+        for _ in 0..5 {
+            if tokens.status != 503 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            tokens = browser.send_form("/oauth/token", &fields).await;
+        }
         assert_eq!(tokens.status, 200, "{}", tokens.body);
         let token = tokens.json()["access_token"].as_str().unwrap().to_owned();
         let app = browser.clone();

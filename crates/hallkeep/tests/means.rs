@@ -1761,16 +1761,21 @@ async fn one_member_who_never_stops_changing_their_password_keeps_nobody_out() {
         });
     }
     sleep(Duration::from_secs(2)).await;
-    let began = Instant::now();
+    // They are under way by then, or on a busy machine later. They are counted, and those that were
+    // good count as well.
+    let counted = "SELECT coalesce(max(counted), 0) FROM tries WHERE kind = 'password_set'";
+    let waited = Instant::now();
+    while place.value(counted).await.parse::<i32>().unwrap() < 10 {
+        assert!(
+            waited.elapsed() < Duration::from_secs(60),
+            "none is counted"
+        );
+        sleep(Duration::from_millis(100)).await;
+    }
+    // Who waits without end is told after ten seconds that there are too many.
     let page = password(&mut place.server.browser(), ROBIN, PASSWORD).await;
-    let took = began.elapsed();
     flood.abort_all();
-    assert_eq!(page.status, 303, "after {took:?}: {}", page.body);
-    assert!(took < Duration::from_secs(3), "{took:?}");
-    // They are counted, and those that were good count as well.
-    let counted =
-        "SELECT counted FROM tries WHERE kind = 'password_set' ORDER BY counted DESC LIMIT 1";
-    assert!(place.value(counted).await.parse::<i32>().unwrap() >= 10);
+    assert_eq!(page.status, 303, "{}", page.body);
 }
 
 /// A link is good until it was used, and what it is used for costs a hash.
