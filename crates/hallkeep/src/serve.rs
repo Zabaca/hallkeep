@@ -75,6 +75,7 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         set_up.clone(),
         opened.keys(),
         opened.ring(),
+        outgoing.clone(),
         LIMITS,
     );
     let work = Arc::new(jobs::With {

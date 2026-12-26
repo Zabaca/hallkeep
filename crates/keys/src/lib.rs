@@ -20,7 +20,7 @@ mod signed;
 mod signing_key;
 
 pub use cookies::{Cookies, KeptFor, sent_by_own_page};
-pub use hashes::{code_challenge, token_half_hash};
+pub use hashes::{code_challenge, text_hash, token_half_hash};
 pub use random::{RandomToken, TokenHash, TokenKind, WrongToken, new_reference, new_salt};
 pub use ring::{
     KeyRing, OpenError, Place, Purpose, RingCheck, RingError, RingWarning, Sealed, Secret,

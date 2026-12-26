@@ -1,0 +1,27 @@
+{% extends "door.html" %}
+{% block script %}{% endblock %}
+{% block title %}{{ self.question() }}{% endblock %}
+{% block question %}{{ self.question() }}{% endblock %}
+{% block more %}
+<ul class="says">
+<li>It is a program that speaks for {{ program.host }}, and it calls itself "{{ program.name }}".</li>
+<li>{% match program.answers_at %}{% when Some with (host) %}Your yes goes to {{ host }}.{% when None %}Your yes goes to a program on this computer. Any program here can say that it is this one.{% endmatch %}</li>
+<li>It would work at {{ organization.title }}, for 30 days or until somebody ends it.</li>
+</ul>
+{% endblock %}
+{% block note %}A program that works for you like this is called an agent. All it does is in the audit log, under a name of its own and with yours beside it.{% endblock %}
+{% block answer %}
+{% match trouble %}
+{% when Some(Trouble::SignInAgain) %}<div class="trouble" role="alert"><b>Sign in again first</b>To let a program change things, you have to have signed in just now, so that it is surely you. <a href="{{ frame.issuer }}/sign-in?request={{ request }}">Sign in again</a>, and you come back to this page.</div>
+{% when Some(Trouble::Changed) %}<div class="trouble" role="alert"><b>The program says something else now</b>Nobody was let in. Read again what it says of itself.</div>
+{% when None %}
+{% endmatch %}
+<p class="big">Say yes only if you have just begun this yourself, in that program.</p>
+<div class="stack">
+<form method="post" action="{{ here }}"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="request" value="{{ request }}"><input type="hidden" name="through" value="{{ organization.id }}"><input type="hidden" name="seen" value="{{ program.seen }}">
+<button class="b yes" name="answer" value="look">Yes, to look only</button>
+{% if most.is_some() %}<button class="b" name="answer" value="change">Yes, and to change things too</button>
+{% endif %}<button class="b" name="answer" value="no">No, do not let it in</button></form>
+</div>
+<p class="hint">Looking, it reads who is here, which apps there are, and the audit log.{% if most.is_some() %} Changing, it does what {{ self.most() }} can. Where {{ organization.title }} wants a person's yes for something risky, it waits for that.{% endif %}</p>
+{% endblock %}

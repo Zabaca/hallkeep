@@ -17,7 +17,8 @@ use axum::extract::DefaultBodyLimit;
 use axum::middleware::{from_fn, from_fn_with_state};
 use axum::routing::{get, post};
 use hallkeep_core::{
-    AccessStorage, Approvals, Approves, Invitations, Means, Sessions, SignIns, Tries, Waiting,
+    AccessStorage, Approvals, Approves, Invitations, LetsAgentsIn, Means, Sessions, SignIns, Tries,
+    Waiting,
 };
 use hallkeep_keys::KeyRing;
 use tokio::sync::Notify;
@@ -25,6 +26,7 @@ use tokio::sync::Notify;
 mod address;
 mod approvals;
 mod assets;
+mod connect;
 mod home;
 mod invitations;
 mod means;
@@ -88,13 +90,14 @@ struct App<S> {
 }
 
 /// The pages. `address` counts until setup has stored it, and `set_up` is told when that is done.
-/// `approver` makes the changes that a person allows here.
+/// `approver` makes the changes that a person allows here, and `lets_in` the agents that they let in.
 pub fn routes<S: Storage>(
     storage: S,
     address: PublicAddress,
     set_up: Arc<Notify>,
     ring: Arc<KeyRing>,
     approver: impl Approves,
+    lets_in: impl LetsAgentsIn,
 ) -> Router {
     let app = App {
         storage,
@@ -125,6 +128,7 @@ pub fn routes<S: Storage>(
         .merge(means::routes())
         .merge(invitations::routes())
         .merge(approvals::routes(approver))
+        .merge(connect::routes(lets_in))
         .method_not_allowed_fallback(async || Problem::Method)
         .route_layer(from_fn_with_state(app.clone(), site::enter::<S>))
         .route("/assets/{version}/{folder}/{file}", get(assets::send))

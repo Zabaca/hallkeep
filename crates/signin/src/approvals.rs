@@ -63,8 +63,8 @@ impl<S: Storage> App<S> {
         Ok(Redirect::to(&sign_in).into_response())
     }
 
-    /// The person in one of their organizations, when they may see there what waits.
-    async fn inside(
+    /// The person in one of their organizations, when they may read there.
+    pub async fn inside(
         &self,
         session: &Session,
         organization: OrganizationId,
@@ -76,7 +76,7 @@ impl<S: Storage> App<S> {
         Ok(by.filter(|by| by.may(Permission::Read)))
     }
 
-    async fn organizations(
+    pub async fn organizations(
         &self,
         session: &Session,
     ) -> Result<Vec<Mention<OrganizationId>>, Problem> {

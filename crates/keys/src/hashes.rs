@@ -10,6 +10,11 @@ pub fn code_challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(digest(&SHA256, verifier.as_bytes()))
 }
 
+/// A hash of a text that is no secret, to tell whether it is still the same.
+pub fn text_hash(text: &str) -> String {
+    URL_SAFE_NO_PAD.encode(digest(&SHA256, text.as_bytes()))
+}
+
 /// What an ID token says of the access token that comes with it, so that neither can be exchanged
 /// (OpenID Connect Core 3.1.3.6). It is the half of a hash as long as the signature's, which for all
 /// of [`crate::Algorithm`] is SHA-256.

@@ -22,6 +22,7 @@ hallkeep-oidc.workspace = true
 hallkeep-signin.workspace = true
 hallkeep-store.workspace = true
 hyper-util.workspace = true
+http-body-util.workspace = true
 hyper.workspace = true
 ipnet.workspace = true
 lettre.workspace = true

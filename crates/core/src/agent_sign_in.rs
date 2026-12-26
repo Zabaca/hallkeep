@@ -9,7 +9,7 @@ use std::future::Future;
 
 use time::{Duration, OffsetDateTime};
 
-use crate::{Acting, Key, Role, Storage};
+use crate::{Acting, Failure, Key, Role, Storage};
 
 /// After this the person has to let it in again.
 pub const AGENT_SIGN_IN_LASTS: Duration = Duration::days(30);
@@ -106,6 +106,56 @@ pub trait AgentSignIns: Storage {
         access: [u8; 32],
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<[u8; 32]>, Self::Error>> + Send;
+}
+
+/// A program that sent somebody here to be let in, as far as it can be known.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Program {
+    /// What it calls itself. Anybody can write that.
+    pub name: String,
+    /// The host that vouches for the name, which is where it was read.
+    pub host: String,
+    /// Where the answer goes. None for a program on the computer in front of the person.
+    pub answers_at: Option<String>,
+    /// The hash of all of it, so that a yes is to what was shown.
+    pub seen: String,
+}
+
+/// Why a program is not let in. The words are for the person who came from it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotLetIn {
+    pub detail: String,
+    pub fix: String,
+}
+
+/// What the page needs that asks a person whether to let a program in. The protocol is that of `mcp`,
+/// so it reads what a program wants and makes the answer to it.
+pub trait LetsAgentsIn: Clone + Send + Sync + 'static {
+    /// Reads what the program sent a person here with, for the page to keep. It has asked nobody yet.
+    fn wants(&self, issuer: &str, query: &str) -> Result<String, NotLetIn>;
+
+    /// Asks the program's own host about it.
+    fn program(&self, wants: &str) -> impl Future<Output = Result<Program, NotLetIn>> + Send;
+
+    /// Makes the agent, and gives the address that takes the person back.
+    fn let_in(
+        &self,
+        by: &Acting,
+        issuer: &str,
+        wants: &str,
+        may: AgentMay,
+    ) -> impl Future<Output = Result<String, Failure>> + Send;
+
+    /// The address that takes a person back who said no.
+    fn not_let_in(&self, issuer: &str, wants: &str) -> Result<String, NotLetIn>;
+}
+
+/// What the person lets it do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentMay {
+    Look,
+    /// Whatever they may do themselves, up to [`most_for_agent`].
+    Change,
 }
 
 /// The hash of the key of whoever calls, found out by another part of this program before it asks the

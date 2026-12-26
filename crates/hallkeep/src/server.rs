@@ -30,6 +30,7 @@ use tokio::time::{sleep, timeout};
 use tower_http::catch_panic::CatchPanicLayer;
 
 use crate::connections::{Answer, Connections, Impatient};
+use crate::outgoing::Outgoing;
 use crate::pages::Drawn;
 
 #[derive(Clone, Copy)]
@@ -73,6 +74,7 @@ pub fn router(
     set_up: Arc<Notify>,
     keys: KeysNow,
     ring: Arc<KeyRing>,
+    outgoing: Outgoing,
     limits: Limits,
 ) -> Router {
     let health = Router::new()
@@ -80,17 +82,17 @@ pub fn router(
         .route("/readyz", get(ready))
         .with_state(store.clone());
     let api = hallkeep_api::Api::new(store.clone(), ring.clone());
+    let mcp = hallkeep_mcp::routes(store.clone(), address.as_str(), api.routes());
     let pages = hallkeep_signin::routes(
         store.with_patience(PAGE_PATIENCE),
         address,
         set_up,
         ring,
         api.approver(),
+        hallkeep_mcp::letting_in(store.with_patience(PAGE_PATIENCE), outgoing),
     );
     let apps = hallkeep_oidc::routes(store.with_patience(PAGE_PATIENCE), Drawn, keys.clone());
-    let front_check =
-        hallkeep_front_check::routes(store.with_patience(PAGE_PATIENCE), keys.clone(), Drawn);
-    let mcp = hallkeep_mcp::routes(store.clone(), keys);
+    let front_check = hallkeep_front_check::routes(store.with_patience(PAGE_PATIENCE), keys, Drawn);
     let console = hallkeep_console::routes(store.with_patience(PAGE_PATIENCE));
     let all = health
         .merge(pages)
@@ -335,7 +337,16 @@ mod tests {
     fn whole(store: &Store, limits: Limits) -> Router {
         let (_, keys) = tokio::sync::watch::channel(None);
         let ring = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
-        router(store, address(), Arc::default(), keys, ring.into(), limits)
+        let outgoing = crate::outgoing::outgoing("");
+        router(
+            store,
+            address(),
+            Arc::default(),
+            keys,
+            ring.into(),
+            outgoing,
+            limits,
+        )
     }
 
     /// More requests than there are connections to the database, all of them given up on, and

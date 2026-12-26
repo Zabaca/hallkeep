@@ -72,6 +72,11 @@ pub fn said(text: &str) -> Value {
     }
 }
 
+/// The same for a page, where it stands in quotes.
+pub fn shown(text: &str, longest: usize) -> String {
+    cut(&clean(text), longest)
+}
+
 fn cut(text: &str, longest: usize) -> String {
     match text.char_indices().nth(longest) {
         Some((end, _)) => {
