@@ -23,3 +23,43 @@
 ## Done when
 
 A real agent with only the public docs and a key connects an app and is stopped at making an admin, and the transcript is kept in the result. The official MCP inspector finds no fault.
+
+## Result of the first part: approval, narrower keys, ending an agent
+
+MCP, and the transcript of a real agent, come with the second part (`17b-mcp`).
+
+**What there is**
+
+- A risky change by an agent is answered with `202`, or exit code 9, and a link. A person reads on that page what would happen, and says yes or no. What waits, why, and how it is lived with is in [docs/approval](../approval/README.md).
+- Keys that only read, and keys for named apps; `key renew`; `key list` shows what each does now. `agent show` and `agent end`, with all that came of its keys.
+- The audit log names the person that a key goes back to, and who allowed a change.
+- A person makes the same risky changes with a sign-in from the last 15 minutes, and comes back to the change afterwards.
+
+**Proven**
+
+- 16 kinds of risky change, a plan with a hundred harmless lines among them: each waits, and a hash over the organization's rows is the same before and after. Refusal R26 in [refusals](../refusals.md) names the tests.
+- Ten rounds of ending an agent while a key made two steps further on writes without a pause: nothing is saved after the answer.
+- A plan on one copy of the program gives way to an end on another. Without the new look the same test fails.
+- The page at 360 and 1440 px, light and dark, with axe and the keyboard.
+- `scripts/check` all through. Of the mutants only those in the judging lines were tried here, by name; the full run is CI's.
+
+**Decided here**
+
+- *One judge, in the store, after the work and before it is saved* (`Tx::weigh`). It goes by what the change wrote in the log and by who lost a way into an app, not by the route. `Event::risk` names every kind of entry, so a new kind does not build until someone says whether it waits.
+- *Waits beyond the ticket's list:* any key that changes something, accepting an app from another organization, turning an app on again that others have, taking an app or a role in it from other organizations' people, a shorter audit log, mail settings, an invitation as admin or owner. *Does not wait:* the role helper, redirect addresses, starting a recovery, ending a front check.
+- *The sum of small ones* is counted for all agents of an organization together, over a day. A person is counted alone.
+- *A single owner* is neither stuck nor wide open: whoever the key goes back to may say yes only when nobody else could, signed in from the last 15 minutes. With a second admin or owner who could, they cannot. They can always say no.
+- *The yes makes the change,* in one transaction. The request is kept sealed and is made again as the agent, judged as it is then. Another result than the one shown is not saved, and is shown.
+- *A new key's secret is given with the answer that it waits,* and does nothing until the yes. If it is lost, a person says no and the agent asks again.
+- *No API and no command says yes.* Only the page does. No agent changes `agents_need_approval`, in either direction.
+- *A key for named apps* is judged by what it writes: each entry has to be about one of them. What it reads is not narrowed.
+- *Exports:* all agents of an organization have two places together, of the six there now are.
+- *Turning `offline_access` off* ends the refresh tokens from before, also when it is turned on again.
+
+**Left**
+
+- **For 24:** a page to turn approval off, a list of agents, and who allowed a change in the console's log. Until then it takes the API.
+- **For 12 and 13:** an agent that changes someone's address and then starts a recovery for them. Neither waits. Whether a recovery goes to an address that the person never showed to be theirs has to be looked at again when both are on main. 13 says for its new kinds of entry whether they wait: `Event::risk` does not build until then.
+- Redirect addresses do not wait. An agent that may change an app can send its sign-ins to another address of its choice, and gets into that app as whoever signs in there.
+- A look-up of a key takes 3 trips to the database where it took 5. Under heavy load that measured about 3.4 ms against 5 to 14; it was not measured on a quiet machine.
+- Four tests that measure time failed once here with a load of 55 on the machine, and passed alone and in every later run: `a_caller_who_asks_too_much`, `others_are_answered_while_a_plan_is_worked_out`, `plans_do_not_keep_an_admin_from_ending_a_stolen_key`, `a_plan_that_loses_the_database_is_tried_again`.

@@ -921,6 +921,17 @@ async fn whoever_an_agent_works_for_approves_only_when_nobody_else_could() {
     let third = key_for("third", Role::Admin, 3);
     let asked = waits(store.add_key(&agent, &third, None, now()).await);
     let approval = store.ask(&agent, &to_ask(asked), now()).await.unwrap().id;
+    // Also with too low a role by now, which nobody else can do.
+    for whom in [&a.admin, &a.member] {
+        let (id, was, is) = (whom.membership, Role::Admin, Role::Auditor);
+        store.give_role(&operator, id, is).await.unwrap();
+        store.take_role(&operator, id, was).await.unwrap();
+    }
+    let other = inside(store, a, &a.member).await;
+    let no = store.refuse(&other, approval, now()).await;
+    assert_eq!(no.map(drop), Err(NotAllowed::Permission.into()));
+    let admin = inside(store, a, &a.admin).await;
+    assert_eq!(admin.role(), Role::Auditor);
     let no = store.refuse(&admin, approval, now()).await.unwrap();
     assert_eq!(no.state, ApprovalState::Refused);
 }

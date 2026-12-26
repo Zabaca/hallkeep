@@ -69,6 +69,8 @@ target/debug/hallkeep audit
 
 All of it can be kept in a file as well: `hallkeep export` writes what is there, `hallkeep plan` says what a changed file would do and to whom, and `hallkeep apply` does just that. [docs/configuration-files](docs/configuration-files/README.md) goes through it.
 
+The key above may do everything. An agent gets one of its own, `hallkeep key create deploy-agent --role admin`, and what could hand over your organization, such as making someone an admin, then waits until a person allows it. [docs/approval](docs/approval/README.md) says what waits, and how to end an agent.
+
 These commands take `--json`, and their exit code says what kind of thing went wrong (`hallkeep --help`). Programs can call the API themselves: a running Hallkeep describes it at `/api/openapi.json`, and [docs/api/openapi.json](docs/api/openapi.json) is the same text.
 
 **What an app is told.** An app asks for what it wants to know of a person, by scope: `profile` is their name, `email` an address they have shown to be theirs, `groups` the short names of their groups, and `roles` what they are in the app. Without asking, it is always told through which organization they came, in the ID token and at userinfo:
