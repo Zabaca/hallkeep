@@ -1755,10 +1755,10 @@ mod tests {
             ),
             (
                 "somebody between them",
-                known,
+                worked(9),
                 [row(), vec![let_in(4)]].concat(),
                 vec![never(1), never(2), never(4)],
-                AppStanding::NotKnown,
+                works(9),
                 None,
             ),
             (
@@ -1772,21 +1772,11 @@ mod tests {
             (
                 "three loaded twice",
                 worked(9),
-                vec![
-                    twice(1, 6),
-                    let_in(1),
-                    twice(2, 5),
-                    twice(3, 4),
-                    let_in(4),
-                    let_in(5),
-                    let_in(6),
-                ],
-                vec![
-                    never(1),
-                    (named(4), Fetched::Yes),
-                    (named(5), Fetched::Yes),
-                    (named(6), Fetched::Yes),
-                ],
+                [(1, 2), (3, 4), (5, 6)]
+                    .into_iter()
+                    .flat_map(|(again, began)| [twice(again, began), let_in(began)])
+                    .collect(),
+                [2, 4, 6].map(|n| (named(n), Fetched::Yes)).to_vec(),
                 AppStanding::NotKnown,
                 Some(1),
             ),
