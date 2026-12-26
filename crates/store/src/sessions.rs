@@ -485,9 +485,13 @@ impl Tx<AsPerson> {
         let Some(session) = session else {
             return Ok(None);
         };
+        // A password that was replaced says nothing any more, not even beside something else: whoever
+        // knew the old one can be the reason. It is left out here, so that nobody has to think of it.
         let proofs = sqlx::query(
             "SELECT method, organization_id, proven_at, idle_seconds FROM session_proofs
-            WHERE person_id = $1 AND session_id = $2 ORDER BY id",
+            WHERE person_id = $1 AND session_id = $2 AND NOT (method = 'password' AND EXISTS (
+                SELECT FROM passwords WHERE person_id = $1 AND changed_at > proven_at))
+            ORDER BY id",
         )
         .bind(self.person())
         .bind(id.as_uuid())

@@ -1,6 +1,6 @@
 <fieldset class="f choice"{% if wrong_old.is_some() %} aria-describedby="old-wrong"{% endif %}>
 <legend>What should happen with how you signed in before?</legend>
-<label><input type="radio" id="old" name="old" value="remove"{% if old == Some(false) %} checked{% endif %} required><span>Remove it<small>If a device was lost or stolen, or you are not sure. You are signed out everywhere else.</small></span></label>
-<label><input type="radio" name="old" value="keep"{% if old == Some(true) %} checked{% endif %}><span>Keep it<small>If you still have it and nobody else does.</small></span></label>
+<label><input type="radio" id="old" name="old" value="remove"{% if old == Some(false) %} checked{% endif %} required><span>Remove it<small>If a device was lost or stolen, or you are not sure. You are signed out everywhere else, and so are apps that stay signed in without you.</small></span></label>
+<label><input type="radio" name="old" value="keep"{% if old == Some(true) %} checked{% endif %}><span>Keep it<small>If you still have it and nobody else does. Apps that stay signed in without you go on.</small></span></label>
 {% if let Some(wrong) = wrong_old %}<p class="wrong" id="old-wrong">{{ wrong }}</p>{% endif %}
 </fieldset>

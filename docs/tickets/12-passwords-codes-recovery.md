@@ -32,7 +32,9 @@ Browser tests go through each path, wrong turns included. A timing test over 200
 - *Recovery,* always to a verified address of the person's. The link shows one thing. Where an organization asks for two, or the person has a second step, the page asks for that step, or an admin has to have started it. `POST /people/{person}/recovery` starts one: the answer, the log and the database never have the link, and nobody starts one for a role above their own. The person chooses whether what they had goes on working. They are told by mail, and for a week on their own pages.
 - *`/ways-in`,* a person's page about how they sign in. Every change takes a full sign-in from the last 15 minutes. The last way in stays, also when two are removed at once.
 - *Where an organization wants more than someone has,* they are led to exactly that, before the app or the console opens.
-- *What was shown before something was taken away begins no session.* The moment is kept on the person (`means_taken_at`), and a session looks at it behind the same lock.
+- *What was shown before something was taken away begins no session.* The moment is kept on the person (`means_taken_at`), and a session looks at it behind the same lock. The recovery links that wait end with it, and so does any second step that was begun.
+- *A password that was replaced counts for nothing,* alone or beside a second step or a code. The store leaves it out where it reads what was proven in a session, so every question is answered without it.
+- *The key of a second step belongs to the session that began it* until it was shown to work. No other session is shown it or confirms it.
 - No page but those with a passkey has a script. Every form goes on with 303.
 
 **Measured**
@@ -48,7 +50,12 @@ Browser tests go through each path, wrong turns included. A timing test over 200
 - *A code by email is also the second thing beside a password,* only to set up what is missing. It opens no organization that does not take it.
 - *A new password in a recovery removes a second step that was not shown,* or they would be asked for what they have just lost. An app that was shown stays; the recovery codes go when they choose to remove what they had.
 - *Asking for a recovery is counted apart from asking for a code* (`Try::RecoveryAsked`), and links of strangers apart from those of each organization. So nobody uses up someone's way back.
-- *A link is kept only after its letter was taken by the mail server,* or a mail server that is away would use up the five that may wait.
+- *A link works from before its letter goes out,* since a letter can be read at once. It counts among the five that may wait once the mail server took it (`sent_at`), or one that is away would use them up.
+- *A new password in a recovery signs out everywhere else,* also when they keep the rest, as it does on `/ways-in`. The page and the letter say so.
+- *"Remove it" ends the apps too that would outlast signing out,* and "Keep it" leaves them. The page says which. ADR 0007 has why.
+- *Nobody starts a recovery for themselves* (`own_recovery`), from the console or with a key that goes back to them. The way out is another admin, or `hallkeep recover-owner`.
+- *A code by email is a way in only where mail is sent,* when the last way in is looked for.
+- *New recovery codes end the links that wait,* because an old code may have been typed on the page of one. They end no session.
 - *Whoever started a recovery is told the same* whether or not the person has a verified address.
 - *Rules that cannot be read* let nobody change anything by a detour.
 - *The common passwords* are from SecLists (MIT, (c) 2018 Daniel Miessler), kept as the first five bytes of each hash. `scripts/common-passwords` makes the file. Such a short piece can refuse a good password about once in 15 million.
@@ -63,4 +70,7 @@ Browser tests go through each path, wrong turns included. A timing test over 200
 - *A hash from elsewhere that takes longer than a second to check* would show by its time that its person exists. Those that cost more than the limits in `passwords.rs` are not checked at all.
 - *The clocks of the copies have to agree* to the second, or a sign-in right after a password was changed is asked for again.
 - *With 13:* its `Postbox` knows whether mail is sent. Whoever joins `main` second has `start_recovery` answer `NoMailServer` when it is not.
+- *An admin's sign-in from hours ago can still change the sign-in rules to one step,* and then no recovery asks for two. That is what an admin may do (ticket 11). It is in the log.
+- *Keys that someone made stay* when they recover, also with "Remove it". An admin ends them.
+- *Whether an owner could get in* (`has_means` in the store's `organization.rs`, ticket 11) still counts a code by email where no mail is sent, and a password without an address that was shown to be theirs.
 - *Not measured:* a flood of passwords against a release build, and hashing on a small server.

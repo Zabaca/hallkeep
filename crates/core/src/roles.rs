@@ -301,6 +301,10 @@ pub enum NotAllowed {
         "This is the last owner who can sign in by the organization's rules, and there is always one. Make someone else an owner first, who has what the rules ask for."
     )]
     LastOwner,
+    #[error(
+        "Nobody starts their own recovery, because it says that someone else knows them. A key counts as whoever made it. Ask another admin of the organization, or have whoever runs Hallkeep make a link for an owner with \"hallkeep recover-owner\"."
+    )]
+    OwnRecovery,
 }
 
 impl NotAllowed {
@@ -310,6 +314,7 @@ impl NotAllowed {
             Self::Permission => "not_permitted",
             Self::AboveOwnRole => "role_above_own",
             Self::LastOwner => "last_owner",
+            Self::OwnRecovery => "own_recovery",
         }
     }
 }

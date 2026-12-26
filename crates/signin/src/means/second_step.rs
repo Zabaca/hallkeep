@@ -48,7 +48,7 @@ impl<S: Storage> App<S> {
     }
 
     async fn use_digits(&self, person: PersonId, digits: &str) -> Result<bool, Problem> {
-        let kept = self.storage.totp(person, true).await;
+        let kept = self.storage.totp(person).await;
         let Some(kept) = kept.map_err(Problem::stored::<S>)? else {
             return Ok(false);
         };
@@ -187,7 +187,9 @@ pub async fn typed<S: Storage>(
     if !session.has_own_sign_in() {
         return Err(Problem::SignInAgain);
     }
-    let second = match check(&app, &here, session.person, &typed.code).await? {
+    // It may be taken away while it is looked at.
+    let (person, began) = (session.person, OffsetDateTime::now_utc());
+    let second = match check(&app, &here, person, &typed.code).await? {
         Ok(second) => second,
         Err(reference) => {
             let to = FROM_A_SESSION.to_owned();
@@ -195,9 +197,9 @@ pub async fn typed<S: Storage>(
             return show_as(StatusCode::FORBIDDEN, &page);
         }
     };
-    let (person, now) = (session.person, OffsetDateTime::now_utc());
     let second = Proven::SecondStep(second);
-    let whole = here.step_up(&app, person, session.id, second, now).await?;
+    let whole = here.step_up(&app, person, session.id, second, began);
+    let whole = whole.await?;
     let (_, cookie) = whole.ok_or(Problem::SignInAgain)?;
     Ok(with_cookie(&app.goes_to(&here, &asked).await?, cookie))
 }
@@ -216,10 +218,10 @@ fn picture(address: &str) -> Result<(String, i32), Problem> {
     Ok((outline, code.size() + 8))
 }
 
-/// The secret that waits to be seen working, or a new one.
+/// The secret that waits in this session to be seen working, or a new one.
 async fn begun<S: Storage>(app: &App<S>, full: &FullySignedIn) -> Result<(Uuid, Totp), Problem> {
     let person = full.person();
-    let kept = app.storage.totp(person, false).await;
+    let kept = app.storage.begun_totp(full).await;
     if let Some(kept) = kept.map_err(Problem::stored::<S>)? {
         return Ok((kept.id, app.open_totp(person, kept)?));
     }
@@ -292,7 +294,7 @@ pub async fn set<S: Storage>(
 ) -> Result<Response, Problem> {
     let full = fresh_to_change(&app, &here).await?;
     let (person, now) = (full.person(), OffsetDateTime::now_utc());
-    let kept = app.storage.totp(person, false).await;
+    let kept = app.storage.begun_totp(&full).await;
     let kept = kept.map_err(Problem::stored::<S>)?;
     // Another page can have begun a new one, which is not what this one showed.
     let kept = kept.filter(|kept| kept.id == typed.id);
@@ -313,11 +315,10 @@ pub async fn set<S: Storage>(
         half_minute,
         codes: hashes,
     };
-    change(&app, &full, &confirm).await?;
+    let changed_at = change(&app, &full, &confirm).await?;
     let (session, second) = (full.session(), Proven::SecondStep(SecondStep::Totp));
-    // From after the one they had before was taken away.
-    let now = OffsetDateTime::now_utc();
-    let whole = here.step_up(&app, person, session, second, now).await?;
+    let whole = here.step_up(&app, person, session, second, changed_at);
+    let whole = whole.await?;
     let (_, cookie) = whole.ok_or(Problem::SignInAgain)?;
     let page = RecoveryCodesPage {
         frame: Frame::of(&here),

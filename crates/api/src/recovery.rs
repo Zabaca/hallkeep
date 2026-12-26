@@ -26,7 +26,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<RecoveryStarted>(),
             start,
         )
-        .more("First make sure that it is really them who asks, such as by calling them: starting it says that you know them, and takes the place of their second step in this organization. The link goes to their own address and is shown to nobody else. It works once, for an hour. Nobody starts one for someone with a role above their own."),
+        .more("First make sure that it is really them who asks, such as by calling them: starting it says that you know them, and takes the place of their second step in this organization. The link goes to their own address and is shown to nobody else. It works once, for an hour. Nobody starts one for someone with a role above their own, or for themselves, and a key counts as whoever made it."),
     ]
 }
 

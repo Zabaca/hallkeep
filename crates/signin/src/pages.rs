@@ -97,6 +97,8 @@ pub struct RecoverPasswordPage {
     pub address: String,
     /// Whether the second step they have goes, since they did not show it.
     pub loses_step: bool,
+    /// Whether they have a password, which this one takes the place of.
+    pub had_password: bool,
     /// Whether what they had is to go on working, as far as they have said.
     pub old: Option<bool>,
     pub wrong: Option<&'static str>,

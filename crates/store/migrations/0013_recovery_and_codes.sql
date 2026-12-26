@@ -6,8 +6,20 @@ ALTER TABLE recovery_links
     ADD COLUMN started_in uuid REFERENCES organizations ON DELETE CASCADE,
     ADD COLUMN browser_hash sha256,
     ADD COLUMN shown text CHECK (shown IN ('totp', 'recovery_code')),
+    -- When the mail server took the letter. The link works from before that, since a letter can be
+    -- there at once, and only one that was sent counts among those that wait.
+    ADD COLUMN sent_at timestamptz,
     ADD CHECK (started_in IS NULL OR sent_to IS NOT NULL),
+    ADD CHECK (sent_at IS NULL OR sent_to IS NOT NULL),
     ADD CHECK ((browser_hash IS NULL) = (shown IS NULL));
+
+-- The key of an app that was not shown to work yet belongs to the session that began it, which has
+-- seen it. No other session is shown it, or makes it count.
+ALTER TABLE second_steps
+    ADD COLUMN session_id uuid,
+    ADD FOREIGN KEY (person_id, session_id) REFERENCES sessions (person_id, id) ON DELETE CASCADE,
+    ADD CHECK (session_id IS NULL OR (kind = 'totp' AND confirmed_at IS NULL));
+CREATE INDEX second_steps_session ON second_steps (session_id);
 
 -- When someone last came back by a recovery, which their own pages say for a while.
 ALTER TABLE people ADD COLUMN recovered_at timestamptz;

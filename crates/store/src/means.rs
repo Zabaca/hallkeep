@@ -169,15 +169,30 @@ impl Means for Store {
         .await
     }
 
-    async fn totp(&self, person: PersonId, is_confirmed: bool) -> Result<Option<KeptTotp>> {
+    async fn totp(&self, person: PersonId) -> Result<Option<KeptTotp>> {
         self.as_person(person, |mut tx| async move {
             let row: Option<(Uuid, Vec<u8>)> = sqlx::query_as(
                 "SELECT id, sealed FROM second_steps
-                WHERE person_id = $1 AND kind = 'totp' AND (confirmed_at IS NOT NULL) = $2
+                WHERE person_id = $1 AND kind = 'totp' AND confirmed_at IS NOT NULL
                 ORDER BY created_at DESC, id DESC LIMIT 1",
             )
             .bind(tx.person())
-            .bind(is_confirmed)
+            .fetch_optional(tx.connection())
+            .await?;
+            Ok((tx, row.map(|(id, sealed)| KeptTotp { id, sealed })))
+        })
+        .await
+    }
+
+    async fn begun_totp(&self, by: &FullySignedIn) -> Result<Option<KeptTotp>> {
+        self.as_person(by.person(), |mut tx| async move {
+            let row: Option<(Uuid, Vec<u8>)> = sqlx::query_as(
+                "SELECT id, sealed FROM second_steps
+                WHERE person_id = $1 AND session_id = $2 AND kind = 'totp' AND confirmed_at IS NULL
+                ORDER BY created_at DESC, id DESC LIMIT 1",
+            )
+            .bind(tx.person())
+            .bind(by.session().as_uuid())
             .fetch_optional(tx.connection())
             .await?;
             Ok((tx, row.map(|(id, sealed)| KeptTotp { id, sealed })))
@@ -354,6 +369,7 @@ impl Means for Store {
         &self,
         by: &FullySignedIn,
         change: &MeansChange,
+        codes: bool,
         now: OffsetDateTime,
     ) -> Result<Changed> {
         let (person, session) = (by.person(), by.session());
@@ -367,7 +383,7 @@ impl Means for Store {
             if enabled != Some(true) || open != Some(true) {
                 return Ok((tx, Changed::SessionOver));
             }
-            let changed = tx.change_means(change, session, now).await?;
+            let changed = tx.change_means(change, session, codes, now).await?;
             Ok((tx, changed))
         });
         match changed.await {
@@ -388,6 +404,10 @@ impl Means for Store {
         self.change(by, Permission::StartRecovery, |mut tx, judged| async move {
             let found = tx.member(member).await?;
             let whom = found.ok_or_else(|| missing(Thing::Person))?;
+            // It stands in for their second step, because someone else says who they are.
+            if tx.on_the_word_of() == Some(whom.person) {
+                return Err(NotAllowed::OwnRecovery.into());
+            }
             // Someone who helps with recoveries begins none for whoever has more to say here.
             if !judged.reaches(highest(&whom.held)) {
                 return Err(NotAllowed::AboveOwnRole.into());
@@ -467,19 +487,25 @@ impl Means for Store {
             if !tx.use_recovery_link(&recovery.link, now).await? {
                 return Ok((tx, false));
             }
-            let app_works = found.shown == Some(SecondStep::Totp);
-            if !recovery.keeps_old {
+            let (is_password, keeps_old) = (recovery.means.is_password(), recovery.keeps_old);
+            if !keeps_old {
                 tx.remove_all("passkeys", &Event::PasskeyRemoved).await?;
                 tx.remove_all("passwords", &Event::PasswordRemoved).await?;
+                // Before the sessions, as when someone is disabled, and also those that would outlast
+                // signing out.
+                sqlx::query("SELECT end_admissions_of($1, NULL)")
+                    .bind(tx.person())
+                    .execute(tx.connection())
+                    .await?;
+            }
+            if found.takes_away(is_password, keeps_old) {
                 tx.end_other_sessions(None, now).await?;
             }
-            let is_password = matches!(recovery.means, NewMeans::Password(_));
-            // Whoever comes back with a password would be asked for a second step that they have just
-            // been unable to show.
-            if !app_works && (is_password || !recovery.keeps_old) {
+            tx.forget_begun_steps().await?;
+            if found.loses_step(is_password, keeps_old) {
                 tx.remove_all("second_steps", &Event::SecondStepRemoved)
                     .await?;
-            } else if !recovery.keeps_old {
+            } else if !keeps_old {
                 // They have the app in their hand, and who has the codes is not known.
                 sqlx::query(
                     "DELETE FROM second_steps WHERE person_id = $1 AND kind = 'recovery_code'",
@@ -612,7 +638,7 @@ impl Store {
                 JOIN people p ON p.id = e.person_id
                 WHERE e.person_id = $1 AND e.verified_at IS NOT NULL AND p.disabled_at IS NULL
                     AND (SELECT count(*) FROM recovery_links l WHERE l.person_id = $1
-                        AND l.used_at IS NULL AND l.expires_at > $3 AND l.sent_to IS NOT NULL
+                        AND l.used_at IS NULL AND l.expires_at > $3 AND l.sent_at IS NOT NULL
                         AND l.started_in IS NOT DISTINCT FROM $5) < $4
                 ORDER BY lower(e.address COLLATE \"C\") <> lower($2 COLLATE \"C\"), e.verified_at,
                     e.id LIMIT 1",
@@ -646,9 +672,10 @@ impl Store {
         .await
     }
 
-    /// Keeps the hash of a link that was sent. Not before: while the mail server is away each try makes
-    /// another, and those would be counted although nobody has them.
-    pub async fn add_sent_link(
+    /// Keeps the hash of a link that is about to be sent, so that it works when the letter comes. It
+    /// counts among those that wait once [`Store::link_was_sent`]: while the mail server is away each try
+    /// makes another, and nobody has those.
+    pub async fn add_link_to_send(
         &self,
         link: [u8; 32],
         to: &ToRecover,
@@ -667,6 +694,27 @@ impl Store {
             .bind(now + LINK_LASTS)
             .bind(&to.address)
             .bind(started_in.map(OrganizationId::as_uuid))
+            .execute(tx.connection())
+            .await?;
+            Ok((tx, ()))
+        })
+        .await
+    }
+
+    /// Notes that the mail server took the letter with this link.
+    pub async fn link_was_sent(
+        &self,
+        link: [u8; 32],
+        to: PersonId,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        self.as_person(to, |mut tx| async move {
+            sqlx::query(
+                "UPDATE recovery_links SET sent_at = $3 WHERE person_id = $1 AND token_hash = $2",
+            )
+            .bind(tx.person())
+            .bind(link.as_slice())
+            .bind(now)
             .execute(tx.connection())
             .await?;
             Ok((tx, ()))
@@ -739,11 +787,12 @@ impl Tx<AsPerson> {
         &mut self,
         change: &MeansChange,
         session: SessionId,
+        codes: bool,
         now: OffsetDateTime,
     ) -> Result<Changed> {
         let has = self.has().await?;
         let belongs_to = self.belongs_to().await?;
-        let lets_in = |has: Has| has.lets_them_in(&belongs_to);
+        let lets_in = |has: Has| has.lets_them_in(&belongs_to, codes);
         // What went, unless nothing did.
         let gone = match change {
             MeansChange::RenamePasskey { id, name } => {
@@ -807,7 +856,7 @@ impl Tx<AsPerson> {
                 true
             }
             MeansChange::BeginTotp { id, sealed } => {
-                self.begin_totp(*id, sealed, now).await?;
+                self.begin_totp(*id, sealed, session, now).await?;
                 return Ok(Changed::Done);
             }
             MeansChange::ConfirmTotp {
@@ -815,7 +864,7 @@ impl Tx<AsPerson> {
                 half_minute,
                 codes,
             } => {
-                if !self.confirm_totp(*id, *half_minute, now).await? {
+                if !self.confirm_totp(*id, *half_minute, session, now).await? {
                     return Ok(Changed::Gone);
                 }
                 if has.second_step {
@@ -873,7 +922,37 @@ impl Tx<AsPerson> {
         Ok(Changed::Done)
     }
 
-    async fn begin_totp(&mut self, id: Uuid, sealed: &[u8], now: OffsetDateTime) -> Result<()> {
+    async fn begin_totp(
+        &mut self,
+        id: Uuid,
+        sealed: &[u8],
+        session: SessionId,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        sqlx::query(
+            "DELETE FROM second_steps
+            WHERE person_id = $1 AND kind = 'totp' AND confirmed_at IS NULL AND session_id = $2",
+        )
+        .bind(self.person())
+        .bind(session.as_uuid())
+        .execute(self.connection())
+        .await?;
+        sqlx::query(
+            "INSERT INTO second_steps (id, person_id, kind, sealed, created_at, session_id)
+            VALUES ($1, $2, 'totp', $3, $4, $5)",
+        )
+        .bind(id)
+        .bind(self.person())
+        .bind(sealed)
+        .bind(now)
+        .bind(session.as_uuid())
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// Whatever second steps were begun and not shown to work: whoever began one has seen its key.
+    async fn forget_begun_steps(&mut self) -> Result<()> {
         sqlx::query(
             "DELETE FROM second_steps
             WHERE person_id = $1 AND kind = 'totp' AND confirmed_at IS NULL",
@@ -881,34 +960,27 @@ impl Tx<AsPerson> {
         .bind(self.person())
         .execute(self.connection())
         .await?;
-        sqlx::query(
-            "INSERT INTO second_steps (id, person_id, kind, sealed, created_at)
-            VALUES ($1, $2, 'totp', $3, $4)",
-        )
-        .bind(id)
-        .bind(self.person())
-        .bind(sealed)
-        .bind(now)
-        .execute(self.connection())
-        .await?;
         Ok(())
     }
 
-    /// False when that one was begun anew meanwhile, or confirmed.
+    /// False when that one was begun anew meanwhile, or confirmed, or belongs to another session.
     async fn confirm_totp(
         &mut self,
         id: Uuid,
         half_minute: i64,
+        session: SessionId,
         now: OffsetDateTime,
     ) -> Result<bool> {
         let confirmed = sqlx::query(
-            "UPDATE second_steps SET confirmed_at = $4, last_step = $3
-            WHERE person_id = $1 AND id = $2 AND kind = 'totp' AND confirmed_at IS NULL",
+            "UPDATE second_steps SET confirmed_at = $4, last_step = $3, session_id = NULL
+            WHERE person_id = $1 AND id = $2 AND kind = 'totp' AND confirmed_at IS NULL
+                AND session_id = $5",
         )
         .bind(self.person())
         .bind(id)
         .bind(half_minute)
         .bind(now)
+        .bind(session.as_uuid())
         .execute(self.connection())
         .await?;
         if confirmed.rows_affected() == 0 {
@@ -940,7 +1012,22 @@ impl Tx<AsPerson> {
         .bind(now)
         .execute(self.connection())
         .await?;
+        // One of the old codes may have been shown on the page of a link.
+        self.end_recovery_links(now).await?;
         self.record(None, None, &Event::RecoveryCodesMade).await
+    }
+
+    /// Ends the links that wait. A second step that was typed on the page of one was typed with what the
+    /// person had then.
+    async fn end_recovery_links(&mut self, now: OffsetDateTime) -> Result<()> {
+        sqlx::query(
+            "UPDATE recovery_links SET used_at = $2 WHERE person_id = $1 AND used_at IS NULL",
+        )
+        .bind(self.person())
+        .bind(now)
+        .execute(self.connection())
+        .await?;
+        Ok(())
     }
 
     /// All of the person's in one of the tables that hold what they sign in with. It is written down
@@ -974,8 +1061,9 @@ impl Tx<AsPerson> {
         Ok(counts == Some(true))
     }
 
-    /// Whoever got in with what was taken away is out, and so is whoever is halfway in. `but` is the
-    /// session it was done in, or the one that took its place since.
+    /// Whoever got in with what was taken away is out, and so is whoever is halfway in, by a link or with
+    /// a second step that they began. `but` is the session it was done in, or the one that took its place
+    /// since.
     async fn end_other_sessions(
         &mut self,
         but: Option<SessionId>,
@@ -986,6 +1074,8 @@ impl Tx<AsPerson> {
             .bind(now)
             .execute(self.connection())
             .await?;
+        self.end_recovery_links(now).await?;
+        self.forget_begun_steps().await?;
         let but = match but {
             Some(id) => self.last_session(id).await?,
             None => None,

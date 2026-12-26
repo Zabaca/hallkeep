@@ -24,11 +24,15 @@ pub async fn send(with: &With, job: &Job, started: Option<StartedBy>) -> Result<
     let link = RandomToken::new(TokenKind::Recovery).map_err(NotDone::silence)?;
     let address = format!("{}/recover/{}", installation.issuer, link.expose());
     let mail = letter(&to, started.is_some(), address, now);
-    with.mailer.send(&mail).await?;
     let started_in = started.map(|by| by.organization);
     let hash = *link.hash().as_bytes();
-    let kept = with.store.add_sent_link(hash, &to, started_in, now);
-    kept.await.map_err(NotDone::silence)
+    // Before the letter, which can be read as soon as the mail server has it.
+    let kept = with.store.add_link_to_send(hash, &to, started_in, now);
+    kept.await.map_err(NotDone::silence)?;
+    with.mailer.send(&mail).await?;
+    let sent_at = OffsetDateTime::now_utc();
+    let noted = with.store.link_was_sent(hash, to.person, sent_at).await;
+    noted.map_err(NotDone::silence)
 }
 
 fn letter(to: &ToRecover, by_an_admin: bool, link: String, now: OffsetDateTime) -> Mail {

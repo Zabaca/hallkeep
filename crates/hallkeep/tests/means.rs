@@ -119,7 +119,8 @@ impl Place {
             "INSERT INTO people (id, name) VALUES (md5('kim')::uuid, 'Kim Aziz');
             INSERT INTO person_emails (id, person_id, address, verified_at)
                 VALUES (gen_random_uuid(), md5('kim')::uuid, '{KIM}', now());
-            INSERT INTO passwords (person_id, hash) SELECT md5('kim')::uuid, hash FROM passwords;
+            INSERT INTO passwords (person_id, hash, changed_at)
+                SELECT md5('kim')::uuid, hash, now() - interval '30 days' FROM passwords;
             INSERT INTO memberships (id, organization_id, person_id, name, address)
                 SELECT md5('kim here')::uuid, id, md5('kim')::uuid, 'Kim Aziz', '{KIM}' FROM organizations"
         ))
@@ -555,12 +556,15 @@ async fn whoever_lacks_a_second_step_is_led_to_it() {
     let mut place = Place::with_a_password().await;
     place.kim().await;
     place.run(KIM_IS_ADMIN).await;
+    // One they have just set.
+    place
+        .run("UPDATE passwords SET changed_at = now() - interval '1 minute'")
+        .await;
     let mut kim = place.server.browser();
     assert_eq!(password(&mut kim, KIM, PASSWORD).await.onward(), "/");
     assert_eq!(place.inside(&mut kim).await, "second_step_missing");
     assert_eq!(kim.get("/").await.onward(), "/ways-in/second-step");
-    // One they have just set is enough to go on.
-    place.run("UPDATE passwords SET changed_at = now()").await;
+    // That is enough to go on.
     assert_eq!(kim.get("/ways-in/second-step").await.status, 200);
     // One that has been theirs for long is not enough to change how they sign in, and with no mail
     // there is nothing more to show.
@@ -1003,6 +1007,230 @@ async fn no_secret_is_written_down() {
             assert!(!words.any(|word| word == secret), "{secret}");
         }
     }
+}
+
+/// Someone who knew the password from before a recovery is in, and halfway to a second step.
+#[tokio::test]
+async fn an_old_password_sets_up_no_second_step_after_a_recovery() {
+    let mut place = Place::with_a_password().await;
+    place.kim().await;
+    place.rules(TWO_STEPS).await;
+    let mut thief = place.server.browser();
+    let landed = password(&mut thief, KIM, PASSWORD).await.onward();
+    assert_eq!(landed, "/");
+    let asked = thief.get("/ways-in/second-step").await.onward();
+    assert_eq!(asked, "/sign-in/code?then=second-step");
+    let kim = place.value("SELECT md5('kim here')::uuid").await;
+    let start = format!("/api/v1/organizations/northwind-dental/people/{kim}/recovery");
+    assert_eq!(place.browser.post(&start, &json!({})).await.status, 200);
+    let link = recovery_link_in(&place.letter(KIM, 0).await);
+    place.all_sent().await;
+    let mut own = place.server.browser();
+    let page = own.get(&format!("{link}/password")).await;
+    assert!(page.body.contains("The password you had stops working"));
+    let sent = [("password", "eight red kites here"), ("old", "keep")];
+    let done = own.fill_in(&format!("{link}/password"), &sent).await;
+    assert_eq!(done.onward(), "/");
+    let letter = place.letter(KIM, 1).await;
+    assert!(
+        letter.contains("The password you had before does not work any more"),
+        "{letter}"
+    );
+    // They are signed out, and the new password being new is nothing to them.
+    for path in ["/ways-in/second-step", "/ways-in", "/apps"] {
+        let to = thief.get(path).await.onward();
+        assert!(to.starts_with("/sign-in"), "{path}: {to}");
+    }
+    assert_eq!(place.inside(&mut thief).await, "sign_in_missing");
+    // Kim goes on with it.
+    second_step(&mut own).await;
+    assert_eq!(place.inside(&mut own).await, "in");
+}
+
+/// Two who know a password and read the mailbox both begin to set up a second step.
+#[tokio::test]
+async fn a_key_that_someone_else_saw_is_not_shown_again() {
+    let place = Place::with_a_password().await;
+    place.kim().await;
+    place.rules(TWO_STEPS).await;
+    let (mut kim, mut thief) = (place.server.browser(), place.server.browser());
+    for (at, browser) in [&mut thief, &mut kim].into_iter().enumerate() {
+        password(browser, KIM, PASSWORD).await.onward();
+        let page = asks_for_a_code(browser, KIM).await;
+        let digits = digits_in(&place.letter(KIM, at).await);
+        browser.fill_in(&page, &[("code", &digits)]).await.onward();
+    }
+    let page = thief.get("/ways-in/second-step").await;
+    let key = |page: &Page| between(&page.body, "<code class=\"secret\">", "<").to_owned();
+    let id = |page: &Page| between(&page.body, "name=\"id\" value=\"", "\"").to_owned();
+    let (seen, seen_id) = (key(&page), id(&page));
+    let own = kim.get("/ways-in/second-step").await;
+    assert_ne!(key(&own), seen);
+    // Nor does it count where it was not begun, though its digits are right.
+    let digits = Phone::with(&seen).shows(0);
+    let sent = [("id", seen_id.as_str()), ("code", digits.as_str())];
+    let form = own.form_token();
+    let refused = kim.send_in("/ways-in/second-step", &form, &sent).await;
+    assert_eq!(refused.status, 409, "{}", refused.body);
+    // Whoever sees the same page again finds the same key there.
+    assert_eq!(key(&thief.get("/ways-in/second-step").await), seen);
+
+    let set = [("password", "eight red kites here")];
+    kim.fill_in("/ways-in/password", &set).await.onward();
+    assert_eq!(thief.get("/apps").await.onward(), "/sign-in");
+    let (phone, _) = second_step(&mut kim).await;
+    let mut back = place.server.browser();
+    back.fill_in("/recover", &[("address", KIM)]).await.onward();
+    let link = recovery_link_in(&place.letter(KIM, 2).await);
+    place.all_sent().await;
+    let form = back.get(&link).await.form_token();
+    let step = format!("{link}/second-step");
+    for (phone, status) in [(&Phone::with(&seen), 403), (&phone, 303)] {
+        let digits = [("code", phone.shows(1))];
+        let digits = digits.each_ref().map(|(name, code)| (*name, code.as_str()));
+        let page = back.send_in(&step, &form, &digits).await;
+        assert_eq!(page.status, status, "{}", page.body);
+    }
+}
+
+/// An admin's word says that someone else knows the person. From a browser that was left open, or with
+/// a key that they made, it would be their own.
+#[tokio::test]
+async fn nobody_vouches_for_themselves() {
+    let mut place = Place::with_a_password().await;
+    place.kim().await;
+    place.run(KIM_IS_ADMIN).await;
+    place.rules(TWO_STEPS).await;
+    let mut kim = place.server.browser();
+    password(&mut kim, KIM, PASSWORD).await.onward();
+    let page = asks_for_a_code(&mut kim, KIM).await;
+    let digits = digits_in(&place.letter(KIM, 0).await);
+    kim.fill_in(&page, &[("code", &digits)]).await.onward();
+    second_step(&mut kim).await;
+    place
+        .run(
+            "UPDATE session_proofs SET proven_at = now() - interval '5 hours'
+            WHERE person_id = md5('kim')::uuid",
+        )
+        .await;
+    let to = kim.get("/ways-in").await.onward();
+    assert!(to.starts_with("/sign-in"), "{to}");
+
+    let here = "/api/v1/organizations/northwind-dental";
+    let id = place.value("SELECT md5('kim here')::uuid").await;
+    let start = format!("{here}/people/{id}/recovery");
+    let refused = kim.post(&start, &json!({})).await;
+    assert_eq!(
+        (refused.status, refused.code().as_str()),
+        (403, "own_recovery")
+    );
+    assert!(
+        refused.body.contains("Ask another admin"),
+        "{}",
+        refused.body
+    );
+    // Nor with a key they made, or with one that such a key made.
+    let http = reqwest::Client::new();
+    let mut by = None::<String>;
+    for agent in ["first", "second"] {
+        let new = json!({ "agent": agent, "role": "admin" });
+        let made = match &by {
+            None => kim.post(&format!("{here}/keys"), &new).await.json(),
+            Some(key) => {
+                let url = format!("{}{here}/keys", place.server.base);
+                let asked = http.post(url).bearer_auth(key).json(&new).send().await;
+                asked.unwrap().json().await.unwrap()
+            }
+        };
+        let key = made["secret"].as_str().unwrap().to_owned();
+        let url = format!("{}{start}", place.server.base);
+        let asked = http
+            .post(url)
+            .bearer_auth(&key)
+            .json(&json!({}))
+            .send()
+            .await;
+        let refused: serde_json::Value = asked.unwrap().json().await.unwrap();
+        assert_eq!(refused["code"], "own_recovery", "{refused}");
+        by = Some(key);
+    }
+    let started = "SELECT count(*) FROM audit_log WHERE kind = 'recovery_started'";
+    assert_eq!(place.value(started).await, "0");
+    // Another admin's is another's word, and so is that of a key of theirs.
+    assert_eq!(place.browser.post(&start, &json!({})).await.status, 200);
+    let new = json!({ "agent": "third", "role": "admin" });
+    let made = place
+        .browser
+        .post(&format!("{here}/keys"), &new)
+        .await
+        .json();
+    let url = format!("{}{start}", place.server.base);
+    let key = made["secret"].as_str().unwrap();
+    let asked = http
+        .post(url)
+        .bearer_auth(key)
+        .json(&json!({}))
+        .send()
+        .await;
+    assert_eq!(asked.unwrap().status(), 200);
+}
+
+/// A code by mail is a way in, but not where no mail is sent.
+#[tokio::test]
+async fn without_mail_a_code_is_not_the_way_in_that_is_left() {
+    let mut place = Place::with_a_password().await;
+    place.rules(ONE_STEP).await;
+    place.server.start_without_mail();
+    place.browser.base = place.server.base.clone();
+    let id = place.value("SELECT id FROM passkeys").await;
+    let form = place.browser.get("/ways-in").await.form_token();
+    let path = format!("/ways-in/passkeys/{id}/remove");
+    let removed = place.browser.send_in(&path, &form, &[]).await;
+    assert_eq!(removed.onward(), "/ways-in?said=passkey-removed");
+    let path = "/ways-in/password/remove";
+    let last = place.browser.send_in(path, &form, &[]).await;
+    assert_eq!(last.status, 409, "{}", last.body);
+    assert!(last.body.contains("Add another way first"));
+    assert_eq!(place.value("SELECT count(*) FROM passwords").await, "1");
+}
+
+/// A letter can be read the moment that the mail server has it.
+#[tokio::test]
+async fn a_link_is_there_before_its_letter_and_counts_after_it() {
+    let place = Place::with_a_password().await;
+    place.mail.answer(Answers {
+        letter: "451 try later",
+        ..Answers::default()
+    });
+    let mut browser = place.server.browser();
+    browser
+        .fill_in("/recover", &[("address", ROBIN)])
+        .await
+        .onward();
+    let links = "SELECT count(*) > 0 FROM recovery_links";
+    for _ in 0..500 {
+        if place.value(links).await == "true" {
+            break;
+        }
+        sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(place.value(links).await, "true");
+    let sent = "SELECT count(sent_at) FROM recovery_links";
+    assert_eq!(place.value(sent).await, "0");
+    place.mail.answer(Answers::default());
+    browser
+        .fill_in("/recover", &[("address", ROBIN)])
+        .await
+        .onward();
+    let link = recovery_link_in(&place.letter(ROBIN, 0).await);
+    assert_eq!(browser.get(&link).await.status, 200);
+    for _ in 0..500 {
+        if place.value(sent).await != "0" {
+            return;
+        }
+        sleep(Duration::from_millis(20)).await;
+    }
+    panic!("nobody noted that it was sent");
 }
 
 /// How sure one can be that two rows of numbers differ, in standard deviations (Mann and Whitney).

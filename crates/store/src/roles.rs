@@ -22,7 +22,7 @@ use crate::tokens::Ended;
 /// The member that a change is about.
 pub(crate) struct Whom {
     pub name: Named<MembershipId>,
-    person: PersonId,
+    pub person: PersonId,
     pub held: BTreeSet<Role>,
 }
 

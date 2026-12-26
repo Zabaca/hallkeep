@@ -358,6 +358,12 @@ impl Tx<InOrganization> {
         self.by = Some((person, session));
     }
 
+    /// The person whose word this change is made on: whoever is there, or made the key that acts. None for
+    /// the machine itself.
+    pub(crate) fn on_the_word_of(&self) -> Option<PersonId> {
+        self.by.map(|(person, _)| person)
+    }
+
     /// [`Tx::confirm`] for what is about to end sign-ins to apps, which can be those of whoever makes
     /// this change. Signing out takes the person first and then their sign-ins, and so does this.
     pub(crate) async fn confirm_before_ends(&mut self) -> Result<()> {

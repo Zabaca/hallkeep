@@ -202,10 +202,10 @@ pub async fn set<S: Storage>(
             return show_as(StatusCode::UNPROCESSABLE_ENTITY, &page);
         }
     };
-    change(&app, &full, &MeansChange::SetPassword { hash }).await?;
-    // Whoever set it a moment ago knows it.
-    let (person, now) = (full.person(), OffsetDateTime::now_utc());
-    let shown = here.shown(&app, person, SignedInBy::Password, None, now);
+    let set_at = change(&app, &full, &MeansChange::SetPassword { hash }).await?;
+    // Whoever set it knows it.
+    let (person, by) = (full.person(), SignedInBy::Password);
+    let shown = here.shown(&app, person, by, None, set_at);
     let cookie = shown.await?.map_err(|_| Problem::SignInAgain)?;
     let to = Said::PasswordSet.then_on(&app, &here, &asked).await?;
     Ok(with_cookie(&to, cookie))

@@ -59,6 +59,7 @@ codes! {
     NotPermitted "not_permitted" FORBIDDEN "The caller's role does not allow this",
     RoleAboveOwn "role_above_own" FORBIDDEN "This is about a role above the caller's",
     LastOwner "last_owner" CONFLICT "An organization always has an owner",
+    OwnRecovery "own_recovery" FORBIDDEN "Nobody starts their own recovery",
     TooManyRequests "too_many_requests" TOO_MANY_REQUESTS "Too many requests",
 
     // What is asked for.
@@ -462,6 +463,11 @@ impl From<NotAllowed> for Problem {
                 Code::LastOwner,
                 "This is the last owner who can sign in by the organization's rules, and there is always one.",
                 "Make someone else an owner first, who has what the sign-in rules ask for. If there is another owner, they have to add it, such as a passkey.",
+            ),
+            NotAllowed::OwnRecovery => Self::new(
+                Code::OwnRecovery,
+                "Starting a recovery says that someone else knows the person, and takes the place of their second step. A key counts as whoever made it.",
+                "Ask another admin of the organization to start it. If there is none, whoever runs Hallkeep can make a link for an owner with \"hallkeep recover-owner\".",
             ),
         }
     }

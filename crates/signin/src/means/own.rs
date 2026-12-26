@@ -97,16 +97,17 @@ pub async fn fresh_to_change<S: Storage>(
     full.ok_or(Problem::SignInAgain)
 }
 
-/// Changes something, or says why it was not.
+/// Changes something, or says why it was not. Gives when, for what someone has shown by it: at any later
+/// moment something else can have been taken away.
 pub async fn change<S: Storage>(
     app: &App<S>,
     by: &FullySignedIn,
     change: &MeansChange,
-) -> Result<(), Problem> {
+) -> Result<OffsetDateTime, Problem> {
     let now = OffsetDateTime::now_utc();
-    let changed = app.storage.change_means(by, change, now).await;
-    Err(match changed.map_err(Problem::stored::<S>)? {
-        Changed::Done => return Ok(()),
+    let changed = app.storage.change_means(by, change, app.sends_mail, now);
+    Err(match changed.await.map_err(Problem::stored::<S>)? {
+        Changed::Done => return Ok(now),
         Changed::LastWayIn => Problem::from(&LAST_WAY_IN),
         Changed::Gone => Problem::from(&GONE),
         Changed::Taken => Problem::from(&TAKEN),
@@ -162,7 +163,7 @@ impl Said {
         (
             Self::SecondStepRemoved,
             "second-step-removed",
-            "Your second step and your recovery codes are removed.",
+            "Your second step and your recovery codes are removed. Wherever else you were signed in, you are signed out.",
         ),
         (
             Self::AddressShown,

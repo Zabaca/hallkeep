@@ -86,16 +86,17 @@ impl Has {
 
     /// Whether they can still sign in with this, and do so as each of their organizations wants or then
     /// set up what is missing there. Nothing is removed that would make this false: see
-    /// [`MeansChange`].
-    pub fn lets_them_in(&self, belongs_to: &[RulesRow]) -> bool {
+    /// [`MeansChange`]. `codes` is whether codes can be sent.
+    pub fn lets_them_in(&self, belongs_to: &[RulesRow], codes: bool) -> bool {
         if self.passkeys > 0 {
             return true;
         }
         let asked = asked_of_own(belongs_to.iter().map(|row| &row.rules));
         let needs_two = asked.iter().any(Rules::asks_for_two);
-        let takes_codes = asked
-            .iter()
-            .any(|rules| rules.methods.contains(&Method::EmailCode));
+        let takes_codes = codes
+            && asked
+                .iter()
+                .any(|rules| rules.methods.contains(&Method::EmailCode));
         let first = self.address && (self.password_since.is_some() || takes_codes);
         first && (!needs_two || self.second_step)
     }
@@ -430,12 +431,40 @@ pub struct Recovering {
     pub takes_password: bool,
 }
 
-/// What someone who recovers signs in with from now on.
-#[derive(Clone, Debug)]
+impl Recovering {
+    /// Whether their second step goes. Whoever comes back with a password would be asked for one that
+    /// they have just been unable to show, and their app stays only when they have shown it.
+    pub fn loses_step(&self, with_password: bool, keeps_old: bool) -> bool {
+        self.has.second_step
+            && self.shown != Some(SecondStep::Totp)
+            && (with_password || !keeps_old)
+    }
+
+    /// Whether a password that they had gives way to another.
+    pub fn replaces_password(&self, with_password: bool) -> bool {
+        with_password && self.has.password_since.is_some()
+    }
+
+    /// Whether anything goes that someone may have got in with. Then whoever did is out.
+    pub fn takes_away(&self, with_password: bool, keeps_old: bool) -> bool {
+        !keeps_old
+            || self.replaces_password(with_password)
+            || self.loses_step(with_password, keeps_old)
+    }
+}
+
+/// What someone who recovers signs in with from now on. Not to be printed, for the hash in it.
+#[derive(Clone)]
 pub enum NewMeans {
     Passkey(NewPasskey),
     /// The hash of a password.
     Password(String),
+}
+
+impl NewMeans {
+    pub fn is_password(&self) -> bool {
+        matches!(self, Self::Password(_))
+    }
 }
 
 /// How a recovery ends.
@@ -445,7 +474,9 @@ pub struct RecoverWith {
     pub browser: [u8; 32],
     pub person: PersonId,
     pub means: NewMeans,
-    /// Whether what they had goes on working. Otherwise all of it goes, and every session with it.
+    /// Whether what they had goes on working, but for what the new way in takes the place of. Otherwise
+    /// all of it goes, and so do the sign-ins to apps that would outlast signing out: the person says
+    /// that someone else may have had their things.
     pub keeps_old: bool,
     /// The letter that says so.
     pub letter: Option<NewJob>,
@@ -489,8 +520,8 @@ impl OwnMeans {
     }
 }
 
-/// What a person changes about their own way in.
-#[derive(Clone, Debug)]
+/// What a person changes about their own way in. Not to be printed, for the hashes in it.
+#[derive(Clone)]
 pub enum MeansChange {
     RenamePasskey {
         id: Uuid,
@@ -504,12 +535,14 @@ pub enum MeansChange {
         hash: String,
     },
     RemovePassword,
-    /// The secret of an app, which counts for nothing until it was seen to work.
+    /// The secret of an app, which counts for nothing until it was seen to work. It belongs to the
+    /// session that it is shown in, and no other is shown it.
     BeginTotp {
         id: Uuid,
         sealed: Vec<u8>,
     },
-    /// Its digits were right. It takes the place of the one before, and the codes that of theirs.
+    /// Its digits were right, in the session that began it. It takes the place of the one before, and
+    /// the codes that of theirs.
     ConfirmTotp {
         id: Uuid,
         half_minute: i64,
@@ -594,11 +627,17 @@ pub trait Means: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
 
-    /// The app whose digits count, or the one that is being set up.
+    /// The app whose digits count.
     fn totp(
         &self,
         person: PersonId,
-        is_confirmed: bool,
+    ) -> impl Future<Output = Result<Option<KeptTotp>, Self::Error>> + Send;
+
+    /// The one that is being set up in this very session. Never one that was begun in another, not even
+    /// in one that this took the place of: whoever began that has seen it.
+    fn begun_totp(
+        &self,
+        by: &FullySignedIn,
     ) -> impl Future<Output = Result<Option<KeptTotp>, Self::Error>> + Send;
 
     /// Whether digits of this half minute count. They do once, and none from before do after it.
@@ -647,11 +686,13 @@ pub trait Means: Storage {
     ) -> impl Future<Output = Result<OwnMeans, Self::Error>> + Send;
 
     /// Makes a change for someone who has shown all that it takes to be them. When it takes something
-    /// away, or changes the password, it ends all their other sessions.
+    /// away, or changes the password, it ends all their other sessions, the recovery links that wait and
+    /// any second step that was begun. `codes` is whether codes can be sent, which is a way in as well.
     fn change_means(
         &self,
         by: &FullySignedIn,
         change: &MeansChange,
+        codes: bool,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Changed, Self::Error>> + Send;
 
@@ -659,7 +700,8 @@ pub trait Means: Storage {
     fn ask_recovery(&self, job: &NewJob) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// Starts a recovery for a member: `job` finds an address of their own and sends the link there. The
-    /// answer does not say whether they have one.
+    /// answer does not say whether they have one. It says that someone else knows them, so it is refused
+    /// to themselves and to a key that they made.
     fn start_recovery(
         &self,
         by: &Acting,
@@ -774,11 +816,16 @@ mod tests {
         ] {
             let belongs_to: Vec<_> = belongs_to.into_iter().cloned().collect();
             assert_eq!(
-                has.lets_them_in(&belongs_to),
+                has.lets_them_in(&belongs_to, true),
                 is_in,
                 "{has:?} {belongs_to:?}"
             );
         }
+        // Where no mail is sent a code is no way in, and all else is as it was.
+        assert!(!address.lets_them_in(std::slice::from_ref(&codes), false));
+        assert!(password().lets_them_in(&[codes], false));
+        assert!(with_step.lets_them_in(std::slice::from_ref(&usual), false));
+        assert!(passkey.lets_them_in(&[usual], false));
     }
 
     #[test]

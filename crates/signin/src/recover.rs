@@ -232,15 +232,27 @@ impl<S: Storage> App<S> {
         &self,
         here: &Here,
         found: &Recovering,
+        with_password: bool,
         keeps_old: bool,
     ) -> Result<Option<NewJob>, Problem> {
         let Some(address) = found.address.as_ref().filter(|_| self.sends_mail) else {
             return Ok(None);
         };
-        let old = if keeps_old {
-            "What you signed in with before goes on working."
-        } else {
-            "What you signed in with before does not work any more, and you are signed out everywhere else."
+        let lost_password = found.replaces_password(with_password);
+        let old = match (lost_password, found.loses_step(with_password, keeps_old)) {
+            _ if !keeps_old => {
+                "What you signed in with before does not work any more, and you are signed out everywhere else."
+            }
+            (true, true) => {
+                "The password and the second step you had before do not work any more, and you are signed out everywhere else. Your passkeys go on working, if you have any."
+            }
+            (true, false) => {
+                "The password you had before does not work any more, and you are signed out everywhere else. Whatever else you signed in with goes on working."
+            }
+            (false, true) => {
+                "The second step you had before does not work any more, and you are signed out everywhere else. Whatever else you signed in with goes on working."
+            }
+            (false, false) => "What you signed in with before goes on working.",
         };
         let mail = Mail {
             to: address.clone(),
@@ -257,6 +269,8 @@ impl<S: Storage> App<S> {
         job.map(Some).map_err(Problem::failed)
     }
 
+    /// Gives when it was done, for the session that begins with it: at any later moment what they set up
+    /// here can have been taken away again.
     async fn recover(
         &self,
         here: &Here,
@@ -264,20 +278,21 @@ impl<S: Storage> App<S> {
         found: &Recovering,
         means: NewMeans,
         keeps_old: bool,
-    ) -> Result<(), Problem> {
+    ) -> Result<OffsetDateTime, Problem> {
         let recovery = RecoverWith {
             link,
             browser: here.browser(),
             person: found.person,
+            letter: self.came_back(here, found, means.is_password(), keeps_old)?,
             means,
             keeps_old,
-            letter: self.came_back(here, found, keeps_old)?,
         };
-        let done = self.storage.recover(&recovery, OffsetDateTime::now_utc());
-        if !done.await.map_err(Problem::stored::<S>)? {
+        let now = OffsetDateTime::now_utc();
+        let done = self.storage.recover(&recovery, now).await;
+        if !done.map_err(Problem::stored::<S>)? {
             return Err(Problem::from(&OVER));
         }
-        Ok(())
+        Ok(now)
     }
 }
 
@@ -306,10 +321,8 @@ pub async fn finish<S: Storage>(
         .passkeys
         .read_new(&answer.credential, &state, name)?;
     let means = NewMeans::Passkey(passkey);
-    app.recover(&here, link, &found, means, keeps_old).await?;
-    // From after what they had was taken away.
-    let now = OffsetDateTime::now_utc();
-    let session = here.start_session(&app, found.person, SignedInBy::Passkey, now);
+    let done_at = app.recover(&here, link, &found, means, keeps_old).await?;
+    let session = here.start_session(&app, found.person, SignedInBy::Passkey, done_at);
     Ok(go(&here.link("/"), session.await?.ok()))
 }
 
@@ -325,8 +338,8 @@ fn password_page_of(
         frame: Frame::of(here),
         link,
         address: found.address.clone().unwrap_or_default(),
-        // Their app stays only when they have just shown it.
-        loses_step: found.has.second_step && found.shown != Some(hallkeep_core::SecondStep::Totp),
+        loses_step: found.loses_step(true, true),
+        had_password: found.replaces_password(true),
         old,
         wrong,
         wrong_old,
@@ -374,10 +387,10 @@ pub async fn password<S: Storage>(
         New::Unfit(message) => return again(Some(message), None),
     };
     let means = NewMeans::Password(new);
-    app.recover(&here, hash, &found, means, keeps_old).await?;
-    let (person, now) = (found.person, OffsetDateTime::now_utc());
+    let done_at = app.recover(&here, hash, &found, means, keeps_old).await?;
+    let (person, by) = (found.person, SignedInBy::Password);
     // What they showed on the page of the link was their second step.
-    let shown = here.shown(&app, person, SignedInBy::Password, found.shown, now);
+    let shown = here.shown(&app, person, by, found.shown, done_at);
     let to = here.link("/");
     Ok(match shown.await? {
         Ok(cookie) => with_cookie(&to, cookie),
