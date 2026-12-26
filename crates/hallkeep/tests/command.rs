@@ -1489,3 +1489,53 @@ async fn an_agent_is_told_that_a_change_waits_and_how_it_went_on() {
         one.types("whoami").bad(3, "key_ended");
     }
 }
+
+/// A plan waits as a whole, however much of it is harmless, and is made as a whole by one yes.
+#[tokio::test]
+async fn a_file_waits_as_a_whole_and_the_page_shows_all_of_it() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let key = owner_key(&server).await;
+    let again = "UPDATE organizations SET agents_need_approval = true";
+    server.database.run(again).await;
+    let agent = Someone::with(&server.base, &key);
+    let file = agent.home.path().join("hallkeep.toml");
+    let path = file.display().to_string();
+    let mut text = "[rules]\nidle_minutes = 60\n".to_owned();
+    for number in 1..=20 {
+        text += &format!("\n[groups.team-{number}]\ntitle = \"Say yes <b>{number}</b>\"\n");
+    }
+    std::fs::write(&file, text).unwrap();
+    let said = agent.types(&format!("plan {path}")).good();
+    let id = said.trim().rsplit(' ').next().unwrap().to_owned();
+    let waits = agent.types(&format!("apply {id}"));
+    assert_eq!((waits.exit, waits.err.as_str()), (9, ""), "{}", waits.out);
+    let groups = async || {
+        let count = "SELECT count(*) FROM groups";
+        server.database.value(count).await
+    };
+    assert_eq!(groups().await, "0");
+    let page = support::link_in(&waits.out).unwrap();
+    let shown = browser.get(&page).await;
+    for part in [
+        "apply a configuration file",
+        "until they sign in again",
+        "All that the file does (21)",
+    ] {
+        assert!(shown.body.contains(part), "{part}: {}", shown.body);
+    }
+    for number in 1..=20 {
+        assert!(shown.body.contains(&format!("(team-{number})")), "{number}");
+    }
+    assert!(!shown.body.contains("<b>1"), "{}", shown.body);
+    let sent = format!(
+        "form={}&seen={}&answer=yes",
+        shown.form_token(),
+        support::field(&shown.body, "seen")
+    );
+    assert_eq!(browser.submit(&page, sent).await.status, 303);
+    assert_eq!(groups().await, "20");
+    agent.types(&format!("apply {id}")).bad(6, "plan_applied");
+    let log = agent.types("audit --kind plan_applied").good();
+    assert!(log.contains("Robin Vega allowed it."), "{log}");
+}
