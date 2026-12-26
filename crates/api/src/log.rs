@@ -245,6 +245,15 @@ pub struct Details {
     by: Option<Short>,
     #[schema(nullable = false)]
     accepted: Option<bool>,
+    /// Whose app was offered, in the log of whoever answered.
+    #[schema(nullable = false)]
+    belongs_to: Option<Short>,
+    // 15
+    /// Where a front check was put, and whether people were sent to no address there before.
+    #[schema(nullable = false, example = "wiki.example.com")]
+    host: Option<String>,
+    #[schema(nullable = false)]
+    elsewhere: Option<bool>,
     // 16
     /// The id of the plan, and the name of its file.
     #[schema(nullable = false)]
@@ -617,6 +626,7 @@ pub fn did(event: &Event) -> String {
             app: one,
             by,
             accepted,
+            ..
         } => format!(
             "{} {} for the organization {}",
             if *accepted {
@@ -636,7 +646,7 @@ pub fn did(event: &Event) -> String {
             organization.title
         ),
         // 15
-        Event::FrontCheckAdded { app: one } => format!("put a front check before {}", app(one)),
+        Event::FrontCheckAdded { app: one, .. } => format!("put a front check before {}", app(one)),
         Event::ProxyKeyMade { app: one } => format!(
             "made a new key for the proxy of {}, in place of the one before",
             app(one)

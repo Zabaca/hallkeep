@@ -1472,8 +1472,19 @@ impl Tx<InOrganization> {
         } else {
             known_by_id(organization.id)
         };
-        let event = |app, by| Event::AppOfferAnswered { app, by, accepted };
-        self.record(by.actor(), &event(app, organization)).await?;
+        let event = |app, by, belongs_to| Event::AppOfferAnswered {
+            app,
+            by,
+            accepted,
+            belongs_to,
+        };
+        let owner = Some(Mention {
+            id: offered.owner,
+            name: offered.owner.to_string(),
+            title: offered.offer.owner_title,
+        });
+        self.record(by.actor(), &event(app, organization, owner))
+            .await?;
         if offered.owner == by.organization() {
             return Ok(self);
         }
@@ -1481,7 +1492,7 @@ impl Tx<InOrganization> {
         let mut there = self.in_organization(offered.owner).await?;
         let app = there.own_app(&Ref::Id(offered.app)).await?;
         there
-            .record(Actor::System, &event(app, known_there))
+            .record(Actor::System, &event(app, known_there, None))
             .await?;
         let mut back = there.in_organization(by.organization()).await?;
         back.word = word;

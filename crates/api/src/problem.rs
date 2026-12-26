@@ -173,7 +173,6 @@ codes! {
     TooManyWait "too_many_wait" CONFLICT "Too many changes wait for a person",
     NoLongerWaits "no_longer_waits" CONFLICT "It does not wait any more",
     ChangedMeanwhile "changed_meanwhile" CONFLICT "It would do something else by now",
-    OwnAgent "own_agent" FORBIDDEN "Someone else has to allow this",
     SignInAgain "sign_in_again" FORBIDDEN "This takes a sign-in from the last minutes",
     ForPeople "for_people" FORBIDDEN "Only a person can do this",
     OtherApps "other_apps" FORBIDDEN "The key is for other apps",

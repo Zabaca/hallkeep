@@ -829,6 +829,8 @@ async fn the_cookie_is_worth_nothing_anywhere_else() {
     }
 
     // At the app's next host, or once the front check was made anew, it is over.
+    let alone = "UPDATE organizations SET agents_need_approval = false";
+    server.database.run(alone).await;
     let path = "/apps/wiki/front-check";
     let host = |host: &str| json!({ "host": host });
     api.ask(Method::PATCH, path, host("docs.example.com")).await;

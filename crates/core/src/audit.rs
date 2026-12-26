@@ -369,6 +369,9 @@ pub enum Event {
         app: Mention<AppId>,
         by: Mention<OrganizationId>,
         accepted: bool,
+        /// Whose app it is, in the log of whoever answered.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        belongs_to: Option<Mention<OrganizationId>>,
     },
     /// The app is no longer open to the other organization, or no longer offered.
     AppClosedTo {
@@ -379,6 +382,12 @@ pub enum Event {
     // 15
     FrontCheckAdded {
         app: Mention<AppId>,
+        /// Empty in an entry from before it was written down.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        host: String,
+        /// People were sent to no address there from the app before.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        elsewhere: bool,
     },
     /// The field `proxy_networks` is where a proxy may ask from. One that is not among them any more
     /// is believed no longer.
@@ -654,7 +663,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::{Missing, SecondStep};
+    use crate::{KnownKind, Missing, SecondStep};
 
     /// These names are in every audit log there is.
     #[test]
@@ -1099,9 +1108,10 @@ mod tests {
                     app: app.clone(),
                     by: organization(),
                     accepted: true,
+                    belongs_to: Some(organization()),
                 },
                 json!({ "kind": "app_offer_answered", "app": wiki,
-"by": northwind, "accepted": true }),
+"by": northwind, "accepted": true, "belongs_to": northwind }),
             ),
             (
                 Event::AppClosedTo {
@@ -1113,8 +1123,13 @@ mod tests {
             ),
             // 15
             (
-                Event::FrontCheckAdded { app: app.clone() },
-                json!({ "kind": "front_check_added", "app": wiki }),
+                Event::FrontCheckAdded {
+                    app: app.clone(),
+                    host: "wiki.example.com".to_owned(),
+                    elsewhere: true,
+                },
+                json!({ "kind": "front_check_added", "app": wiki,
+"host": "wiki.example.com", "elsewhere": true }),
             ),
             (
                 Event::FrontCheckChanged {
@@ -1167,7 +1182,46 @@ mod tests {
         ] {
             assert_eq!(serde_json::to_value(&event).unwrap(), stored);
             kinds.push(stored["kind"].as_str().unwrap().to_owned());
-            assert_eq!(serde_json::from_value::<Event>(stored).unwrap(), event);
+            assert_eq!(
+                serde_json::from_value::<Event>(stored.clone()).unwrap(),
+                event
+            );
+            // Nobody asks for one of these: they happen when people sign in.
+            let happens = [
+                "app_opened",
+                "app_refused",
+                "app_request_refused",
+                "tries_refused",
+                "app_signed_out",
+                "refresh_replayed",
+                "sign_out_not_told",
+            ];
+            if stored["kind"]
+                .as_str()
+                .is_some_and(|kind| happens.contains(&kind))
+            {
+                continue;
+            }
+            // An agent can call each of these something else, and ask about it then.
+            let named: BTreeSet<_> = event.names().into_iter().map(|(kind, ..)| kind).collect();
+            let has = |field: &str| !stored[field].is_null();
+            let is_mention = |one: &Value| one["title"].is_string();
+            let holder = [&stored["to"], &stored["from"]];
+            let holds = |kind: &str| holder.iter().any(|one| !one[kind].is_null());
+            let person = |one: &Value| one["name"].is_string() && !is_mention(one);
+            let is_person =
+                has("member") || person(&stored["owner"]) || holder.iter().any(|one| person(one));
+            for (kind, expected) in [
+                (KnownKind::App, has("app") || has("apps")),
+                (KnownKind::AppRole, has("app") && has("role")),
+                (
+                    KnownKind::Group,
+                    has("group") || has("groups") || holds("group"),
+                ),
+                (KnownKind::Person, is_person || holds("person")),
+            ] {
+                assert_eq!(named.contains(&kind), expected, "{kind:?} of {stored}");
+            }
         }
         kinds.dedup();
         assert_eq!(kinds, Event::KINDS);

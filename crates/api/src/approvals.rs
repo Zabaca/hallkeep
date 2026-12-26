@@ -9,9 +9,9 @@ use std::sync::Arc;
 
 use axum::http::Method;
 use hallkeep_core::{
-    APPROVAL_LASTS, Acting, Agent, AgentId, Approval, ApprovalFailure, ApprovalFilter, ApprovalId,
-    ApprovalState, Approves, MOST_WAIT, MOST_WAIT_OF_AGENT, MembershipId, NotDone, Once,
-    Permission, PlanId, Risk, Thing, Through, ToAsk, Told, Yes,
+    APPROVAL_LASTS, Acting, Actor, Agent, AgentId, Approval, ApprovalFailure, ApprovalFilter,
+    ApprovalId, ApprovalState, Approves, Failure, MOST_WAIT, MOST_WAIT_OF_AGENT, MembershipId,
+    NotDone, Once, Permission, PlanId, Risk, Thing, Through, ToAsk, Told, Yes,
 };
 use hallkeep_keys::{Place, Purpose, Sealed};
 use serde::{Deserialize, Serialize};
@@ -101,6 +101,8 @@ pub enum RiskShown {
     MakesOwner,
     /// Someone becomes an admin.
     MakesAdmin,
+    /// An owner or an admin is one no more.
+    TakesHighRole,
     /// An agent gets a key that changes something.
     MakesKey,
     ChangesSignInRules,
@@ -115,6 +117,13 @@ pub enum RiskShown {
     TakesFromMany,
     /// People of another organization lose an app.
     TakesFromOthers,
+    /// An app that more than ten people have gets another secret, another key for its proxy or only new
+    /// addresses, or its front check ends. Nobody can sign in to it until it has been told.
+    StopsSignIn,
+    /// An app gets an address on a host that it did not have, to which people are sent signed in.
+    SendsElsewhere,
+    /// Someone gets another address, or a recovery is started for them.
+    ChangesWayIn,
     ChangesMail,
     ChangesApproval,
 }
@@ -124,6 +133,7 @@ impl From<Risk> for RiskShown {
         match risk {
             Risk::MakesOwner => Self::MakesOwner,
             Risk::MakesAdmin => Self::MakesAdmin,
+            Risk::TakesHighRole => Self::TakesHighRole,
             Risk::MakesKey => Self::MakesKey,
             Risk::ChangesSignInRules => Self::ChangesSignInRules,
             Risk::OpensToOthers => Self::OpensToOthers,
@@ -131,6 +141,9 @@ impl From<Risk> for RiskShown {
             Risk::ShortensLog => Self::ShortensLog,
             Risk::TakesFromMany => Self::TakesFromMany,
             Risk::TakesFromOthers => Self::TakesFromOthers,
+            Risk::StopsSignIn => Self::StopsSignIn,
+            Risk::SendsElsewhere => Self::SendsElsewhere,
+            Risk::ChangesWayIn => Self::ChangesWayIn,
             Risk::ChangesMail => Self::ChangesMail,
             Risk::ChangesApproval => Self::ChangesApproval,
         }
@@ -150,6 +163,8 @@ pub enum StateShown {
     Refused,
     /// Nobody answered within a day, and nothing was changed.
     Expired,
+    /// What it was about has changed since, and nothing was changed.
+    Outdated,
     /// The agent or its key has ended since, and nothing was changed.
     AgentGone,
 }
@@ -161,6 +176,7 @@ impl From<ApprovalState> for StateShown {
             ApprovalState::Approved => Self::Approved,
             ApprovalState::Refused => Self::Refused,
             ApprovalState::Expired => Self::Expired,
+            ApprovalState::Outdated => Self::Outdated,
             ApprovalState::AgentGone => Self::AgentGone,
         }
     }
@@ -190,7 +206,7 @@ pub struct ApprovalShown {
     /// The id of the key that it was asked for with.
     #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61")]
     key: Uuid,
-    /// The person that the key goes back to, who may allow it only when nobody else can. Null for a key
+    /// The person that the key goes back to. Null for a key
     /// that was made at the machine itself.
     #[schema(required = true)]
     on_word_of: Option<Who>,
@@ -224,7 +240,7 @@ impl ApprovalShown {
                 .copied()
                 .map(Into::into)
                 .collect(),
-            says: words::says(&approval.asked),
+            says: words::says(&approval.asked, &approval.agent),
             needs_role: approval.asked.needs.into(),
             page: format!("{issuer}/approvals/{organization}/{}", approval.id),
             agent: Who::of(approval.agent, AgentId::as_uuid),
@@ -422,26 +438,45 @@ pub async fn keep<S: Storage>(
     };
     let made = secrets.take();
     request.secret = made.as_ref().map(|made| made.hash);
-    let id = ApprovalId::new();
-    let text = serde_json::to_vec(&request).map_err(Problem::failed)?;
-    let sealed = app.ring.seal(&place(by, id.as_uuid()), &text);
-    let same = place(by, key.as_uuid());
-    let new = ToAsk {
-        id,
-        asked: asked.as_ref().clone(),
-        request: sealed.map_err(Problem::failed)?.as_bytes().to_vec(),
-        request_hash: app.ring.mark(&same, request.same().as_bytes()),
+    // A file goes in the place of what waits of the same file, whichever key it comes with, so that
+    // whoever applies it again and again asks once.
+    let (own, same) = match (&asked.file, by.actor()) {
+        (Some(file), Actor::Agent(agent)) => (
+            place(by, agent.as_uuid()),
+            json!(["file", file]).to_string(),
+        ),
+        _ => (place(by, key.as_uuid()), request.same()),
     };
-    let approval = app.storage.ask(by, &new, OffsetDateTime::now_utc()).await;
-    let approval = approval.map_err(failed)?;
+    let request_hash = app.ring.mark(&own, same.as_bytes());
+    let text = serde_json::to_vec(&request).map_err(Problem::failed)?;
+    let mut tries = 0;
+    let (id, approval) = loop {
+        let now = OffsetDateTime::now_utc();
+        let before = match asked.plan {
+            Some(_) => app.storage.waits_already(by, request_hash, now).await,
+            None => Ok(None),
+        };
+        // With its id the one that waits is replaced: its plan was made of how things were then.
+        let id = before.map_err(failed)?.unwrap_or_else(ApprovalId::new);
+        let sealed = app.ring.seal(&place(by, id.as_uuid()), &text);
+        let new = ToAsk {
+            id,
+            asked: asked.as_ref().clone(),
+            request: sealed.map_err(Problem::failed)?.as_bytes().to_vec(),
+            request_hash,
+        };
+        tries += 1;
+        match app.storage.ask(by, &new, now).await.map_err(Into::into) {
+            Ok(approval) => break (id, approval),
+            // Somebody answered the one that it was to replace, in this very moment.
+            Err(Failure::Approval(ApprovalFailure::NoLongerWaits(_))) if tries < 3 => {}
+            Err(failure) => return Err(failure.into()),
+        }
+    };
     let first = approval.id == id;
     let organization = request.names.get("organization");
     let organization = organization.map_or("", String::as_str);
     let who = words::whoever(approval.asked.needs);
-    let own = approval.on_word_of.as_ref().map(|person| {
-        let name = plans::words::quoted(&person.name);
-        format!(" {name}, whom this key goes back to, can do that only when nobody else can.")
-    });
     let shown = ApprovalShown::of(approval, issuer, organization);
     let lost = if made.is_some() && !first {
         " The secret was in the first answer. If it is lost, have a person say no to this, and ask again."
@@ -455,8 +490,7 @@ pub async fn keep<S: Storage>(
     Ok(Answer::waits(&WaitsShown {
         code: Code::WaitsForApproval,
         detail: format!(
-            "Nothing was changed yet, and nothing is wrong with the request. A person has to allow this first: {who} of the organization.{}",
-            own.unwrap_or_default()
+            "Nothing was changed yet, and nothing is wrong with the request. A person has to allow this first: {who} of the organization."
         ),
         fix: format!(
             "Tell a person to open {} and to answer there within a day. Do not send the request again, and do not try to get the same done in another way. \"GET {path}\" says what has become of it.{lost}",
@@ -520,9 +554,20 @@ impl<S: Storage> Approver<S> {
         let Err(problem) = done.await else {
             return Ok(());
         };
-        if let Some(ApprovalFailure::Changed(asked)) = problem.approval.as_deref() {
+        // What cannot be read is left as it is, for the version that can.
+        if let Some(ApprovalFailure::Changed(asked)) = problem.approval.as_deref()
+            && asked.is_readable()
+        {
             let shown = app.storage.show_anew(by, id, asked).await;
             shown.map_err(failed)?;
+        }
+        if problem.code == Code::PlanOutdated {
+            app.storage.outdate(by, id).await.map_err(failed)?;
+            // The person who reads this did not plan it, and cannot.
+            return Err(Problem {
+                fix: "The agent can ask again.".to_owned(),
+                ..problem
+            });
         }
         Err(problem)
     }
@@ -537,7 +582,7 @@ impl<S: Storage> Approver<S> {
         }
         Ok(Told {
             title: words::title(asked),
-            says: words::says(asked),
+            says: words::says(asked, &approval.agent),
             plan,
             notes,
         })
@@ -598,6 +643,10 @@ impl From<ApprovalFailure> for Problem {
                     ApprovalState::Expired => format!(
                         "Nobody answered within {hours} hours, so this is over. Nothing was changed."
                     ),
+                    ApprovalState::Outdated => {
+                        "What this was about has changed since it was asked for, so it is over. Nothing was changed."
+                            .to_owned()
+                    }
                     ApprovalState::AgentGone => {
                         "The agent or its key has ended, so this is over. Nothing was changed."
                             .to_owned()
@@ -613,11 +662,6 @@ impl From<ApprovalFailure> for Problem {
                 Code::ChangedMeanwhile,
                 "Something has changed since you were shown this, and it would do something else now. Nothing was changed.",
                 "Read again what it does, and then answer.",
-            ),
-            ApprovalFailure::OwnAgent => Self::new(
-                Code::OwnAgent,
-                "The agent works with a key that goes back to you, and someone else here can allow this. So it takes two people. Nothing was changed.",
-                "Ask another admin or owner to open this page. You can say no yourself.",
             ),
             ApprovalFailure::SignInAgain => Self::new(
                 Code::SignInAgain,

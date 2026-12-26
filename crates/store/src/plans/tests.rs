@@ -939,6 +939,7 @@ async fn the_last_owner_and_the_rules_are_judged_by_the_end() {
 #[tokio::test]
 async fn a_plan_takes_the_role_of_the_one_who_applies_it_last() {
     let fixture = unmanaged().await;
+    fixture.agents_need_no_approval().await;
     let (store, a) = (&fixture.store, &fixture.a);
     let admin = inside(store, a, &a.admin).await;
     let new = NewKey {

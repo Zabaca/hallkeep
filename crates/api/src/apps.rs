@@ -260,7 +260,7 @@ impl AppInFull {
         if secret.is_some() {
             notes.push(Note::new(
                 "secret_shown_once",
-                "The client secret is in this answer and is never shown again.",
+                "The client secret is in this answer and is never shown again. Nobody can sign in to the app until it has it.",
                 "Put it in the app's settings now, and nowhere that others can read.",
             ));
         } else if !app.oidc.public {

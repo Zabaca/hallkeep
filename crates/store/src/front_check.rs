@@ -1,11 +1,11 @@
 //! Front checks and the sessions behind them (ticket 15).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use hallkeep_core::{
     Acting, AppId, AppSessionId, Event, Failure, FrontCheck, FrontCheckChange, FrontCheckFailure,
     FrontChecks, FrontSession, Guarded, Made, Mention, NewFrontCheck, NewFrontSession, NotAllowed,
-    Once, OrganizationId, Permission, PersonId, Ref, SessionId, back_address,
+    Once, OrganizationId, Permission, PersonId, Ref, SessionId, back_address, origin_of,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -217,11 +217,15 @@ impl Tx<InOrganization> {
         by: &Acting,
         new: &[(Mention<AppId>, &NewFrontCheck)],
     ) -> Result<()> {
+        let known = self.known_hosts(new).await?;
         self.create_front_checks(new).await?;
-        for (app, _) in new {
-            let app = app.clone();
-            self.record(by.actor(), &Event::FrontCheckAdded { app })
-                .await?;
+        for (app, new) in new {
+            let event = Event::FrontCheckAdded {
+                app: app.clone(),
+                host: new.host.clone(),
+                elsewhere: !known.contains(&app.id.as_uuid()),
+            };
+            self.record(by.actor(), &event).await?;
         }
         Ok(())
     }
@@ -375,6 +379,26 @@ impl Tx<InOrganization> {
     }
 
     /// People are sent back to each host from signing in.
+    /// The apps of which people are sent to the host of the front check already.
+    async fn known_hosts(
+        &mut self,
+        new: &[(Mention<AppId>, &NewFrontCheck)],
+    ) -> Result<BTreeSet<Uuid>> {
+        let known: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT new.app FROM unnest($2::uuid[], $3::text[]) AS new (app, host)
+            JOIN oidc_connections c ON c.organization_id = $1 AND c.app_id = new.app
+            WHERE EXISTS (SELECT FROM unnest(c.redirect_addresses) AS address
+                WHERE starts_with(address, new.host))",
+        )
+        .bind(self.organization())
+        .bind(each(new, |(app, _)| app.id.as_uuid()))
+        // Up to where the path begins, so that no longer name of a host begins like this one.
+        .bind(each(new, |(_, new)| format!("{}/", origin_of(&new.host))))
+        .fetch_all(self.connection())
+        .await?;
+        Ok(known.into_iter().collect())
+    }
+
     async fn create_front_checks(
         &mut self,
         new: &[(Mention<AppId>, &NewFrontCheck)],

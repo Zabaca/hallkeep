@@ -50,6 +50,7 @@ mod problem;
 mod route;
 mod rules;
 mod secrets;
+mod settings;
 mod shown;
 
 pub use approvals::Approver;

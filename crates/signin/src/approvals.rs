@@ -177,8 +177,10 @@ enum Can {
     Answer,
     /// Once they have signed in again.
     SignInAgain,
-    /// The agent works for them, and someone else can.
+    /// The agent works for them, and their role does not reach so far.
     OnlyRefuse,
+    /// It cannot be shown here, so nobody can say yes to it.
+    Unreadable,
     /// Their role does not reach that far.
     Look,
     /// It is over.
@@ -319,9 +321,13 @@ impl<S: Storage> App<S> {
             .is_some_and(|word| seen.by.actor() == hallkeep_core::Actor::Person(word.id));
         let may = self.storage.may_allow(&seen.by, seen.approval).await;
         let can = match may.map_err(Into::into) {
+            Ok(()) | Err(Failure::Approval(ApprovalFailure::SignInAgain))
+                if !approval.asked.is_readable() =>
+            {
+                Can::Unreadable
+            }
             Ok(()) => Can::Answer,
             Err(Failure::Approval(ApprovalFailure::SignInAgain)) => Can::SignInAgain,
-            Err(Failure::Approval(ApprovalFailure::OwnAgent)) => Can::OnlyRefuse,
             Err(Failure::Approval(ApprovalFailure::NoLongerWaits(_))) => Can::Nothing,
             Err(Failure::NotAllowed(_)) if own => Can::OnlyRefuse,
             Err(Failure::NotAllowed(_)) => Can::Look,

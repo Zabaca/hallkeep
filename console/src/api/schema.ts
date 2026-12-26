@@ -1374,7 +1374,7 @@ export interface components {
          * @example waits
          * @enum {string}
          */
-        ApprovalState: "waits" | "approved" | "refused" | "expired" | "agent_gone";
+        ApprovalState: "waits" | "approved" | "refused" | "expired" | "outdated" | "agent_gone";
         /** @description Where each kind of proxy asks, at the address by which it reaches Hallkeep. */
         AsksAt: {
             /** @example /front-check/caddy */
@@ -1403,11 +1403,14 @@ export interface components {
              */
             approval?: string;
             approved?: boolean;
+            /** @description Whose app was offered, in the log of whoever answered. */
+            belongs_to?: components["schemas"]["Short"];
             /** @description The organization that answered an offer, and what it said. */
             by?: components["schemas"]["Short"];
             changes?: components["schemas"]["Changed"][];
             /** Format: int32 */
             count?: number;
+            elsewhere?: boolean;
             /**
              * Format: date-time
              * @description Until when the key was made to work.
@@ -1418,6 +1421,11 @@ export interface components {
             from?: components["schemas"]["Holding"];
             group?: components["schemas"]["Short"];
             groups?: components["schemas"]["Short"][];
+            /**
+             * @description Where a front check was put, and whether people were sent to no address there before.
+             * @example wiki.example.com
+             */
+            host?: string;
             /**
              * Format: uuid
              * @description The id of the invitation, whom it is for, and what comes with it.
@@ -1600,7 +1608,7 @@ export interface components {
          * @description Every code there is. A code never changes, so programs decide by it and not by the words.
          * @enum {string}
          */
-        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy" | "waits_for_approval" | "too_many_wait" | "no_longer_waits" | "changed_meanwhile" | "own_agent" | "sign_in_again" | "for_people" | "other_apps";
+        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy" | "waits_for_approval" | "too_many_wait" | "no_longer_waits" | "changed_meanwhile" | "sign_in_again" | "for_people" | "other_apps";
         /** @description What a plan means for the people who can open an app. */
         EffectShown: {
             /**
@@ -2508,7 +2516,7 @@ export interface components {
          * @example makes_admin
          * @enum {string}
          */
-        Risk: "makes_owner" | "makes_admin" | "makes_key" | "changes_sign_in_rules" | "opens_to_others" | "takes_in_app" | "shortens_log" | "takes_from_many" | "takes_from_others" | "changes_mail" | "changes_approval";
+        Risk: "makes_owner" | "makes_admin" | "takes_high_role" | "makes_key" | "changes_sign_in_rules" | "opens_to_others" | "takes_in_app" | "shortens_log" | "takes_from_many" | "takes_from_others" | "stops_sign_in" | "sends_elsewhere" | "changes_way_in" | "changes_mail" | "changes_approval";
         /**
          * @description A role inside Hallkeep.
          * @example admin
@@ -2792,7 +2800,6 @@ export interface components {
          *     | `too_many_wait` | 409 | Too many changes wait for a person |
          *     | `no_longer_waits` | 409 | It does not wait any more |
          *     | `changed_meanwhile` | 409 | It would do something else by now |
-         *     | `own_agent` | 403 | Someone else has to allow this |
          *     | `sign_in_again` | 403 | This takes a sign-in from the last minutes |
          *     | `for_people` | 403 | Only a person can do this |
          *     | `other_apps` | 403 | The key is for other apps |

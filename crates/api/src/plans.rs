@@ -911,13 +911,13 @@ impl From<PlanFailure> for Problem {
                     "Something that the plan tells of has another name now, or this is another version of Hallkeep.".to_owned()
                 } else {
                     format!(
-                        "Since the plan was made, these were changed: {}.",
+                        "Somebody changed these since the plan was made: {}.",
                         words::first_of(&names)
                     )
                 };
                 Self::new(
                     Code::PlanOutdated,
-                    format!("{what} Nothing of the plan was done."),
+                    format!("{what} Nothing was done."),
                     "Plan the file again, read what is different now, and apply that plan.",
                 )
             }

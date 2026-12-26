@@ -1510,7 +1510,7 @@ async fn a_file_waits_as_a_whole_and_the_page_shows_all_of_it() {
     for number in 1..=20 {
         text += &format!("\n[groups.team-{number}]\ntitle = \"Say yes <b>{number}</b>\"\n");
     }
-    std::fs::write(&file, text).unwrap();
+    std::fs::write(&file, &text).unwrap();
     let said = agent.types(&format!("plan {path}")).good();
     let id = said.trim().rsplit(' ').next().unwrap().to_owned();
     let waits = agent.types(&format!("apply {id}"));
@@ -1521,11 +1521,28 @@ async fn a_file_waits_as_a_whole_and_the_page_shows_all_of_it() {
     };
     assert_eq!(groups().await, "0");
     let page = support::link_in(&waits.out).unwrap();
+    // The same file again and again, as a pipeline does it, waits once, and what waits is the last of it.
+    let mut last = String::new();
+    for title in ["Another", "The last"] {
+        text += &format!("\n[groups.late-{}]\ntitle = \"{title}\"\n", title.len());
+        std::fs::write(&file, &text).unwrap();
+        let said = agent.types(&format!("plan {path}")).good();
+        last = said.trim().rsplit(' ').next().unwrap().to_owned();
+        let waits = agent.types(&format!("apply {last}"));
+        assert_eq!(waits.exit, 9, "{}", waits.out);
+        assert_eq!(support::link_in(&waits.out).as_ref(), Some(&page));
+    }
+    let waiting = "SELECT count(*) FROM approvals WHERE answered_at IS NULL";
+    assert_eq!(server.database.value(waiting).await, "1");
+    let kept = "SELECT string_agg(id::text, ' ') FROM plans WHERE waits_until IS NOT NULL";
+    assert_eq!(server.database.value(kept).await, last);
+    let id = last;
     let shown = browser.get(&page).await;
     for part in [
-        "apply a configuration file",
-        "until they sign in again",
-        "All that the file does (21)",
+        "change how everyone signs in, and 22 more things",
+        "Whoever is away for 1 hour signs in again. Before: 1 day.",
+        "It comes from the configuration file &#34;hallkeep.toml&#34;, with 23 changes in all.",
+        "All that the file does (23)",
     ] {
         assert!(shown.body.contains(part), "{part}: {}", shown.body);
     }
@@ -1539,8 +1556,53 @@ async fn a_file_waits_as_a_whole_and_the_page_shows_all_of_it() {
         support::field(&shown.body, "seen")
     );
     assert_eq!(browser.submit(&page, sent).await.status, 303);
-    assert_eq!(groups().await, "20");
+    assert_eq!(groups().await, "22");
     agent.types(&format!("apply {id}")).bad(6, "plan_applied");
     let log = agent.types("audit --kind plan_applied").good();
     assert!(log.contains("Robin Vega allowed it."), "{log}");
+
+    // What somebody else changed meanwhile is told in words for whoever says yes, who made no plan, and
+    // it waits no longer.
+    let first = text.clone();
+    let planned = async |minutes: u8| {
+        let changed = first.replace("idle_minutes = 60", &format!("idle_minutes = {minutes}"));
+        std::fs::write(&file, changed).unwrap();
+        let said = agent.types(&format!("plan {path}")).good();
+        let id = said.trim().rsplit(' ').next().unwrap().to_owned();
+        agent.types(&format!("apply {id}"))
+    };
+    let page = support::link_in(&planned(50).await.out).unwrap();
+    let shown = browser.get(&page).await;
+    let meanwhile = "UPDATE organizations SET version = version + 1,
+        rules = rules || '{\"idle_minutes\": 77}'";
+    server.database.run(meanwhile).await;
+    let sent = |shown: &support::Page| {
+        let seen = support::field(&shown.body, "seen");
+        format!("form={}&seen={seen}&answer=yes", shown.form_token())
+    };
+    let told = browser.submit(&page, sent(&shown)).await;
+    for part in [
+        "Somebody changed these since the plan was made",
+        "Nothing was done.",
+        "The agent can ask again.",
+    ] {
+        assert!(told.body.contains(part), "{part}: {}", told.body);
+    }
+    assert!(!told.body.contains("Plan the file"), "{}", told.body);
+    assert!(!told.body.contains("name=\"answer\""), "{}", told.body);
+    let list = browser.get("/approvals").await;
+    assert!(list.body.contains("Nothing waits for you"), "{}", list.body);
+
+    // Nor does what was asked for wait once the agent has applied the file without it.
+    assert_eq!(planned(50).await.exit, 9);
+    let as_it_is = "UPDATE organizations SET version = version + 1,
+        rules = rules || '{\"idle_minutes\": 60}'";
+    server.database.run(as_it_is).await;
+    text += "\n[groups.harmless]\ntitle = \"Harmless\"\n";
+    std::fs::write(&file, &text).unwrap();
+    let said = agent.types(&format!("plan {path}")).good();
+    let id = said.trim().rsplit(' ').next().unwrap().to_owned();
+    agent.types(&format!("apply {id}")).good();
+    let list = browser.get("/approvals").await;
+    assert!(list.body.contains("Nothing waits for you"), "{}", list.body);
 }
