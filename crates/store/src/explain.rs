@@ -755,9 +755,9 @@ impl Tx<InOrganization> {
         let fetched = tx.fetched(&let_in, now).await?;
         let of = |app: &AppId| tries.get(app).map_or(&[][..], Vec::as_slice);
         // Where nobody of the organization got back, somebody of another one may have.
-        let lost = known.iter().filter(|(app, one)| {
-            one.others.is_none() && one.lost_in_a_row(of(app), &fetched).is_some()
-        });
+        let lost = known
+            .iter()
+            .filter(|(app, one)| one.lost_in_a_row(of(app), &fetched).is_some());
         let lost: Vec<_> = lost.map(|(app, one)| (*app, one.set_at)).collect();
         let (tx, came) = tx.last_came(&lost, false).await?;
         for (app, at) in came {
@@ -1667,6 +1667,14 @@ mod tests {
                 Some(1),
             ),
             (
+                "a stranger in the same moment",
+                worked(5),
+                vec![of_nobody(5), let_in(5)],
+                vec![],
+                works(5),
+                None,
+            ),
+            (
                 "only for others",
                 for_others,
                 vec![of_nobody(60)],
@@ -1893,14 +1901,17 @@ mod tests {
         for app in [works, fails, cured, forgotten, flooded] {
             store.app_worked(app, own, now()).await.unwrap();
         }
-        for (app, sid, reference) in [
-            (fails, of_fails, "F1"),
-            (fails, of_fails, "F2"),
-            (cured, of_cured, "C1"),
+        let secret = RequestFault::AppNotProven;
+        for (app, sid, why, reference) in [
+            (fails, of_fails, secret, "F1"),
+            (fails, of_fails, secret, "F2"),
+            (cured, of_cured, secret, "C1"),
+            // A page that was loaded a second time.
+            (works, Uuid::now_v7(), RequestFault::CodeUsed, "W2"),
         ] {
             let event = Event::AppRequestRefused {
                 app: Some(wiki(app)),
-                why: RequestFault::AppNotProven,
+                why,
                 sign_in: Some(sid),
                 sent: None,
                 allowed: Vec::new(),
@@ -1938,7 +1949,7 @@ mod tests {
             [
                 ("never tried", None, false, None),
                 ("stopped", Some(72), false, Some("G2")),
-                ("works", Some(20), true, None),
+                ("works", Some(20), true, Some("W2")),
                 ("stopped", Some(0), true, Some("F2")),
                 ("not known", None, true, None),
                 ("not known", None, true, None),
