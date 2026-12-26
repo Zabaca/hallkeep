@@ -1307,8 +1307,12 @@ async fn a_plan_that_loses_the_database_is_tried_again() {
     let store = &fixture.store;
     let by = Acting::operator(fixture.a.organization);
     let made = plan(&fixture, &titled("New")).await;
-    let slow = "CREATE FUNCTION public.slow() RETURNS trigger LANGUAGE plpgsql AS
-            $$ BEGIN PERFORM pg_sleep(2); RETURN NULL; END $$;
+    // Only the first try, and for longer than it takes to end its connection on any machine.
+    let slow = "CREATE SEQUENCE public.tries;
+        CREATE FUNCTION public.slow() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN
+            IF nextval('public.tries') = 1 THEN PERFORM pg_sleep(60); END IF;
+            RETURN NULL;
+        END $$;
         CREATE TRIGGER slow_groups AFTER UPDATE ON groups
             FOR EACH STATEMENT EXECUTE FUNCTION public.slow()";
     fixture.database.run(slow).await;
