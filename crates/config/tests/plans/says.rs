@@ -1136,12 +1136,14 @@ fn an_app_that_is_there_keeps_what_it_is() {
     );
     assert!(!tells.takes_away);
 
-    // The address of its front check is not one more, also where the file does not have the check.
+    // With a front check it needs no address, also where the file does not have the check.
     let docs = "[apps.docs]\nredirect_addresses = [\"https://a.example.com/\"]\n";
     let check = "[apps.docs.front_check]\nhost = \"docs.example.com\"";
     let was = applied(&nothing(), &format!("{docs}{check}"));
-    let whole = docs.replace("[\"", "[\"https://docs.example.com/_hallkeep/back\", \"");
-    assert!(plan(&was, &wanted(&whole)).tells.is_empty());
+    assert!(plan(&was, &wanted(docs)).tells.is_empty());
+    let mut none = wanted(docs);
+    none.apps[0].redirect_addresses.as_mut().unwrap().is.clear();
+    assert_eq!(plan(&was, &none).steps.len(), 1);
 }
 
 /// A new app that is public, off, or closed by a front check alone.
@@ -1179,10 +1181,9 @@ refuse_sent_headers = false
         (check.proxy_key, check.check.refuse_sent_headers),
         ([0xee; 32], false)
     );
-    assert_eq!(
-        pages.app.oidc.redirect_addresses,
-        ["https://pages.example.com/_hallkeep/back"]
-    );
+    assert!(pages.app.oidc.redirect_addresses.is_empty());
+    let back = "https://pages.example.com/_hallkeep/back";
+    assert_eq!(pages.app.oidc.front_check_address.as_deref(), Some(back));
 }
 
 /// How a mark is stored, and read again.

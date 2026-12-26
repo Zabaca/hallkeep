@@ -675,12 +675,9 @@ impl Work<'_> {
         let at = format!("{}.front_check", place_of_app(name));
         let entry = entry(Does::Remove, Kind::FrontCheck, at, name, title);
         let ended = self.is_removed(Mark::FrontCheck(id), Step::EndFrontCheck(id), entry);
-        if ended
-            && let Some(own) = self.own(id)
-            && let Some(ended) = own.front_check.take()
-        {
-            let back = back_address(&ended.check.host);
-            own.app.oidc.redirect_addresses.retain(|one| *one != back);
+        if ended && let Some(own) = self.own(id) {
+            own.front_check = None;
+            own.app.oidc.front_check_address = None;
         }
     }
 
@@ -1001,14 +998,8 @@ impl Work<'_> {
             .as_ref()
             .and_then(|check| check.host.as_ref());
         let redirect = wanted.redirect_addresses.as_ref();
-        let mut redirect = redirect.map(|list| list.is.clone()).unwrap_or_default();
-        // The database wants one from the start, and adding the front check puts its own there anyway.
-        if let Some(host) = host {
-            let back = back_address(&host.is);
-            redirect.retain(|one| *one != back);
-            redirect.push(back);
-        }
-        if redirect.is_empty() {
+        let redirect = redirect.map(|list| list.is.clone()).unwrap_or_default();
+        if redirect.is_empty() && host.is_none() {
             let at = format!("{at}.redirect_addresses");
             self.fault(wanted.spot, &at, Misfit::NoAddress);
         }
@@ -1053,7 +1044,7 @@ impl Work<'_> {
         });
         changes.extend(as_in_file(others));
         let entry = PlanEntry {
-            changes: without_own(changes, host.map(|host| host.is.as_str())),
+            changes,
             ..entry(Does::Add, Kind::App, at.to_owned(), &new.name, &new.title)
         };
         // One that has only a front check never shows a secret.
@@ -1112,26 +1103,11 @@ impl Work<'_> {
         }
         let pkce = wanted.pkce_required.as_ref().map(|pkce| pkce.is);
         self.may_be_public(wanted, public, pkce.unwrap_or(true), at);
-        // The address of its front check goes without saying, whatever the file has. That of a host which
-        // the file names was left out when it was read.
-        let host = self.own(id).and_then(|own| own.front_check.as_ref());
-        let host = host.map(|there| there.check.host.clone());
-        let back = host.as_deref().map(back_address);
-        let listed: Vec<_> = app.oidc.redirect_addresses.clone();
-        let is_back = |one: &String| Some(one) == back.as_ref();
-        let mut redirect = None;
-        if let Some(wanted) = &wanted.redirect_addresses {
-            let others = |list: &[String]| -> Vec<String> {
-                list.iter().filter(|one| !is_back(one)).cloned().collect()
-            };
-            if others(&wanted.is) != others(&listed) {
-                let mut all = others(&wanted.is);
-                all.extend(back.clone());
-                redirect = Some(all);
-            }
-        }
-        let left = redirect.as_ref().unwrap_or(&listed);
-        if left.is_empty() && wanted.front_check.is_none() {
+        let own = self.own(id).is_some_and(|own| own.front_check.is_some());
+        let has_front_check = own || wanted.front_check.is_some();
+        let redirect = wanted.redirect_addresses.as_ref().map(|list| &list.is);
+        let left = redirect.unwrap_or(&app.oidc.redirect_addresses);
+        if left.is_empty() && !has_front_check {
             let spot = wanted.redirect_addresses.as_ref();
             let spot = spot.map_or(wanted.spot, |list| list.spot);
             let at = format!("{at}.redirect_addresses");
@@ -1143,7 +1119,7 @@ impl Work<'_> {
             title: wanted.title.clone(),
             enabled: wanted.enabled,
             pkce_required: pkce,
-            redirect_addresses: redirect,
+            redirect_addresses: redirect.cloned(),
             logout_addresses: wanted.logout_addresses.clone(),
             groups_in_id_token: wanted.groups_in_id_token,
             launch_address: wanted.launch_address.as_deref().map(or_none),
@@ -1159,9 +1135,8 @@ impl Work<'_> {
                 enabled: change.enabled.filter(|enabled| *enabled != app.enabled),
                 ..change
             };
-            let changes = without_own(as_in_file(changes), host.as_deref());
             let entry = PlanEntry {
-                changes,
+                changes: as_in_file(changes),
                 ..entry(Does::Change, Kind::App, at.to_owned(), &name, &title)
             };
             if becomes.enabled != app.enabled {
@@ -1346,6 +1321,7 @@ impl Work<'_> {
 
     fn keep_front_check(&mut self, id: AppId, check: FrontCheck, proxy_key: [u8; 32]) {
         if let Some(own) = self.own(id) {
+            own.app.oidc.front_check_address = Some(back_address(&check.host));
             own.front_check = Some(FrontCheckThere { check, proxy_key });
         }
     }
@@ -1879,26 +1855,6 @@ fn mark_place(mark: Mark) -> String {
     }
 }
 
-/// Leaves the address of the front check out of what is told of an app: it follows from the host.
-fn without_own(changes: Vec<Change>, host: Option<&str>) -> Vec<Change> {
-    let Some(back) = host.map(back_address) else {
-        return changes;
-    };
-    let strip = |list: &str| {
-        let others = list.split(' ').filter(|one| *one != back);
-        others.collect::<Vec<_>>().join(" ")
-    };
-    let told = changes.into_iter().map(|change| match &*change.field {
-        "redirect_addresses" => Change {
-            from: strip(&change.from),
-            to: strip(&change.to),
-            ..change
-        },
-        _ => change,
-    });
-    told.filter(|change| change.from != change.to).collect()
-}
-
 /// A new app with nothing about it said.
 fn usual(id: AppId, new: &NewApp, now: OffsetDateTime) -> App {
     App {
@@ -1920,6 +1876,7 @@ fn usual(id: AppId, new: &NewApp, now: OffsetDateTime) -> App {
             offline_access: false,
             outlasts_sign_out: false,
             tell_sign_out_address: None,
+            front_check_address: None,
         },
     }
 }

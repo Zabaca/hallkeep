@@ -169,7 +169,7 @@ impl App {
     }
 
     async fn tokens(&self, server: &Server, code: &str) -> Value {
-        let page = self.exchange(server, code, &[]).await;
+        let page = answered(|| self.exchange(server, code, &[])).await;
         assert_eq!(page.status, 200, "{}", page.body);
         page.json()
     }
@@ -198,6 +198,18 @@ async fn answered<F: Future<Output = Page>>(ask: impl Fn() -> F) -> Page {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     panic!("the server has had no answer for a hundred times");
+}
+
+/// The same for a page that somebody opens.
+async fn shown(browser: &mut Browser, path: &str) -> Page {
+    for _ in 0..100 {
+        let page = browser.get(path).await;
+        if page.status != 503 {
+            return page;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("the server has had no page for a hundred times");
 }
 
 fn bearer(server: &Server, token: &Value) -> Browser {
@@ -1016,42 +1028,36 @@ async fn an_app_gets_nothing_for_someone_who_may_not_open_it() {
     }
 }
 
-/// Holds a table until nobody has access any more, so that what an app asks for stops on the way to it,
-/// and takes the access away while it waits.
+/// Holds a table, so that what an app asks for stops on the way to it, and takes the access away as soon
+/// as it does. The one that holds it does both: the app does not wait for longer than three seconds, and
+/// on a slow machine that is over before somebody else has looked.
 async fn lose_access_meanwhile(server: &Server, asked: impl Future<Output = Page>) -> Page {
-    let waits = |kind: &str| {
-        format!(
-            "SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
-            JOIN pg_database d ON d.oid = l.database
-            WHERE d.datname = current_database() AND c.relname = 'person_emails' AND {kind}"
-        )
-    };
-    let until = async |kind: &str| {
-        for _ in 0..3000 {
-            if server.database.value(waits(kind)).await != "0" {
-                return;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-        panic!("nothing waits for the table");
-    };
-    let held = server.database.run(
-        "BEGIN; LOCK TABLE person_emails IN ACCESS EXCLUSIVE MODE;
-        DO $$ BEGIN FOR tries IN 1..3000 LOOP
-            EXIT WHEN NOT EXISTS (SELECT FROM access);
-            PERFORM pg_sleep(0.01);
-        END LOOP; END $$;
+    let holds = server.database.run(
+        "BEGIN; LOCK TABLE person_emails IN ACCESS EXCLUSIVE MODE; SELECT pg_advisory_xact_lock(12);
+        DO $$ BEGIN
+            FOR tries IN 1..6000 LOOP
+                IF EXISTS (SELECT FROM pg_locks l JOIN pg_database d ON d.oid = l.database
+                    WHERE d.datname = current_database() AND NOT l.granted
+                        AND l.relation = 'person_emails'::regclass) THEN
+                    DELETE FROM access;
+                    RETURN;
+                END IF;
+                PERFORM pg_sleep(0.01);
+            END LOOP;
+            RAISE EXCEPTION 'nothing waits for the table';
+        END $$;
         COMMIT",
     );
-    let asked = async {
-        until("l.granted AND l.mode = 'AccessExclusiveLock'").await;
+    let asks = async {
+        let held = "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database
+            WHERE d.datname = current_database() AND l.locktype = 'advisory'
+                AND l.classid = 0 AND l.objid = 12";
+        while server.database.value(held).await == "0" {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
         asked.await
     };
-    let lost = async {
-        until("NOT l.granted").await;
-        server.database.run("DELETE FROM access").await;
-    };
-    let ((), page, ()) = tokio::join!(held, asked, lost);
+    let ((), page) = tokio::join!(holds, asks);
     page
 }
 

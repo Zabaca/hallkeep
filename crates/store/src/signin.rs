@@ -436,7 +436,35 @@ impl Store {
                 }
             }
         }
+        removed += self.remove_kept_hosts().await?;
         noted.map(|()| removed)
+    }
+
+    /// 15b. Whoever runs the installation kept these for somebody, and has to hear that nobody took them.
+    async fn remove_kept_hosts(&self) -> Result<u64> {
+        let unused = self.system(System::Upkeep, |mut tx| async move {
+            let gone: Vec<(String, String)> = sqlx::query_as(
+                "WITH gone AS (
+                    DELETE FROM kept_hosts WHERE expires_at < now() RETURNING host, kept_for)
+                SELECT gone.host, o.name::text FROM gone
+                JOIN organizations o ON o.id = gone.kept_for",
+            )
+            .fetch_all(tx.connection())
+            .await?;
+            Ok((tx, gone))
+        });
+        let unused = unused.await?;
+        let mut count = 0;
+        for (host, organization) in unused {
+            count += 1;
+            tracing::warn!(
+                code = "kept_host_unused",
+                host,
+                organization,
+                "a host was freed and kept for this organization, which put no front check there in time: anyone can take it from now on"
+            );
+        }
+        Ok(count)
     }
 
     /// Whether setup has been done. An error is what shows that the database does not answer.

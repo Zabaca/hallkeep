@@ -78,7 +78,9 @@ pub enum RulesCommand {
         /// Whether a second step is asked for. A passkey is one by itself
         #[arg(long, value_name = "true|false")]
         second_step: Option<bool>,
-        /// After how many minutes without a sign of them people have to sign in again
+        /// After how many minutes without a sign of them people have to sign in again. A page behind a
+        /// front check that asks by itself in an open tab is such a sign, and only --longest-hours ends
+        /// that
         #[arg(long, value_name = "MINUTES")]
         idle_minutes: Option<u16>,
         /// After how many hours they have to in any case

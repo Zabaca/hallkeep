@@ -20,7 +20,7 @@ use tokio::time::{Instant, sleep, timeout};
 use uuid::Uuid;
 
 use crate::turns::Caller;
-use crate::{Result, Store};
+use crate::{Result, SetupError, Store};
 
 mod fixture;
 mod ready;
@@ -73,6 +73,18 @@ pub async fn turn_in(store: &Store, line: Uuid) -> impl Sized + use<> {
     let until = Instant::now() + Duration::from_secs(60);
     let turn = store.people.wait(line, Some(Caller::Unknown), until);
     turn.await.expect("there is a turn in a minute")
+}
+
+/// Opens the store as whoever runs the program does: when a slow server has not answered in time, once
+/// more.
+pub async fn open(url: &str) -> Store {
+    for _ in 0..10 {
+        match Store::open(url).await {
+            Err(SetupError::Connect { .. }) => {}
+            opened => return opened.expect("the store opens on this database"),
+        }
+    }
+    panic!("the test server does not answer");
 }
 
 /// How many transactions this store and its clones began.

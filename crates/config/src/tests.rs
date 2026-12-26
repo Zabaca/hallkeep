@@ -308,6 +308,11 @@ fn a_fault_says_its_line_its_column_and_what_was_meant() {
             "begins with https://",
         ),
         (
+            "[apps.wiki]\nredirect_addresses = [\"https://wiki.example.com/_hallkeep/back\"]\n[apps.wiki.front_check]\nhost = \"wiki.example.com\"\n",
+            "2:23 apps.wiki.redirect_addresses[0] value_wrong",
+            "brings its own address",
+        ),
+        (
             "[apps.wiki]\npublic = true\npkce_required = false\n",
             "3:17 apps.wiki.pkce_required value_wrong",
             "make it true",
@@ -486,14 +491,6 @@ fn nothing_that_is_sent_panics() {
             let _ = read(part, "hallkeep.toml", None);
         }
     }
-}
-
-/// An address that the file has for the app's own front check is the front check's, and is not listed.
-#[test]
-fn the_front_checks_own_address_goes_without_saying() {
-    let text = "[apps.wiki]\nredirect_addresses = [\"https://wiki.example.com/_hallkeep/back\"]\n[apps.wiki.front_check]\nhost = \"wiki.example.com\"\n";
-    let app = &good(text).wanted.apps[0];
-    assert!(app.redirect_addresses.as_ref().unwrap().is.is_empty());
 }
 
 #[test]

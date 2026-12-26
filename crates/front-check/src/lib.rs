@@ -23,6 +23,10 @@
 //! goes wrong is a no. The decision is asked anew for each request and is the last thing that is read
 //! before the answer.
 //!
+//! **Being there.** What is let through is a sign of the person, for the organization that they came
+//! through and for no other. It is noted about once a minute, after the answer, which never waits for
+//! it. What is refused is none.
+//!
 //! **What a proxy says counts only once it is known to be one of the app's.** Until then it could be
 //! anybody who says it. See [`proxy`] and [`question`].
 
@@ -37,7 +41,7 @@ use axum::routing::{any, get};
 use hallkeep_core::{
     ASKED_BY_CADDY, ASKED_BY_ENVOY, ASKED_BY_NGINX, ASKED_BY_TRAEFIK, AccessStorage, Attempt,
     CameFrom, ConnectedFrom, Connections, FrontChecks, FrontSession, Granted, Guarded, MayTry,
-    OWN_PATH, Reason, Sessions, SignIns, Tries, Try, decide_again, origin_of,
+    OWN_PATH, Reason, Sessions, SignIns, StillThere, Tries, Try, decide_while_there, origin_of,
 };
 use hallkeep_keys::{Binding, Cookies, Keys, KeysNow, TokenKind, TokenType};
 use serde_json::{Map, Value, json};
@@ -48,9 +52,11 @@ mod answer;
 mod own_pages;
 mod proxy;
 mod question;
+mod there;
 
 use answer::{Refusal, protect};
 use question::{Question, Way, has_sent_ours, key_shown};
+use there::Notes;
 
 /// How long the signed token is good for. The app gets another with each request.
 const TOKEN_LASTS: Duration = Duration::MINUTE;
@@ -90,6 +96,7 @@ struct App<S, P> {
     pages: P,
     /// Read once: it never changes after setup.
     issuer: Arc<OnceLock<Arc<str>>>,
+    notes: Notes,
 }
 
 /// `keys` sign what the app is told.
@@ -99,6 +106,7 @@ pub fn routes<S: Storage, P: Pages>(storage: S, keys: KeysNow, pages: P) -> Rout
         keys,
         pages,
         issuer: Arc::default(),
+        notes: Notes::default(),
     };
     let ask = |way| {
         any(
@@ -201,10 +209,16 @@ impl<S: Storage, P: Pages> App<S, P> {
 
         // From here on nothing is read: see the crate's documentation.
         let now = OffsetDateTime::now_utc();
-        let decided = decide_again(&self.storage, session.person, session.app_session, now).await;
+        let (person, app_session) = (session.person, session.app_session);
+        let decided = decide_while_there(&self.storage, person, app_session, now).await;
         match decided.map_err(Refusal::stored::<S>)? {
-            Ok(granted) if granted.app().id == guarded.app => {
-                tell(&keys, &issuer, &guarded, &session, &granted, now)
+            Ok(StillThere { granted, last_seen }) if granted.app().id == guarded.app => {
+                let told = tell(&keys, &issuer, &guarded, &session, &granted, now)?;
+                if let Some(last_seen) = last_seen {
+                    let storage = self.storage.clone();
+                    self.notes.note(storage, granted, last_seen, now);
+                }
+                Ok(told)
             }
             Ok(_) => Err(sign_in()),
             Err(refused) => {
