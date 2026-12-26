@@ -181,5 +181,7 @@ Its own commits begin with 80d7af0, the merge of `13-people` at abe4567 into d97
 
   On the page that joins it is eight words more where somebody is signed in on another device, six where another passkey is a row, and ten where a code by mail is enough. Ten of all of them say until when the invitation works, which 13 has on both of its pages: they came with the join with main. They, and those two of what stops working, are counted from the text, not walked again.
 
+- *0015 and 0018 (ticket 17) after 0019* are no problem for a database that has 0019: the store runs whichever steps are missing, and they touch other tables. Tried with both as they stand on 17's branches: the schema is the same to the letter as when all run in order.
+
 - *Grafana 13.4.1 and an address that went over:* it refuses the new person with "User sync failed" until an admin there has removed the old one, and then lets them in. The same run shows it, and `examples/grafana/README.md` says it.
 - Grafana in containers, by `scripts/test-containers grafana.spec.ts` on a Mac: the owner of another organization is invited, joins, shows the address by a code, and Grafana has that address. *Not run on Linux,* where the test finds the machine at the gateway of the network.

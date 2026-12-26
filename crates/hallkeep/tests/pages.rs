@@ -413,6 +413,10 @@ async fn what_cannot_be_read_is_refused_and_nothing_breaks() {
         (answer.status, answer.code().as_str()),
         (413, "request_too_long")
     );
+    // Nor from a page that lost its script.
+    let long = format!("form={form}&request={}", "a".repeat(70_000));
+    let answer = browser.submit("/sign-in", long).await;
+    assert_eq!(answer.status, 413);
     let mut plain = browser.clone().with("content-type", "text/plain");
     let answer = plain
         .post("/sign-in/start", &json!({ "form": form, "data": {} }))
