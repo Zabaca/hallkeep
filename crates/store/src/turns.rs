@@ -491,6 +491,29 @@ mod tests {
         panic!("they never came into the line");
     }
 
+    /// The next step did not wait for what the one before waited for.
+    #[tokio::test]
+    async fn a_turn_that_is_kept_is_waited_for_once() {
+        let turns = Arc::new(Turns::default());
+        let (line, caller) = (Uuid::now_v7(), Some(Caller::Unknown));
+        let until = Instant::now() + Duration::from_secs(60);
+        let first = turns.wait(line, caller, until).await.unwrap();
+        let waits = async {
+            let mut turn = turns.wait(line, caller, until).await.unwrap();
+            let kept = Kept::default();
+            assert!(turn.waited() > Duration::ZERO);
+            turn.keep_in(Some(&kept));
+            turn.done();
+            assert_eq!(kept.take(line).unwrap().waited(), Duration::ZERO);
+        };
+        let release = async {
+            until_there(&turns, |line| !line.callers.is_empty()).await;
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            drop(first);
+        };
+        tokio::join!(waits, release);
+    }
+
     /// As much as it may ask for until the first of it has waited too long, and not one more: what is
     /// too much has to end somewhere.
     #[test]
