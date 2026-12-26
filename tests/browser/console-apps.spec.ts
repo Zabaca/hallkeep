@@ -331,10 +331,21 @@ test("a wrong secret says so, and the button for a new one stands there", async 
   await ask(page, hallkeep, "POST", "/access", { app: made.id, person: await me(page, hallkeep) });
   await page.goto(`${home}/apps?open=app.${made.id}`);
   const tab = await open(page, /^Open Metrics/);
-  await tab.waitForLoadState("networkidle");
+  // The tab is filled a moment after it opens: what the app then says is waited for.
+  await expect(tab.getByText("invalid_client")).toBeVisible();
   await tab.close();
   const top = page.locator(".top");
   await expect(top.getByText("make a new one, as here")).toBeVisible();
+  // It never worked, so it did not stop working: loaded again it is still being set up.
+  await page.reload();
+  await expect(page.getByText("Nobody has signed in to Metrics yet.")).toBeVisible();
+  await expect(page.getByText("It stopped working")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Metrics/ }).first()).not.toContainText(
+    "Does not work",
+  );
+  await page.getByText("Something in this app's name was stopped").click();
+  const note = page.locator("details.quiet-details[open]");
+  await expect(note.getByRole("button", { name: "Make a new one" })).toBeVisible();
   // Behind "Why?" there is no connection to point at: the button and the secret are there.
   const log = await ask<{ items: { kind: string; reference: string | null }[] }>(
     page,
@@ -453,7 +464,7 @@ test("turning off, removing and a new secret say first who loses what", async ({
   await dialog.getByRole("button", { name: "Yes, turn Handbook off" }).click();
   await expect(page.getByText("Handbook is turned off. Nobody can sign in to it.")).toBeVisible();
   await page.getByRole("button", { name: "Turn Handbook on" }).click();
-  await expect(page.getByText("Nobody has signed in to Handbook yet.")).toBeVisible();
+  await expect(page.getByText("Handbook is added. Now connect it.")).toBeVisible();
 
   await page.getByRole("button", { name: "Remove Handbook" }).click();
   await expect(dialog).toContainText("All access to it that was given.");
@@ -655,13 +666,13 @@ test("what a link on a page asked before the button was pressed is not the try",
   app.stop();
 });
 
-test("an app that worked long ago is told the careful way", async ({
+test("an app that worked before is told the careful way", async ({
   hallkeep,
   device: _,
   page,
 }) => {
   const { home } = await northwind(hallkeep, page);
-  const app = await App.listen("/oauth/callback");
+  const app = await App.listen();
   const made = await ask<Made>(page, hallkeep, "POST", "/apps", {
     name: "metrics",
     title: "Metrics",
@@ -669,12 +680,80 @@ test("an app that worked long ago is told the careful way", async ({
   });
   app.use(made.settings);
   await ask(page, hallkeep, "POST", "/access", { app: made.id, person: await me(page, hallkeep) });
-  await page.goto(`${home}/apps?open=app.${made.id}`);
-  const tab = await open(page, /^Open Metrics/);
-  await expect(tab.getByRole("heading", { level: 1 })).toBeVisible();
+  const tab = await page.context().newPage();
+  await tab.goto(app.address);
+  await expect(tab.getByText("Hello Robin Vega")).toBeVisible();
   await tab.close();
+  await ask(page, hallkeep, "PATCH", `/apps/${made.id}`, {
+    oidc: { redirect_addresses: [`${app.address}/elsewhere`] },
+  });
+  await page.goto(`${home}/apps?open=app.${made.id}`);
+  // Said quietly, of a change that is this organization's: others may have signed in since.
+  await expect(
+    page.getByText("Nobody of Northwind Dental has signed in since it was changed on"),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Open Metrics/ }).first()).toHaveClass(/button-main/);
+  const again = await open(page, /^Open Metrics/);
+  await expect(again.getByRole("heading", { level: 1 })).toBeVisible();
+  await again.close();
   await expect(page.getByText("You did not get in.")).toBeVisible();
   await careful(page);
+  app.stop();
+});
+
+/** Signs in to an app whose answer never reaches it, so that it never comes for the code. */
+async function lose(page: Page, app: App) {
+  app.deaf = true;
+  const tab = await page.context().newPage();
+  await tab.goto(app.address);
+  await expect(tab.getByText("Gone.")).toBeVisible();
+  await tab.close();
+  app.deaf = false;
+}
+
+/** The time for the codes that nobody came for is over. */
+const expire = (hallkeep: Hallkeep) =>
+  hallkeep.database`UPDATE auth_codes SET expires_at = least(expires_at, now()) WHERE used_at IS NULL`;
+
+test("a code that nobody came for is not taken for an app that works", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  const app = await App.listen();
+  const made = await ask<Made>(page, hallkeep, "POST", "/apps", {
+    name: "metrics",
+    title: "Metrics",
+    oidc: { redirect_addresses: [`${app.address}/callback`] },
+  });
+  app.use(made.settings);
+  await ask(page, hallkeep, "POST", "/access", { app: made.id, person: await me(page, hallkeep) });
+  await lose(page, app);
+  await expire(hallkeep);
+  await page.goto(`${home}/apps?open=app.${made.id}`);
+  await expect(page.getByText("Nobody has signed in to Metrics yet.")).toBeVisible();
+  await expect(page.getByText("it was sent somebody and never came for them")).toBeVisible();
+  await expect(page.getByText("It works.")).toHaveCount(0);
+
+  // One that worked: one closed tab says nothing, three of them want a look.
+  const tab = await page.context().newPage();
+  await tab.goto(app.address);
+  await expect(tab.getByText("Hello Robin Vega")).toBeVisible();
+  await tab.close();
+  await lose(page, app);
+  await expire(hallkeep);
+  await page.reload();
+  await expect(page.getByText("It works.")).toBeVisible();
+  await lose(page, app);
+  await lose(page, app);
+  await expire(hallkeep);
+  await page.reload();
+  await expect(
+    page.getByText("It is not known whether it still works: the last 3 sign-ins"),
+  ).toBeVisible();
+  await expect(page.getByText("It works.")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /^Open Metrics/ }).first()).toHaveClass(/button-go/);
   app.stop();
 });
 
@@ -869,8 +948,17 @@ test("what the API says of an app's sign-ins is what the pages say", async ({
   page,
 }) => {
   const { home, apps } = await northwind(hallkeep, page);
-  const said = { state: "works", last_at: new Date().toISOString(), reference: null };
-  let sign_ins: object = { ...said, stopped_since: null };
+  const at = new Date().toISOString();
+  const nothing = {
+    ever_worked: true,
+    last_at: null,
+    reference: null,
+    stopped_since: null,
+    why: null,
+    why_since: null,
+    unfinished: null,
+  };
+  let sign_ins: object = { ...nothing, state: "works", last_at: at };
   await page.route(/\/apps(\/[^/?]+)?(\?.*)?$/, async (route) => {
     if (route.request().method() !== "GET" || !route.request().url().includes("/api/")) {
       return route.fallback();
@@ -882,12 +970,20 @@ test("what the API says of an app's sign-ins is what the pages say", async ({
     const json = "items" in body ? { ...body, items: body.items.map(marked) } : marked(body);
     await route.fulfill({ response: answer, json });
   });
-  await page.goto(`${home}/apps?open=app.${apps.get("wiki")}`);
+  const wiki = `${home}/apps?open=app.${apps.get("wiki")}`;
+  await page.goto(wiki);
   await expect(page.getByText("It works.")).toBeVisible();
   await expect(page.getByText("Last sign-in today at")).toBeVisible();
-  sign_ins = { state: "stopped", last_at: null, reference: null, stopped_since: said.last_at };
+  sign_ins = { ...nothing, state: "not_known", why: "long_ago" };
+  await page.goto(wiki);
+  await expect(page.getByText("Nobody has signed in lately.")).toBeVisible();
+  sign_ins = { ...nothing, state: "stopped", stopped_since: at };
   await page.goto(`${home}/apps`);
   await expect(page.getByRole("button", { name: /Wiki/ })).toContainText("Does not work");
+  // One that nobody ever got into is being set up, whatever was sent in its name.
+  sign_ins = { ...nothing, state: "stopped", stopped_since: at, ever_worked: false };
+  await page.reload();
+  await expect(page.getByRole("button", { name: /Wiki/ })).toHaveText("App Wiki");
   await page.unrouteAll({ behavior: "wait" });
 });
 
@@ -972,6 +1068,25 @@ pictures(async ({ look, page, hallkeep, apps }) => {
     await page.reload({ waitUntil: "networkidle" });
     await expect(page.getByText("Lost: nobody saved it")).toBeVisible();
   });
+  // How an app that once worked stands, which no test can bring about in a moment.
+  const at = new Date().toISOString();
+  for (const [name, why, unfinished] of [
+    ["app-changed", "changed", null],
+    ["app-unfinished", "unfinished", 3],
+  ] as const) {
+    const there = `**/api/v1/organizations/*/apps/${apps.get("grafana")}`;
+    await page.route(there, async (route) => {
+      const answer = await route.fetch();
+      const body = await answer.json();
+      const sign_ins = { ...body.sign_ins, state: "not_known", ever_worked: true, why };
+      const json = { ...body, sign_ins: { ...sign_ins, why_since: at, unfinished } };
+      await route.fulfill({ response: answer, json });
+    });
+    await look(name, `/apps?open=app.${apps.get("grafana")}`, () =>
+      expect(page.getByText(/signed in since it was changed|not known whether/)).toBeVisible(),
+    );
+    await page.unroute(there);
+  }
   await look("app-advanced", `/apps?open=app.${apps.get("grafana")}`, async () => {
     await page.locator("details.advanced > summary").click();
   });
@@ -1023,7 +1138,9 @@ test("the 40th app opens where the reader is, and is read to its end beside a li
   }).toPass();
   await page.mouse.wheel(0, 2000);
   await expect(row).toBeInViewport();
-  if (process.env.SHOTS !== undefined) await page.screenshot({ path: "shots/console-long-1440-light.png" });
+  if (process.env.SHOTS !== undefined) {
+    await page.screenshot({ path: "shots/console-long-1440-light.png" });
+  }
   await still();
 
   // The next one is read from its top.

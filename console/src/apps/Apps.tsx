@@ -11,14 +11,16 @@ import { byName } from "../lib/by-name.ts";
 import { ready } from "../lib/load.ts";
 import { More } from "../log/Happened.tsx";
 import { words } from "./Apps.words.ts";
-import { signInsOf } from "./standing.ts";
 
 type Listed = Answer<"get", "/apps">["items"][number];
 
 /** What is wrong with an app, which its row says, and only then. */
 const troubleOf = (app: Listed): State | undefined => {
   if (!app.enabled) return { tone: "plain", text: words.off };
-  if (signInsOf(app)?.state === "stopped") return { tone: "bad", text: words.broken };
+  // Of one that nobody ever got into, anybody's request could say so.
+  if (app.sign_ins?.state === "stopped" && app.sign_ins.ever_worked) {
+    return { tone: "bad", text: words.broken };
+  }
   return app.grants === 0 ? { tone: "plain", text: words.nobody } : undefined;
 };
 

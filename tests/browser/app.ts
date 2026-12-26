@@ -20,6 +20,8 @@ interface Begun {
 
 export class App {
   private settings: Settings | undefined;
+  /** While true it does nothing with who is sent back to it, and never comes for the code. */
+  deaf = false;
   /** Of the last who signed in. */
   private idToken = "";
   private readonly begun = new Map<string, Begun>();
@@ -60,7 +62,7 @@ export class App {
         const back = url.pathname === app.callback;
         if (!back && url.pathname !== "/") return response.writeHead(404).end();
         if (!back) return response.writeHead(302, { location: await app.begin(url) }).end();
-        const said = await app.finish(url.searchParams);
+        const said = app.deaf ? "Gone." : await app.finish(url.searchParams);
         response.writeHead(200, { "content-type": "text/plain" }).end(said);
       } catch (error) {
         response.writeHead(500, { "content-type": "text/plain" }).end(String(error));

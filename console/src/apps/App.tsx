@@ -1,11 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { Answer } from "../api/client.ts";
 import { useOrganization } from "../api/organization.ts";
-import { type Read, useList, useRead } from "../api/read.ts";
+import { type Read, useRead } from "../api/read.ts";
 import { Section, Thing } from "../app/Page.tsx";
 import { CopyAs } from "../kit/CopyAs.tsx";
-import { Loaded } from "../kit/Loaded.tsx";
-import type { AuditEntry } from "../log/Sentence.tsx";
 import { words } from "./App.words.ts";
 import { placeOf } from "./address.ts";
 import { Connect } from "./Connect.tsx";
@@ -15,18 +13,19 @@ import { Ends } from "./Ends.tsx";
 import { FrontCheck } from "./FrontCheck.tsx";
 import { words as frontWords } from "./FrontCheck.words.ts";
 import { Lately } from "./Lately.tsx";
-import { useMade, wasAddedHere, workedHere } from "./made.ts";
+import { useMade } from "./made.ts";
 import { Settings } from "./Settings.tsx";
 import { Stopped } from "./Stopped.tsx";
 import { type Again, isIn, stageOf } from "./stage.ts";
-import { fromLog, lastIn, signInsOf } from "./standing.ts";
 import { Top } from "./Top.tsx";
+import { words as topWords } from "./Top.words.ts";
 import { Try } from "./Try.tsx";
 import { words as tryWords } from "./Try.words.ts";
 import { useAsText } from "./use-as-text.ts";
 import { useUsers } from "./use-users.ts";
 import { useWatch } from "./use-watch.ts";
 import { Who } from "./Who.tsx";
+import { inASentence } from "./when.ts";
 import "./apps.css";
 
 type AppInFull = Answer<"get", "/apps/{app}">;
@@ -66,29 +65,17 @@ export default function App({ id }: { id: string }) {
   );
 }
 
-/** With its front check, when it has one, and with the log, for who may read it. */
-const Page = ({ read, app }: { read: Read<AppInFull>; app: AppInFull }) => {
-  const organization = useOrganization();
-  return app.oidc.front_check_address === null ? (
-    organization.may("read_audit_log") ? (
-      <Logged read={read} app={app} front={undefined} />
-    ) : (
-      <All read={read} app={app} front={undefined} log={undefined} />
-    )
+/** With its front check, when it has one. */
+const Page = ({ read, app }: { read: Read<AppInFull>; app: AppInFull }) =>
+  app.oidc.front_check_address === null ? (
+    <All read={read} app={app} front={undefined} />
   ) : (
     <Fronted read={read} app={app} />
   );
-};
 
-const Fronted = ({ read, app }: { read: Read<AppInFull>; app: AppInFull }) => {
-  const organization = useOrganization();
-  const front = useRead("/apps/{app}/front-check", { app: app.id });
-  return organization.may("read_audit_log") ? (
-    <Logged read={read} app={app} front={front} />
-  ) : (
-    <All read={read} app={app} front={front} log={undefined} />
-  );
-};
+const Fronted = ({ read, app }: { read: Read<AppInFull>; app: AppInFull }) => (
+  <All read={read} app={app} front={useRead("/apps/{app}/front-check", { app: app.id })} />
+);
 
 interface Parts {
   read: Read<AppInFull>;
@@ -96,22 +83,7 @@ interface Parts {
   front: Read<Check> | undefined;
 }
 
-const Logged = (parts: Parts) => {
-  const log = useList("/audit-log", {}, { about: parts.app.id }, 50);
-  const { load } = log;
-  // Waited for, since it decides how the page stands. When it does not come, the rest still does,
-  // and "What happened lately" says what is wrong.
-  if (load.state === "loading") {
-    return (
-      <Loaded of={load} what={words.lately}>
-        {() => null}
-      </Loaded>
-    );
-  }
-  return <All {...parts} log={load.state === "ready" ? load.value : undefined} />;
-};
-
-const All = ({ read, app, front, log }: Parts & { log: readonly AuditEntry[] | undefined }) => {
+const All = ({ read, app, front }: Parts) => {
   const organization = useOrganization();
   const users = useUsers(app.id);
   const secret = useMade(app.id, "secret");
@@ -124,21 +96,11 @@ const All = ({ read, app, front, log }: Parts & { log: readonly AuditEntry[] | u
   const watch = useWatch(app.id);
   const asText = useAsText(app, front);
 
-  const said = signInsOf(app);
-  const signIns = said ?? (log === undefined ? undefined : fromLog(log));
-  const last = log === undefined ? undefined : lastIn(log);
-  const added = wasAddedHere(app.id);
+  const signIns = app.sign_ins ?? undefined;
   const through = watch.gotIn !== undefined || (watch.seen !== undefined && isIn(watch.seen));
-  const worked =
-    through || (said?.ever_worked ?? (last !== undefined || signIns?.state === "works"));
-  useEffect(() => {
-    if (worked) workedHere(app.id);
-  }, [worked, app.id]);
-  // Said for certain, or not taken for so: the program's word, or that it was added just now here.
-  const neverWorked =
-    said?.ever_worked === undefined ? added && !worked : said.ever_worked === false;
   /** Whether a try of the reader's own may be put as the next question of setting it up. */
-  const mayAsk = neverWorked && front === undefined && users?.others === 0;
+  const mayAsk =
+    signIns?.ever_worked === false && !through && front === undefined && users?.others === 0;
   const stage = stageOf({
     enabled: app.enabled,
     nowhere: app.notes.some((note) => note.code === "no_redirect_address"),
@@ -146,8 +108,6 @@ const All = ({ read, app, front, log }: Parts & { log: readonly AuditEntry[] | u
     gotIn: watch.gotIn,
     again,
     signIns,
-    worked,
-    added,
   });
   const address = addressOf(app);
   const may = organization.may("manage_apps");
@@ -219,7 +179,7 @@ const All = ({ read, app, front, log }: Parts & { log: readonly AuditEntry[] | u
         <FrontCheck read={front} title={app.title} users={users} />
       )}
       {/* Where the top of the page waits for a try, it is not watched here as well. */}
-      {(stage.is === "works" || stage.is === "unknown") && tried}
+      {["works", "changed", "doubtful", "unknown"].includes(stage.is) && tried}
     </Connection>
   );
   const parts: Record<string, React.ReactNode> = {
@@ -229,15 +189,20 @@ const All = ({ read, app, front, log }: Parts & { log: readonly AuditEntry[] | u
       <Section key="try" title={numbered("try", tryWords.title)}>
         {tried}
         {/* Not at the top, and nothing to do: anybody can send this to an app nobody got into. */}
-        {signIns?.state === "stopped" && signIns.reference !== null && (
-          <Stopped
-            key={signIns.reference}
-            reference={signIns.reference}
-            since={signIns.stopped_since}
-            onType={onType}
-            onMended={onMended}
-          />
-        )}
+        {signIns?.state === "stopped" &&
+          (signIns.reference === null ? (
+            <p className="soft">{topWords.unfinished(app.title)}</p>
+          ) : (
+            <Stopped
+              key={signIns.reference}
+              summary={tryWords.stopped(
+                signIns.stopped_since === null ? "" : ` ${inASentence(signIns.stopped_since)}`,
+              )}
+              reference={signIns.reference}
+              onType={onType}
+              onMended={onMended}
+            />
+          ))}
       </Section>
     ),
   };
@@ -251,10 +216,7 @@ const All = ({ read, app, front, log }: Parts & { log: readonly AuditEntry[] | u
           read={read}
           app={app}
           stage={stage}
-          added={added}
-          last={last}
           address={address}
-          first={!worked}
           ask={mayAsk}
           watching={watch.watching}
           onOpen={onOpen}

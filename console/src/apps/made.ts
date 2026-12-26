@@ -58,14 +58,3 @@ export const useMade = (app: string, what: Made) => {
   const known = useSyncExternalStore(subscribe, () => localStorage.getItem(name) as Known | null);
   return { value, known: known ?? undefined };
 };
-
-/** The apps that were added on this page as it is now: nobody had got into them then. */
-const added = new Set<string>();
-export const addedHere = (app: string): void => {
-  added.add(app);
-};
-export const wasAddedHere = (app: string): boolean => added.has(app);
-/** Once somebody got in, it is never again asked about as a new one. */
-export const workedHere = (app: string): void => {
-  added.delete(app);
-};

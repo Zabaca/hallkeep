@@ -10,10 +10,10 @@ import { ready } from "../lib/load.ts";
 import { Explained, type Explanation, offers } from "./Explained.tsx";
 import { heldTo } from "./held-to.ts";
 import { Open } from "./Open.tsx";
+import { Stopped } from "./Stopped.tsx";
 import type { Stage } from "./stage.ts";
-import type { Happening } from "./standing.ts";
 import { words } from "./Top.words.ts";
-import { inASentence } from "./when.ts";
+import { inASentence, theDate } from "./when.ts";
 
 type AppInFull = Answer<"get", "/apps/{app}">;
 
@@ -21,8 +21,6 @@ interface Parts {
   app: AppInFull;
   /** Where it is opened. */
   address: string | undefined;
-  /** Whether nobody has ever got in, as far as is known. */
-  first: boolean;
   /** Whether the reader is waiting to be sent here by the app. */
   watching: boolean;
   /** Whether what the page watched may be put as a question of setting it up. */
@@ -49,16 +47,10 @@ const Says = ({ mark, children }: { mark?: "ok" | "bad" | undefined; children: s
 export const Top = ({
   read,
   stage,
-  added,
-  last,
   ...parts
 }: Parts & {
   read: Read<AppInFull>;
   stage: Stage;
-  /** Whether it was added here just now. */
-  added: boolean;
-  /** Who it last let in. */
-  last: Happening | undefined;
 }) => {
   const api = useApi();
   const organization = useOrganization();
@@ -103,7 +95,7 @@ export const Top = ({
       case "nowhere":
         return <Says mark="bad">{words.nowhere(app.title)}</Says>;
       case "new":
-        return <Says>{added ? words.added(app.title) : words.untried(app.title)}</Says>;
+        return <Says>{stage.tried ? words.untried(app.title) : words.added(app.title)}</Says>;
       case "stuck":
         return "seen" in stage ? (
           <Stuck of={stage.seen} {...parts} />
@@ -142,12 +134,35 @@ export const Top = ({
           </div>
         );
       case "works":
-        return <Works app={app} just={stage.just} at={stage.at} last={last} />;
+        return <Works app={app} just={stage.just} at={stage.at} />;
+      case "changed":
+        return (
+          <div className="stack-tight">
+            <Says>{words.changed(organization.title, theDate(stage.since))}</Says>
+            <Reopen label={words.open(app.title)} {...parts} quiet />
+          </div>
+        );
+      case "doubtful":
+        return (
+          <div className="stack-tight">
+            <Says>{words.doubtful(stage.times, inASentence(stage.since))}</Says>
+            {stage.reference !== null && (
+              <Stopped
+                key={stage.reference}
+                summary={words.asks}
+                reference={stage.reference}
+                onType={parts.onType}
+                onMended={parts.onMended}
+              />
+            )}
+            <Reopen label={words.open(app.title)} {...parts} />
+          </div>
+        );
       case "unknown":
         return (
           <div className="stack-tight">
-            <Says>{words.unknown(app.title)}</Says>
-            <Reopen label={words.open(app.title)} {...parts} />
+            <Says>{words.lately}</Says>
+            <Reopen label={words.open(app.title)} {...parts} quiet />
           </div>
         );
     }
@@ -159,8 +174,14 @@ export const Top = ({
   );
 };
 
-const Reopen = ({ label, address, onOpen }: Parts & { label: string }) => (
-  <Open address={address} label={label} waits onPress={onOpen} />
+/** `quiet` where nothing waits for the reader. */
+const Reopen = ({
+  label,
+  quiet = false,
+  address,
+  onOpen,
+}: Parts & { label: string; quiet?: boolean }) => (
+  <Open address={address} label={label} waits={!quiet} onPress={onOpen} />
 );
 
 /** It stopped, on a try that the page watched: why, and what mends it. */
@@ -183,11 +204,7 @@ const ByReference = ({
       {(one) => (
         // Nobody watched this one being sent, so it is told the careful way and asks nothing.
         <div className="stack-tight">
-          <Says mark="bad">
-            {parts.first || since === null
-              ? words.never
-              : (one.compared === null ? words.stopped : words.refused)(inASentence(since))}
-          </Says>
+          <Says mark="bad">{words.stopped(since === null ? undefined : inASentence(since))}</Says>
           <Explained of={one} onMended={parts.onMended} onType={parts.onType} />
           {!offers(one) && <Reopen label={words.openAgain(parts.app.title)} {...parts} />}
         </div>
@@ -196,19 +213,7 @@ const ByReference = ({
   );
 };
 
-const Works = ({
-  app,
-  just,
-  at,
-  last,
-}: {
-  app: AppInFull;
-  just: boolean;
-  at: string | null;
-  last: Happening | undefined;
-}) => {
-  const { caller } = useOrganization();
-  const who = last?.actor.id === caller.id ? words.you : (last?.actor.name ?? undefined);
+const Works = ({ app, just, at }: { app: AppInFull; just: boolean; at: string | null }) => {
   const when = at === null ? undefined : inASentence(at);
   return (
     <div>
@@ -216,10 +221,19 @@ const Works = ({
       {just ? (
         <p>{words.justNow(app.title)}</p>
       ) : (
-        when !== undefined && (
-          <p>{who === undefined ? words.lastAt(when) : words.last(who, when)}</p>
-        )
+        when !== undefined && <Last app={app.id} when={when} />
       )}
     </div>
   );
+};
+
+/** When somebody last got in, and who, which the log says. */
+const Last = ({ app, when }: { app: string; when: string }) => {
+  const { caller } = useOrganization();
+  const asked = { about: app, kind: "app_opened" as const, limit: 1 };
+  const { load } = useRead("/audit-log", {}, asked);
+  if (load.state === "loading") return null;
+  const actor = load.state === "ready" ? load.value.items[0]?.actor : undefined;
+  const who = actor?.id === caller.id ? words.you : (actor?.name ?? undefined);
+  return <p>{who === undefined ? words.lastAt(when) : words.last(who, when)}</p>;
 };

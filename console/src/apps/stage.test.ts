@@ -1,31 +1,38 @@
 import { describe, expect, test } from "bun:test";
-import { type Explanation, stageOf } from "./stage.ts";
-import type { SignIns } from "./standing.ts";
+import { type Explanation, type SignIns, stageOf } from "./stage.ts";
 
 const said = (state: SignIns["state"], more: Partial<SignIns> = {}): SignIns => ({
   state,
+  ever_worked: true,
   last_at: null,
   reference: null,
   stopped_since: null,
+  why: null,
+  why_since: null,
+  unfinished: null,
   ...more,
 });
+
+const never = { ever_worked: false };
 
 const page = {
   enabled: true,
   nowhere: false,
   seen: undefined,
   again: undefined,
-  signIns: said("never_tried"),
-  worked: false,
-  added: false,
+  signIns: said("never_tried", never),
 };
+
+const AT = "2027-01-10T09:30:00Z";
 
 const seen = (outcome: "opened" | "stopped", fetched: "done" | "not_reached") =>
   ({
     outcome,
-    at: "2027-01-10T09:30:00Z",
+    at: AT,
     steps: [{ step: "fetched", state: fetched, detail: "" }],
   }) as unknown as Explanation;
+
+const of = (signIns: SignIns) => stageOf({ ...page, signIns });
 
 describe("what a page of an app leads with", () => {
   test("off and nowhere come before all else", () => {
@@ -37,7 +44,7 @@ describe("what a page of an app leads with", () => {
     const stopped = { ...page, signIns: said("works"), seen: seen("stopped", "not_reached") };
     expect(stageOf(stopped).is).toBe("stuck");
     const through = { ...page, signIns: said("stopped"), seen: seen("opened", "done") };
-    expect(stageOf(through)).toEqual({ is: "works", just: true, at: "2027-01-10T09:30:00Z" });
+    expect(stageOf(through)).toEqual({ is: "works", just: true, at: AT });
     // Sent back, and the app has not come yet.
     expect(stageOf({ ...page, seen: seen("opened", "not_reached") }).is).toBe("new");
   });
@@ -47,23 +54,39 @@ describe("what a page of an app leads with", () => {
     expect(stageOf(after)).toEqual({ is: "again", after: { mended: true } });
   });
 
-  test("what the API says of it", () => {
-    const worked = { ...page, worked: true };
-    expect(stageOf({ ...worked, signIns: said("works") }).is).toBe("works");
-    expect(stageOf({ ...worked, signIns: said("stopped", { reference: "A" }) }).is).toBe("stuck");
-    expect(stageOf({ ...worked, signIns: said("stopped") }).is).toBe("unfinished");
-    expect(stageOf(page).is).toBe("new");
+  test("what the API says of an app that worked", () => {
+    expect(of(said("works", { last_at: AT }))).toEqual({ is: "works", just: false, at: AT });
+    // Something stopped beside it says nothing against it.
+    expect(of(said("works", { reference: "A" })).is).toBe("works");
+    expect(of(said("stopped", { reference: "A", stopped_since: AT }))).toEqual({
+      is: "stuck",
+      reference: "A",
+      since: AT,
+    });
+    expect(of(said("stopped")).is).toBe("unfinished");
   });
 
   test("a request in the name of an app that nobody got into does not lead its page", () => {
-    expect(stageOf({ ...page, signIns: said("stopped", { reference: "A" }) }).is).toBe("new");
-    expect(stageOf({ ...page, signIns: said("stopped") }).is).toBe("new");
+    expect(of(said("never_tried", never))).toEqual({ is: "new", tried: false });
+    expect(of(said("stopped", { ...never, reference: "A" }))).toEqual({ is: "new", tried: true });
+    expect(of(said("stopped", never))).toEqual({ is: "new", tried: true });
+    expect(of(said("not_known", { ...never, why: "changed", why_since: AT })).is).toBe("new");
   });
 
-  test("changed and never in is still being set up, and changed after it worked is not", () => {
-    expect(stageOf({ ...page, signIns: said("not_known") }).is).toBe("new");
-    expect(stageOf({ ...page, signIns: said("not_known"), worked: true }).is).toBe("unknown");
+  test("why it is not known", () => {
+    expect(of(said("not_known", { why: "changed", why_since: AT }))).toEqual({
+      is: "changed",
+      since: AT,
+    });
+    const lost = { why: "unfinished" as const, why_since: AT, unfinished: 3, reference: "A" };
+    expect(of(said("not_known", lost))).toEqual({
+      is: "doubtful",
+      times: 3,
+      since: AT,
+      reference: "A",
+    });
+    expect(of(said("not_known", { why: "long_ago" })).is).toBe("unknown");
+    expect(of(said("not_known")).is).toBe("unknown");
     expect(stageOf({ ...page, signIns: undefined }).is).toBe("unknown");
-    expect(stageOf({ ...page, signIns: undefined, added: true }).is).toBe("new");
   });
 });
