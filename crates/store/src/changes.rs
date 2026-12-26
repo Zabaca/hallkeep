@@ -225,7 +225,9 @@ async fn every_change(when: When) -> Vec<Done> {
 }
 
 /// Someone with a stolen key can fill the line, and does not stay in by it. So whatever takes
-/// something away goes through [`Store::take_away`], and nothing else does.
+/// something away goes through [`Store::take_away`], and nothing else does. But for joining: whoever is
+/// signed out by that does not belong there yet, so they cannot fill that line, and an invitation alone
+/// lets nobody go before the others.
 #[tokio::test]
 async fn what_takes_something_away_goes_past_a_full_line() {
     // Which these are is said by what each of them writes down.
@@ -249,7 +251,7 @@ async fn what_takes_something_away_goes_past_a_full_line() {
     let done = every_change(When::FullLine).await;
     assert_eq!(done.len(), known.len());
     for (change, known) in done.iter().zip(&known) {
-        let expected = if known.noted.took_away() {
+        let expected = if known.noted.took_away() && change.name != "join" {
             Ok(())
         } else {
             Err(Error::Busy)
