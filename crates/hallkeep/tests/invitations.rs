@@ -345,7 +345,7 @@ async fn whoever_signs_in_already_is_told_before_they_make_a_passkey() {
     assert_eq!(made.status, 201, "{}", made.body);
     let until = made.json()["expires_at"].as_str().unwrap().to_owned();
     let until = OffsetDateTime::parse(&until, &Rfc3339).unwrap();
-    let until = format!("It works until {}.", hallkeep_core::day_and_time(until));
+    let until = format!(" works until {}.", hallkeep_core::day_and_time(until));
     let link = link_in_letter(&mail, 2).await;
     let mut browser = server.browser();
     let page = browser.get(&link).await;

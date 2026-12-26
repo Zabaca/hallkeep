@@ -169,6 +169,12 @@ struct JoinPage {
     is_new: bool,
 }
 
+impl JoinPage {
+    fn until(&self) -> String {
+        day_and_time(self.invited.expires_at)
+    }
+}
+
 /// What stops working, before it does.
 #[derive(Template)]
 #[template(path = "join_stops.html")]

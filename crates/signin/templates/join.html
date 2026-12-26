@@ -3,7 +3,7 @@
 {% block title %}Join {{ invited.to }}{% endblock %}
 {% block question %}Join {{ invited.to }} as {{ name }}?{% endblock %}
 {% block more %}<p class="lede">This invitation is for <b class="address">{{ invited.address }}</b>.{% if code_is_enough %} Whoever reads its mail can get into {{ invited.to }} as you.{% endif %}</p>{% endblock %}
-{% block note %}You have not joined yet. Not for you? Close this page.{% endblock %}
+{% block note %}You have not joined yet. Not for you? Close this page. The invitation works until {{ self.until() }}.{% endblock %}
 {% block answer %}
 {% if is_new %}<p class="note" role="alert"><b>Something here is new</b>You have not joined yet, and nothing was changed. Look at the list again.</p>
 {% endif %}{% if makes_passkey %}<form data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/invitation/{{ link }}" data-form="{{ frame.form }}" novalidate>

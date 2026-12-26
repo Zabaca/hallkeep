@@ -171,14 +171,14 @@ Its own commits begin with 80d7af0, the merge of `13-people` at abe4567 into d97
   | Somebody new | the invitation | 82 | 80 |
   | Somebody whose address was another's | which of the two they are | 101 | 71 |
   | | "I am new here" | 143 | 88 |
-  | A member with one address joins a second organization | the page that joins, 1 row | 219 | 59 |
+  | A member with one address joins a second organization | the page that joins, 1 row | 219 | 69 |
   | | what stops working | none | 25 |
   | | their apps, with two addresses to show | 158 | 63 |
-  | The same, invited at the address that they have | the page that joins, no rows | 79 | 31 |
-  | Three other addresses, and a password typed just before | the page that joins, 3 rows | 261 | 76 |
+  | The same, invited at the address that they have | the page that joins, no rows | 79 | 41 |
+  | Three other addresses, and a password typed just before | the page that joins, 3 rows | 261 | 86 |
   | | what stops working, all of it, with a passkey to make | 212 | 61 |
 
-  On the page that joins it is eight words more where somebody is signed in on another device, six where another passkey is a row, and ten where a code by mail is enough. Those two of what stops working are counted from the text, not walked again.
+  On the page that joins it is eight words more where somebody is signed in on another device, six where another passkey is a row, and ten where a code by mail is enough. Ten of all of them say until when the invitation works, which 13 has on both of its pages: they came with the join with main. They, and those two of what stops working, are counted from the text, not walked again.
 
 - *Grafana 13.4.1 and an address that went over:* it refuses the new person with "User sync failed" until an admin there has removed the old one, and then lets them in. The same run shows it, and `examples/grafana/README.md` says it.
 - Grafana in containers, by `scripts/test-containers grafana.spec.ts` on a Mac: the owner of another organization is invited, joins, shows the address by a code, and Grafana has that address. *Not run on Linux,* where the test finds the machine at the gateway of the network.
