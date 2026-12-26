@@ -121,7 +121,9 @@ Measured through each proxy with everything on one busy laptop in Docker, 1,000 
 | Traefik | 0.9 ms | 4.6 ms | 6.0 ms | 10.4 ms | 1,482 |
 | Envoy | 0.9 ms | 4.4 ms | 6.8 ms | 9.5 ms | 1,642 |
 
-Times are medians. A page with 50 pictures asks 51 times. Pictures and styles that are no secret can come from another host that has no front check.
+Times are medians. Since then each request also reads how long the person was away. Measured before and after that on a busier machine, twice each, the question without a proxy took 3.8 to 4.0 ms and then 4.1 to 4.8, and with 16 at a time 17 to 19 ms and then 20 to 23.
+
+A page with 50 pictures asks 51 times. Pictures and styles that are no secret can come from another host that has no front check.
 
 ## Good to know
 

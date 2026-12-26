@@ -18,3 +18,44 @@
 ## Done when
 
 The five hours from above end in a sign-in and not in the app, over two copies of the program. A thousand requests of one person in a minute cost one write. The operator takes a host from one organization and the other registers it, and the old one's key opens nothing.
+
+## Result
+
+Built 2026-12-25. Whoever was away for longer than the rules allow signs in again before an app behind a front check opens. A host can be freed on the server for the organization it belongs to. The front check's address can no longer be lost. Migration `0017`.
+
+**For the tickets that build on it**
+
+| Ticket | What it needs to know |
+|---|---|
+| Any that lets people on where each request is seen | Ask with `decide_while_there`, and note the person with `note_there` only after they were let through. `decide_again` stays for apps that renew on their own |
+| 16 | `oidc.redirect_addresses` holds what people wrote and never the front check's address, which is refused there. `front_check_address` is shown beside it and cannot be set. The list may be left out of a new app |
+| 22 | `oidc.front_check_address` and the note `no_redirect_address` have no place on the app's page yet, as the other addresses have none |
+| 45 | A host that was freed is anyone's until someone registers it. Proof by DNS would close that gap |
+
+**Measured**
+
+| | |
+|---|---|
+| A thousand requests of one person, 50 at once, over two copies of the program | One write in the whole database, but for the program's own jobs and keys |
+| 100 that all saw the same last sign of someone, over two stores | One write, and none waits for a session that something else holds |
+| The question without a proxy, before and after, each twice, in containers (load 21 to 55) | One at a time 3.8 and 4.0 ms, then 4.1 and 4.8. 16 at once 17.0 and 19.2 ms, then 20.3 and 23.3: 813 and 872 a second, then 763 and 674 |
+
+The four real proxies pass their 40 tests with this. The test for one write and the ones for the idle limit were broken by hand, and failed.
+
+**Decided here**
+
+- *The rules are those of the organization that the person came through,* and not also the app owner's. That is what Hallkeep itself goes by. With the stricter of the two, someone would be sent to sign in and straight back, without end. ADR 0007 says it.
+- *All that was proven is held against the rules, and not only the time away.* Otherwise someone who comes back after hours and signs in by a way that only a lighter organization accepts would find the stricter one's app open again.
+- *The limit is kept to within a minute, on the strict side.* With a limit of one minute it is noted every 30 seconds.
+- *A page that asks by itself keeps its person there.* The description of the API, the command's help and the guide say so where the limit is set, and that `longest_hours` ends it.
+- *When noting fails, the person is let through.* They may have to sign in earlier, and nobody gets more than the rules give.
+- *`hallkeep free-host HOST` changes nothing until the organization is named* with `--from`, since the app is closed to everyone from then on. It says first whose it is. The log has a kind of its own, `host_freed`.
+- *The migration takes the front check's address out of every list,* and the address follows from the host. So an app that had lost it works again, and none has to be named.
+- *An app can be added without a redirect address,* for a front check. The answer says that nobody can sign in until there is one or the other. Without a front check the list cannot be emptied.
+- *The app's own host no longer counts as an origin for requests from a browser* because of its front check, only because of its list. Nothing there asks from a browser.
+
+**Left**
+
+- An open WebSocket counts when it opens and not after, so someone who only works through one seems to be away.
+- While copies of an older version still run beside the new one, those send nobody back to an app behind a front check: the address is gone from the list they read.
+- The console has no page for the rules or for the front check.
