@@ -76,7 +76,7 @@ const TAKEN: Told = Told {
     status: StatusCode::CONFLICT,
     code: "address_taken",
     title: "This address belongs to someone else here",
-    detail: "Your code was right, but somebody has shown before that this address is theirs. Ask an admin of your organization to look at it.",
+    detail: "Your code was right, but somebody has shown before that this address is theirs. Was that you? Then sign in as you did that time. If not, ask an admin of your organization to show another address of yours.",
 };
 
 const NO_MAIL: Told = Told {

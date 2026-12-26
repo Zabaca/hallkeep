@@ -41,19 +41,24 @@ fn hidden(page: &Page, name: &str) -> String {
     after.split_once('"').unwrap().0.to_owned()
 }
 
-/// The boxes of a page by which someone says what is theirs: the name and the value of each, and the
-/// address, for one that has an address.
-fn boxes(page: &Page) -> Vec<(String, String, String)> {
+/// What a page asks about: the name of each box by which someone says that it is theirs, and what it is.
+fn boxes(page: &Page) -> Vec<(String, String)> {
     let mut all = Vec::new();
     for one in page.body.split("<input type=\"checkbox\" name=\"").skip(1) {
-        let (name, rest) = one.split_once("\" value=\"").unwrap();
-        let (value, rest) = rest.split_once('"').unwrap();
-        let (label, _) = rest.split_once("</label>").unwrap();
-        let address = label.split_once("<b class=\"address\">");
-        let address = address.map_or("", |(_, after)| after.split_once('<').unwrap().0);
-        all.push((name.to_owned(), value.to_owned(), address.to_owned()));
+        let (name, rest) = one.split_once('"').unwrap();
+        let (_, what) = rest.split_once("<b class=\"address\">").unwrap();
+        let what = what.split_once("</b>").unwrap().0;
+        all.push((name.to_owned(), what.to_owned()));
     }
     all
+}
+
+/// The names of the fields that a page sends without being asked, but for its form and its session.
+fn sent_along(page: &Page) -> Vec<String> {
+    let hidden = page.body.split("<input type=\"hidden\" name=\"").skip(1);
+    let named = hidden.filter_map(|one| Some(one.split_once("\" value=\"yes\"")?.0));
+    let named = named.filter(|name| !name.contains('"'));
+    named.map(str::to_owned).collect()
 }
 
 /// Presses the button that joins, on a page that has it, and ticks that all of it is theirs.
@@ -61,17 +66,31 @@ async fn press_join(browser: &mut Browser, link: &str, page: &Page) -> Page {
     press_join_with(browser, link, page, |_| true).await
 }
 
-/// The same, with only the boxes that they tick. The one about what they made has no address.
+/// The same, with only the boxes that they tick, by what they are about. Where a page says what stops
+/// working, they go on.
 async fn press_join_with(
     browser: &mut Browser,
     link: &str,
     page: &Page,
     ticks: impl Fn(&str) -> bool,
 ) -> Page {
+    let mut names = sent_along(page);
+    let boxes = boxes(page).into_iter();
+    names.extend(boxes.filter(|one| ticks(&one.1)).map(|one| one.0));
+    let next = press(browser, link, page, &names).await;
+    let goes_on = sent_along(&next);
+    if next.status != 200 || !goes_on.iter().any(|name| name == "sure") {
+        return next;
+    }
+    assert!(next.body.contains("This stops working"), "{}", next.body);
+    press(browser, link, &next, &goes_on).await
+}
+
+async fn press(browser: &mut Browser, link: &str, page: &Page, names: &[String]) -> Page {
     let (form, session) = (page.form_token(), hidden(page, "session"));
     let mut body = format!("form={form}&session={session}");
-    for (name, value, _) in boxes(page).iter().filter(|one| ticks(&one.2)) {
-        body += &format!("&{name}={value}");
+    for name in names {
+        body += &format!("&{name}=yes");
     }
     browser.submit(&format!("{link}/join"), body).await
 }
@@ -310,10 +329,6 @@ async fn an_app_is_told_what_its_organization_shows() {
     let new = json!({ "address": work, "name": "Work Sam", "groups": ["staff"] });
     let link = invite(&mut owner, new).await;
     let page = browser.get(&link).await;
-    let none = format!(
-        "Its apps will see no address until you have shown that <b class=\"address\">{work}</b> is yours."
-    );
-    assert!(page.body.contains(&none), "{}", page.body);
     assert_eq!(press_join(&mut browser, &link, &page).await.onward(), "/");
 
     let shown = |told: &Value| (told["name"].clone(), told.get("email").cloned());
@@ -353,12 +368,12 @@ async fn an_app_is_told_what_its_organization_shows() {
     let named = owner.patch(&sam, &json!({ "name": "Sam Ito" })).await;
     assert_eq!(named.json()["notes"], json!([]));
 
-    // Whoever has shown it already reads so before they join.
+    // Whoever has shown it already is not asked about it when they are invited with it, only about the other.
     let create = ["organization", "create", "Eastwind", "--owner", work];
     let link = link_in(&run(&server.database, &create).1).unwrap();
     let page = browser.get(&link).await;
-    let sees = format!("Its apps will see your address {work}.");
-    assert!(page.body.contains(&sees), "{}", page.body);
+    let asks: Vec<_> = boxes(&page).into_iter().map(|one| one.1).collect();
+    assert_eq!(asks, [private]);
 }
 
 /// Where an organization takes a password, somebody new can set one in the place of a passkey, if the link
@@ -526,12 +541,13 @@ async fn whoever_has_the_mailbox_of_somebody_who_left_is_somebody_else() {
     let create = ["organization", "create", "Southwind", "--owner", home];
     let link = link_in(&run(&server.database, &create).1).unwrap();
     let page = sam.get(&link).await;
-    let sent = [("session", &*hidden(&page, "session"))];
-    let button = format!("{link}/address");
-    let typed = sam.send_in(&button, &page.form_token(), &sent).await;
+    assert_eq!(press_join(&mut sam, &link, &page).await.onward(), "/");
+    let typed = send_a_code(&mut sam, "/ways-in", home).await;
     let code = digits_in_letter(&mail, 2, home).await;
-    let shown = sam.fill_in(&typed.onward(), &[("code", &code)]).await;
+    let shown = sam.fill_in(&typed, &[("code", &code)]).await;
     assert_eq!(shown.status, 303, "{}", shown.body);
+    let ends = "UPDATE memberships SET ended_at = now() WHERE address = 'home@example.com'";
+    server.database.run(ends).await;
     // Sam leaves. The same address is invited again, and its letters go to Lee.
     let people = owner.get(&format!("{HERE}/people")).await.json();
     let mut people = people["items"].as_array().unwrap().iter();
@@ -663,8 +679,7 @@ async fn digits_in_letter(mail: &TestServer, letters: usize, to: &str) -> String
     panic!("no letter came");
 }
 
-/// Refusal R12: a code by mail shows whose the address is that an organization calls somebody's, before
-/// they join and after.
+/// Refusal R12: a code by mail shows whose the address is that an organization calls somebody's.
 #[tokio::test]
 async fn an_app_is_told_an_address_once_a_code_has_shown_whose_it_is() {
     let mail = TestServer::start(Security::None, Answers::default()).await;
@@ -681,48 +696,29 @@ async fn an_app_is_told_an_address_once_a_code_has_shown_whose_it_is() {
     assert_eq!(new.onward(), "/");
     let link = invite(&mut owner, json!({ "address": work, "groups": ["staff"] })).await;
     let page = browser.get(&link).await;
-    assert!(page.body.contains("First send me a code"), "{}", page.body);
-    let sent = [("session", &*hidden(&page, "session"))];
-    let button = format!("{link}/address");
+    assert_eq!(press_join(&mut browser, &link, &page).await.onward(), "/");
+    assert_eq!(app.opened_by(&mut browser).await.get("email"), None);
+    // Where the apps are, it is said that they are told none, with the way to change that.
+    let page = browser.get("/apps").await;
+    assert!(page.body.contains("Your apps are told no address yet"));
 
-    // Nobody else presses it, and nobody who only finds the browser open.
-    let someone_elses = [("session", "00000000-0000-7000-8000-000000000000")];
-    let refused = browser
-        .send_in(&button, &page.form_token(), &someone_elses)
-        .await;
-    assert_eq!(refused.status, 409);
-    let mut stranger = server.browser();
-    let form = stranger.get(&link).await.form_token();
-    let to = stranger.send_in(&button, &form, &sent).await.onward();
-    assert!(to.starts_with("/sign-in?request="), "{to}");
+    // Nobody presses it who only finds the browser open.
     let old = "UPDATE session_proofs SET proven_at = proven_at - interval '16 minutes'";
     server.database.run(old).await;
-    let to = browser
-        .send_in(&button, &page.form_token(), &sent)
-        .await
-        .onward();
-    assert!(to.starts_with("/sign-in?request="), "{to}");
+    let to = send_a_code(&mut browser, "/apps", work).await;
+    assert!(to.starts_with("/sign-in?"), "{to}");
     server.database.run(&old.replace(" - ", " + ")).await;
     assert_eq!(count(&server, "email_codes").await, "0");
 
-    let to = browser
-        .send_in(&button, &page.form_token(), &sent)
-        .await
-        .onward();
+    let to = send_a_code(&mut browser, "/apps", work).await;
     assert!(to.starts_with("/ways-in/codes/"), "{to}");
     let digits = digits_in_letter(&mail, 1, work).await;
     let typed = [("code", digits.as_str())];
     // Good in the browser that asked, for whoever asked.
     let form = owner.get(&to).await.form_token();
     assert_eq!(owner.send_in(&to, &form, &typed).await.status, 403);
-    let back = browser.fill_in(&to, &typed).await.onward();
-    assert!(back.starts_with("/invitation?request="), "{back}");
-    let page = browser.get(&back).await;
-    let sees = format!("Its apps will see your address {work}.");
-    assert!(page.body.contains(&sees), "{}", page.body);
-    assert!(!page.body.contains("First send me a code"));
-    let joined = press_join(&mut browser, &place_of(&page), &page).await;
-    assert_eq!(joined.onward(), "/");
+    let done = browser.fill_in(&to, &typed).await.onward();
+    assert_eq!(done, "/ways-in?said=address-shown");
     assert_eq!(app.opened_by(&mut browser).await["email"], work);
 
     // An admin shows another. Apps are told none until they have shown that one too.
@@ -902,9 +898,9 @@ async fn an_invitation_says_what_the_organization_asks_for_beside_a_passkey() {
     }
 }
 
-/// The code was right, and they come back to where they were, with what to do.
+/// The code was right, and whoever showed it first keeps it.
 #[tokio::test]
-async fn an_address_that_is_somebody_elses_leads_back_to_the_invitation() {
+async fn an_address_that_is_somebody_elses_does_not_go_over_by_a_code() {
     let mail = TestServer::start(Security::None, Answers::default()).await;
     let server = Server::start_with_mail(mail.port).await;
     let (mut owner, _) = server.set_up().await;
@@ -920,25 +916,14 @@ async fn an_address_that_is_somebody_elses_leads_back_to_the_invitation() {
     server.database.run(taken).await;
     let link = invite(&mut owner, json!({ "address": "KIM@example.com" })).await;
     let page = sam.get(&link).await;
-    let session = [("session", &*hidden(&page, "session"))];
-    let to = sam
-        .send_in(&format!("{link}/address"), &page.form_token(), &session)
-        .await
-        .onward();
+    assert_eq!(press_join(&mut sam, &link, &page).await.onward(), "/");
+    let to = send_a_code(&mut sam, "/ways-in", "KIM@example.com").await;
     let digits = digits_in_letter(&mail, 1, "KIM@example.com").await;
-    let back = sam.fill_in(&to, &[("code", &digits)]).await.onward();
-    assert!(back.starts_with("/invitation?request="), "{back}");
-    let page = sam.get(&back).await;
-    for says in [
-        "Your code was right",
-        "ask whoever invited you",
-        "I am not Sam Ito",
-    ] {
-        assert!(page.body.contains(says), "{says} {}", page.body);
+    let refused = sam.fill_in(&to, &[("code", &digits)]).await;
+    assert_eq!(refused.status, 409);
+    for says in ["This address belongs to someone else here", "Was that you?"] {
+        assert!(refused.body.contains(says), "{says} {}", refused.body);
     }
-    assert!(!page.body.contains("First send me a code"), "{}", page.body);
-    let joined = press_join(&mut sam, &place_of(&page), &page).await;
-    assert_eq!(joined.onward(), "/");
     let whose =
         "SELECT string_agg(p.name, ',') FROM person_emails e JOIN people p ON p.id = e.person_id
         WHERE lower(e.address) = 'kim@example.com' AND e.verified_at IS NOT NULL";
@@ -1047,9 +1032,9 @@ async fn no_admin_gets_into_another_organization_by_the_operators_word() {
     let link = made.json()["link"].as_str().unwrap().to_owned();
     let link = link.strip_prefix(ISSUER).unwrap().to_owned();
     let page = kim.get(&link).await;
-    assert_eq!(boxes(&page)[0].2, "kim.vega@example.com");
+    assert_eq!(boxes(&page)[0].1, "kim.vega@example.com");
     assert_eq!(server.database.value(verified).await, "1");
-    let joined = press_join_with(&mut kim, &link, &page, str::is_empty).await;
+    let joined = press_join_with(&mut kim, &link, &page, |_| false).await;
     assert_eq!(joined.onward(), "/");
     assert_eq!(server.database.value(verified).await, "0");
     for (who, place) in [(&mut owner, "northwind-dental"), (&mut sam, "southwind")] {
@@ -1128,9 +1113,9 @@ async fn no_admin_gets_into_another_organization_by_a_letter_that_they_passed_on
     let (mut sam, link) = joins_by_a_forwarded_letter(&server, &mail, &mut owner).await;
 
     let page = sam.get(&link).await;
-    assert_eq!(boxes(&page)[0].2, "admins-own@example.com");
+    assert_eq!(boxes(&page)[0].1, "admins-own@example.com");
     assert!(!page.body.contains(" checked"), "{}", page.body);
-    let joined = press_join_with(&mut sam, &link, &page, str::is_empty).await;
+    let joined = press_join_with(&mut sam, &link, &page, |_| false).await;
     assert_eq!(joined.onward(), "/");
     let verified = "SELECT count(*) FROM person_emails WHERE verified_at IS NOT NULL
         AND address IN ('admins-own@example.com', 'sam@example.com')";
@@ -1174,49 +1159,139 @@ async fn whoever_got_in_before_does_not_come_along_to_another_organization() {
     let (mut owner, _) = server.set_up().await;
     let (mut sam, link) = joins_by_a_forwarded_letter(&server, &mail, &mut owner).await;
     let before = sam.get(&link).await;
-    assert!(before.body.contains("A passkey, from"), "{}", before.body);
+    let asks = |page: &Page| boxes(page).into_iter().map(|one| one.1).collect::<Vec<_>>();
+    assert_eq!(asks(&before), ["admins-own@example.com"]);
 
     let person = person_with(&mut owner, SAM).await;
     let started = owner.post(&format!("{person}/recovery"), &json!({})).await;
     assert_eq!(started.status, 200, "{}", started.body);
     let back = link_in_letter(&mail, 2).await;
-    let mut thief = server.browser();
+    let (mut thief, mut thiefs) = (server.browser(), Passkey::new());
     let done = thief
-        .make(&back, json!({ "old": "keep" }), &mut Passkey::new())
+        .make(&back, json!({ "old": "keep" }), &mut thiefs)
         .await;
     assert_eq!(done.onward(), "/");
 
     // Also on a page from before, that Sam left open.
     let refused = press_join(&mut sam, &link, &before).await;
     assert_eq!(refused.status, 409);
-    assert!(refused.body.contains("First look at how you sign in"));
-    assert!(refused.body.contains("Go to how I sign in"));
-    let page = sam.get(&link).await;
-    assert!(
-        page.body.contains("2 passkeys, the newest from"),
-        "{}",
-        page.body
-    );
-    let refused = press_join_with(&mut sam, &link, &page, |address| !address.is_empty()).await;
-    assert_eq!(refused.status, 409);
+    assert!(refused.body.contains("Something here is new"));
     assert!(!members(&server).await.contains("southwind Sam Ito"));
+    // That page asks again, with what is new and nothing ticked.
+    assert_eq!(
+        asks(&refused),
+        ["Passkey made in recovery", "admins-own@example.com"]
+    );
+    assert!(!refused.body.contains(" checked"), "{}", refused.body);
 
-    // Sam removes it, and joins.
-    let newest = "SELECT id FROM passkeys ORDER BY created_at DESC LIMIT 1";
-    let newest = server.database.value(newest).await;
-    let form = sam.get("/ways-in").await.form_token();
-    let removed = sam
-        .submit(
-            &format!("/ways-in/passkeys/{newest}/remove"),
-            format!("form={form}"),
-        )
-        .await;
-    removed.onward();
-    let page = sam.get(&link).await;
-    let joined = press_join_with(&mut sam, &link, &page, str::is_empty).await;
+    // Before anything stops working it is said.
+    let none = sent_along(&refused);
+    let stops = press(&mut sam, &link, &refused, &none).await;
+    for says in [
+        "This stops working",
+        "Passkey made in recovery",
+        "Go on",
+        "Back",
+    ] {
+        assert!(stops.body.contains(says), "{says} {}", stops.body);
+    }
+    assert!(!members(&server).await.contains("southwind Sam Ito"));
+    assert_eq!(count(&server, "passkeys").await, "4");
+    let joined = press_join_with(&mut sam, &link, &refused, |_| false).await;
     assert_eq!(joined.onward(), "/");
     assert!(members(&server).await.contains("southwind Sam Ito"));
     assert_eq!(thief.get("/ways-in").await.status, 303);
+    assert_eq!(thief.sign_in("/sign-in", &mut thiefs).await.status, 403);
+}
+
+/// An admin of Northwind who reads Sam's mail there made a passkey as Sam. Then the address went over to
+/// somebody new, or whoever runs the machine took it back, so nothing says any more how they got in. Sam is
+/// asked all the same, before Southwind opens to it.
+#[tokio::test]
+async fn whoever_joins_is_asked_about_every_passkey_also_when_their_address_is_gone() {
+    for goes_over in [true, false] {
+        let mail = TestServer::start(Security::None, Answers::default()).await;
+        let server = Server::start_with_mail(mail.port).await;
+        let (mut owner, _) = server.set_up().await;
+        let create = [
+            "organization",
+            "create",
+            "Southwind",
+            "--owner",
+            "kim@example.com",
+        ];
+        let link = link_in(&run(&server.database, &create).1).unwrap();
+        let mut kim = server.browser();
+        let mut kims = Passkey::new();
+        let new = kim.make(&link, called("Kim Vega"), &mut kims).await;
+        assert_eq!(new.onward(), "/");
+        let rules = "UPDATE organizations SET rules =
+            '{\"methods\": [\"passkey\", \"email_code\"], \"second_step\": false}'
+            WHERE name = 'northwind-dental'";
+        server.database.run(rules).await;
+        let (invitations, body) = (format!("{HERE}/invitations"), json!({ "address": SAM }));
+        assert_eq!(owner.post(&invitations, &body).await.status, 201);
+        let first = link_in_letter(&mail, 1).await;
+        let mut sams = Passkey::new();
+        let new = server
+            .browser()
+            .make(&first, called("Sam Ito"), &mut sams)
+            .await;
+        assert_eq!(new.onward(), "/");
+
+        let (mut thief, mut thiefs) = (server.browser(), Passkey::new());
+        let asked = thief.fill_in("/recover", &[("address", SAM)]).await;
+        asked.onward();
+        let letter = letter_with(&mail, SAM, "/recover/").await;
+        let (_, link) = letter.split_once(ISSUER).unwrap();
+        let link = link.split_whitespace().next().unwrap();
+        let old = json!({ "old": "keep" });
+        thief.make(link, old, &mut thiefs).await.onward();
+
+        if goes_over {
+            let sam = person_with(&mut owner, SAM).await;
+            assert_eq!(owner.delete(&sam).await.status, 200);
+            assert_eq!(owner.post(&invitations, &body).await.status, 201);
+            let again = link_in_letter(&mail, 3).await;
+            assert!(
+                again.starts_with("/invitation/") && again != first,
+                "{again}"
+            );
+            let mut lees = Passkey::new();
+            let new = server
+                .browser()
+                .make(&again, called("Lee Park"), &mut lees)
+                .await;
+            assert_eq!(new.onward(), "/");
+        } else {
+            let (good, said) = run(&server.database, &["vouch", SAM, "--take-back"]);
+            assert!(good, "{said}");
+        }
+        let verified = "SELECT count(*) FROM person_emails e JOIN people p ON p.id = e.person_id
+            WHERE p.name = 'Sam Ito' AND e.verified_at IS NOT NULL";
+        assert_eq!(server.database.value(verified).await, "0");
+
+        // Kim hands Sam a link.
+        let new = json!({ "address": "home@example.com", "send": false });
+        let made = kim
+            .post("/api/v1/organizations/southwind/invitations", &new)
+            .await;
+        let link = made.json()["link"].as_str().unwrap().to_owned();
+        let link = link.strip_prefix(ISSUER).unwrap();
+        let mut sam = server.browser();
+        assert_eq!(sam.sign_in("/sign-in", &mut sams).await.status, 200);
+        let page = sam.get(link).await;
+        assert_eq!(boxes(&page)[0].1, "Passkey made in recovery");
+        assert_eq!(boxes(&page).len(), 1);
+        let joined = press_join_with(&mut sam, link, &page, |_| false).await;
+        assert_eq!(joined.onward(), "/");
+        let refused = server.browser().sign_in("/sign-in", &mut thiefs).await;
+        assert_eq!(refused.status, 403);
+        assert_eq!(
+            server.browser().sign_in("/sign-in", &mut sams).await.status,
+            200
+        );
+    }
 }
 
 /// Without a mail server: whoever comes back is offered the way that begins their membership again, and
@@ -1293,6 +1368,16 @@ async fn whoever_comes_back_is_asked_to_be_who_they_were() {
     let (good, said) = run(&server.database, &["vouch", SAM]);
     let from = "It counts now as the address of Sam Ito (northwind-dental), who belongs to no organization";
     assert!(!good && said.contains(from), "{said}");
+    // Whoever was disabled keeps it, as when somebody new is invited, and the operator reads why.
+    let disabled = |at: &str| {
+        let who = "(SELECT person_id FROM person_emails WHERE verified_at IS NOT NULL)";
+        format!("UPDATE people SET disabled_at = {at} WHERE id = {who}")
+    };
+    server.database.run(disabled("now()")).await;
+    let (good, said) = run(&server.database, &vouch);
+    assert!(!good && said.contains("and is disabled"), "{said}");
+    assert!(said.contains("[address_of_somebody_disabled]"), "{said}");
+    server.database.run(disabled("NULL")).await;
     let (good, said) = run(&server.database, &vouch);
     assert!(good, "{said}");
     let told = app.opened_by(&mut browser).await;
@@ -1702,9 +1787,13 @@ async fn whoever_has_no_passkey_makes_one_to_join_where_it_takes_one() {
     let page = browser.get(&link).await;
     assert!(page.body.contains("you have none yet"), "{}", page.body);
     let (form, session) = (page.form_token(), hidden(&page, "session"));
-    // The button without one leads back to the page that asks for it.
-    let to = press_join(&mut browser, &link, &page).await.onward();
-    assert_eq!(to, format!("{link}?none"));
+    // The button without one leads to a page that asks for it.
+    let asks = press_join(&mut browser, &link, &page).await;
+    assert!(
+        asks.body.contains("Make a passkey to join"),
+        "{}",
+        asks.body
+    );
     let sent = json!({ "form": form, "data": { "session": session } });
     let asked = browser.post(&format!("{link}/start"), &sent).await;
     assert_eq!(asked.status, 200, "{}", asked.body);
@@ -1741,28 +1830,25 @@ async fn whoever_keeps_no_address_makes_a_passkey_to_join() {
     assert_eq!(new.onward(), "/");
 
     let page = sam.get(&other).await;
-    assert!(page.body.contains("If you tick none"), "{}", page.body);
-    assert!(page.body.contains("A password, from"), "{}", page.body);
-    let to = press_join_with(&mut sam, &other, &page, str::is_empty).await;
-    let to = to.onward();
-    assert_eq!(to, format!("{other}?none"));
-    let page = sam.get(&to).await;
-    assert!(
-        page.body.contains("Make a passkey and join"),
-        "{}",
-        page.body
-    );
-    let [(made, at, _)] = &boxes(&page)[..] else {
-        panic!("{}", page.body)
-    };
+    // They have just typed the password, so it is not asked about.
+    let asks: Vec<_> = boxes(&page).into_iter().map(|one| one.1).collect();
+    assert_eq!(asks, [SAM]);
+    let page = press_join_with(&mut sam, &other, &page, |_| false).await;
+    for says in ["This stops working", SAM, "Make a passkey and join"] {
+        assert!(page.body.contains(says), "{says} {}", page.body);
+    }
+    assert!(!page.body.contains("Go on"), "{}", page.body);
     let (form, session) = (page.form_token(), hidden(&page, "session"));
     let data = json!({ "session": session });
     let sent = json!({ "form": form, "data": data });
     let refused = sam.post(&format!("{other}/start"), &sent).await;
     assert_eq!(refused.status, 409);
-    assert_eq!(refused.json()["code"], "own_means_unsaid");
+    assert_eq!(refused.json()["code"], "own_means_unseen");
     let mut passkey = Passkey::new();
-    let data = json!({ "session": session, (made): at });
+    let mut data = json!({ "session": session });
+    for name in sent_along(&page) {
+        data[name] = json!("yes");
+    }
     assert_eq!(sam.make(&other, data, &mut passkey).await.onward(), "/");
     let verified = "SELECT count(*) FROM person_emails WHERE verified_at IS NOT NULL";
     assert_eq!(server.database.value(verified).await, "0");

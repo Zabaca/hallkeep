@@ -310,10 +310,6 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         ]),
     ),
     (
-        "signin \"/invitation/{link}/address\"",
-        Ok(&[|they| they.presses("address")]),
-    ),
-    (
         "signin \"/invitation/{link}/start\"",
         Ok(&[|they| {
             let link = token(TokenKind::Invitation);

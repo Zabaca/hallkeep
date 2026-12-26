@@ -123,37 +123,72 @@ test("somebody new joins with a password where no passkey counts", async ({
   await expect(sams).toHaveURL(`${hallkeep.address}/apps`);
 });
 
-test("whoever says that no address is theirs alone makes a passkey to join", async ({
+/** Somebody who has another passkey, a password and an address, and is invited elsewhere. */
+async function withMore(hallkeep: Hallkeep): Promise<string> {
+  const db = hallkeep.database;
+  hallkeep.run("vouch", "robin@example.com", "--yes");
+  const made = hallkeep.run("organization", "create", "Southwind", "--owner", "work@example.com");
+  await db`INSERT INTO passkeys (id, person_id, passkey_domain, credential_id, credential, name, last_used_at)
+    SELECT gen_random_uuid(), person_id, passkey_domain, 'another', '{}', 'Office laptop', now()
+    FROM passkeys`;
+  await db`INSERT INTO passwords (person_id, hash, changed_at)
+    SELECT DISTINCT person_id, 'none', now() - interval '1 day' FROM passkeys`;
+  return linkIn(made);
+}
+
+test("whoever joins ticks what is theirs, and reads what stops working", async ({
   hallkeep,
   device: _,
   page,
 }) => {
   await setUp(hallkeep, page);
   const db = hallkeep.database;
-  hallkeep.run("vouch", "robin@example.com", "--yes");
-  const made = hallkeep.run("organization", "create", "Southwind", "--owner", "work@example.com");
-  await db`INSERT INTO passwords (person_id, hash, changed_at)
-    SELECT person_id, 'none', now() - interval '1 day' FROM passkeys`;
+  await page.goto(await withMore(hallkeep));
+  // The passkey that they have just made is not among them.
+  await expect(page.getByRole("checkbox")).toHaveCount(3);
+  const laptop = page.getByRole("checkbox", { name: /^Office laptop/ });
+  const password = page.getByRole("checkbox", { name: /^The password/ });
+  const address = page.getByRole("checkbox", { name: /^robin@example.com/ });
+  for (const box of [laptop, password, address]) await expect(box).not.toBeChecked();
+  await password.check();
+  await page.getByRole("button", { name: "Join as Robin Vega" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("This stops working");
+  await expect(page.getByRole("listitem")).toHaveCount(2);
+  // They forgot one, and go back.
+  await page.getByRole("link", { name: "Back" }).click();
+  await password.check();
+  await address.check();
+  await page.getByRole("button", { name: "Join as Robin Vega" }).click();
+  await expect(page.getByRole("listitem")).toHaveCount(1);
+  await expect(page.getByRole("listitem")).toContainText("Office laptop");
+  await page.getByRole("button", { name: "Go on" }).click();
+  await expect(page).toHaveURL(new RegExp(`^${hallkeep.address}/console`));
+  const [left] = await db`SELECT (SELECT count(*)::int FROM passkeys) AS passkeys,
+    (SELECT count(*)::int FROM passwords) AS passwords,
+    (SELECT count(verified_at)::int FROM person_emails) AS addresses`;
+  expect(left).toEqual({ passkeys: 1, passwords: 1, addresses: 1 });
+});
+
+test("whoever is left with nothing makes a passkey to join", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await setUp(hallkeep, page);
+  const db = hallkeep.database;
+  const link = await withMore(hallkeep);
   await db`UPDATE organizations SET rules = ${db.json({ methods: ["passkey", "password"], second_step: false })}`;
   await db`DELETE FROM passkeys`;
-  await page.goto(linkIn(made));
-  const theirs = page.getByRole("checkbox", { name: /^robin@example.com/ });
-  const myself = page.getByRole("checkbox", { name: /myself/ });
-  await expect(theirs).not.toBeChecked();
-  // The browser says that the box about what they made is missing.
+  await page.goto(link);
   await page.getByRole("button", { name: "Join as Robin Vega" }).click();
-  expect(await myself.evaluate((box: HTMLInputElement) => box.validity.valueMissing)).toBe(true);
-  await myself.check();
-  await page.getByRole("button", { name: "Join as Robin Vega" }).click();
-  await expect(page.getByText("You ticked no other address")).toBeVisible();
-  await expect(theirs).toHaveCount(0);
-  await page.getByRole("button", { name: "Make a passkey and join" }).click();
-  await expect(page.getByRole("alert")).toContainText("First look at how you sign in");
-  await myself.check();
+  await expect(page.getByText("You need a passkey to get in from then on.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Go on" })).toHaveCount(0);
   await page.getByRole("button", { name: "Make a passkey and join" }).click();
   await expect(page).toHaveURL(new RegExp(`^${hallkeep.address}/console`));
-  const [left] = await db`SELECT count(verified_at)::int AS count FROM person_emails`;
-  expect(left?.count).toBe(0);
+  const [left] = await db`SELECT (SELECT count(*)::int FROM passkeys) AS passkeys,
+    (SELECT count(*)::int FROM passwords) AS passwords,
+    (SELECT count(verified_at)::int FROM person_emails) AS addresses`;
+  expect(left).toEqual({ passkeys: 1, passwords: 0, addresses: 0 });
 });
 
 for (const colorScheme of ["light", "dark"] as const) {
@@ -175,8 +210,12 @@ for (const colorScheme of ["light", "dark"] as const) {
         expect(over, where).toBe(0);
       };
       await setUp(hallkeep, page);
+      await page.goto(await withMore(hallkeep));
+      await fits(page, "for someone who is asked what is theirs");
+      await page.getByRole("button", { name: "Join as Robin Vega" }).click();
+      await fits(page, "what stops working");
       const long = `${"a-very-long-name".repeat(3)}@${"department.".repeat(5)}example.com`;
-      const made = hallkeep.run("organization", "create", "Southwind", "--owner", long);
+      const made = hallkeep.run("organization", "create", "Eastwind", "--owner", long);
       const link = linkIn(made);
       await page.goto(link);
       await page.getByText("I am not Robin Vega").click();
