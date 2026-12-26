@@ -159,7 +159,7 @@ async fn a_code_by_mail_belongs_to_one_browser_and_has_five_tries() {
             None
         );
     }
-    assert_eq!(store.use_code(kept.id, late).await, Ok(false));
+    assert_eq!(store.use_code(kept.id, late).await, Ok(None));
     // None of these was a try. Of fifty at once there are five.
     let five = won(50, |_| {
         let (store, id) = (store.clone(), kept.id);
@@ -179,7 +179,10 @@ async fn a_code_by_mail_is_used_once() {
     keep(store, &kept, now()).await;
     let used = won(50, |_| {
         let (store, id) = (store.clone(), kept.id);
-        async move { store.use_code(id, now()).await }
+        async move {
+            let used = store.use_code(id, now()).await;
+            used.map(|used| used.is_some())
+        }
     });
     assert_eq!(used.await, 1);
     let tried = store
@@ -188,6 +191,73 @@ async fn a_code_by_mail_is_used_once() {
     assert!(tried.unwrap().is_none());
     // And it is not sent any more.
     assert!(store.code_to_send(kept.id, now()).await.unwrap().is_none());
+}
+
+/// The code is locked while it is looked up whose the address is, so whatever takes it back waits.
+#[tokio::test]
+async fn a_code_is_used_up_in_one_piece_with_the_look_whose_it_is() {
+    let fixture = Fixture::create().await;
+    let (store, database) = (&fixture.store, &fixture.database);
+    let kept = code(CodeFor::SignIn, None);
+    keep(store, &kept, now()).await;
+    let mut other = database.superuser().await;
+    let hold = "BEGIN; LOCK TABLE people IN ACCESS EXCLUSIVE MODE";
+    other.execute(hold).await.unwrap();
+    let meanwhile = async {
+        database.until_one_waits().await;
+        let free = "SELECT count(*) FROM (SELECT FROM email_codes FOR UPDATE SKIP LOCKED) c";
+        let free = database.value(free).await;
+        other.execute("COMMIT").await.unwrap();
+        free
+    };
+    let all = database.value("SELECT count(*) FROM email_codes").await;
+    let (used, free) = tokio::join!(store.use_code(kept.id, now()), meanwhile);
+    let whose = used.unwrap().unwrap().whose;
+    assert_eq!(whose.map(|(person, _)| person), Some(fixture.shared));
+    let (all, free) = (all.parse::<u8>().unwrap(), free.parse::<u8>().unwrap());
+    assert_eq!(free + 1, all);
+}
+
+/// An address goes over between the look for whoever has it and the look at what they have. Then it says
+/// nothing of the one before, and they do not come with the number that they have since.
+#[tokio::test]
+async fn an_address_that_goes_over_meanwhile_finds_nobody() {
+    let fixture = Fixture::create().await;
+    let (store, database) = (&fixture.store, &fixture.database);
+    let (first, second) = (fixture.shared.as_uuid(), fixture.a.member.person.as_uuid());
+    for what in ["password", "code"] {
+        let before = format!(
+            "DELETE FROM person_emails WHERE address = '{SHARED}';
+            INSERT INTO person_emails (id, person_id, address, verified_at) VALUES
+                (gen_random_uuid(), '{first}', '{SHARED}', now()),
+                (gen_random_uuid(), '{second}', '{SHARED}', NULL)"
+        );
+        database.run(before).await;
+        assert_eq!(fixture.person_at(SHARED).await, Ok(Some(fixture.shared)));
+        let mut other = database.superuser().await;
+        let hold = "BEGIN; LOCK TABLE people IN ACCESS EXCLUSIVE MODE";
+        other.execute(hold).await.unwrap();
+        let goes_over = async {
+            database.until_one_waits().await;
+            let sql = format!(
+                "UPDATE person_emails SET verified_at = NULL WHERE person_id = '{first}';
+                UPDATE person_emails SET verified_at = now()
+                    WHERE person_id = '{second}' AND address = '{SHARED}';
+                UPDATE people SET means_version = means_version + 1 WHERE id = '{first}'; COMMIT"
+            );
+            other.execute(AssertSqlSafe(sql)).await.unwrap();
+        };
+        if what == "password" {
+            let (kept, ()) = tokio::join!(store.password_of(SHARED), goes_over);
+            let kept = kept.unwrap();
+            assert_eq!((kept.person, kept.hash), (None, None));
+        } else {
+            let (whose, ()) = tokio::join!(store.person_at(SHARED), goes_over);
+            assert_eq!(whose, Ok(None));
+        }
+        let is = fixture.person_at(SHARED).await;
+        assert_eq!(is, Ok(Some(fixture.a.member.person)));
+    }
 }
 
 #[tokio::test]

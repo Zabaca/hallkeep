@@ -10,7 +10,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
     CodeFor, FullySignedIn, JustShown, MailedCode, MeansChange, PersonId, SignInRefusal,
-    SignedInBy, TriedCode, Try,
+    SignedInBy, TriedCode, Try, UsedCode,
 };
 use hallkeep_keys::{SixDigits, code_asked, open_digits, seal_digits};
 use serde::Deserialize;
@@ -81,15 +81,15 @@ impl<S: Storage> App<S> {
         id: Uuid,
         purpose: CodeFor,
         typed: &str,
-    ) -> Result<(Option<TriedCode>, bool), Problem> {
+    ) -> Result<(Option<TriedCode>, Option<UsedCode>), Problem> {
         let now = OffsetDateTime::now_utc();
         let tried = self.storage.try_code(id, here.browser(), purpose, now);
         let Some(tried) = tried.await.map_err(Problem::stored::<S>)? else {
-            return Ok((None, false));
+            return Ok((None, None));
         };
         let digits = open_digits(&self.ring, id, tried.sealed.clone()).map_err(Problem::failed)?;
         if !SixDigits::are(typed, digits.expose()) {
-            return Ok((Some(tried), false));
+            return Ok((Some(tried), None));
         }
         // Of two who type it at once, one is right.
         let used = self.storage.use_code(id, now).await;
@@ -163,16 +163,17 @@ pub async fn typed<S: Storage>(
     let attempt = here.attempt(Try::EmailCode, Some(id.as_bytes()));
     app.may_try(attempt).await?;
     let tried = app.code_is_right(&here, id, CodeFor::SignIn, &typed.code);
-    let (tried, is_right) = tried.await?;
+    let (tried, used) = tried.await?;
     // Looked up also when it was wrong, for the log, so that both take as long.
-    let person = match &tried {
-        Some(tried) => {
+    let person = match (&used, &tried) {
+        (Some(used), _) => used.whose,
+        (None, Some(tried)) => {
             let person = app.storage.person_at(&tried.address).await;
             person.map_err(Problem::stored::<S>)?
         }
-        None => None,
+        (None, None) => None,
     };
-    let Some((person, version)) = person.filter(|_| is_right) else {
+    let Some((person, version)) = person.filter(|_| used.is_some()) else {
         let whose = person.map(|(person, _)| person);
         let reference = app.refused(whose, SignInRefusal::EmailCodeWrong).await?;
         let page = page_of(&here, asked, id, Some(wrong_digits(Some(reference))));
@@ -249,9 +250,9 @@ pub async fn verified<S: Storage>(
     let attempt = here.attempt(Try::EmailCode, Some(id.as_bytes()));
     app.may_try(attempt).await?;
     let tried = app.code_is_right(&here, id, CodeFor::Verify, &typed.code);
-    let (tried, is_right) = tried.await?;
+    let (tried, used) = tried.await?;
     // Someone else can have signed in to this browser since it was asked for.
-    let own = tried.filter(|tried| is_right && tried.person == Some(full.person()));
+    let own = tried.filter(|tried| used.is_some() && tried.person == Some(full.person()));
     let Some(own) = own else {
         let page = verify_page_of(&here, asked, id, Some(wrong_digits(None)));
         return show_as(StatusCode::FORBIDDEN, &page);

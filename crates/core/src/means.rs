@@ -422,6 +422,13 @@ pub struct TriedCode {
     pub sealed: Vec<u8>,
 }
 
+/// A code that was right, and is used up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UsedCode {
+    /// Who had the address that it went to when it was used up.
+    pub whose: Option<(PersonId, MeansVersion)>,
+}
+
 /// A code that is to be sent now.
 #[derive(Clone, PartialEq, Eq)]
 pub struct CodeToSend {
@@ -766,12 +773,13 @@ pub trait Means: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<TriedCode>, Self::Error>> + Send;
 
-    /// Whether the code still counts, once.
+    /// Uses the code up, once. None when it does not count any more. Whoever has the address loses it only
+    /// before that or after it: see [`UsedCode`].
     fn use_code(
         &self,
         id: Uuid,
         now: OffsetDateTime,
-    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Option<UsedCode>, Self::Error>> + Send;
 
     fn own_means(
         &self,

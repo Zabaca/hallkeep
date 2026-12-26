@@ -11,7 +11,7 @@ use hallkeep_core::{
     MOST_LINKS, MailedCode, Means, MeansChange, MeansVersion, MembershipId, Method, NewJob,
     NewMeans, NotAllowed, Opens, OrganizationId, OwnAddress, OwnKey, OwnMeans, OwnPlace,
     Permission, PersonId, RecoverWith, Recovering, RecoveryRow, RequestId, SecondStep, SessionId,
-    SignedInBy, StartedBy, Thing, ToRecover, TriedCode, WaysIn, highest, recovery_needs,
+    SignedInBy, StartedBy, Thing, ToRecover, TriedCode, UsedCode, WaysIn, highest, recovery_needs,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
@@ -38,17 +38,22 @@ impl Means for Store {
         self.system(System::FindPerson, |mut tx| async move {
             let person = tx.person_at(address).await?;
             let mut tx = tx.as_person(person.unwrap_or_else(nobody)).await?;
-            // Both at one moment, and both looked for also when there is nobody.
-            let (hash, version): (Option<String>, Option<i64>) = sqlx::query_as(
+            // All at one moment, and all looked for also when there is nobody. The address can have been
+            // taken back since.
+            let row: (Option<String>, Option<i64>, bool) = sqlx::query_as(
                 "SELECT (SELECT hash FROM passwords WHERE person_id = $1),
-                    (SELECT means_version FROM people WHERE id = $1)",
+                    (SELECT means_version FROM people WHERE id = $1),
+                    EXISTS (SELECT FROM person_emails WHERE person_id = $1
+                        AND verified_at IS NOT NULL AND address_key = lower($2 COLLATE \"C\"))",
             )
             .bind(tx.person())
+            .bind(address)
             .fetch_one(tx.connection())
             .await?;
+            let (hash, version, is_theirs) = row;
             let kept = KeptPassword {
-                person,
-                hash,
+                person: person.filter(|_| is_theirs),
+                hash: hash.filter(|_| is_theirs),
                 version: MeansVersion::from_i64(version.unwrap_or_default()),
             };
             Ok((tx, kept))
@@ -71,22 +76,8 @@ impl Means for Store {
     }
 
     async fn person_at(&self, address: &str) -> Result<Option<(PersonId, MeansVersion)>> {
-        self.system(System::FindPerson, |mut tx| async move {
-            let person = tx.person_at(address).await?;
-            let mut tx = tx.as_person(person.unwrap_or_else(nobody)).await?;
-            // It can have been taken back since, so it is looked at again together with the number.
-            let version: Option<i64> = sqlx::query_scalar(
-                "SELECT means_version FROM people WHERE id = $1 AND EXISTS (
-                    SELECT FROM person_emails WHERE person_id = $1 AND verified_at IS NOT NULL
-                        AND address_key = lower($2 COLLATE \"C\"))",
-            )
-            .bind(tx.person())
-            .bind(address)
-            .fetch_optional(tx.connection())
-            .await?;
-            Ok((tx, person.zip(version.map(MeansVersion::from_i64))))
-        })
-        .await
+        let whose = |tx: Tx<System>| tx.whose_address(address);
+        self.system(System::FindPerson, whose).await
     }
 
     async fn has(&self, person: PersonId) -> Result<Has> {
@@ -322,17 +313,25 @@ impl Means for Store {
         .await
     }
 
-    async fn use_code(&self, id: Uuid, now: OffsetDateTime) -> Result<bool> {
+    async fn use_code(&self, id: Uuid, now: OffsetDateTime) -> Result<Option<UsedCode>> {
         self.system(System::SignIn, |mut tx| async move {
-            let used = sqlx::query(
+            let address: Option<String> = sqlx::query_scalar(
                 "UPDATE email_codes SET used_at = $2
-                WHERE id = $1 AND used_at IS NULL AND expires_at > $2",
+                WHERE id = $1 AND used_at IS NULL AND expires_at > $2
+                RETURNING address::text",
             )
             .bind(id)
             .bind(now)
-            .execute(tx.connection())
+            .fetch_optional(tx.connection())
             .await?;
-            Ok((tx, used.rows_affected() == 1))
+            let Some(address) = address else {
+                return Ok((tx.as_person(nobody()).await?, None));
+            };
+            // Whatever takes the address back uses up its codes, and waits for this one. So it is not
+            // somebody else's yet, who has not typed it.
+            let tx = tx.enter(System::FindPerson).await?;
+            let (tx, whose) = tx.whose_address(&address).await?;
+            Ok((tx, Some(UsedCode { whose })))
         })
         .await
     }
@@ -776,6 +775,26 @@ impl Tx<System> {
         .fetch_optional(self.connection())
         .await?;
         Ok(person.map(PersonId::from_uuid))
+    }
+
+    /// The same with their number, for whoever shows that they read what is sent there.
+    async fn whose_address(
+        mut self,
+        address: &str,
+    ) -> Result<(Tx<AsPerson>, Option<(PersonId, MeansVersion)>)> {
+        let person = self.person_at(address).await?;
+        let mut tx = self.as_person(person.unwrap_or_else(nobody)).await?;
+        // It can have been taken back since, so it is looked at again together with the number.
+        let version: Option<i64> = sqlx::query_scalar(
+            "SELECT means_version FROM people WHERE id = $1 AND EXISTS (
+                SELECT FROM person_emails WHERE person_id = $1 AND verified_at IS NOT NULL
+                    AND address_key = lower($2 COLLATE \"C\"))",
+        )
+        .bind(tx.person())
+        .bind(address)
+        .fetch_optional(tx.connection())
+        .await?;
+        Ok((tx, person.zip(version.map(MeansVersion::from_i64))))
     }
 }
 
@@ -1297,7 +1316,8 @@ impl Tx<AsPerson> {
         Ok(counts.fetch_one(self.connection()).await?)
     }
 
-    /// For whatever takes away or replaces something that they sign in with, behind [`hold`].
+    /// For whatever takes away or replaces something that they sign in with, behind [`hold`]. What a later
+    /// version adds to that has to raise it too, from its first copy on: a copy of an older one does not.
     async fn next_means_version(&mut self) -> Result<()> {
         sqlx::query("UPDATE people SET means_version = means_version + 1 WHERE id = $1")
             .bind(self.person())

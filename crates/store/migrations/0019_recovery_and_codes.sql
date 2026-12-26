@@ -30,6 +30,9 @@ ALTER TABLE people ADD COLUMN recovered_at timestamptz;
 -- How many times something that they sign in with was taken away or replaced. What was shown before the
 -- last of them begins no session: it may have been shown with what is gone. It is a number and no time,
 -- because whoever reads a clock can wait after that for whoever is taking something away.
+--
+-- While copies of two versions run, one that does not know the number neither compares nor raises it. So a
+-- later version with a new way to take something away raises it from its first copy on, or runs alone.
 ALTER TABLE people ADD COLUMN means_version bigint NOT NULL DEFAULT 0;
 -- As it was when the first step was shown.
 ALTER TABLE first_steps ADD COLUMN means_version bigint NOT NULL DEFAULT 0;

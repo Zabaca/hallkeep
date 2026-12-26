@@ -1535,10 +1535,10 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 mod tests {
     use hallkeep_core::Means;
     use hallkeep_core::{
-        Changed, Decision, Doing, Job, Jobs, JustShown, LETTERS_IN_A_DAY, Letter, Mailing,
-        Management, MeansChange, MeansVersion, Met, NewJob, NewKey, Organizations, Proven,
-        SecondStep, Sessions, SignIns, SignedInBy, Whose, Work, decide_access,
-        decide_fully_signed_in, decide_inside, decide_key,
+        Changed, CodeFor, Decision, Doing, Job, Jobs, JustShown, LETTERS_IN_A_DAY, Letter,
+        MailedCode, Mailing, Management, MeansChange, MeansVersion, Met, NewJob, NewKey,
+        Organizations, Proven, SecondStep, Sessions, SignInRefusal, SignIns, SignedInBy, Whose,
+        Work, decide_access, decide_fully_signed_in, decide_inside, decide_key,
     };
     use sqlx::{AssertSqlSafe, Executor};
     use std::sync::Arc;
@@ -3564,6 +3564,53 @@ mod tests {
         disabled("NULL").await;
         let vouched = store.vouch("robin@example.com", Some("org-a"), true, now());
         assert!(matches!(vouched.await, Ok(Vouched::Now(_, Some(_)))));
+    }
+
+    /// Whoever typed the code read the mailbox while the address was the first one's. A moment later it is
+    /// the second one's, whom they are not.
+    #[tokio::test]
+    async fn a_code_that_was_typed_before_an_address_goes_over_signs_nobody_in() {
+        let fixture = Fixture::create().await;
+        let store = &fixture.store;
+        let (first, second) = (fixture.b.member.person, fixture.a.member.person);
+        let at = "robin@example.com";
+        let prepare = format!(
+            "UPDATE memberships SET ended_at = now() WHERE person_id = '{0}';
+            INSERT INTO person_emails (id, person_id, address, verified_at, given) VALUES
+                (uuidv7(), '{0}', '{at}', now(), true), (uuidv7(), '{1}', '{at}', NULL, true)",
+            first.as_uuid(),
+            second.as_uuid()
+        );
+        fixture.database.run(prepare).await;
+        let (id, browser) = (Uuid::now_v7(), [1; 32]);
+        let code = MailedCode {
+            id,
+            browser,
+            address: at.to_owned(),
+            purpose: CodeFor::SignIn,
+            person: None,
+            sealed: vec![1],
+        };
+        let job = NewJob {
+            id: JobId::new(),
+            whose: Whose::Nobody,
+            app: None,
+            key: id.to_string(),
+            work: Work::SendCode { code: id },
+            sealed: None,
+        };
+        store.keep_code(&code, &job, now()).await.unwrap();
+        let tried = store.try_code(id, browser, CodeFor::SignIn, now()).await;
+        assert!(tried.unwrap().is_some());
+        let used = store.use_code(id, now()).await.unwrap().unwrap();
+        let vouched = store.vouch(at, Some("org-a"), true, now()).await;
+        assert!(matches!(vouched, Ok(Vouched::Now(_, Some(_)))));
+        assert_eq!(fixture.person_at(at).await, Ok(Some(second)));
+        let (who, version) = used.whose.unwrap();
+        assert_eq!(who, first);
+        let by = JustShown::new(SignedInBy::EmailCode, version);
+        let late = store.start_session(who, by, hash(5), now()).await;
+        assert_eq!(late, Ok(Err(SignInRefusal::EmailCodeWrong)));
     }
 
     /// Somebody new joins with a password only by a letter that shows whose the address is.
