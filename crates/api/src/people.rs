@@ -2,9 +2,7 @@
 //! that has the same person knows them by another one (ADR 0002).
 
 use axum::http::Method;
-use hallkeep_core::{
-    GroupId, Member, MemberFilter, MembershipId, Permission, Thing, Words, mail_address,
-};
+use hallkeep_core::{GroupId, Member, MemberFilter, MembershipId, Permission, Thing};
 use serde::Serialize;
 use time::OffsetDateTime;
 use utoipa::ToSchema;
@@ -147,15 +145,7 @@ pub fn one(person: Member) -> Answer {
 async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let mut query = std::mem::take(&mut call.query);
     let page = page(&mut query, MembershipId::from_uuid);
-    // An address is found however its domain is written.
-    let search = search(&mut query).map(|Words(words)| {
-        let words = words.into_iter();
-        Words(
-            words
-                .map(|word| mail_address(&word).unwrap_or(word))
-                .collect(),
-        )
-    });
+    let search = search(&mut query);
     let address = query.may("address", rules::mail_address);
     let group = query.may("group", |value| a_reference(value, GroupId::from_uuid));
     let ended = query.may("ended", |value| match value.as_str() {

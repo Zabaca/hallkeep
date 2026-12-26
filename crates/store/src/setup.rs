@@ -5,6 +5,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use hallkeep_core::mail_address;
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::postgres::{PgArguments, PgConnectOptions, PgPoolOptions, PgRow};
 use sqlx::query::QueryAs;
@@ -37,6 +38,9 @@ const SETUP_IDLE: Duration = Duration::from_secs(30);
 /// How long a connection of the pool may take to answer before it is given up. One that hangs says
 /// nothing, and the library would wait for it as long as the network does.
 pub(crate) const ANSWER_WAIT: Duration = Duration::from_secs(2);
+
+/// The migration from which on an address is in plain letters alone.
+const PLAIN_ADDRESSES: i64 = 20;
 
 fn migrations() -> Migrator {
     let mut migrations = sqlx::migrate!();
@@ -95,6 +99,13 @@ pub enum SetupError {
     )]
     Migration { reason: String },
     #[error(
+        "This database has email addresses with a letter of another alphabet, by which one can look like somebody else's. Hallkeep keeps them in plain letters alone, so it did not start, and nothing was changed. Write each of these anew as a superuser of the database, and then start Hallkeep again. Where it says ADDRESS, only you can know which one it should be.{changes}"
+    )]
+    AddressesNotPlain {
+        /// A statement for each.
+        changes: String,
+    },
+    #[error(
         "The database went away during setup. Start Hallkeep again: what was done is kept, and the rest is done then."
     )]
     Interrupted,
@@ -114,6 +125,7 @@ impl SetupError {
             Self::Locked => "database_locked",
             Self::NewerSchema => "database_schema_newer",
             Self::Migration { .. } => "database_migration_failed",
+            Self::AddressesNotPlain { .. } => "database_addresses_not_plain",
             Self::Interrupted => "database_interrupted",
         }
     }
@@ -594,6 +606,12 @@ async fn bring_up_to_date(
         .execute("CREATE SCHEMA IF NOT EXISTS hallkeep")
         .await
         .map_err(refused)?;
+    if !done.iter().any(|(version, _)| *version == PLAIN_ADDRESSES) {
+        let changes = addresses_to_change(connection).await.map_err(refused)?;
+        if !changes.is_empty() {
+            return Err(SetupError::AddressesNotPlain { changes });
+        }
+    }
     migrations
         .run(&mut *connection)
         .await
@@ -607,6 +625,63 @@ async fn bring_up_to_date(
         })?;
     give_rights(connection, role).await.map_err(refused)?;
     Ok(wanted.len().saturating_sub(done.len()))
+}
+
+/// What to say to the database so that it holds no address that [`PLAIN_ADDRESSES`] refuses. It is told at
+/// most so many at once, and the next start tells the others.
+async fn addresses_to_change(connection: &mut PgConnection) -> Result<String, sqlx::Error> {
+    const TOLD: usize = 20;
+    let mut tx = connection.begin().await?;
+    let columns: Vec<(String, String)> = sqlx::query_as(
+        "SELECT quote_ident(c.relname), quote_ident(a.attname)
+        FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+        WHERE a.atttypid = to_regtype('hallkeep.address') AND c.relkind = 'r' AND NOT a.attisdropped
+        ORDER BY c.relname, a.attname",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut changes = Vec::new();
+    for (table, column) in columns {
+        // Whoever owns the tables sees no row of theirs until then. It is taken back below.
+        let unforced = format!("ALTER TABLE hallkeep.{table} NO FORCE ROW LEVEL SECURITY");
+        tx.execute(AssertSqlSafe(unforced)).await?;
+        let found: Vec<(String,)> = sqlx::query_as(AssertSqlSafe(format!(
+            "SELECT DISTINCT {column}::text FROM hallkeep.{table}
+            WHERE octet_length({column}) <> length({column}) ORDER BY 1 LIMIT {TOLD}"
+        )))
+        .fetch_all(&mut *tx)
+        .await?;
+        changes.extend(found.iter().map(|(address,)| {
+            let plain = mail_address(address).unwrap_or_else(|_| "ADDRESS".to_owned());
+            format!(
+                "\n  UPDATE hallkeep.{table} SET {column} = {} WHERE {column} = {};",
+                in_plain_sql(&plain),
+                in_plain_sql(address)
+            )
+        }));
+    }
+    tx.rollback().await?;
+    changes.truncate(TOLD);
+    Ok(changes.concat())
+}
+
+/// A text for a statement, in which each letter of another alphabet is a number. So it can be told from the
+/// plain one that it looks like, and be typed.
+fn in_plain_sql(text: &str) -> String {
+    let mut quoted = String::new();
+    for letter in text.chars() {
+        match letter {
+            '\'' => quoted.push_str("''"),
+            '\\' => quoted.push_str("\\\\"),
+            ' '..='~' => quoted.push(letter),
+            _ => quoted.push_str(&format!("\\+{:06X}", u32::from(letter))),
+        }
+    }
+    if quoted.contains('\\') {
+        format!("U&'{quoted}'")
+    } else {
+        format!("'{quoted}'")
+    }
 }
 
 async fn migrations_done(
@@ -1081,6 +1156,61 @@ mod tests {
         database
             .run("UPDATE organizations SET rules = '{}' WHERE name <> 'd'")
             .await;
+    }
+
+    #[test]
+    fn a_text_for_a_statement_ends_where_it_should() {
+        for (text, quoted) in [
+            ("o'neil@example.com", "'o''neil@example.com'"),
+            (r"a\b", r"U&'a\\b'"),
+            ("\u{1f600}' ~", r"U&'\+01F600'' ~'"),
+            ("\u{1b}[0m", r"U&'\+00001B[0m'"),
+        ] {
+            assert_eq!(in_plain_sql(text), quoted);
+        }
+    }
+
+    /// What to do is said so that it can be done as it stands, by whoever is no superuser in the program.
+    #[tokio::test]
+    async fn an_address_from_before_that_is_not_plain_is_named_with_what_to_do() {
+        let login = TestLogin::create("").await;
+        let database = TestDatabase::create_for(&login).await;
+        let url = database.url_as(&login);
+        migrate_before(PLAIN_ADDRESSES, &url).await;
+        let rows = "SET search_path = hallkeep;
+            INSERT INTO people (id, name) VALUES (md5('sam')::uuid, 'Sam');
+            INSERT INTO organizations (id, name, title) VALUES (md5('org')::uuid, 'org', 'Org');
+            INSERT INTO person_emails (id, person_id, address) VALUES
+                (gen_random_uuid(), md5('sam')::uuid, 'sam@example.com'),
+                (gen_random_uuid(), md5('sam')::uuid, 'o''neil@\u{435}xample.com');
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                VALUES (gen_random_uuid(), md5('org')::uuid, md5('sam')::uuid, 'Sam', 's\u{430}m@example.com')";
+        superuser(&database, rows.to_owned()).await;
+        let error = open(&url).await.err().unwrap();
+        assert_eq!(error.code(), "database_addresses_not_plain");
+        let said = error.to_string();
+        assert!(said.is_ascii(), "{said}");
+        let statements: Vec<_> = said.lines().skip(1).map(str::trim).collect();
+        assert_eq!(
+            statements,
+            [
+                r"UPDATE hallkeep.memberships SET address = 'ADDRESS' WHERE address = U&'s\+000430m@example.com';",
+                r"UPDATE hallkeep.person_emails SET address = 'o''neil@xn--xample-2of.com' WHERE address = U&'o''neil@\+000435xample.com';",
+            ]
+        );
+        // Nothing was changed, and the walls stand.
+        let done = "SELECT max(version) FROM _sqlx_migrations";
+        assert_eq!(database.value(done).await, "19");
+        assert_eq!(forced(&database).await.len(), walled(&database).await);
+
+        let known = statements
+            .join(" ")
+            .replace("'ADDRESS'", "'sam@example.com'");
+        superuser(&database, known).await;
+        open(&url).await.unwrap();
+        let kept = "SELECT string_agg(address, ' ' ORDER BY address) FROM person_emails";
+        let expected = "o'neil@xn--xample-2of.com sam@example.com";
+        assert_eq!(database.value(kept).await, expected);
     }
 
     /// Someone replaced an app's list of redirect addresses, and what its front check needs was in it.

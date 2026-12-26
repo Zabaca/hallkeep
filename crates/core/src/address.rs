@@ -69,6 +69,15 @@ pub fn mail_address(sent: &str) -> Result<String, NoAddress> {
     Ok(address)
 }
 
+/// A part of an address that somebody looks for, as it stands in one. What is no part of any stays as it is.
+pub fn plain_part(typed: &str) -> String {
+    let plain = match typed.rsplit_once('@') {
+        Some((name, at)) => plain_domain(at).map(|at| format!("{name}@{at}")),
+        None => plain_domain(typed),
+    };
+    plain.unwrap_or_else(|| typed.to_owned())
+}
+
 fn plain_domain(sent: &str) -> Option<String> {
     // What is written as a number in an address of a website is nothing here.
     if sent.contains('%') {
@@ -77,8 +86,13 @@ fn plain_domain(sent: &str) -> Option<String> {
     let Ok(Host::Domain(domain)) = Host::parse(sent) else {
         return None;
     };
-    let is_plain = |letter: char| letter.is_ascii_alphanumeric() || matches!(letter, '-' | '_');
-    let fits = |part: &str| (1..=63).contains(&part.len()) && part.chars().all(is_plain);
+    let is_plain = |letter: char| letter.is_ascii_alphanumeric() || letter == '-';
+    let fits = |part: &str| {
+        (1..=63).contains(&part.len())
+            && part.chars().all(is_plain)
+            && !part.starts_with('-')
+            && !part.ends_with('-')
+    };
     domain.split('.').all(fits).then_some(domain)
 }
 
@@ -157,6 +171,9 @@ mod tests {
             "robin@exa,mple.com",
             "robin@%65xample.com",
             "robin@xn--a.example",
+            "robin@-a.example",
+            "robin@a-.example",
+            "robin@my_host.example",
             &format!("robin@{}.example", "a".repeat(64)),
             &format!("{}@example.com", "a".repeat(65)),
         ] {
@@ -191,6 +208,21 @@ mod tests {
         ] {
             assert_eq!(mail_address(typed).as_deref(), Ok(kept), "{typed:?}");
             assert_eq!(mail_address(kept).as_deref(), Ok(kept));
+        }
+    }
+
+    #[test]
+    fn a_part_of_an_address_is_looked_for_as_it_is_kept() {
+        for (typed, kept) in [
+            ("m\u{fc}ller.example", "xn--mller-kva.example"),
+            ("M\u{dc}LLER", "xn--mller-kva"),
+            ("@m\u{fc}ller.example", "@xn--mller-kva.example"),
+            ("bin@m\u{fc}ller", "bin@xn--mller-kva"),
+            ("robin", "robin"),
+            ("robin@", "robin@"),
+            ("robin@example.", "robin@example."),
+        ] {
+            assert_eq!(plain_part(typed), kept);
         }
     }
 

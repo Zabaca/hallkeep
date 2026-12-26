@@ -139,6 +139,9 @@ async fn in_the_api_an_address_never_looks_like_another() {
         ("address", SHOUTED),
         ("search", TYPED),
         ("search", "robin"),
+        ("search", "m\u{fc}ller.example"),
+        ("search", "Robin @M\u{dc}LLER"),
+        ("search", "xn--mller"),
     ] {
         let list = owner.get(&asked(&people, what, typed)).await.json();
         assert_eq!(list["items"][0]["address"], KEPT, "{typed} {list}");
@@ -146,6 +149,19 @@ async fn in_the_api_an_address_never_looks_like_another() {
 
     let id = owner.get(&people).await.json()["items"][0]["id"].clone();
     let robin = format!("{people}/{}", id.as_str().unwrap());
+    // A name is no address, and is found as it is.
+    let named = owner
+        .patch(&robin, &json!({ "name": "Zo\u{eb} Vega" }))
+        .await;
+    assert_eq!(named.status, 200, "{}", named.body);
+    for (typed, found) in [
+        ("zo\u{eb}", 1),
+        ("zo\u{eb} m\u{fc}ller", 1),
+        ("m\u{fc}nster", 0),
+    ] {
+        let list = owner.get(&asked(&people, "search", typed)).await.json();
+        assert_eq!(list["items"].as_array().unwrap().len(), found, "{typed}");
+    }
     let changed = owner.patch(&robin, &json!({ "address": LIKE_SAMS })).await;
     assert_eq!(changed.json()["address"], NOT_SAMS, "{}", changed.body);
     let mail = json!({ "address": NOT_PLAIN });
@@ -164,7 +180,7 @@ async fn in_the_api_an_address_never_looks_like_another() {
             refused.body
         );
     }
-    let written = "SELECT count(*) FROM audit_log WHERE details::text ~ '[^[:ascii:]]'";
+    let written = "SELECT count(*) FROM audit_log WHERE details::text ~ '@[^\" ]*[^[:ascii:]]'";
     assert_eq!(place.value(written).await, "0");
 }
 
