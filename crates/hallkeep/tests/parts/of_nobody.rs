@@ -7,6 +7,8 @@ pub const PART: Part = Part {
 POST   /api/v1/organizations/{organization}/people/{person}/recovery      start_recovery
 ",
     held: 1,
+    // The admin who makes all changes is also the person whom the route names.
+    left: &["own_recovery"],
     entries: &[
         ("tries_refused", r#"{ "what": "app_secret", "count": 40 }"#),
         (
