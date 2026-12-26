@@ -2073,6 +2073,11 @@ async fn a_test_sign_in_shows_what_the_app_would_be_told_and_makes_nothing() {
     }
     assert!(!page.body.contains("href=\"https://wiki"));
     assert_eq!(everything(&world.server).await, before);
+    // Its styles are those of this version, which a browser keeps.
+    let mut parts = page.body.split('"');
+    let styles = parts.find(|part| part.starts_with("/assets/")).unwrap();
+    let styles = world.server.browser().get(styles).await;
+    assert!(styles.header("cache-control").contains("immutable"));
 
     // What it shows is what the app gets once they come.
     let told = world.helper.explain(ROBIN);
@@ -2082,6 +2087,7 @@ async fn a_test_sign_in_shows_what_the_app_would_be_told_and_makes_nothing() {
     let before = everything(&world.server).await;
     let page = world.tries(&mut browser, &link).await;
     assert!(page.body.contains("Wiki opens for you"));
+    assert!(!page.body.contains("is made when you first sign in"));
     for name in ["sub", "auth_time", "acr", "amr", "organization"] {
         let value = match &id_token[name] {
             Value::String(text) => text.clone(),
