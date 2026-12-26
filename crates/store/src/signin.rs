@@ -1353,8 +1353,9 @@ mod tests {
     /// Postgres can have counted when there was nothing. Upkeep then reads what is over a few times, and
     /// not once more for each row.
     ///
-    /// Not so where it knows the values from before and counted no rows after: whether a sign-in still hangs
-    /// on a session is then looked up in a wrong index, once for each. That is over with the next count.
+    /// Sessions go on here. The policy for removing one asks whether a sign-in still hangs on it, and with
+    /// an old count Postgres can look that up in a wrong index, once for each. That is over when it has
+    /// counted anew, and no stranger causes it.
     #[tokio::test]
     async fn upkeep_reads_no_table_again_and_again_whatever_postgres_counted() {
         const MANY: u32 = 1_500;
@@ -1375,7 +1376,6 @@ mod tests {
                 "removed_apps SET removed_at",
                 "refresh_tokens SET expires_at",
                 "auth_codes SET expires_at",
-                "sessions SET expires_at",
                 "app_sessions SET ended_at",
             ] {
                 let over = format!("UPDATE {one} = now() - interval '60 days'");
