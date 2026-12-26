@@ -83,6 +83,8 @@ codes! {
     ApprovalNotFound "approval_not_found" NOT_FOUND "There is no such approval here",
     // 18
     SignInNotFound "sign_in_not_found" NOT_FOUND "There is no such sign-in here",
+    // 34
+    DepartureNotFound "departure_not_found" NOT_FOUND "There is no report on them",
 
     // What was sent.
     ContentTypeWrong "content_type_wrong" UNSUPPORTED_MEDIA_TYPE "The body has to be JSON",

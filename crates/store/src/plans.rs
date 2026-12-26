@@ -109,7 +109,7 @@ impl Plans for Store {
             }
             tx.word.plan = Some(id);
             tx.expects_many_rows().await?;
-            let (marks, made) = (planned.marks, planned.made);
+            let (marks, named, made) = (planned.marks, planned.named, planned.made);
             let mut work = Work::new(by, &judged, &was, now);
             let steps = tx.own_role_last(by, planned.steps).await?;
             let first = steps.iter().position(takes_ways).unwrap_or(steps.len());
@@ -123,6 +123,7 @@ impl Plans for Store {
                 }
             }
             tx.save_marks(&wanted, &marks).await?;
+            tx.save_named(&wanted, &named).await?;
             let event = Event::PlanApplied {
                 plan: id,
                 file: wanted.file,
@@ -173,7 +174,7 @@ async fn apart<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'sta
     done.unwrap_or_else(|_| Err(broken("panic")))
 }
 
-fn broken(state: &str) -> Error {
+pub(crate) fn broken(state: &str) -> Error {
     Error::Refused {
         state: state.to_owned(),
     }
@@ -837,6 +838,32 @@ impl Tx<InOrganization> {
         .bind(&wanted.file)
         .bind(&kinds)
         .bind(&ids)
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// Whom this file names from now on.
+    async fn save_named(&mut self, wanted: &Wanted, named: &BTreeSet<MembershipId>) -> Result<()> {
+        let named: Vec<Uuid> = named.iter().map(|one| one.as_uuid()).collect();
+        sqlx::query(
+            "DELETE FROM named_in_files WHERE organization_id = $1 AND (file = $3
+                OR file = $2 AND NOT EXISTS (
+                    SELECT FROM unnest($4::uuid[]) AS named (id) WHERE id = membership_id))",
+        )
+        .bind(self.organization())
+        .bind(&wanted.file)
+        .bind(&wanted.takes_over)
+        .bind(&named)
+        .execute(self.connection())
+        .await?;
+        sqlx::query(
+            "INSERT INTO named_in_files (organization_id, file, membership_id)
+            SELECT $1, $2, id FROM unnest($3::uuid[]) AS named (id) ON CONFLICT DO NOTHING",
+        )
+        .bind(self.organization())
+        .bind(&wanted.file)
+        .bind(&named)
         .execute(self.connection())
         .await?;
         Ok(())

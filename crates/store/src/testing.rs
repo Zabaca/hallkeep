@@ -39,11 +39,12 @@ pub async fn keys_after_ending(
     membership: MembershipId,
 ) -> Result<Vec<KeyLowered>> {
     let now = OffsetDateTime::now_utc();
-    store
+    let departure = store
         .take_away(by, Permission::ManagePeople, |tx, taking| async move {
             tx.end_membership(&taking, by, membership, now).await
         })
-        .await
+        .await?;
+    Ok(departure.keys)
 }
 
 /// Takes one turn after another until there is none left, and gives them all. Where a broken line lets

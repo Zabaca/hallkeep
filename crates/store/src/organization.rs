@@ -1204,7 +1204,7 @@ impl Tx<InOrganization> {
 
     /// What was given of these apps to these people, by who and which app. Asked once for all of them:
     /// asked for each person in turn, a page of 5000 people took longer than a list may take.
-    async fn grants_of(
+    pub(crate) async fn grants_of(
         &mut self,
         people: &[Uuid],
         apps: &[Uuid],

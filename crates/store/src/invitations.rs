@@ -6,12 +6,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use hallkeep_core::{
     Accepted, Acting, Actor, Event, Failure, FullySignedIn, GroupId, INVITATION_LASTS, Invitation,
     InvitationFailure, InvitationFilter, InvitationId, InvitationState, Invitations, Invited,
-    InvitedAs, JobId, Keeps, KeyId, KeyLowered, LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute,
-    Member, MemberChange, MembershipId, Mention, Named, NewInvitation, NewLink, NewMeans,
-    NewPasskey, NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE,
-    OWN_SERVER_GONE, Once, Opens, OrganizationId, Page, Permission, PersonId, Place, ProofRow,
-    Role, SENT_AGAIN_AFTER, Sending, SessionId, Thing, Through, ToJoin, highest, may_invite,
-    still_invites, within_makers,
+    InvitedAs, JobId, Keeps, KeyId, LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute, Member,
+    MemberChange, MembershipId, Mention, Named, NewInvitation, NewLink, NewMeans, NewPasskey,
+    NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE, OWN_SERVER_GONE, Once,
+    Opens, OrganizationId, Page, Permission, PersonId, Place, ProofRow, Role, SENT_AGAIN_AFTER,
+    Sending, SessionId, Thing, Through, ToJoin, highest, may_invite, still_invites, within_makers,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -200,35 +199,6 @@ impl Invitations for Store {
             tx.record(by.actor(), &event).await?;
             let is = tx.person_here(id).await?;
             Ok((tx, is))
-        })
-        .await
-    }
-
-    async fn end_membership(
-        &self,
-        by: &Acting,
-        id: MembershipId,
-        now: OffsetDateTime,
-    ) -> Result<(Member, Vec<KeyLowered>)> {
-        self.take_away(by, Permission::ManagePeople, |mut tx, taking| async move {
-            tx.person_now(id).await?;
-            let was = tx.person_here(id).await?;
-            // One who may not is refused by this.
-            let (mut tx, keys, ended) = tx.end_membership(&taking, by, id, now).await?;
-            // They could come back at once by one that waited for them under this address.
-            let open = InvitationFilter {
-                state: Some(hallkeep_core::InvitationKind::Open),
-                address: Some(was.address),
-            };
-            let first = Page {
-                after: None,
-                limit: 100,
-            };
-            for one in tx.invitations(&open, first, now).await?.items {
-                tx.end_one(by, &one, now).await?;
-            }
-            let is = tx.person_here(id).await?;
-            Ok((tx, (is, keys), ended))
         })
         .await
     }
@@ -612,7 +582,7 @@ impl Store {
 }
 
 impl Tx<InOrganization> {
-    async fn invitations(
+    pub(crate) async fn invitations(
         &mut self,
         filter: &InvitationFilter,
         page: Page<InvitationId>,
@@ -1010,7 +980,12 @@ impl Tx<InOrganization> {
 
     /// Ends one whose link works, or would if whoever invited could still do so. One that is over
     /// already stays as it is.
-    async fn end_one(&mut self, by: &Acting, was: &Invitation, now: OffsetDateTime) -> Result<()> {
+    pub(crate) async fn end_one(
+        &mut self,
+        by: &Acting,
+        was: &Invitation,
+        now: OffsetDateTime,
+    ) -> Result<()> {
         match was.state {
             InvitationState::Accepted(_) => return Err(InvitationFailure::AcceptedAlready.into()),
             InvitationState::Ended(_) | InvitationState::Expired => return Ok(()),
@@ -1527,19 +1502,19 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     let done = store.join(own_link, &full, &keeps, None, now).await;
     walk.did("join", accepted(done)).await;
 
-    let done = store.end_membership(by, member, now).await;
+    let done = hallkeep_core::Departures::end_membership(store, by, member, now).await;
     walk.did("end_membership", done).await;
 }
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::Means;
     use hallkeep_core::{
         Changed, CodeFor, Decision, Doing, Job, Jobs, JustShown, LETTERS_IN_A_DAY, Letter,
         MailedCode, Mailing, Management, MeansChange, MeansVersion, Met, NewJob, NewKey,
         Organizations, Proven, SecondStep, Sessions, SignInRefusal, SignIns, SignedInBy, Whose,
         Work, decide_access, decide_fully_signed_in, decide_inside, decide_key,
     };
+    use hallkeep_core::{Departures, Means};
     use sqlx::{AssertSqlSafe, Executor};
     use std::sync::Arc;
 
@@ -2389,10 +2364,12 @@ mod tests {
         let known_as = fixture.database.value(&*subject).await;
 
         let ended = store.end_membership(&operator, robin.membership, now());
-        let (was, keys) = ended.await.unwrap();
+        let report = ended.await.unwrap();
+        let was = store.person(&operator, robin.membership).await.unwrap();
         assert!(was.ended_at.is_some());
         assert_eq!((was.roles.len(), was.groups.len()), (0, 0));
-        let keys: Vec<_> = keys
+        let keys: Vec<_> = report
+            .keys
             .iter()
             .map(|key| (&*key.agent.name, key.role))
             .collect();

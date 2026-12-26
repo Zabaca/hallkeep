@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{
-    Acting, Actor, AgentId, Event, KeyId, KeyLowered, MembershipId, Named, NotAllowed,
+    Acting, Actor, AgentId, Departure, Event, KeyId, KeyLowered, MembershipId, Named, NotAllowed,
     OrganizationFailure, Permission, PersonId, Role, RoleChange, Standing, Through, highest,
     within_makers,
 };
@@ -95,18 +95,18 @@ impl Tx<InOrganization> {
     /// Roles, groups and access go too, so that someone who comes back begins with nothing. The
     /// database sees to all of this but the sessions.
     ///
-    /// The keys they made do nothing from then on, and it says which of them did something until now.
+    /// What they had is read before that, and the report of it is saved with the end.
     pub async fn end_membership(
         mut self,
         _: &TakingAway,
         by: &Acting,
         id: MembershipId,
         now: OffsetDateTime,
-    ) -> Result<(Self, Vec<KeyLowered>, Ended)> {
+    ) -> Result<(Self, Departure, Ended)> {
         let whom = self.may_change(by, id, RoleChange::End).await?;
         self.ask_as(whom.person, hold(whom.person)).await?;
-        // Before it ends, since nothing goes back to someone who left.
-        let keys = self.keys_lowered(&whom, None).await?;
+        // Before it ends, since whoever left has nothing any more.
+        let has = self.what_ends(&whom).await?;
         sqlx::query("UPDATE memberships SET ended_at = $3 WHERE organization_id = $1 AND id = $2")
             .bind(self.organization())
             .bind(id.as_uuid())
@@ -118,13 +118,14 @@ impl Tx<InOrganization> {
             roles: whom.held,
         };
         self.record(by.actor(), &event).await?;
+        let departure = self.save_departure(by, has, now).await?;
         // Whoever leaves by themselves may end the session that they do it with.
         self.confirm().await?;
 
         let mut tx = self.as_person(whom.person).await?;
         tx.part_with(by.organization(), now).await?;
         let tx = tx.in_organization(by.organization()).await?;
-        Ok((tx, keys, Ended::by_the_database()))
+        Ok((tx, departure, Ended::by_the_database()))
     }
 
     /// Reads who stands where, while nobody else changes it, and lets `core` judge.
@@ -136,6 +137,17 @@ impl Tx<InOrganization> {
     ) -> Result<Whom> {
         // Whoever may not change anything learns nothing about who is here.
         let own = self.still_may(by, Permission::ManagePeople).await?;
+        self.judge_change(own, by, id, change).await
+    }
+
+    /// The same for somebody whose role is known, also without a change.
+    pub(crate) async fn judge_change(
+        &mut self,
+        own: Role,
+        by: &Acting,
+        id: MembershipId,
+        change: RoleChange,
+    ) -> Result<Whom> {
         let whom = self.member(id).await?.ok_or(Error::Reference)?;
         // Another owner who is here right now has shown that they can get in.
         let is_here =
@@ -220,7 +232,11 @@ impl Tx<InOrganization> {
 
     /// The keys that work and go back to someone, and do less now that this is their highest role, or
     /// that they left. Whether they are disabled is not said here, so it shows in nothing.
-    async fn keys_lowered(&mut self, whom: &Whom, now: Option<Role>) -> Result<Vec<KeyLowered>> {
+    pub(crate) async fn keys_lowered(
+        &mut self,
+        whom: &Whom,
+        now: Option<Role>,
+    ) -> Result<Vec<KeyLowered>> {
         let rows = sqlx::query(
             "SELECT k.id, a.id AS agent_id, a.name::text AS agent_name, r.key::text AS role,
                 s.key::text AS agent_role

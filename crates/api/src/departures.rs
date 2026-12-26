@@ -1,0 +1,313 @@
+//! Somebody leaves the organization: the end itself, the report on it, and the same report before it.
+
+use axum::http::Method;
+use hallkeep_core::{
+    AgentId, AppId, AppLeft, Departure, GroupId, KeyLowered, MembershipId, Part, Permission,
+    SignInsLeft, TOKEN_LASTS, Thing,
+};
+use serde::Serialize;
+use time::OffsetDateTime;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::Storage;
+use crate::caller::failed;
+use crate::description::Shape;
+use crate::fields::wrong;
+use crate::organization::AccessThrough;
+use crate::problem::{Code, Problem};
+use crate::route::{Answer, Call, Parameter, Route, Takes};
+use crate::shown::{ActorShown, RoleShown, Short, Who};
+
+pub fn routes<S: Storage>() -> Vec<Route<S>> {
+    vec![
+        Route::inside(
+            Method::DELETE,
+            "/people/{person}",
+            "end_membership",
+            "Ends a person's place in the organization, and answers with the report on it.",
+            Permission::ManagePeople,
+            Shape::of::<DepartureShown>(),
+            end_membership,
+        )
+        .more("They are signed out of its apps, lose their roles, groups and access, and the keys that they made stop working. Look at `apps` for what is left to do by hand: Hallkeep sees no account inside an app. The report can be read again with \"GET .../departure\", where it also says whether each app has been told by then. The last owner cannot leave. To have them back, invite them again: they begin with nothing but what that invitation gives."),
+        Route::inside(
+            Method::GET,
+            "/people/{person}/departure",
+            "get_departure",
+            "Shows the report on a person who left, or with \"before\" what would end if they did.",
+            Permission::ReadAuditLog,
+            Shape::of::<DepartureShown>(),
+            departure,
+        )
+        .more("It was made when they left, and names everything as it was called then. What has become of telling the apps since, and which files still name them, is as it is now. Whoever left twice has the report on the last time. With \"before=true\" nothing is changed, and it is refused with the same words as \"DELETE\" would be; that takes the right to manage people.")
+        .filtered(&[Parameter {
+            name: "before",
+            what: "Send true for what would end if they left now.",
+            example: "true",
+            takes: Takes::Flag,
+        }]),
+    ]
+}
+
+/// The report on somebody who left, or on what would end if they did.
+#[derive(Serialize, ToSchema)]
+#[schema(as = Departure)]
+pub struct DepartureShown {
+    person: PersonLeft,
+    /// When they left. Null before that.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = "2027-01-10T14:03:11Z")]
+    at: Option<OffsetDateTime>,
+    /// Who ended it. Null before that.
+    #[schema(required = true)]
+    by: Option<ActorShown>,
+    /// What they were inside Hallkeep. Empty for a member.
+    roles: Vec<RoleShown>,
+    groups: Vec<Short>,
+    /// Every app that they could open, or that they opened as far as the audit log goes. Never a page of them.
+    apps: Vec<AppLeftShown>,
+    /// An app that checks tokens by itself may accept theirs until then. Null before they left.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = "2027-01-10T14:08:11Z")]
+    tokens_until: Option<OffsetDateTime>,
+    /// The keys that they made, or that were made with one of those, and that work no more.
+    keys: Vec<KeyLeft>,
+    /// The open invitations that they sent. They do nothing until somebody sends them again.
+    invitations: Vec<InvitationLeftShown>,
+    /// The configuration files that name them. The next plan of each is refused as a whole until they are out
+    /// of it.
+    #[schema(example = json!(["hallkeep.toml"]))]
+    files: Vec<String>,
+    /// From when on the audit log has every sign-in. What they opened before that does not show here.
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2026-01-10T00:00:00Z")]
+    log_since: OffsetDateTime,
+    /// What could not be read in time, and is missing here. Empty when the report is complete.
+    unread: Vec<PartShown>,
+    /// How long the report can be read: as long as the audit log is kept. Null before they left.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = "2028-01-10T14:03:11Z")]
+    kept_until: Option<OffsetDateTime>,
+}
+
+/// Whoever left, as the organization knew them.
+#[derive(Serialize, ToSchema)]
+pub struct PersonLeft {
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    id: Uuid,
+    #[schema(example = "Robin Vega")]
+    name: String,
+    #[schema(example = "robin@example.com")]
+    address: String,
+}
+
+/// An app of somebody who left.
+#[derive(Serialize, ToSchema)]
+pub struct AppLeftShown {
+    #[serde(flatten)]
+    app: Short,
+    /// Whether the app was open to this organization. If not, it is called what it was called when they last
+    /// opened it.
+    is_here: bool,
+    /// Where people start it.
+    #[schema(required = true, example = "https://wiki.example.com")]
+    launch_address: Option<String>,
+    /// Each access that they had. Empty when it was taken from them before.
+    access: Vec<AccessThrough>,
+    /// When they last signed in to it from here. Null when the log has no sign-in since `log_since`.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = "2027-01-08T09:30:00Z")]
+    last_opened_at: Option<OffsetDateTime>,
+    sign_ins: SignInsShown,
+    /// Whether a proxy asks Hallkeep about each request to the app. Then it turns them away at the next one,
+    /// whatever `sign_ins` says.
+    front_check: bool,
+    /// What becomes of their account inside the app.
+    account: AccountLeft,
+}
+
+/// What became of the person's sign-ins to an app, and of nobody else's.
+#[derive(Serialize, ToSchema)]
+pub struct SignInsShown {
+    state: SignInsState,
+    /// When the app was told, or when telling it was given up.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = "2027-01-10T14:03:14Z")]
+    at: Option<OffsetDateTime>,
+    /// Why the app could not be told, so far or for good.
+    #[schema(required = true, example = json!(null))]
+    why: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(example = "told")]
+pub enum SignInsState {
+    /// They were not signed in to it.
+    None,
+    /// They are signed in to it. Only before they leave.
+    Open,
+    /// Hallkeep ended them. The app does not want to be told, so its own session goes on until it ends it.
+    Ended,
+    /// Hallkeep ended them, and is telling the app.
+    Telling,
+    /// Hallkeep ended them, and the app took it.
+    Told,
+    /// Hallkeep ended them, and could not tell the app. It is not tried again.
+    NotTold,
+}
+
+impl From<SignInsLeft> for SignInsShown {
+    fn from(left: SignInsLeft) -> Self {
+        let (state, at, why) = match left {
+            SignInsLeft::None => (SignInsState::None, None, None),
+            SignInsLeft::Open => (SignInsState::Open, None, None),
+            SignInsLeft::Ended => (SignInsState::Ended, None, None),
+            SignInsLeft::Telling { why } => (SignInsState::Telling, None, why),
+            SignInsLeft::Told { at } => (SignInsState::Told, Some(at), None),
+            SignInsLeft::NotTold { at, why } => (SignInsState::NotTold, Some(at), Some(why)),
+        };
+        Self { state, at, why }
+    }
+}
+
+/// More of these will come. Take one that you do not know for a reason to look in the app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(example = "by_hand")]
+pub enum AccountLeft {
+    /// If they have one, somebody has to remove it there. Hallkeep cannot see it.
+    ByHand,
+}
+
+/// A key that works no more.
+#[derive(Serialize, ToSchema)]
+pub struct KeyLeft {
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    id: Uuid,
+    agent: Who,
+}
+
+/// An invitation that does nothing until it is sent again.
+#[derive(Serialize, ToSchema)]
+#[schema(as = InvitationLeft)]
+pub struct InvitationLeftShown {
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    id: Uuid,
+    #[schema(example = "sam@example.com")]
+    address: String,
+}
+
+/// A part of the report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = DeparturePart, example = "apps_opened")]
+pub enum PartShown {
+    /// Which apps they opened, and when last. `apps` can lack some that they have no access to any more.
+    AppsOpened,
+    /// Their groups and their access. `apps` has only those that they opened.
+    Access,
+    SignIns,
+    Keys,
+    Invitations,
+    Files,
+}
+
+impl From<Part> for PartShown {
+    fn from(part: Part) -> Self {
+        match part {
+            Part::AppsOpened => Self::AppsOpened,
+            Part::Access => Self::Access,
+            Part::SignIns => Self::SignIns,
+            Part::Keys => Self::Keys,
+            Part::Invitations => Self::Invitations,
+            Part::Files => Self::Files,
+        }
+    }
+}
+
+impl From<AppLeft> for AppLeftShown {
+    fn from(left: AppLeft) -> Self {
+        let access = left.access.into_iter();
+        Self {
+            app: Short::of(left.app, AppId::as_uuid),
+            is_here: left.is_here,
+            launch_address: left.launch_address,
+            access: access.map(AccessThrough::from).collect(),
+            last_opened_at: left.last_opened_at,
+            sign_ins: left.sign_ins.into(),
+            front_check: left.has_front_check,
+            account: AccountLeft::ByHand,
+        }
+    }
+}
+
+impl From<Departure> for DepartureShown {
+    fn from(departure: Departure) -> Self {
+        let left = departure.left;
+        let at = left.as_ref().map(|left| left.at);
+        let key = |key: KeyLowered| KeyLeft {
+            id: key.id.as_uuid(),
+            agent: Who::of(key.agent, AgentId::as_uuid),
+        };
+        let groups = departure.groups.into_iter();
+        let invitations = departure.invitations.into_iter();
+        Self {
+            person: PersonLeft {
+                id: departure.person.id.as_uuid(),
+                name: departure.person.name,
+                address: departure.address,
+            },
+            at,
+            tokens_until: at.map(|at| at + TOKEN_LASTS),
+            kept_until: left.as_ref().map(|left| left.kept_until),
+            by: left.map(|left| left.by.into()),
+            roles: departure.roles.into_iter().map(RoleShown::from).collect(),
+            groups: groups
+                .map(|group| Short::of(group, GroupId::as_uuid))
+                .collect(),
+            apps: departure.apps.into_iter().map(AppLeftShown::from).collect(),
+            keys: departure.keys.into_iter().map(key).collect(),
+            invitations: invitations
+                .map(|one| InvitationLeftShown {
+                    id: one.id.as_uuid(),
+                    address: one.address,
+                })
+                .collect(),
+            files: departure.files,
+            log_since: departure.log_since,
+            unread: departure.unread.into_iter().map(PartShown::from).collect(),
+        }
+    }
+}
+
+async fn end_membership<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let id = call.id("person", MembershipId::from_uuid, Thing::Person)?;
+    let ended = call.storage.end_membership(&call.by, id, call.now).await;
+    Ok(Answer::of(&DepartureShown::from(ended.map_err(failed)?)))
+}
+
+async fn departure<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let mut query = std::mem::take(&mut call.query);
+    let before = query.may("before", |value| match value.as_str() {
+        Some("true") => Ok(true),
+        Some("false") => Ok(false),
+        _ => wrong("This is neither true nor false.", "Give true or false."),
+    });
+    query.done(Some(()))?;
+    let id = call.id("person", MembershipId::from_uuid, Thing::Person)?;
+    if before == Some(true) {
+        let would = call.storage.before_leaving(&call.by, id, call.now).await;
+        return Ok(Answer::of(&DepartureShown::from(would.map_err(failed)?)));
+    }
+    let left = call.storage.departure(&call.by, id, call.now).await;
+    let Some(left) = left.map_err(failed)? else {
+        return Err(Problem::new(
+            Code::DepartureNotFound,
+            "There is no report on this person: they have not left, or longer ago than the audit log is kept.",
+            "Their \"ended_at\" in \"GET /api/v1/organizations/{organization}/people/{person}\" says which. For what would end if they left now, send \"before=true\".",
+        ));
+    };
+    Ok(Answer::of(&DepartureShown::from(left)))
+}

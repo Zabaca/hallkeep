@@ -17,7 +17,6 @@ use uuid::Uuid;
 use crate::caller::failed;
 use crate::description::Shape;
 use crate::fields::{Fields, Read, each, flag, text, wrong};
-use crate::organization::PersonLowered;
 use crate::people::Person;
 use crate::problem::{Code, Fault, Problem};
 use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, page};
@@ -113,16 +112,6 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
         .takes::<PersonToChange>()
         .versioned()
         .tells_version(),
-        Route::inside(
-            Method::DELETE,
-            "/people/{person}",
-            "end_membership",
-            "Ends a person's place in the organization.",
-            Permission::ManagePeople,
-            Shape::of::<PersonLowered>(),
-            end_membership,
-        )
-        .more("They are signed out of its apps, lose their roles, groups and access, and the keys that they made stop working. The answer lists those keys. The last owner cannot leave. To have them back, invite them again: they begin with nothing but what that invitation gives."),
     ]
 }
 
@@ -589,13 +578,6 @@ async fn change_person<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem>
         notes: shown.into_iter().collect(),
     };
     Ok(Answer::of(&changed).at_version(version))
-}
-
-async fn end_membership<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
-    let id = call.id("person", MembershipId::from_uuid, Thing::Person)?;
-    let ended = call.storage.end_membership(&call.by, id, call.now).await;
-    let (person, keys) = ended.map_err(failed)?;
-    Ok(Answer::of(&PersonLowered::of(person, keys)))
 }
 
 impl From<InvitationFailure> for Problem {

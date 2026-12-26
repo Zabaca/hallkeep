@@ -160,6 +160,11 @@ impl Store {
                     some => removed += some,
                 }
             }
+            self.in_organization(id, |mut tx| async move {
+                tx.forget_departures().await?;
+                Ok((tx, ()))
+            })
+            .await?;
         }
         // What belongs to no organization.
         loop {

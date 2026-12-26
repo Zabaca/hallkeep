@@ -591,6 +591,8 @@ pub struct Planned {
     pub made: Vec<AppMade>,
     /// What this file sets from then on.
     pub marks: BTreeSet<Mark>,
+    /// Whom it names.
+    pub named: BTreeSet<MembershipId>,
     /// Everything that was looked at to work it out, by its place in the file, as it was. It can hold
     /// the hash of a secret, so it is saved as a hash itself.
     pub seen: BTreeMap<String, String>,
