@@ -367,7 +367,7 @@ impl NotSent {
     /// A name for programs, which never changes.
     pub fn code(self) -> &'static str {
         match self {
-            Self::NoServer => "mail_no_server",
+            Self::NoServer => "mail_not_set_up",
             Self::Host => "mail_host_wrong",
             Self::NotPublic => "mail_not_public",
             Self::NotReached => "mail_not_reached",

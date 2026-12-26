@@ -1124,7 +1124,7 @@ async fn whoever_is_at_the_machine_tries_its_mail_server() {
         (done.status.success(), said)
     };
     let (good, said) = try_it(&[]);
-    assert!(!good && said.contains("[mail_no_server]"), "{said}");
+    assert!(!good && said.contains("[mail_not_set_up]"), "{said}");
     let (good, said) = try_it(&[("HALLKEEP_MAIL_HOST", "smtp.example.com")]);
     assert!(!good && said.contains("[mail_sender_missing]"), "{said}");
     let taken = TcpListener::bind("127.0.0.1:0").unwrap();

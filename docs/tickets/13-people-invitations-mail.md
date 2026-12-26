@@ -55,6 +55,5 @@ Built 2026-12-25. An admin or an agent invites somebody by address, a letter or 
 - What an organization is called stands in letters from the installation's own server. An admin can write something misleading there, within the limits above.
 - If the link of a first owner is lost, `hallkeep key create --owner --organization NAME` and `hallkeep invitation send-again` make another. `organization create` says so.
 - Nothing ends the last owner's membership, so the browser test of Grafana still does that in the database.
-- Two codes are alike: `no_mail_server` of the API, when a letter is asked for and there is no server, and `mail_no_server` of the mailer.
 - `busy::an_office_behind_one_address_signs_in_at_once` failed once in three runs, with the machine's load at about 100: five of 500 were told to wait two seconds. It passed alone, and in a second run of all 16. Nothing here changes how tries are counted.
 - Not checked: a mail server of a real provider, and how the letters look in mail programs.
