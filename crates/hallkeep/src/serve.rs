@@ -188,7 +188,7 @@ async fn same_address(store: &Store, given: &PublicAddress) -> Result<(), String
 }
 
 /// Whoever has a copy of the database and an old refresh token makes the next one with its salt. So a
-/// salt goes within seconds of the half minute it is for, and not with the rest of the upkeep.
+/// salt goes within seconds of the time it is for, and not with the rest of the upkeep.
 async fn forget_salts(store: &Store) {
     loop {
         if let Err(error) = store.forget_salts(OffsetDateTime::now_utc()).await {

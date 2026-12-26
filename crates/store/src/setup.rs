@@ -244,6 +244,7 @@ impl Store {
             counting: Arc::new(Turns::with(half(signing_in))),
             people: Arc::new(Turns::with(half(signing_in))),
             asked_by: None,
+            kept: None,
             memory: Arc::default(),
             pages: Arc::default(),
             letters_a_day: hallkeep_core::LETTERS_IN_A_DAY,

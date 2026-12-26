@@ -22,7 +22,7 @@ use hallkeep_core::{
 };
 use hallkeep_keys::{Cookies, KeyRing, RandomToken, TokenKind};
 use hallkeep_store::Store;
-use hallkeep_store::testing::{Fixture, TestDatabase, begun, hold_line};
+use hallkeep_store::testing::{Fixture, TestDatabase, begun, hold_line, turn_in, until_waiting};
 use hyper::service::Service;
 use hyper_util::service::TowerToHyperService;
 use serde_json::{Value, json};
@@ -947,6 +947,46 @@ async fn an_app_with_a_secret_waits_in_its_own_line() {
             assert!(status == 200 && said["active"] != false, "{status} {said}");
         }
     }
+}
+
+/// A refresh uses the token up first, and then finds out whether the person may still come in. If it
+/// waited again for that, behind all others who use the app, it could be cut in between.
+#[tokio::test]
+async fn a_refresh_is_answered_in_the_turn_in_which_it_used_the_token() {
+    let all = Everything::start().await;
+    let (they, a) = (&all.they, &all.fixture.a);
+    let (store, now) = (&all.fixture.store, OffsetDateTime::now_utc());
+    let offline = "UPDATE oidc_connections SET offline_access = true";
+    all.fixture.database.run(offline).await;
+    let code = store.take_code(a.app, a.organization, a.member.code, now);
+    let Ok(CodeTaken::Taken(code)) = code.await else {
+        panic!("the code of the fixture works");
+    };
+    let first = RandomToken::new(TokenKind::Refresh).unwrap();
+    let given = store.give_refresh_token(&code.sign_in, *first.hash().as_bytes(), now);
+    assert_eq!(given.await, Ok(true));
+    let body = format!(
+        "grant_type=refresh_token&refresh_token={}&client_id={}&client_secret={}",
+        first.expose(),
+        they.app,
+        all.right.app_secret
+    );
+    let line = a.app.as_uuid();
+    let held = hold_line(store, line).await;
+    let answer = tokio::spawn(all.routes.call(they.sends_as_an_app("/oauth/token", body)));
+    until_waiting(store, line, 1).await;
+    // More than there are turns, and none of them ever gives it back.
+    let mut others = JoinSet::new();
+    for _ in 0..20 {
+        let store = store.clone();
+        others.spawn(async move {
+            let _turn = turn_in(&store, line).await;
+            std::future::pending::<()>().await;
+        });
+    }
+    until_waiting(store, line, 21).await;
+    drop(held);
+    assert_eq!(answer.await.unwrap().unwrap().status(), 200);
 }
 
 /// A stranger at the same address, or everybody behind a proxy that nobody named, uses up all there is.

@@ -182,6 +182,13 @@ pub trait Connections: AccessStorage {
     where
         Self: Sized;
 
+    /// The same storage, for one request that asks for several things about someone. It waits for its
+    /// turn once, before the first, and has it until [`decide_again`](crate::decide_again), which is the
+    /// last. So what the first of them used up is not lost for want of a turn for the next.
+    fn in_one_turn(&self) -> Self
+    where
+        Self: Sized;
+
     fn connected_app(
         &self,
         client_id: &str,
