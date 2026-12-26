@@ -331,7 +331,7 @@ pub(crate) fn with_commands(text: &str) -> String {
     {
         return format!("{before}--if-version {version}{after}");
     }
-    let text = text.replace("\"send\": false", "\"--by-hand\"");
+    let text = text.replace("\"hand_me_the_link\": true", "\"--hand-me-the-link\"");
     let text = text.replace("\"login\": null", "--login \"\"");
     let parts: Vec<_> = text
         .split('"')
@@ -485,8 +485,8 @@ mod tests {
                 "\"hallkeep app show APP\" shows it.",
             ),
             (
-                "Pass it on with \"send\": false, or send \"login\": null and \"password\".",
-                "Pass it on with \"--by-hand\", or send --login \"\" and \"--password-file\".",
+                "Pass it on with \"hand_me_the_link\": true, or send \"login\": null and \"password\".",
+                "Pass it on with \"--hand-me-the-link\", or send --login \"\" and \"--password-file\".",
             ),
             (
                 "Use \"POST /api/v1/organizations/northwind/people/0193/roles\" and the role owner.",

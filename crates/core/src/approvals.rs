@@ -529,7 +529,8 @@ pub struct Came {
     pub invited: Option<InvitedBy>,
     /// They have shown that the address is theirs.
     pub shown: bool,
-    /// Who left within [`NAMES_TOLD`] with the same name or address.
+    /// Who has the same name or address and is here too, without an `until`, or left within
+    /// [`NAMES_TOLD`].
     pub like_them: Vec<Before>,
 }
 
@@ -628,6 +629,16 @@ impl Asked {
         let has = |risk: &Risk| self.risks.contains(risk);
         let stops = event.stops_sign_in().then_some(Risk::StopsSignIn);
         event.risk().filter(has).or(stops.filter(has))
+    }
+
+    /// Who gets a role by it. Whoever answers has to have read who each of them is.
+    pub fn get_a_role(&self) -> BTreeSet<Uuid> {
+        let events = self.events.iter();
+        let to = events.filter_map(|event| match event {
+            Event::RoleGiven { to, .. } => Some(to.id.as_uuid()),
+            _ => None,
+        });
+        to.collect()
     }
 
     pub fn is_readable(&self) -> bool {

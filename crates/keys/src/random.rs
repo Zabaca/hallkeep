@@ -55,10 +55,18 @@ impl TokenKind {
         }
     }
 
-    /// Whether one that lets somebody in stands anywhere in this text.
+    /// Whether one that lets somebody in stands anywhere in this text. It takes the whole of it: a group
+    /// can be called what one begins with.
     pub fn lets_in_with(text: &str) -> bool {
         let doors = [Self::Session, Self::Invitation, Self::Setup, Self::Recovery];
-        doors.into_iter().any(|kind| text.contains(kind.prefix()))
+        let is_whole = |rest: &str| {
+            let random = rest.bytes().take(RANDOM_LENGTH);
+            let is_letter = |one: &u8| one.is_ascii_alphanumeric() || matches!(one, b'-' | b'_');
+            random.filter(is_letter).count() == RANDOM_LENGTH
+        };
+        doors
+            .into_iter()
+            .any(|kind| text.split(kind.prefix()).skip(1).any(is_whole))
     }
 }
 
@@ -255,6 +263,28 @@ mod tests {
         TokenKind::Front,
         TokenKind::ProxyKey,
     ];
+
+    /// A group can be called what a link begins with.
+    #[test]
+    fn a_text_lets_somebody_in_with_a_whole_token_alone() {
+        for kind in [TokenKind::Invitation, TokenKind::Session] {
+            let token = RandomToken::new(kind).unwrap();
+            let token = token.expose();
+            let begun = &token[..token.len() - 1];
+            for text in [format!("\"{token}\""), format!("{begun} {token}")] {
+                assert!(TokenKind::lets_in_with(&text), "{text}");
+            }
+            let name = format!(
+                "{} how to, and what comes after that is long too",
+                kind.prefix()
+            );
+            for text in [name, format!("\"{begun}\"")] {
+                assert!(!TokenKind::lets_in_with(&text), "{text}");
+            }
+        }
+        let key = RandomToken::new(TokenKind::Key).unwrap();
+        assert!(!TokenKind::lets_in_with(key.expose()));
+    }
 
     #[test]
     fn a_token_is_found_by_its_hash() {

@@ -1799,6 +1799,8 @@ async fn a_file_waits_as_a_whole_and_the_page_shows_all_of_it() {
         assert!(told.body.contains(part), "{part}: {}", told.body);
     }
     assert!(!told.body.contains("Plan the file"), "{}", told.body);
+    let again = told.body.matches("the agent has to ask again").count();
+    assert_eq!(again, 1, "{}", told.body);
     assert!(!told.body.contains("name=\"answer\""), "{}", told.body);
     let list = browser.get("/approvals").await;
     assert!(list.body.contains("Nothing waits for you"), "{}", list.body);

@@ -156,7 +156,7 @@ pub(crate) fn notes(answer: &Value) -> String {
                 text(answer, "/id")
             ),
             "link_not_handed" => format!(
-                "Tell a person. Or ask for the link with \"hallkeep invitation send-again {} --hand-me-the-link\", which waits until a person allows it. With a mail server it goes out by itself.",
+                "Ask for the link with \"hallkeep invitation send-again {} --hand-me-the-link\", which waits until a person allows it, and pass it on then. With a mail server it goes out by itself.",
                 text(answer, "/id")
             ),
             "link_is_sent" => format!(

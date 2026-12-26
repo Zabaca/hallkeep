@@ -596,7 +596,8 @@ impl<S: Storage> Approver<S> {
         app.storage.outdate(by, id).await.map_err(failed)?;
         Err(Problem {
             detail: told,
-            fix: "If it is still wanted, the agent has to ask again.".to_owned(),
+            // The page says it with what has become of this.
+            fix: String::new(),
             ..problem
         })
     }

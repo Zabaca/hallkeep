@@ -118,7 +118,7 @@ type CameRow = (
     Option<String>,
     Option<bool>,
     Vec<String>,
-    Vec<OffsetDateTime>,
+    Vec<Option<OffsetDateTime>>,
 );
 
 /// What there is to say of all that a change names.
@@ -766,8 +766,12 @@ impl Tx<InOrganization> {
         });
         all.known = known.collect();
         // Whatever had another name comes first, and is the last to be left out.
-        all.known.sort_by_key(|one| !one.is_told());
-        for one in all.known.split_off(all.known.len().min(MOST_KNOWN)) {
+        all.known
+            .sort_by_key(|one| (one.kind != KnownKind::Person, !one.is_told()));
+        // Nobody is left out who gets something by this: each person has a line for that as well.
+        let people = all.known.iter().filter(|one| one.kind == KnownKind::Person);
+        let most = MOST_KNOWN.max(people.count());
+        for one in all.known.split_off(all.known.len().min(most)) {
             if one.is_told() {
                 all.not_known += 1;
             } else {
@@ -812,23 +816,30 @@ impl Tx<InOrganization> {
                     coalesce((l.details ->> 'handed')::boolean, false) AS handed
                 FROM audit_log l
                 WHERE l.organization_id = $1 AND l.kind = 'invitation_made'
-                    AND l.details ->> 'invitation' IN (SELECT invitation FROM joined))
+                    AND l.details ->> 'invitation' IN (SELECT invitation FROM joined)),
+            them AS (
+                SELECT id, lower(name) AS name, lower(address COLLATE \"C\") AS address
+                FROM memberships WHERE organization_id = $1 AND id = ANY($2)),
+            others AS (
+                SELECT id, name, lower(name) AS lower_name, lower(address COLLATE \"C\") AS address, ended_at
+                FROM memberships WHERE organization_id = $1
+                    AND (ended_at IS NULL OR ended_at > now() - make_interval(secs => $3))),
+            alike AS (
+                SELECT t.id AS member, o.id, o.name, o.ended_at FROM them t
+                    JOIN others o ON o.lower_name = t.name AND o.id <> t.id
+                UNION SELECT t.id, o.id, o.name, o.ended_at FROM them t
+                    JOIN others o ON o.address = t.address AND o.id <> t.id),
+            first_alike AS (
+                SELECT *, row_number() OVER (PARTITION BY member ORDER BY ended_at DESC, id) AS place
+                FROM alike)
             SELECT m.id, m.person_id, m.address::text,
                 CASE WHEN m.last_ended_at IS NULL THEN m.created_at
                     ELSE greatest(j.at, m.last_ended_at) END,
                 i.actor, i.actor_name, i.handed,
-                (SELECT coalesce(array_agg(o.name::text ORDER BY o.ended_at DESC, o.id), '{}')
-                    FROM memberships o
-                    WHERE o.organization_id = $1 AND o.id <> m.id
-                        AND o.ended_at > now() - make_interval(secs => $3)
-                        AND (lower(o.address COLLATE \"C\") = lower(m.address COLLATE \"C\")
-                            OR lower(o.name) = lower(m.name))),
-                (SELECT coalesce(array_agg(o.ended_at ORDER BY o.ended_at DESC, o.id), '{}')
-                    FROM memberships o
-                    WHERE o.organization_id = $1 AND o.id <> m.id
-                        AND o.ended_at > now() - make_interval(secs => $3)
-                        AND (lower(o.address COLLATE \"C\") = lower(m.address COLLATE \"C\")
-                            OR lower(o.name) = lower(m.name)))
+                (SELECT coalesce(array_agg(o.name::text ORDER BY o.place), '{}')
+                    FROM first_alike o WHERE o.member = m.id AND o.place <= $4),
+                (SELECT coalesce(array_agg(o.ended_at ORDER BY o.place), '{}')
+                    FROM first_alike o WHERE o.member = m.id AND o.place <= $4)
             FROM memberships m
             LEFT JOIN joined j ON j.member = m.id::text
             LEFT JOIN invited i ON i.invitation = j.invitation
@@ -837,10 +848,15 @@ impl Tx<InOrganization> {
         .bind(self.organization())
         .bind(&people)
         .bind(NAMES_TOLD.as_seconds_f64())
+        .bind(i64::try_from(MOST_NAMES_BEFORE).unwrap_or(i64::MAX))
         .fetch_all(self.connection())
         .await?;
+        let people = rows.iter().map(|row| PersonId::from_uuid(row.1)).collect();
+        let shown = self.shown_addresses(&people).await?;
         for (id, person, address, since, actor, by, handed, names, ended) in rows {
-            let shown = self.is_shown(PersonId::from_uuid(person), &address).await?;
+            let theirs = shown.get(&PersonId::from_uuid(person));
+            let shown =
+                theirs.is_some_and(|all| all.iter().any(|one| one.eq_ignore_ascii_case(&address)));
             let left = names.into_iter().zip(ended);
             let came = Came {
                 since,
@@ -851,10 +867,9 @@ impl Tx<InOrganization> {
                 }),
                 shown,
                 like_them: left
-                    .take(MOST_NAMES_BEFORE)
                     .map(|(was, until)| Before {
                         was,
-                        until: Some(until),
+                        until,
                         by: None,
                         by_agent: false,
                     })
@@ -865,25 +880,6 @@ impl Tx<InOrganization> {
             }
         }
         Ok(())
-    }
-
-    /// Whether a person has shown that this address is theirs. That is theirs to say and not an
-    /// organization's, so it is told of one who is a member here and of the address that is known here.
-    async fn is_shown(&mut self, person: PersonId, address: &str) -> Result<bool> {
-        self.visit(person).await?;
-        let shown = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT FROM person_emails WHERE person_id = $1 AND verified_at IS NOT NULL
-                AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\"))",
-        )
-        .bind(person.as_uuid())
-        .bind(address)
-        .fetch_one(self.connection())
-        .await;
-        let returned = self.come_back().await;
-        // What failed first says why.
-        let shown = shown?;
-        returned?;
-        Ok(shown)
     }
 
     /// The names and addresses that each of these had, the last first. Those of the roles in an app are
