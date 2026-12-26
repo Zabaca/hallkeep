@@ -45,6 +45,25 @@ test("on a phone what is chosen lies over the list, with the way back", async ({
   await expect(page.getByRole("heading", { name: "What happened" })).toBeVisible();
 });
 
+test("that an address is not shown to be theirs is said once, until it is", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  await page.goto(home);
+  const owed = page.getByText("No app is told your address yet");
+  await expect(owed).toBeVisible();
+  await expect(page.getByRole("link", { name: "Show that it is yours" })).toHaveAttribute(
+    "href",
+    "/ways-in",
+  );
+  hallkeep.run("vouch", "robin@example.com", "--yes");
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "What happened" })).toBeVisible();
+  await expect(owed).toHaveCount(0);
+});
+
 for (const colorScheme of ["light", "dark"] as const) {
   for (const width of [360, 1440]) {
     test(`Home at ${width} px in ${colorScheme}`, async ({ hallkeep, device: _, page }) => {

@@ -60,7 +60,7 @@ The counts of after were taken before the lead's points 8 to 10, which add the a
 **The API does not say yet, so the page works it out or leaves it out**
 
 - *Whether an app works* is read from `sign_ins`, and nothing is made of the log any more. An app that worked and stopped says so at its top, with why. Changed since anybody of the organization got in, and nobody lately, are said quietly; three sign-ins that nothing came of are said with "Why?" and the way to try it. A list row says "Does not work" only of an app that once did.
-- *An address that is not shown to be theirs* is to be said on the console's home with a button to `/ways-in`. It comes by itself after ticket 12, whose page that is.
+- *An address that is not shown to be theirs* is said on the console's home, with a button to `/ways-in` (ticket 12), until it is.
 - *Whether the owner's address is verified.* So the home of the console does not yet say what 12 left for this ticket. A person's own log is in no route.
 - *What an app would be told,* other than as the page of the test sign-in.
 - *An agent's change that waits:* there is no route for it yet, so nothing is shown. Its line belongs at the top of the app's page.
@@ -74,7 +74,7 @@ The counts of after were taken before the lead's points 8 to 10, which add the a
 
 **Touched outside.** `audit/Reference.tsx`: a button from a number to why it stopped. `log/Sentence.tsx`: "gave yourself access". `save/SavingForm.tsx`: "Cancel" for a new thing. `app/Lines.tsx`: what a screen reader hears for a line's button. `Dockerfile` and `.dockerignore`: the console's build reads `docs/front-check`. `tests/browser`: `app.ts` can be set up from pasted values; `held()` taken out of `pictures()`; `console.spec.ts` opens Advanced, where the fields that it saves now are; `playwright.config.ts` and `scripts/test-containers` run the Grafana test.
 
-**Also outside, for the last step:** `tests/browser/app.ts` can ignore who is sent back to it.
+**Also outside, for the last step:** `api/organization.ts` says whether the reader's address is unverified (and the parts page's sample with it); `tests/browser/app.ts` can ignore who is sent back to it.
 
 **Home, beside something open** (found while 23 was built): what happened was dropped as soon as anything was opened. Wide, it is now the list on the left, as in every other area, (`home/Home.tsx`, `console-home.spec.ts`). In every area, what is opened now stays in view beside its list and scrolls by itself, so the 40th row opens where the reader is (`frame/Beside.css`, and one line of `Beside.tsx` that starts each thing at its top). On a phone as before.
 
