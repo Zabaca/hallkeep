@@ -15,7 +15,7 @@ export default function Why({ id }: { id: string }) {
               <Handle kind="app" id={it.app.id} name={it.app.title} />
             </p>
           )}
-          <Explained of={it} />
+          <Explained of={it} secretHere />
         </>
       )}
     </Thing>

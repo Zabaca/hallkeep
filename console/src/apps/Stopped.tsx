@@ -10,6 +10,7 @@ interface Props {
   since: string | null;
   /** Where the reader can type an address that is not offered as a button. */
   onType: () => void;
+  onMended: (address?: string) => void;
 }
 
 /**
@@ -27,11 +28,11 @@ export const Stopped = (props: Props) => {
   );
 };
 
-const Why = ({ reference, onType }: Props) => {
+const Why = ({ reference, onType, onMended }: Props) => {
   const explanation = useRead("/explanation", {}, { reference });
   return (
     <Loaded of={explanation.load} what={words.title}>
-      {(one) => <Explained of={one} onType={onType} />}
+      {(one) => <Explained of={one} onType={onType} onMended={onMended} />}
     </Loaded>
   );
 };

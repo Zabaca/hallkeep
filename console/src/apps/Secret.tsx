@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import type { Answer } from "../api/client.ts";
 import { useApi, useOrganization } from "../api/organization.ts";
 import { type Read, readAgain } from "../api/read.ts";
@@ -5,7 +6,7 @@ import { Confirm } from "../kit/Confirm.tsx";
 import { SecretOnce } from "../kit/SecretOnce.tsx";
 import { ProblemError } from "../lib/problem.ts";
 import { heldTo } from "./held-to.ts";
-import { keep, saved, unseen, useMade } from "./made.ts";
+import { keep, saved, unsure, useMade } from "./made.ts";
 import { words } from "./Secret.words.ts";
 
 type AppInFull = Answer<"get", "/apps/{app}">;
@@ -19,12 +20,12 @@ export interface Users {
   others: number;
 }
 
-/** A request whose answer is lost may have made a secret that nobody will see. */
+/** A request whose answer is lost may have made a new one that nobody will see, or none. */
 const orLost = async <T,>(app: string, what: "secret" | "key", made: Promise<T>): Promise<T> => {
   try {
     return await made;
   } catch (thrown) {
-    if (thrown instanceof ProblemError && thrown.problem.code === "unreachable") unseen(app, what);
+    if (thrown instanceof ProblemError && thrown.problem.code === "unreachable") unsure(app, what);
     throw thrown;
   }
 };
@@ -128,20 +129,39 @@ const Place = ({
 }) => {
   const { value, known } = useMade(app, what);
   const text = words[what];
+  // What waits for them now, and without it the row of what they just saved.
+  const [kept, setKept] = useState(false);
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!kept || value !== undefined) return;
+    setKept(false);
+    (document.querySelector<HTMLElement>("a.button-go") ?? row.current)?.focus();
+  }, [kept, value]);
   if (value !== undefined) {
-    return <SecretOnce label={text.name} value={value} onKept={() => saved(app, what)} />;
+    const onKept = () => {
+      setKept(true);
+      saved(app, what);
+    };
+    return <SecretOnce label={text.name} value={value} onKept={onKept} />;
   }
-  const said = known === "saved" ? words.saved : known === "waiting" ? words.lost : words.notShown;
+  const said = {
+    saved: words.saved,
+    waiting: words.lost,
+    unsure: text.unsure,
+    notShown: words.notShown,
+  }[known ?? "notShown"];
   return (
-    <dl className="values" aria-label={text.label}>
-      <div className="value">
-        <dt>{text.label}</dt>
-        <dd>
-          <span>{said}</span>
-          {renew}
-        </dd>
-      </div>
-    </dl>
+    <div ref={row} tabIndex={-1}>
+      <dl className="values" aria-label={text.label}>
+        <div className="value">
+          <dt>{text.label}</dt>
+          <dd>
+            <span>{said}</span>
+            {renew}
+          </dd>
+        </div>
+      </dl>
+    </div>
   );
 };
 

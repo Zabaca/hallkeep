@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Answer } from "../api/client.ts";
 import { useOrganization } from "../api/organization.ts";
 import { type Read, useList, useRead } from "../api/read.ts";
@@ -15,10 +15,10 @@ import { Ends } from "./Ends.tsx";
 import { FrontCheck } from "./FrontCheck.tsx";
 import { words as frontWords } from "./FrontCheck.words.ts";
 import { Lately } from "./Lately.tsx";
-import { useMade, wasAddedHere } from "./made.ts";
+import { useMade, wasAddedHere, workedHere } from "./made.ts";
 import { Settings } from "./Settings.tsx";
 import { Stopped } from "./Stopped.tsx";
-import { type Again, stageOf } from "./stage.ts";
+import { type Again, isIn, stageOf } from "./stage.ts";
 import { fromLog, lastIn, signInsOf } from "./standing.ts";
 import { Top } from "./Top.tsx";
 import { Try } from "./Try.tsx";
@@ -121,8 +121,6 @@ const All = ({ read, app, front, log }: Parts & { log: readonly AuditEntry[] | u
   /** Kept as it was on arriving, so that the steps do not change places under somebody's hand. */
   const [nobody] = useState(app.grants === 0);
   const [again, setAgain] = useState<Again>();
-  /** What was typed when the app was added, once another address has been allowed beside it. */
-  const [spare, setSpare] = useState<string>();
   const watch = useWatch(app.id);
   const asText = useAsText(app, front);
 
@@ -130,7 +128,12 @@ const All = ({ read, app, front, log }: Parts & { log: readonly AuditEntry[] | u
   const signIns = said ?? (log === undefined ? undefined : fromLog(log));
   const last = log === undefined ? undefined : lastIn(log);
   const added = wasAddedHere(app.id);
-  const worked = said?.ever_worked ?? (last !== undefined || signIns?.state === "works");
+  const through = watch.gotIn !== undefined || (watch.seen !== undefined && isIn(watch.seen));
+  const worked =
+    through || (said?.ever_worked ?? (last !== undefined || signIns?.state === "works"));
+  useEffect(() => {
+    if (worked) workedHere(app.id);
+  }, [worked, app.id]);
   // Said for certain, or not taken for so: the program's word, or that it was added just now here.
   const neverWorked =
     said?.ever_worked === undefined ? added && !worked : said.ever_worked === false;
@@ -140,6 +143,7 @@ const All = ({ read, app, front, log }: Parts & { log: readonly AuditEntry[] | u
     enabled: app.enabled,
     nowhere: app.notes.some((note) => note.code === "no_redirect_address"),
     seen: watch.seen,
+    gotIn: watch.gotIn,
     again,
     signIns,
     worked,
@@ -155,8 +159,6 @@ const All = ({ read, app, front, log }: Parts & { log: readonly AuditEntry[] | u
     return watch.start();
   };
   const onMended = (allowed?: string) => {
-    const { launch_address: typed, oidc } = app;
-    if (mayAsk && typed !== null && oidc.redirect_addresses.includes(typed)) setSpare(typed);
     setAgain({ mended: true, address: allowed });
     watch.rest();
   };
@@ -233,6 +235,7 @@ const All = ({ read, app, front, log }: Parts & { log: readonly AuditEntry[] | u
             reference={signIns.reference}
             since={signIns.stopped_since}
             onType={onType}
+            onMended={onMended}
           />
         )}
       </Section>
@@ -250,8 +253,6 @@ const All = ({ read, app, front, log }: Parts & { log: readonly AuditEntry[] | u
           stage={stage}
           added={added}
           last={last}
-          spare={spare}
-          onSpareGone={() => setSpare(undefined)}
           address={address}
           first={!worked}
           ask={mayAsk}

@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { useApi, useOrganization } from "../api/organization.ts";
 import { readAgain, useRead } from "../api/read.ts";
 import type { components } from "../api/schema.ts";
@@ -90,6 +91,16 @@ export const Explained = ({
 }) => {
   const { caller, may } = useOrganization();
   const app = of.app?.title ?? "";
+  // After a press here, what is said of it takes the focus that the button had.
+  const [pressed, setPressed] = useState(false);
+  const done = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (pressed && of.mended) done.current?.focus();
+  }, [pressed, of.mended]);
+  const mend = (address?: string) => {
+    setPressed(true);
+    onMended?.(address);
+  };
   const self = of.person?.id === caller.id;
   const { compared, fix } = of;
   const safe = fix?.yours === true ? safeOf(fix.requests) : undefined;
@@ -106,6 +117,8 @@ export const Explained = ({
     );
   }
   const said = self ? toThem(of, app) : of;
+  // That the app sent it is not known, so it is not said.
+  const unproven = !of.mended && compared !== null ? words.inName[of.code]?.(app) : undefined;
   // Not all of what was sent is written down, so it cannot be added as it stands.
   const partly = !of.mended && safe === undefined && compared?.sent.includes("...") === true;
   const address = !of.mended && safe?.kind === "address";
@@ -114,17 +127,20 @@ export const Explained = ({
   return (
     <div className="stack-tight">
       <p className="explained-title">{said.title}</p>
-      {said.why !== "" && <p>{said.why}</p>}
+      {said.why !== "" && <p>{unproven ?? said.why}</p>}
       {compared !== null && (
         <Addresses
-          sent={{ label: words.sent(app), address: compared.sent }}
+          sent={{ label: unproven ? words.asked : words.sent(app), address: compared.sent }}
           allowed={{ label: words.may, address: compared.registered }}
         />
       )}
+      {unproven !== undefined && <p>{words.leave}</p>}
       {of.mended ? (
-        <p className="works">{words.mended(app)}</p>
+        <p ref={done} tabIndex={-1} className="works">
+          {words.mended(app)}
+        </p>
       ) : fix !== null && safe !== undefined && of.app !== null ? (
-        <Fix safe={safe} app={of.app} person={of.person} self={self} onMended={onMended} />
+        <Fix safe={safe} app={of.app} person={of.person} self={self} onMended={mend} />
       ) : partly ? (
         <div className="stack-tight">
           <p>{words.partly(app)}</p>
@@ -153,7 +169,7 @@ export const Explained = ({
       {of.notes
         .filter((note) => !LEFT_UNSAID.includes(note.code))
         // Said beside the address, and of their own try they know who sent it.
-        .filter((note) => !((self || address) && note.code === "sender_not_known"))
+        .filter((note) => !((self || address || unproven) && note.code === "sender_not_known"))
         .map((note) => (
           <p key={note.code} className="soft small">
             {forPeople(note.detail)}
@@ -263,7 +279,6 @@ const Fix = ({
   ) : (
     <div className="stack-tight">
       <p>{words.allowOnly(app.title)}</p>
-      <p>{words.anyone(app.title)}</p>
       <div>{button}</div>
     </div>
   );

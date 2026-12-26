@@ -38,6 +38,7 @@ export const stageOf = ({
   enabled,
   nowhere,
   seen,
+  gotIn,
   again,
   signIns,
   worked,
@@ -47,6 +48,8 @@ export const stageOf = ({
   nowhere: boolean;
   /** What came of the reader's own try, watched on this page. */
   seen: Explanation | undefined;
+  /** When they got in on that try, where something was stopped after. */
+  gotIn?: string | undefined;
   again: Again | undefined;
   signIns: SignIns | undefined;
   /** Whether anybody ever got in, as far as is known. */
@@ -56,6 +59,7 @@ export const stageOf = ({
 }): Stage => {
   if (!enabled) return { is: "off" };
   if (nowhere) return { is: "nowhere" };
+  if (gotIn !== undefined) return { is: "works", just: true, at: gotIn };
   if (seen !== undefined && isIn(seen)) return { is: "works", just: true, at: seen.at };
   if (seen?.outcome === "stopped") return { is: "stuck", seen };
   if (again !== undefined) return { is: "again", after: again };

@@ -9,14 +9,13 @@ export const words = {
   lastAt: (when: string) => `Last sign-in ${when}.`,
   you: "you",
   stopped: (when: string) => `It stopped working ${when}.`,
+  /** Of an address, which anybody can send: that the app stopped working is not known. */
+  refused: (when: string) => `A sign-in was stopped ${when}.`,
   never: "It has not worked yet.",
   unfinished: (app: string) =>
     `${app} did not finish the last sign-in: it was sent somebody and never came for them.`,
   mended: (app: string) => `Done. Now open ${app} again.`,
   sentBack: "People are now sent back to",
-  spare: "Nobody was ever sent to",
-  removeSpare: "Remove it",
-  removing: "Removing…",
   retry: (app: string) => `Open ${app} and sign in once more.`,
   open: (app: string) => `Open ${app}`,
   openAgain: (app: string) => `Open ${app} again`,

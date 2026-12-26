@@ -51,15 +51,10 @@ export const Top = ({
   stage,
   added,
   last,
-  spare,
-  onSpareGone,
   ...parts
 }: Parts & {
   read: Read<AppInFull>;
   stage: Stage;
-  /** An address that was typed, which another has been allowed beside. */
-  spare: string | undefined;
-  onSpareGone: () => void;
   /** Whether it was added here just now. */
   added: boolean;
   /** Who it last let in. */
@@ -71,13 +66,16 @@ export const Top = ({
   const box = useRef<HTMLDivElement>(null);
   const was = useRef(stage.is);
   const moves = parts.watching && ["stuck", "again", "works"].includes(stage.is);
+  // After a press that mends, the button is gone: the focus goes on to opening the app.
+  const mended = stage.is === "again" && stage.after.mended;
   useEffect(() => {
     if (was.current === stage.is) return;
     was.current = stage.is;
-    if (!moves) return;
+    if (!moves && !mended) return;
     box.current?.scrollIntoView({ block: "nearest" });
-    box.current?.focus({ preventScroll: true });
-  }, [stage.is, moves]);
+    const next = mended ? box.current?.querySelector<HTMLElement>("a.button") : undefined;
+    (next ?? box.current)?.focus({ preventScroll: true });
+  }, [stage.is, moves, mended]);
 
   const content = () => {
     switch (stage.is) {
@@ -144,14 +142,7 @@ export const Top = ({
           </div>
         );
       case "works":
-        return (
-          <div className="stack-tight">
-            <Works app={app} just={stage.just} at={stage.at} last={last} />
-            {stage.just && spare !== undefined && (
-              <Spare read={read} app={app} spare={spare} onGone={onSpareGone} />
-            )}
-          </div>
-        );
+        return <Works app={app} just={stage.just} at={stage.at} last={last} />;
       case "unknown":
         return (
           <div className="stack-tight">
@@ -193,50 +184,15 @@ const ByReference = ({
         // Nobody watched this one being sent, so it is told the careful way and asks nothing.
         <div className="stack-tight">
           <Says mark="bad">
-            {parts.first || since === null ? words.never : words.stopped(inASentence(since))}
+            {parts.first || since === null
+              ? words.never
+              : (one.compared === null ? words.stopped : words.refused)(inASentence(since))}
           </Says>
           <Explained of={one} onMended={parts.onMended} onType={parts.onType} />
           {!offers(one) && <Reopen label={words.openAgain(parts.app.title)} {...parts} />}
         </div>
       )}
     </Loaded>
-  );
-};
-
-/** The address that was typed, which the app never asked for. */
-const Spare = ({
-  read,
-  app,
-  spare,
-  onGone,
-}: {
-  read: Read<AppInFull>;
-  app: AppInFull;
-  spare: string;
-  onGone: () => void;
-}) => {
-  const api = useApi();
-  const organization = useOrganization();
-  const has = app.oidc.redirect_addresses;
-  if (!organization.may("manage_apps") || !has.includes(spare) || has.length < 2) return null;
-  return (
-    <div className="stack-tight">
-      <p className="allowed">
-        {words.spare} <code>{spare}</code>.
-      </p>
-      <ActionButton
-        label={words.removeSpare}
-        busyLabel={words.removing}
-        action={async () => {
-          const now = await read.fresh();
-          const rest = now.value.oidc.redirect_addresses.filter((one) => one !== spare);
-          const oidc = { redirect_addresses: rest };
-          await api.patch("/apps/{app}", { app: app.id }, { oidc }, { version: now.version });
-          onGone();
-          readAgain();
-        }}
-      />
-    </div>
   );
 };
 

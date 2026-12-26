@@ -75,7 +75,8 @@ const Now = ({
   waits: boolean;
 }) => {
   const { caller } = useOrganization();
-  const { watching, seen } = watch;
+  const { seen } = watch;
+  const watching = watch.watching && watch.gotIn === undefined;
   const about = { app: app.title, self: seen?.person?.id === caller.id };
   return (
     <div className="stack-tight">

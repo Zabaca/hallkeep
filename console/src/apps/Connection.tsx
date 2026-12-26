@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { Section } from "../app/Page.tsx";
 import { words } from "./App.words.ts";
 import { theDate } from "./when.ts";
@@ -22,12 +22,16 @@ export const Connection = ({
   /** Whether something in it is still to be done, so it is not to be hidden. */
   waits: boolean;
   children: ReactNode;
-}) =>
-  folded ? (
-    <details className="connection" open={waits || undefined}>
+}) => {
+  // What was opened for them does not close under their hand once it is done.
+  const [waited, setWaited] = useState(folded && waits);
+  if (folded && waits && !waited) setWaited(true);
+  return folded ? (
+    <details className="connection" open={waited || undefined}>
       <summary>{words.connection(theDate(since))}</summary>
       <div className="stack-tight">{children}</div>
     </details>
   ) : (
     <Section title={title}>{children}</Section>
   );
+};

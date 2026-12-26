@@ -42,10 +42,18 @@ export const words = {
   may: "It may use",
   mend: "How to mend it",
   allow: "Allow this address",
-  anyone: (app: string) =>
-    `It is not known that ${app} sent this: a link on any page can ask for this in its name.`,
+  asked: "Asked for",
+  /** An address that came by way of a browser: a link on any page can send it, so the app may not
+   * have. By the API's code. */
+  inName: {
+    redirect_address: (app: string) =>
+      `Somebody asked in ${app}'s name for people to be sent back to an address that it does not have here. A link on any page can ask that.`,
+    sign_out_address: (app: string) =>
+      `Somebody asked in ${app}'s name for people to be sent back, after signing out, to an address that it does not have here. A link on any page can ask that.`,
+  } as Record<string, ((app: string) => string) | undefined>,
+  leave: "If you did not just try to sign in, leave this as it is. Nothing is broken by it.",
   there: ", under Advanced",
-  below: "The new secret is under Connection, below.",
+  below: "The new secret is shown on this page, to be copied.",
   question: (app: string) => `${app} wants people sent back to`,
   usual: "That is usual: an app has a page of its own for it.",
   yes: "Allow it",

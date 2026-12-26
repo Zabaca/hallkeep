@@ -8,8 +8,11 @@
 import { useSyncExternalStore } from "react";
 
 export type Made = "secret" | "key";
-/** `waiting`: it was made and nobody has said that they saved it. */
-export type Known = "waiting" | "saved";
+/**
+ * `waiting`: it was made and nobody has said that they saved it. `unsure`: a new one was asked for
+ * and no answer came.
+ */
+export type Known = "waiting" | "saved" | "unsure";
 
 const secrets = new Map<string, string>();
 const listeners = new Set<() => void>();
@@ -27,8 +30,14 @@ export const keep = (app: string, what: Made, value: string | null | undefined):
   mark(nameOf(app, what), "waiting");
 };
 
-/** One was made, or may have been, and its answer is not here: nobody can see it any more. */
+/** One was made and its answer is not here: nobody can see it any more. */
 export const unseen = (app: string, what: Made): void => mark(nameOf(app, what), "waiting");
+
+/** One may have been made in the place of another. One that was lost stays lost either way. */
+export const unsure = (app: string, what: Made): void => {
+  const name = nameOf(app, what);
+  if (localStorage.getItem(name) !== "waiting") mark(name, "unsure");
+};
 
 export const saved = (app: string, what: Made): void => {
   secrets.delete(nameOf(app, what));
@@ -56,3 +65,7 @@ export const addedHere = (app: string): void => {
   added.add(app);
 };
 export const wasAddedHere = (app: string): boolean => added.has(app);
+/** Once somebody got in, it is never again asked about as a new one. */
+export const workedHere = (app: string): void => {
+  added.delete(app);
+};
