@@ -50,6 +50,8 @@ Built 2026-12-25. An admin or an agent invites somebody by address, a letter or 
 
 **Left, and weak**
 
+- **Somebody new can join only by making a passkey,** also where the organization takes passwords, because passwords are 12's and are not in this branch. Where an organization takes no passkeys, they join and then lack a way in that counts there. 12 has the check and the storing of a password ready for this page (`means::new_password`, `set_password`). Whichever of the two is merged second joins them.
+
 - What an organization is called stands in letters from the installation's own server. An admin can write something misleading there, within the limits above.
 - If the link of a first owner is lost, `hallkeep key create --owner --organization NAME` and `hallkeep invitation send-again` make another. `organization create` says so.
 - Nothing ends the last owner's membership, so the browser test of Grafana still does that in the database.
