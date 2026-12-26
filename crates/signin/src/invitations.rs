@@ -109,6 +109,7 @@ struct InvitationPage {
     frame: Frame,
     link: String,
     invited: Invited,
+    sends_mail: bool,
 }
 
 impl InvitationPage {
@@ -151,6 +152,8 @@ struct JoinPage {
     keeps_none: bool,
     /// They have shown that the address which was invited is theirs, so the organization's apps see it.
     is_theirs: bool,
+    /// Somebody else has.
+    is_taken: bool,
     sends_mail: bool,
     /// What else opens their account, for them to say what of it is theirs.
     opens: Opens,
@@ -225,6 +228,8 @@ struct Who {
     new: Option<String>,
     /// Sent by someone who kept no other address, and needs a passkey then.
     none: Option<String>,
+    /// They typed the right code, and the address counts as somebody else's.
+    taken: Option<String>,
 }
 
 async fn page<S: Storage>(
@@ -242,12 +247,26 @@ async fn back<S: Storage>(
     State(app): State<App<S>>,
     Extension(here): Extension<Here>,
     asked: Result<Query<Asked>, QueryRejection>,
+    who: Result<Query<Who>, QueryRejection>,
 ) -> Result<Response, Problem> {
+    let who = who.map(|Query(who)| who).unwrap_or_default();
     let request = Asked::of(asked).request.ok_or(Problem::RequestOver)?;
     if request.parse::<RequestId>().is_err() {
         return Err(Problem::RequestOver);
     }
-    shown(&app, &here, request, &Who::default()).await
+    shown(&app, &here, request, &who).await
+}
+
+/// Where someone comes back to whose code was right for an address that counts as somebody else's. None when
+/// they were not about to join.
+pub async fn back_from_taken<S: Storage>(
+    app: &App<S>,
+    here: &Here,
+    asked: &Asked,
+) -> Result<Option<String>, Problem> {
+    let request = app.request(here, asked.request.as_deref()).await?;
+    let back = request.filter(|(_, request)| request.continue_at == BACK);
+    Ok(back.map(|(id, _)| here.link(&format!("{}&taken", onward(BACK, id, None)))))
 }
 
 async fn shown<S: Storage>(
@@ -268,6 +287,7 @@ async fn shown<S: Storage>(
             frame,
             link,
             invited,
+            sends_mail: app.sends_mail,
         });
     };
     let can = can_join(app, &invited, session.person).await?;
@@ -286,6 +306,7 @@ async fn shown<S: Storage>(
         needs_one,
         keeps_none,
         is_theirs: can.is_theirs,
+        is_taken: who.taken.is_some() && !can.is_theirs,
         sends_mail: app.sends_mail,
         opens: can.opens,
     })
@@ -589,7 +610,7 @@ async fn with_password<S: Storage>(
     if invited.is_known {
         return Err(IS_KNOWN);
     }
-    if !invited.takes_password {
+    if !invited.takes_password() {
         return Err(NO_PASSWORD);
     }
     Ok((hash, invited))

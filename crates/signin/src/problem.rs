@@ -138,6 +138,7 @@ impl ProblemPage<'_> {
                 | "means_gone"
                 | "address_not_shown"
                 | "own_means_unsaid"
+                | "address_taken"
         )
     }
 }

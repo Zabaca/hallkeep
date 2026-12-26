@@ -1,5 +1,6 @@
 //! Bringing people into an organization, what it shows of them, and their leaving (ticket 13).
 
+use std::collections::BTreeSet;
 use std::future::Future;
 
 use serde::{Deserialize, Serialize};
@@ -10,8 +11,8 @@ use crate::manage::Setter;
 use crate::means::NewMeans;
 use crate::{
     Acting, Change, FullySignedIn, GroupId, InvitationId, KeyLowered, Listed, Made, Maker, Member,
-    MembershipId, Mention, Named, NewJob, NewPasskey, NotAllowed, Once, OrganizationId, Page,
-    Permission, PersonId, Ref, Role, Storage,
+    MembershipId, Mention, Method, Named, NewJob, NewPasskey, NotAllowed, Once, OrganizationId,
+    Page, Permission, PersonId, Ref, Role, Storage,
 };
 
 /// How long the link of an invitation is good for.
@@ -203,12 +204,29 @@ pub struct Invited {
     /// Whether the link itself shows that the address belongs to whoever has it: it went there in a letter
     /// from the installation's own mail server, and to nobody else.
     pub by_mail: bool,
-    /// Whether the organization lets people in with a passkey.
-    pub takes_passkey: bool,
-    /// Whether somebody new can join with a password: the organization lets people in with one, and the
-    /// link itself shows that the address is theirs, without which nobody signs in with a password.
-    pub takes_password: bool,
+    /// How the organization lets people in.
+    pub takes: BTreeSet<Method>,
     pub expires_at: OffsetDateTime,
+}
+
+impl Invited {
+    pub fn takes_passkey(&self) -> bool {
+        self.takes.contains(&Method::Passkey)
+    }
+
+    /// Whether somebody new can join with a password: the organization lets people in with one, and the link
+    /// itself shows that the address is theirs, without which nobody signs in with a password.
+    pub fn takes_password(&self) -> bool {
+        self.by_mail && self.wants_password()
+    }
+
+    pub fn wants_password(&self) -> bool {
+        self.takes.contains(&Method::Password)
+    }
+
+    pub fn wants_code(&self) -> bool {
+        self.takes.contains(&Method::EmailCode)
+    }
 }
 
 /// What it is for someone who is signed in.

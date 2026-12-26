@@ -17,12 +17,13 @@ use serde::Deserialize;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::means::own::{Said, change, fresh_to_change};
-use crate::means::{GONE, NO_MAIL};
+use crate::invitations::back_from_taken;
+use crate::means::own::{Said, change, fresh, fresh_to_change};
+use crate::means::{GONE, NO_MAIL, TAKEN};
 use crate::pages::{AskCodePage, CodePage, Frame, Wrong, show, show_as};
 use crate::problem::Problem;
 use crate::setup::wrong_address;
-use crate::sign_in::Asked;
+use crate::sign_in::{Asked, Own};
 use crate::site::{Here, Part};
 use crate::steps::{Nothing, Posted};
 use crate::{App, Storage};
@@ -189,7 +190,11 @@ pub async fn verify<S: Storage>(
     Part(id): Part<Uuid>,
     Posted(here, asked, Nothing {}): Posted<Nothing>,
 ) -> Result<Response, Problem> {
-    let full = fresh_to_change(&app, &here).await?;
+    // The page of their apps leads here too, long after they signed in.
+    let full = match fresh(&app, &here, Own::WaysIn, &asked).await? {
+        Ok(full) => full,
+        Err(show_first) => return Ok(show_first),
+    };
     let person = full.person();
     let means = app.storage.own_means(person).await;
     let means = means.map_err(Problem::stored::<S>)?;
@@ -254,7 +259,16 @@ pub async fn verified<S: Storage>(
     };
     app.storage.it_worked(attempt).await;
     let address = own.address;
-    change(&app, &full, &MeansChange::VerifyAddress { address }).await?;
+    let shown = MeansChange::VerifyAddress { address };
+    if let Err(problem) = change(&app, &full, &shown).await {
+        let back = match &problem {
+            Problem::Told { told, .. } if told.code == TAKEN.code => {
+                back_from_taken(&app, &here, &asked).await?
+            }
+            _ => None,
+        };
+        return back.map_or(Err(problem), |to| Ok(Redirect::to(&to).into_response()));
+    }
     let to = Said::AddressShown.then_on(&app, &here, &asked).await?;
     Ok(Redirect::to(&to).into_response())
 }

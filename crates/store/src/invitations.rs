@@ -603,7 +603,6 @@ impl Store {
                 };
                 let to = inside.settings(None).await?.organization.title;
                 let rules = inside.rules(None).await?.rules;
-                let takes = |method| rules.methods.contains(&method);
                 let was_here = inside.who_left(&used.address).await?.is_some();
                 let mut finding = inside.enter(System::FindPerson).await?;
                 let is_known = used.by_mail && finding.signs_in(&used.address).await?;
@@ -615,8 +614,7 @@ impl Store {
                     is_known,
                     was_here,
                     by_mail: used.by_mail,
-                    takes_passkey: takes(Method::Passkey),
-                    takes_password: used.by_mail && takes(Method::Password),
+                    takes: rules.methods,
                     expires_at,
                 };
                 found.insert(link, invited);
@@ -2982,7 +2980,7 @@ mod tests {
         };
         let takes = async |number: u8| {
             let invited = store.invited(hash(number), now()).await.unwrap().unwrap();
-            (invited.takes_passkey, invited.takes_password)
+            (invited.takes_passkey(), invited.takes_password())
         };
         invite(store, &by, &new("hand@example.com", hash(1))).await;
         for (number, address, through) in [

@@ -3,6 +3,7 @@
 use std::future::Future;
 
 use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
 
 use crate::{AppId, FullySignedIn, Mention, PersonId, Role, Session, Storage, Takes};
 
@@ -54,6 +55,18 @@ pub struct Home {
     pub apps: Vec<HomeApp>,
     /// When they last came back by a recovery. If that was not them, they are to see it.
     pub recovered_at: Option<OffsetDateTime>,
+    /// The addresses that no app is told yet.
+    pub to_show: Vec<ToShow>,
+}
+
+/// An address that an organization shows of somebody, and that nothing has shown to be theirs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToShow {
+    /// As in [`crate::OwnAddress`].
+    pub id: Uuid,
+    pub address: String,
+    /// The title of an organization that shows it.
+    pub shown_by: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -135,6 +135,7 @@ pub async fn apps<S: Storage>(
     show(&AppsPage {
         frame: Frame::of(&here),
         recovered: recovered.as_ref().map(day),
+        sends_mail: app.sends_mail,
         home,
     })
 }
@@ -197,11 +198,15 @@ pub async fn no_access<S: Storage>(
         .home(&session)
         .await
         .map_err(Problem::stored::<S>)?;
+    // Where an address is what is missing, that is said already.
+    let is_next = matches!(&why, NoAccess::Next(next, _) if *next != Next::SetUp(SetUp::Address));
+    let mut to_show = home.to_show.into_iter();
     show(&NoAccessPage {
         frame: Frame::of(&here),
         name: home.name,
         app: wanted.title,
         why,
+        to_show: to_show.next().filter(|_| is_next),
         request: id.to_string(),
         reference,
     })

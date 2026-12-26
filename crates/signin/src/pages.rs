@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use askama::Template;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
-use hallkeep_core::{Has, Home, Method, Next, OwnKey, OwnMeans, RecoveryNeeds, SetUp};
+use hallkeep_core::{Has, Home, Method, Next, OwnKey, OwnMeans, RecoveryNeeds, SetUp, ToShow};
 use time::{OffsetDateTime, UtcOffset};
 
 use crate::assets;
@@ -357,6 +357,7 @@ pub struct AppsPage {
     pub frame: Frame,
     /// The day on which someone came back as them, when that was lately.
     pub recovered: Option<String>,
+    pub sends_mail: bool,
     pub home: Home,
 }
 
@@ -392,6 +393,8 @@ pub struct NoAccessPage {
     pub name: String,
     pub app: String,
     pub why: NoAccess,
+    /// What the app will not be told, once it opens.
+    pub to_show: Option<ToShow>,
     pub request: String,
     pub reference: String,
 }
@@ -491,8 +494,10 @@ mod tests {
                 form: String::new(),
             },
             recovered: None,
+            sends_mail: false,
             home: Home {
                 recovered_at: None,
+                to_show: vec![],
                 name: "Robin".to_owned(),
                 places: places.iter().map(place).collect(),
                 apps: vec![app; apps],
