@@ -130,6 +130,8 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.blowfish]
 opt-level = 3
+[profile.dev.package.aws-lc-sys]
+opt-level = 3
 
 # Unwinding is what keeps one bad request from ending the program. `main.rs` refuses to compile
 # without it.

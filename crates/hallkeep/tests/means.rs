@@ -1544,7 +1544,7 @@ async fn no_clock_tells_where_a_hash_came_from() {
         let sent = [("address", address.as_str()), ("password", typed)];
         let page = browser.send_in("/sign-in/password", &form, &sent).await;
         assert_eq!(page.onward(), "/", "{kind}");
-        assert!(began.elapsed() < Duration::from_secs(1), "{kind}");
+        assert!(began.elapsed() < Duration::from_secs(2), "{kind}");
         let hash = format!("SELECT hash FROM passwords WHERE person_id = md5('{kind}17')::uuid");
         assert!(
             place
@@ -1654,10 +1654,17 @@ async fn an_office_with_hashes_from_elsewhere_gets_in_at_once() {
         let mut browser = place.server.browser();
         all.spawn(async move {
             let address = format!("authentik{n}@example.com");
-            password(&mut browser, &address, ELSEWHERE).await.status
+            let began = Instant::now();
+            let page = password(&mut browser, &address, ELSEWHERE).await;
+            (page.status, began.elapsed())
         });
     }
-    assert_eq!(all.join_all().await, vec![303; PEOPLE]);
+    let all = all.join_all().await;
+    println!(
+        "the last one after {:?}",
+        all.iter().map(|(_, took)| took).max()
+    );
+    assert!(all.iter().all(|(status, _)| *status == 303), "{all:?}");
 }
 
 /// Whoever is in goes before those who are not yet, but not without end.

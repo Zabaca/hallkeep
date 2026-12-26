@@ -42,8 +42,9 @@ Browser tests go through each path, wrong turns included. A timing test over 200
 **Measured**
 
 - Known against unknown address, 100 of each, by the order of their times (Mann and Whitney; above 4 the test fails). Two runs: a code 1.27 and 1.61 standard deviations, a recovery 1.83 and 0.32. In a debug build on a busy Mac. It would see a difference of one millisecond among times that are scattered over two.
-- A wrong password for nobody's address, a hash of ours, one of authentik and one of bcrypt. On a Mac, alone 1.007 s and ten at once 3.46 s in the middle for all four, at most 0.72 standard deviations apart. On Linux with one processor, 1.004 to 1.006 s and 3.358 to 3.365 s, at most 2.26 apart.
-- Someone else's try beside slow hashes from elsewhere, on that one processor: 0.455 s, and 0.457 s beside none.
+- A wrong password for nobody's address, a hash of ours, one of authentik and one of bcrypt. On a Mac, alone 2.003 to 2.004 s and ten at once 4.44 to 4.46 s in the middle for all four, at most 1.02 standard deviations apart. On Linux with one processor, 2.004 s and 4.22 to 4.25 s, at most 1.06 apart.
+- Someone else's try beside slow hashes from elsewhere, on that one processor: 0.18 s, and 0.13 s beside none. In two runs before it was the other way round, 0.20 and 0.24 s, 0.23 and 0.28 s. With both kinds in one line it is 0.36 s against 0.05 s on the Mac.
+- Twelve people with hashes of authentik who come at once, all with the right password: the last one is in after 0.56 s on the Mac and 1.2 s on one processor.
 
 **Decided**
 
@@ -60,6 +61,7 @@ Browser tests go through each path, wrong turns included. A timing test over 200
 - *Such a recovery holds the person's organizations before the person,* the order of every change, so no key is made while theirs are ended.
 - *Nobody starts a recovery for themselves* (`own_recovery`), from the console or with a key that goes back to them. The way out is another admin, or `hallkeep recover-owner`.
 - *What someone has to sign in with has one answer* (`Has`), for the last way in, for what they are asked for next, and for whether rules leave an owner who can get in. A code by email is in it only where mail is sent, and a password only with an address that was shown to be theirs.
+- *A wrong password is answered after two seconds.* With one, one of twelve people with hashes of authentik was turned away in CI, where a processor takes longer for them. One that is right waits for nothing.
 - *New recovery codes take the place of those that the form was made for,* and of no others. So a page that is loaded again makes none, and says that they were shown.
 - *Whoever cannot be helped by an admin is told of `hallkeep recover-owner`* in words that hold for everybody. The page of a link does not say whether they are an owner or whether there is another admin.
 - *New recovery codes end the links that wait,* because an old code may have been typed on the page of one. They end no session.
@@ -74,7 +76,7 @@ Browser tests go through each path, wrong turns included. A timing test over 200
 - *Adding or changing an address* of one's own is not in this ticket.
 - *Guessing a code by email* is bounded by the letters: five tries each, 40 letters and one more each 14 minutes for a person, over all networks.
 - *A stranger with several networks can use up someone's letters.* That person then waits, or uses a passkey or a password. It is as 10b left it.
-- *Someone whose hash from elsewhere was not looked at in time* is told once that the password is wrong, though it is right. That happens when other such hashes, or other work on all processors, keep it waiting for most of a second: on one processor a few wrong tries at such hashes are enough, and in CI, beside 33 other tests, it was six of twelve people. Hallkeep goes on looking, so the next try gets in. Hashes that cost more than the limits in `passwords.rs` are not checked at all: those people need a recovery.
+- *Someone whose hash from elsewhere was not looked at in time* is told once that the password is wrong, though it is right. That happens when other such hashes, or other work on all processors, keep it waiting for most of two seconds. Hallkeep goes on looking, so the next try gets in. Hashes that cost more than the limits in `passwords.rs` are not checked at all: those people need a recovery.
 - *Someone whose own hash is still from elsewhere* waits in the second line when their password is right, and could tell by that, once, that others there have such hashes.
 - *The clocks of the copies have to agree* to the second, or a sign-in right after a password was changed is asked for again.
 - *With 13:* its `Postbox` knows whether mail is sent. Whoever joins `main` second has `start_recovery` answer `NoMailServer` when it is not.

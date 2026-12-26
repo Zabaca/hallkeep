@@ -39,10 +39,11 @@ const LONG_PATIENCE: Duration = Duration::from_secs(60);
 /// How many wait at most. The last one gives way to one that is before it.
 const MOST: usize = 2000;
 
-/// A password that was not right is said to be so this long after it came.
-const SOONEST: Duration = Duration::from_secs(1);
-/// And no sooner than this after the one before it from the same network. The slowest hash that is
-/// taken is looked at in less, also with one processor.
+/// A password that was not right is said to be so this long after it came. A hash from elsewhere has to
+/// be looked at by then, on a slow processor and behind another one, or its person is turned away.
+const SOONEST: Duration = Duration::from_secs(2);
+/// And no sooner than this after the one before it from the same network, in which two places look at
+/// two hashes that take a second each.
 const EACH: Duration = Duration::from_millis(500);
 /// Nobody waits longer than this for an answer. Those who come when so many are before them are told
 /// that there are too many, whatever they typed.
@@ -541,22 +542,22 @@ mod tests {
             (answer.at - now, answer.is_cut)
         };
         let ms = Duration::from_millis;
-        assert_eq!(due(from(1), ms(0)), (ms(1000), false));
-        for n in 1..18 {
-            assert_eq!(due(from(1), ms(0)), (ms(1000 + 500 * n), false));
+        assert_eq!(due(from(1), ms(0)), (ms(2000), false));
+        for n in 1..16 {
+            assert_eq!(due(from(1), ms(0)), (ms(2000 + 500 * n), false));
         }
         for _ in 0..50 {
             assert_eq!(due(from(1), ms(0)), (LATEST, true));
         }
         assert_eq!(due(from(1), ms(100)), (LATEST + ms(100), true));
         // Nobody elsewhere waits for that.
-        assert_eq!(due(from(2), ms(0)), (ms(1000), false));
-        assert_eq!(due(None, ms(0)), (ms(1000), false));
+        assert_eq!(due(from(2), ms(0)), (ms(2000), false));
+        assert_eq!(due(None, ms(0)), (ms(2000), false));
         // Whoever was right leaves room, and what is over is over.
-        assert_eq!(due(from(2), ms(100)), (ms(1500), false));
+        assert_eq!(due(from(2), ms(100)), (ms(2500), false));
         hashing.was_right(from(2));
-        assert_eq!(due(from(2), ms(200)), (ms(1500), false));
-        assert_eq!(due(from(2), ms(5000)), (ms(6000), false));
+        assert_eq!(due(from(2), ms(200)), (ms(2500), false));
+        assert_eq!(due(from(2), ms(5000)), (ms(7000), false));
         // Those that nobody waits in are forgotten, so that no stranger fills the memory.
         for n in 0..u32::try_from(MANY).unwrap() {
             let from = CameFrom(IpAddr::V4(Ipv4Addr::from(n)));
