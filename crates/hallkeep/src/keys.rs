@@ -537,12 +537,7 @@ mod tests {
     #[tokio::test]
     async fn the_guide_leads_from_a_lost_key_ring_to_a_new_signing_key() {
         let guide = include_str!("../../../docs/signing-key.md");
-        let mut steps = guide
-            .split(
-                "```sql
-",
-            )
-            .skip(1);
+        let mut steps = guide.split("```sql\n").skip(1);
         let mut step = || steps.next().unwrap().split("```").next().unwrap();
         let (one_key, whole_ring) = (step(), step());
         let database = TestDatabase::create().await;
