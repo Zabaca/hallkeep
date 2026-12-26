@@ -31,6 +31,11 @@ command -v cargo-mutants >/dev/null || {
   exit 1
 }
 
+# A mutant can take the end from a loop that keeps what it reads, and fill the machine within seconds,
+# long before a time limit. Here it gets no more than 4 GiB and fails, which counts as caught. macOS has
+# no such limit: there it is scripts/memory-guard.
+[ "$(uname)" != Linux ] || ulimit -d $((4 * 1024 * 1024))
+
 # Each mutant is a build in which one line changed. The cache action in CI turns this off, and then
 # that build takes three times as long.
 export CARGO_INCREMENTAL=1
@@ -94,10 +99,13 @@ if [ "$passes" -eq 2 ]; then
     tr '/' '\n' | sort -u | sed -E '/^(lib|main|mod)$/d; s/.*/test(~&)/' | paste -sd '|' -)"
   # Those that go through all of crates/oidc are the program crates/hallkeep/tests/oidc.rs, and their
   # own names do not say so. They are many, so the quick ones go before them.
-  programs="$(sed -nE 's#^crates/([^/]+)/src/([^:]+)\.rs:.*#\1/\2#p' "$first/share.txt" |
-    tr '/-' '\n_' | sort -u | while read -r name; do
-      [ ! -e "crates/hallkeep/tests/$name.rs" ] || echo "binary(=$name)"
-    done | paste -sd '|' -)"
+  programs="$({
+    sed -nE 's#^crates/([^/]+)/src/([^:]+)\.rs:.*#\1/\2#p' "$first/share.txt" | tr '/-' '\n_'
+    # What crates/signin shows is looked at in these.
+    ! grep -q '^crates/signin/' "$first/share.txt" || printf 'pages\npasskeys\n'
+  } | sort -u | while read -r name; do
+    [ ! -e "crates/hallkeep/tests/$name.rs" ] || echo "binary(=$name)"
+  done | paste -sd '|' -)"
   {
     cat .config/nextest.toml
     # Of two that fit a test the first one counts.
