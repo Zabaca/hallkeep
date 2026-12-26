@@ -373,6 +373,12 @@ code {
   display: grid;
   gap: var(--space-4);
 }
+.stops ~ :is(p, form) {
+  margin-top: var(--space-4);
+}
+.stops ~ form > p {
+  margin-bottom: var(--space-4);
+}
 
 /* A second step, and the codes that take its place */
 .qr {

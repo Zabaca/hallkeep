@@ -335,12 +335,14 @@ test("Grafana gets the address that its organization shows, once a code has show
 
   const work = "kim.lund@example.com";
   await page.goto(linkIn(hallkeepRun(`person invite ${work} --by-hand`)));
-  await page.getByRole("button", { name: "First send me a code" }).click();
-  await page.getByLabel("The six digits").fill(await mailbox.digits(work));
-  await page.getByRole("button", { name: "This address is mine" }).click();
-  await expect(page.getByText(`Its apps will see your address ${work}.`)).toBeVisible();
   await page.getByRole("button", { name: "Join as Kim Lund" }).click();
   await page.waitForURL("**/console**");
+  await page.goto("/ways-in");
+  const shown = page.getByRole("listitem").filter({ hasText: work });
+  await shown.getByRole("button", { name: "Send a code to it" }).click();
+  await page.getByLabel("The six digits").fill(await mailbox.digits(work));
+  await page.getByRole("button", { name: "This address is mine" }).click();
+  await expect(shown).toContainText("Yours.");
   hallkeepRun(`access grant --app grafana --person ${work}`);
   await signInToGrafana();
   await expect(page).toHaveURL((url) => url.origin === grafana && url.pathname !== "/login");

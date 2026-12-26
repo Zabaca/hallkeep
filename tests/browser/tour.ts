@@ -125,6 +125,11 @@ export async function tour(hallkeep: Hallkeep, page: Page, at: (name: string) =>
   await at("ways-in-two-places");
   // Invited to a third at another address, and then somebody new to the first.
   const made = hallkeep.run("organization", "create", "Harbor Books", "--owner", "books@example.com");
+  await db`UPDATE organizations SET rules = jsonb_set(rules, '{methods}', '["passkey", "password"]')`;
+  await db`INSERT INTO passkeys (id, person_id, passkey_domain, credential_id, credential, name,
+      created_at, last_used_at)
+    SELECT gen_random_uuid(), p.id, i.passkey_domain, 'another', '{}', 'Office laptop',
+      now() - interval '40 days', now() - interval '3 days' FROM people p, issuers i`;
   await page.goto(linkIn(made));
   await at("join");
   await page.getByRole("checkbox").first().check();
