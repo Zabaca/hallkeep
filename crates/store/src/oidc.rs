@@ -333,7 +333,6 @@ impl Connections for Store {
     ) -> Result<()> {
         let app = match event {
             Event::AppRequestRefused { app, .. } => app.as_ref(),
-            Event::RefreshReplayed { app, .. } => Some(app),
             _ => None,
         };
         let one = ToNote {

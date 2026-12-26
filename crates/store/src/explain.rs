@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{
-    Acting, AppFound, AppId, AppState, AskedAt, Attempted, EndedBy, Event, Explains, Failure,
+    Acting, App, AppFound, AppId, AppState, AskedAt, Attempted, EndedBy, Event, Explains, Failure,
     Fetched, Member, MembershipId, Mention, Named, OrganizationId, Proven, Reason, Ref,
     RequestFault, SignInFound, Step, Thing, Works,
 };
@@ -151,6 +151,23 @@ fn app_of(event: &Event) -> Option<&Mention<AppId>> {
     }
 }
 
+fn mention(app: &App) -> Mention<AppId> {
+    Mention {
+        id: app.id,
+        name: app.name.clone(),
+        title: app.title.clone(),
+    }
+}
+
+/// None for an app that is not there.
+fn if_there<T>(app: Result<T>) -> Result<Option<T>> {
+    match app {
+        Ok(app) => Ok(Some(app)),
+        Err(Error::Management(Failure::NotFound(Thing::App))) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// What the app knows the sign-in by that an entry is about.
 fn sign_in_of(event: &Event) -> Option<Uuid> {
     match event {
@@ -255,47 +272,33 @@ impl Tx<InOrganization> {
 
     /// An app that an entry names, as it is now.
     async fn app_found(&mut self, app: &Mention<AppId>) -> Result<AppFound> {
-        let is_missing =
-            |error: &Error| matches!(error, Error::Management(Failure::NotFound(Thing::App)));
         let by_id = Ref::Id(app.id);
-        let (name, state) = match self.app(&by_id).await {
-            Ok(own) => {
-                let name = Mention {
-                    id: own.id,
-                    name: own.name.clone(),
-                    title: own.title.clone(),
-                };
-                (name, AppState::Own(Box::new(own)))
-            }
-            Err(error) if is_missing(&error) => match self.app_here(&by_id).await {
-                Ok(row) => (row.name, AppState::OfAnother),
-                Err(error) if is_missing(&error) => {
-                    // Only the organization that it belonged to has this in its log.
-                    let removed = self.last_about(app.id, "l.kind = 'app_removed'").await?;
-                    let state = match removed {
-                        Some(_) => AppState::Removed(self.app_named(&app.name).await?),
-                        None => AppState::Gone,
-                    };
-                    (app.clone(), state)
-                }
-                Err(error) => return Err(error),
-            },
-            Err(error) => return Err(error),
-        };
-        Ok(AppFound { name, state })
-    }
-
-    /// The organization's own app that has this name now.
-    async fn app_named(&mut self, name: &str) -> Result<Option<Mention<AppId>>> {
-        match self.app(&Ref::Name(name.to_owned())).await {
-            Ok(app) => Ok(Some(Mention {
-                id: app.id,
-                name: app.name,
-                title: app.title,
-            })),
-            Err(Error::Management(Failure::NotFound(Thing::App))) => Ok(None),
-            Err(error) => Err(error),
+        if let Some(own) = if_there(self.app(&by_id).await)? {
+            return Ok(AppFound {
+                name: mention(&own),
+                state: AppState::Own(Box::new(own)),
+            });
         }
+        if let Some(row) = if_there(self.app_here(&by_id).await)? {
+            return Ok(AppFound {
+                name: row.name,
+                state: AppState::OfAnother,
+            });
+        }
+        // Only the organization that it belonged to has this in its log.
+        let removed = self.last_about(app.id, "l.kind = 'app_removed'").await?;
+        let state = match removed {
+            Some(_) => {
+                let of_that_name = Ref::Name(app.name.clone());
+                let now = if_there(self.app(&of_that_name).await)?;
+                AppState::Removed(now.as_ref().map(mention))
+            }
+            None => AppState::Gone,
+        };
+        Ok(AppFound {
+            name: app.clone(),
+            state,
+        })
     }
 
     async fn found(
@@ -602,7 +605,7 @@ impl Tx<InOrganization> {
 
 #[cfg(test)]
 mod tests {
-    use hallkeep_core::{CameAs, Cause, Connections, Management};
+    use hallkeep_core::{CameAs, Cause, Connections, Management, Place, SignedInBy};
 
     use super::*;
     use crate::testing::Fixture;
@@ -1078,6 +1081,51 @@ mod tests {
         store.remove_app(&by, &app, None).await.unwrap();
         assert_eq!(state(a.organization).await, AppState::Removed(None));
         assert_eq!(state(b.organization).await, AppState::Gone);
+        // Another one that has its name now.
+        let other = AppId::new();
+        let again = format!(
+            "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+            SELECT '{other}', '{own}', issuer_id, 'wiki', 'Wiki' FROM apps LIMIT 1;
+            INSERT INTO oidc_connections (organization_id, app_id, client_id, client_secret_hash,
+                redirect_addresses)
+            SELECT '{own}', '{other}', 'other', client_secret_hash, redirect_addresses
+            FROM oidc_connections LIMIT 1",
+            own = a.organization
+        );
+        fixture.database.run(again).await;
+        let AppState::Removed(Some(now)) = state(a.organization).await else {
+            panic!("there is one of that name");
+        };
+        assert_eq!(now.id, other);
+    }
+
+    /// Entries from before a sign-in was named in them are in the log for as long as it is kept.
+    #[tokio::test]
+    async fn an_old_entry_says_when_it_was_and_no_more() {
+        let fixture = Fixture::create().await;
+        let (a, store) = (&fixture.a, &fixture.store);
+        let with = vec![Proven::SignIn(SignedInBy::Passkey)];
+        let opened = &Event::AppOpened {
+            app: wiki(a.app),
+            scopes: Vec::new(),
+            without: Vec::new(),
+            sign_in: None,
+            with: with.clone(),
+        };
+        let place = Place {
+            organization: a.organization,
+            membership: a.member.membership,
+        };
+        let noted = store.as_person(a.member.person, |mut tx| async move {
+            tx.record(Some(place), Some("OLD"), opened).await?;
+            Ok((tx, ()))
+        });
+        noted.await.unwrap();
+        let by = Acting::operator(a.organization);
+        let found = store.sign_in_by_reference(&by, "OLD", now()).await.unwrap();
+        let attempt = found.unwrap().attempt.unwrap();
+        assert_eq!(attempt.opened, Some((attempt.at, with)));
+        assert_eq!(attempt.fetched, Fetched::NotKnown);
     }
 
     #[tokio::test]

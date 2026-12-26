@@ -59,7 +59,7 @@ const PARAMETERS: &[&str] = &[
 ];
 
 /// How many bytes are kept while someone signs in.
-const LONGEST_KEPT: usize = 4 * 1024;
+const LONGEST_KEPT: usize = 4096;
 
 /// What an app that has no more than its settings would ask for.
 const USUAL_SCOPES: &str = "openid profile email groups roles";
