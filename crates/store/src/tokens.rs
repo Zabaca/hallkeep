@@ -478,9 +478,7 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
-    use crate::testing::{
-        Fixture, Member, Side, all_turns, end_membership, hold_line, until_waiting,
-    };
+    use crate::testing::{Fixture, Member, Side, end_membership, hold_line, until_waiting};
 
     const FIRST: [u8; 32] = [1; 32];
     /// Much longer than anything takes that waits for nothing.
@@ -859,39 +857,46 @@ mod tests {
     #[tokio::test]
     async fn refresh_tokens_of_one_person_go_in_turn() {
         let fixture = Fixture::create().await;
-        let patience = std::time::Duration::from_millis(500);
-        let store = &fixture.store.with_patience(patience);
+        let store = &fixture.store;
+        // Only for what waits in vain.
+        let hurried = &store.with_patience(std::time::Duration::from_millis(500));
         let (a, b) = (&fixture.a, &fixture.b);
         let sign_in = signed_in(&fixture, a, &a.member).await;
         assert!(give(store, &sign_in).await);
-        let refresh = |hash| {
+        let refresh = |store: &Store, hash| {
+            let store = store.clone();
             let next = |salt: &[u8; 32]| *salt;
-            store.refresh(a.app, a.organization, hash, next, [7; 32], now())
+            async move {
+                let refreshed = store.refresh(a.app, a.organization, hash, next, [7; 32], now());
+                refreshed.await
+            }
         };
-        assert!(matches!(refresh(FIRST).await, Ok(Refreshed::Given(..))));
-        let one_more = async || store.for_person(a.member.person, Caller::Unknown).await;
-        let others = all_turns(one_more).await;
+        let given = refresh(store, FIRST).await;
+        assert!(matches!(given, Ok(Refreshed::Given(..))));
         let (person, id) = (a.member.person, sign_in.app_session);
-        assert_eq!(refresh(FIRST).await, Err(Error::Busy));
-        let out = store.sign_out_of_app(person, id, now()).await;
+        let others = hold_line(store, person.as_uuid()).await;
+        assert_eq!(refresh(hurried, FIRST).await, Err(Error::Busy));
+        let out = hurried.sign_out_of_app(person, id, now()).await;
         assert_eq!(out, Err(Error::Busy));
         assert!(matches!(
-            store
+            hurried
                 .profile(person, a.member.session, a.organization)
                 .await,
             Err(Error::Busy)
         ));
         let sid = sign_in.of.sid;
-        let known = store.app_session(sid, a.organization).await;
+        let known = hurried.app_session(sid, a.organization).await;
         assert_eq!(known, Err(Error::Busy));
         // Nobody else waits for that.
-        assert_eq!(refresh([9; 32]).await, Ok(Refreshed::Unknown));
+        let unknown = refresh(store, [9; 32]).await;
+        assert_eq!(unknown, Ok(Refreshed::Unknown));
         let theirs = store
             .profile(b.member.person, b.member.session, b.organization)
             .await;
         assert!(theirs.is_ok());
         drop(others);
-        assert!(matches!(refresh(FIRST).await, Ok(Refreshed::Given(..))));
+        let given = refresh(store, FIRST).await;
+        assert!(matches!(given, Ok(Refreshed::Given(..))));
         assert_eq!(store.sign_out_of_app(person, id, now()).await, Ok(true));
     }
 
@@ -900,8 +905,9 @@ mod tests {
     #[tokio::test]
     async fn an_app_that_never_stops_is_in_nobody_elses_way() {
         let fixture = Fixture::create().await;
-        let patience = std::time::Duration::from_millis(500);
-        let store = &fixture.store.with_patience(patience);
+        let store = &fixture.store;
+        // Only for what waits in vain.
+        let hurried = &store.with_patience(std::time::Duration::from_millis(500));
         let (a, b, person) = (&fixture.a, &fixture.b, fixture.shared);
         let sign_in = signed_in(&fixture, a, &a.shared).await;
         assert!(give(store, &sign_in).await);
@@ -915,7 +921,7 @@ mod tests {
             [known.map(drop), decided, refreshed.await.map(drop)]
         };
         let (all, none) = ([const { Ok(()) }; 3], [const { Err(Error::Busy) }; 3]);
-        let never_stops = store.asked_by(a.app);
+        let never_stops = hurried.asked_by(a.app);
         let line = hold_line(store, a.app.as_uuid()).await;
         assert_eq!(answers(&never_stops).await, none);
         // It is in the way of whatever else is asked with its secret.
@@ -931,17 +937,15 @@ mod tests {
         drop(line);
         // And the person not of an app.
         let _line = hold_line(store, person.as_uuid()).await;
-        assert_eq!(answers(store).await, none);
-        assert_eq!(answers(&never_stops).await, all);
+        assert_eq!(answers(hurried).await, none);
+        assert_eq!(answers(&store.asked_by(a.app)).await, all);
     }
 
     /// What a refresh used up is not lost for want of a turn to judge it in.
     #[tokio::test]
     async fn a_request_waits_for_its_turn_once_and_leaves_the_line_when_it_is_judged() {
         let fixture = Fixture::create().await;
-        let store = &fixture
-            .store
-            .with_patience(std::time::Duration::from_millis(500));
+        let store = &fixture.store;
         let (a, line) = (&fixture.a, fixture.a.app.as_uuid());
         let sign_in = signed_in(&fixture, a, &a.member).await;
         assert!(give(store, &sign_in).await);
@@ -952,6 +956,12 @@ mod tests {
             let refreshed = send(&asks, a, FIRST, 32, now()).await;
             assert!(matches!(refreshed, Refreshed::Given(..)));
             let _others = hold_line(store, line).await;
+            // Only who has no turn waits, and in vain.
+            let asks = if keeps {
+                asks
+            } else {
+                asks.with_patience(std::time::Duration::from_millis(500))
+            };
             let decided = decide_again(&asks, person, id, now()).await;
             assert_eq!(decided.is_ok(), keeps);
             if keeps {
