@@ -814,38 +814,43 @@ mod tests {
     #[tokio::test]
     async fn nobodys_questions_hold_up_someone_elses() {
         let fixture = Fixture::create().await;
-        let store = fixture.store.with_patience(Duration::from_secs(1));
+        let store = &fixture.store;
+        // Only for what waits in vain.
+        let hurried = store.with_patience(Duration::from_secs(1));
         let (a, now) = (&fixture.a, OffsetDateTime::now_utc());
         let started = store.start_session(a.admin.person, SignedInBy::Passkey, [1; 32], now);
         started.await.unwrap().unwrap();
         let session = store.session([1; 32], now).await.unwrap().unwrap();
-        let inside = async |session| {
-            decide_inside(&store, a.admin.person, a.organization, session, now).await
+        let inside = async |store: &Store, session| {
+            decide_inside(store, a.admin.person, a.organization, session, now).await
         };
-        let thief = inside(session.id).await.unwrap().unwrap();
-        let admin = inside(a.admin.session).await.unwrap().unwrap();
+        let thief = inside(store, session.id).await.unwrap().unwrap();
+        let admin = inside(store, a.admin.session).await.unwrap().unwrap();
 
         let one = session.id.as_uuid();
         let (_, _asks) = store.judge(one, None).await.unwrap();
         let (_, _asks_more) = store.judge(one, None).await.unwrap();
+        // They ask the database for nothing before their turn, so the time that passes need not be real.
+        tokio::time::pause();
         let started = Instant::now();
-        assert_eq!(store.whoami(&thief).await.err(), Some(Error::Busy));
-        let took = started.elapsed();
-        assert!(took >= Duration::from_millis(500) && took < Duration::from_secs(1));
-        let own = store.organizations_of(&session).await;
+        assert_eq!(hurried.whoami(&thief).await.err(), Some(Error::Busy));
+        assert_eq!(started.elapsed().as_millis(), 500);
+        let own = hurried.organizations_of(&session).await;
         assert_eq!(own.err(), Some(Error::Busy));
-        assert_eq!(inside(session.id).await.err(), Some(Error::Busy));
+        let again = inside(&hurried, session.id).await;
+        assert_eq!(again.err(), Some(Error::Busy));
+        tokio::time::resume();
         assert!(store.whoami(&admin).await.is_ok());
-        assert!(inside(a.admin.session).await.is_ok());
+        assert!(inside(store, a.admin.session).await.is_ok());
         // Nor do they, when they open an app.
-        let opened = decide_access(&store, a.admin.person, a.app, None, session.id, now);
+        let opened = decide_access(store, a.admin.person, a.app, None, session.id, now);
         assert!(opened.await.is_ok());
 
         // Keys that nobody knows wait for each other, and nobody else waits for them.
         let unknown = Some(Caller::Unknown);
         let (_, first) = store.judge(UNKNOWN_KEYS, unknown).await.unwrap();
         let (_, _second) = store.judge(UNKNOWN_KEYS, unknown).await.unwrap();
-        assert_eq!(store.key_row([2; 32]).await.err(), Some(Error::Busy));
+        assert_eq!(hurried.key_row([2; 32]).await.err(), Some(Error::Busy));
         assert!(store.whoami(&admin).await.is_ok());
         first.done();
         assert_eq!(store.key_row([3; 32]).await, Ok(None));

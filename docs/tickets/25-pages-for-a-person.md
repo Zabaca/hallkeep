@@ -12,6 +12,7 @@
 - **My apps** with links and pictures; **my ways in** (passkeys with names and when last used, password, second step, recovery codes); **where I am signed in**, with a way to end each; **ask for access**, which the organization's admins see on Home.
 - What a page asks is said before what it is for: one thing on a page, one button in colour.
 - An address is never lost between steps, password managers and code filling work (`autocomplete`), and going back does no harm.
+- A name typed at `/passkeys/new` is lost when the sign-in is too old by then and they have to sign in first. It comes back with them.
 
 ## Done when
 

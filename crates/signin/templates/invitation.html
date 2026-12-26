@@ -2,8 +2,9 @@
 {% macro sign_in(yes) %}<div class="stack">
 <form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/sign-in"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b{% if yes %} yes{% endif %}">Sign in to join</button></form>
 </div>{% endmacro %}
-{% macro make_passkey() %}<form data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/invitation/{{ link }}" data-form="{{ frame.form }}" novalidate>
-<div class="f"><label for="name">Your name</label><input class="in" id="name" name="name" autocomplete="name"{% if let Some(name) = invited.name %} value="{{ name }}"{% endif %} required></div>
+{% macro make_passkey() %}<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}" data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/invitation/{{ link }}" data-form="{{ frame.form }}" novalidate>
+<input type="hidden" name="form" value="{{ frame.form }}">
+<div class="f"><label for="name">Your name</label><input class="in" id="name" name="name" autocomplete="name" value="{{ name }}" required></div>
 {% include "trouble.html" %}
 <button class="b yes key">{% include "key.html" %}<span>Make your passkey<small>Then you have joined and are signed in</small></span></button>
 </form>{% endmacro %}
@@ -17,7 +18,7 @@
 {% call sign_in(true) %}{% endcall %}
 {% else if invited.was_here %}<p class="big">Somebody belonged to {{ invited.to }} with this address before. If that was you, sign in as you did then, and your place there begins again.</p>
 {% call sign_in(true) %}{% endcall %}
-<details class="other">
+<details class="other"{% if frame.script_lost %} open{% endif %}>
 <summary>I cannot sign in that way any more</summary>
 <p>Or it was not you? Make a passkey here. You join as somebody new, and the apps of {{ invited.to }} do not know you from before.</p>
 {% call make_passkey() %}{% endcall %}
