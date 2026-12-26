@@ -187,6 +187,9 @@ pub struct ProofRow {
     /// The longest the person was away between the proof and the beginning of this session, which
     /// can have replaced the one it was proven in.
     pub idle: Duration,
+    /// The same as far as an organization is concerned that saw them in its apps meanwhile, at most one
+    /// for each: see [`SeenRow`].
+    pub idle_by: Vec<(OrganizationId, Duration)>,
 }
 
 /// A sign-in to an app as it is stored. It outlasts the session it was made in, whose proofs go when
@@ -333,7 +336,10 @@ impl SessionRow {
         let idle = self.idle_at(organization, now);
         self.proofs
             .iter()
-            .filter(|proof| now - proof.at < rules.longest() && proof.idle.max(idle) < rules.idle())
+            .filter(|proof| {
+                let away = proof.idle_by(organization).max(idle);
+                now - proof.at < rules.longest() && away < rules.idle()
+            })
             .collect()
     }
 
@@ -421,9 +427,8 @@ impl SessionRow {
     }
 
     /// The proofs of the session that takes this one's place when something more was proven. Each
-    /// takes along how long the person had been away, so that a new proof makes no old one younger. That
-    /// is by Hallkeep's own pages, whatever an organization saw of them in its apps since, because the
-    /// proof counts for the others too.
+    /// takes along how long the person had been away, so that a new proof makes no old one younger. An
+    /// organization that saw them in its apps knows better how long that was, and only it goes by that.
     /// An outside login of an organization they have left stays behind.
     pub fn stepped_up(
         &self,
@@ -432,13 +437,25 @@ impl SessionRow {
         now: OffsetDateTime,
     ) -> Vec<ProofRow> {
         let idle = self.idle_at(None, now);
+        let idle_by = |proof: &ProofRow| {
+            let of = belongs_to.iter().map(|row| row.organization);
+            let seen = of.filter(|of| {
+                let mut before = proof.idle_by.iter();
+                self.seen_in.iter().any(|row| row.organization == *of)
+                    || before.any(|(by, _)| by == of)
+            });
+            let away = |of| proof.idle_by(Some(of)).max(self.idle_at(Some(of), now));
+            seen.map(|of| (of, away(of))).collect()
+        };
         let mut proofs: Vec<_> = self
             .proofs
             .iter()
             .filter(|proof| proof.proven != proven && proof.proven.counts_in(belongs_to))
             .map(|proof| ProofRow {
+                proven: proof.proven,
+                at: proof.at,
                 idle: proof.idle.max(idle),
-                ..proof.clone()
+                idle_by: idle_by(proof),
             })
             .collect();
         proofs.push(ProofRow::new(proven, now));
@@ -524,7 +541,14 @@ impl ProofRow {
             proven,
             at: now,
             idle: Duration::ZERO,
+            idle_by: Vec::new(),
         }
+    }
+
+    fn idle_by(&self, organization: Option<OrganizationId>) -> Duration {
+        let mut idle_by = self.idle_by.iter();
+        let there = idle_by.find(|(by, _)| Some(*by) == organization);
+        there.map_or(self.idle, |(_, idle)| *idle)
     }
 
     fn is_sign_in(&self) -> bool {
@@ -822,11 +846,33 @@ mod tests {
         let both = [at_work.clone(), elsewhere.clone()];
         assert!(session.is_open(&both, NOW));
         assert_eq!(session.fully_signed_in(&both, NOW), Err(Missing::SignIn));
-        // What was proven counts for both, so a new session takes along the hour.
-        let [old, _] = &session.stepped_up(TOTP, &both, NOW)[..] else {
-            panic!("two proofs");
+        // A new session, and one after that, take along what each of them knows. What is proven now is new
+        // to both.
+        let next = |session: &SessionRow, proven, belongs_to: &[RulesRow]| SessionRow {
+            last_seen_at: NOW,
+            idle: Duration::ZERO,
+            seen_in: Vec::new(),
+            proofs: session.stepped_up(proven, belongs_to, NOW),
+            ..session.clone()
         };
-        assert_eq!(old.idle, HOUR);
+        let once = next(&session, TOTP, &both);
+        let twice = next(&once, PASSWORD, &both);
+        assert!(is_enough(&once, &at_work) && !is_enough(&once, &elsewhere));
+        assert!(is_enough(&twice, &at_work) && is_enough(&twice, &elsewhere));
+        for stepped_up in [&once, &twice] {
+            let old = &stepped_up.proofs[0];
+            let by = vec![(at_work.organization, 14 * Duration::MINUTE)];
+            assert_eq!((old.idle, &old.idle_by), (HOUR, &by));
+        }
+        // What was over stays over, also when they left meanwhile and are back.
+        let left = next(&once, TOTP, std::slice::from_ref(&elsewhere));
+        assert!(!is_enough(&next(&left, TOTP, &both), &at_work));
+        let mut over = session.clone();
+        over.seen_in = vec![seen(NOW - 15 * Duration::MINUTE, Duration::ZERO)];
+        let over = next(&over, TOTP, &both);
+        assert!(!is_enough(&over, &at_work));
+        assert!(!is_enough(&next(&over, TOTP, &both), &at_work));
+        assert!(is_enough(&next(&over, PASSKEY, &both), &at_work));
 
         // The other way round too: Hallkeep's page hides no time that the organization knows of.
         session.last_seen_at = NOW;
@@ -839,7 +885,10 @@ mod tests {
         let mut old = session(&[PASSKEY, PASSWORD]);
         old.idle = 3 * HOUR;
         old.proofs[1].idle = 5 * HOUR;
-        let proof = |proven, at, idle| ProofRow { proven, at, idle };
+        let proof = |proven, at, idle| ProofRow {
+            idle,
+            ..ProofRow::new(proven, at)
+        };
         let before = NOW - HOUR;
         assert_eq!(
             old.stepped_up(TOTP, &[], NOW),

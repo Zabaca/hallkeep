@@ -727,10 +727,16 @@ mod tests {
             an_organization().prop_map(|of| Proven::SignIn(SignedInBy::OutsideLogin(of))),
             Just(Proven::SecondStep(SecondStep::Totp)),
         ];
-        (proven, 0_i64..1500, 0_i64..200).prop_map(|(proven, age, idle)| ProofRow {
+        let idle_by = vec(weighted(0.2, 0_i64..200), 3);
+        let proof = (proven, 0_i64..1500, 0_i64..200, idle_by);
+        proof.prop_map(|(proven, age, idle, idle_by)| ProofRow {
             proven,
             at: NOW - Duration::minutes(age),
             idle: Duration::minutes(idle),
+            idle_by: (1..)
+                .zip(idle_by)
+                .filter_map(|(number, idle)| Some((organization(number), Duration::minutes(idle?))))
+                .collect(),
         })
     }
 
@@ -858,7 +864,13 @@ mod tests {
     fn is_enough(session: &SessionRow, organization: OrganizationId, rules: &Rules) -> bool {
         let (last_seen_at, idle) = seen_by(session, organization);
         let is_fresh = |proof: &&ProofRow| {
-            let away = [proof.idle, idle, NOW - last_seen_at];
+            let mut before = proof.idle;
+            for (by, idle) in &proof.idle_by {
+                if *by == organization {
+                    before = *idle;
+                }
+            }
+            let away = [before, idle, NOW - last_seen_at];
             NOW - proof.at < Duration::hours(rules.longest_hours.into())
                 && away
                     .iter()

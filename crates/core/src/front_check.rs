@@ -230,7 +230,8 @@ pub trait FrontChecks: Storage {
     ///
     /// `last_seen` is from [`There`](crate::There). Of many requests at once, also at several copies of
     /// the program, one writes, and none waits: while something else holds the session, it is left to
-    /// the next request.
+    /// the next request. A few are written at once, so that most connections are left to who signs in, and
+    /// nobody has a place among those while they wait behind other requests of their own.
     fn note_there(
         &self,
         granted: &Granted,

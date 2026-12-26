@@ -459,7 +459,7 @@ impl Tx<AsPerson> {
         let rows = sqlx::query(
             "SELECT p.disabled_at, s.revoked_at, s.expires_at, s.last_seen_at,
                 s.idle_seconds AS session_idle, n.organizations, n.last_seen, n.idle,
-                f.method, f.organization_id, f.proven_at, f.idle_seconds
+                f.method, f.organization_id, f.proven_at, f.idle_seconds, f.idle_by, f.idle_by_seconds
             FROM sessions s JOIN people p ON p.id = s.person_id
             CROSS JOIN LATERAL (
                 SELECT array_agg(organization_id) AS organizations,
@@ -561,10 +561,15 @@ impl Tx<AsPerson> {
         .await?;
         for proof in &new.proofs {
             let (method, organization) = method(proof.proven);
+            let idle_by = proof.idle_by.iter();
+            let (idle_by, idle_by_seconds): (Vec<Uuid>, Vec<i32>) = idle_by
+                .map(|(by, idle)| (by.as_uuid(), whole_seconds(*idle)))
+                .unzip();
             sqlx::query(
                 "INSERT INTO session_proofs
-                    (id, session_id, person_id, method, organization_id, proven_at, idle_seconds)
-                VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                    (id, session_id, person_id, method, organization_id, proven_at, idle_seconds,
+                    idle_by, idle_by_seconds)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
             )
             .bind(Uuid::now_v7())
             .bind(id.as_uuid())
@@ -572,7 +577,9 @@ impl Tx<AsPerson> {
             .bind(method)
             .bind(organization.map(OrganizationId::as_uuid))
             .bind(proof.at)
-            .bind(i32::try_from(proof.idle.whole_seconds()).unwrap_or(i32::MAX))
+            .bind(whole_seconds(proof.idle))
+            .bind(idle_by)
+            .bind(idle_by_seconds)
             .execute(self.connection())
             .await?;
         }
@@ -756,6 +763,10 @@ fn seconds(idle: i32) -> Duration {
 }
 
 /// Three lists of the same length, or none.
+fn whole_seconds(idle: Duration) -> i32 {
+    i32::try_from(idle.whole_seconds()).unwrap_or(i32::MAX)
+}
+
 fn seen_in(row: &PgRow) -> Result<Vec<SeenRow>, SqlError> {
     let organizations: Option<Vec<Uuid>> = row.try_get("organizations")?;
     let last_seen: Option<Vec<OffsetDateTime>> = row.try_get("last_seen")?;
@@ -789,10 +800,16 @@ fn method(proven: Proven) -> (&'static str, Option<OrganizationId>) {
 fn proof(row: &PgRow) -> Result<ProofRow, SqlError> {
     let name: String = row.try_get("method")?;
     let organization: Option<Uuid> = row.try_get("organization_id")?;
+    let idle_by: Vec<Uuid> = row.try_get("idle_by")?;
+    let idle_by_seconds: Vec<i32> = row.try_get("idle_by_seconds")?;
+    let idle_by = idle_by.into_iter().map(OrganizationId::from_uuid);
     Ok(ProofRow {
         proven: proven(&name, organization.map(OrganizationId::from_uuid))?,
         at: row.try_get("proven_at")?,
         idle: seconds(row.try_get("idle_seconds")?),
+        idle_by: idle_by
+            .zip(idle_by_seconds.into_iter().map(seconds))
+            .collect(),
     })
 }
 

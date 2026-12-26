@@ -11,6 +11,7 @@ use sqlx::query::QueryAs;
 use sqlx::{
     AssertSqlSafe, ConnectOptions, Connection, Executor, FromRow, PgConnection, PgPool, Postgres,
 };
+use tokio::sync::Semaphore;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use crate::error::Error;
@@ -27,6 +28,8 @@ pub const USUAL_CONNECTIONS: u32 = 20;
 pub const FEWEST_CONNECTIONS: u32 = 8;
 /// Of those, the ones for signing in. See [`Store::with_connections`].
 const CONNECTIONS: u32 = USUAL_CONNECTIONS / 5 * 2;
+/// How many notes that people are there are written at once, over the connections for signing in.
+pub(crate) const NOTING: usize = 2;
 /// How long a copy waits while another sets the database up, and longer than one that went away in
 /// the middle keeps it waiting.
 const SETUP_WAIT: Duration = Duration::from_secs(60);
@@ -244,6 +247,7 @@ impl Store {
             readers: Arc::new(Turns::with(half(others))),
             counting: Arc::new(Turns::with(half(signing_in))),
             people: Arc::new(Turns::with(half(signing_in))),
+            noting: Arc::new(Semaphore::new(NOTING)),
             asked_by: None,
             memory: Arc::default(),
             pages: Arc::default(),

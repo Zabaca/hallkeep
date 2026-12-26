@@ -36,6 +36,14 @@ CREATE POLICY person_creates ON session_presence FOR INSERT WITH CHECK (
     person_id = scope_person() AND organization_id IN (SELECT person_organizations()));
 CREATE POLICY person_changes ON session_presence FOR UPDATE USING (person_id = scope_person());
 
+-- The session that takes one's place when something more is proven has none of these rows, or a new proof
+-- would be as old as what it stands beside. Each older proof says for each organization that saw the person
+-- how long they had been away until then, as `idle_seconds` does for the others.
+ALTER TABLE session_proofs
+    ADD COLUMN idle_by uuid[] NOT NULL DEFAULT '{}',
+    ADD COLUMN idle_by_seconds integer[] NOT NULL DEFAULT '{}',
+    ADD CONSTRAINT session_proofs_idle_by CHECK (cardinality(idle_by) = cardinality(idle_by_seconds));
+
 -- A host that was taken from the organization that had it is kept for the one it was taken for, until
 -- that one has its front check there, and for some days at most. Otherwise a script that puts back what
 -- was there would have it again first.
