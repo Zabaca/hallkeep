@@ -1431,7 +1431,7 @@ mod tests {
         let (a, b, store) = (&fixture.a, &fixture.b, &fixture.store);
         let own = a.organization;
         let [never, garbage, broken, works, forgotten] = [(); 5].map(|()| AppId::new());
-        let [failing, crowded, flooded] = [(); 3].map(|()| AppId::new());
+        let [failing, crowded, flooded, renewing] = [(); 4].map(|()| AppId::new());
         let add = |app: AppId, name: &str| {
             format!(
                 "INSERT INTO apps (id, organization_id, issuer_id, name, title)
@@ -1474,6 +1474,7 @@ mod tests {
             (failing, "failing"),
             (crowded, "crowded"),
             (flooded, "flooded"),
+            (renewing, "renewing"),
         ] {
             rows += &add(app, name);
         }
@@ -1523,10 +1524,12 @@ mod tests {
             &opened(Uuid::now_v7()),
         );
         // Strangers can send any number of requests. They hide nobody who got in.
-        for (app, requests) in [
-            (failing, A_FEW_TRIES + 50),
-            (crowded, A_FEW_TRIES + 50),
-            (flooded, LOOKED_AT),
+        for (app, requests, asked_at) in [
+            (failing, A_FEW_TRIES + 50, "sign_in"),
+            (crowded, A_FEW_TRIES + 50, "sign_in"),
+            (flooded, LOOKED_AT, "sign_in"),
+            // Of these nothing is on the way in.
+            (renewing, LOOKED_AT, "refresh"),
         ] {
             if app != failing {
                 log += &wrote(app, "app_opened", "", "30 days", &opened(Uuid::now_v7()));
@@ -1536,7 +1539,7 @@ mod tests {
                 "app_request_refused",
                 "S",
                 "0 days",
-                &fault("scope", "sign_in", None),
+                &fault("scope", asked_at, None),
             );
             let request = request
                 .replace("VALUES (", "SELECT ")
@@ -1554,6 +1557,7 @@ mod tests {
             failing,
             crowded,
             flooded,
+            renewing,
             b.app,
             AppId::new(),
         ];
@@ -1562,7 +1566,7 @@ mod tests {
             store.app_standings(&by, &apps, now()).await.unwrap()
         };
         let found = of(a).await;
-        assert_eq!(found.len(), 8);
+        assert_eq!(found.len(), 9);
         assert_eq!(found[&never], AppStanding::NeverTried);
         let last = |app| match &found[&app] {
             AppStanding::Stopped { since, reference } => {
@@ -1573,6 +1577,7 @@ mod tests {
         assert_eq!(last(garbage), (72, Some("G2")));
         assert_eq!(last(broken), (2, Some("B1")));
         assert_eq!(last(failing), (2, Some("S")));
+        assert_eq!(found[&renewing], AppStanding::NotKnown { reference: None });
         for app in [crowded, flooded] {
             let reference = Some("S".to_owned());
             assert_eq!(found[&app], AppStanding::NotKnown { reference });
