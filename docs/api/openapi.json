@@ -2476,6 +2476,26 @@
         "title": "Problem",
         "type": "object"
       },
+      "RecoveryStarted": {
+        "description": "A recovery that was started.",
+        "properties": {
+          "note": {
+            "$ref": "#/components/schemas/Note",
+            "description": "What happens next, and when nothing does. It is the same for everyone."
+          },
+          "person": {
+            "description": "Whom it is for.",
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "person",
+          "note"
+        ],
+        "type": "object"
+      },
       "Role": {
         "description": "A role inside Hallkeep.",
         "enum": [
@@ -7159,6 +7179,57 @@
           }
         },
         "summary": "Lists the apps with whether a person can open each, through which access, and why not."
+      }
+    },
+    "/api/v1/organizations/{organization}/people/{person}/recovery": {
+      "post": {
+        "description": "First make sure that it is really them who asks, such as by calling them: starting it says that you know them, and takes the place of their second step in this organization. The link goes to their own address and is shown to nobody else. It works once, for an hour. Nobody starts one for someone with a role above their own. Needs the permission `start_recovery`.",
+        "operationId": "start_recovery",
+        "parameters": [
+          {
+            "description": "The organization's id or its short name. `GET /api/v1/me` lists them.",
+            "in": "path",
+            "name": "organization",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person's id, from the list of people.",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "note": {
+                    "code": "nobody_has_access",
+                    "detail": "Nobody can open this app yet.",
+                    "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                  },
+                  "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryStarted"
+                }
+              }
+            },
+            "description": "It went well.",
+            "headers": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Problem"
+          }
+        },
+        "summary": "Sends a person who cannot sign in a link to get back in."
       }
     },
     "/api/v1/organizations/{organization}/people/{person}/roles": {

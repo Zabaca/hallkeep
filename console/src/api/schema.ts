@@ -685,6 +685,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{organization}/people/{person}/recovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sends a person who cannot sign in a link to get back in.
+         * @description First make sure that it is really them who asks, such as by calling them: starting it says that you know them, and takes the place of their second step in this organization. The link goes to their own address and is shown to nobody else. It works once, for an hour. Nobody starts one for someone with a role above their own. Needs the permission `start_recovery`.
+         */
+        post: operations["start_recovery"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{organization}/people/{person}/roles": {
         parameters: {
             query?: never;
@@ -1936,6 +1956,17 @@ export interface components {
             /** @description The same for every problem with this code. */
             title: string;
             type: string;
+        };
+        /** @description A recovery that was started. */
+        RecoveryStarted: {
+            /** @description What happens next, and when nothing does. It is the same for everyone. */
+            note: components["schemas"]["Note"];
+            /**
+             * Format: uuid
+             * @description Whom it is for.
+             * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+             */
+            person: string;
         };
         /**
          * @description A role inside Hallkeep.
@@ -5339,6 +5370,42 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["AppOpeningList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    start_recovery: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+                /** @description The person's id, from the list of people. */
+                person: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "note": {
+                     *         "code": "nobody_has_access",
+                     *         "detail": "Nobody can open this app yet.",
+                     *         "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *       },
+                     *       "person": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["RecoveryStarted"];
                 };
             };
             default: components["responses"]["Problem"];
