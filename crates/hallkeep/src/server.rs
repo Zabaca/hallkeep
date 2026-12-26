@@ -97,8 +97,10 @@ pub fn router(
         keys.clone(),
         ring,
         post.has_server(),
-        api.approver(),
-        hallkeep_mcp::letting_in(store.with_patience(PAGE_PATIENCE), outgoing),
+        hallkeep_signin::ForAgents {
+            approves: api.approver(),
+            lets_in: hallkeep_mcp::letting_in(store.with_patience(PAGE_PATIENCE), outgoing),
+        },
     );
     let apps = hallkeep_oidc::routes(store.with_patience(PAGE_PATIENCE), Drawn, keys.clone());
     let front_check = hallkeep_front_check::routes(store.with_patience(PAGE_PATIENCE), keys, Drawn);

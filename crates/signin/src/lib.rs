@@ -95,9 +95,16 @@ struct App<S> {
     sends_mail: bool,
 }
 
+/// What a person decides here about agents.
+pub struct ForAgents<A, L> {
+    /// Makes the changes that they allow.
+    pub approves: A,
+    /// Lets in the programs that they say yes to.
+    pub lets_in: L,
+}
+
 /// The pages. `address` counts until setup has stored it, and `set_up` is told when that is done:
-/// setup ends when the first of `keys` is there. `approver` makes the changes that a person allows here,
-/// and `lets_in` the agents that they let in.
+/// setup ends when the first of `keys` is there.
 pub fn routes<S: Storage>(
     storage: S,
     address: PublicAddress,
@@ -105,8 +112,7 @@ pub fn routes<S: Storage>(
     keys: KeysNow,
     ring: Arc<KeyRing>,
     sends_mail: bool,
-    approver: impl Approves,
-    lets_in: impl LetsAgentsIn,
+    for_agents: ForAgents<impl Approves, impl LetsAgentsIn>,
 ) -> Router {
     let app = App {
         storage,
@@ -150,8 +156,8 @@ pub fn routes<S: Storage>(
         .route("/setup/{link}/finish", post(setup::finish::<S>))
         .merge(means::routes())
         .merge(invitations::routes())
-        .merge(approvals::routes(approver))
-        .merge(connect::routes(lets_in))
+        .merge(approvals::routes(for_agents.approves))
+        .merge(connect::routes(for_agents.lets_in))
         .method_not_allowed_fallback(async || Problem::Method)
         .route_layer(from_fn_with_state(app.clone(), site::enter::<S>))
         .route("/assets/{version}/{folder}/{file}", get(assets::send))
