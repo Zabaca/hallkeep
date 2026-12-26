@@ -1129,7 +1129,6 @@ impl Tx<AsPerson> {
                 }
                 let left = Has {
                     second_step: false,
-                    recovery_codes: 0,
                     ..has
                 };
                 if !lets_in(left) {

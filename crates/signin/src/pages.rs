@@ -560,6 +560,26 @@ mod tests {
     }
 
     #[test]
+    fn keys_are_told_by_who_has_them_and_where_that_differs() {
+        let key = |(agent, place): &(&str, &str)| OwnKey {
+            agent: (*agent).to_owned(),
+            place: (*place).to_owned(),
+        };
+        let shown = |keys: &[(&str, &str)]| {
+            let keys = KeysShown::of(&keys.iter().map(key).collect::<Vec<_>>());
+            (keys.count, keys.agents.join(", "))
+        };
+        let one = [("deploy", "A")];
+        assert_eq!(shown(&one), (1, "deploy".to_owned()));
+        let of_one_place = [("deploy", "A"), ("backup", "A"), ("deploy", "A")];
+        let said = "backup, deploy (2 keys)".to_owned();
+        assert_eq!(shown(&of_one_place), (3, said));
+        let of_two = [("deploy", "A"), ("deploy", "B"), ("deploy", "B")];
+        let said = "deploy at A, deploy at B (2 keys)".to_owned();
+        assert_eq!(shown(&of_two), (3, said));
+    }
+
+    #[test]
     fn the_apps_are_counted_in_words() {
         for (count, title) in [
             (0, "No apps are open to you yet"),

@@ -262,6 +262,11 @@ impl Answer {
     pub async fn is_due(&self) {
         sleep_until(self.at).await;
     }
+
+    /// Until when a hash from elsewhere is waited for.
+    fn has_to_know_by(&self) -> Instant {
+        self.at - TO_WRITE
+    }
 }
 
 impl Hashing {
@@ -343,7 +348,7 @@ impl<S: Storage> App<S> {
         };
         // Apart, so that it goes on when the answer is given.
         let looking = tokio::spawn(self.clone().look_elsewhere(who, password, person, hash));
-        match timeout_at(answer.at - TO_WRITE, looking).await {
+        match timeout_at(answer.has_to_know_by(), looking).await {
             Ok(looked) => Ok((looked.map_err(Problem::failed)?, answer)),
             Err(_) => {
                 tracing::warn!(
@@ -578,6 +583,10 @@ mod tests {
             assert_eq!(due(from(1), ms(0)), (LATEST, true));
         }
         assert_eq!(due(from(1), ms(100)), (LATEST + ms(100), true));
+        // There is time left to write down who was refused.
+        let answer = hashing.answer(None, now);
+        assert_eq!(answer.at - answer.has_to_know_by(), TO_WRITE);
+        hashing.was_right(None);
         // Nobody elsewhere waits for that.
         assert_eq!(due(from(2), ms(0)), (ms(2000), false));
         assert_eq!(due(None, ms(0)), (ms(2000), false));

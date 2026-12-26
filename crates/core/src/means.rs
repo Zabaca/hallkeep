@@ -21,7 +21,7 @@ pub const CODE_LASTS: Duration = Duration::minutes(10);
 /// until one is over, and nobody has to say so: the last letter is there.
 pub const MOST_LINKS: i64 = 5;
 /// How long after it a person is told on their own pages that someone came back as them.
-pub const RECOVERY_IS_SHOWN_FOR: Duration = Duration::days(7);
+const RECOVERY_IS_SHOWN_FOR: Duration = Duration::days(7);
 /// For how long a password that was just set stands for what it took to set it: a link that was theirs,
 /// or a full sign-in. Whoever has a password and nothing else sets up the rest in this time.
 const PASSWORD_IS_NEW_FOR: Duration = Duration::minutes(15);
@@ -504,6 +504,11 @@ pub struct OwnKey {
     pub agent: String,
     /// The title of the organization.
     pub place: String,
+}
+
+/// When somebody last came back by a recovery, for as long as their own pages say so.
+pub fn recovered_lately(at: Option<OffsetDateTime>, now: OffsetDateTime) -> Option<OffsetDateTime> {
+    at.filter(|at| now - *at < RECOVERY_IS_SHOWN_FOR)
 }
 
 /// How a recovery ends.
@@ -1163,6 +1168,20 @@ mod tests {
                 assert_eq!(recovery_needs(&belongs_to, &has, &enough), None);
             }
         }
+    }
+
+    #[test]
+    fn a_recovery_is_told_for_a_week() {
+        let week = Duration::WEEK;
+        for (ago, is_told) in [
+            (Duration::ZERO, true),
+            (week - Duration::SECOND, true),
+            (week, false),
+        ] {
+            let at = Some(NOW - ago);
+            assert_eq!(recovered_lately(at, NOW), at.filter(|_| is_told), "{ago}");
+        }
+        assert_eq!(recovered_lately(None, NOW), None);
     }
 
     #[test]

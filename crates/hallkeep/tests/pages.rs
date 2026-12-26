@@ -5,10 +5,11 @@
 
 mod support;
 
-use hallkeep_core::{AppId, Mention, PendingRequest, Visitor, Waiting};
+use hallkeep_core::{AppId, Mention};
 use serde_json::json;
-use support::{BROWSER, Browser, ISSUER, POLICY, Page, SCRIPT_LOST, SESSION, Server, link_in, run};
-use time::OffsetDateTime;
+use support::{
+    BROWSER, Browser, ISSUER, POLICY, Page, SCRIPT_LOST, SESSION, Server, link_in, pending, run,
+};
 
 /// Refusal R8, for every page there is.
 #[tokio::test]
@@ -444,30 +445,6 @@ async fn what_cannot_be_read_is_refused_and_nothing_breaks() {
     }
 }
 
-/// Keeps a request for a browser as the way in of an app will.
-async fn pending(server: &Server, browser: &mut Browser, app: Option<Mention<AppId>>) -> String {
-    if !browser.cookies.contains_key(BROWSER) {
-        browser.get("/sign-in").await;
-    }
-    let request = PendingRequest {
-        app,
-        continue_at: "/continue".to_owned(),
-        data: r#"{"state": "a secret of the app"}"#.to_owned(),
-    };
-    let now = OffsetDateTime::now_utc();
-    let kept = server.store.keep_request(
-        Visitor {
-            browser: browser.hash(),
-            also: &[],
-            from: None,
-            person: None,
-        },
-        &request,
-        now,
-    );
-    kept.await.unwrap().to_string()
-}
-
 async fn app(server: &Server, name: &str) -> Mention<AppId> {
     let id = AppId::new();
     server
@@ -525,6 +502,14 @@ async fn a_person_is_told_why_an_app_does_not_open() {
     let page = browser.get(&path).await;
     assert_eq!(page.status, 200);
     assert!(page.body.contains("You do not have access to Payroll"));
+    // Whoever is not signed in does that first, and by way of no page of their own.
+    let mut guest = server.browser();
+    let own = pending(&server, &mut guest, Some(payroll.clone())).await;
+    let to = format!("/no-access?request={own}&then=password");
+    assert_eq!(
+        guest.get(&to).await.onward(),
+        format!("/sign-in?request={own}")
+    );
     let (_, number) = page.body.split_once("give them this number: ").unwrap();
     let entry = format!(
         "SELECT kind || ' ' || (details ->> 'reason') || ' ' || (organization_id IS NOT NULL)

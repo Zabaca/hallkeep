@@ -14,12 +14,14 @@ use aws_lc_rs::rand::{SystemRandom, fill};
 use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use hallkeep_core::{AppId, Mention, PendingRequest, Visitor, Waiting};
 use hallkeep_keys::{KeyRing, TokenHash, TokenKind};
 use hallkeep_store::Store;
 use hallkeep_store::testing::{TestDatabase, open};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::redirect::Policy;
 use serde_json::{Value, json};
+use time::OffsetDateTime;
 
 /// What the installations of the tests are known as. They listen elsewhere, as behind a proxy.
 pub const ISSUER: &str = "https://login.example.com";
@@ -681,4 +683,32 @@ impl Passkey {
 
 pub fn text(bytes: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// Keeps a request for a browser as the way in of an app will.
+pub async fn pending(
+    server: &Server,
+    browser: &mut Browser,
+    app: Option<Mention<AppId>>,
+) -> String {
+    if !browser.cookies.contains_key(BROWSER) {
+        browser.get("/sign-in").await;
+    }
+    let request = PendingRequest {
+        app,
+        continue_at: "/continue".to_owned(),
+        data: r#"{"state": "a secret of the app"}"#.to_owned(),
+    };
+    let now = OffsetDateTime::now_utc();
+    let kept = server.store.keep_request(
+        Visitor {
+            browser: browser.hash(),
+            also: &[],
+            from: None,
+            person: None,
+        },
+        &request,
+        now,
+    );
+    kept.await.unwrap().to_string()
 }

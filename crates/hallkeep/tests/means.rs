@@ -14,7 +14,7 @@ use std::time::Duration;
 use hallkeep_core::{PersonId, Sessions, SignedInBy};
 use hallkeep_keys::{RandomToken, TokenKind, Totp};
 use serde_json::json;
-use support::{Browser, ISSUER, Page, Passkey, SESSION, Server, altered, link_in, run};
+use support::{Browser, ISSUER, Page, Passkey, SESSION, Server, altered, link_in, pending, run};
 use test_server::{Answers, HANGS_UP, Security, TestServer};
 use time::OffsetDateTime;
 use tokio::sync::{Mutex, RwLock};
@@ -445,6 +445,43 @@ async fn an_old_password_that_is_typed_while_it_is_changed_signs_nobody_in() {
     // The new one is right from then on.
     let signed_in = password(&mut thief, ROBIN, "eight red kites here").await;
     assert_eq!(signed_in.onward(), "/");
+}
+
+/// The state between the two steps knows where they were going, whatever the form of the second says. So
+/// does a passkey that is made on the way.
+#[tokio::test]
+async fn whoever_is_on_the_way_to_an_app_gets_there() {
+    let mut place = Place::with_a_password().await;
+    let (_, codes) = second_step(&mut place.browser).await;
+    let mut there = place.server.browser();
+    let id = pending(&place.server, &mut there, None).await;
+    let through = place.value("SELECT id FROM organizations").await;
+    let on = format!("request={id}&through={through}");
+    let typed = [("address", ROBIN), ("password", PASSWORD)];
+    let path = format!("/sign-in/password?{on}");
+    let step = there.fill_in(&path, &typed).await.onward();
+    let (alone, query) = step.split_once('?').unwrap();
+    assert_eq!(query, on);
+    let sends_to = format!("action=\"{ISSUER}{alone}\"");
+    let page = there.get(&step).await;
+    assert!(page.body.contains(&sends_to), "{}", page.body);
+    let wrong = there.fill_in(alone, &[("code", "000000")]).await;
+    assert_eq!(wrong.status, 403);
+    assert!(wrong.body.contains(&sends_to), "{}", wrong.body);
+    let done = there.fill_in(alone, &[("code", &codes[0])]).await;
+    assert_eq!(done.onward(), format!("/continue?{on}"));
+
+    // Whoever shows a second step has shown two things, and may make a passkey.
+    let id = pending(&place.server, &mut there, None).await;
+    let on = format!("request={id}&through={through}");
+    let page = there.get(&format!("/passkeys/new?{on}")).await;
+    let data = json!({ "name": "Phone", "request": id, "through": through });
+    let sent = json!({ "form": page.form_token(), "data": data });
+    let asked = there.post("/passkeys/new/start", &sent).await.json();
+    let made = Passkey::new().make(&asked["options"]);
+    let form = page.form_token();
+    let done = there.finish("/passkeys/new", &form, &asked, made).await;
+    assert_eq!(done.onward(), format!("/continue?{on}"));
 }
 
 #[tokio::test]
@@ -1807,6 +1844,34 @@ async fn a_hash_from_elsewhere_holds_up_nobody() {
         fastest[0], fastest[1]
     );
     assert!(fastest[1] < 2.0 * fastest[0] + 0.1, "{fastest:?}");
+}
+
+/// Whoever runs Hallkeep is told of a hash with which nobody gets in, and of no other.
+#[tokio::test]
+async fn a_hash_that_nobody_gets_in_with_is_told_in_the_log() {
+    let place = Place::alone().await;
+    place.rules(ONE_STEP).await;
+    let said = "the hash of a password cannot be read";
+    let set = |hash: &str| format!("UPDATE passwords SET hash = '{hash}'");
+    place.run(&set(AUTHENTIKS)).await;
+    let page = password(&mut place.server.browser(), ROBIN, ELSEWHERE).await;
+    assert_eq!(page.onward(), "/");
+    let log = place.server.logged().await;
+    assert!(!log.contains(said), "{log}");
+
+    place.run(&set("nothing that is a hash")).await;
+    let page = password(&mut place.server.browser(), ROBIN, ELSEWHERE).await;
+    assert_eq!(page.status, 403, "{}", page.body);
+    // It can be looked at after the answer.
+    for _ in 0..500 {
+        let log = place.server.logged().await;
+        assert!(!log.contains("nothing that is a hash"), "{log}");
+        if log.contains(said) {
+            return;
+        }
+        sleep(Duration::from_millis(20)).await;
+    }
+    panic!("nobody is told");
 }
 
 /// An organization has come from another login server, and all its people come at nine.

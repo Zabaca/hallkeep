@@ -1856,7 +1856,7 @@ async fn whoever_is_looked_up_by_an_address_is_found_without_reading_everybody()
                     at: None,
                     session: Some([1; 32]),
                 };
-                assert_eq!(store.known_there(&attempt).await, Ok(Some(whose)));
+                assert_eq!(store.who_is_known_there(&attempt).await, Ok(Some(whose)));
             }
             "invite" => _ = store.invite(by, &invited, None, now()).await.unwrap(),
             "invited" => assert!(store.invited(LINK, now()).await.unwrap().unwrap().was_here),
