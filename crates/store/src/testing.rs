@@ -20,7 +20,7 @@ use tokio::time::{Instant, sleep, timeout};
 use uuid::Uuid;
 
 use crate::turns::Caller;
-use crate::{Result, SetupError, Store};
+use crate::{Result, SetupError, Store, setup};
 
 mod fixture;
 mod ready;
@@ -103,11 +103,17 @@ pub(crate) fn patient(store: &Store) -> Store {
     }
 }
 
+/// How long a store waits for the database in the tests of this crate. What the program has is over when
+/// a machine that is busy with other things stops for a moment. A test that is about giving up says for
+/// itself how long that takes. Those of other crates try the program as it is.
+const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 60 } else { 10 });
+
 /// Opens the store as whoever runs the program does: when a slow server has not answered in time, once
 /// more.
 pub async fn open(url: &str) -> Store {
     for _ in 0..10 {
-        match Store::open(url).await {
+        let options = setup::options(url).expect("the address is one of a database");
+        match Store::open_with(options, PATIENCE, setup::CONNECTIONS).await {
             Err(SetupError::Connect { .. }) => {}
             opened => return opened.expect("the store opens on this database"),
         }

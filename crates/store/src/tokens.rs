@@ -478,7 +478,9 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
-    use crate::testing::{Fixture, Member, Side, end_membership, hold_line, until_waiting};
+    use crate::testing::{
+        Fixture, Member, Side, end_membership, hold_line, open, patient, until_waiting,
+    };
 
     const FIRST: [u8; 32] = [1; 32];
     /// Much longer than anything takes that waits for nothing.
@@ -771,7 +773,7 @@ mod tests {
             let a = &fixture.a;
             let sign_in = signed_in(&fixture, a, &a.member).await;
             assert!(give(&fixture.store, &sign_in).await);
-            let other = Store::open(&fixture.database.url()).await.unwrap();
+            let other = open(&fixture.database.url()).await;
             let start = now();
             if late {
                 // Used before, so that whoever is late is so whichever of them comes first.
@@ -1254,7 +1256,7 @@ mod tests {
         for end in End::ALL {
             for first in [true, false] {
                 let fixture = Fixture::create().await;
-                let (store, a) = (&fixture.store, &fixture.a);
+                let (store, a) = (&patient(&fixture.store), &fixture.a);
                 let sign_in = signed_in(&fixture, a, &a.member).await;
                 assert!(first || give(store, &sign_in).await);
                 let mut holder = fixture.database.superuser().await;
@@ -1993,7 +1995,7 @@ mod tests {
         fixture.database.run(only_way).await;
         let mut copies = Vec::new();
         for _ in 0..2 {
-            copies.push(Store::open(&fixture.database.url()).await.unwrap());
+            copies.push(open(&fixture.database.url()).await);
         }
         let passkey = Proven::SecondStep(SecondStep::Totp);
         let session = copies[0]

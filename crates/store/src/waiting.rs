@@ -245,7 +245,7 @@ mod tests {
     use tokio::task::JoinSet;
 
     use super::*;
-    use crate::testing::Fixture;
+    use crate::testing::{Fixture, open};
 
     const BROWSER: [u8; 32] = [8; 32];
 
@@ -481,10 +481,7 @@ mod tests {
     #[tokio::test]
     async fn nobody_who_makes_room_waits_for_another() {
         let fixture = Fixture::create().await;
-        let copies = [
-            fixture.store.clone(),
-            Store::open(&fixture.database.url()).await.unwrap(),
-        ];
+        let copies = [fixture.store.clone(), open(&fixture.database.url()).await];
         let request = &PendingRequest {
             app: None,
             continue_at: "/oauth/continue".to_owned(),

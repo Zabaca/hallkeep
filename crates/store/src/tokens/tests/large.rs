@@ -321,7 +321,7 @@ async fn to_take_access_away_reads_nobody_else_whatever_postgres_believes() {
             }
             for (take, theirs) in &takes {
                 // A connection that has done nothing yet.
-                let store = Store::open(&fixture.database.url()).await.unwrap();
+                let store = open(&fixture.database.url()).await;
                 let own = InOrganization::from(fixture.a.organization);
                 let mut tx = store.begin(own).await.unwrap();
                 let mut read = Read {
