@@ -1149,7 +1149,8 @@ async fn access_that_is_lost_while_a_proxy_asks_is_gone() {
     let until = async |locks: &str| {
         let count = format!(
             "SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
-            WHERE c.relname = 'person_emails' AND {locks}"
+            JOIN pg_database d ON d.oid = l.database
+            WHERE d.datname = current_database() AND c.relname = 'person_emails' AND {locks}"
         );
         for _ in 0..1000 {
             if server.database.value(&count).await != "0" {
