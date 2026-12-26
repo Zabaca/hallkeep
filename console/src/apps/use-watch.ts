@@ -13,18 +13,19 @@ export const isIn = (one: Explanation): boolean =>
 
 /**
  * Looks out for the reader's own next sign-in to an app, from `start` on, and says what came of it
- * so far.
+ * so far. What happened is told from the log, so only for whoever may read it.
  */
 export const useWatch = (app: string) => {
   const api = useApi();
-  const { caller } = useOrganization();
+  const { caller, may } = useOrganization();
+  const reads = may("read_audit_log");
   const [since, setSince] = useState<number>();
   const [seen, setSeen] = useState<Explanation>();
-  /** When the last one that there was before happened. */
-  const before = useRef<string | null>(null);
+  /** When the last one that there was before happened. Undefined until that is known. */
+  const before = useRef<string | null>(undefined);
 
   const ask = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal: AbortSignal) => {
       const asked = { person: caller.id, app };
       const { value } = await api.get("/explanation", {}, asked, { signal });
       return value;
@@ -32,27 +33,30 @@ export const useWatch = (app: string) => {
     [api, caller.id, app],
   );
 
-  // What there is already is not what they are about to do.
+  // What there is already is not what they are about to do. Asked once, and not given up when
+  // somebody presses before the answer is here.
   useEffect(() => {
-    if (since !== undefined) return;
+    if (!reads) return;
     const stop = new AbortController();
     ask(stop.signal).then(
       (one) => {
-        before.current = one.at;
+        if (before.current === undefined) before.current = one.at;
       },
       () => {},
     );
     return () => stop.abort();
-  }, [since, ask]);
+  }, [reads, ask]);
 
   const done = seen !== undefined && isIn(seen);
   useEffect(() => {
-    if (since === undefined || done) return;
+    if (since === undefined || done || !reads) return;
     const stop = new AbortController();
     const look = () => {
       if (Date.now() - since > LONGEST) return;
       ask(stop.signal).then(
         (one) => {
+          // Without the one from before, this is taken for it: an old one is never shown as new.
+          if (before.current === undefined) before.current = one.at;
           if (one.at === null || one.at === before.current) return;
           setSeen(one);
           if (isIn(one) || one.outcome === "stopped") readAgain();
@@ -68,7 +72,7 @@ export const useWatch = (app: string) => {
       clearInterval(timer);
       window.removeEventListener("focus", look);
     };
-  }, [since, done, ask]);
+  }, [since, done, reads, ask]);
 
   const start = useCallback(() => {
     setSeen((last) => {

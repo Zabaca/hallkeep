@@ -151,7 +151,9 @@ const Opened = ({
       </div>
     );
   }
-  if (one.outcome === "stopped") {
+  // Their last can be a later one that was refused for another reason, which says nothing of
+  // the app.
+  if (one.code === "code_not_fetched") {
     return (
       <div className="stack-tight">
         <Says mark="bad">{words.unfinished(app.title, self ? words.you : by.name)}</Says>

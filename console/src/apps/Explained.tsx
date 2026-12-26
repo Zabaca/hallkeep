@@ -97,7 +97,8 @@ export const Explained = ({
           <p>{forPeople(fix.detail, compared === null ? undefined : words.underAdvanced)}</p>
         )
       )}
-      <Steps of={ready(stepsOf(of, { app, self }))} />
+      {/* How far it got, of something that happened: of what would, the reason says it. */}
+      {of.at !== null && <Steps of={ready(stepsOf(of, { app, self }))} />}
       {of.notes
         .filter((note) => !LEFT_UNSAID.includes(note.code))
         // Of their own try, whoever reads it knows who sent it.

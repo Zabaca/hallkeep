@@ -350,6 +350,48 @@ test("every setting that was made through the API is on the page and stays", asy
   expect(after).toMatchObject({ title: "Numbers", oidc });
 });
 
+test("the settings of a front check are on the page too", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, apps } = await northwind(hallkeep, page);
+  const there = `/apps/${apps.get("wiki")}/front-check`;
+  const check = {
+    host: "wiki.example.com",
+    proxy_networks: ["192.0.2.0/24"],
+    refuse_sent_headers: false,
+  };
+  await ask(page, hallkeep, "POST", there, check);
+  await page.goto(`${home}/apps?open=app.${apps.get("wiki")}`);
+  await expect(page.getByText("13 settings, 2 not the usual")).toBeVisible();
+  await expect(page.getByText("does not look whether a visitor sent headers")).toBeVisible();
+  await page.getByText("Advanced").click();
+  const form = page.getByRole("form", { name: "Its front check" });
+  await expect(form.getByLabel("Its host")).toHaveValue(check.host);
+  await expect(form.locator('input[value="192.0.2.0/24"]')).toBeVisible();
+  await expect(form.getByRole("checkbox", { name: /Refuse visitors/ })).not.toBeChecked();
+  await expect(page.getByText("It belongs to the front check.")).toBeVisible();
+  await form.getByRole("checkbox", { name: /Refuse visitors/ }).check();
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(form.getByText("Saved")).toBeVisible();
+  expect(await ask(page, hallkeep, "GET", there)).toMatchObject({
+    ...check,
+    refuse_sent_headers: true,
+  });
+});
+
+test("an app that has no way in says so first", async ({ hallkeep, device: _, page }) => {
+  const { home } = await northwind(hallkeep, page);
+  const made = await ask<Made>(page, hallkeep, "POST", "/apps", {
+    name: "status",
+    title: "Status page",
+    oidc: { public: true },
+  });
+  await page.goto(`${home}/apps?open=app.${made.id}`);
+  await expect(page.getByText("Nobody can sign in to Status page: it has no front check")).toBeVisible();
+});
+
 test("somebody else changed the same setting, and both are shown", async ({
   hallkeep,
   device: _,
