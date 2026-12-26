@@ -65,7 +65,7 @@ The last three are with 11, and with 49,800 admissions: everybody had opened all
 - The program itself, with one thread that answers: between the last byte of a file and its answer others are answered. When the file is read on that thread instead, it is 1, in six runs; as it is, 127 and more, and with every processor taken by something else at least 47. The test asks for more than 10.
 - The same for working out a plan, when it is made and when it is applied: 600 to 1000 are answered meanwhile, and 26 to 41 when that is done on the answering thread. How many are answered while a plan of the same kind has nothing to work out is the measure (33 to 63), and the test asks for more than twice that.
 - What is kept for a file does not grow with the people times the roles (`what_is_kept_does_not_grow_by_people_times_roles`), and there is an end to it.
-- Ten plans that take access away in different ways, two ways in of one person at once among them: who is signed out, and what the app is told. A sign-in that is under way while its way in goes.
+- Ten plans that take access away in different ways, two ways in of one person at once among them: who is signed out, and what the app is told. A sign-in that is under way while its way in goes. Two apps that go in one plan: each is told, and so is the other organization that had both.
 - What other organizations lose and gain with an app or a role, and when their people sign in to it in another way, for random organizations that it is open to.
 - By hand as an agent with the help and the guide alone: four apps, three groups, rules. What stopped me is mended: a fault for each usual wrong guess (`redirect_uris`, `group =`, `env =`, one address without a list), and notes for a new app that nobody can open or whose secret nobody knows.
 
@@ -86,6 +86,8 @@ The last three are with 11, and with 49,800 admissions: everybody had opened all
 - *A file is read only for those who are in their line,* five for each caller, and its JSON only in one of the few places. Another is told `plans_busy` before it is read, so a program that is still sending can see the connection close instead.
 - *A front check that is ended by hand is no file's any more,* so one that is made again by hand stays when the file does not name it.
 - *One plan takes away at most 1000* grants, places in groups, groups and roles in apps. Each holds a lock until the plan is done, so that nobody comes in by it meanwhile, and Postgres has some 6,400 for everybody unless it is set otherwise. They go one after the other inside the database, because someone with two ways in is out only with the second, and in the order in which a sign-in looks at them, so that the two do not wait for each other.
+- *Plans of several organizations that have the same apps* hold the ways into all of them before they take the first, in one order (`hold_ways`). Before, two such plans could each wait for what the other had, until Postgres ended one and it was tried again: 34 times in 60 rounds with six apps, and never now. Whoever finds that the other took the same first looks again, and is told what is different (`plan_outdated`).
+- *A plan that lost against another transaction is tried again,* also while someone waits for it. It answered `database_unavailable` then. For a waiting single end it still makes room (`database_busy`).
 - *When it cannot be found out which file sets something,* the change is made all the same, without the warning.
 
 **Left**
@@ -95,4 +97,5 @@ The last three are with 11, and with 49,800 admissions: everybody had opened all
 - What only the database knows, such as a host that another organization has, or whether an owner has the means that new rules ask for, is said when the plan is applied and not before.
 - Five auditors' keys of one organization that plan without a pause keep its admin out of most plans, and 25 out of all of them: a place is for one of an organization at a time.
 - **For 17:** ending a stolen key on another copy of the program, beside plans that take 14 s, failed in 4 of 8 tries.
+- By reading only: a plan that gives access to several apps of another organization, while that one removes the same apps, may still wait for it crosswise. Postgres ends one of the two after a second, and it is tried again.
 - Changing or removing hundreds of things in one plan is still a trip or more for each. With a database 4 ms away, a change to each of 200 apps with a role in them comes close to the 8 s. The refusal says to apply a part first.

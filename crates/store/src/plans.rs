@@ -80,7 +80,7 @@ impl Plans for Store {
         let plan = self.plan(by, id, now).await?;
         let permission = Permission::ChangeOrganization;
         let takes_away = plan.tells.takes_away;
-        let tells = self.do_plan(by, permission, takes_away, |mut tx, judged| async move {
+        let work = |mut tx: Tx<InOrganization>, judged: ByPlan| async move {
             let saved = tx.plan_to_apply(id, now).await?;
             let rows = tx.setup_rows().await?;
             let (mut effort, _waits) = Effort::within(WORKS_LONGEST);
@@ -112,7 +112,12 @@ impl Plans for Store {
             let (marks, made) = (planned.marks, planned.made);
             let mut work = Work::new(by, &judged, &was, now);
             let steps = tx.own_role_last(by, planned.steps).await?;
+            let mut holds_ways = false;
             for run in steps.chunk_by(|one, next| discriminant(one) == discriminant(next)) {
+                if !holds_ways && run.first().is_some_and(takes_ways) {
+                    tx.hold_ways(&steps).await?;
+                    holds_ways = true;
+                }
                 tx = work.run(tx, run).await?;
             }
             tx.save_marks(&wanted, &marks).await?;
@@ -124,9 +129,15 @@ impl Plans for Store {
             let tells = Tells { made, ..tells };
             tx.plan_applied(id, &tells, now).await?;
             Ok((tx, tells, Ended::all(work.ended)))
-        });
+        };
+        let mut tells = self.do_plan(by, permission, takes_away, &work).await;
+        // The owner of an app can take from it what this one gave, after this one has looked. Whoever looks
+        // again can say what is different.
+        if matches!(tells, Err(Error::Reference)) {
+            tells = self.do_plan(by, permission, takes_away, &work).await;
+        }
         Ok(Plan {
-            tells: tells.await?,
+            tells: tells?,
             applied_at: Some(now),
             ..plan
         })
@@ -551,6 +562,17 @@ impl<'a> Work<'a> {
     }
 }
 
+/// Whether it takes a way in to an app, see [`Tx::hold_ways`].
+fn takes_ways(step: &Step) -> bool {
+    matches!(
+        step,
+        Step::TakeAccess(..)
+            | Step::TakeMembers(..)
+            | Step::RemoveGroup(_)
+            | Step::RemoveAppRole(..)
+    )
+}
+
 /// Many rows of what is otherwise done one by one.
 impl Tx<InOrganization> {
     /// Postgres checks each new row against the tables it names, in the way it chose when they were
@@ -560,6 +582,26 @@ impl Tx<InOrganization> {
         for asks in ["DISCARD PLANS", "SET LOCAL enable_seqscan = off"] {
             sqlx::query(asks).execute(self.connection()).await?;
         }
+        Ok(())
+    }
+
+    /// Holds what these steps take, in one order for the plans of all organizations.
+    async fn hold_ways(&mut self, steps: &[Step]) -> Result<()> {
+        let (mut grants, mut groups, mut roles) = (Vec::new(), Vec::new(), Vec::new());
+        for step in steps {
+            match step {
+                Step::TakeAccess(_, ids) => grants.extend(ids.iter().map(|id| id.as_uuid())),
+                Step::TakeMembers(id, _) | Step::RemoveGroup(id) => groups.push(id.as_uuid()),
+                Step::RemoveAppRole(_, id) => roles.push(id.as_uuid()),
+                _ => {}
+            }
+        }
+        sqlx::query("SELECT hold_ways($1, $2, $3)")
+            .bind(grants)
+            .bind(groups)
+            .bind(roles)
+            .execute(self.connection())
+            .await?;
         Ok(())
     }
 

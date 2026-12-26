@@ -508,7 +508,8 @@ impl Store {
         let (id, caller) = (by.organization(), takes_away.then(|| Caller::of_plan(by)));
         let turn = self.turn_to_change(id, caller, now).await?;
         let store = self.over(&self.changing, Limits::CHANGE);
-        let (deadline, goes_on) = (now + self.patience, || !turn.holds_up_an_end());
+        // Another try waits for nobody longer than the first would: `makes_room` ends both.
+        let (deadline, goes_on) = (now + self.patience, || true);
         // Once it is being saved, nobody could say any more whether it was.
         let is_saved = AtomicBool::new(false);
         let work = |tx| {

@@ -5,11 +5,12 @@
 use hallkeep_core::{
     AppChange, At, EntryFilter, Failure, GroupChange, MOST_WAYS, Management, Method, NewKey,
     OrganizationFailure, Organizations, Page, RulesChange, Sessions, SignedInBy, Spot,
-    WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedOrganization,
-    WantedRole, WantedRules, Who, decide_key,
+    WantedAccess, WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedOpenedApp,
+    WantedOrganization, WantedRole, WantedRules, Who, decide_key,
 };
 use sqlx::{AssertSqlSafe, Executor};
-use tokio::task::JoinSet;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use tokio::task::{JoinSet, yield_now};
 
 use super::*;
 use crate::changes::Walk;
@@ -1450,4 +1451,204 @@ async fn other_organizations_are_told_what_a_plan_takes_from_them() {
     let wiki = Ref::Id(a.app);
     let on = store.change_app(&by, &wiki, None, &on, now()).await;
     assert!(on.unwrap().enabled);
+}
+
+/// Of the apps that go in one plan, each is told of its sign-ins, and each other organization that has one
+/// is told that it is gone.
+#[tokio::test]
+async fn each_app_that_goes_in_a_plan_is_told_and_so_is_whoever_has_it() {
+    let fixture = unmanaged().await;
+    let (store, database) = (&fixture.store, &fixture.database);
+    let (a, b) = (&fixture.a, &fixture.b);
+    let second = AppId::new();
+    let more = format!(
+        "UPDATE auth_codes SET used_at = now() WHERE used_at IS NULL;
+        UPDATE oidc_connections SET tell_sign_out_address = 'https://wiki.example.com/out';
+        INSERT INTO apps (id, organization_id, issuer_id, name, title)
+            SELECT '{second}', '{0}', issuer_id, 'second', 'Second' FROM apps WHERE id = '{1}';
+        INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+            VALUES ('{0}', '{second}', '{0}');
+        INSERT INTO oidc_connections (organization_id, app_id, client_id, redirect_addresses,
+                tell_sign_out_address)
+            VALUES ('{0}', '{second}', 'second', '{{https://second.example.com/back}}',
+                'https://second.example.com/out');
+        INSERT INTO access (id, organization_id, app_id, membership_id)
+            VALUES (gen_random_uuid(), '{0}', '{second}', '{2}');
+        INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id, session_id,
+                issuer_id, auth_time, methods)
+            SELECT gen_random_uuid(), organization_id, '{second}', membership_id, person_id, session_id,
+                issuer_id, auth_time, methods FROM app_sessions WHERE id = '{3}';
+        INSERT INTO managed (organization_id, kind, object_id, file)
+            VALUES ('{0}', 'app', '{1}', 'a.toml'), ('{0}', 'app', '{second}', 'a.toml')",
+        a.organization, a.app, a.member.membership, a.member.app_session
+    );
+    database.run(more).await;
+    for app in [a.app, second] {
+        fixture.open_app(app, a.organization, b.organization).await;
+    }
+    let made = plan(&fixture, &file("a.toml")).await;
+    let by = Acting::operator(a.organization);
+    store.apply_plan(&by, made.id, now()).await.unwrap();
+    fixture.write_ends().await;
+    let told = "SELECT count(DISTINCT s.app_id) FROM app_sessions s
+        JOIN jobs j ON j.data ->> 'sign_in' = s.sid::text WHERE j.kind = 'tell_signed_out'";
+    assert_eq!(database.value(told).await, "2");
+    let there = Acting::operator(b.organization);
+    let there = store.entries(&there, &EntryFilter::default(), PAGE).await;
+    let there = there.unwrap().items;
+    let closed = there.iter().filter_map(|entry| match event(entry) {
+        Event::AppClosedTo { app, .. } => Some(app.id),
+        _ => None,
+    });
+    let closed: BTreeSet<_> = closed.collect();
+    assert_eq!(closed, BTreeSet::from([a.app, second]));
+}
+
+/// Two organizations can take ways into the same apps at once, each in the order of its own file. Whoever
+/// waits for one app holds none that comes after it, so neither waits for the other for good.
+#[tokio::test]
+async fn plans_of_several_organizations_hold_the_ways_into_apps_in_one_order() {
+    // The owner takes a role from each app, the other organization its access to each.
+    for owner_goes in [true, false] {
+        let fixture = unmanaged().await;
+        let (store, database) = (&fixture.store, &fixture.database);
+        let (a, b) = (&fixture.a, &fixture.b);
+        let mut apps = [AppId::new(), AppId::new()];
+        apps.sort();
+        for (app, name) in apps.iter().zip(["first", "second"]) {
+            let more = format!(
+                "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                    SELECT '{app}', '{0}', issuer_id, '{name}', 'App' FROM apps WHERE id = '{1}';
+                INSERT INTO oidc_connections (organization_id, app_id, client_id, redirect_addresses)
+                    VALUES ('{0}', '{app}', '{name}', '{{https://app.example.com/back}}');
+                INSERT INTO roles (id, organization_id, app_id, key, title)
+                    VALUES (gen_random_uuid(), '{0}', '{app}', 'editor', 'Editor')",
+                a.organization, a.app
+            );
+            database.run(more).await;
+            fixture.open_app(*app, a.organization, b.organization).await;
+            let given = format!(
+                "INSERT INTO access (id, organization_id, app_id, membership_id)
+                    VALUES (gen_random_uuid(), '{}', '{app}', '{}')",
+                b.organization, b.member.membership
+            );
+            database.run(given).await;
+        }
+        // Each file has the later one first.
+        let (by, wanted) = if owner_goes {
+            let none = |name| WantedApp {
+                roles: Some(vec![]),
+                ..app(name)
+            };
+            let wanted = Wanted {
+                apps: vec![none("second"), none("first")],
+                ..file("a.toml")
+            };
+            (Acting::operator(a.organization), wanted)
+        } else {
+            let none = |id: &AppId| WantedOpenedApp {
+                spot: Spot::default(),
+                app: *id,
+                access: Some(vec![]),
+            };
+            let wanted = Wanted {
+                opened_apps: apps.iter().rev().map(none).collect(),
+                ..file("b.toml")
+            };
+            (Acting::operator(b.organization), wanted)
+        };
+        let made = store.make_plan(&by, &wanted, now()).await.unwrap();
+        let lock = |of: &str, app: AppId| format!("SELECT {of}(hallkeep.lock_of('ways {app}'))");
+        let mut holder = database.superuser().await;
+        let hold = format!("BEGIN; {}", lock("pg_advisory_xact_lock", apps[0]));
+        holder.execute(AssertSqlSafe(hold)).await.unwrap();
+        let looks = async {
+            database.until_one_waits().await;
+            let is_free = database.value(lock("pg_try_advisory_xact_lock", apps[1]));
+            let is_free = is_free.await;
+            holder.execute("ROLLBACK").await.unwrap();
+            is_free
+        };
+        let (applied, is_free) = tokio::join!(store.apply_plan(&by, made.id, now()), looks);
+        assert!(applied.is_ok(), "{applied:?}");
+        assert_eq!(is_free, "true", "by the owner: {owner_goes}");
+    }
+}
+
+/// A plan that lost out against another transaction is done again, also while another plan waits for it.
+/// That the database cannot be reached is not so, and nobody is told it.
+#[tokio::test]
+async fn a_plan_is_tried_again_while_another_waits() {
+    let fixture = unmanaged().await;
+    let store = &fixture.store;
+    let by = Acting::operator(fixture.a.organization);
+    let (tries, asked) = (AtomicUsize::new(0), AtomicBool::new(false));
+    let first = store.plan_in(&by, true, |tx| async {
+        if tries.fetch_add(1, Ordering::Relaxed) == 0 {
+            // Both are one task, so by then the other has asked and is in the line.
+            while !asked.load(Ordering::Relaxed) {
+                yield_now().await;
+            }
+            return Err(Error::Unavailable);
+        }
+        Ok((tx, ()))
+    });
+    let second = async {
+        while tries.load(Ordering::Relaxed) == 0 {
+            yield_now().await;
+        }
+        asked.store(true, Ordering::Relaxed);
+        store.plan_in(&by, true, |tx| async { Ok((tx, ())) }).await
+    };
+    let (first, second) = tokio::join!(first, second);
+    assert_eq!((first, second), (Ok(()), Ok(())));
+    assert_eq!(tries.load(Ordering::Relaxed), 2);
+}
+
+/// Refusal: the owner of an app takes a role from it, and with that what others gave by it, after another
+/// organization's plan has looked and before it takes the same. Nothing of that plan is done, and it says
+/// what is different.
+#[tokio::test]
+async fn what_another_organization_takes_while_a_plan_waits_is_named() {
+    let fixture = unmanaged().await;
+    let (store, database) = (&fixture.store, &fixture.database);
+    let (a, b) = (&fixture.a, &fixture.b);
+    fixture
+        .open_app(a.app, a.organization, b.organization)
+        .await;
+    let given = format!(
+        "INSERT INTO access (id, organization_id, app_id, membership_id, role_id)
+        SELECT gen_random_uuid(), '{}', app_id, '{}', id FROM roles
+        WHERE app_id = '{}' AND key = 'editor'",
+        b.organization, b.member.membership, a.app
+    );
+    database.run(given).await;
+    let none = Wanted {
+        opened_apps: vec![WantedOpenedApp {
+            spot: Spot::default(),
+            app: a.app,
+            access: Some(vec![]),
+        }],
+        ..file("b.toml")
+    };
+    let by = Acting::operator(b.organization);
+    let made = store.make_plan(&by, &none, now()).await.unwrap();
+    let mut owner = database.superuser().await;
+    let holds = format!(
+        "BEGIN; SELECT pg_advisory_xact_lock(hallkeep.lock_of('ways {}'))",
+        a.app
+    );
+    owner.execute(AssertSqlSafe(holds)).await.unwrap();
+    let takes = async {
+        database.until_one_waits().await;
+        let role = format!(
+            "DELETE FROM roles WHERE app_id = '{}' AND key = 'editor'; COMMIT",
+            a.app
+        );
+        owner.execute(AssertSqlSafe(role)).await.unwrap();
+    };
+    let (applied, ()) = tokio::join!(store.apply_plan(&by, made.id, now()), takes);
+    let names = is_changed(&applied).unwrap_or_else(|| panic!("{applied:?}"));
+    let at = format!("opened_apps.{}", a.app);
+    assert!(names.iter().any(|name| name.starts_with(&at)), "{names:?}");
 }

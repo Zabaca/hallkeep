@@ -41,3 +41,38 @@ BEGIN
 END
 $$;
 ALTER FUNCTION take_ways(text, uuid[], uuid[]) SET enable_seqscan = off SET jit = off;
+
+-- What `end_admissions_by` holds for each app, taken for all apps of a plan before the first of them: alone
+-- for one whose role goes, and shared for one whose grants or groups do. In one order for everyone, since
+-- the plans of two organizations that have the same apps could wait for each other otherwise.
+CREATE FUNCTION hold_ways(grants uuid[], given_to uuid[], app_roles uuid[]) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE
+    own uuid := hallkeep.scope_organization();
+    held record;
+BEGIN
+    FOR held IN
+        SELECT way.app_id AS app, bool_or(way.alone) AS alone FROM (
+            SELECT a.app_id, false AS alone FROM unnest(grants) AS w (id)
+            CROSS JOIN LATERAL (SELECT app_id FROM hallkeep.access
+                WHERE id = w.id AND organization_id = own OFFSET 0) a
+            UNION ALL
+            SELECT a.app_id, false FROM unnest(given_to) AS w (id)
+            CROSS JOIN LATERAL (SELECT app_id FROM hallkeep.access
+                WHERE group_id = w.id AND organization_id = own OFFSET 0) a
+            UNION ALL
+            SELECT r.app_id, true FROM unnest(app_roles) AS w (id)
+            CROSS JOIN LATERAL (SELECT app_id FROM hallkeep.roles
+                WHERE id = w.id AND organization_id = own AND app_id IS NOT NULL OFFSET 0) r
+        ) AS way
+        GROUP BY way.app_id ORDER BY way.app_id
+    LOOP
+        IF held.alone THEN
+            PERFORM pg_advisory_xact_lock(hallkeep.lock_of('ways ' || held.app));
+        ELSE
+            PERFORM pg_advisory_xact_lock_shared(hallkeep.lock_of('ways ' || held.app));
+        END IF;
+    END LOOP;
+END
+$$;
+ALTER FUNCTION hold_ways(uuid[], uuid[], uuid[]) SET enable_seqscan = off SET jit = off;
