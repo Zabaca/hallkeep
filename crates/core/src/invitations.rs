@@ -1,14 +1,19 @@
 //! Bringing people into an organization, what it shows of them, and their leaving (ticket 13).
 
+use std::collections::BTreeSet;
 use std::future::Future;
 
+use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
 
 use crate::manage::Setter;
+use crate::means::{Has, KeptPasskey, NewMeans};
 use crate::{
     Acting, Change, FullySignedIn, GroupId, InvitationId, KeyLowered, Listed, Made, Maker, Member,
-    MembershipId, Mention, Named, NewJob, NewPasskey, NotAllowed, Once, OrganizationId, Page,
-    Permission, PersonId, Ref, Role, Storage,
+    MembershipId, Mention, Method, Named, NewJob, NewPasskey, NotAllowed, Once, OrganizationId,
+    Page, Permission, PersonId, ProofRow, Proven, Ref, Role, Rules, RulesRow, SecondStep,
+    SignedInBy, Storage,
 };
 
 /// How long the link of an invitation is good for.
@@ -194,10 +199,39 @@ pub struct Invited {
     /// Whether somebody signs in with this address already. It is said only when the link was sent to the
     /// address by the installation, so whoever has it can know. Otherwise it is false.
     pub is_known: bool,
+    /// Whether they are somebody who belongs to no organization any more, which is said in the same way.
+    /// The mailbox can be somebody else's by now. So whoever has the link is asked which of the two they
+    /// are, and a new person takes the address over. `is_known` is false then.
+    pub has_left: bool,
     /// Whether somebody with this address belonged to this organization and has left. It knows that by
     /// itself.
     pub was_here: bool,
+    /// Whether the link itself shows that the address belongs to whoever has it: it went there in a letter
+    /// from the installation's own mail server, and to nobody else.
+    pub by_mail: bool,
+    /// How the organization lets people in.
+    pub takes: BTreeSet<Method>,
     pub expires_at: OffsetDateTime,
+}
+
+impl Invited {
+    pub fn takes_passkey(&self) -> bool {
+        self.takes.contains(&Method::Passkey)
+    }
+
+    /// Whether somebody new can join with a password: the organization lets people in with one, and the link
+    /// itself shows that the address is theirs, without which nobody signs in with a password.
+    pub fn takes_password(&self) -> bool {
+        self.by_mail && self.wants_password()
+    }
+
+    pub fn wants_password(&self) -> bool {
+        self.takes.contains(&Method::Password)
+    }
+
+    pub fn wants_code(&self) -> bool {
+        self.takes.contains(&Method::EmailCode)
+    }
 }
 
 /// What it is for someone who is signed in.
@@ -205,25 +239,196 @@ pub struct Invited {
 pub enum InvitedAs {
     /// They belong there already, and the invitation stays as it is.
     MemberAlready,
-    /// They can join. `needs_passkey` when the organization takes nothing but passkeys and they have none:
-    /// once they belong there, they could not add one any more. `is_theirs` when they have shown that the
-    /// address that was invited is theirs, and so the organization's apps would see it. `loses` has the
-    /// addresses that stop counting as theirs with it: they never gave them, and the operator took it from
-    /// another organization that they are.
-    CanJoin {
-        needs_passkey: bool,
-        is_theirs: bool,
-        loses: Vec<String>,
+    CanJoin(ToJoin),
+}
+
+/// All that lets somebody in as a person.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WaysIn {
+    pub passkeys: Vec<KeptPasskey>,
+    /// When their password was set.
+    pub password_since: Option<OffsetDateTime>,
+    /// When an app that shows digits was first seen to show the right ones.
+    pub step_since: Option<OffsetDateTime>,
+    /// When the recovery codes were made of which some are left.
+    pub codes_made_at: Option<OffsetDateTime>,
+    /// Each address that counts as theirs.
+    pub addresses: Vec<(Uuid, String)>,
+}
+
+/// One thing that lets somebody in as a person, and that whoever joins did not show in this sign-in. Whoever
+/// got in as them before can have made it, and the other organization knows nothing of that. How it came
+/// about cannot be told apart, so they are asked, whatever it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Opens {
+    Passkey(KeptPasskey),
+    Password {
+        since: OffsetDateTime,
+    },
+    /// An app that shows digits, and the recovery codes that go with it. It opens nothing alone, but it does
+    /// beside a password or a letter.
+    SecondStep {
+        since: OffsetDateTime,
+        codes_made_at: Option<OffsetDateTime>,
+    },
+    /// Recovery codes that were made another time than the app whose digits they typed.
+    RecoveryCodes {
+        made_at: OffsetDateTime,
+    },
+    Address {
+        id: Uuid,
+        address: String,
     },
 }
 
+/// What a page showed to somebody who joins, and what of it they said is theirs. Each by its [`Opens::key`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Keeps {
+    pub shown: BTreeSet<String>,
+    pub mine: BTreeSet<String>,
+}
+
+impl WaysIn {
+    /// What lets somebody in besides what was shown in this sign-in, and besides the address that they are
+    /// invited with, which they say is theirs by accepting.
+    ///
+    /// A passkey was shown when the proof names it. Where it does not, each is asked about, also an only
+    /// one: theirs can have been removed. A code by mail does not say to which address it went.
+    pub fn besides(self, shown: &[ProofRow], invited: &str) -> Vec<Opens> {
+        let shows = |is: &dyn Fn(&ProofRow) -> bool| shown.iter().any(is);
+        let passkeys = self.passkeys.into_iter();
+        let passkeys = passkeys.filter(|one| !shows(&|proof| proof.passkey == Some(one.id)));
+        let password = |since| {
+            shows(&|proof| {
+                proof.proven == Proven::SignIn(SignedInBy::Password) && proof.at >= since
+            })
+        };
+        let password = self.password_since.filter(|since| !password(*since));
+        let step = |step, since: Option<OffsetDateTime>| {
+            let proven = Proven::SecondStep(step);
+            since.is_some_and(|since| shows(&|proof| proof.proven == proven && proof.at >= since))
+        };
+        let (digits, code) = (
+            step(SecondStep::Totp, self.step_since),
+            step(SecondStep::RecoveryCode, self.codes_made_at),
+        );
+        // The codes are shown to whoever sets the app up. New ones are shown to whoever asks for them.
+        let is_one = self.step_since == self.codes_made_at;
+        let step_since = self.step_since.filter(|_| !(digits || code && is_one));
+        let codes_made_at = self.codes_made_at.filter(|_| !(code || digits && is_one));
+        let second = match (step_since, codes_made_at) {
+            (Some(since), codes_made_at) => Some(Opens::SecondStep {
+                since,
+                codes_made_at,
+            }),
+            (None, Some(made_at)) => Some(Opens::RecoveryCodes { made_at }),
+            (None, None) => None,
+        };
+        let addresses = self.addresses.into_iter();
+        let addresses = addresses.filter(|(_, address)| !address.eq_ignore_ascii_case(invited));
+        passkeys
+            .map(Opens::Passkey)
+            .chain(password.map(|since| Opens::Password { since }))
+            .chain(second)
+            .chain(addresses.map(|(id, address)| Opens::Address { id, address }))
+            .collect()
+    }
+}
+
+impl Opens {
+    /// What a page calls it. It is another one once it was replaced.
+    pub fn key(&self) -> String {
+        let at = OffsetDateTime::unix_timestamp_nanos;
+        match self {
+            Self::Passkey(passkey) => format!("passkey-{}", passkey.id),
+            Self::Password { since } => format!("password-{}", at(*since)),
+            Self::SecondStep {
+                since,
+                codes_made_at,
+            } => {
+                let codes = codes_made_at.map(at).unwrap_or_default();
+                format!("step-{}-{codes}", at(*since))
+            }
+            Self::RecoveryCodes { made_at } => format!("codes-{}", at(*made_at)),
+            Self::Address { id, .. } => format!("address-{id}"),
+        }
+    }
+}
+
+/// What joining does to someone who signs in here already.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToJoin {
+    /// What they are asked about.
+    pub opens: Vec<Opens>,
+    /// They have shown that the address that was invited is theirs.
+    pub is_theirs: bool,
+    pub has: Has,
+    /// Those of the organization that they join.
+    pub rules: Rules,
+    pub belongs_to: Vec<RulesRow>,
+    /// Another session of theirs is open, which ends when they join.
+    pub signed_in_elsewhere: bool,
+    /// They signed in with a passkey of theirs, which is not asked about.
+    pub used_passkey: bool,
+}
+
+impl ToJoin {
+    /// Whether a code by mail is all it takes to get in there as them. It is sent only to an address that has
+    /// been shown to be theirs, and the page where they show it says so by itself.
+    pub fn code_is_enough(&self) -> bool {
+        self.is_theirs && !self.rules.second_step && self.rules.methods.contains(&Method::EmailCode)
+    }
+
+    /// Whether there is something that the page did not show them.
+    pub fn is_unseen(&self, keeps: &Keeps) -> bool {
+        let mut opens = self.opens.iter();
+        opens.any(|one| !keeps.shown.contains(&one.key()))
+    }
+
+    /// What stops working, because they did not say that it is theirs.
+    pub fn lost(&self, keeps: &Keeps) -> Vec<&Opens> {
+        let opens = self.opens.iter();
+        opens
+            .filter(|one| !keeps.mine.contains(&one.key()))
+            .collect()
+    }
+
+    /// Whether they have to make a passkey to join: they would lose their last way in, or could not get in by
+    /// the organization's rules and a passkey is all it takes. Once they belong there, they could not add
+    /// one any more.
+    pub fn needs_passkey(&self, keeps: &Keeps) -> bool {
+        let lost = self.lost(keeps);
+        let mut left = self.has;
+        for one in &lost {
+            match one {
+                Opens::Passkey(_) => left.passkeys = left.passkeys.saturating_sub(1),
+                Opens::Password { .. } => left.password_since = None,
+                Opens::SecondStep { .. } => {
+                    left.second_step = false;
+                    left.recovery_codes = 0;
+                }
+                Opens::RecoveryCodes { .. } => left.recovery_codes = 0,
+                Opens::Address { .. } => {}
+            }
+        }
+        let is_address = |one: &&Opens| matches!(one, Opens::Address { .. });
+        let addresses = self.opens.iter().filter(is_address).count();
+        let lost_addresses = lost.iter().copied().filter(is_address).count();
+        left.address = self.is_theirs || lost_addresses < addresses;
+        left.gets_codes &= left.address;
+        let is_last_way_in = !lost.is_empty() && !left.lets_them_in(&self.belongs_to);
+        let takes_passkey = self.rules.methods.contains(&Method::Passkey);
+        is_last_way_in || (takes_passkey && !left.can_meet(&self.rules))
+    }
+}
+
 /// Somebody who signs in here for the first time.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct NewPerson {
     /// Made when their passkey was asked for, because the passkey holds it.
     pub id: PersonId,
     pub name: String,
-    pub passkey: NewPasskey,
+    pub means: NewMeans,
 }
 
 /// What came of accepting an invitation.
@@ -235,8 +440,11 @@ pub enum Accepted {
     /// Somebody signs in with the address already, and has shown that it is theirs.
     IsKnown,
     MemberAlready,
-    /// They have to make a passkey with it.
+    /// They have to make a passkey with it. Nor does anybody new join with a password by a link that shows no
+    /// address to be theirs.
     NeedsPasskey,
+    /// There is something that lets somebody in as them, and that they were not asked about.
+    Unseen,
     /// Their session has ended since, or they were disabled.
     SignedOut,
 }
@@ -334,11 +542,13 @@ pub trait Invitations: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<Invited>, Self::Error>> + Send;
 
-    /// What an invitation is for someone who is signed in.
+    /// What an invitation is for someone who is signed in. What they have just shown is not asked about, and
+    /// without `by` nothing is known of that.
     fn invited_as(
         &self,
         invited: &Invited,
         person: PersonId,
+        by: Option<&FullySignedIn>,
     ) -> impl Future<Output = Result<InvitedAs, Self::Error>> + Send;
 
     /// Uses the link up, and makes a person who belongs to the organization.
@@ -352,10 +562,13 @@ pub trait Invitations: Storage {
     /// Uses the link up for someone who has shown all that it takes to be them. A membership of theirs
     /// that has ended begins again, with nothing of what it had. No address of theirs is verified by it:
     /// whoever has the mailbox could have passed the link on to them, to get into what is theirs later.
+    /// For the same reason whatever else lets somebody in as them stops working, unless they said that it is
+    /// theirs, and whoever is in with it is out.
     fn join(
         &self,
         link: [u8; 32],
         by: &FullySignedIn,
+        keeps: &Keeps,
         passkey: Option<&NewPasskey>,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Accepted, Self::Error>> + Send;
@@ -382,7 +595,213 @@ pub enum InvitationFailure {
 mod tests {
     use std::collections::BTreeSet;
 
+    use time::macros::datetime;
+
     use super::*;
+
+    const DAY: OffsetDateTime = datetime!(2027-01-10 12:00 UTC);
+
+    fn passkey(number: u128) -> KeptPasskey {
+        KeptPasskey {
+            id: Uuid::from_u128(number),
+            name: "a passkey".to_owned(),
+            created_at: DAY,
+            last_used_at: None,
+        }
+    }
+
+    /// What is asked about, by the first word of its key, and of a passkey its number too.
+    fn asked(ways: &WaysIn, shown: &[ProofRow]) -> String {
+        let word = |one: &Opens| match one {
+            Opens::Passkey(passkey) => format!("passkey{}", passkey.id.as_u128()),
+            _ => one.key().split('-').next().unwrap().to_owned(),
+        };
+        let asked = ways.clone().besides(shown, "Work@example.com");
+        asked.iter().map(word).collect::<Vec<_>>().join(" ")
+    }
+
+    /// Whatever they showed in this sign-in is not asked about, and all else is, each by itself.
+    #[test]
+    fn all_is_asked_about_that_was_not_just_shown() {
+        let all = WaysIn {
+            passkeys: vec![passkey(1), passkey(2)],
+            password_since: Some(DAY),
+            step_since: Some(DAY),
+            codes_made_at: Some(DAY),
+            addresses: vec![
+                (Uuid::nil(), "work@example.com".to_owned()),
+                (Uuid::nil(), "home@example.com".to_owned()),
+            ],
+        };
+        let later = DAY + Duration::HOUR;
+        let sign_in = |by, at| ProofRow::new(Proven::SignIn(by), at);
+        let step = |step, at| ProofRow::new(Proven::SecondStep(step), at);
+        let with = |number| ProofRow {
+            passkey: Some(Uuid::from_u128(number)),
+            ..sign_in(SignedInBy::Passkey, later)
+        };
+        let before = DAY - Duration::HOUR;
+        let other = SignedInBy::OutsideLogin(OrganizationId::new());
+        for (shown, asks) in [
+            (vec![], "passkey1 passkey2 password step address"),
+            (vec![with(1)], "passkey2 password step address"),
+            (vec![with(3)], "passkey1 passkey2 password step address"),
+            // Which one it was is not known.
+            (
+                vec![sign_in(SignedInBy::Passkey, later)],
+                "passkey1 passkey2 password step address",
+            ),
+            (
+                vec![sign_in(SignedInBy::EmailCode, later), sign_in(other, later)],
+                "passkey1 passkey2 password step address",
+            ),
+            (
+                vec![
+                    sign_in(SignedInBy::Password, DAY),
+                    step(SecondStep::Totp, DAY),
+                ],
+                "passkey1 passkey2 address",
+            ),
+            (
+                vec![step(SecondStep::RecoveryCode, later)],
+                "passkey1 passkey2 password address",
+            ),
+            // They were replaced since.
+            (
+                vec![
+                    sign_in(SignedInBy::Password, before),
+                    step(SecondStep::Totp, before),
+                    step(SecondStep::RecoveryCode, before),
+                ],
+                "passkey1 passkey2 password step address",
+            ),
+        ] {
+            assert_eq!(asked(&all, &shown), asks, "{shown:?}");
+        }
+        // An only passkey is asked about too, unless it is the one that was used.
+        let one = WaysIn {
+            passkeys: vec![passkey(2)],
+            ..WaysIn::default()
+        };
+        assert_eq!(asked(&one, &[with(2)]), "");
+        assert_eq!(asked(&one, &[with(1)]), "passkey2");
+        assert_eq!(
+            asked(&one, &[sign_in(SignedInBy::Passkey, later)]),
+            "passkey2"
+        );
+        // Codes that were made another time need not be with whoever has the app, nor the other way round.
+        let apart = WaysIn {
+            step_since: Some(DAY),
+            codes_made_at: Some(later),
+            ..WaysIn::default()
+        };
+        let at = later + Duration::HOUR;
+        assert_eq!(asked(&apart, &[step(SecondStep::Totp, at)]), "codes");
+        assert_eq!(asked(&apart, &[step(SecondStep::RecoveryCode, at)]), "step");
+        let both = [
+            step(SecondStep::Totp, at),
+            step(SecondStep::RecoveryCode, at),
+        ];
+        assert_eq!(asked(&apart, &both), "");
+    }
+
+    /// Whoever is left with nothing makes a passkey, by whatever they do not say is theirs.
+    #[test]
+    fn a_passkey_is_asked_for_where_nothing_else_is_left() {
+        let rules = |methods: &[Method], second_step| Rules {
+            methods: methods.iter().copied().collect(),
+            second_step,
+            ..Rules::default()
+        };
+        let only_password = rules(&[Method::Password], false);
+        let password = Opens::Password { since: DAY };
+        let second = Opens::SecondStep {
+            since: DAY,
+            codes_made_at: None,
+        };
+        let address = Opens::Address {
+            id: Uuid::nil(),
+            address: "home@example.com".to_owned(),
+        };
+        let joins = ToJoin {
+            opens: vec![
+                Opens::Passkey(passkey(1)),
+                password.clone(),
+                second.clone(),
+                address.clone(),
+            ],
+            is_theirs: false,
+            has: Has {
+                passkeys: 1,
+                password_since: Some(DAY),
+                second_step: true,
+                recovery_codes: 0,
+                address: true,
+                gets_codes: true,
+                to_show: false,
+            },
+            rules: only_password.clone(),
+            belongs_to: vec![RulesRow {
+                organization: OrganizationId::new(),
+                rules: only_password,
+            }],
+            signed_in_elsewhere: false,
+            used_passkey: false,
+        };
+        let but = |lost: &[&Opens]| {
+            let all: BTreeSet<_> = joins.opens.iter().map(Opens::key).collect();
+            let mut mine = all.clone();
+            mine.retain(|key| !lost.iter().any(|one| one.key() == *key));
+            Keeps { shown: all, mine }
+        };
+        let first = &Opens::Passkey(passkey(1));
+        for (lost, needs) in [
+            (&[][..], false),
+            (&[first][..], false),
+            (&[&password], false),
+            (&[first, &second], false),
+            (&[first, &password], true),
+            (&[first, &address], true),
+        ] {
+            assert_eq!(joins.needs_passkey(&but(lost)), needs, "{lost:?}");
+        }
+        // With the address that they are invited with there is one left.
+        let theirs = ToJoin {
+            is_theirs: true,
+            ..joins.clone()
+        };
+        assert!(!theirs.needs_passkey(&but(&[first, &address])));
+        // One that they join, which asks for more than what is left.
+        let strict = ToJoin {
+            rules: rules(&[Method::Passkey, Method::Password], true),
+            ..joins.clone()
+        };
+        assert!(!strict.needs_passkey(&but(&[first])));
+        assert!(strict.needs_passkey(&but(&[first, &second])));
+        // Whoever reads the mail there gets in alone only where a code is enough, and is sent only to an
+        // address that counts.
+        for (is_theirs, method, second_step, is_enough) in [
+            (true, Method::EmailCode, false, true),
+            (false, Method::EmailCode, false, false),
+            (true, Method::EmailCode, true, false),
+            (true, Method::Password, false, false),
+        ] {
+            let there = ToJoin {
+                is_theirs,
+                rules: rules(&[Method::Passkey, method], second_step),
+                ..joins.clone()
+            };
+            assert_eq!(
+                there.code_is_enough(),
+                is_enough,
+                "{method:?} {second_step}"
+            );
+        }
+        // What the page did not show is not theirs, nor are they done with it.
+        let none = Keeps::default();
+        assert!(joins.is_unseen(&none) && !joins.is_unseen(&but(&[first])));
+        assert_eq!(joins.lost(&none).len(), 4);
+    }
 
     /// For every pair of roles, so that a new one is thought of here.
     #[test]

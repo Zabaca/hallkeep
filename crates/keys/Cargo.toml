@@ -20,6 +20,7 @@ thiserror.workspace = true
 time.workspace = true
 tokio.workspace = true
 totp-rs.workspace = true
+unicode-normalization.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
 

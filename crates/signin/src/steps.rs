@@ -1,12 +1,14 @@
 //! The two steps of using a passkey: Hallkeep asks, and the browser answers. What is needed to check
 //! the answer stays in the database in between, for one use.
 
+use std::collections::HashMap;
+
 use axum::extract::{FromRequest, Request};
 use axum::http::StatusCode;
 use axum::http::header::{HeaderValue, SET_COOKIE};
 use axum::response::{IntoResponse, Response};
 use axum::{Form, Json};
-use hallkeep_core::{OrganizationId, RequestId, StepId};
+use hallkeep_core::{Keeps, OrganizationId, RequestId, StepId};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -15,6 +17,7 @@ use uuid::Uuid;
 use webauthn_rs::prelude::{DiscoverableAuthentication, PasskeyRegistration};
 
 use crate::problem::Problem;
+use crate::sign_in::Asked;
 use crate::site::Here;
 use crate::{App, Storage};
 
@@ -27,6 +30,9 @@ pub enum Step {
         request: Option<RequestId>,
         /// The organization that they chose to open the app through.
         through: Option<OrganizationId>,
+        /// The page of their own that they go to first.
+        #[serde(default)]
+        then: Option<String>,
     },
     SetUp {
         state: PasskeyRegistration,
@@ -40,13 +46,19 @@ pub enum Step {
         state: PasskeyRegistration,
         link: [u8; 32],
         person: Uuid,
+        /// Whether what they had goes on working, as they chose.
+        keeps_old: bool,
     },
     Add {
         state: PasskeyRegistration,
         person: Uuid,
         name: String,
+        /// Where they were going.
+        #[serde(default)]
+        request: Option<String>,
+        #[serde(default)]
+        through: Option<String>,
     },
-    // 12
     Join {
         state: PasskeyRegistration,
         /// The hash of the invitation's link.
@@ -54,6 +66,8 @@ pub enum Step {
         person: Uuid,
         /// What somebody new calls themselves. None for someone who signs in here already.
         name: Option<String>,
+        /// What of their own stays with somebody who signs in here already.
+        keeps: Keeps,
     },
 }
 
@@ -96,27 +110,28 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Sent<T> {
     }
 }
 
-/// What such a page sends when its script did not load: its button is one of a plain form then. The
-/// answer is the page once more, with what was typed.
-pub struct Lost<T>(pub Here, pub T);
+/// What a form sends that works without a script, once it is known to come from a page made for this
+/// browser: where they were going, and what they filled in.
+pub struct Posted<T>(pub Here, pub Asked, pub T);
 
+/// What a form fills in that is a button alone.
 #[derive(Deserialize)]
-struct Plain<T> {
-    form: String,
-    #[serde(flatten)]
-    typed: T,
-}
+pub struct Nothing {}
 
-impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Lost<T> {
+impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Posted<T> {
     type Rejection = Problem;
 
     async fn from_request(request: Request, state: &S) -> Result<Self, Problem> {
         let here = request.extensions().get::<Here>().cloned();
         let here = here.ok_or(Problem::NotFound)?;
-        let sent = Form::<Plain<T>>::from_request(request, state).await;
-        let Form(sent) = sent.map_err(|rejected| unread(rejected.status()))?;
-        let here = here.of_form(&sent.form).ok_or(Problem::PageOver)?;
-        Ok(Self(here, sent.typed))
+        let sent = Form::<HashMap<String, String>>::from_request(request, state).await;
+        let Form(mut sent) = sent.map_err(|rejected| unread(rejected.status()))?;
+        let form = sent.remove("form").ok_or(Problem::Unreadable)?;
+        let here = here.of_form(&form).ok_or(Problem::PageOver)?;
+        let sent: Value = sent.into_iter().collect();
+        let asked = serde_json::from_value(sent.clone()).map_err(|_| Problem::Unreadable)?;
+        let filled_in = serde_json::from_value(sent).map_err(|_| Problem::Unreadable)?;
+        Ok(Self(here, asked, filled_in))
     }
 }
 

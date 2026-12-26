@@ -181,7 +181,7 @@ async fn nobody_can_tell_whether_a_passkey_is_known() {
     copied.flags = COPIED;
     let name = json!({ "name": "Phone" });
     let made = browser.make("/passkeys/new", name, &mut copied).await;
-    assert_eq!(made.onward(), "/apps");
+    assert_eq!(made.onward(), "/ways-in?said=passkey-added");
     let signed_in = server.browser().sign_in("/sign-in", &mut copied).await;
     assert_eq!(signed_in.onward(), "/");
     for (known, flags) in [
@@ -358,7 +358,7 @@ async fn another_passkey_is_added_by_someone_who_just_signed_in() {
     let done = browser
         .make("/passkeys/new", fields.clone(), &mut second)
         .await;
-    assert_eq!(done.onward(), "/apps");
+    assert_eq!(done.onward(), "/ways-in?said=passkey-added");
     let form = browser.get("/passkeys/new").await.form_token();
     let nameless = json!({ "form": form, "data": { "name": " " } });
     let nameless = browser.post("/passkeys/new/start", &nameless).await;
@@ -376,9 +376,9 @@ async fn another_passkey_is_added_by_someone_who_just_signed_in() {
     let late = browser.post("/passkeys/new/start", &sent).await;
     assert_eq!(late.code(), "sign_in_again");
     let to = browser.get("/passkeys/new").await.onward();
-    assert!(to.starts_with("/sign-in?request="), "{to}");
+    assert_eq!(to, "/sign-in?then=passkey");
     let back = browser.sign_in(&to, &mut first).await.onward();
-    assert!(back.starts_with("/passkeys/new?request="), "{back}");
+    assert_eq!(back, "/passkeys/new");
     assert_eq!(browser.get(&back).await.status, 200);
     age(&server, 14).await;
     assert_eq!(browser.get("/passkeys/new").await.status, 200);
@@ -394,7 +394,7 @@ async fn another_passkey_is_added_by_someone_who_just_signed_in() {
     adopt(&server, &mut browser, &first.handle, by).await;
     assert_eq!(browser.get("/apps").await.status, 200);
     let to = browser.get("/passkeys/new").await.onward();
-    assert!(to.starts_with("/sign-in?request="), "{to}");
+    assert_eq!(to, "/sign-in?then=passkey");
 }
 
 /// Puts a session of this person's into the browser, as another way to sign in would.
@@ -466,7 +466,7 @@ async fn a_step_is_good_only_for_its_own_button() {
         let fields = match path {
             "/passkeys/new" => fields.clone(),
             "/sign-in" => json!({}),
-            _ => json!(null),
+            _ => json!({ "old": "keep" }),
         };
         let form = browser.get("/passkeys/new").await.form_token();
         let sent = json!({ "form": form, "data": fields });

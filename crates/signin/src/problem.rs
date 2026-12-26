@@ -30,6 +30,15 @@ pub struct Told {
     pub detail: &'static str,
 }
 
+impl From<&'static Told> for Problem {
+    fn from(told: &'static Told) -> Self {
+        Self::Told {
+            told,
+            reference: None,
+        }
+    }
+}
+
 /// Everything that can be wrong, with the words for it. None of them says whether a person exists.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Problem {
@@ -116,6 +125,17 @@ struct Shown<'a> {
 struct ProblemPage<'a> {
     assets: &'static str,
     shown: Shown<'a>,
+}
+
+impl ProblemPage<'_> {
+    /// Whether what they were doing goes on from the page about how they sign in. It asks for a new
+    /// sign-in first, where that is what is missing.
+    fn is_about_ways_in(&self) -> bool {
+        matches!(
+            self.shown.code,
+            "sign_in_again" | "last_way_in" | "means_gone" | "address_not_shown" | "address_taken"
+        )
+    }
 }
 
 impl Problem {
@@ -232,12 +252,12 @@ impl Problem {
             Self::PersonDisabled { .. } => (
                 "person_disabled",
                 "Your sign-in is turned off",
-                "Your passkey is right, and nobody can sign in as you at the moment. Someone who runs Hallkeep can turn it on again.",
+                "What you showed is right, and nobody can sign in as you at the moment. Someone who runs Hallkeep can turn it on again.",
             ),
             Self::SignInAgain => (
                 "sign_in_again",
                 "Sign in again first",
-                "A new passkey opens everything you can open, so Hallkeep asks for a sign-in from the last few minutes. Load the page again.",
+                "Nothing was changed. How you sign in opens everything you can open, so to change it Hallkeep asks for a sign-in from the last few minutes. Go to the page about how you sign in: it asks you for one, and then you can do this again.",
             ),
             Self::AppUnknown { .. } => (
                 "app_unknown",
@@ -273,7 +293,7 @@ impl Problem {
             Self::TooManyTries { .. } => (
                 "too_many_tries",
                 "That was tried too often",
-                "Nothing was done with this try. Wait a few minutes, then try again.",
+                "Nothing was done with this try. Wait a few minutes, then try again. If you have a passkey, that can get you in meanwhile.",
             ),
             Self::Told { told, .. } => (told.code, told.title, told.detail),
             Self::TookTooLong => (

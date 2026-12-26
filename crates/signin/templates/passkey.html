@@ -1,11 +1,11 @@
 {% extends "door.html" %}
-{% block title %}Add another passkey{% endblock %}
-{% block question %}Add another passkey{% endblock %}
+{% block title %}Add a passkey{% endblock %}
+{% block question %}Add a passkey{% endblock %}
 {% block more %}<p class="lede">With a second one, on a phone or a security key, you can still sign in when you lose this device.</p>{% endblock %}
-{% block note %}<a href="{{ frame.issuer }}/apps">Back to my apps</a>{% endblock %}
+{% block note %}<a href="{{ frame.issuer }}/ways-in">Back to how you sign in</a>{% endblock %}
 {% block answer %}
 <form method="post" action="{{ frame.issuer }}/passkeys/new" data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/passkeys/new" data-form="{{ frame.form }}" novalidate>
-<input type="hidden" name="form" value="{{ frame.form }}">
+<input type="hidden" name="form" value="{{ frame.form }}">{% include "going.html" %}
 <div class="f"><label for="name">What to call it</label><input class="in" id="name" name="name" autocomplete="off" aria-describedby="name-hint" value="{{ name }}" required><p class="hint" id="name-hint">Such as "Phone" or "Key in the safe"</p></div>
 {% include "trouble.html" %}
 <button class="b yes key">{% include "key.html" %}<span>Make a passkey<small>Your browser asks where to keep it</small></span></button>

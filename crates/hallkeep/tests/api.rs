@@ -1336,6 +1336,8 @@ async fn the_description_is_true() {
         "second_step_set",
         "second_step_removed",
         "recovery_codes_made",
+        "recovery_codes_removed",
+        "signed_out_elsewhere",
         "recovered",
     ];
     assert_eq!(missing, of_nobody_else.iter().collect::<Vec<_>>());

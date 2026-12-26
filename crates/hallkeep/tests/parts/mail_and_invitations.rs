@@ -53,6 +53,7 @@ DELETE /api/v1/organizations/{organization}/mail                          change
             "address_taken_back",
             r#"{ "member": { "id": "{id}", "name": "Robin" } }"#,
         ),
+        ("address_given_up", r#"{ "address": "a@example.com" }"#),
         (
             "mail_settings_changed",
             r#"{ "changes": [{ "field": "title", "from": "a", "to": "b" }] }"#,

@@ -447,6 +447,10 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ("invite_again", "As for inviting."),
     ("end_invitation", "As for inviting."),
     (
+        "start_recovery",
+        "It sends somebody a letter once, and what they do with it is theirs.",
+    ),
+    (
         "change_person",
         "What somebody is called and shown with is theirs, and a file finds them by it.",
     ),

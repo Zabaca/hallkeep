@@ -1317,6 +1317,7 @@ dependencies = [
  "aws-lc-rs",
  "axum",
  "base64 0.23.1",
+ "bcrypt",
  "clap",
  "hallkeep-api",
  "hallkeep-cli",
@@ -1462,6 +1463,7 @@ dependencies = [
  "time",
  "tokio",
  "totp-rs",
+ "unicode-normalization",
  "uuid",
  "zeroize",
 ]
@@ -1514,6 +1516,7 @@ dependencies = [
  "hallkeep-core",
  "hallkeep-keys",
  "qrcodegen",
+ "rustix",
  "serde",
  "serde_json",
  "thiserror 2.0.24",

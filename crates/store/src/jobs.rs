@@ -30,11 +30,12 @@ const PORTION: i32 = 500;
 const COUNTED_FOR: Duration = Duration::hours(1);
 
 /// The names of [`Work`]. What a later version queued is left to it.
-const KINDS: [&str; 6] = [
+const KINDS: [&str; 7] = [
     "tell_signed_out",
     "end_sign_ins_to_app",
     "end_sign_ins_of_session",
     "send_recovery",
+    "send_code",
     "send_mail",
     "send_own_mail",
 ];
@@ -1613,7 +1614,8 @@ mod tests {
             tell(app, OrganizationId::new()),
             Work::EndSignInsToApp { app, told: None },
             Work::EndSignInsOfSession { session },
-            Work::SendRecovery,
+            Work::SendRecovery { started: None },
+            Work::SendCode { code: Uuid::nil() },
             Work::SendMail,
             Work::SendOwnMail,
         ] {
@@ -1622,7 +1624,8 @@ mod tests {
                 Work::TellSignedOut(_)
                 | Work::EndSignInsToApp { .. }
                 | Work::EndSignInsOfSession { .. }
-                | Work::SendRecovery
+                | Work::SendRecovery { .. }
+                | Work::SendCode { .. }
                 | Work::SendMail
                 | Work::SendOwnMail => {}
             }

@@ -1,11 +1,140 @@
-//! Making a recovery link and sending it (ticket 12).
+//! Making a recovery link and sending it to the person's own address (ticket 12).
 
-use hallkeep_core::Job;
+use hallkeep_core::{
+    Job, LINK_LASTS, Mail, RecoveryNeeds, SignIns, StartedBy, ToRecover, greeting,
+};
+use hallkeep_keys::{RandomToken, TokenKind, address_asked};
+use time::OffsetDateTime;
 
 use crate::jobs::{NotDone, With};
+use crate::mail::NotSent;
 
-pub async fn send(_: &With, _: &Job) -> Result<(), NotDone> {
-    Err(NotDone::silence(
-        "Hallkeep cannot send a recovery link yet.",
-    ))
+pub async fn send(with: &With, job: &Job, started: Option<StartedBy>) -> Result<(), NotDone> {
+    let address = match started {
+        Some(_) => None,
+        None => Some(address_asked(&with.ring, job).map_err(NotDone::silence)?),
+    };
+    let now = OffsetDateTime::now_utc();
+    let to = with
+        .store
+        .to_recover(address.as_deref(), started, job.id, now);
+    // Whoever asked is not told that nobody is there, and it is no fault either.
+    let Some(to) = to.await.map_err(NotDone::silence)? else {
+        return Ok(());
+    };
+    if to.needs == Some(RecoveryNeeds::AnInvitation) {
+        return Ok(with.mailer.send(&no_link(&to)).await?);
+    }
+    let installation = with.store.installation().await;
+    let installation = installation
+        .map_err(NotDone::silence)?
+        .ok_or_else(|| NotDone::silence("Hallkeep is not set up yet."))?;
+    let link = RandomToken::new(TokenKind::Recovery).map_err(NotDone::silence)?;
+    let address = format!("{}/recover/{}", installation.issuer, link.expose());
+    let mail = letter(&to, started.is_some(), address, now);
+    let started_in = started.map(|by| by.organization);
+    let hash = *link.hash().as_bytes();
+    // Before the letter, which can be read as soon as the mail server has it.
+    let kept = with
+        .store
+        .add_link_to_send(hash, &to, started_in, job.id, now);
+    kept.await.map_err(NotDone::silence)?;
+    let sent = with.mailer.send(&mail).await;
+    // When nobody said whether it was taken, they may have it.
+    if matches!(sent, Ok(()) | Err(NotSent::NotConfirmed)) {
+        let sent_at = OffsetDateTime::now_utc();
+        let noted = with.store.link_was_sent(hash, to.person, sent_at).await;
+        noted.map_err(NotDone::silence)?;
+    }
+    Ok(sent?)
+}
+
+/// To somebody who belongs nowhere. The page said the same as to everyone, so only this letter can say it.
+fn no_link(to: &ToRecover) -> Mail {
+    let hello = greeting(&to.name);
+    Mail {
+        to: to.address.clone(),
+        subject: "You need an invitation".to_owned(),
+        text: format!(
+            "{hello}\n\nSomeone asked to get back in with this address. You belong to no organization here at present, so there is no link in this letter.\n\nAn invitation is the way in. Ask an admin of the organization for one. If you still have the passkey or the password that you signed in with, it goes on working.\n\nIf this was not you, do nothing."
+        ),
+        code: None,
+        link: None,
+        good_until: None,
+    }
+}
+
+fn letter(to: &ToRecover, by_an_admin: bool, link: String, now: OffsetDateTime) -> Mail {
+    let asked = if by_an_admin {
+        "An admin of your organization has started this for you."
+    } else {
+        "Someone asked to get back in with this address."
+    };
+    let needs = match to.needs {
+        None | Some(RecoveryNeeds::AnInvitation) => "",
+        Some(RecoveryNeeds::SecondStep) => {
+            " You will also need the digits of your authenticator app, or one of your recovery codes."
+        }
+        Some(RecoveryNeeds::AnAdmin) => {
+            " This link alone is not enough for you. Ask an admin to start a recovery for you too. If nobody there can, ask whoever runs Hallkeep: with the command \"hallkeep recover-owner\" they let an owner back in, who can then help you."
+        }
+    };
+    let hello = greeting(&to.name);
+    let text = format!(
+        "{hello}\n\n{asked} Open the link to choose a new way to sign in. It works once, for one hour.{needs}\n\nIf this was not you, do nothing. Nothing has changed, and nobody else has this link. Never pass it on."
+    );
+    Mail {
+        to: to.address.clone(),
+        subject: "Get back in".to_owned(),
+        text,
+        code: None,
+        link: Some(("Get back in".to_owned(), link)),
+        good_until: Some(now + LINK_LASTS),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hallkeep_core::PersonId;
+
+    use super::*;
+
+    #[test]
+    fn a_letter_says_who_began_it_and_what_the_link_is_short_of() {
+        for (needs, by_an_admin, says) in [
+            (None, false, "Someone asked"),
+            (None, true, "An admin of your organization"),
+            (Some(RecoveryNeeds::SecondStep), false, "authenticator app"),
+            (Some(RecoveryNeeds::AnAdmin), false, "Ask an admin"),
+        ] {
+            let to = ToRecover {
+                person: PersonId::new(),
+                address: "robin@example.com".to_owned(),
+                name: "Robin".to_owned(),
+                needs,
+            };
+            let now = OffsetDateTime::UNIX_EPOCH;
+            let mail = letter(
+                &to,
+                by_an_admin,
+                "https://login.example.com/x".to_owned(),
+                now,
+            );
+            assert!(mail.text.contains(says), "{}", mail.text);
+            assert_eq!(mail.to, "robin@example.com");
+            assert_eq!(mail.good_until, Some(now + LINK_LASTS));
+        }
+    }
+
+    #[test]
+    fn whoever_belongs_nowhere_is_sent_no_link() {
+        let mail = no_link(&ToRecover {
+            person: PersonId::new(),
+            address: "robin@example.com".to_owned(),
+            name: "Robin".to_owned(),
+            needs: Some(RecoveryNeeds::AnInvitation),
+        });
+        assert!(mail.link.is_none() && !mail.text.contains("://"));
+        assert!(mail.text.contains("An invitation is the way in"));
+    }
 }

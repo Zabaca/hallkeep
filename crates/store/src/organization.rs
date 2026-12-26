@@ -6,12 +6,12 @@ use std::collections::{BTreeSet, HashMap};
 
 use hallkeep_core::{
     AccessId, Acting, Actor, AppId, AppRole, AppRoleChange, AppRow, Event, Failure, Given, Group,
-    GroupChange, GroupId, KeyLowered, Listed, MOST_APP_ROLES, Made, Member, MembershipId,
+    GroupChange, GroupId, Has, KeyLowered, Listed, MOST_APP_ROLES, Made, Member, MembershipId,
     MembershipRow, Mention, Method, Named, NewAppRole, OFFERS_TO_ONE, OFFERS_WAITING, Offer,
     OfferId, Once, OpenedApp, Opening, OpeningFilter, OrganizationFailure, OrganizationId,
-    OrganizationRow, Organizations, Page, Permission, PersonId, REFUSED_FOR, Ref, Role, RoleId,
-    Rules, RulesChange, RulesNow, Served, Settings, SettingsChange, Thing, Through, judge_opening,
-    would_let_in,
+    OrganizationRow, Organizations, Page, Permission, PersonId, Proven, REFUSED_FOR, Ref, Role,
+    RoleId, Rules, RulesChange, RulesNow, Served, Settings, SettingsChange, SignedInBy, Thing,
+    Through, judge_opening, would_let_in,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -32,6 +32,37 @@ use crate::tokens::{Ended, Gives};
 /// How many people or apps are read at once to look who can open what. Those who cannot are passed
 /// over here and not in the query, which would be a second way to decide it.
 const LOOKED_AT: i64 = 1000;
+
+/// An organization that has owners, none of whom gets in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LockedOut {
+    pub organization: String,
+    /// Whether its rules let nobody in, or cannot be read. Then a recovery helps no owner, and the rules
+    /// have to be mended with a key.
+    pub by_broken_rules: bool,
+}
+
+impl Store {
+    /// The organizations that no owner gets into with what they have, for whoever runs Hallkeep. The rules
+    /// were met when they were made, but the mail server can have gone since. Those that take nothing but
+    /// an outside login are passed over, as nobody can say yet who has one (ticket 44).
+    pub async fn locked_out(&self) -> Result<Vec<LockedOut>> {
+        let mut locked_out = Vec::new();
+        for one in self.organizations().await? {
+            let found = self.in_organization(one.id, |mut tx| async move {
+                let found = tx.owners_locked_out().await?;
+                Ok((tx, found))
+            });
+            if let Some(by_broken_rules) = found.await? {
+                locked_out.push(LockedOut {
+                    organization: one.name,
+                    by_broken_rules,
+                });
+            }
+        }
+        Ok(locked_out)
+    }
+}
 
 impl Organizations for Store {
     async fn settings(&self, by: &Acting) -> Result<Settings> {
@@ -747,7 +778,12 @@ impl Tx<InOrganization> {
             let row = row.ok_or(hallkeep_core::NotAllowed::Permission)?;
             would_let_in(&row, by.organization(), rules, now)
                 .map_err(OrganizationFailure::RulesShutOutMaker)?;
-            if role == Role::Owner {
+            // What they showed of their own may be gone, or be a code by mail where none is sent any more,
+            // so an owner is looked at below like the others. An outside login is not theirs to lose.
+            let outside = Proven::SignIn(SignedInBy::OutsideLogin(by.organization()));
+            let came_from_outside = row.proofs.iter().any(|proof| proof.proven == outside);
+            let takes_outside = rules.methods.contains(&Method::OutsideLogin);
+            if role == Role::Owner && came_from_outside && takes_outside {
                 return Ok(self);
             }
         }
@@ -765,26 +801,56 @@ impl Tx<InOrganization> {
         }
     }
 
-    /// Whether someone has what it takes to sign in by these rules: a passkey, or a password or an
-    /// address of theirs, with a second step where one is asked for. An outside login is the
+    /// Whether no owner gets in, and if so, whether that is because the rules are broken.
+    async fn owners_locked_out(&mut self) -> Result<Option<bool>> {
+        let (owners, rules) = (self.owners(None).await?, self.rules(None).await?.rules);
+        if owners.is_empty() || rules.take_only_outside() {
+            return Ok(None);
+        }
+        if rules.fault().is_some() {
+            return Ok(Some(true));
+        }
+        for owner in owners {
+            if self.has_means(owner, &rules).await? {
+                return Ok(None);
+            }
+        }
+        Ok(Some(false))
+    }
+
+    /// Whether this person is an owner and has nothing that the rules take, nor has any other owner.
+    pub(crate) async fn keeps_out_owner(&mut self, person: PersonId, has: &Has) -> Result<bool> {
+        let (owners, rules) = (self.owners(None).await?, self.rules(None).await?.rules);
+        if !owners.contains(&person) || !has.is_kept_out_by(&rules) {
+            return Ok(false);
+        }
+        for owner in owners.into_iter().filter(|owner| *owner != person) {
+            if self.has_means(owner, &rules).await? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Adds a passkey to what the rules take, and leaves all else in them.
+    pub(crate) async fn take_passkeys_too(&mut self) -> Result<()> {
+        let rules = self.rules(None).await?.rules;
+        let mut methods = rules.methods.clone();
+        methods.insert(Method::Passkey);
+        let change = RulesChange {
+            methods: Some(methods),
+            ..RulesChange::default()
+        };
+        let (rules, changes) = rules.changed(&change)?;
+        self.save_rules(&rules).await?;
+        self.record(Actor::Operator, &Event::SignInRulesChanged { changes })
+            .await
+    }
+
+    /// Whether someone has what it takes to sign in by these rules. An outside login is the
     /// organization's, and there is none yet (ticket 44).
     pub(crate) async fn has_means(&mut self, person: PersonId, rules: &Rules) -> Result<bool> {
-        let question = sqlx::query_scalar(
-            "SELECT ($2 AND EXISTS (SELECT FROM passkeys WHERE person_id = $1))
-                OR ((NOT $5 OR EXISTS (SELECT FROM second_steps WHERE person_id = $1
-                        AND kind = 'totp' AND confirmed_at IS NOT NULL))
-                    AND (($3 AND EXISTS (SELECT FROM passwords WHERE person_id = $1))
-                        OR ($4 AND EXISTS (SELECT FROM person_emails WHERE person_id = $1
-                            AND verified_at IS NOT NULL))))",
-        );
-        let may = |method| rules.methods.contains(&method);
-        let question = question
-            .bind(person.as_uuid())
-            .bind(may(Method::Passkey))
-            .bind(may(Method::Password))
-            .bind(may(Method::EmailCode))
-            .bind(rules.second_step);
-        self.ask_as(person, question).await
+        Ok(self.has_as(person).await?.can_meet(rules))
     }
 }
 
@@ -1529,12 +1595,13 @@ pub(crate) mod tests {
     use std::time::Instant;
 
     use hallkeep_core::{
-        AppChange, Decision, EntryFilter, GrantFilter, Holder, Management, Missing, NewKey,
-        NotAllowed, Reason, decide_access, decide_inside,
+        AppChange, Decision, EntryFilter, GrantFilter, Holder, JobId, Management, Means, Missing,
+        NewKey, NewMeans, NewPasskey, NotAllowed, Reason, RecoverWith, decide_access,
+        decide_inside,
     };
     use time::Duration;
 
-    use sqlx::Executor;
+    use sqlx::{AssertSqlSafe, Executor};
 
     use super::*;
     use crate::changes::Walk;
@@ -1991,6 +2058,247 @@ pub(crate) mod tests {
         let entries = store.entries(&operator, &kinds, page()).await.unwrap();
         assert_eq!(entries.items.len(), 2, "what was refused is not in the log");
         assert!(entries.items[1].details.contains("passkey, password"));
+    }
+
+    /// Refusal R19: a code that nobody sends lets no owner in, and neither does a password that there is no
+    /// address to type with.
+    #[tokio::test]
+    async fn rules_that_no_owner_can_meet_without_mail_or_an_address_are_refused() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let operator = Acting::operator(a.organization);
+        set_roles(&fixture, a, &a.member, &[Role::Owner]).await;
+        let owner = a.member.person.as_uuid();
+        let step =
+            format!("UPDATE second_steps SET confirmed_at = now() WHERE person_id = '{owner}'");
+        fixture.database.run(step).await;
+        let shut_out = failure(OrganizationFailure::RulesShutOutOwners);
+        let code = methods(&[Method::EmailCode]);
+        let without = store.with_mail(false);
+        let refused = without.change_rules(&operator, None, &code, now()).await;
+        assert_eq!(refused, Err(shut_out.clone()));
+        let changed = store.change_rules(&operator, None, &code, now()).await;
+        changed.unwrap();
+        // With those rules, someone else who only gets codes is no other owner without mail either.
+        set_roles(&fixture, a, &a.admin, &[Role::Owner]).await;
+        let last = a.admin.membership;
+        let taken = without.take_role(&operator, last, Role::Owner).await;
+        assert_eq!(taken.map(drop), Err(LAST_OWNER));
+        store.take_role(&operator, last, Role::Owner).await.unwrap();
+
+        let unread =
+            format!("UPDATE person_emails SET verified_at = NULL WHERE person_id = '{owner}'");
+        fixture.database.run(unread).await;
+        let password = methods(&[Method::Password]);
+        let refused = store.change_rules(&operator, None, &password, now()).await;
+        assert_eq!(refused, Err(shut_out));
+    }
+
+    /// Refusal R19: a link from the machine itself has an organization take a passkey too where no owner
+    /// gets in any more, and changes nothing anywhere else.
+    #[tokio::test]
+    async fn only_a_link_from_the_machine_opens_what_no_owner_gets_into() {
+        const LINK: [u8; 32] = [7; 32];
+        const CODES: &str =
+            r#"{"methods": ["email_code"], "second_step": false, "idle_minutes": 60}"#;
+        const PASSWORDS: &str = r#"{"methods": ["password"], "second_step": false}"#;
+        const NO_ADDRESS: &str = "UPDATE person_emails SET verified_at = NULL
+            WHERE person_id = (SELECT id FROM people WHERE name = 'shared')";
+        const OTHER_IS_DISABLED: &str = "UPDATE people SET disabled_at = now()
+            WHERE id IN (SELECT person_id FROM memberships WHERE address = 'member@example.com')";
+        let nothing = String::new();
+        let no_address = NO_ADDRESS.to_owned();
+        let and_disabled = format!("{NO_ADDRESS}; {OTHER_IS_DISABLED}");
+        for (what, rules, mail, printed, change, locked_out, opens) in [
+            ("no mail", CODES, false, true, &nothing, Some(false), true),
+            ("mail", CODES, true, true, &nothing, None, false),
+            (
+                "a link by mail",
+                CODES,
+                false,
+                false,
+                &nothing,
+                Some(false),
+                false,
+            ),
+            (
+                "another owner",
+                PASSWORDS,
+                false,
+                true,
+                &no_address,
+                None,
+                false,
+            ),
+            (
+                "one who is disabled",
+                PASSWORDS,
+                false,
+                true,
+                &and_disabled,
+                Some(false),
+                true,
+            ),
+            (
+                "outside",
+                r#"{"methods": ["outside_login"]}"#,
+                false,
+                true,
+                &nothing,
+                None,
+                false,
+            ),
+            (
+                "no time",
+                r#"{"methods": ["email_code"], "idle_minutes": 0}"#,
+                false,
+                true,
+                &nothing,
+                Some(true),
+                false,
+            ),
+            (
+                "unread",
+                r#"{"methods": ["email_code"], "later": 1}"#,
+                false,
+                true,
+                &nothing,
+                Some(true),
+                false,
+            ),
+        ] {
+            let fixture = Fixture::create().await;
+            let (a, b) = (&fixture.a, &fixture.b);
+            let store = &fixture.store.with_mail(mail);
+            set_roles(&fixture, a, &a.shared, &[Role::Owner]).await;
+            set_roles(&fixture, a, &a.member, &[Role::Owner]).await;
+            // Only the codes are out of reach for everybody.
+            break_rules(&fixture, a, rules).await;
+            // There they are no owner.
+            break_rules(&fixture, b, CODES).await;
+            fixture.database.run(change.clone()).await;
+            let found = store.locked_out().await.unwrap();
+            let found: Vec<_> = found
+                .iter()
+                .map(|one| (one.organization.as_str(), one.by_broken_rules))
+                .collect();
+            let expected: Vec<_> = locked_out
+                .map(|broken| ("org-a", broken))
+                .into_iter()
+                .collect();
+            assert_eq!(found, expected, "{what}");
+
+            if printed {
+                let made = store
+                    .add_recovery_link(Some("shared@example.com"), None, LINK, now())
+                    .await;
+                assert!(
+                    matches!(made, Ok(crate::Recovery::Made(_))),
+                    "{what}: {made:?}"
+                );
+            } else {
+                let to = store
+                    .to_recover(Some("shared@example.com"), None, JobId::new(), now())
+                    .await;
+                let to = to.unwrap().unwrap();
+                store
+                    .add_link_to_send(LINK, &to, None, JobId::new(), now())
+                    .await
+                    .unwrap();
+            }
+            let all = "SELECT string_agg(rules::text, ' ' ORDER BY name) FROM organizations";
+            let before = fixture.database.value(all).await;
+            let link = store
+                .recovering(LINK, [8; 32], now())
+                .await
+                .unwrap()
+                .unwrap();
+            let named = if opens {
+                vec!["Organization a".to_owned()]
+            } else {
+                vec![]
+            };
+            assert_eq!(link.opens, named, "{what}");
+            assert_eq!(fixture.database.value(all).await, before, "{what}");
+            let recovery = RecoverWith {
+                link: LINK,
+                browser: [8; 32],
+                person: fixture.shared,
+                means: NewMeans::Passkey(NewPasskey {
+                    credential_id: vec![1; 16],
+                    credential: "{}".to_owned(),
+                    name: "Phone".to_owned(),
+                }),
+                keeps_old: true,
+                letter: None,
+            };
+            // They are back in any case.
+            let done = store.recover(&recovery, now()).await;
+            assert!(matches!(done, Ok(Some(_))), "{what} {done:?}");
+            let logged = "SELECT string_agg(actor || ' ' || organization_id, ' ') FROM audit_log
+                WHERE kind = 'sign_in_rules_changed'";
+            if !opens {
+                assert_eq!(fixture.database.value(all).await, before, "{what}");
+                continue;
+            }
+            assert_eq!(store.locked_out().await, Ok(vec![]), "{what}");
+            assert_eq!(
+                fixture.database.value(logged).await,
+                format!("operator {}", a.organization)
+            );
+            let mut expected: Rules = serde_json::from_str(rules).unwrap();
+            expected.methods.insert(Method::Passkey);
+            let operator = Acting::operator(a.organization);
+            let becomes = store.sign_in_rules(&operator).await.unwrap().rules;
+            assert_eq!(becomes, expected, "{what}");
+            let elsewhere = format!(
+                "SELECT rules::text FROM organizations WHERE id = '{}'",
+                b.organization
+            );
+            assert!(!fixture.database.value(&elsewhere).await.contains("passkey"));
+        }
+    }
+
+    /// What is added for an owner goes into the rules as they are at that moment.
+    #[tokio::test]
+    async fn rules_that_change_while_an_owner_gets_back_in_stay() {
+        const LINK: [u8; 32] = [7; 32];
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store.with_mail(false), &fixture.a);
+        set_roles(&fixture, a, &a.member, &[Role::Owner]).await;
+        let codes = r#"{"methods": ["email_code"], "second_step": false, "idle_minutes": 60}"#;
+        break_rules(&fixture, a, codes).await;
+        let made = store.add_recovery_link(None, None, LINK, now()).await;
+        assert!(matches!(made, Ok(crate::Recovery::Made(_))), "{made:?}");
+        let recovery = RecoverWith {
+            link: LINK,
+            browser: [8; 32],
+            person: a.member.person,
+            means: NewMeans::Passkey(NewPasskey {
+                credential_id: vec![1; 16],
+                credential: "{}".to_owned(),
+                name: "Phone".to_owned(),
+            }),
+            keeps_old: true,
+            letter: None,
+        };
+        let mut other = fixture.database.superuser().await;
+        let shorter = format!(
+            "BEGIN; UPDATE organizations SET rules = jsonb_set(rules, '{{idle_minutes}}', '30')
+            WHERE id = '{}'",
+            a.organization
+        );
+        other.execute(AssertSqlSafe(shorter)).await.unwrap();
+        let saved = async {
+            fixture.database.until_one_waits().await;
+            other.execute("COMMIT").await.unwrap();
+        };
+        let (done, _) = tokio::join!(store.recover(&recovery, now()), saved);
+        assert!(matches!(done, Ok(Some(_))), "{done:?}");
+        let operator = Acting::operator(a.organization);
+        let rules = store.sign_in_rules(&operator).await.unwrap().rules;
+        assert_eq!(rules.idle_minutes, 30);
+        assert!(rules.methods.contains(&Method::Passkey));
     }
 
     /// Refusal R21: the role that counts is the one that whoever makes the rules has when they are made.

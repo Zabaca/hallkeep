@@ -1,6 +1,6 @@
 use hallkeep_core::{
-    AgentId, AppId, AppSessionId, GroupId, IssuerId, MembershipId, OrganizationId, PersonId,
-    RoleId, SessionId, Work,
+    AgentId, AppId, AppSessionId, GroupId, IssuerId, JustShown, Means, MeansVersion, MembershipId,
+    OrganizationId, PersonId, RoleId, SessionId, Work,
 };
 use serde_json::Value;
 use sqlx::postgres::PgArguments;
@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use super::TestDatabase;
 use crate::Store;
+use crate::error::Result;
 
 /// Two organizations with a row of everything in each, which the tests for the walls count on.
 ///
@@ -69,7 +70,7 @@ impl Fixture {
     pub async fn create() -> Self {
         let database = TestDatabase::ready().await;
         let store = super::open(&database.url()).await;
-        Self::fill(database, store).await
+        Self::fill(database, store.with_mail(true)).await
     }
 
     /// The same in a database that is already set up.
@@ -188,6 +189,21 @@ impl Fixture {
             };
             done.expect("the ends are written");
         }
+    }
+
+    /// Whose address this is, without the number that a sign-in goes by.
+    pub async fn person_at(&self, address: &str) -> Result<Option<PersonId>> {
+        let found = self.store.person_at(address).await?;
+        Ok(found.map(|(person, _)| person))
+    }
+
+    /// Something that this person shows now, so with the number that is read with it.
+    pub async fn shown<T>(&self, person: PersonId, what: T) -> JustShown<T> {
+        let sql = "SELECT means_version FROM people WHERE id = $1";
+        let mut db = self.database.superuser().await;
+        let version = sqlx::query_scalar(sql).bind(person.as_uuid());
+        let version = version.fetch_one(&mut db).await.expect("they are there");
+        JustShown::new(what, MeansVersion::from_i64(version))
     }
 
     /// Opens an app of `owner` to `served`, whose members have no access yet.

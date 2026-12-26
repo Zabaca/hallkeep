@@ -6,11 +6,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use hallkeep_core::{
     Accepted, Acting, Actor, Event, Failure, FullySignedIn, GroupId, INVITATION_LASTS, Invitation,
     InvitationFailure, InvitationFilter, InvitationId, InvitationState, Invitations, Invited,
-    InvitedAs, JobId, KeyId, KeyLowered, LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute, Member,
-    MemberChange, MembershipId, Mention, Method, Named, NewInvitation, NewLink, NewPasskey,
-    NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE, OWN_SERVER_GONE, Once,
-    OrganizationId, Page, Permission, PersonId, Role, SENT_AGAIN_AFTER, Sending, Thing, Through,
-    highest, may_invite, still_invites, within_makers,
+    InvitedAs, JobId, Keeps, KeyId, KeyLowered, LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute,
+    Member, MemberChange, MembershipId, Mention, Named, NewInvitation, NewLink, NewMeans,
+    NewPasskey, NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE,
+    OWN_SERVER_GONE, Once, Opens, OrganizationId, Page, Permission, PersonId, Place, ProofRow,
+    Role, SENT_AGAIN_AFTER, Sending, SessionId, Thing, Through, ToJoin, highest, may_invite,
+    still_invites, within_makers,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -237,22 +238,19 @@ impl Invitations for Store {
         Ok(found.filter(|invited| now < invited.expires_at))
     }
 
-    async fn invited_as(&self, invited: &Invited, person: PersonId) -> Result<InvitedAs> {
+    async fn invited_as(
+        &self,
+        invited: &Invited,
+        person: PersonId,
+        by: Option<&FullySignedIn>,
+    ) -> Result<InvitedAs> {
         self.in_organization(invited.organization, |mut tx| async move {
             if let Some((_, None)) = tx.place_of(person).await? {
                 return Ok((tx.anywhere(), InvitedAs::MemberAlready));
             }
-            let needs_passkey = tx.needs_passkey(person).await?;
-            let mut own = tx.as_person(person).await?;
-            let is_theirs = own.has_shown(&invited.address).await?;
-            let mut loses = own.only_vouched_for().await?;
-            loses.retain(|address| !address.eq_ignore_ascii_case(&invited.address));
-            let can = InvitedAs::CanJoin {
-                needs_passkey,
-                is_theirs,
-                loses,
-            };
-            Ok((own.anywhere(), can))
+            let (tx, joins) = tx.joins_with(person, by, &invited.address).await?;
+            let own = tx.as_person(person).await?;
+            Ok((own.anywhere(), InvitedAs::CanJoin(joins)))
         })
         .await
     }
@@ -272,16 +270,26 @@ impl Invitations for Store {
             let Some(used) = found else {
                 return Ok((tx.anywhere(), Accepted::LinkOver));
             };
+            if new.means.is_password() && !used.by_mail {
+                return Ok((tx.anywhere(), Accepted::NeedsPasskey));
+            }
             let mut finding = tx.enter(System::FindPerson).await?;
-            if used.by_mail && finding.signs_in(&used.address).await? {
-                return Ok((finding.anywhere(), Accepted::IsKnown));
+            if used.by_mail {
+                let is_free;
+                (finding, is_free) = finding.let_go(&used.address, now).await?;
+                if !is_free {
+                    return Ok((finding.anywhere(), Accepted::IsKnown));
+                }
             }
             let mut tx = finding.joining(id, new.id).await?;
             let verified_at = used.by_mail.then_some(now);
             let made = tx.join_as_new_person(&new.name, &used.address, verified_at, now);
             let membership = made.await?;
             let mut tx = tx.as_person(new.id).await?;
-            tx.add_own_passkey(&new.passkey, now).await?;
+            match &new.means {
+                NewMeans::Passkey(passkey) => tx.add_own_passkey(passkey, now).await?,
+                NewMeans::Password(hash) => tx.set_password(hash, now).await?,
+            }
             let mut tx = tx.in_organization(id).await?;
             let member = Named {
                 id: membership,
@@ -301,6 +309,7 @@ impl Invitations for Store {
         &self,
         link: [u8; 32],
         by: &FullySignedIn,
+        keeps: &Keeps,
         passkey: Option<&NewPasskey>,
         now: OffsetDateTime,
     ) -> Result<Accepted> {
@@ -324,28 +333,36 @@ impl Invitations for Store {
                 }
                 _ => {}
             }
-            if tx.needs_passkey(person).await? {
-                let Some(passkey) = passkey else {
-                    return Ok((tx, Accepted::NeedsPasskey));
-                };
-                let mut own = tx.as_person(person).await?;
-                own.add_own_passkey(passkey, now).await?;
-                tx = own.in_organization(id).await?;
-            }
             let mut own = tx.as_person(person).await?;
             // Whoever vouches for an address at this moment is done before, or sees that they belong here.
+            // Nor is a way in of theirs removed until this is done.
             hold(person).fetch_optional(own.connection()).await?;
-            own.gives(&used.address).await?;
-            // Another organization's admins chose it, and it would open this one to them.
-            let lost = own.only_vouched_for().await?;
-            for address in &lost {
-                own.take_back(address).await?;
+            let tx = own.in_organization(id).await?;
+            let (tx, joins) = tx.joins_with(person, Some(by), &used.address).await?;
+            if joins.is_unseen(keeps) {
+                return Ok((tx, Accepted::Unseen));
             }
-            let elsewhere = if lost.is_empty() {
-                Vec::new()
-            } else {
-                own.places().await?
-            };
+            let needs_passkey = joins.needs_passkey(keeps);
+            if needs_passkey && passkey.is_none() {
+                return Ok((tx, Accepted::NeedsPasskey));
+            }
+            // Whoever else has it would get into this organization too. So would whoever is signed in as
+            // them, and what they got in with can be gone by now.
+            let lost = joins.lost(keeps);
+            let mut own = tx.as_person(person).await?;
+            if own.end_other_sessions(Some(by.session()), now).await? {
+                own.record(None, None, &Event::SignedOutElsewhere).await?;
+            }
+            let mut own = own.lose(&lost, by.session(), now).await?;
+            if let Some(passkey) = passkey.filter(|_| needs_passkey) {
+                own.add_own_passkey(passkey, now).await?;
+            }
+            own.gives(&used.address).await?;
+            for one in &lost {
+                if let Opens::Address { address, .. } = one {
+                    own.record_given_up(address).await?;
+                }
+            }
             let name = match &used.name {
                 Some(name) => name.clone(),
                 None => own.name().await?,
@@ -363,15 +380,7 @@ impl Invitations for Store {
                 id: membership,
                 name,
             };
-            tx.use_up(&used, member.clone(), now).await?;
-            // Not whom they joined, nor which address it is.
-            for _ in &lost {
-                let event = |member| Event::AddressTakenBack { member };
-                tx.record(Actor::System, &event(member.clone())).await?;
-                let there = elsewhere.iter().cloned();
-                let there = there.map(|(place, member)| (place, event(member)));
-                tx.record_there(&there.collect::<Vec<_>>()).await?;
-            }
+            tx.use_up(&used, member, now).await?;
             Ok((tx, Accepted::Joined))
         });
         match joined.await {
@@ -574,16 +583,23 @@ impl Store {
                     continue;
                 };
                 let to = inside.settings(None).await?.organization.title;
+                let rules = inside.rules(None).await?.rules;
                 let was_here = inside.who_left(&used.address).await?.is_some();
                 let mut finding = inside.enter(System::FindPerson).await?;
-                let is_known = used.by_mail && finding.signs_in(&used.address).await?;
+                let mut holder = Holder::Nobody;
+                if used.by_mail {
+                    (finding, holder) = finding.holder(&used.address).await?;
+                }
                 let invited = Invited {
                     organization,
                     to,
                     address: used.address,
                     name: used.name,
-                    is_known,
+                    is_known: holder == Holder::Stays,
+                    has_left: matches!(holder, Holder::Left(_)),
                     was_here,
+                    by_mail: used.by_mail,
+                    takes: rules.methods,
                     expires_at,
                 };
                 found.insert(link, invited);
@@ -604,7 +620,7 @@ impl Tx<InOrganization> {
     ) -> Result<Listed<Invitation>> {
         let rows = sqlx::query(select_invitations!(
             "AND ($2::uuid IS NULL OR i.id > $2)
-            AND ($4::text IS NULL OR lower(i.address COLLATE \"C\") = lower($4 COLLATE \"C\"))
+            AND ($4::text IS NULL OR i.address_key = lower($4 COLLATE \"C\"))
             AND ($5::text IS NULL OR $5 = CASE
                 WHEN i.used_at IS NOT NULL THEN 'accepted'
                 WHEN i.revoked_at IS NOT NULL THEN 'ended'
@@ -826,7 +842,7 @@ impl Tx<InOrganization> {
     async fn may_be_invited(&mut self, address: &str, now: OffsetDateTime) -> Result<()> {
         let member: Option<Uuid> = sqlx::query_scalar(
             "SELECT id FROM memberships WHERE organization_id = $1 AND ended_at IS NULL
-                AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\") ORDER BY id LIMIT 1",
+                AND address_key = lower($2 COLLATE \"C\") ORDER BY id LIMIT 1",
         )
         .bind(self.organization())
         .bind(address)
@@ -837,7 +853,7 @@ impl Tx<InOrganization> {
         }
         let open: Option<Uuid> = sqlx::query_scalar(
             "SELECT id FROM invitations WHERE organization_id = $1
-                AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\")
+                AND address_key = lower($2 COLLATE \"C\")
                 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $3
             ORDER BY id LIMIT 1",
         )
@@ -858,7 +874,7 @@ impl Tx<InOrganization> {
         let left: Option<(Uuid, String)> = sqlx::query_as(
             "SELECT id, name::text FROM memberships WHERE organization_id = $1
                 AND ended_at IS NOT NULL
-                AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\")
+                AND address_key = lower($2 COLLATE \"C\")
             ORDER BY ended_at DESC, id LIMIT 1",
         )
         .bind(self.organization())
@@ -902,10 +918,33 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
+    /// Whether one more recovery can be started for somebody who belongs here. How many letters went out
+    /// in all is no matter: nobody waits to get back in because many were invited.
+    pub(crate) async fn has_room_for_recovery(
+        &mut self,
+        member: MembershipId,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        self.hold_still().await?;
+        let address: String = sqlx::query_scalar(
+            "SELECT address::text FROM memberships WHERE organization_id = $1 AND id = $2",
+        )
+        .bind(self.organization())
+        .bind(member.as_uuid())
+        .fetch_one(self.connection())
+        .await?;
+        let (_, to_one) = self.letters_sent(&address, now).await?;
+        if to_one >= LETTERS_TO_ONE_IN_A_DAY {
+            return Err(Failure::TooManyRecoveries.into());
+        }
+        Ok(())
+    }
+
     /// How many letters that are counted went out within a day, or are to, and how many of them to this
     /// address. A letter counts once more for each time that it was sent, or is to be,
     /// because the mail server did not say whether it took it. Those count as long as the last of them
-    /// does, so there are never more than this says.
+    /// does, so there are never more than this says. A recovery that an admin started counts as one to the
+    /// address that is shown of the person. It is looked up in the audit log, which is kept for longer.
     async fn letters_sent(&mut self, address: &str, now: OffsetDateTime) -> Result<(i64, i64)> {
         let most = i32::try_from(SENT_AGAIN_AFTER.len()).unwrap_or(i32::MAX);
         let sent = sqlx::query_as(
@@ -914,10 +953,16 @@ impl Tx<InOrganization> {
             FROM (SELECT (i.created_at > $3)::integer + CASE
                     WHEN coalesce(j.done_at, j.next_at) > $3 THEN least(j.unsure, $4)
                     ELSE 0 END AS letters,
-                lower(i.address COLLATE \"C\") = lower($2 COLLATE \"C\") AS is_to_one
+                i.address_key = lower($2 COLLATE \"C\") AS is_to_one
                 FROM invitations i
                 LEFT JOIN jobs j ON j.organization_id = i.organization_id AND j.id = i.letter_id
-                WHERE i.organization_id = $1 AND i.counted AND i.created_at > $5) sent",
+                WHERE i.organization_id = $1 AND i.counted AND i.created_at > $5
+                UNION ALL
+                SELECT 1, EXISTS (SELECT FROM memberships m WHERE m.organization_id = $1
+                    AND m.id::text = l.details #>> '{member,id}'
+                    AND m.address_key = lower($2 COLLATE \"C\"))
+                FROM audit_log l
+                WHERE l.organization_id = $1 AND l.kind = 'recovery_started' AND l.at > $3) sent",
         )
         .bind(self.organization())
         .bind(address)
@@ -1131,10 +1176,36 @@ impl Tx<InOrganization> {
         Ok(row.map(|(id, ended_at)| (MembershipId::from_uuid(id), ended_at)))
     }
 
-    /// Whether somebody could not get in by the organization's rules, and a passkey is all it takes.
-    async fn needs_passkey(&mut self, person: PersonId) -> Result<bool> {
+    /// What joining here with this address does to somebody. What they showed when `by` was judged is not
+    /// asked about.
+    async fn joins_with(
+        mut self,
+        person: PersonId,
+        by: Option<&FullySignedIn>,
+        address: &str,
+    ) -> Result<(Self, ToJoin)> {
+        let organization = OrganizationId::from_uuid(self.organization());
         let rules = self.rules(None).await?.rules;
-        Ok(rules.methods.contains(&Method::Passkey) && !self.has_means(person, &rules).await?)
+        let mut own = self.as_person(person).await?;
+        let shown = match by {
+            Some(by) => own.just_shown(by).await?,
+            None => Vec::new(),
+        };
+        let ways = own.ways_in().await?;
+        let mut addresses = ways.addresses.iter();
+        let joins = ToJoin {
+            is_theirs: addresses.any(|(_, one)| one.eq_ignore_ascii_case(address)),
+            opens: ways.besides(&shown, address),
+            has: own.has().await?,
+            rules,
+            belongs_to: own.belongs_to().await?,
+            signed_in_elsewhere: match by {
+                Some(by) => own.signed_in_elsewhere(by.session()).await?,
+                None => false,
+            },
+            used_passkey: shown.iter().any(|proof| proof.passkey.is_some()),
+        };
+        Ok((own.in_organization(organization).await?, joins))
     }
 }
 
@@ -1167,16 +1238,56 @@ fn read(row: &PgRow) -> Result<Invitation> {
     })
 }
 
+/// Who has shown that an address is theirs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Holder {
+    Nobody,
+    /// Somebody who belongs to an organization, or whom whoever runs the machine disabled.
+    Stays,
+    /// Somebody who belongs nowhere any more.
+    Left(PersonId),
+}
+
 impl Tx<System> {
-    /// Whether somebody has shown that this address is theirs. Only [`System::FindPerson`] sees it, and
-    /// only whoever has shown the same may be told.
-    async fn signs_in(&mut self, address: &str) -> Result<bool> {
-        let there = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT FROM person_emails
-                WHERE lower(address COLLATE \"C\") = lower($1 COLLATE \"C\")
-                    AND verified_at IS NOT NULL)",
-        );
-        Ok(there.bind(address).fetch_one(self.connection()).await?)
+    /// Only in [`System::FindPerson`], and only whoever has shown that the address is theirs may be told.
+    async fn holder(mut self, address: &str) -> Result<(Self, Holder)> {
+        let Some(person) = self.person_at(address).await? else {
+            return Ok((self, Holder::Nobody));
+        };
+        let mut own = self.as_person(person).await?;
+        let stays: bool = sqlx::query_scalar(
+            "SELECT p.disabled_at IS NOT NULL OR EXISTS (SELECT FROM memberships m
+                WHERE m.person_id = p.id AND m.ended_at IS NULL) FROM people p WHERE p.id = $1",
+        )
+        .bind(own.person())
+        .fetch_one(own.connection())
+        .await?;
+        let holder = if stays {
+            Holder::Stays
+        } else {
+            Holder::Left(person)
+        };
+        Ok((own.enter(System::FindPerson).await?, holder))
+    }
+
+    /// Frees an address for whoever has just shown that it is theirs. Somebody who belongs nowhere any more
+    /// loses it: who reads the mail there now need not be who they were. False when it is not free.
+    async fn let_go(self, address: &str, now: OffsetDateTime) -> Result<(Self, bool)> {
+        let (tx, holder) = self.holder(address).await?;
+        let Holder::Left(person) = holder else {
+            return Ok((tx, holder == Holder::Nobody));
+        };
+        let mut own = tx.as_person(person).await?;
+        hold(person).fetch_optional(own.connection()).await?;
+        // They can have joined somewhere until then, or somebody else has taken it over.
+        let tx = own.enter(System::FindPerson).await?;
+        let (tx, holder) = tx.holder(address).await?;
+        if holder != Holder::Left(person) {
+            return Ok((tx, holder == Holder::Nobody));
+        }
+        let own = tx.as_person(person).await?;
+        let own = own.take_back(address, None, now).await?;
+        Ok((own.enter(System::FindPerson).await?, true))
     }
 }
 
@@ -1196,8 +1307,9 @@ impl Tx<AsPerson> {
     /// Notes an address as one that they can show to be theirs. `given` when they gave it themselves.
     pub(crate) async fn has_address(&mut self, address: &str, given: bool) -> Result<()> {
         sqlx::query(
-            "WITH known AS (UPDATE person_emails SET given = given OR $4 WHERE person_id = $2
-                AND lower(address COLLATE \"C\") = lower($3 COLLATE \"C\") RETURNING id)
+            "WITH known AS (UPDATE person_emails SET given = given OR $4,
+                    given_up_at = CASE WHEN $4 THEN NULL ELSE given_up_at END
+                WHERE person_id = $2 AND address_key = lower($3 COLLATE \"C\") RETURNING id)
             INSERT INTO person_emails (id, person_id, address, given) SELECT $1, $2, $3, $4
             WHERE NOT EXISTS (SELECT FROM known)",
         )
@@ -1210,45 +1322,86 @@ impl Tx<AsPerson> {
         Ok(())
     }
 
-    /// The addresses that count as theirs by the operator's word alone. They never gave them: an
-    /// organization showed them.
-    async fn only_vouched_for(&mut self) -> Result<Vec<String>> {
-        let addresses = sqlx::query_scalar(
-            "SELECT address::text FROM person_emails
-            WHERE person_id = $1 AND verified_at IS NOT NULL AND NOT given ORDER BY id",
-        );
-        let addresses = addresses.bind(self.person());
-        Ok(addresses.fetch_all(self.connection()).await?)
-    }
-
-    /// Has an address not count as theirs any more. Whatever takes that away does it here, so what waits
-    /// on an address that counts is to be ended here too.
-    pub(crate) async fn take_back(&mut self, address: &str) -> Result<()> {
+    /// They say that it is not theirs after all. Whoever runs the machine is told so before their word makes
+    /// it count again.
+    pub(crate) async fn gives_no_more(&mut self, address: &str, now: OffsetDateTime) -> Result<()> {
         sqlx::query(
-            "UPDATE person_emails SET verified_at = NULL WHERE person_id = $1
-                AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\")",
+            "UPDATE person_emails SET given = false, given_up_at = $3 WHERE person_id = $1
+                AND address_key = lower($2 COLLATE \"C\")",
         )
         .bind(self.person())
         .bind(address)
+        .bind(now)
         .execute(self.connection())
         .await?;
         Ok(())
     }
 
-    /// Where they belong now, and as whom.
-    async fn places(&mut self) -> Result<Vec<(OrganizationId, Named<MembershipId>)>> {
-        let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
-            "SELECT organization_id, id, name::text FROM memberships
-            WHERE person_id = $1 AND ended_at IS NULL ORDER BY organization_id",
+    /// What they showed in the sign-in that this was judged by, and not what is older in the same session.
+    async fn just_shown(&mut self, by: &FullySignedIn) -> Result<Vec<ProofRow>> {
+        let session = self.session_row(by.session()).await?;
+        let proofs = session.map(|session| session.proofs).unwrap_or_default();
+        let is_of_it = |proof: &ProofRow| proof.at >= by.auth_time();
+        Ok(proofs.into_iter().filter(is_of_it).collect())
+    }
+
+    /// Has an address not count as theirs any more. Whatever takes that away does it here, behind
+    /// [`hold`]: it was a way in, by a code or a link that goes there. So whoever is in or halfway in is
+    /// out, but for the session `but`, and no code that is on its way there works.
+    pub(crate) async fn take_back(
+        mut self,
+        address: &str,
+        but: Option<SessionId>,
+        now: OffsetDateTime,
+    ) -> Result<Self> {
+        sqlx::query(
+            "UPDATE person_emails SET verified_at = NULL WHERE person_id = $1
+                AND address_key = lower($2 COLLATE \"C\")",
         )
         .bind(self.person())
+        .bind(address)
+        .execute(self.connection())
+        .await?;
+        self.end_other_sessions(but, now).await?;
+        let person = PersonId::from_uuid(self.person());
+        let mut tx = self.enter(System::SignIn).await?;
+        // Not those by which somebody else shows that it is theirs.
+        sqlx::query(
+            "UPDATE email_codes SET used_at = $3 WHERE used_at IS NULL
+                AND address_key = lower($1 COLLATE \"C\")
+                AND (person_id IS NULL OR person_id = $2)",
+        )
+        .bind(address)
+        .bind(person.as_uuid())
+        .bind(now)
+        .execute(tx.connection())
+        .await?;
+        tx.as_person(person).await
+    }
+
+    /// Writes down that they said that an address is not theirs: for themselves, and in each organization that
+    /// shows it of them. Any other would only learn from it which address they had.
+    async fn record_given_up(&mut self, address: &str) -> Result<()> {
+        let event = Event::AddressGivenUp {
+            address: address.to_owned(),
+        };
+        self.record(None, None, &event).await?;
+        let shown_by: Vec<(Uuid, Uuid)> = sqlx::query_as(
+            "SELECT organization_id, id FROM memberships WHERE person_id = $1 AND ended_at IS NULL
+                AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\") ORDER BY organization_id",
+        )
+        .bind(self.person())
+        .bind(address)
         .fetch_all(self.connection())
         .await?;
-        let place = |(organization, id, name)| {
-            let id = MembershipId::from_uuid(id);
-            (OrganizationId::from_uuid(organization), Named { id, name })
-        };
-        Ok(rows.into_iter().map(place).collect())
+        for (organization, membership) in shown_by {
+            let place = Place {
+                organization: OrganizationId::from_uuid(organization),
+                membership: MembershipId::from_uuid(membership),
+            };
+            self.record(Some(place), None, &event).await?;
+        }
+        Ok(())
     }
 
     async fn name(&mut self) -> Result<String> {
@@ -1360,6 +1513,7 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
             session.as_uuid()
         );
     walk.prepare(sql).await;
+    let keeps = tests::everything(store, own_link, &full).await;
     let accepted = |done: Result<Accepted>| match done {
         Ok(Accepted::Joined) => Ok(()),
         Ok(Accepted::LinkOver | Accepted::SignedOut) => {
@@ -1370,7 +1524,7 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
     };
     let done = store.join_as_new(new_link, &tests::person(), now).await;
     walk.did("join_as_new", accepted(done)).await;
-    let done = store.join(own_link, &full, None, now).await;
+    let done = store.join(own_link, &full, &keeps, None, now).await;
     walk.did("join", accepted(done)).await;
 
     let done = store.end_membership(by, member, now).await;
@@ -1379,12 +1533,14 @@ pub(crate) async fn every_change(walk: &mut crate::changes::Walk<'_>) {
 
 #[cfg(test)]
 mod tests {
+    use hallkeep_core::Means;
     use hallkeep_core::{
-        Doing, Job, Jobs, LETTERS_IN_A_DAY, Letter, Mailing, Management, Met, NewJob, NewKey,
-        Organizations, Sessions, SignIns, SignedInBy, Whose, Work, decide_fully_signed_in,
-        decide_inside, decide_key,
+        Changed, CodeFor, Decision, Doing, Job, Jobs, JustShown, LETTERS_IN_A_DAY, Letter,
+        MailedCode, Mailing, Management, MeansChange, MeansVersion, Met, NewJob, NewKey,
+        Organizations, Proven, SecondStep, Sessions, SignInRefusal, SignIns, SignedInBy, Whose,
+        Work, decide_access, decide_fully_signed_in, decide_inside, decide_key,
     };
-    use sqlx::Executor;
+    use sqlx::{AssertSqlSafe, Executor};
     use std::sync::Arc;
 
     use tokio::task::JoinSet;
@@ -1434,8 +1590,60 @@ mod tests {
         NewPerson {
             id,
             name: "Robin Vega".to_owned(),
-            passkey: passkey(id.as_uuid()),
+            means: NewMeans::Passkey(passkey(id.as_uuid())),
         }
+    }
+
+    /// What someone who joins is asked about.
+    async fn asked(store: &Store, link: [u8; 32], by: &FullySignedIn) -> ToJoin {
+        let invited = store.invited(link, now()).await.unwrap().unwrap();
+        let invited_as = store.invited_as(&invited, by.person(), Some(by)).await;
+        match invited_as.unwrap() {
+            InvitedAs::CanJoin(joins) => joins,
+            InvitedAs::MemberAlready => panic!("they belong there"),
+        }
+    }
+
+    /// They have seen all of it, and say that this is theirs.
+    fn ticks(joins: &ToJoin, is_theirs: impl Fn(&Opens) -> bool) -> Keeps {
+        let theirs = joins.opens.iter().filter(|one| is_theirs(one));
+        Keeps {
+            shown: joins.opens.iter().map(Opens::key).collect(),
+            mine: theirs.map(Opens::key).collect(),
+        }
+    }
+
+    /// The addresses that they are asked about.
+    fn addresses(joins: &ToJoin) -> Vec<&str> {
+        let opens = joins.opens.iter();
+        let addresses = opens.filter_map(|one| match one {
+            Opens::Address { address, .. } => Some(address.as_str()),
+            _ => None,
+        });
+        addresses.collect()
+    }
+
+    /// What someone keeps who says that all of it is theirs.
+    pub async fn everything(store: &Store, link: [u8; 32], by: &FullySignedIn) -> Keeps {
+        let Some(invited) = store.invited(link, now()).await.unwrap() else {
+            return Keeps::default();
+        };
+        let invited_as = store.invited_as(&invited, by.person(), Some(by)).await;
+        match invited_as.unwrap() {
+            InvitedAs::MemberAlready => Keeps::default(),
+            InvitedAs::CanJoin(joins) => ticks(&joins, |_| true),
+        }
+    }
+
+    /// Joins and keeps all that is theirs.
+    async fn joins(
+        store: &Store,
+        link: [u8; 32],
+        by: &FullySignedIn,
+        passkey: Option<&NewPasskey>,
+    ) -> Result<Accepted> {
+        let keeps = everything(store, link, by).await;
+        store.join(link, by, &keeps, passkey, now()).await
     }
 
     fn passkey(id: Uuid) -> NewPasskey {
@@ -1523,7 +1731,7 @@ mod tests {
                     // More than one organization's line takes at once, so some are told to try again.
                     loop {
                         let joined = if one % 2 == 0 && number == 0 {
-                            store.join(hash, &signed_in, None, now()).await
+                            joins(&store, hash, &signed_in, None).await
                         } else {
                             store.join_as_new(hash, &person(), now()).await
                         };
@@ -1565,7 +1773,8 @@ mod tests {
             assert_eq!(store.invited(link, at).await, Ok(None), "{why}");
             let new = store.join_as_new(link, &person(), at).await;
             assert_eq!(new, Ok(Accepted::LinkOver), "{why}");
-            let old = store.join(link, &signed_in, None, at).await;
+            let keeps = Keeps::default();
+            let old = store.join(link, &signed_in, &keeps, None, at).await;
             assert_eq!(old, Ok(Accepted::LinkOver), "{why}");
             assert_eq!(members(&fixture, a).await, "", "{why}");
         };
@@ -1864,7 +2073,7 @@ mod tests {
         invite(store, &by, &invitation).await;
         let robin = &fixture.b.member;
         let robin = full(store, robin).await;
-        let joined = store.join(hash(4), &robin, None, now()).await;
+        let joined = joins(store, hash(4), &robin, None).await;
         assert_eq!(joined, Ok(Accepted::Joined));
         assert_eq!(verified(&fixture, "mallory@example.com").await, "false");
     }
@@ -1912,6 +2121,154 @@ mod tests {
         assert!(store.invited(hash(22), now()).await.unwrap().is_some());
     }
 
+    /// An organization gives the mailbox of whoever left to the next one, who is somebody else. So who reads
+    /// the mail of an address now takes it over from somebody who belongs nowhere, and becomes nobody.
+    #[tokio::test]
+    async fn an_address_goes_over_from_whoever_belongs_nowhere_and_from_nobody_else() {
+        let fixture = Fixture::create().await;
+        let (store, database) = (&fixture.store, &fixture.database);
+        let (a, b) = (&fixture.a, &fixture.b);
+        let by = inside(store, b, &b.admin).await;
+        let (address, sam) = ("member-a@example.com", a.member.person);
+        let mailed = NewInvitation {
+            link: by_mail(hash(1), b.organization, MailRoute::Installation),
+            ..new(address, hash(1))
+        };
+        invite(store, &by, &mailed).await;
+        let says = async |link| {
+            let says = store.invited(link, now()).await.unwrap().unwrap();
+            (says.is_known, says.has_left)
+        };
+        // They belong to the other organization, or whoever runs the machine keeps them out.
+        let (new_one, id) = (person(), sam.as_uuid());
+        let leave = format!("UPDATE memberships SET ended_at = now() WHERE person_id = '{id}'");
+        let disable = format!("{leave}; UPDATE people SET disabled_at = now() WHERE id = '{id}'");
+        for before in ["SELECT 1", &disable] {
+            database.run(before).await;
+            assert_eq!(says(hash(1)).await, (true, false));
+            let joined = store.join_as_new(hash(1), &new_one, now()).await;
+            assert_eq!(joined, Ok(Accepted::IsKnown));
+            assert_eq!(fixture.person_at(address).await, Ok(Some(sam)));
+        }
+        let enable = format!(
+            "UPDATE people SET disabled_at = NULL WHERE id = '{id}'; DELETE FROM jobs;
+            INSERT INTO person_emails (id, person_id, address, verified_at)
+                VALUES (uuidv7(), '{id}', 'home@example.com', now());
+            INSERT INTO email_codes (id, browser_hash, address, purpose, sealed, expires_at)
+                VALUES (uuidv7(), decode(repeat('00', 32), 'hex'), '{address}', 'sign_in', '',
+                    now() + interval '9 minutes');
+            INSERT INTO recovery_links (person_id, token_hash, sent_to, expires_at)
+                VALUES ('{id}', decode(repeat('09', 32), 'hex'), '{address}', now() + interval '1 hour')"
+        );
+        database.run(enable).await;
+        sign_in_again(&fixture).await;
+        assert_eq!(says(hash(1)).await, (false, true));
+        // Nobody is told so who can have the link from somebody else.
+        let link = by_hand(hash(2));
+        let by_a = inside(store, a, &a.admin).await;
+        invite(
+            store,
+            &by_a,
+            &NewInvitation {
+                link,
+                ..new(address, hash(2))
+            },
+        )
+        .await;
+        assert_eq!(says(hash(2)).await, (false, false));
+        assert!(
+            store
+                .recovering(hash(9), hash(9), now())
+                .await
+                .unwrap()
+                .is_some()
+        );
+
+        let joined = store.join_as_new(hash(1), &new_one, now()).await;
+        assert_eq!(joined, Ok(Accepted::Joined));
+        assert_eq!(fixture.person_at(address).await, Ok(Some(new_one.id)));
+        // What was under way to it as theirs is over, and whoever was in as them is out.
+        assert_eq!(store.recovering(hash(9), hash(9), now()).await, Ok(None));
+        let open = format!(
+            "SELECT count(*) FROM email_codes WHERE used_at IS NULL AND address = '{address}'"
+        );
+        assert_eq!(database.value(open).await, "0");
+        let open = format!(
+            "SELECT count(*) FROM sessions WHERE revoked_at IS NULL AND person_id = '{id}'"
+        );
+        assert_eq!(database.value(open).await, "0");
+        // The rest is theirs as before.
+        assert_eq!(fixture.person_at("home@example.com").await, Ok(Some(sam)));
+        assert_eq!(store.has(sam).await.unwrap().passkeys, 1);
+        // No organization is told who they were, nor that somebody else had it.
+        let told = "SELECT count(*) FROM audit_log WHERE kind = 'address_taken_back'";
+        assert_eq!(database.value(told).await, "0");
+    }
+
+    #[tokio::test]
+    async fn of_many_who_take_an_address_over_at_once_one_does() {
+        for _ in 0..5 {
+            let fixture = Fixture::create().await;
+            let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+            let (address, sam) = ("member-a@example.com", &a.member);
+            for (number, side) in [(1, a), (2, b)] {
+                let by = Acting::operator(side.organization);
+                let link = by_mail(hash(number), side.organization, MailRoute::Installation);
+                let leave = format!(
+                    "UPDATE memberships SET ended_at = now() - interval '1 minute'
+                        WHERE person_id = '{}' AND ended_at IS NULL",
+                    sam.person.as_uuid()
+                );
+                fixture.database.run(leave).await;
+                invite(
+                    store,
+                    &by,
+                    &NewInvitation {
+                        link,
+                        ..new(address, hash(number))
+                    },
+                )
+                .await;
+            }
+            sign_in_again(&fixture).await;
+            invite(
+                store,
+                &Acting::operator(b.organization),
+                &new("sam@example.com", hash(3)),
+            )
+            .await;
+            let as_themselves = full(store, sam).await;
+            let keeps = everything(store, hash(3), &as_themselves).await;
+            let mut all = JoinSet::new();
+            let join = {
+                let store = store.clone();
+                async move {
+                    store
+                        .join(hash(3), &as_themselves, &keeps, None, now())
+                        .await
+                }
+            };
+            let mut join = Some(join);
+            for number in 0..50 {
+                if number == 10 {
+                    all.spawn(join.take().unwrap());
+                }
+                let store = store.clone();
+                all.spawn(async move {
+                    let new = person();
+                    store.join_as_new(hash(1 + number % 2), &new, now()).await
+                });
+            }
+            let all = all.join_all().await;
+            let joined = all.iter().filter(|one| **one == Ok(Accepted::Joined));
+            assert_eq!(joined.count(), 1, "{all:?}");
+            assert!(all.iter().all(Result::is_ok), "{all:?}");
+            let holds = "SELECT count(*) FROM person_emails WHERE verified_at IS NOT NULL
+                AND address = 'member-a@example.com'";
+            assert_eq!(fixture.database.value(holds).await, "1");
+        }
+    }
+
     #[tokio::test]
     async fn whoever_signs_in_already_joins_as_themselves() {
         let fixture = Fixture::create().await;
@@ -1926,13 +2283,14 @@ mod tests {
         };
         invite(store, &by, &named).await;
         let link = store.invited(hash(1), now()).await.unwrap().unwrap();
-        let can = |is_theirs| InvitedAs::CanJoin {
-            needs_passkey: false,
-            is_theirs,
-            loses: Vec::new(),
+        // The address that is invited is not asked about.
+        let invited_as = async || {
+            let joins = asked(store, hash(1), &robin).await;
+            assert_eq!(addresses(&joins), ["member-b@example.com"]);
+            assert!(!joins.needs_passkey(&ticks(&joins, |_| true)));
+            joins.is_theirs
         };
-        let invited_as = async || store.invited_as(&link, robin.person()).await;
-        assert_eq!(invited_as().await, Ok(can(false)));
+        assert!(!invited_as().await);
         for (at, is_theirs) in [("NULL", false), ("now()", true)] {
             let show = format!(
                 "DELETE FROM person_emails WHERE address = 'robin@example.com';
@@ -1941,11 +2299,11 @@ mod tests {
                 robin.person().as_uuid()
             );
             fixture.database.run(show).await;
-            assert_eq!(invited_as().await, Ok(can(is_theirs)));
+            assert_eq!(invited_as().await, is_theirs);
         }
         let people = "SELECT count(*) FROM people";
         let before = fixture.database.value(people).await;
-        let joined = store.join(hash(1), &robin, None, now()).await;
+        let joined = joins(store, hash(1), &robin, None).await;
         assert_eq!(joined, Ok(Accepted::Joined));
         assert_eq!(fixture.database.value(people).await, before);
         let there = "Robin of B robin@example.com auditor+staff";
@@ -1956,9 +2314,9 @@ mod tests {
 
         // Who belongs there leaves another link as it is.
         invite(store, &by, &new("second@example.com", hash(2))).await;
-        let joined = store.join(hash(2), &robin, None, now()).await;
+        let joined = joins(store, hash(2), &robin, None).await;
         assert_eq!(joined, Ok(Accepted::MemberAlready));
-        let invited = store.invited_as(&link, robin.person()).await;
+        let invited = store.invited_as(&link, robin.person(), None).await;
         assert_eq!(invited, Ok(InvitedAs::MemberAlready));
         assert!(store.invited(hash(2), now()).await.unwrap().is_some());
 
@@ -1977,7 +2335,7 @@ mod tests {
         fixture.database.run(leave).await;
         invite(store, &by, &new("third@example.com", hash(3))).await;
         for who in signed_in {
-            let joined = store.join(hash(3), &who, None, now()).await;
+            let joined = joins(store, hash(3), &who, None).await;
             assert_eq!(joined, Ok(Accepted::SignedOut));
         }
         assert_eq!(members(&fixture, a).await, there);
@@ -2050,7 +2408,7 @@ mod tests {
         let session = start.await.unwrap().unwrap();
         let again = decide_fully_signed_in(store, robin.person, session, now()).await;
         let again = again.unwrap().unwrap();
-        let joined = store.join(hash(2), &again, None, now()).await;
+        let joined = joins(store, hash(2), &again, None).await;
         assert_eq!(joined, Ok(Accepted::LinkOver), "made before they left");
 
         let back = NewInvitation {
@@ -2062,7 +2420,7 @@ mod tests {
         admin.unwrap();
         let admin = inside(store, a, &a.member).await;
         invite(store, &admin, &back).await;
-        let joined = store.join(hash(4), &again, None, now()).await;
+        let joined = joins(store, hash(4), &again, None).await;
         assert_eq!(joined, Ok(Accepted::Joined));
         let is = store.person(&operator, robin.membership).await.unwrap();
         assert_eq!(is.ended_at, None);
@@ -2100,16 +2458,13 @@ mod tests {
             .run(format!("{rules}'{}'", a.organization))
             .await;
         invite(store, &by, &new("robin@example.com", hash(1))).await;
-        let link = store.invited(hash(1), now()).await.unwrap().unwrap();
-        let invited = store.invited_as(&link, person).await.unwrap();
-        let needs =
-            |invited| matches!(invited, InvitedAs::CanJoin { needs_passkey, .. } if needs_passkey);
-        assert!(needs(invited));
-        let joined = store.join(hash(1), &robin, None, now()).await;
+        let all = asked(store, hash(1), &robin).await;
+        assert!(all.needs_passkey(&ticks(&all, |_| true)));
+        let joined = joins(store, hash(1), &robin, None).await;
         assert_eq!(joined, Ok(Accepted::NeedsPasskey));
         assert_eq!(members(&fixture, a).await, "");
         let passkey = passkey(Uuid::now_v7());
-        let joined = store.join(hash(1), &robin, Some(&passkey), now()).await;
+        let joined = joins(store, hash(1), &robin, Some(&passkey)).await;
         assert_eq!(joined, Ok(Accepted::Joined));
         let ids = store.passkey_ids(person, "login.example.com").await;
         assert_eq!(ids, Ok(vec![passkey.credential_id]));
@@ -2565,7 +2920,7 @@ mod tests {
                 assert_eq!(joined, Ok(Accepted::Joined));
             } else {
                 let owner = full(store, &fixture.b.admin).await;
-                let joined = store.join(hash(2), &owner, None, now()).await;
+                let joined = joins(store, hash(2), &owner, None).await;
                 assert_eq!(joined, Ok(Accepted::Joined));
                 let inside = decide_inside(
                     store,
@@ -2623,23 +2978,28 @@ mod tests {
         assert_eq!(verified(&fixture, theirs).await, "nobody");
         // Nor do they stand in the way of somebody who can be vouched for.
         show(a.member.membership, theirs).await;
-        let Vouched::Now(one) = vouch(theirs, None).await else {
+        let Vouched::Now(one, _) = vouch(theirs, None).await else {
             panic!("the member belongs nowhere else")
         };
         assert_eq!(one.organizations, ["org-a"]);
 
         // To have been vouched for once is not to have given it, when they belong elsewhere since.
-        store.take_back_address(theirs).await.unwrap().unwrap();
+        store
+            .take_back_address(theirs, now())
+            .await
+            .unwrap()
+            .unwrap();
+        sign_in_again(&fixture).await;
         show(a.shared.membership, "shared@example.com").await;
         let by = inside(store, b, &b.admin).await;
         invite(store, &by, &new("work@example.com", hash(1))).await;
         let member = full(store, &a.member).await;
-        let joined = store.join(hash(1), &member, None, now()).await;
+        let joined = joins(store, hash(1), &member, None).await;
         assert_eq!(joined, Ok(Accepted::Joined));
         let again = vouch(theirs, None).await;
         assert!(matches!(again, Vouched::OnlyShown(_)), "{again:?}");
         // What they accepted an invitation to they gave, and each organization hears of it.
-        let Vouched::Now(one) = vouch("work@example.com", None).await else {
+        let Vouched::Now(one, _) = vouch("work@example.com", None).await else {
             panic!("they accepted it")
         };
         assert!(one.gave_it);
@@ -2652,12 +3012,19 @@ mod tests {
             Ok((own, ()))
         });
         given.await.unwrap();
-        assert!(matches!(vouch(theirs, None).await, Vouched::Now(_)));
+        assert!(matches!(vouch(theirs, None).await, Vouched::Now(..)));
     }
 
-    /// The same trick in another order: the operator's word comes first.
+    /// As if everybody had, whose sessions were ended.
+    async fn sign_in_again(fixture: &Fixture) {
+        let back = "SET session_replication_role = replica; UPDATE sessions SET revoked_at = NULL";
+        fixture.database.run(back).await;
+    }
+
+    /// An admin can have had any address verified for them, whatever they gave themselves. So what they do
+    /// not keep stops counting, wherever they come from.
     #[tokio::test]
-    async fn an_address_that_they_never_gave_stops_counting_when_they_join_another_organization() {
+    async fn an_address_that_they_do_not_keep_stops_counting_when_they_join_another_organization() {
         let fixture = Fixture::create().await;
         let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
         let (by_a, by_b) = (
@@ -2665,80 +3032,717 @@ mod tests {
             inside(store, b, &b.admin).await,
         );
         let person = a.member.person;
-        let show = async |side: &Side, address: &str| {
+        // Given or not, as by a letter that was passed on, or by the operator's word.
+        let counts = async |address: &str, given: bool| {
             let sql = format!(
-                "UPDATE memberships SET address = '{address}'
-                WHERE person_id = '{}' AND organization_id = '{}'",
-                person.as_uuid(),
-                side.organization
+                "DELETE FROM person_emails WHERE person_id = '{0}' AND address = '{address}';
+                INSERT INTO person_emails (id, person_id, address, verified_at, given)
+                    VALUES (uuidv7(), '{0}', '{address}', now(), {given})",
+                person.as_uuid()
             );
             fixture.database.run(sql).await;
-            let vouched = store.vouch(address, None, true, now()).await.unwrap();
-            assert!(matches!(vouched, Vouched::Now(_)), "{vouched:?}");
         };
-        let loses = async |number: u8| {
-            let link = store.invited(hash(number), now()).await.unwrap().unwrap();
-            match store.invited_as(&link, person).await.unwrap() {
-                InvitedAs::CanJoin { loses, .. } => loses,
-                InvitedAs::MemberAlready => panic!("they left"),
-            }
-        };
-        let join = async |number: u8| {
+        let asks = async |number: u8| {
             let member = full(store, &a.member).await;
-            let joined = store.join(hash(number), &member, None, now()).await;
+            let joins = asked(store, hash(number), &member).await;
+            addresses(&joins).join(" ")
+        };
+        // They keep the addresses that are named, and all else.
+        let join = async |number: u8, keeps: &[&str]| {
+            let member = full(store, &a.member).await;
+            let joins = asked(store, hash(number), &member).await;
+            let keeps = ticks(&joins, |one| match one {
+                Opens::Address { address, .. } => keeps.contains(&&**address),
+                _ => true,
+            });
+            let joined = store.join(hash(number), &member, &keeps, None, now()).await;
             assert_eq!(joined, Ok(Accepted::Joined));
         };
         let log = async || {
-            let sql = "SELECT coalesce(string_agg(concat_ws(' ', o.name, l.actor,
-                    l.details #>> '{member,name}'), ', ' ORDER BY o.name, l.id), '')
-                FROM audit_log l JOIN organizations o ON o.id = l.organization_id
-                WHERE l.kind = 'address_taken_back'";
+            let sql = "SELECT coalesce(string_agg(concat_ws(' ', coalesce(o.name, 'own'), l.actor,
+                    l.details ->> 'address'), ', ' ORDER BY o.name NULLS FIRST, l.id), '')
+                FROM audit_log l LEFT JOIN organizations o ON o.id = l.organization_id
+                WHERE l.kind = 'address_given_up'";
             fixture.database.value(sql).await
         };
 
-        show(a, "admins-own@example.com").await;
+        counts("admins-own@example.com", true).await;
         for (number, address) in [(1, "work@example.com"), (2, "Admins-Own@example.com")] {
             invite(store, &by_b, &new(address, hash(number))).await;
         }
-        assert_eq!(loses(1).await, ["admins-own@example.com"]);
-        // To accept an invitation to that very address is to give it.
-        assert_eq!(loses(2).await, [""; 0]);
-        join(1).await;
+        let both = ["member-a@example.com", "admins-own@example.com"];
+        assert_eq!(asks(1).await, both.join(" "));
+        // To accept an invitation to that very address is to say that it is theirs.
+        assert_eq!(asks(2).await, both[0]);
+        join(1, &both[..1]).await;
         assert_eq!(verified(&fixture, "admins-own@example.com").await, "false");
-        // What they had shown themselves stays.
         assert_eq!(verified(&fixture, "member-a@example.com").await, "true");
-        assert_eq!(log().await, "org-a system member, org-b system member-a");
-        let again = store.vouch("admins-own@example.com", None, true, now());
-        assert!(matches!(again.await, Ok(Vouched::OnlyShown(_))));
+        // It counted in both, and neither shows it.
+        assert_eq!(log().await, "own person admins-own@example.com");
+        // Before the operator's word brings it back at an admin's wish, they read that it was given up.
+        let show = "UPDATE memberships SET address = 'admins-own@example.com' WHERE id = ";
+        let show = format!("{show}'{}'", a.member.membership);
+        fixture.database.run(show).await;
+        let again = store.vouch("admins-own@example.com", None, false, now());
+        let Ok(Vouched::Would(one, None)) = again.await else {
+            panic!("it came from them once")
+        };
+        assert!(one.gave_it_up_at.is_some() && !one.gave_it);
+        // They are not in the way of somebody whose it is.
+        let show = "UPDATE memberships SET address = 'admins-own@example.com' WHERE id = ";
+        let show = format!("{show}'{}'", a.admin.membership);
+        fixture.database.run(show).await;
+        let of_admin = store.vouch("admins-own@example.com", None, false, now());
+        let Ok(Vouched::Would(one, None)) = of_admin.await else {
+            panic!("the admin belongs nowhere else")
+        };
+        assert_eq!(one.gave_it_up_at, None);
+        let back = "UPDATE memberships SET address = 'admin-a@example.com' WHERE id = ";
+        let back = format!("{back}'{}'", a.admin.membership);
+        fixture.database.run(back).await;
 
         // They leave the first, the second does the same, and they come back to the first beside it.
         let ended = store.end_membership(&by_a, a.member.membership, now());
         ended.await.unwrap();
-        show(b, "others-own@example.com").await;
+        counts("others-own@example.com", false).await;
         invite(store, &by_a, &new("back@example.com", hash(3))).await;
-        assert_eq!(loses(3).await, ["others-own@example.com"]);
-        join(3).await;
+        assert_eq!(asks(3).await, "member-a@example.com others-own@example.com");
+        join(3, &both[..1]).await;
         assert_eq!(verified(&fixture, "others-own@example.com").await, "false");
-        assert_eq!(log().await.matches("org-a").count(), 2);
-        assert_eq!(log().await.matches("org-b").count(), 2);
+        let written = "own person admins-own@example.com, own person others-own@example.com";
+        assert_eq!(log().await, written);
 
         // Nor is it taken along by somebody who has left the one and then joins the other.
-        let of_b = "SELECT id FROM memberships WHERE ended_at IS NULL AND address = 'others-own@example.com'";
+        let of_b = format!(
+            "SELECT id FROM memberships WHERE ended_at IS NULL AND person_id = '{}'
+                AND organization_id = '{}'",
+            person.as_uuid(),
+            b.organization
+        );
         let of_b = fixture.database.value(of_b).await.parse().unwrap();
         let ended = store.end_membership(&by_b, MembershipId::from_uuid(of_b), now());
         ended.await.unwrap();
-        show(a, "admins-own@example.com").await;
+        counts("admins-own@example.com", true).await;
         let ended = store.end_membership(&by_a, a.member.membership, now());
         ended.await.unwrap();
         // As if they had signed in again, which they can.
+        sign_in_again(&fixture).await;
+        invite(store, &by_b, &new("work@example.com", hash(4))).await;
+        assert_eq!(asks(4).await, both.join(" "));
+        join(4, &[]).await;
+        for address in both {
+            assert_eq!(verified(&fixture, address).await, "false");
+        }
+    }
+
+    /// Whoever got in as them can have made a passkey, set a password or shown an address, and nothing tells
+    /// theirs from another's. So all that they did not show in this sign-in is asked about, what is not theirs
+    /// stops working, and what the page did not show them holds them up.
+    #[tokio::test]
+    async fn whoever_joins_says_what_of_all_that_lets_somebody_in_is_theirs() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by = inside(store, b, &b.admin).await;
+        invite(store, &by, &new("work@example.com", hash(1))).await;
+        let person = a.member.person;
+        let id = person.as_uuid();
+        let run = async |sql: &str| {
+            fixture
+                .database
+                .run(sql.replace("$1", &format!("'{id}'")))
+                .await
+        };
+        run("DELETE FROM passwords WHERE person_id = $1;
+            DELETE FROM second_steps WHERE person_id = $1;
+            DELETE FROM person_emails WHERE person_id = $1;
+            UPDATE passkeys SET credential_id = 'theirs' WHERE person_id = $1")
+        .await;
+        let shown = JustShown::with(SignedInBy::Passkey, MeansVersion::default(), b"theirs");
+        let session = store.start_session(person, shown, hash(90), now()).await;
+        let session = session.unwrap().unwrap();
+        let member = decide_fully_signed_in(store, person, session, now()).await;
+        let member = member.unwrap().unwrap();
+        let kinds = async || {
+            let joins = asked(store, hash(1), &member).await;
+            let kind = |one: &Opens| one.key().split('-').next().unwrap().to_owned();
+            joins.opens.iter().map(kind).collect::<Vec<_>>().join(" ")
+        };
+        // With one passkey and nothing else there is nothing to ask.
+        assert_eq!(kinds().await, "");
+
+        // Each comes while the page is open, and holds them up until they have seen it.
+        let mut seen = asked(store, hash(1), &member).await;
+        let add_passkey = "INSERT INTO passkeys
+                (id, person_id, passkey_domain, credential_id, credential, name)
+            VALUES (uuidv7(), $1, 'login.example.com', 'another', '{}', 'another')";
+        let set_password = "INSERT INTO passwords VALUES ($1, 'hash', now())";
+        let set_up_step = "INSERT INTO second_steps
+                (id, person_id, kind, sealed, confirmed_at, created_at)
+            VALUES (uuidv7(), $1, 'totp', 'sealed', '2026-05-01', '2026-05-01');
+            INSERT INTO second_steps (id, person_id, kind, code_hash, created_at)
+            VALUES (uuidv7(), $1, 'recovery_code', pg_catalog.sha256('one'::bytea), '2026-05-01')";
+        let change_codes = "UPDATE second_steps SET created_at = '2026-06-01'
+            WHERE person_id = $1 AND kind = 'recovery_code'";
+        let show_address = "INSERT INTO person_emails (id, person_id, address, verified_at, given)
+            VALUES (uuidv7(), $1, 'late@example.com', now(), true)";
+        let change_password = "UPDATE passwords SET changed_at = now() WHERE person_id = $1";
+        for (happens, asks) in [
+            (add_passkey, "passkey"),
+            (set_password, "passkey password"),
+            (change_password, "passkey password"),
+            (set_up_step, "passkey password step"),
+            (change_codes, "passkey password step"),
+            (show_address, "passkey password step address"),
+        ] {
+            run(happens).await;
+            let keeps = ticks(&seen, |_| true);
+            let joined = store.join(hash(1), &member, &keeps, None, now()).await;
+            assert_eq!(joined, Ok(Accepted::Unseen), "{happens}");
+            assert_eq!(kinds().await, asks);
+            seen = asked(store, hash(1), &member).await;
+        }
+        assert_eq!(members(&fixture, b).await, "", "nothing was done");
+
+        // None of it is theirs, and whoever is in with it is out.
+        let elsewhere = store.start_session(person, SignedInBy::Password, hash(91), now());
+        elsewhere.await.unwrap().unwrap();
+        // What is another person's makes no difference.
+        let mut none = ticks(&seen, |_| false);
+        none.mine.insert(format!("address-{}", Uuid::now_v7()));
+        let joined = store.join(hash(1), &member, &none, None, now()).await;
+        assert_eq!(joined, Ok(Accepted::Joined));
+        let left = "SELECT concat_ws(' ', (SELECT string_agg(name, ',') FROM passkeys WHERE person_id = $1),
+                (SELECT count(*) FROM passwords WHERE person_id = $1),
+                (SELECT count(*) FROM second_steps WHERE person_id = $1),
+                (SELECT count(verified_at) FROM person_emails WHERE person_id = $1),
+                (SELECT string_agg(id::text, ',') FROM sessions
+                    WHERE person_id = $1 AND revoked_at IS NULL))";
+        let left = left.replace("$1", &format!("'{id}'"));
+        let left = fixture.database.value(left).await;
+        assert!(
+            left.ends_with(&format!(" 0 0 0 {}", session.as_uuid())),
+            "{left}"
+        );
+        assert!(!left.contains("another"), "{left}");
+        let log = "SELECT string_agg(kind, ' ' ORDER BY kind)
+            FROM (SELECT DISTINCT kind FROM audit_log
+                WHERE kind LIKE '%removed' OR kind = 'address_given_up') l";
+        assert_eq!(
+            fixture.database.value(log).await,
+            "address_given_up passkey_removed password_removed recovery_codes_removed second_step_removed"
+        );
+    }
+
+    /// And what is theirs stays, each by itself.
+    #[tokio::test]
+    async fn only_what_they_did_not_say_is_theirs_stops_working_when_they_join() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by = inside(store, b, &b.admin).await;
+        let person = a.member.person;
+        let id = person.as_uuid();
+        let run = async |sql: &str| {
+            fixture
+                .database
+                .run(sql.replace("$1", &format!("'{id}'")))
+                .await
+        };
+        run("DELETE FROM second_steps WHERE person_id = $1;
+            DELETE FROM person_emails WHERE person_id = $1;
+            INSERT INTO passwords VALUES ($1, 'hash', '2026-05-01')
+                ON CONFLICT (person_id) DO UPDATE SET changed_at = '2026-05-01';
+            INSERT INTO second_steps (id, person_id, kind, sealed, confirmed_at)
+                VALUES (uuidv7(), $1, 'totp', 'sealed', '2026-05-01');
+            INSERT INTO second_steps (id, person_id, kind, code_hash, created_at)
+                VALUES (uuidv7(), $1, 'recovery_code', pg_catalog.sha256('one'::bytea), '2026-06-01');
+            INSERT INTO person_emails (id, person_id, address, verified_at)
+                VALUES (uuidv7(), $1, 'own@example.com', now())")
+        .await;
+        let what_is_left =
+            "SELECT concat_ws(' ', (SELECT count(*) FROM passkeys WHERE person_id = $1),
+                (SELECT count(*) FROM passwords WHERE person_id = $1),
+                (SELECT string_agg(kind, ',' ORDER BY kind) FROM second_steps WHERE person_id = $1),
+                (SELECT count(verified_at) FROM person_emails WHERE person_id = $1))";
+        let what_is_left = what_is_left.replace("$1", &format!("'{id}'"));
+        let what_is_left = async || fixture.database.value(&*what_is_left).await;
+        assert_eq!(what_is_left().await, "1 1 recovery_code,totp 1");
+        // Their password, the digits and nothing else are shown, and each time one thing is not theirs.
+        let cases = [
+            ("nothing", "1 1 recovery_code,totp 1"),
+            ("codes", "1 1 totp 1"),
+            ("passkey", "0 1 totp 1"),
+            ("address", "1 1 totp 0"),
+        ];
+        for (number, (what, left)) in (1..).zip(cases) {
+            invite(store, &by, &new("work@example.com", hash(number))).await;
+            let password = fixture.shown(person, SignedInBy::Password).await;
+            let password = store.start_session(person, password, hash(90 + number), now());
+            let session = password.await.unwrap().unwrap();
+            let digits = Proven::SecondStep(SecondStep::Totp);
+            let digits = fixture.shown(person, digits).await;
+            let whole = store.step_up(person, session, digits, hash(100 + number), now());
+            let session = whole.await.unwrap().unwrap();
+            let member = decide_fully_signed_in(store, person, session, now()).await;
+            let member = member.unwrap().unwrap();
+            let joins = asked(store, hash(number), &member).await;
+            let shown =
+                |one: &Opens| matches!(one, Opens::Password { .. } | Opens::SecondStep { .. });
+            assert!(!joins.opens.iter().any(shown), "{what}");
+            let keeps = ticks(&joins, |one| !one.key().starts_with(what));
+            let makes_one = joins.needs_passkey(&keeps);
+            assert_eq!(makes_one, what == "address", "{what}");
+            let passkey = passkey(Uuid::now_v7());
+            let with = makes_one.then_some(&passkey);
+            let joined = store.join(hash(number), &member, &keeps, with, now()).await;
+            assert_eq!(joined, Ok(Accepted::Joined), "{what}");
+            // Where nothing was left, there is the one that they made to join.
+            assert_eq!(what_is_left().await, left, "{what}");
+            let ends = format!(
+                "UPDATE memberships SET ended_at = now() WHERE person_id = '{id}'
+                AND organization_id = '{}'",
+                b.organization
+            );
+            fixture.database.run(ends).await;
+        }
+        // The codes are in the log by themselves, once and with the reason.
+        let log = "SELECT string_agg(concat_ws(' ', kind, details ->> 'why'), ', ' ORDER BY id)
+            FROM audit_log WHERE kind LIKE '%removed' AND person_id IS NOT NULL";
+        assert_eq!(
+            fixture.database.value(log).await,
+            "recovery_codes_removed joined, passkey_removed"
+        );
+    }
+
+    /// What somebody got in with can be gone by the time that they join, and then nothing asks about it. So
+    /// all that was begun as them is over, though they say that all of it is theirs.
+    #[tokio::test]
+    async fn nothing_that_was_begun_goes_on_once_they_join() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by = inside(store, b, &b.admin).await;
+        invite(store, &by, &new("work@example.com", hash(1))).await;
+        let person = a.member.person;
+        let id = person.as_uuid();
+        let start = async |cookie| {
+            let started = store.start_session(person, SignedInBy::Passkey, hash(cookie), now());
+            started.await.unwrap().unwrap()
+        };
+        let before = fixture.shown(person, ()).await.version;
+        let (here, elsewhere) = (start(90).await, start(91).await);
+        let member = async |session| {
+            let member = decide_fully_signed_in(store, person, session, now()).await;
+            member.unwrap()
+        };
+        let begin = MeansChange::BeginTotp {
+            id: Uuid::now_v7(),
+            sealed: vec![1],
+        };
+        let there = member(elsewhere).await.unwrap();
+        let begun = store.change_means(&there, &begin, now()).await;
+        assert!(matches!(begun, Ok(Changed::Done(_))), "{begun:?}");
+        let link = format!(
+            "DELETE FROM recovery_links WHERE person_id = '{id}';
+            INSERT INTO recovery_links (person_id, token_hash, expires_at)
+            VALUES ('{id}', pg_catalog.sha256('link'::bytea), now() + interval '1 hour')"
+        );
+        fixture.database.run(link).await;
+        let open = format!(
+            "SELECT concat_ws(' ',
+                (SELECT count(*) FROM sessions WHERE person_id = '{id}' AND revoked_at IS NULL
+                    AND id <> '{}'),
+                (SELECT count(*) FROM second_steps WHERE person_id = '{id}' AND confirmed_at IS NULL
+                    AND kind = 'totp' AND session_id IS NOT NULL),
+                (SELECT count(*) FROM recovery_links WHERE person_id = '{id}' AND used_at IS NULL),
+                (SELECT count(*) FROM audit_log WHERE person_id = '{id}'
+                    AND kind = 'signed_out_elsewhere'))",
+            here.as_uuid()
+        );
+        let open = async || fixture.database.value(&*open).await;
+        // The one of the fixture is open as well.
+        assert_eq!(open().await, "2 1 1 0");
+
+        let joins = async |link, session| {
+            let member = member(session).await.unwrap();
+            let joins = asked(store, link, &member).await;
+            let keeps = ticks(&joins, |_| true);
+            let joined = store.join(link, &member, &keeps, None, now()).await;
+            assert_eq!(joined, Ok(Accepted::Joined));
+            joins.signed_in_elsewhere
+        };
+        assert!(joins(hash(1), here).await);
+        assert_eq!(open().await, "0 0 0 1");
+        assert_eq!(store.session(hash(91), now()).await, Ok(None));
+        assert!(store.session(hash(90), now()).await.unwrap().is_some());
+        // Nor does it open an app, or take on anything more.
+        assert!(member(elsewhere).await.is_err());
+        let app = decide_access(store, person, a.app, None, elsewhere, now()).await;
+        assert!(!matches!(app.unwrap(), Decision::Granted(_)));
+        let digits = Proven::SecondStep(SecondStep::Totp);
+        let more = store.step_up(person, elsewhere, digits, hash(92), now());
+        assert_eq!(more.await, Ok(None));
+        // Whoever was halfway in stays out, whatever they showed.
+        for by in [
+            SignedInBy::Passkey,
+            SignedInBy::Password,
+            SignedInBy::EmailCode,
+        ] {
+            let late = JustShown::new(by, before);
+            let late = store.start_session(person, late, hash(93), now());
+            assert!(late.await.unwrap().is_err(), "{by:?}");
+        }
+        let late = JustShown::new(digits, before);
+        let late = store.step_up(person, here, late, hash(94), now());
+        assert_eq!(late.await, Ok(None));
+
+        // Where nobody is signed in elsewhere there is nothing to tell. One that ran out is none.
+        let ends = format!(
+            "UPDATE memberships SET ended_at = now() WHERE person_id = '{id}'
+                AND organization_id = '{}';
+            INSERT INTO sessions (id, person_id, cookie_hash, expires_at)
+                VALUES (uuidv7(), '{id}', pg_catalog.sha256('over'::bytea), now() - interval '1 hour')",
+            b.organization
+        );
+        fixture.database.run(ends).await;
+        invite(store, &by, &new("work@example.com", hash(3))).await;
+        assert!(!joins(hash(3), here).await);
+        assert_eq!(open().await, "0 0 0 1");
+    }
+
+    /// A session goes on for days, and what was shown at its beginning says nothing of who is there now.
+    #[tokio::test]
+    async fn what_was_shown_before_this_sign_in_is_asked_about() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by = inside(store, b, &b.admin).await;
+        invite(store, &by, &new("work@example.com", hash(1))).await;
+        let person = a.member.person;
+        let set = format!(
+            "DELETE FROM passwords WHERE person_id = '{0}';
+            INSERT INTO passwords VALUES ('{0}', 'hash', '2026-05-01')",
+            person.as_uuid()
+        );
+        fixture.database.run(set).await;
+        let before = now() - Duration::hours(9);
+        let session = store.start_session(person, SignedInBy::Password, hash(90), before);
+        let session = session.await.unwrap().unwrap();
+        let passkey = Proven::SignIn(SignedInBy::Passkey);
+        let session = store.step_up(person, session, passkey, hash(91), now());
+        let session = session.await.unwrap().unwrap();
+        let member = decide_fully_signed_in(store, person, session, now()).await;
+        let joins = asked(store, hash(1), &member.unwrap().unwrap()).await;
+        let is_password = |one: &Opens| matches!(one, Opens::Password { .. });
+        assert!(joins.opens.iter().any(is_password), "{joins:?}");
+    }
+
+    /// Between the look and the lock they say that the address is not theirs. Whoever vouches has not read
+    /// that, so it does not count yet.
+    #[tokio::test]
+    async fn the_operators_word_does_not_count_when_they_give_the_address_up_meanwhile() {
+        let fixture = Fixture::create().await;
+        let store = &fixture.store;
+        let person = fixture.a.member.person.as_uuid();
+        let prepare = format!(
+            "INSERT INTO person_emails (id, person_id, address, given)
+            VALUES (uuidv7(), '{person}', 'robin@example.com', true)"
+        );
+        fixture.database.run(prepare).await;
+        let mut other = fixture.database.superuser().await;
+        let hold = format!("BEGIN; SELECT pg_advisory_xact_lock(hashtextextended('{person}', 0))");
+        other.execute(AssertSqlSafe(hold)).await.unwrap();
+        let vouches = store.vouch("robin@example.com", None, true, now());
+        let gives_up = async {
+            fixture.database.until_one_waits().await;
+            let sql = "UPDATE person_emails SET given = false, given_up_at = now()
+                WHERE address = 'robin@example.com'; COMMIT";
+            other.execute(sql).await.unwrap();
+        };
+        let (vouched, ()) = tokio::join!(vouches, gives_up);
+        let Ok(Vouched::Would(one, None)) = vouched else {
+            panic!("{vouched:?}");
+        };
+        assert!(one.gave_it_up_at.is_some());
+        assert_eq!(verified(&fixture, "robin@example.com").await, "false");
+        // Now they have read it.
+        let vouched = store.vouch("robin@example.com", None, true, now()).await;
+        assert!(matches!(vouched, Ok(Vouched::Now(..))), "{vouched:?}");
+        assert_eq!(verified(&fixture, "robin@example.com").await, "true");
+    }
+
+    /// Between the look at whose an address is and the lock, they join another organization. Then they keep it.
+    #[tokio::test]
+    async fn an_address_does_not_go_over_from_somebody_who_joins_at_that_moment() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let by = inside(store, a, &a.admin).await;
+        let link = |number| NewInvitation {
+            link: by_mail(hash(number), a.organization, MailRoute::Installation),
+            ..new("robin@example.com", hash(number))
+        };
+        invite(store, &by, &link(1)).await;
+        let robin = person();
+        let joined = store.join_as_new(hash(1), &robin, now()).await;
+        assert_eq!(joined, Ok(Accepted::Joined));
+        let (robin, id) = (robin.id, robin.id.as_uuid());
+        let leave = format!("UPDATE memberships SET ended_at = now() WHERE person_id = '{id}'");
+        fixture.database.run(leave).await;
+        invite(store, &by, &link(2)).await;
+
+        let mut other = fixture.database.superuser().await;
+        let hold = format!("BEGIN; SELECT pg_advisory_xact_lock(hashtextextended('{id}', 0))");
+        other.execute(AssertSqlSafe(hold)).await.unwrap();
+        let new = person();
+        let joins = store.join_as_new(hash(2), &new, now());
+        let joins_elsewhere = async {
+            fixture.database.until_one_waits().await;
+            let there = format!(
+                "INSERT INTO memberships (id, organization_id, person_id, name, address)
+                    VALUES (uuidv7(), '{}', '{id}', 'Robin Vega', 'work@example.com'); COMMIT",
+                b.organization
+            );
+            other.execute(AssertSqlSafe(there)).await.unwrap();
+        };
+        let (joined, ()) = tokio::join!(joins, joins_elsewhere);
+        assert_eq!(joined, Ok(Accepted::IsKnown));
+        let is = fixture.person_at("robin@example.com").await;
+        assert_eq!(is, Ok(Some(robin)));
+    }
+
+    /// The operator is told whose it was. Between that look and the lock it goes over to somebody else, who
+    /// belongs nowhere either, and of whom they were told nothing.
+    #[tokio::test]
+    async fn the_operators_word_takes_an_address_only_from_whom_they_were_told() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let people = [&fixture.b.member, &fixture.b.admin].map(|one| one.person.as_uuid());
+        let [first, second] = people;
+        let prepare = format!(
+            "UPDATE memberships SET ended_at = now() WHERE person_id IN ('{first}', '{second}');
+            INSERT INTO person_emails (id, person_id, address, verified_at) VALUES
+                (uuidv7(), '{first}', 'robin@example.com', now()),
+                (uuidv7(), '{second}', 'robin@example.com', NULL),
+                (uuidv7(), '{}', 'robin@example.com', NULL)",
+            a.member.person.as_uuid()
+        );
+        fixture.database.run(prepare).await;
         fixture
             .database
-            .run("SET session_replication_role = replica; UPDATE sessions SET revoked_at = NULL")
+            .run("UPDATE person_emails SET given = true WHERE address = 'robin@example.com'")
             .await;
-        invite(store, &by_b, &new("work@example.com", hash(4))).await;
-        assert_eq!(loses(4).await, ["admins-own@example.com"]);
-        join(4).await;
+        let mut other = fixture.database.superuser().await;
+        let hold = format!("BEGIN; SELECT pg_advisory_xact_lock(hashtextextended('{first}', 0))");
+        other.execute(AssertSqlSafe(hold)).await.unwrap();
+        let vouches = store.vouch("robin@example.com", Some("org-a"), true, now());
+        let goes_over = async {
+            fixture.database.until_one_waits().await;
+            let sql = format!(
+                "UPDATE person_emails SET verified_at = NULL
+                    WHERE address = 'robin@example.com' AND person_id = '{first}';
+                UPDATE person_emails SET verified_at = now()
+                    WHERE address = 'robin@example.com' AND person_id = '{second}'; COMMIT"
+            );
+            other.execute(AssertSqlSafe(sql)).await.unwrap();
+        };
+        let (vouched, ()) = tokio::join!(vouches, goes_over);
+        assert_eq!(vouched, Ok(Vouched::Another));
+        let is = fixture.person_at("robin@example.com").await;
+        assert_eq!(is, Ok(Some(PersonId::from_uuid(second))));
+
+        // Told of the second, it is theirs to say. But not while they are disabled, as with an invitation.
+        let disabled = async |to: &str| {
+            let sql = format!("UPDATE people SET disabled_at = {to} WHERE id = '{second}'");
+            fixture.database.run(sql).await;
+        };
+        disabled("now()").await;
+        for is_sure in [false, true] {
+            let vouched = store.vouch("robin@example.com", Some("org-a"), is_sure, now());
+            assert!(
+                matches!(vouched.await, Ok(Vouched::Disabled(_))),
+                "{is_sure}"
+            );
+        }
+        assert_eq!(fixture.person_at("robin@example.com").await, is);
+        disabled("NULL").await;
+        let vouched = store.vouch("robin@example.com", Some("org-a"), true, now());
+        assert!(matches!(vouched.await, Ok(Vouched::Now(_, Some(_)))));
+    }
+
+    /// Whoever typed the code read the mailbox while the address was the first one's. A moment later it is
+    /// the second one's, whom they are not.
+    #[tokio::test]
+    async fn a_code_that_was_typed_before_an_address_goes_over_signs_nobody_in() {
+        let fixture = Fixture::create().await;
+        let store = &fixture.store;
+        let (first, second) = (fixture.b.member.person, fixture.a.member.person);
+        let at = "robin@example.com";
+        let prepare = format!(
+            "UPDATE memberships SET ended_at = now() WHERE person_id = '{0}';
+            INSERT INTO person_emails (id, person_id, address, verified_at, given) VALUES
+                (uuidv7(), '{0}', '{at}', now(), true), (uuidv7(), '{1}', '{at}', NULL, true)",
+            first.as_uuid(),
+            second.as_uuid()
+        );
+        fixture.database.run(prepare).await;
+        let (id, browser) = (Uuid::now_v7(), [1; 32]);
+        let code = MailedCode {
+            id,
+            browser,
+            address: at.to_owned(),
+            purpose: CodeFor::SignIn,
+            person: None,
+            sealed: vec![1],
+        };
+        let job = NewJob {
+            id: JobId::new(),
+            whose: Whose::Nobody,
+            app: None,
+            key: id.to_string(),
+            work: Work::SendCode { code: id },
+            sealed: None,
+        };
+        store.keep_code(&code, &job, now()).await.unwrap();
+        let tried = store.try_code(id, browser, CodeFor::SignIn, now()).await;
+        assert!(tried.unwrap().is_some());
+        let used = store.use_code(id, now()).await.unwrap().unwrap();
+        let vouched = store.vouch(at, Some("org-a"), true, now()).await;
+        assert!(matches!(vouched, Ok(Vouched::Now(_, Some(_)))));
+        assert_eq!(fixture.person_at(at).await, Ok(Some(second)));
+        let (who, version) = used.whose.unwrap();
+        assert_eq!(who, first);
+        let by = JustShown::new(SignedInBy::EmailCode, version);
+        let late = store.start_session(who, by, hash(5), now()).await;
+        assert_eq!(late, Ok(Err(SignInRefusal::EmailCodeWrong)));
+    }
+
+    /// Somebody new joins with a password only by a letter that shows whose the address is.
+    #[tokio::test]
+    async fn a_link_that_was_passed_on_lets_nobody_in_with_a_password() {
+        use hallkeep_core::Means;
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let by = inside(store, a, &a.admin).await;
+        let rules = async |methods: &str| {
+            let set = format!(
+                "UPDATE organizations SET rules = '{{\"methods\": [{methods}], \"second_step\": false}}'"
+            );
+            fixture.database.run(set).await;
+        };
+        let takes = async |number: u8| {
+            let invited = store.invited(hash(number), now()).await.unwrap().unwrap();
+            (invited.takes_passkey(), invited.takes_password())
+        };
+        invite(store, &by, &new("hand@example.com", hash(1))).await;
+        for (number, address, through) in [
+            (2, "letter@example.com", MailRoute::Installation),
+            (3, "own@example.com", MailRoute::Organization),
+        ] {
+            let link = by_mail(hash(number), a.organization, through);
+            let link = NewInvitation {
+                link,
+                ..new(address, hash(number))
+            };
+            invite(store, &by, &link).await;
+        }
+        for (methods, passkey, password) in [
+            ("\"passkey\", \"password\"", true, true),
+            ("\"passkey\"", true, false),
+            ("\"password\"", false, true),
+            ("\"email_code\"", false, false),
+        ] {
+            rules(methods).await;
+            assert_eq!(takes(1).await, (passkey, false), "{methods}");
+            assert_eq!(takes(2).await, (passkey, password), "{methods}");
+            assert_eq!(takes(3).await, (passkey, false), "{methods}");
+        }
+        rules("\"password\"").await;
+        let with_password = || NewPerson {
+            means: NewMeans::Password("a hash".to_owned()),
+            ..person()
+        };
+        for number in [1, 3] {
+            let refused = store
+                .join_as_new(hash(number), &with_password(), now())
+                .await;
+            assert_eq!(refused, Ok(Accepted::NeedsPasskey));
+        }
+        let new = with_password();
+        let joined = store.join_as_new(hash(2), &new, now()).await;
+        assert_eq!(joined, Ok(Accepted::Joined));
+        let kept = store.password_of("letter@example.com").await.unwrap();
+        assert_eq!(
+            (kept.person, kept.hash.as_deref()),
+            (Some(new.id), Some("a hash"))
+        );
+        let again = store.join_as_new(hash(2), &with_password(), now()).await;
+        assert_eq!(again, Ok(Accepted::LinkOver));
+    }
+
+    /// With their password they sign in at an address, and that is about to be lost.
+    #[tokio::test]
+    async fn nobody_joins_their_last_way_in_away() {
+        let fixture = Fixture::create().await;
+        let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
+        let person = a.member.person;
+        let takes_a_password = "UPDATE organizations
+            SET rules = '{\"methods\": [\"password\"], \"second_step\": false}'";
+        fixture
+            .database
+            .run(format!(
+                "{takes_a_password} WHERE name = 'org-a';
+                DELETE FROM passkeys;
+                DELETE FROM person_emails WHERE person_id = '{0}';
+                UPDATE memberships SET address = 'admins-own@example.com' WHERE person_id = '{0}';
+                INSERT INTO passwords VALUES ('{0}', 'hash', now() - interval '1 day')
+                    ON CONFLICT (person_id) DO UPDATE SET changed_at = now() - interval '1 day';
+                UPDATE session_proofs SET passkey_id = NULL, method = 'password' WHERE person_id = '{0}'",
+                person.as_uuid()
+            ))
+            .await;
+        let vouched = store.vouch("admins-own@example.com", None, true, now());
+        assert!(matches!(vouched.await, Ok(Vouched::Now(..))));
+        let by = inside(store, b, &b.admin).await;
+        for (number, address) in [(1, "work@example.com"), (2, "admins-own@example.com")] {
+            invite(store, &by, &new(address, hash(number))).await;
+        }
+        // It takes no passkey itself, so that is not why one is asked for.
+        fixture.database.run(takes_a_password).await;
+        let member = full(store, &a.member).await;
+        let is_address = |one: &Opens| matches!(one, Opens::Address { .. });
+        let needs = async |number: u8| {
+            let joins = asked(store, hash(number), &member).await;
+            [
+                ticks(&joins, |_| true),
+                ticks(&joins, |one| !is_address(one)),
+            ]
+            .map(|keeps| joins.needs_passkey(&keeps))
+        };
+        // Only when they do not keep it. To accept an invitation to that address is to keep it.
+        assert_eq!(needs(1).await, [false, true]);
+        assert_eq!(needs(2).await, [false, false]);
+        let none = ticks(&asked(store, hash(1), &member).await, |one| {
+            !is_address(one)
+        });
+        let refused = store.join(hash(1), &member, &none, None, now()).await;
+        assert_eq!(refused, Ok(Accepted::NeedsPasskey));
+        assert_eq!(verified(&fixture, "admins-own@example.com").await, "true");
+
+        let session = a.member.session.as_uuid();
+        let other = format!(
+            "INSERT INTO sessions (id, person_id, cookie_hash, expires_at)
+            SELECT gen_random_uuid(), person_id, pg_catalog.sha256('elsewhere'::bytea), expires_at
+            FROM sessions WHERE id = '{session}'"
+        );
+        fixture.database.run(other).await;
+        let passkey = passkey(person.as_uuid());
+        let joined = store.join(hash(1), &member, &none, Some(&passkey), now());
+        assert_eq!(joined.await, Ok(Accepted::Joined));
         assert_eq!(verified(&fixture, "admins-own@example.com").await, "false");
+        // Whoever got in elsewhere with that address is out, and whoever has just joined is not.
+        let open = format!(
+            "SELECT string_agg(id::text, ' ') FROM sessions
+            WHERE person_id = '{}' AND revoked_at IS NULL",
+            person.as_uuid()
+        );
+        assert_eq!(fixture.database.value(open).await, session.to_string());
     }
 
     /// And where the two meet, whichever is first.
@@ -2756,7 +3760,12 @@ mod tests {
             );
             fixture.database.run(show).await;
             store.vouch(theirs, None, true, now()).await.unwrap();
-            store.take_back_address(theirs).await.unwrap().unwrap();
+            store
+                .take_back_address(theirs, now())
+                .await
+                .unwrap()
+                .unwrap();
+            sign_in_again(&fixture).await;
             invite(store, &by, &new("work@example.com", hash(1))).await;
             let member = full(store, &a.member).await;
 
@@ -2775,7 +3784,7 @@ mod tests {
             };
             let join = {
                 let store = store.clone();
-                async move { store.join(hash(1), &member, None, now()).await.unwrap() }
+                async move { joins(&store, hash(1), &member, None).await.unwrap() }
             };
             let (vouched, joined) = if vouched_first {
                 let vouched = tokio::spawn(vouch);
@@ -2798,9 +3807,21 @@ mod tests {
             };
             holder.execute("ROLLBACK").await.unwrap();
             let vouched = vouched.await.unwrap();
-            assert_eq!(joined.await.unwrap(), Accepted::Joined);
+            let joined = joined.await.unwrap();
+            if vouched_first {
+                // It was not there when they were asked, so they are asked again.
+                assert_eq!(joined, Accepted::Unseen);
+                let member = full(store, &a.member).await;
+                let joins = asked(store, hash(1), &member).await;
+                assert!(addresses(&joins).contains(&theirs));
+                let keeps = ticks(&joins, |one| !matches!(one, Opens::Address { .. }));
+                let joined = store.join(hash(1), &member, &keeps, None, now()).await;
+                assert_eq!(joined, Ok(Accepted::Joined));
+            } else {
+                assert_eq!(joined, Accepted::Joined);
+            }
             assert_eq!(
-                matches!(vouched, Vouched::Now(_)),
+                matches!(vouched, Vouched::Now(..)),
                 vouched_first,
                 "{vouched:?}"
             );
@@ -2827,7 +3848,9 @@ mod tests {
                 .await
                 .unwrap();
             match &done {
-                Vouched::Now(one) => assert_eq!(asked, Ok(Vouched::Would(one.clone()))),
+                Vouched::Now(one, from) => {
+                    assert_eq!(asked, Ok(Vouched::Would(one.clone(), from.clone())));
+                }
                 Vouched::Another => {}
                 other => assert_eq!(asked.as_ref(), Ok(other)),
             }
@@ -2841,7 +3864,7 @@ mod tests {
         assert_eq!(verified(&fixture, "robin@example.com").await, "false false");
         let other = vouch("robin@example.com", Some("org-c")).await;
         assert_eq!(other, Vouched::Nobody);
-        let Vouched::Now(one) = vouch("Robin@example.com", Some("org-b")).await else {
+        let Vouched::Now(one, _) = vouch("Robin@example.com", Some("org-b")).await else {
             panic!("one of them has it now")
         };
         assert_eq!(one.organizations, ["org-b"]);
@@ -2868,33 +3891,43 @@ mod tests {
             .database
             .run(format!("{leave}'{}'", b.organization))
             .await;
-        let another = vouch("robin@example.com", Some("org-a")).await;
-        assert_eq!(another, Vouched::Another);
-        // It is taken back also from them, and then it can be somebody else's.
-        let left = store.take_back_address("ROBIN@example.com").await.unwrap();
-        assert_eq!(left.unwrap().organizations, ["org-b"]);
-        let none = store.take_back_address("robin@example.com").await;
+        // So it goes over, and whose it was is said.
+        let Vouched::Now(one, Some(from)) = vouch("robin@example.com", Some("org-a")).await else {
+            panic!("it goes over")
+        };
+        assert_eq!(
+            (&*one.organizations, &*from.organizations),
+            (&["org-a".to_owned()][..], &["org-b".to_owned()][..])
+        );
+        let theirs = "SELECT string_agg((e.verified_at IS NOT NULL)::text, ' ' ORDER BY m.ended_at)
+            FROM person_emails e JOIN memberships m USING (person_id) WHERE e.address = 'robin@example.com'";
+        assert_eq!(fixture.database.value(theirs).await, "false true");
+        // It is taken back from whoever has it, and then it is nobody's.
+        let left = store
+            .take_back_address("ROBIN@example.com", now())
+            .await
+            .unwrap();
+        assert_eq!(left.unwrap().organizations, ["org-a"]);
+        let none = store.take_back_address("robin@example.com", now()).await;
         assert_eq!(none, Ok(None));
-        let now = vouch("robin@example.com", Some("org-a")).await;
-        assert!(matches!(now, Vouched::Now(_)), "{now:?}");
         // One that only an organization shows of them, since an admin changed it.
         let show = "UPDATE memberships SET address = 'new@example.com'
             WHERE address = 'vega@example.com'";
         fixture.database.run(show).await;
         let shown = vouch("New@example.com", None).await;
-        assert!(matches!(shown, Vouched::Now(_)), "{shown:?}");
+        assert!(matches!(shown, Vouched::Now(..)), "{shown:?}");
         assert_eq!(verified(&fixture, "New@example.com").await, "true");
         assert_eq!(verified(&fixture, "vega@example.com").await, "false");
-        let Vouched::Now(vega) = shown else {
+        let Vouched::Now(vega, None) = shown else {
             panic!("theirs now")
         };
         assert_eq!(
             (vega.shown_by, vega.gave_it),
             (vec!["org-b".to_owned()], false)
         );
-        let log = "SELECT string_agg(actor || organization_id, '') FROM audit_log
+        let log = "SELECT string_agg(actor || organization_id, ' ' ORDER BY id) FROM audit_log
             WHERE kind = 'address_taken_back'";
-        let written = format!("operator{}", b.organization);
+        let written = format!("operator{} operator{}", b.organization, a.organization);
         assert_eq!(fixture.database.value(log).await, written);
     }
 }

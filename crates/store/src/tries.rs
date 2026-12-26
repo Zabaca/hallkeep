@@ -450,7 +450,7 @@ impl Tx<System> {
 impl Store {
     /// The person who signed in where this is tried, as the cookie says that the browser shows. When
     /// the try is about somebody, only if it is about them.
-    async fn known_there(&self, attempt: &Attempt<'_>) -> Result<Option<PersonId>> {
+    pub(crate) async fn known_there(&self, attempt: &Attempt<'_>) -> Result<Option<PersonId>> {
         let Some(cookie) = attempt.session else {
             return Ok(None);
         };
@@ -469,7 +469,7 @@ impl Store {
             let theirs: bool = sqlx::query_scalar(
                 "SELECT EXISTS (SELECT FROM person_emails WHERE person_id = $1
                     AND verified_at IS NOT NULL
-                    AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\"))",
+                    AND address_key = lower($2 COLLATE \"C\"))",
             )
             .bind(whose.as_uuid())
             .bind(address)

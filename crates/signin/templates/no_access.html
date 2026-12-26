@@ -1,12 +1,15 @@
 {% extends "door.html" %}
 {% block script %}{% endblock %}
 {% block title %}{{ app }} does not open{% endblock %}
-{% block question %}{% if why == NoAccess::NotGiven %}You do not have access to {{ app }}{% else if why == NoAccess::AppOff %}{{ app }} is turned off{% else %}{{ app }} asks for another way to sign in{% endif %}{% endblock %}
+{% block question %}{% match why %}{% when NoAccess::NotGiven %}You do not have access to {{ app }}{% when NoAccess::AppOff %}{{ app }} is turned off{% when NoAccess::Next(_, _) %}{{ app }} asks for a little more{% when NoAccess::AnotherProof %}{{ app }} asks for another way to sign in{% endmatch %}{% endblock %}
 {% block note %}If you ask someone for help, give them this number: {{ reference }}.{% endblock %}
 {% block answer %}
-<p class="big">You are signed in as <b>{{ name }}</b>. That worked. {% if why == NoAccess::NotGiven %}{{ app }} is only open to people an admin has chosen.{% else if why == NoAccess::AppOff %}An admin turned {{ app }} off, so it opens for nobody.{% else %}Your organization does not take a sign-in like yours for {{ app }}.{% endif %}</p>
-<div class="stack">
-<a class="b yes" href="{{ frame.issuer }}/apps">Go to my apps</a>
-<form method="post" action="{{ frame.issuer }}/sign-out"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="request" value="{{ request }}"><button class="b">Sign in as someone else</button></form>
+<p class="big">You are signed in as <b>{{ name }}</b>. That worked. {% match why %}{% when NoAccess::NotGiven %}{{ app }} is only open to people an admin has chosen.{% when NoAccess::AppOff %}An admin turned {{ app }} off, so it opens for nobody.{% when NoAccess::Next(next, _) %}{{ app }} also asks for {{ NoAccess::words(next).0 }}.{% when NoAccess::AnotherProof %}Your organization does not take a sign-in like yours for {{ app }}.{% endmatch %}</p>
+{% if let Some(own) = to_show %}<p>{{ app }} will be told no address of yours, because nothing has shown yet that <b class="address">{{ own.address }}</b> is yours. If it lets nobody in without one, look at <a href="{{ frame.issuer }}/ways-in">how you sign in</a>.</p>
+{% endif %}<div class="stack">
+{% if let NoAccess::Next(next, address) = why %}<a class="b yes" href="{{ address }}">{{ NoAccess::words(next).1 }}</a>
+<a class="b" href="{{ frame.issuer }}/apps">Go to my apps</a>
+{% else %}<a class="b yes" href="{{ frame.issuer }}/apps">Go to my apps</a>
+{% endif %}<form method="post" action="{{ frame.issuer }}/sign-out"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="request" value="{{ request }}"><button class="b">Sign in as someone else</button></form>
 </div>
 {% endblock %}

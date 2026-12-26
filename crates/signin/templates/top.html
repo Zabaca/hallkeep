@@ -1,0 +1,4 @@
+<header class="head">
+<a class="mark" href="{{ frame.issuer }}/apps"><svg viewBox="0 0 30 24" aria-hidden="true"><path d="M2 5a4 4 0 0 1 4-4h8v22H6a4 4 0 0 1-4-4z" fill="var(--ink)"/><path d="M16 1h8a4 4 0 0 1 4 4v14a4 4 0 0 1-4 4h-8z" fill="var(--accent)"/></svg><span>{{ frame.place }}</span></a>
+<form method="post" action="{{ frame.issuer }}/sign-out"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b">Sign out</button></form>
+</header>

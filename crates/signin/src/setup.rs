@@ -6,7 +6,7 @@ use std::time::Duration;
 use axum::Extension;
 use axum::extract::State;
 use axum::response::Response;
-use hallkeep_core::{NewInstallation, PersonId, SignedInBy, Try};
+use hallkeep_core::{JustShown, MeansVersion, NewInstallation, PersonId, SignedInBy, Try};
 use hallkeep_keys::{TokenHash, TokenKind};
 use serde::Deserialize;
 use time::OffsetDateTime;
@@ -16,7 +16,7 @@ use webauthn_rs::prelude::RegisterPublicKeyCredential;
 use crate::pages::{Frame, SetupPage, show};
 use crate::problem::{Problem, WrongField};
 use crate::site::{Here, Part};
-use crate::steps::{Answer, Lost, Sent, Step, go};
+use crate::steps::{Answer, Posted, Sent, Step, go};
 use crate::{App, Storage};
 
 /// How long the end of setup waits for the first signing key. With what the database may take before
@@ -70,7 +70,7 @@ pub async fn page<S: Storage>(
 pub async fn page_again<S: Storage>(
     State(app): State<App<S>>,
     Part(link): Part<String>,
-    Lost(here, typed): Lost<Fields>,
+    Posted(here, _, typed): Posted<Fields>,
 ) -> Result<Response, Problem> {
     working(&app, &here, &link).await?;
     show(&SetupPage {
@@ -138,6 +138,9 @@ pub async fn finish<S: Storage>(
         here.site
             .passkeys
             .read_new(&answer.credential, &state, "First passkey".to_owned())?;
+    // Nobody new has lost anything.
+    let version = MeansVersion::default();
+    let by = JustShown::with(SignedInBy::Passkey, version, &passkey.credential_id);
     let new = NewInstallation {
         issuer: here.site.issuer.clone(),
         passkey_domain: here.site.domain.clone(),
@@ -152,7 +155,7 @@ pub async fn finish<S: Storage>(
         return Err(OVER);
     }
     app.set_up.notify_one();
-    let session = here.start_session(&app, person, SignedInBy::Passkey);
+    let session = here.start_session(&app, person, by);
     let session = session.await?.ok();
     // So that the first app they open can sign them in. It is set up without it too.
     let _ = timeout(FIRST_KEY, app.keys.clone().wait_for(Result::is_ok)).await;
@@ -173,7 +176,7 @@ pub fn wrong_title(value: &str) -> Option<&'static str> {
 }
 
 /// Whether it can be an address. Whether it is theirs only a mail to it can show.
-fn wrong_address(value: &str) -> Option<&'static str> {
+pub fn wrong_address(value: &str) -> Option<&'static str> {
     let parts = value.split_once('@');
     let fits = parts
         .is_some_and(|(name, host)| !name.is_empty() && !host.is_empty() && !host.contains('@'));

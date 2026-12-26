@@ -2,22 +2,26 @@
 {% block script %}{% if makes_passkey %}<script src="/assets/{{ frame.assets }}/scripts/passkey.js" defer></script>{% endif %}{% endblock %}
 {% block title %}Join {{ invited.to }}{% endblock %}
 {% block question %}Join {{ invited.to }} as {{ name }}?{% endblock %}
-{% block more %}<p class="lede">This invitation is for <b class="address">{{ invited.address }}</b>. It works until {{ self.until() }}.</p>{% endblock %}
-{% block note %}You have not joined yet. Is the invitation not for you? Close this page.{% endblock %}
+{% block more %}<p class="lede">This invitation is for <b class="address">{{ invited.address }}</b>.{% if code_is_enough %} Whoever reads its mail can get into {{ invited.to }} as you.{% endif %}</p>{% endblock %}
+{% block note %}You have not joined yet. Not for you? Close this page. The invitation works until {{ self.until() }}.{% endblock %}
 {% block answer %}
-<p class="big">You are signed in as <b>{{ name }}</b>. If you join, {{ invited.to }} decides what opens for you there.</p>
-<p>{% if is_theirs %}Its apps will see your address {{ invited.address }}.{% else %}Its apps will see no address until you have shown that <b class="address">{{ invited.address }}</b> is yours. Whoever runs Hallkeep can say that it is.{% endif %}</p>
-{% for address in loses %}<p><b class="address">{{ address }}</b> will not count as your address any more. An organization said that it is yours, and you never gave it yourself.</p>
-{% endfor %}{% if makes_passkey %}<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}" data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/invitation/{{ link }}" data-form="{{ frame.form }}" novalidate>
+{% if is_new %}<p class="note" role="alert"><b>Something here is new</b>You have not joined yet, and nothing was changed. Look at the list again.</p>
+{% endif %}{% if makes_passkey %}<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}" data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/invitation/{{ link }}" data-form="{{ frame.form }}" novalidate>
 <input type="hidden" name="form" value="{{ frame.form }}">
 <input type="hidden" name="session" value="{{ session }}">
-<p>{{ invited.to }} lets people in with a passkey only, and you have none yet.</p>
-{% include "trouble.html" %}
+<p>{{ invited.to }} lets people in with a passkey, and you have none yet.</p>
+{% if is_elsewhere %}<p class="hint">On your other devices you sign in again.</p>
+{% endif %}{% include "trouble.html" %}
 <button class="b yes key">{% include "key.html" %}<span>Make a passkey and join<small>Your fingerprint, face or screen lock</small></span></button>
 </form>
-{% else %}<div class="stack">
-<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/join"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="session" value="{{ session }}"><button class="b yes">{% if signs_in_first %}Sign in again to join{% else %}Join as {{ name }}{% endif %}</button></form>
-</div>
+{% else %}<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/join"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="session" value="{{ session }}">
+{% if !asks.is_empty() %}<fieldset class="f choice asked">
+<legend>What of this is yours?</legend>
+<p class="hint">Each of these gets somebody in as you. What you do not tick stops working.{% if keeps_passkey %} The passkey you just used stays.{% endif %}</p>
+{% for row in &asks %}<input type="hidden" name="asked-{{ row.key }}" value="yes"><label><input type="checkbox" name="mine-{{ row.key }}" value="yes"{% if row.is_ticked %} checked{% endif %}><span><b class="address">{{ row.what }}</b><small>{{ row.more }}</small></span></label>
+{% endfor %}</fieldset>
+{% endif %}{% if is_elsewhere %}<p class="hint">On your other devices you sign in again.</p>
+{% endif %}<div class="stack"><button class="b yes">{% if signs_in_first %}Sign in again to join{% else %}Join as {{ name }}{% endif %}</button></div></form>
 {% endif %}<details class="other">
 <summary>I am not {{ name }}</summary>
 <div class="stack">

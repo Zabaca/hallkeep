@@ -4,13 +4,14 @@
 //! against them (ADR 0007). So the limits on time are the organizations' too: the same session can
 //! be good for one of a person's organizations and too old for another.
 
-use std::collections::BTreeSet;
 use std::future::Future;
 
 use serde::{Deserialize, Serialize};
 use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
 
-use crate::{Missing, OrganizationId, PersonId, Rules, SessionId, SignInRefusal, Storage};
+use crate::means::asked_of_own;
+use crate::{Has, Missing, OrganizationId, PersonId, Rules, SessionId, SignInRefusal, Storage};
 
 /// A way to sign in, as an organization's rules name it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -50,6 +51,59 @@ pub enum Proven {
     SecondStep(SecondStep),
 }
 
+/// How many times something that a person signs in with was taken away or replaced. It is read in the same
+/// look as whatever they show is held against, and it goes up behind the lock that a session begins behind:
+/// if it has, what they showed may be what is gone. Adding something leaves it as it is.
+///
+/// Zero is for somebody new. Where nobody read it, it turns away everybody who ever lost something.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MeansVersion(i64);
+
+impl MeansVersion {
+    /// As the store has it.
+    pub fn from_i64(version: i64) -> Self {
+        Self(version)
+    }
+
+    pub fn as_i64(self) -> i64 {
+        self.0
+    }
+}
+
+/// What somebody has just shown. A plain way to sign in, or a [`Proven`], is one that names no passkey and
+/// was shown by somebody new.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JustShown<T> {
+    pub what: T,
+    pub version: MeansVersion,
+    /// The id by which their device knows the passkey.
+    pub passkey: Option<Vec<u8>>,
+}
+
+impl<T> From<T> for JustShown<T> {
+    fn from(what: T) -> Self {
+        Self::new(what, MeansVersion::default())
+    }
+}
+
+impl<T> JustShown<T> {
+    pub fn new(what: T, version: MeansVersion) -> Self {
+        Self {
+            what,
+            version,
+            passkey: None,
+        }
+    }
+
+    pub fn with(what: T, version: MeansVersion, passkey: &[u8]) -> Self {
+        Self {
+            what,
+            version,
+            passkey: Some(passkey.to_vec()),
+        }
+    }
+}
+
 impl Proven {
     /// What it is called where an app or an admin is told how somebody signed in.
     pub fn name(&self) -> &'static str {
@@ -76,6 +130,18 @@ impl Session {
     pub fn tells_of(&self, organization: OrganizationId) -> bool {
         signed_in_for(&self.proofs, organization)
     }
+
+    /// Whether they signed in by some means of their own. Whoever came through the outside login of an
+    /// organization alone is not told what this person has, nor asked for it.
+    pub fn has_own_sign_in(&self) -> bool {
+        own_sign_in(&self.proofs)
+    }
+}
+
+/// Whether one of these is a sign-in by some means of the person's own, however long ago.
+fn own_sign_in(proofs: &[ProofRow]) -> bool {
+    let mut proofs = proofs.iter();
+    proofs.any(|proof| proof.is_sign_in() && proof.proven.is_own())
 }
 
 /// Whether one of these is a sign-in, however long ago, that says something to this organization.
@@ -100,11 +166,14 @@ pub trait Sessions: Storage {
     /// Starts a session for someone who has just signed in. Refused when the person is disabled, or
     /// came through the outside login of an organization they do not belong to.
     ///
+    /// It is refused too when something that they sign in with was taken away or replaced since what they
+    /// showed was looked at: it may be what they showed. See [`MeansVersion`].
+    ///
     /// For a browser that had no session. See [`Sessions::start_session_after`].
     fn start_session(
         &self,
         person: PersonId,
-        by: SignedInBy,
+        by: impl Into<JustShown<SignedInBy>> + Send,
         cookie_hash: [u8; 32],
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Result<SessionId, SignInRefusal>, Self::Error>> + Send;
@@ -118,7 +187,7 @@ pub trait Sessions: Storage {
         &self,
         before: [u8; 32],
         person: PersonId,
-        by: SignedInBy,
+        by: impl Into<JustShown<SignedInBy>> + Send,
         cookie_hash: [u8; 32],
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Result<SessionId, SignInRefusal>, Self::Error>> + Send;
@@ -127,12 +196,13 @@ pub trait Sessions: Storage {
     /// the old one is over, or was replaced a moment ago, or the proof is the outside login of an
     /// organization they left: then they sign in from the start.
     ///
-    /// `person` is whom the check was about. It is refused when the session is someone else's.
+    /// `person` is whom the check was about. It is refused when the session is someone else's, and when
+    /// something was taken away as in [`Sessions::start_session`].
     fn step_up(
         &self,
         person: PersonId,
         session: SessionId,
-        proven: Proven,
+        proven: impl Into<JustShown<Proven>> + Send,
         cookie_hash: [u8; 32],
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Option<SessionId>, Self::Error>> + Send;
@@ -194,6 +264,8 @@ pub struct SeenRow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProofRow {
     pub proven: Proven,
+    /// Which passkey it was. None for anything else, and where that is not known.
+    pub passkey: Option<Uuid>,
     pub at: OffsetDateTime,
     /// The longest the person was away between the proof and the beginning of this session, which
     /// can have replaced the one it was proven in.
@@ -385,8 +457,7 @@ impl SessionRow {
 
     /// Whether they signed in by some means of their own, however long ago.
     pub(crate) fn has_own_sign_in(&self) -> bool {
-        let mut proofs = self.proofs.iter();
-        proofs.any(|proof| proof.is_sign_in() && proof.proven.is_own())
+        own_sign_in(&self.proofs)
     }
 
     /// Whether they signed in, however long ago, in a way that says something to this organization.
@@ -399,28 +470,34 @@ impl SessionRow {
     /// no means of theirs opens it. When none is left, the usual rules are. The usual also stands in
     /// for a single rule that nobody can meet, or one organization's mistake would keep a person from
     /// taking a stolen passkey away.
+    ///
+    /// Someone who set up a second step is asked for it whatever the rules say. And where they have
+    /// nothing that an organization takes, two things of theirs are enough to set that up: see
+    /// [`Has::two_of_theirs`]. Not where its rules cannot be read, since nobody knows what it takes.
     pub(crate) fn fully_signed_in(
         &self,
         belongs_to: &[RulesRow],
+        has: &Has,
         now: OffsetDateTime,
     ) -> Result<OffsetDateTime, Missing> {
         if !self.has_own_sign_in() {
             return Err(Missing::AnotherWay);
         }
-        let only_outside = BTreeSet::from([Method::OutsideLogin]);
-        let mut asked: Vec<_> = belongs_to
-            .iter()
-            .filter(|row| row.rules.methods != only_outside)
-            .map(|row| (Some(row.organization), row.rules.or_usual()))
-            .collect();
-        if asked.is_empty() {
-            asked.push((None, Rules::default()));
-        }
         let mut since = now;
-        for (organization, rules) in &asked {
-            let fresh = self.fresh(*organization, rules, now);
-            let fresh = fresh.into_iter().cloned().collect();
-            since = since.min(counted(fresh, Proven::is_own, rules)?.since);
+        for (organization, asked) in asked_of_own(belongs_to) {
+            let rules = Rules {
+                second_step: asked.second_step || has.second_step,
+                unread: false,
+                ..asked
+            };
+            let fresh = self.fresh(organization, &rules, now);
+            let fresh: Vec<_> = fresh.into_iter().cloned().collect();
+            let shown = match counted(fresh.clone(), Proven::is_own, &rules) {
+                Ok(counted) => counted.since,
+                Err(missing) if asked.unread || has.can_meet(&rules) => return Err(missing),
+                Err(missing) => has.two_of_theirs(&fresh, now).ok_or(missing)?,
+            };
+            since = since.min(shown);
         }
         Ok(since)
     }
@@ -443,7 +520,7 @@ impl SessionRow {
     /// An outside login of an organization they have left stays behind.
     pub fn stepped_up(
         &self,
-        proven: Proven,
+        new: ProofRow,
         belongs_to: &[RulesRow],
         now: OffsetDateTime,
     ) -> Vec<ProofRow> {
@@ -461,15 +538,16 @@ impl SessionRow {
         let mut proofs: Vec<_> = self
             .proofs
             .iter()
-            .filter(|proof| proof.proven != proven && proof.proven.counts_in(belongs_to))
+            .filter(|proof| proof.proven != new.proven && proof.proven.counts_in(belongs_to))
             .map(|proof| ProofRow {
                 proven: proof.proven,
+                passkey: proof.passkey,
                 at: proof.at,
                 idle: proof.idle.max(idle),
                 idle_by: idle_by(proof),
             })
             .collect();
-        proofs.push(ProofRow::new(proven, now));
+        proofs.push(new);
         proofs
     }
 }
@@ -561,6 +639,7 @@ impl ProofRow {
     pub fn new(proven: Proven, now: OffsetDateTime) -> Self {
         Self {
             proven,
+            passkey: None,
             at: now,
             idle: Duration::ZERO,
             idle_by: Vec::new(),
@@ -610,6 +689,16 @@ mod tests {
     const PASSWORD: Proven = Proven::SignIn(SignedInBy::Password);
     const EMAIL_CODE: Proven = Proven::SignIn(SignedInBy::EmailCode);
     const TOTP: Proven = Proven::SecondStep(SecondStep::Totp);
+    /// Whoever has these can meet any rule that a person's own means can.
+    const ALL: Has = Has {
+        passkeys: 1,
+        password_since: Some(datetime!(2027-01-01 12:00 UTC)),
+        second_step: false,
+        recovery_codes: 0,
+        address: true,
+        gets_codes: true,
+        to_show: false,
+    };
 
     #[test]
     fn what_was_proven_is_told_by_its_name() {
@@ -893,7 +982,7 @@ mod tests {
                 .is_ok();
             let alone = std::slice::from_ref(row);
             assert_eq!(session.is_open(alone, NOW), enough);
-            assert_eq!(session.fully_signed_in(alone, NOW).is_ok(), enough);
+            assert_eq!(session.fully_signed_in(alone, &ALL, NOW).is_ok(), enough);
             enough
         };
         // An hour since Hallkeep's own page, and at work until now.
@@ -903,14 +992,17 @@ mod tests {
         assert!(is_enough(&session, &at_work) && !is_enough(&session, &elsewhere));
         let both = [at_work.clone(), elsewhere.clone()];
         assert!(session.is_open(&both, NOW));
-        assert_eq!(session.fully_signed_in(&both, NOW), Err(Missing::SignIn));
+        assert_eq!(
+            session.fully_signed_in(&both, &ALL, NOW),
+            Err(Missing::SignIn)
+        );
         // A new session, and one after that, take along what each of them knows. What is proven now is new
         // to both.
         let next = |session: &SessionRow, proven, belongs_to: &[RulesRow]| SessionRow {
             last_seen_at: NOW,
             idle: Duration::ZERO,
             seen_in: Vec::new(),
-            proofs: session.stepped_up(proven, belongs_to, NOW),
+            proofs: session.stepped_up(ProofRow::new(proven, NOW), belongs_to, NOW),
             ..session.clone()
         };
         let once = next(&session, TOTP, &both);
@@ -949,7 +1041,7 @@ mod tests {
         };
         let before = NOW - HOUR;
         assert_eq!(
-            old.stepped_up(TOTP, &[], NOW),
+            old.stepped_up(ProofRow::new(TOTP, NOW), &[], NOW),
             [
                 proof(PASSKEY, before, 3 * HOUR),
                 proof(PASSWORD, before, 5 * HOUR),
@@ -959,7 +1051,7 @@ mod tests {
         // Being away until this moment counts too, and the same proof takes the place of the old.
         old.last_seen_at = NOW - 4 * HOUR;
         assert_eq!(
-            old.stepped_up(PASSWORD, &[], NOW),
+            old.stepped_up(ProofRow::new(PASSWORD, NOW), &[], NOW),
             [
                 proof(PASSKEY, before, 4 * HOUR),
                 proof(PASSWORD, NOW, Duration::ZERO),
@@ -977,9 +1069,14 @@ mod tests {
         assert!(session.is_open(&both, NOW));
         assert!(!session.is_open(stayed_only, NOW));
         assert!(!session.is_open(&[], NOW));
-        assert_eq!(session.stepped_up(TOTP, &both, NOW).len(), 2);
         assert_eq!(
-            session.stepped_up(TOTP, stayed_only, NOW),
+            session
+                .stepped_up(ProofRow::new(TOTP, NOW), &both, NOW)
+                .len(),
+            2
+        );
+        assert_eq!(
+            session.stepped_up(ProofRow::new(TOTP, NOW), stayed_only, NOW),
             [ProofRow::new(TOTP, NOW)]
         );
     }
@@ -1139,17 +1236,127 @@ mod tests {
             ),
         ] {
             let belongs_to: Vec<_> = rules.into_iter().map(belongs_to).collect();
-            let answer = session(&proven).fully_signed_in(&belongs_to, NOW);
+            let answer = session(&proven).fully_signed_in(&belongs_to, &ALL, NOW);
             assert_eq!(answer.err(), expected, "{proven:?} for {belongs_to:?}");
         }
         // The oldest that was needed counts.
         let mut both = session(&[PASSWORD, PASSKEY]);
         both.proofs[1].at = NOW;
         let [usual, alone] = [usual(), alone()].map(belongs_to);
-        let since = both.fully_signed_in(std::slice::from_ref(&usual), NOW);
+        let since = both.fully_signed_in(std::slice::from_ref(&usual), &ALL, NOW);
         assert_eq!(since, Ok(NOW));
-        let since = both.fully_signed_in(&[usual, alone], NOW);
+        let since = both.fully_signed_in(&[usual, alone], &ALL, NOW);
         assert_eq!(since, Ok(NOW - HOUR));
+    }
+
+    /// A stricter organization wants what they do not have, and they are to set it up.
+    #[test]
+    fn who_has_nothing_that_is_taken_shows_two_things() {
+        use Method::*;
+        let one_step = rules(&[Password, EmailCode], false);
+        let passkeys = rules(&[Passkey], true);
+        let passwords = rules(&[Password], true);
+        let password = Has { passkeys: 0, ..ALL };
+        let with_step = Has {
+            second_step: true,
+            ..password
+        };
+        let passkey = Has {
+            password_since: None,
+            ..ALL
+        };
+        let just_set = Has {
+            password_since: Some(NOW - 14 * Duration::MINUTE),
+            ..password
+        };
+        let ask = |methods: &[Method]| Some(Missing::Method(methods.iter().copied().collect()));
+        let step = Some(Missing::SecondStep);
+        for (proven, has, rules, expected) in [
+            // A password where a passkey is asked for.
+            (
+                vec![PASSWORD],
+                password,
+                vec![&one_step, &passkeys],
+                ask(&[Passkey]),
+            ),
+            (
+                vec![EMAIL_CODE],
+                password,
+                vec![&one_step, &passkeys],
+                ask(&[Passkey]),
+            ),
+            (
+                vec![PASSWORD, EMAIL_CODE],
+                password,
+                vec![&one_step, &passkeys],
+                None,
+            ),
+            (
+                vec![PASSWORD, TOTP],
+                with_step,
+                vec![&one_step, &passkeys],
+                None,
+            ),
+            // A second step where they have none.
+            (vec![PASSWORD], password, vec![&passwords], step.clone()),
+            (vec![PASSWORD, EMAIL_CODE], password, vec![&passwords], None),
+            // And a passkey where a password is asked for.
+            (vec![PASSKEY], passkey, vec![&passwords], None),
+            (
+                vec![EMAIL_CODE],
+                passkey,
+                vec![&passwords],
+                ask(&[Password]),
+            ),
+            // What they have, they show.
+            (
+                vec![PASSWORD, EMAIL_CODE],
+                ALL,
+                vec![&passkeys],
+                ask(&[Passkey]),
+            ),
+            (vec![PASSWORD], with_step, vec![&one_step], step.clone()),
+            (
+                vec![PASSWORD, EMAIL_CODE],
+                with_step,
+                vec![&one_step, &passkeys],
+                step,
+            ),
+            (vec![PASSKEY], with_step, vec![], None),
+            // Nobody knows what these take.
+            (
+                vec![PASSWORD, TOTP],
+                with_step,
+                vec![&Rules::unreadable()],
+                ask(&[Passkey]),
+            ),
+            (
+                vec![TOTP],
+                with_step,
+                vec![&passkeys],
+                Some(Missing::AnotherWay),
+            ),
+        ] {
+            let rules = rules.into_iter().cloned();
+            let belongs_to: Vec<_> = rules.map(belongs_to).collect();
+            let answer = session(&proven).fully_signed_in(&belongs_to, &has, NOW);
+            assert_eq!(answer.err(), expected, "{proven:?} {has:?} {belongs_to:?}");
+        }
+        let mut known = session(&[PASSWORD]);
+        known.proofs[0].at = NOW - 14 * Duration::MINUTE;
+        let theirs = [belongs_to(passkeys.clone())];
+        let shown = known.fully_signed_in(&theirs, &just_set, NOW);
+        assert_eq!(shown, Ok(known.proofs[0].at));
+        // Not with what is too old for that organization.
+        let mut old = session(&[PASSWORD, EMAIL_CODE]);
+        old.proofs[0].at = NOW - 8 * 24 * HOUR;
+        let refused = old.fully_signed_in(&theirs, &password, NOW);
+        assert_eq!(refused, Err(Missing::Method(passkeys.methods)));
+        for proof in &mut old.proofs {
+            proof.at = NOW - 8 * 24 * HOUR;
+        }
+        let refused = old.fully_signed_in(&[belongs_to(passwords)], &password, NOW);
+        assert_eq!(refused, Err(Missing::SignIn));
     }
 
     #[test]

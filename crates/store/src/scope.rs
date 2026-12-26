@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use hallkeep_core::{
-    Acting, Actor, Event, NotAllowed, OrganizationId, PersonId, PlanFailure, SessionId, Word,
+    Acting, Actor, Event, Has, NotAllowed, OrganizationId, PersonId, PlanFailure, SessionId, Word,
 };
 use sqlx::postgres::PgArguments;
 use sqlx::query::QueryScalar;
@@ -21,6 +21,7 @@ use tokio::time::{Instant, sleep, timeout_at};
 use uuid::Uuid;
 
 use crate::error::{Error, Result};
+use crate::means::has;
 use crate::sessions::{not_disabled, still_open};
 use crate::setup::PATIENCE;
 use crate::turns::{Caller, Turn, Turns};
@@ -248,6 +249,8 @@ pub struct Tx<S> {
     by: Option<(PersonId, Option<SessionId>)>,
     /// On what word it is made, for every entry of the audit log that it writes.
     pub(crate) word: Word,
+    /// As in [`Store`].
+    pub(crate) sends_mail: bool,
     /// What a plan did so far. It is written down in the end: see [`Tx::record`].
     pub(crate) entries: Vec<(Actor, Event)>,
 }
@@ -301,6 +304,7 @@ impl<S> Tx<S> {
             open: self.open,
             by: self.by,
             word: self.word,
+            sends_mail: self.sends_mail,
             entries: self.entries,
         }
     }
@@ -314,6 +318,7 @@ impl<S> Tx<S> {
             open: self.open,
             by: self.by,
             word: self.word,
+            sends_mail: self.sends_mail,
             entries: self.entries,
         })
     }
@@ -381,6 +386,12 @@ impl Tx<InOrganization> {
         self.by = Some((person, session));
     }
 
+    /// The person whose word this change is made on: whoever is there, or made the key that acts. None for
+    /// the machine itself.
+    pub(crate) fn on_the_word_of(&self) -> Option<PersonId> {
+        self.by.map(|(person, _)| person)
+    }
+
     /// [`Tx::confirm`] for what is about to end sign-ins to apps, which can be those of whoever makes
     /// this change. Signing out takes the person first and then their sign-ins, and so does this.
     pub(crate) async fn confirm_before_ends(&mut self) -> Result<()> {
@@ -406,6 +417,19 @@ impl Tx<InOrganization> {
 }
 
 impl Tx<InOrganization> {
+    /// What somebody has to sign in with, asked in their own scope as in [`Tx::ask_as`]. An organization
+    /// may not see it, so it shows in nothing but what is decided by it.
+    pub(crate) async fn has_as(&mut self, id: PersonId) -> Result<Has> {
+        let there: Settings = AsPerson(id).into();
+        let back: Settings = self.scope.into();
+        self.inner.execute(AssertSqlSafe(there.sql())).await?;
+        let found = has(&mut self.inner, id, self.sends_mail).await;
+        let returned = self.inner.execute(AssertSqlSafe(back.sql())).await;
+        let found = found?;
+        returned?;
+        Ok(found)
+    }
+
     /// Which of these people are not disabled, asked in the scope of each and in one trip.
     pub(crate) async fn enabled(
         &mut self,
@@ -763,6 +787,7 @@ impl Store {
             open: Open::new(&self.open),
             by: None,
             word: Word::default(),
+            sends_mail: self.sends_mail,
             entries: Vec::new(),
         })
     }
