@@ -414,7 +414,8 @@ test("what is copied as a file, planned again, changes nothing", async ({
   await ask(page, hallkeep, "PATCH", there, { enabled: false });
 
   await page.goto(`${home}/apps?open=app.${made.id}`);
-  await page.getByRole("button", { name: "Copy as…" }).last().click();
+  // The one of this app, which is there once all that is in it has been read.
+  await beside(page).getByRole("button", { name: "Copy as…" }).click();
   const file = await copy(page, "file");
   const path = test.info().outputPath("hallkeep.toml");
   await writeFile(path, file);
