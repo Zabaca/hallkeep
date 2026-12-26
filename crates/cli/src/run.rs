@@ -155,6 +155,10 @@ pub(crate) fn notes(answer: &Value) -> String {
                 "If it is lost, make a new one with \"hallkeep invitation send-again {}\".",
                 text(answer, "/id")
             ),
+            "link_not_handed" => format!(
+                "Tell a person. Or ask for the link with \"hallkeep invitation send-again {} --hand-me-the-link\", which waits until a person allows it. With a mail server it goes out by itself.",
+                text(answer, "/id")
+            ),
             "link_is_sent" => format!(
                 "\"hallkeep invitation show {}\" says whether the mail server took it.",
                 text(answer, "/id")
@@ -912,6 +916,7 @@ async fn key<M: Args>(server: &Server, command: &KeyCommand<M>) -> Done {
                     [
                         text(key, "/agent/name"),
                         text(key, "/role"),
+                        does(key),
                         text(key, "/state"),
                         time(key, "/expires_at"),
                         used.filter(|used| !used.is_empty())
@@ -923,6 +928,7 @@ async fn key<M: Args>(server: &Server, command: &KeyCommand<M>) -> Done {
                 let headings = [
                     "AGENT",
                     "ROLE",
+                    "DOES",
                     "STATE",
                     "UNTIL",
                     "LAST USED",
@@ -931,6 +937,11 @@ async fn key<M: Args>(server: &Server, command: &KeyCommand<M>) -> Done {
                 ];
                 table(headings, rows.collect())
             }))
+        }
+        KeyCommand::Renew { id, once } => {
+            let once = once.idempotency_key.as_deref();
+            let ask = Ask::post(&["keys", named(id)?, "renew"], json!({}));
+            Ok(Said::new(server.ask(ask.once(once)).await?, new_key))
         }
         KeyCommand::End { id } => {
             let key = server.ask(Ask::delete(&["keys", named(id)?])).await?;
@@ -944,8 +955,30 @@ async fn key<M: Args>(server: &Server, command: &KeyCommand<M>) -> Done {
     }
 }
 
+/// What a key does now, beside what its agent's role would let it.
+pub(crate) fn does(key: &Value) -> String {
+    let role = text(key, "/does");
+    if role.is_empty() {
+        return "nothing".to_owned();
+    }
+    let apps = items(key, "/apps");
+    if key.get("apps").is_some_and(Value::is_array) {
+        let names: Vec<_> = apps.iter().map(|app| text(app, "/name")).collect();
+        let names = if names.is_empty() {
+            "no app".to_owned()
+        } else {
+            names.join(", ")
+        };
+        return format!("{role} of {names}");
+    }
+    if flag(key, "/read_only") {
+        return format!("{role}, reads only");
+    }
+    role
+}
+
 /// Who made a key.
-fn maker(key: &Value) -> String {
+pub(crate) fn maker(key: &Value) -> String {
     whoever(key, "/made_by")
 }
 
@@ -964,24 +997,39 @@ async fn create_key<M: Args>(server: &Server, new: &KeyToCreate<M>) -> Done {
         body.extend(new.role.iter().map(|role| ("role".to_owned(), json!(role))));
         let days = new.days.iter();
         body.extend(days.map(|days| ("expires_in_days".to_owned(), json!(days))));
+        if new.read_only {
+            body.insert("read_only".to_owned(), json!(true));
+        }
+        if !new.apps.is_empty() {
+            body.insert("apps".to_owned(), json!(new.apps));
+        }
     }
     let once = new.once.idempotency_key.as_deref();
     let key = server.ask(Ask::post(&["keys"], body).once(once)).await?;
-    Ok(Said::new(key, |key| {
-        let secret = text(key, "/secret");
-        let key_or_not = if secret.is_empty() {
-            String::new()
-        } else {
-            format!("\n\n  {secret}")
-        };
-        format!(
-            "A key for the agent {}, with the role {}. It works until {}.{key_or_not}{}",
-            text(key, "/agent/name"),
-            text(key, "/role"),
-            time(key, "/expires_at"),
-            notes(key)
-        )
-    }))
+    Ok(Said::new(key, new_key))
+}
+
+fn new_key(key: &Value) -> String {
+    let secret = text(key, "/secret");
+    let key_or_not = if secret.is_empty() {
+        String::new()
+    } else {
+        format!("\n\n  {secret}")
+    };
+    let narrower = if flag(key, "/read_only") {
+        " It only reads.".to_owned()
+    } else if key.get("apps").is_some_and(Value::is_array) {
+        format!(" It acts as {}.", does(key))
+    } else {
+        String::new()
+    };
+    format!(
+        "A key for the agent {}, with the role {}.{narrower} It works until {}.{key_or_not}{}",
+        text(key, "/agent/name"),
+        text(key, "/role"),
+        time(key, "/expires_at"),
+        notes(key)
+    )
 }
 
 async fn audit(server: &Server, filter: &AuditFilter) -> Done {

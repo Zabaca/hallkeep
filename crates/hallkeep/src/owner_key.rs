@@ -32,6 +32,8 @@ pub async fn create(
     let key = NewKey {
         agent: agent.to_owned(),
         role: Some(Role::Owner),
+        read_only: false,
+        apps: None,
         expires_at: now + Duration::days(days.into()),
         may_end_sooner: false,
         hash: *secret.hash().as_bytes(),
@@ -68,7 +70,8 @@ pub async fn create(
 It is never shown again. The audit log says that it was made at the machine.
 
 Set HALLKEEP_KEY to it and HALLKEEP_SERVER to the server's address, and \"hallkeep whoami\" tries them.
-An agent that needs less gets a key of its own with \"hallkeep key create NAME --role admin\".",
+An agent that needs less gets a key of its own with \"hallkeep key create NAME --role admin\", which
+a person has to allow, or with --read-only, which needs nobody.",
         title = organization.title,
         day = until.get(..10).unwrap_or(&until),
         secret = secret.expose(),

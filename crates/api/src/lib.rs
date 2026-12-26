@@ -49,8 +49,11 @@ mod plans;
 mod problem;
 mod route;
 mod rules;
+mod secrets;
+mod settings;
 mod shown;
 
+pub use approvals::Approver;
 pub use description::description;
 pub use problem::{Code, Fault, Problem};
 pub use route::Route;
@@ -167,18 +170,40 @@ fn names() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
     .flatten()
 }
 
-/// Everything under `/api`.
-pub fn routes<S: Storage>(storage: S, ring: Arc<KeyRing>, post: Arc<dyn Postbox>) -> Router {
-    let app = Arc::new(App {
-        storage,
-        ring,
-        post,
-        tests: Arc::default(),
-        issuer: OnceLock::new(),
-        callers: limits::Callers::default(),
-        exports: Arc::default(),
-        desks: Arc::default(),
-    });
+/// The API. Its routes and whoever makes what a person allowed share what they hold.
+pub struct Api<S> {
+    app: Arc<App<S>>,
+    table: Vec<Arc<Route<S>>>,
+}
+
+impl<S: Storage> Api<S> {
+    pub fn new(storage: S, ring: Arc<KeyRing>, post: Arc<dyn Postbox>) -> Self {
+        Self {
+            app: Arc::new(App {
+                storage,
+                ring,
+                post,
+                tests: Arc::default(),
+                issuer: OnceLock::new(),
+                callers: limits::Callers::default(),
+                exports: Arc::default(),
+                desks: Arc::default(),
+            }),
+            table: table().into_iter().map(Arc::new).collect(),
+        }
+    }
+
+    pub fn approver(&self) -> Approver<S> {
+        Approver::new(self.app.clone(), &self.table)
+    }
+
+    /// Everything under `/api`.
+    pub fn routes(&self) -> Router {
+        mounted(&self.app, &self.table)
+    }
+}
+
+fn mounted<S: Storage>(app: &Arc<App<S>>, table: &[Arc<Route<S>>]) -> Router {
     let description: Arc<str> = description::description::<S>().to_string().into();
     let mut router = Router::new().route(
         "/openapi.json",
@@ -189,10 +214,10 @@ pub fn routes<S: Storage>(storage: S, ring: Arc<KeyRing>, post: Arc<dyn Postbox>
             )
         }),
     );
-    for route in table::<S>() {
+    for route in table {
         let path = route.whole_path();
         let path = path.trim_start_matches("/api");
-        router = router.route(path, serve(route, app.clone()));
+        router = router.route(path, serve(route.clone(), app.clone()));
     }
     let router = router
         .method_not_allowed_fallback(async || {
@@ -211,10 +236,9 @@ pub fn routes<S: Storage>(storage: S, ring: Arc<KeyRing>, post: Arc<dyn Postbox>
         .layer(from_fn(dress))
 }
 
-fn serve<S: Storage>(route: Route<S>, app: Arc<App<S>>) -> MethodRouter {
+fn serve<S: Storage>(route: Arc<Route<S>>, app: Arc<App<S>>) -> MethodRouter {
     // Every method that is used here has a filter, and `every_route_is_served` calls them all.
     let method = MethodFilter::try_from(route.method.clone()).unwrap_or(MethodFilter::GET);
-    let route = Arc::new(route);
     on(method, move |request: Request| {
         route.clone().answer(app.clone(), request)
     })

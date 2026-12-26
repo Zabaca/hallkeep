@@ -36,8 +36,8 @@ pub enum People {
 /// What is done to a person, beside the rest of `PersonCommand`.
 #[derive(Subcommand)]
 pub enum Membership {
-    /// Invite somebody by a link, which works once and for seven days. It is sent to them, or printed
-    /// once when Hallkeep has no mail server.
+    /// Invite somebody by a link, which works once and for seven days. It is sent to them when there is a
+    /// mail server.
     Invite {
         /// Their email address
         address: String,
@@ -51,9 +51,13 @@ pub enum Membership {
         /// A group they come into: its short name or id. Repeat it for more
         #[arg(long = "group", value_name = "GROUP")]
         groups: Vec<String>,
-        /// Send no letter, and print the link for you to pass on
+        /// Send no letter. A person passes the link on
         #[arg(long)]
         by_hand: bool,
+        /// Print the link for you to pass on. Whoever has it can join, so this waits until a person allows
+        /// it
+        #[arg(long)]
+        hand_me_the_link: bool,
         #[command(flatten)]
         once: Once,
     },
@@ -96,9 +100,13 @@ pub enum InvitationCommand {
     SendAgain {
         /// Its id, or the email address it is for
         invitation: String,
-        /// Send no letter, and print the link for you to pass on
+        /// Send no letter. A person passes the link on
         #[arg(long)]
         by_hand: bool,
+        /// Print the link for you to pass on. Whoever has it can join, so this waits until a person allows
+        /// it
+        #[arg(long)]
+        hand_me_the_link: bool,
     },
     /// End one, so that its link stops working.
     End {
@@ -172,6 +180,7 @@ pub(crate) async fn membership(server: &Server, command: &Membership) -> Done {
             role,
             groups,
             by_hand,
+            hand_me_the_link,
             once,
         } => {
             let body = [
@@ -180,6 +189,7 @@ pub(crate) async fn membership(server: &Server, command: &Membership) -> Done {
                 ("role", given(role)),
                 ("groups", (!groups.is_empty()).then(|| json!(groups))),
                 ("send", by_hand.then_some(json!(false))),
+                ("hand_me_the_link", hand_me_the_link.then_some(json!(true))),
             ];
             let ask = Ask::post(&["invitations"], some_of(body, "")?);
             let ask = ask.once(once.idempotency_key.as_deref());
@@ -294,12 +304,13 @@ async fn invitation(server: &Server, command: &InvitationCommand) -> Done {
         InvitationCommand::SendAgain {
             invitation,
             by_hand,
+            hand_me_the_link,
         } => {
             let id = invitation_id(server, invitation).await?;
-            let body = if *by_hand {
-                json!({ "send": false })
-            } else {
-                json!({})
+            let body = match (by_hand, hand_me_the_link) {
+                (_, true) => json!({ "hand_me_the_link": true }),
+                (true, false) => json!({ "send": false }),
+                (false, false) => json!({}),
             };
             let ask = Ask::post(&["invitations", &id, "send-again"], body);
             Ok(Said::new(server.ask(ask).await?, invited))

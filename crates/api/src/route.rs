@@ -15,8 +15,8 @@ use axum::extract::{Path, Request};
 use axum::http::request::Parts;
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use hallkeep_core::{Acting, Once, Page, Permission, Postbox, Ref, Thing, Words};
-use hallkeep_keys::KeyRing;
+use hallkeep_core::{Acting, Actor, Once, Page, Permission, Postbox, Ref, Thing, Words};
+use hallkeep_keys::{KeyRing, TokenKind};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
@@ -31,6 +31,7 @@ use crate::fields::{Fields, Read, shortened, unknown_field, wrong};
 use crate::log::Exports;
 use crate::mail::Tests;
 use crate::problem::{Code, Fault, MOST_FAULTS, Problem};
+use crate::secrets::Secrets;
 use crate::{App, Storage, approvals, json, me, plans, rules};
 
 /// Under the server's own limit, so that whoever waits is told in the form they can read.
@@ -231,6 +232,12 @@ impl<S: Storage> Route<S> {
         }
     }
 
+    /// Whether a person may have to allow it when an agent asks: every change, because which is risky is
+    /// judged by what it does. A file is only planned at a desk.
+    pub fn can_wait(&self) -> bool {
+        self.method != Method::GET && !self.at_a_desk
+    }
+
     /// The permission it needs. None only for `/me`.
     pub fn needs(&self) -> Option<Permission> {
         match self.does {
@@ -319,6 +326,18 @@ impl<S: Storage> Route<S> {
         }
         let once = self.once(&parts, names, &body)?;
         let version = self.version(&parts)?;
+        let asks = matches!(by.actor(), Actor::Agent(_)) && self.can_wait();
+        let request = asks.then(|| approvals::Request {
+            route: self.id.to_owned(),
+            names: names.clone(),
+            query: query.clone(),
+            body: body.clone(),
+            once: once.clone(),
+            version,
+            asked_at: now,
+            secret: None,
+        });
+        let secrets = Secrets::default();
         let call = Call {
             storage: app.storage.clone(),
             ring: app.ring.clone(),
@@ -328,23 +347,77 @@ impl<S: Storage> Route<S> {
             exports: app.exports.clone(),
             desks: app.desks.clone(),
             place,
-            issuer,
+            issuer: issuer.clone(),
             names: names.clone(),
             query: Fields::of(query),
             body: Fields::of(body),
             once,
             version,
             now,
+            asked_at: now,
+            secrets: secrets.clone(),
         };
         if self.method == Method::GET {
             return run(call).await;
         }
-        if let Some(waits) = approvals::waits(self.id, &call).await? {
-            return Ok(waits);
-        }
+        let by = call.by.clone();
         let warning = plans::warning(self.id, &call).await?;
-        let answer = run(call).await?;
-        Ok(Answer { warning, ..answer })
+        match (run(call).await, request) {
+            // Whatever route forgets [`Secrets::door`]: no agent becomes a person by what it is answered.
+            (Ok(answer), _)
+                if answer.has_door
+                    && matches!(by.actor(), Actor::Agent(_))
+                    && !secrets.may_show_a_door() =>
+            {
+                Err(Problem::failed(
+                    "an agent was about to be handed a link that lets somebody in",
+                ))
+            }
+            (Ok(answer), _) => Ok(Answer { warning, ..answer }),
+            (Err(problem), Some(request)) => {
+                approvals::keep(app, &by, request, secrets, problem, &issuer).await
+            }
+            (Err(problem), None) => Err(problem),
+        }
+    }
+
+    /// Makes a change that waited, with what was sent then. The order is that of
+    /// [`Route::run_for`], and all that it judged is judged again.
+    pub(crate) async fn run_again(
+        &self,
+        app: &App<S>,
+        storage: S,
+        by: Acting,
+        request: approvals::Request,
+    ) -> Result<Answer, Problem> {
+        let Does::Inside(needs, run) = &self.does else {
+            return Err(no_route());
+        };
+        if !by.may(*needs) {
+            return Err(Problem::not_permitted(by.role(), *needs));
+        }
+        let names = request.names.clone();
+        let call = Call {
+            storage,
+            ring: app.ring.clone(),
+            post: app.post.clone(),
+            tests: app.tests.clone(),
+            by,
+            exports: app.exports.clone(),
+            desks: app.desks.clone(),
+            place: None,
+            issuer: app.issuer().await?,
+            names: request.names,
+            query: Fields::of(request.query),
+            body: Fields::of(request.body),
+            once: request.once,
+            version: request.version,
+            now: OffsetDateTime::now_utc(),
+            asked_at: request.asked_at,
+            secrets: Secrets::made_before(request.secret),
+        };
+        let answer = run(call).await;
+        answer.map_err(|problem| problem.filled_in(&names))
     }
 
     /// The parameters, of which each is one that the route declares and is there once.
@@ -543,13 +616,18 @@ pub struct Call<S> {
     /// Where the work on a configuration file is done, for a route that takes one.
     pub place: Option<plans::Place>,
     pub issuer: Arc<str>,
-    names: BTreeMap<String, String>,
+    pub names: BTreeMap<String, String>,
     pub query: Fields,
     pub body: Fields,
     pub once: Option<Once>,
     /// The version that the change was made for.
     pub version: Option<i64>,
     pub now: OffsetDateTime,
+    /// When it was asked for, which is now unless it waited for a person's word. What is said in days is
+    /// counted from here, so that it is what they were shown.
+    pub asked_at: OffsetDateTime,
+    /// What is made here and shown once.
+    pub secrets: Secrets,
 }
 
 impl<S> Call<S> {
@@ -682,14 +760,18 @@ pub struct Answer {
     before: bool,
     /// That a file sets what was changed here, so that it has to be changed there too.
     warning: Option<HeaderValue>,
+    /// Whether it holds something that lets somebody in.
+    has_door: bool,
 }
 
 impl Answer {
     pub fn of(shown: &impl Serialize) -> Self {
+        let body = serde_json::to_string(shown);
         Self {
             status: StatusCode::OK,
             kind: "application/json",
-            body: serde_json::to_string(shown).map(Body::from),
+            has_door: body.as_deref().is_ok_and(TokenKind::lets_in_with),
+            body: body.map(Body::from),
             version: None,
             before: false,
             warning: None,
@@ -706,6 +788,15 @@ impl Answer {
             version: None,
             before: false,
             warning: None,
+            has_door: false,
+        }
+    }
+
+    /// Nothing is done yet, and it is not for whoever asked to do anything about that.
+    pub fn waits(shown: &impl Serialize) -> Self {
+        Self {
+            status: StatusCode::ACCEPTED,
+            ..Self::of(shown)
         }
     }
 

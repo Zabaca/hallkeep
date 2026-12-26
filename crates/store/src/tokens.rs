@@ -276,7 +276,8 @@ impl Tx<AsPerson> {
         let used = sqlx::query(
             "UPDATE refresh_tokens SET used_at = $3, salt = $4
             WHERE person_id = $1 AND hash = $2 AND used_at IS NULL AND revoked_at IS NULL
-                AND expires_at > $3",
+                AND expires_at > $3 AND NOT EXISTS (SELECT FROM apps a
+                    WHERE a.id = refresh_tokens.app_id AND a.refresh_since >= refresh_tokens.created_at)",
         )
         .bind(self.person())
         .bind(hash.as_slice())
@@ -329,7 +330,9 @@ impl Tx<AsPerson> {
         };
         let waits: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT FROM refresh_tokens WHERE person_id = $1 AND hash = $2
-                AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $3)",
+                AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $3
+                AND NOT EXISTS (SELECT FROM apps a
+                    WHERE a.id = refresh_tokens.app_id AND a.refresh_since >= refresh_tokens.created_at))",
         )
         .bind(self.person())
         .bind(next(&salt).as_slice())
@@ -399,6 +402,7 @@ impl Tx<InOrganization> {
     /// what the organization is, and nobody else who opens an app waits for it. A job writes the ends
     /// down after it and tells the apps, as with every other end (migration 0009).
     pub(crate) async fn end_what_rests_on(&mut self, what: Gives) -> Result<Ended> {
+        self.watch_ways(&[what]).await?;
         self.confirm_before_ends().await?;
         let (kind, id, membership) = what.parts();
         sqlx::query("SELECT end_admissions_by($1, $2, $3)")
@@ -413,6 +417,7 @@ impl Tx<InOrganization> {
     /// The same for many ways of one kind, a trip to the database for all of them, and here they are gone
     /// afterwards. None when one of them was not there.
     pub(crate) async fn take_ways(&mut self, ways: &[Gives]) -> Result<Option<Ended>> {
+        self.watch_ways(ways).await?;
         self.confirm_before_ends().await?;
         let ended = self.told().await?;
         let Some(first) = ways.first() else {
@@ -436,6 +441,9 @@ impl Tx<InOrganization> {
         apps: &[AppId],
         at: Option<OrganizationId>,
     ) -> Result<Ended> {
+        if at.is_none_or(|at| at.as_uuid() == self.organization()) {
+            self.watch_apps(apps).await?;
+        }
         self.confirm_before_ends().await?;
         // This transaction does not see what is other organizations'.
         sqlx::query("SELECT queue_ends_to_own(app, $2) FROM unnest($1::uuid[]) AS app")
@@ -1610,6 +1618,50 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Whoever turns `offline_access` off ends what was given with it, also for when it is on again.
+    #[tokio::test]
+    async fn a_refresh_token_from_before_offline_access_was_turned_off_stays_over() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let owner = Acting::operator(a.organization);
+        let offline = async |offline| {
+            let change = AppChange {
+                offline_access: Some(offline),
+                ..AppChange::default()
+            };
+            let app = Ref::Id(a.app);
+            let done = store.change_app(&owner, &app, None, &change, now());
+            done.await.unwrap();
+        };
+        offline(true).await;
+        let sign_in = signed_in(&fixture, a, &a.member).await;
+        assert!(give(store, &sign_in).await);
+        let sent = send(store, a, FIRST, 32, now()).await;
+        assert!(matches!(sent, Refreshed::Given(..)), "{sent:?}");
+        let second = after(FIRST)(&[32; 32]);
+        offline(false).await;
+        offline(true).await;
+        for token in [second, FIRST] {
+            let sent = send(store, a, token, 64, now()).await;
+            assert!(!matches!(sent, Refreshed::Given(..)), "{sent:?}");
+        }
+        // Another change of the app ends nothing, and what is given from now on goes on.
+        let later = AppSessionId::new();
+        let begin = sign_in_to(a.app, later, a.member.app_session);
+        fixture.database.run(begin).await;
+        let sign_in = known(&fixture, a, &a.member, later).await;
+        let hash = [9; 32];
+        assert!(
+            store
+                .give_refresh_token(&sign_in, hash, now())
+                .await
+                .unwrap()
+        );
+        offline(true).await;
+        let sent = send(store, a, hash, 32, now()).await;
+        assert!(matches!(sent, Refreshed::Given(..)), "{sent:?}");
     }
 
     /// Refusal: whoever sets `outlasts_sign_out` back leaves those who signed in before with a token that

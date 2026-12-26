@@ -3,10 +3,11 @@
 
 use hallkeep_core::{
     Actor, ApprovalId, Entry as Shown, EntryActor, EntryFilter, EntryId, Event, KeyId, Listed,
-    OrganizationId, Page, Place, PlanId, Word,
+    MembershipId, Named, OrganizationId, Page, Place, PlanId, Word,
 };
 use serde_json::Value;
 use sqlx::postgres::PgRow;
+use sqlx::types::Json;
 use sqlx::{PgConnection, Postgres, QueryBuilder, Row};
 use uuid::Uuid;
 
@@ -19,6 +20,7 @@ impl Tx<InOrganization> {
     /// What a plan does is written down all at once in the end, by [`Tx::write_entries`]: a trip to the
     /// database for each took longer than a large plan may.
     pub async fn record(&mut self, actor: Actor, event: &Event) -> Result<()> {
+        self.watched.saw(event);
         if self.word.plan.is_some() {
             self.entries.push((actor, event.clone()));
             return Ok(());
@@ -85,6 +87,35 @@ impl Tx<InOrganization> {
             ..Entry::by(Actor::System, event)
         };
         entry.write(self.connection()).await
+    }
+
+    /// Whoever allowed a change says so, in the log of the change itself.
+    pub(crate) async fn record_answer(
+        &mut self,
+        by: Actor,
+        approval: ApprovalId,
+        event: &Event,
+    ) -> Result<()> {
+        let entry = Entry {
+            organization: Some(self.organization()),
+            word: Word {
+                approval: Some(approval),
+                ..Word::default()
+            },
+            ..Entry::by(by, event)
+        };
+        entry.write(self.connection()).await
+    }
+
+    /// [`Tx::record_there`] for what gives an app to their people, or takes it from them. That is
+    /// weighed with the rest of the change.
+    pub(crate) async fn record_elsewhere(
+        &mut self,
+        what: &[(OrganizationId, Event)],
+        gain: bool,
+    ) -> Result<()> {
+        self.watched.saw_elsewhere(what, gain);
+        self.record_there(what).await
     }
 
     /// Writes in the logs of other organizations what this one did to each, such as closing an app that
@@ -194,7 +225,14 @@ fn select_entries(
     let mut query = QueryBuilder::new(before);
     query.push(
         "SELECT l.id, l.at, l.kind, l.actor, l.actor_id, l.actor_name, l.reference,
-            l.details::text, l.key_id, l.plan_id, l.approval_id
+            l.details::text, l.key_id, l.plan_id, l.approval_id,
+            (SELECT jsonb_build_array(m.id, m.name)
+                FROM keys k JOIN memberships m ON m.organization_id = k.organization_id
+                    AND m.id = coalesce(k.made_by_membership, k.goes_back_to)
+                WHERE k.organization_id = l.organization_id AND k.id = l.key_id) AS on_word_of,
+            (SELECT jsonb_build_array(a.actor_id, a.actor_name) FROM audit_log a
+                WHERE a.organization_id = l.organization_id AND a.approval_id = l.approval_id
+                    AND a.kind = 'approval_answered' LIMIT 1) AS allowed_by
         FROM ",
     );
     // What names something is found first, and then each entry, never the other way around.
@@ -268,7 +306,17 @@ fn shown(row: &PgRow) -> Result<Shown> {
                 .try_get::<Option<_>, _>("approval_id")?
                 .map(ApprovalId::from_uuid),
         },
+        on_word_of: named(row, "on_word_of")?,
+        allowed_by: named(row, "allowed_by")?,
     })
+}
+
+fn named(row: &PgRow, at: &str) -> Result<Option<Named<MembershipId>>> {
+    let found: Option<Json<(Uuid, String)>> = row.try_get(at)?;
+    Ok(found.map(|Json((id, name))| Named {
+        id: MembershipId::from_uuid(id),
+        name,
+    }))
 }
 
 impl Tx<AsPerson> {

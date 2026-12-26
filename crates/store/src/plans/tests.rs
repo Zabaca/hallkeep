@@ -939,11 +939,14 @@ async fn the_last_owner_and_the_rules_are_judged_by_the_end() {
 #[tokio::test]
 async fn a_plan_takes_the_role_of_the_one_who_applies_it_last() {
     let fixture = unmanaged().await;
+    fixture.agents_need_no_approval().await;
     let (store, a) = (&fixture.store, &fixture.a);
     let admin = inside(store, a, &a.admin).await;
     let new = NewKey {
         agent: "pipeline".to_owned(),
         role: Some(Admin),
+        read_only: false,
+        apps: None,
         expires_at: now() + time::Duration::DAY,
         may_end_sooner: true,
         hash: [9; 32],
@@ -993,6 +996,8 @@ async fn a_plan_takes_the_role_of_the_one_who_applies_it_last() {
         let new = NewKey {
             agent: format!("has-{}", role.as_str()),
             role: Some(role),
+            read_only: false,
+            apps: None,
             hash,
             ..new.clone()
         };
@@ -1285,6 +1290,18 @@ async fn a_long_plan_makes_room_for_an_end() {
     assert!(ended.is_ok(), "{ended:?}");
     assert_eq!(applies.await.unwrap().unwrap_err(), Error::Busy);
     assert_eq!(title(&fixture).await, "Staff");
+
+    // In another copy of the program too, which knows nothing of who waits here.
+    let copy = Store::open(&fixture.database.url()).await.unwrap();
+    let (_, stolen) = agent(store, a, "stolen-too", [3; 32]).await;
+    let applies = {
+        let by = operator.clone();
+        tokio::spawn(async move { copy.apply_plan(&by, made.id, now()).await })
+    };
+    fixture.database.until_one_sleeps().await;
+    let ended = store.end_key(&operator, stolen, now()).await;
+    assert!(ended.is_ok(), "{ended:?}");
+    assert_eq!(applies.await.unwrap().unwrap_err(), Error::Busy);
 
     let quick = "DROP TRIGGER slow_groups ON groups; DROP TRIGGER slow_marks ON managed";
     fixture.database.run(quick).await;

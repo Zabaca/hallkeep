@@ -48,7 +48,11 @@ impl Asked {
 /// The way to where someone was going, with the organization that they chose to go through.
 pub fn onward(path: &str, request: RequestId, through: Option<OrganizationId>) -> String {
     let through = through.map(|id| format!("&through={id}"));
-    format!("{path}?request={request}{}", through.unwrap_or_default())
+    let and = if path.contains('?') { '&' } else { '?' };
+    format!(
+        "{path}{and}request={request}{}",
+        through.unwrap_or_default()
+    )
 }
 
 impl<S: Storage> App<S> {

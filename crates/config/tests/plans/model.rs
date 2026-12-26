@@ -34,6 +34,7 @@ pub fn nothing() -> Setup {
                 title: "Example".to_owned(),
             },
             audit_kept_days: 365,
+            agents_need_approval: true,
             version: 1,
             created_at: NOW,
         },

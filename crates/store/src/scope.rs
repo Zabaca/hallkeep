@@ -17,9 +17,10 @@ use hallkeep_core::{
 use sqlx::postgres::PgArguments;
 use sqlx::query::QueryScalar;
 use sqlx::{AssertSqlSafe, Executor, PgConnection, Postgres, Row, Transaction};
-use tokio::time::{Instant, sleep, timeout_at};
+use tokio::time::{Instant, sleep, timeout, timeout_at};
 use uuid::Uuid;
 
+use crate::approvals::Watched;
 use crate::error::{Error, Result};
 use crate::sessions::{not_disabled, still_open};
 use crate::setup::PATIENCE;
@@ -65,10 +66,11 @@ impl Limits {
 
 /// How long a plan goes on while someone waits for it who takes something away...
 const PLAN_ALONE: Duration = Duration::from_millis(500);
-/// ...and how long at most. In another copy of the program nobody sees who waits here, and whoever does
-/// there has this and a little more.
+/// ...and how long at most.
 const PLAN_LONGEST: Duration = Duration::from_secs(8);
 const LOOKS_WHO_WAITS: Duration = Duration::from_millis(20);
+/// How often it asks the database who waits in another copy of the program.
+const LOOKS_ELSEWHERE: Duration = Duration::from_millis(250);
 /// How many rows one statement of a plan writes. The database ends a statement before it hears that
 /// whoever sent it has given up.
 pub(crate) const ROWS_AT_ONCE: usize = 1000;
@@ -246,10 +248,14 @@ pub struct Tx<S> {
     /// The person on whose word this change is made: with a session of theirs, or by a key that goes back
     /// to them. See [`Tx::confirm`].
     by: Option<(PersonId, Option<SessionId>)>,
+    /// The same for whoever allowed it, when an agent makes it.
+    allowed_by: Option<(PersonId, Option<SessionId>)>,
     /// On what word it is made, for every entry of the audit log that it writes.
     pub(crate) word: Word,
     /// What a plan did so far. It is written down in the end: see [`Tx::record`].
     pub(crate) entries: Vec<(Actor, Event)>,
+    /// What it did so far, to judge in the end whether it has to wait for a person's word.
+    pub(crate) watched: Watched,
 }
 
 /// Counts as an open transaction until it is dropped.
@@ -300,8 +306,10 @@ impl<S> Tx<S> {
             scope: Anywhere,
             open: self.open,
             by: self.by,
+            allowed_by: self.allowed_by,
             word: self.word,
             entries: self.entries,
+            watched: self.watched,
         }
     }
 
@@ -313,8 +321,10 @@ impl<S> Tx<S> {
             scope,
             open: self.open,
             by: self.by,
+            allowed_by: self.allowed_by,
             word: self.word,
             entries: self.entries,
+            watched: self.watched,
         })
     }
 
@@ -325,9 +335,16 @@ impl<S> Tx<S> {
     ///
     /// The scope is that person's afterwards.
     pub(crate) async fn confirm(&mut self) -> Result<()> {
-        let Some((person, session)) = self.by.take() else {
-            return Ok(());
-        };
+        for (person, session) in [self.by.take(), self.allowed_by.take()]
+            .into_iter()
+            .flatten()
+        {
+            self.confirm_one(person, session).await?;
+        }
+        Ok(())
+    }
+
+    async fn confirm_one(&mut self, person: PersonId, session: Option<SessionId>) -> Result<()> {
         let settings: Settings = AsPerson(person).into();
         self.inner.execute(AssertSqlSafe(settings.sql())).await?;
         // The person first: nobody replaces a session while their row is held.
@@ -376,15 +393,46 @@ impl Tx<InOrganization> {
         self.scope.0.as_uuid()
     }
 
+    /// For plans in other copies of the program, which make room for this. They cannot see its turn.
+    async fn takes_away_here(&mut self) -> Result<()> {
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock_shared(hashtextextended('ends in ' || $1::uuid::text, 0))",
+        )
+        .bind(self.organization())
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
     /// This person may not be disabled when all of this is saved, and the session has to be open still.
     pub(crate) fn is_by(&mut self, person: PersonId, session: Option<SessionId>) {
         self.by = Some((person, session));
+    }
+
+    /// Whoever this was by until now has allowed it, and someone else makes it. Both have to be good still
+    /// when it is saved.
+    pub(crate) fn was_allowed(&mut self) {
+        self.allowed_by = self.by.take();
     }
 
     /// [`Tx::confirm`] for what is about to end sign-ins to apps, which can be those of whoever makes
     /// this change. Signing out takes the person first and then their sign-ins, and so does this.
     pub(crate) async fn confirm_before_ends(&mut self) -> Result<()> {
         self.confirm().await?;
+        let back: Settings = self.scope.into();
+        self.inner.execute(AssertSqlSafe(back.sql())).await?;
+        Ok(())
+    }
+
+    /// Goes into a person's own scope for something that the organization cannot see. Whoever calls this
+    /// comes back by [`Tx::come_back`], also when that fails.
+    pub(crate) async fn visit(&mut self, id: PersonId) -> Result<()> {
+        let there: Settings = AsPerson(id).into();
+        self.inner.execute(AssertSqlSafe(there.sql())).await?;
+        Ok(())
+    }
+
+    pub(crate) async fn come_back(&mut self) -> Result<()> {
         let back: Settings = self.scope.into();
         self.inner.execute(AssertSqlSafe(back.sql())).await?;
         Ok(())
@@ -537,10 +585,40 @@ impl Store {
         // What hangs does not begin again while someone waits who goes first.
         let goes_on = || end.is_some() || !turn.holds_up_an_end();
         let scope = InOrganization(id);
+        let work = |mut tx: Tx<InOrganization>| {
+            let work = &work;
+            async move {
+                if end.is_some() {
+                    tx.takes_away_here().await?;
+                }
+                work(tx).await
+            }
+        };
         let done = store.run_until(deadline, goes_on, Mode::Changes, scope, work);
         let done = done.await;
         turn.done();
         done
+    }
+
+    /// Whether someone waits for this organization who takes something away in it, in any copy of the
+    /// program.
+    async fn an_end_waits(&self, id: OrganizationId) -> Result<bool> {
+        let store = self.over(&self.judging, Limits::LIST);
+        let looks = store.at_one_moment(id, |mut tx| async move {
+            let waits = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT FROM pg_locks here JOIN pg_locks waits USING (pid)
+                    WHERE here.locktype = 'advisory' AND here.granted AND NOT waits.granted
+                        AND here.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+                        AND here.objsubid = 1 AND here.mode = 'ShareLock'
+                        AND here.classid::bigint << 32 | here.objid::bigint
+                            = hashtextextended('ends in ' || $1::uuid::text, 0))",
+            )
+            .bind(tx.organization())
+            .fetch_one(tx.connection())
+            .await?;
+            Ok((tx, waits))
+        });
+        looks.await
     }
 
     async fn turn_to_change(
@@ -583,6 +661,7 @@ impl Store {
         let done = store.run_until(deadline, goes_on, Mode::Changes, InOrganization(id), work);
         let makes_room = async {
             let began = Instant::now();
+            let mut looked = began;
             loop {
                 sleep(LOOKS_WHO_WAITS).await;
                 if is_saved.load(Ordering::Relaxed) {
@@ -591,8 +670,19 @@ impl Store {
                 if began.elapsed() >= PLAN_LONGEST {
                     return PlanFailure::TooLong.into();
                 }
-                if began.elapsed() >= PLAN_ALONE && turn.holds_up_a_single_end() {
+                if began.elapsed() < PLAN_ALONE {
+                    continue;
+                }
+                if turn.holds_up_a_single_end() {
                     return Error::Busy;
+                }
+                if looked.elapsed() >= LOOKS_ELSEWHERE {
+                    let waits = timeout(LOOKS_ELSEWHERE, self.an_end_waits(id)).await;
+                    // Being saved by now, it is over in a moment.
+                    if matches!(waits, Ok(Ok(true))) && !is_saved.load(Ordering::Relaxed) {
+                        return Error::Busy;
+                    }
+                    looked = Instant::now();
                 }
             }
         };
@@ -706,7 +796,10 @@ impl Store {
             let attempt = async {
                 let tx = self.begin_by(deadline, mode, scope).await?;
                 let (tx, answer) = work(tx).await?;
-                tx.commit().await?;
+                // What only read has nothing to save, and nobody waits for the end of it.
+                if matches!(mode, Mode::Changes) {
+                    tx.commit().await?;
+                }
                 Ok(answer)
             };
             let result = attempt.await;
@@ -762,8 +855,10 @@ impl Store {
             scope,
             open: Open::new(&self.open),
             by: None,
+            allowed_by: None,
             word: Word::default(),
             entries: Vec::new(),
+            watched: Watched::default(),
         })
     }
 }

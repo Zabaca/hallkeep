@@ -187,12 +187,32 @@ pub struct KeyRow {
     pub agent: AgentId,
     /// The agent's.
     pub role: Role,
+    /// It reads and changes nothing, whatever its agent's role allows.
+    pub read_only: bool,
     pub agent_ended_at: Option<OffsetDateTime>,
     /// Whoever it goes back to, with the highest role that each has now: the agent whose key made it,
     /// and the person who made it or the key before it. None for one who may do nothing here any more:
     /// an agent that ended, and a person who left or is disabled. Empty for a key that was made at the
     /// machine itself, which stands by itself.
     pub makers: Vec<Option<Role>>,
+}
+
+impl KeyRow {
+    /// What the key does now, unless it has ended. None when whoever it goes back to may do nothing here
+    /// any more.
+    pub fn role_now(&self) -> Option<Role> {
+        within_makers(within_key(self.role, self.read_only), &self.makers)
+    }
+}
+
+/// What a key may do of what its agent's role allows. One that only reads does as an auditor does, who
+/// changes nothing.
+pub fn within_key(role: Role, read_only: bool) -> Role {
+    if read_only {
+        role.min(Role::Auditor)
+    } else {
+        role
+    }
 }
 
 /// The role that counts for whoever has these. Everyone in an organization is at least a member.
@@ -255,7 +275,8 @@ pub async fn decide_key<S: KeyStorage>(
     Ok(judge_key(storage.key_row(hash).await?, now))
 }
 
-fn judge_key(row: Option<KeyRow>, now: OffsetDateTime) -> Result<Acting, KeyRefused> {
+/// The same from a key that was read already.
+pub fn judge_key(row: Option<KeyRow>, now: OffsetDateTime) -> Result<Acting, KeyRefused> {
     let key = row.ok_or(KeyRefused::Unknown)?;
     if key.ended_at.is_some() || key.agent_ended_at.is_some() {
         return Err(KeyRefused::Ended);
@@ -263,7 +284,7 @@ fn judge_key(row: Option<KeyRow>, now: OffsetDateTime) -> Result<Acting, KeyRefu
     if key.expires_at <= now {
         return Err(KeyRefused::Expired);
     }
-    let role = within_makers(key.role, &key.makers).ok_or(KeyRefused::MakerGone)?;
+    let role = key.role_now().ok_or(KeyRefused::MakerGone)?;
     Ok(Acting {
         organization: key.organization,
         actor: Actor::Agent(key.agent),
@@ -523,6 +544,7 @@ These are the roles inside Hallkeep. A role in an app is the app's own and means
             ended_at: None,
             organization: OrganizationId::new(),
             agent: AgentId::new(),
+            read_only: false,
             role: Role::Auditor,
             agent_ended_at: None,
             makers: Vec::new(),
@@ -552,6 +574,16 @@ These are the roles inside Hallkeep. A role in an app is the app's own and means
         }
     }
 
+    #[test]
+    fn a_key_that_only_reads_is_never_more_than_an_auditors() {
+        for role in Role::ALL {
+            assert_eq!(within_key(role, false), role);
+            let reads = within_key(role, true);
+            assert!(reads <= role && !reads.may(Permission::StartRecovery));
+            assert_eq!(reads.may(Permission::Read), role.may(Permission::Read));
+        }
+    }
+
     /// Refusal R19, for each role of the agent and each that whoever made the key has now.
     #[test]
     fn a_key_does_no_more_than_the_least_of_its_makers() {
@@ -563,6 +595,7 @@ These are the roles inside Hallkeep. A role in an app is the app's own and means
                 ended_at: None,
                 organization: OrganizationId::new(),
                 agent: AgentId::new(),
+                read_only: false,
                 role,
                 agent_ended_at: None,
                 makers,

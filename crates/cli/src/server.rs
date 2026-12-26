@@ -351,6 +351,13 @@ impl Server {
             }
         }
         let answer = serde_json::from_slice(&body).ok();
+        if status == StatusCode::ACCEPTED {
+            let waits = answer.filter(|said: &Value| said.get("approval").is_some());
+            return Err(match waits {
+                Some(said) => Problem::waits(said),
+                None => self.not_hallkeep(&format!("{kind}, with the status 202")),
+            });
+        }
         if status.is_success() {
             let answer = answer.filter(Value::is_object);
             if answer.is_some() && ask.changes() {

@@ -18,6 +18,7 @@ use crate::testing::{Fixture, Member, Side, TestDatabase, TestLogin};
 const WHO_MAY: &str = "
 table             | a    | in a | was  | join | system
 access            | siud | s    |      |      |
+access_lost       | si   |      |      |      |
 admissions        |      | s    | s    |      |
 agents            | siud |      |      |      |
 app_offers        | siud |      |      |      |
@@ -1438,14 +1439,16 @@ async fn a_purpose_finds_only_what_it_is_for() {
         "first_steps",
         "front_sessions",
         "plans",
+        "access_lost",
         "approvals",
     ];
     for table in expired {
         let sql = format!("DELETE FROM {table}");
         assert_eq!(attempt(store, system(System::Upkeep), sql).await, Ok(0));
-        // One of them is a second past its end.
+        // One of them is a second past its end. What became of an approval is told for a week.
+        let kept = if table == "approvals" { "7 days" } else { "0" };
         let sql = format!(
-            "UPDATE {table} SET expires_at = now() - interval '1 second'
+            "UPDATE {table} SET expires_at = now() - interval '1 second' - interval '{kept}'
             WHERE ctid = (SELECT min(ctid) FROM {table})"
         );
         superuser.execute(AssertSqlSafe(sql)).await.unwrap();

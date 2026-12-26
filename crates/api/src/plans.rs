@@ -6,8 +6,8 @@ use std::time::Duration;
 use axum::http::{HeaderValue, Method};
 use hallkeep_config::{Faults, File, Kept, LONGEST, LONGEST_NAME, SecretKind, SecretRef};
 use hallkeep_core::{
-    AccessId, AppId, Does, Effort, Failure, GroupId, Kind, MOST_WAYS, Permission, Plan, PlanEntry,
-    PlanFailure, PlanId, Pointed, Ref, Role, Thing, Wanted,
+    AccessId, Acting, AppId, Does, Effort, Failure, GroupId, Kind, MOST_WAYS, Permission, Plan,
+    PlanEntry, PlanFailure, PlanId, Pointed, Ref, Role, Thing, Wanted,
 };
 use hallkeep_keys::{RandomToken, TokenKind};
 use serde::Serialize;
@@ -23,11 +23,11 @@ use crate::fields::{Read, flag, shortened, text, wrong};
 use crate::problem::{Code, Fault, MOST_FAULTS, Problem};
 use crate::route::{Answer, Call};
 use crate::shown::Note;
-use crate::{Route, Storage, rules};
+use crate::{App, Route, Storage, rules};
 
 mod beforehand;
 mod desk;
-mod words;
+pub(crate) mod words;
 
 pub use desk::{Desks, Place, apart};
 
@@ -308,7 +308,7 @@ impl From<PlanEntry> for PlannedChange {
             to: change.to,
         };
         Self {
-            says: words::of_entry(&entry),
+            says: words::of_entry(&entry, words::Reader::File),
             does: entry.does,
             kind: entry.kind,
             at: entry.at,
@@ -476,6 +476,30 @@ impl PlanShown {
         }
         Answer::of(&self)
     }
+}
+
+/// All that a plan does, and what else there is to know of it, for a person who has to allow it.
+pub(crate) async fn told<S: Storage>(
+    app: &App<S>,
+    by: &Acting,
+    id: PlanId,
+) -> Result<(Vec<String>, Vec<String>), Problem> {
+    let place = app.desks.making.place(by).await?;
+    let plan = app.storage.plan(by, id, OffsetDateTime::now_utc()).await;
+    let (plan, issuer) = (plan.map_err(no_plan)?, app.issuer().await?);
+    let tell = move || {
+        let changes = plan.tells.changes.iter();
+        let changes = changes.map(|entry| words::of_entry(entry, words::Reader::Person));
+        let changes: Vec<_> = changes.collect();
+        let plan = PlanShown::of(plan, &issuer, Role::Owner);
+        let effects = plan.effects.into_iter().map(|one| one.says);
+        let notes = plan.notes.into_iter().map(|one| one.detail);
+        (
+            changes.into_iter().chain(effects).collect(),
+            notes.collect(),
+        )
+    };
+    Ok(apart(place, tell).await?.1)
 }
 
 async fn export<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
@@ -892,13 +916,13 @@ impl From<PlanFailure> for Problem {
                     "Something that the plan tells of has another name now, or this is another version of Hallkeep.".to_owned()
                 } else {
                     format!(
-                        "Since the plan was made, these were changed: {}.",
+                        "Somebody changed these since the plan was made: {}.",
                         words::first_of(&names)
                     )
                 };
                 Self::new(
                     Code::PlanOutdated,
-                    format!("{what} Nothing of the plan was done."),
+                    format!("{what} Nothing was done."),
                     "Plan the file again, read what is different now, and apply that plan.",
                 )
             }

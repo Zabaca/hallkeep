@@ -81,25 +81,26 @@ pub fn router(
         .route("/healthz", get(async || health(StatusCode::OK, "ok\n")))
         .route("/readyz", get(ready))
         .with_state((store.clone(), keys.clone()));
+    let api = hallkeep_api::Api::new(store.clone(), ring.clone(), post.clone());
     let pages = hallkeep_signin::routes(
         store.with_patience(PAGE_PATIENCE),
         address,
         set_up,
         keys.clone(),
-        ring.clone(),
+        ring,
         post.has_server(),
+        api.approver(),
     );
     let apps = hallkeep_oidc::routes(store.with_patience(PAGE_PATIENCE), Drawn, keys.clone());
     let front_check =
         hallkeep_front_check::routes(store.with_patience(PAGE_PATIENCE), keys.clone(), Drawn);
     let mcp = hallkeep_mcp::routes(store.clone(), keys);
     let console = hallkeep_console::routes(store.with_patience(PAGE_PATIENCE));
-    let api = hallkeep_api::routes(store.clone(), ring, post);
     let all = health
         .merge(pages)
         .merge(apps)
         .merge(console)
-        .merge(api)
+        .merge(api.routes())
         .merge(front_check)
         .merge(mcp);
     limited(all, limits.request)

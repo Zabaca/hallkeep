@@ -354,7 +354,7 @@ impl Organizations for Store {
             };
             tx.record(by.actor(), &event).await?;
             if is_open && to != by.organization() {
-                tx.record_there(&[(to, event)]).await?;
+                tx.record_elsewhere(&[(to, event)], false).await?;
             }
             Ok((tx, served, ended))
         })
@@ -668,7 +668,8 @@ macro_rules! select_opened {
 impl Tx<InOrganization> {
     pub(crate) async fn settings(&mut self, version: Option<i64>) -> Result<Settings> {
         let row = sqlx::query(
-            "SELECT id, name::text, title::text, audit_retention_days, version, created_at
+            "SELECT id, name::text, title::text, audit_retention_days, agents_need_approval, version,
+                created_at
             FROM organizations WHERE id = $1",
         )
         .bind(self.organization())
@@ -678,6 +679,7 @@ impl Tx<InOrganization> {
         let settings = Settings {
             organization: mention(&row, ["id", "name", "title"], OrganizationId::from_uuid)?,
             audit_kept_days: u16::try_from(days).unwrap_or(u16::MAX),
+            agents_need_approval: row.try_get("agents_need_approval")?,
             version: row.try_get("version")?,
             created_at: row.try_get("created_at")?,
         };
@@ -695,12 +697,14 @@ impl Tx<InOrganization> {
             .await
             .map_err(of_organization)?;
         sqlx::query(
-            "UPDATE organizations SET title = $2, audit_retention_days = $3, version = version + 1
+            "UPDATE organizations SET title = $2, audit_retention_days = $3, agents_need_approval = $4,
+                version = version + 1
             WHERE id = $1",
         )
         .bind(self.organization())
         .bind(&settings.organization.title)
         .bind(i32::from(settings.audit_kept_days))
+        .bind(settings.agents_need_approval)
         .execute(self.connection())
         .await
         .map_err(of_organization)?;
@@ -906,7 +910,7 @@ impl Tx<InOrganization> {
         self.delete_app_role(id, role.id).await?;
         // The access that was given with it there went as well.
         let what: Vec<_> = others.map(|there| (there, event.clone())).collect();
-        self.record_there(&what).await?;
+        self.record_elsewhere(&what, false).await?;
         Ok(ended)
     }
 }
@@ -1483,8 +1487,19 @@ impl Tx<InOrganization> {
         } else {
             known_by_id(organization.id)
         };
-        let event = |app, by| Event::AppOfferAnswered { app, by, accepted };
-        self.record(by.actor(), &event(app, organization)).await?;
+        let event = |app, by, belongs_to| Event::AppOfferAnswered {
+            app,
+            by,
+            accepted,
+            belongs_to,
+        };
+        let owner = Some(Mention {
+            id: offered.owner,
+            name: offered.owner.to_string(),
+            title: offered.offer.owner_title,
+        });
+        self.record(by.actor(), &event(app, organization, owner))
+            .await?;
         if offered.owner == by.organization() {
             return Ok(self);
         }
@@ -1492,7 +1507,7 @@ impl Tx<InOrganization> {
         let mut there = self.in_organization(offered.owner).await?;
         let app = there.own_app(&Ref::Id(offered.app)).await?;
         there
-            .record(Actor::System, &event(app, known_there))
+            .record(Actor::System, &event(app, known_there, None))
             .await?;
         let mut back = there.in_organization(by.organization()).await?;
         back.word = word;
@@ -1746,6 +1761,8 @@ pub(crate) mod tests {
                 let key = |agent: &str, role, at| NewKey {
                     agent: agent.to_owned(),
                     role,
+                    read_only: false,
+                    apps: None,
                     expires_at: now() + Duration::DAY,
                     may_end_sooner: false,
                     hash: hash(at),
@@ -2287,6 +2304,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn an_app_is_open_to_another_organization_from_its_yes_until_either_ends_it() {
         let fixture = Fixture::create().await;
+        fixture.agents_need_no_approval().await;
         let (store, a, b) = (&fixture.store, &fixture.a, &fixture.b);
         let (by_a, by_b) = (
             inside(store, a, &a.admin).await,
@@ -2805,7 +2823,14 @@ pub(crate) mod tests {
         let mut told = log(&fixture).await;
         told.retain(|line| line.starts_with("org-b"));
         let system = |kind: &str| format!("org-b {kind} system - no key");
-        let expected = ["app_role_removed", "app_changed", "app_closed_to"].map(system);
+        // That it was off, and that it was on again.
+        let kinds = [
+            "app_role_removed",
+            "app_changed",
+            "app_changed",
+            "app_closed_to",
+        ];
+        let expected = kinds.map(system);
         assert_eq!(told, expected);
     }
 

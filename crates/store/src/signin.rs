@@ -313,7 +313,7 @@ impl SignIns for Store {
 
 /// What goes when its time is over, a thousand at a time where there can be many. What hangs on others
 /// is before them.
-const EXPIRED: [&str; 21] = [
+const EXPIRED: [&str; 23] = [
     "DELETE FROM setup_links WHERE expires_at < now()",
     "DELETE FROM recovery_links WHERE expires_at < now()",
     "DELETE FROM passkey_steps WHERE expires_at < now()",
@@ -332,9 +332,11 @@ const EXPIRED: [&str; 21] = [
     // 15
     "DELETE FROM front_sessions WHERE expires_at < now()",
     // 16
-    "DELETE FROM plans WHERE expires_at < now()",
+    "DELETE FROM plans WHERE greatest(expires_at, waits_until) < now()",
     // 17
-    "DELETE FROM approvals WHERE expires_at < now()",
+    "UPDATE approvals SET request = NULL WHERE expires_at < now() AND request IS NOT NULL",
+    "DELETE FROM approvals WHERE expires_at < now() - interval '7 days'",
+    "DELETE FROM access_lost WHERE expires_at < now()",
     // 11
     "DELETE FROM jobs WHERE id IN (
         SELECT id FROM jobs WHERE done_at < now() - interval '30 days' LIMIT 1000)",

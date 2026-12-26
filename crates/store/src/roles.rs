@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use hallkeep_core::{
     Acting, Actor, AgentId, Event, KeyId, KeyLowered, MembershipId, Named, NotAllowed,
     OrganizationFailure, Permission, PersonId, Role, RoleChange, Standing, Through, highest,
-    within_makers,
+    within_key, within_makers,
 };
 use sqlx::Row;
 use time::OffsetDateTime;
@@ -196,6 +196,8 @@ impl Tx<InOrganization> {
                 _ => None,
             }
         };
+        // On someone's word, no more than they may themselves.
+        let role = role.map(|role| self.watched.within(role));
         role.filter(|role| role.may(permission))
             .ok_or_else(|| NotAllowed::Permission.into())
     }
@@ -216,7 +218,7 @@ impl Tx<InOrganization> {
     /// that they left. Whether they are disabled is not said here, so it shows in nothing.
     async fn keys_lowered(&mut self, whom: &Whom, now: Option<Role>) -> Result<Vec<KeyLowered>> {
         let rows = sqlx::query(
-            "SELECT k.id, a.id AS agent_id, a.name::text AS agent_name, r.key::text AS role,
+            "SELECT k.id, k.read_only, a.id AS agent_id, a.name::text AS agent_name, r.key::text AS role,
                 s.key::text AS agent_role
             FROM keys k
             JOIN agents a ON a.organization_id = k.organization_id AND a.id = k.agent_id
@@ -235,7 +237,7 @@ impl Tx<InOrganization> {
         .await?;
         let mut lowered = Vec::new();
         for row in rows {
-            let mut own = role(row.try_get("role")?)?;
+            let mut own = within_key(role(row.try_get("role")?)?, row.try_get("read_only")?);
             if let Some(agent) = row.try_get("agent_role")? {
                 own = own.min(role(agent)?);
             }
@@ -273,15 +275,26 @@ impl Tx<InOrganization> {
 
     /// The owners who are not disabled, but for one. Nobody is told who these are.
     pub(crate) async fn owners(&mut self, but: Option<MembershipId>) -> Result<Vec<PersonId>> {
+        self.whose_role_reaches(Role::Owner, but).await
+    }
+
+    async fn whose_role_reaches(
+        &mut self,
+        least: Role,
+        but: Option<MembershipId>,
+    ) -> Result<Vec<PersonId>> {
+        let roles = Role::ALL.into_iter().filter(|role| role.reaches(least));
+        let roles: Vec<_> = roles.map(Role::as_str).collect();
         let owners: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT m.person_id FROM memberships m
+            "SELECT DISTINCT m.person_id FROM memberships m
             JOIN membership_roles h ON h.organization_id = m.organization_id AND h.membership_id = m.id
             JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
             WHERE m.organization_id = $1 AND m.id IS DISTINCT FROM $2 AND m.ended_at IS NULL
-                AND r.key = 'owner'",
+                AND r.app_id IS NULL AND r.key = ANY($3)",
         )
         .bind(self.organization())
         .bind(but.map(MembershipId::as_uuid))
+        .bind(roles)
         .fetch_all(self.connection())
         .await?;
         let mut enabled = Vec::new();

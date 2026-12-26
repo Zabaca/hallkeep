@@ -111,8 +111,18 @@ impl Server {
 
     pub async fn start_with(mail: Option<u16>) -> Self {
         let database = TestDatabase::ready().await;
+        let store = open(&database.url()).await;
+        Self::with(database, store, mail)
+    }
+
+    /// Over a database that has something in it, such as that of a fixture.
+    pub fn over(database: TestDatabase, store: Store) -> Self {
+        Self::with(database, store, None)
+    }
+
+    fn with(database: TestDatabase, store: Store, mail: Option<u16>) -> Self {
         let mut server = Self {
-            store: open(&database.url()).await,
+            store,
             database,
             ring: KeyRing::new_line().unwrap().to_string(),
             base: String::new(),
@@ -503,6 +513,18 @@ impl Browser {
         let form = self.get("/apps").await.form_token();
         self.submit("/sign-out", format!("form={form}")).await
     }
+}
+
+pub fn hash_of(session: &str) -> [u8; 32] {
+    let hash = TokenHash::of_presented(TokenKind::Session, session).unwrap();
+    *hash.as_bytes()
+}
+
+/// What a hidden field of a page holds.
+pub fn field(page: &str, name: &str) -> String {
+    let mark = format!("name=\"{name}\" value=\"");
+    let (_, after) = page.split_once(&mark).unwrap_or_else(|| panic!("{page}"));
+    after.split_once('"').unwrap().0.to_owned()
 }
 
 /// The hidden fields of the sign-in page, which are what its address holds.

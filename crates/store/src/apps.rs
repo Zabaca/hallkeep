@@ -240,7 +240,8 @@ impl Tx<InOrganization> {
         }
         sqlx::query(
             "UPDATE apps SET title = $3, version = version + 1, launch_address = $6,
-                disabled_at = CASE WHEN $4 THEN NULL ELSE coalesce(disabled_at, $5) END
+                disabled_at = CASE WHEN $4 THEN NULL ELSE coalesce(disabled_at, $5) END,
+                refresh_since = CASE WHEN $7 THEN $5 ELSE refresh_since END
             WHERE organization_id = $1 AND id = $2",
         )
         .bind(self.organization())
@@ -249,6 +250,7 @@ impl Tx<InOrganization> {
         .bind(app.enabled)
         .bind(now)
         .bind(&app.launch_address)
+        .bind(app.oidc.offline_access && !was.oidc.offline_access)
         .execute(self.connection())
         .await?;
         if app.oidc == was.oidc {

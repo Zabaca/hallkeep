@@ -261,6 +261,15 @@ async fn settings<M: Args>(server: &Server, command: &SettingsCommand<M>) -> Don
                 "Audit log kept",
                 format!("{} days", text(organization, "/audit_kept_days")),
             ),
+            (
+                "Agents ask first",
+                if flag(organization, "/agents_need_approval") {
+                    "yes, for what is risky"
+                } else {
+                    "no"
+                }
+                .to_owned(),
+            ),
         ]);
         format!("{}\n{about}", text(organization, "/title"))
     }))

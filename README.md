@@ -80,9 +80,13 @@ target/debug/hallkeep audit
 
 `app add` prints what the app's own settings page asks for. An app that takes the address of its login server and finds the rest itself needs only that, the client id and the secret.
 
+A letter brings Sam the link when Hallkeep has a mail server. Without one, add `--hand-me-the-link`: a key could let itself in with it, so the command prints a page where you say yes first, and the link to pass on.
+
 `read` waits for the key and shows nothing, so that the key is in no history of the shell. `hallkeep profile save` then keeps both for the next time, in a file that only you can read. In the container there is no place for that file: keep the key in your password manager, and begin with the `read` line in each new terminal.
 
 All of it can be kept in a file as well: `hallkeep export` writes what is there, `hallkeep plan` says what a changed file would do and to whom, and `hallkeep apply` does just that. [docs/configuration-files](docs/configuration-files/README.md) goes through it.
+
+The key above may do everything. An agent gets one of its own, `hallkeep key create deploy-agent --role admin`, and what could hand over your organization, such as making someone an admin, then waits until a person allows it. [docs/approval](docs/approval/README.md) says what waits, and how to end an agent.
 
 These commands take `--json`, and their exit code says what kind of thing went wrong (`hallkeep --help`). Programs can call the API themselves: a running Hallkeep describes it at `/api/openapi.json`, and [docs/api/openapi.json](docs/api/openapi.json) is the same text.
 

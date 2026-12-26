@@ -372,6 +372,63 @@ noscript .trouble {
   font-weight: 700;
 }
 
+/* What an agent asks for */
+.says {
+  margin-top: var(--space-6);
+  max-width: 36rem;
+}
+.says li {
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--rule);
+  font-size: 1.1875rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.says.all {
+  margin-top: var(--space-4);
+}
+.says.all li {
+  padding: var(--space-2) 0;
+  font-size: var(--text);
+}
+.answer.over {
+  background: var(--sheet);
+}
+.over .hint {
+  color: var(--ink-soft);
+}
+.answer .trouble:not([hidden]) {
+  margin-bottom: var(--space-5);
+}
+.stack + .hint,
+.big + .hint {
+  margin-top: var(--space-5);
+}
+.waits li {
+  border-top: 1px solid var(--rule);
+}
+.waits a {
+  display: block;
+  padding: var(--space-4) 0;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.waits a:hover strong {
+  text-decoration: underline;
+}
+.waits strong {
+  display: block;
+  font-size: 1.375rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+}
+.waits span {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--ink-soft);
+}
+
 /* What came of a test sign-in */
 .whole {
   min-height: 100vh;

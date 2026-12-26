@@ -9,7 +9,7 @@ use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use hallkeep_api::{Code, Route, description, routes, table};
+use hallkeep_api::{Api as Mounted, Code, Route, description, table};
 use hallkeep_core::{
     ASKS, Acting, Asking, Event, GroupId, KeyId, Mail, Management, MayTry, NewKey, OrganizationId,
     Organizations, OwnMailServer, PersonId, Postbox, Role, Sessions, SignedInBy, Undelivered,
@@ -135,10 +135,13 @@ struct Asked {
 }
 
 impl Api {
+    /// The agents of these tests may do what their role lets them. What waits for a person is tested in
+    /// `approvals`.
     async fn start() -> Self {
         let fixture = Fixture::create().await;
+        fixture.agents_need_no_approval().await;
         let ring = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
-        let router = routes(fixture.store.clone(), ring.into(), Arc::new(Post));
+        let router = Mounted::new(fixture.store.clone(), ring.into(), Arc::new(Post)).routes();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async { axum::serve(listener, router).await.unwrap() });
@@ -154,6 +157,8 @@ impl Api {
         let new = NewKey {
             agent: format!("test-{}", role.as_str()),
             role: Some(role),
+            read_only: false,
+            apps: None,
             expires_at: OffsetDateTime::now_utc() + Duration::days(200),
             may_end_sooner: false,
             hash: *secret.hash().as_bytes(),
@@ -347,6 +352,7 @@ POST   /api/v1/organizations/{organization}/access                        manage
 DELETE /api/v1/organizations/{organization}/access/{access}               manage_access
 GET    /api/v1/organizations/{organization}/keys                          read
 POST   /api/v1/organizations/{organization}/keys                          manage_agents
+POST   /api/v1/organizations/{organization}/keys/{key}/renew              manage_agents
 DELETE /api/v1/organizations/{organization}/keys/{key}                    manage_agents
 GET    /api/v1/organizations/{organization}/audit-log                     read_audit_log
 GET    /api/v1/organizations/{organization}/audit-log/export              read_audit_log
@@ -687,6 +693,8 @@ async fn a_key_that_opens_nothing_is_told_why() {
     let new = NewKey {
         agent: "brief".to_owned(),
         role: Some(Role::Admin),
+        read_only: false,
+        apps: None,
         expires_at: OffsetDateTime::now_utc() + Duration::milliseconds(300),
         may_end_sooner: false,
         hash: *secret.hash().as_bytes(),
@@ -1221,6 +1229,10 @@ async fn the_description_is_true() {
         if route.id == "grant_access" {
             right.body = Some(json!({ "app": "grafana-prod", "group": "staff" }));
         }
+        // Without a letter, which is when somebody has to pass the link on.
+        if let ("invite" | "invite_again", Some(body)) = (route.id, &mut right.body) {
+            body["send"] = false.into();
+        }
         // Accepting it used the one offer up.
         if route.id == "refuse_offer" {
             let again = format!(
@@ -1240,6 +1252,9 @@ async fn the_description_is_true() {
             route.id,
             said.text
         );
+        // Whatever an agent asks, it is handed nothing with which it would be a person.
+        let has_door = TokenKind::lets_in_with(&said.text);
+        assert!(!has_door, "{}: {}", route.id, said.text);
         let answer = &place["responses"]["200"];
         let schema = &content(answer, kind)["schema"];
         let said_it = said.json();
@@ -2917,13 +2932,15 @@ async fn an_app_is_opened_to_another_organization_by_an_offer_and_a_yes() {
         .await
         .good();
     let turned = list(&format!("{THERE}/audit-log?kind=app_changed"), &theirs).await;
-    assert_eq!(turned.len(), 1, "{turned:?}");
-    assert_eq!(
-        turned[0]["sentence"],
-        "The other organization turned off the app notes."
-    );
-    let changes = turned[0]["details"]["changes"].as_array().unwrap();
-    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!(turned.len(), 2, "{turned:?}");
+    for (turned, on_or_off) in turned.iter().zip(["on", "off"]) {
+        assert_eq!(
+            turned["sentence"],
+            format!("The other organization turned {on_or_off} the app notes.")
+        );
+        let changes = turned["details"]["changes"].as_array().unwrap();
+        assert_eq!(changes.len(), 1, "{changes:?}");
+    }
 
     let closed = api
         .delete(&format!("{served}/{}", b.organization), &ours)
@@ -3180,15 +3197,15 @@ async fn only_so_many_exports_run_at_once() {
     let mut unread = Vec::new();
     let begin = async |by: &As| api.request(&Method::GET, &export, by).send().await.unwrap();
     let (_, auditor) = api.key(a.organization, Role::Auditor).await;
-    let (_, admin) = api.key(a.organization, Role::Admin).await;
+    let admin = api.console(a.admin.person).await;
     let (_, owner) = api.key(a.organization, Role::Owner).await;
     for by in [&auditor, &auditor, &admin, &admin] {
         let one = begin(by).await;
         assert_eq!(one.status(), 200);
         unread.push(one);
     }
-    // Of one, and of the organization.
-    for by in [&auditor, &owner] {
+    // Of one, and of all agents together.
+    for by in [&auditor, &admin, &owner] {
         let said = api.get(&export, by).await;
         assert_eq!(
             (said.status, said.problem().as_str()),
@@ -3218,7 +3235,8 @@ async fn the_link_of_an_invitation_is_shown_once_and_only_when_it_is_not_sent() 
     let agent = api.admin(&api.fixture.a).await;
     let invitations = format!("{HERE}/invitations");
     let robin = json!({
-        "address": "robin@example.com", "name": "Robin Vega", "groups": ["staff"], "send": false,
+        "address": "robin@example.com", "name": "Robin Vega", "groups": ["staff"],
+        "hand_me_the_link": true,
     });
     let once = |body: &Value| {
         let request = api.request(&Method::POST, &invitations, &agent);

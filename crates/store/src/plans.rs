@@ -59,6 +59,10 @@ impl Plans for Store {
         let (plan, seen, wanted, tells) = &made.await?;
         self.read(by, |mut tx| async move {
             tx.save_plan(by, plan, wanted, tells, seen).await?;
+            // The file says nothing any more that is not so, and neither does what waits of it.
+            if plan.tells.changes.is_empty() && matches!(by.actor(), Actor::Agent(_)) {
+                tx.drop_older_plans(plan.id).await?;
+            }
             Ok((tx, ()))
         })
         .await?;
@@ -685,13 +689,15 @@ impl Tx<InOrganization> {
         };
         let seen = self.digests(seen).await?;
         sqlx::query(
-            "DELETE FROM plans WHERE organization_id = $1 AND actor_id = $2 AND id NOT IN (
+            "DELETE FROM plans WHERE organization_id = $1 AND actor_id = $2 AND waits_until IS NULL
+                AND id NOT IN (
                 SELECT id FROM (
                     SELECT id, row_number() OVER newest AS number, sum(size) OVER newest AS size
                     FROM (
                         SELECT id, pg_column_size(seen) + pg_column_size(changes)
                             + coalesce(pg_column_size(wanted), 0) AS size
                         FROM plans WHERE organization_id = $1 AND actor_id = $2
+                            AND waits_until IS NULL
                     ) each WINDOW newest AS (ORDER BY id DESC)
                 ) kept WHERE number <= $3 AND size <= $4)",
         )
@@ -724,8 +730,9 @@ impl Tx<InOrganization> {
     /// when it is another organization's.
     async fn plan(&mut self, id: PlanId, now: OffsetDateTime) -> Result<(Plan, String)> {
         let row = sqlx::query(
-            "SELECT file, changes::text, created_at, expires_at, used_at FROM plans
-            WHERE organization_id = $1 AND id = $2 AND expires_at > $3",
+            "SELECT file, changes::text, created_at, used_at,
+                greatest(expires_at, waits_until) AS expires_at FROM plans
+            WHERE organization_id = $1 AND id = $2 AND greatest(expires_at, waits_until) > $3",
         )
         .bind(self.organization())
         .bind(id.as_uuid())
@@ -749,7 +756,7 @@ impl Tx<InOrganization> {
     async fn plan_to_apply(&mut self, id: PlanId, now: OffsetDateTime) -> Result<Saved> {
         let row = sqlx::query(
             "SELECT wanted::text, seen::text, changes::text, used_at FROM plans
-            WHERE organization_id = $1 AND id = $2 AND expires_at > $3",
+            WHERE organization_id = $1 AND id = $2 AND greatest(expires_at, waits_until) > $3",
         )
         .bind(self.organization())
         .bind(id.as_uuid())

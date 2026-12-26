@@ -7,9 +7,9 @@ use axum::body::Body;
 use axum::http::Method;
 use futures_util::stream;
 use hallkeep_core::{
-    Acting, Actor, AppId, ApprovalId, Change, Entry, EntryFilter, EntryId, Event, GroupId, Holder,
-    KeyId, Listed, MembershipId, Mention, Named, NotAllowed, OrganizationId, Page, Permission,
-    PlanId, Proven, RequestFault, SecondStep, SignInRefusal, Through, ToldApp, decide_inside,
+    Actor, AppId, ApprovalId, Change, Entry, EntryFilter, EntryId, Event, GroupId, Holder, KeyId,
+    Listed, MembershipId, Mention, Named, NotAllowed, OrganizationId, Page, Permission, PlanId,
+    Proven, RequestFault, SecondStep, SignInRefusal, Through, ToldApp, decide_inside,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -114,8 +114,10 @@ const FILTERS: &[Parameter] = &[
     } },
     "reference": null,
     "key": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61",
+    "on_word_of": { "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d62", "name": "Robin Vega" },
     "plan": null,
-    "approval": null
+    "approval": null,
+    "approved_by": null
 }))]
 pub struct EntryShown {
     #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
@@ -138,12 +140,19 @@ pub struct EntryShown {
     /// The key that the agent used. The list of keys says who made it.
     #[schema(required = true, example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61")]
     key: Option<Uuid>,
+    /// The person that this key goes back to: who made it, or made the key that it was made with. Null
+    /// for a key that was made at the machine itself.
+    #[schema(required = true)]
+    on_word_of: Option<Who>,
     /// The plan that this was a part of.
     #[schema(required = true, example = json!(null))]
     plan: Option<Uuid>,
     /// The approval that a person gave for it.
     #[schema(required = true, example = json!(null))]
     approval: Option<Uuid>,
+    /// Who gave it, with the name they had then.
+    #[schema(required = true, example = json!(null))]
+    approved_by: Option<Who>,
 }
 
 fn kinds() -> Schema {
@@ -247,8 +256,18 @@ pub struct Details {
     by: Option<Short>,
     #[schema(nullable = false)]
     accepted: Option<bool>,
+    /// Whose app was offered, in the log of whoever answered.
+    #[schema(nullable = false)]
+    belongs_to: Option<Short>,
+    // 13
+    /// Whether no letter brings the link, and whether the agent that invited was handed it.
+    #[schema(nullable = false)]
+    by_hand: Option<bool>,
+    #[schema(nullable = false)]
+    handed: Option<bool>,
     // 15
-    /// Where people opened the app until its host was freed for another organization.
+    /// Where a front check was put, or where people opened the app until its host was freed for another
+    /// organization.
     #[schema(nullable = false, example = "wiki.example.com")]
     host: Option<String>,
     // 16
@@ -354,8 +373,15 @@ impl From<Entry> for EntryShown {
             let with: Vec<_> = with.iter().map(|proven| proven.name()).collect();
             details.insert("with".to_owned(), with.into());
         }
+        let mut sentence = sentence(who, &entry.kind, event.as_ref());
+        if let Some(by) = &entry.allowed_by
+            && entry.kind != "approval_answered"
+        {
+            sentence.push_str(&format!(" {} allowed it.", by.name));
+        }
+        let of_person = |one| Who::of(one, MembershipId::as_uuid);
         Self {
-            sentence: sentence(who, &entry.kind, event.as_ref()),
+            sentence,
             id: entry.id.as_uuid(),
             at: entry.at,
             kind: entry.kind,
@@ -369,6 +395,8 @@ impl From<Entry> for EntryShown {
             key: entry.word.key.map(KeyId::as_uuid),
             plan: entry.word.plan.map(PlanId::as_uuid),
             approval: entry.word.approval.map(ApprovalId::as_uuid),
+            on_word_of: entry.on_word_of.map(of_person),
+            approved_by: entry.allowed_by.map(of_person),
         }
     }
 }
@@ -406,7 +434,7 @@ fn with(role: &Option<String>) -> String {
 }
 
 /// What someone did, after their name.
-fn did(event: &Event) -> String {
+pub fn did(event: &Event) -> String {
     let app = |app: &Mention<AppId>| format!("the app {}", app.title);
     match event {
         Event::SessionStarted { by } => format!("signed in with {}", way_in(by.method())),
@@ -642,6 +670,7 @@ fn did(event: &Event) -> String {
             app: one,
             by,
             accepted,
+            ..
         } => format!(
             "{} {} for the organization {}",
             if *accepted {
@@ -661,7 +690,7 @@ fn did(event: &Event) -> String {
             organization.title
         ),
         // 15
-        Event::FrontCheckAdded { app: one } => format!("put a front check before {}", app(one)),
+        Event::FrontCheckAdded { app: one, .. } => format!("put a front check before {}", app(one)),
         Event::ProxyKeyMade { app: one } => format!(
             "made a new key for the proxy of {}, in place of the one before",
             app(one)
@@ -784,8 +813,10 @@ fn filter(mut query: Fields) -> Result<EntryFilter, Problem> {
 const AT_ONCE: u16 = 1000;
 /// How many exports a person or an agent can have at once, whatever keys it has...
 const EXPORTS_OF_ONE: usize = 2;
-/// ...how many an organization, so that one does not keep the others from theirs...
-const EXPORTS_OF_ORGANIZATION: usize = 4;
+/// ...how many all agents of an organization together, because one person can have any number of them...
+const EXPORTS_OF_AGENTS: usize = 2;
+/// ...how many an organization, so that one person with all agents leaves the others some...
+const EXPORTS_OF_ORGANIZATION: usize = 6;
 /// ...and how many there can be in one copy of the program. What is sent and not yet read is held in
 /// memory, which for each is up to a megabyte.
 const EXPORTS: usize = 16;
@@ -815,13 +846,16 @@ impl Exports {
     }
 
     /// A place for one more, or None when there are too many.
-    fn begin(self: &Arc<Self>, by: &Acting, now: Instant) -> Option<Place> {
+    fn begin(self: &Arc<Self>, by: (OrganizationId, Actor), now: Instant) -> Option<Place> {
         let mut reading = self.reading();
         reading.retain(|one| now.saturating_duration_since(one.at) < UNREAD_FOR);
-        let by = (by.organization(), by.actor());
         let of_organization = reading.iter().filter(|one| one.by.0 == by.0).count();
         let own = reading.iter().filter(|one| one.by == by).count();
+        let agent = |actor: &Actor| matches!(actor, Actor::Agent(_));
+        let agents = reading.iter();
+        let agents = agents.filter(|one| one.by.0 == by.0 && agent(&one.by.1));
         if own >= EXPORTS_OF_ONE
+            || agent(&by.1) && agents.count() >= EXPORTS_OF_AGENTS
             || of_organization >= EXPORTS_OF_ORGANIZATION
             || reading.len() >= EXPORTS
         {
@@ -916,13 +950,15 @@ impl<S: Storage> Export<S> {
 
 async fn export<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let filter = filter(std::mem::take(&mut call.query))?;
-    let place = call.exports.begin(&call.by, Instant::now());
+    let place = call
+        .exports
+        .begin((call.by.organization(), call.by.actor()), Instant::now());
     let place = place.ok_or_else(|| Problem {
         retry_after: Some(30),
         ..Problem::new(
             Code::TooManyExports,
             format!(
-                "A person or an agent can have {EXPORTS_OF_ONE} exports at once, an organization {EXPORTS_OF_ORGANIZATION}, and Hallkeep {EXPORTS}."
+                "A person can have {EXPORTS_OF_ONE} exports at once, all agents of an organization together {EXPORTS_OF_AGENTS}, an organization {EXPORTS_OF_ORGANIZATION}, and Hallkeep {EXPORTS}."
             ),
             "Wait until one is done, or stop one that nobody reads. Then try again.",
         )
@@ -969,6 +1005,8 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 
 #[cfg(test)]
 mod tests {
+    use hallkeep_core::AgentId;
+
     use super::*;
 
     #[test]
@@ -976,33 +1014,54 @@ mod tests {
         let exports = Arc::new(Exports::default());
         let start = Instant::now();
         let after = |seconds| start + Duration::from_secs(seconds);
-        let one = Acting::operator(OrganizationId::new());
-        let first = exports.begin(&one, start).unwrap();
-        let second = exports.begin(&one, start).unwrap();
-        assert!(exports.begin(&one, start).is_none());
+        let one = (OrganizationId::new(), Actor::Operator);
+        let first = exports.begin(one, start).unwrap();
+        let second = exports.begin(one, start).unwrap();
+        assert!(exports.begin(one, start).is_none());
         // One that is done makes room, and one that is read keeps its place.
         drop(second);
-        let second = exports.begin(&one, after(60)).unwrap();
+        let second = exports.begin(one, after(60)).unwrap();
         assert!(first.goes_on(after(100)));
-        assert!(exports.begin(&one, after(179)).is_none());
+        assert!(exports.begin(one, after(179)).is_none());
         assert!(second.goes_on(after(179)));
-        let third = exports.begin(&one, after(220)).unwrap();
+        let third = exports.begin(one, after(220)).unwrap();
         assert!(!first.goes_on(after(220)), "nobody read it");
         assert!(second.goes_on(after(220)) && third.goes_on(after(220)));
         // The end of one that was given up takes nobody else's place.
         drop(first);
-        assert!(exports.begin(&one, after(220)).is_none());
+        assert!(exports.begin(one, after(220)).is_none());
 
         let mut others = Vec::new();
         for _ in 0..(EXPORTS - 2) / 2 {
-            let other = Acting::operator(OrganizationId::new());
-            others.push(exports.begin(&other, after(220)).unwrap());
-            others.push(exports.begin(&other, after(220)).unwrap());
+            let other = (OrganizationId::new(), Actor::Operator);
+            others.push(exports.begin(other, after(220)).unwrap());
+            others.push(exports.begin(other, after(220)).unwrap());
         }
-        let last = Acting::operator(OrganizationId::new());
-        assert!(exports.begin(&last, after(220)).is_none(), "in all");
+        let last = (OrganizationId::new(), Actor::Operator);
+        assert!(exports.begin(last, after(220)).is_none(), "in all");
         others.pop();
-        assert!(exports.begin(&last, after(220)).is_some());
+        assert!(exports.begin(last, after(220)).is_some());
+    }
+
+    /// Someone can have as many agents as they like, and another admin still gets the log.
+    #[test]
+    fn one_person_with_agents_leaves_exports_for_others() {
+        let exports = Arc::new(Exports::default());
+        let (now, here) = (Instant::now(), OrganizationId::new());
+        let agent = || (here, Actor::Agent(AgentId::new()));
+        let person = || (here, Actor::Person(MembershipId::new()));
+        let mut reading = Vec::new();
+        let greedy = person();
+        for by in [greedy, greedy, agent(), agent()] {
+            reading.push(exports.begin(by, now).unwrap());
+        }
+        assert!(exports.begin(greedy, now).is_none());
+        assert!(exports.begin(agent(), now).is_none());
+        let other = person();
+        for by in [other, other] {
+            reading.push(exports.begin(by, now).unwrap());
+        }
+        assert!(exports.begin(person(), now).is_none());
     }
 
     #[test]

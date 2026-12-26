@@ -2,10 +2,10 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    GroupId, INVITATION_LASTS, Invitation, InvitationFailure, InvitationFilter, InvitationId,
-    InvitationKind, InvitationState, LETTERS_TO_ONE_IN_A_DAY, Letter, Made, Mail, MailRoute,
-    MemberChange, MembershipId, Named, NewInvitation, NewLink, NotSentWhy, OPEN_INVITATIONS,
-    Permission, Role, Sending, Thing, Through, Whose, day_and_time,
+    Actor, GroupId, INVITATION_LASTS, Invitation, InvitationFailure, InvitationFilter,
+    InvitationId, InvitationKind, InvitationState, LETTERS_TO_ONE_IN_A_DAY, Letter, Made, Mail,
+    MailRoute, MemberChange, MembershipId, Named, NewInvitation, NewLink, NotSentWhy,
+    OPEN_INVITATIONS, Permission, Role, Sending, Thing, Through, Whose, day_and_time,
 };
 use hallkeep_keys::{RandomToken, TokenKind, letter, own_letter};
 use serde::Serialize;
@@ -76,7 +76,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             Shape::of::<InvitationMade>(),
             invite,
         )
-        .more("The link is sent to the address when there is a mail server, and otherwise it is in this answer, to be passed on. Whoever has it can join with it, so pass it on only to the person it is for. Nobody invites as a role above their own. The link stops working when whoever made it may no longer give what it gives. Whether the address belongs to somebody in another organization is never said. An organization can have 500 open invitations. It can send 200 letters in a day, or as many as whoever runs Hallkeep sets, and 5 of those to one address. Links that are passed on by hand, and letters through a mail server of the organization's own that it has a login for, have no limit but the first.")
+        .more("The link is sent to the address when there is a mail server, and otherwise it is in this answer, to be passed on. Whoever has it can join with it, so pass it on only to the person it is for. An agent is not handed it unless a person allows that. Nobody invites as a role above their own. The link stops working when whoever made it may no longer give what it gives. Whether the address belongs to somebody in another organization is never said. An organization can have 500 open invitations. It can send 200 letters in a day, or as many as whoever runs Hallkeep sets, and 5 of those to one address. Links that are passed on by hand, and letters through a mail server of the organization's own that it has a login for, have no limit but the first.")
         .takes::<PersonToInvite>()
         .creates(),
         Route::inside(
@@ -245,6 +245,10 @@ pub struct PersonToInvite {
     /// it is sent when there is a mail server.
     #[schema(nullable = false)]
     send: Option<bool>,
+    /// For an agent, which is otherwise not handed the link: true to get it and pass it on. Whoever has it
+    /// can join, so that waits until a person allows it.
+    #[schema(nullable = false)]
+    hand_me_the_link: Option<bool>,
 }
 
 /// How the new link gets to them.
@@ -256,6 +260,10 @@ pub struct LinkToMake {
     /// it is sent when there is a mail server.
     #[schema(nullable = false)]
     send: Option<bool>,
+    /// For an agent, which is otherwise not handed the link: true to get it and pass it on. Whoever has it
+    /// can join, so that waits until a person allows it.
+    #[schema(nullable = false)]
+    hand_me_the_link: Option<bool>,
 }
 
 /// What to change of a person.
@@ -381,19 +389,59 @@ struct Link {
     new: NewLink,
     /// None when a letter brings it.
     shown: Option<String>,
+    /// None also for an agent, which is told so.
+    kept_back: bool,
 }
 
-/// `send` is what the caller said about it, or None.
-async fn link<S: Storage>(call: &Call<S>, to: &str, send: Option<bool>) -> Result<Link, Problem> {
-    let token = RandomToken::new(TokenKind::Invitation).map_err(Problem::failed)?;
-    let address = format!("{}/invitation/{}", call.issuer, token.expose());
-    let hash = *token.hash().as_bytes();
-    let by_hand = |address| Link {
-        new: NewLink { hash, letter: None },
-        shown: Some(address),
+/// What the caller said of how the link gets to them.
+#[derive(Clone, Copy)]
+struct Delivery {
+    send: Option<bool>,
+    /// An agent wants to pass it on itself.
+    hand_over: bool,
+}
+
+impl Delivery {
+    fn of(body: &mut Fields) -> Self {
+        Self {
+            send: body.may("send", flag),
+            hand_over: body.may("hand_me_the_link", flag) == Some(true),
+        }
+    }
+}
+
+async fn link<S: Storage>(
+    call: &Call<S>,
+    to: &str,
+    Delivery { send, hand_over }: Delivery,
+) -> Result<Link, Problem> {
+    let address = |token: &str| format!("{}/invitation/{token}", call.issuer);
+    let is_agent = matches!(call.by.actor(), Actor::Agent(_));
+    if hand_over && send == Some(true) {
+        return Err(Fault::new(
+            "hand_me_the_link",
+            Code::ValueWrong,
+            "A link that goes out by letter is handed to nobody. Nobody was invited.",
+            "Leave out \"send\", or leave out this.",
+        )
+        .as_problem());
+    }
+    // When this waits for a person, whoever asked has the link already.
+    let by_hand = || {
+        let kind = TokenKind::Invitation;
+        let link = call.secrets.door(&call.by, kind, hand_over, address)?;
+        Ok(Link {
+            new: NewLink {
+                hash: link.hash,
+                letter: None,
+                handed: hand_over && is_agent,
+            },
+            shown: link.shown,
+            kept_back: is_agent && !hand_over,
+        })
     };
-    if send == Some(false) {
-        return Ok(by_hand(address));
+    if send == Some(false) || hand_over {
+        return by_hand();
     }
     let own = call.storage.mail_settings(&call.by).await.map_err(failed)?;
     let through = if own.is_some() {
@@ -409,8 +457,10 @@ async fn link<S: Storage>(call: &Call<S>, to: &str, send: Option<bool>) -> Resul
         )
         .as_problem());
     } else {
-        return Ok(by_hand(address));
+        return by_hand();
     };
+    let token = RandomToken::new(TokenKind::Invitation).map_err(Problem::failed)?;
+    let (address, hash) = (address(token.expose()), *token.hash().as_bytes());
     let who = call.storage.whoami(&call.by).await.map_err(failed)?;
     let until = call.now + INVITATION_LASTS;
     let mail = write(call, to, &who, address, until);
@@ -424,8 +474,13 @@ async fn link<S: Storage>(call: &Call<S>, to: &str, send: Option<bool>) -> Resul
     let job = job.map_err(Problem::failed)?;
     let letter = Some(Letter { job, through });
     Ok(Link {
-        new: NewLink { hash, letter },
+        new: NewLink {
+            hash,
+            letter,
+            handed: false,
+        },
         shown: None,
+        kept_back: false,
     })
 }
 
@@ -489,12 +544,17 @@ fn write<S>(
 /// `left` is whoever belonged here with this address before.
 fn made(
     one: Invitation,
-    shown: Option<String>,
+    link: Link,
     before: bool,
     left: Option<Named<MembershipId>>,
 ) -> InvitationMade {
     let is_by_hand = one.sending == Sending::ByHand;
     let note = match (is_by_hand, before) {
+        (true, _) if link.kept_back => Note::new(
+            "link_not_handed",
+            "The invitation is made, and nobody has its link. An agent is not handed what lets somebody in: with it, it could join in their place.",
+            "Tell a person. Signed in, they make a new link and pass it on. Or send it again with \"hand_me_the_link\": true, which waits until a person allows it. With a mail server the link goes out by itself.",
+        ),
         (true, false) => Note::new(
             "link_shown_once",
             "The link is in this answer and is never shown again. No letter was sent.",
@@ -520,7 +580,7 @@ fn made(
     });
     InvitationMade {
         invitation: one.into(),
-        link: shown.filter(|_| is_by_hand && !before),
+        link: link.shown.filter(|_| is_by_hand && !before),
         notes: [note].into_iter().chain(begins_again).collect(),
     }
 }
@@ -545,38 +605,38 @@ async fn invite<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
             a_reference(one, GroupId::from_uuid)
         })
     });
-    let send = body.may("send", flag);
+    let delivery = Delivery::of(&mut body);
     let address = body.done(address)?;
     let left = who_left(&call, &address).await?;
-    let link = link(&call, &address, send).await?;
+    let link = link(&call, &address, delivery).await?;
     let new = NewInvitation {
         address,
         name,
         role,
         groups: groups.unwrap_or_default(),
-        link: link.new,
+        link: link.new.clone(),
     };
     let once = call.once.as_ref();
     let done = call.storage.invite(&call.by, &new, once, call.now).await;
     // Nothing else that this names can be missing.
     let done = done.map_err(|error| failed(error).at("groups"))?;
     let before = matches!(done, Made::Before(_));
-    let shown = made(done.into_inner(), link.shown, before, left);
+    let shown = made(done.into_inner(), link, before, left);
     Ok(Answer::made(&shown, before))
 }
 
 async fn invite_again<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let id = invitation(&call)?;
     let mut body = std::mem::take(&mut call.body);
-    let send = body.may("send", flag);
+    let delivery = Delivery::of(&mut body);
     body.done(Some(()))?;
     let was = call.storage.invitation(&call.by, id, call.now).await;
     let was = was.map_err(failed)?;
     let left = who_left(&call, &was.address).await?;
-    let link = link(&call, &was.address, send).await?;
+    let link = link(&call, &was.address, delivery).await?;
     let again = call.storage.invite_again(&call.by, id, &link.new, call.now);
     let again = again.await.map_err(failed)?;
-    Ok(Answer::of(&made(again, link.shown, false, left)))
+    Ok(Answer::of(&made(again, link, false, left)))
 }
 
 async fn end<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {

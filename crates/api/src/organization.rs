@@ -334,6 +334,10 @@ pub struct Organization {
     /// After how many days an entry of the audit log goes by itself.
     #[schema(example = 365)]
     audit_kept_days: u16,
+    /// Whether a risky change that an agent asks for waits until a person allows it. It is so from the
+    /// beginning, and only a person changes it.
+    #[schema(example = true)]
+    agents_need_approval: bool,
     /// Goes up with each change of this or of the sign-in rules. Send it as `If-Match` with a change
     /// that rests on what you read.
     #[schema(example = 1)]
@@ -350,6 +354,7 @@ impl From<Settings> for Organization {
             name: settings.organization.name,
             title: settings.organization.title,
             audit_kept_days: settings.audit_kept_days,
+            agents_need_approval: settings.agents_need_approval,
             version: settings.version,
             created_at: settings.created_at,
         }
@@ -375,6 +380,10 @@ pub struct OrganizationToChange {
     /// more, and only an owner fewer.
     #[schema(minimum = 30, maximum = 3660, nullable = false)]
     audit_kept_days: Option<u16>,
+    /// Whether a risky change that an agent asks for waits until a person allows it. No key can change
+    /// this. A person does, with a sign-in from the last 15 minutes.
+    #[schema(nullable = false)]
+    agents_need_approval: Option<bool>,
 }
 
 /// A way to sign in.
@@ -894,6 +903,7 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
                 "days",
             )
         }),
+        agents_need_approval: body.may("agents_need_approval", flag),
     };
     body.done(Some(()))?;
     let settings = call

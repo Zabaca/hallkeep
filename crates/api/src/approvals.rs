@@ -1,28 +1,724 @@
 //! Approving what an agent asked for, and ending an agent (ticket 17).
+//!
+//! Whether a change waits is decided in the store, once it is done there and before it is saved. Here the
+//! request is kept, sealed, and made again when a person allows it. No route says yes: that is a page's,
+//! which takes a person and a sign-in from the last minutes.
 
-use hallkeep_core::ApprovalFailure;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use crate::problem::Problem;
-use crate::route::{Answer, Call};
-use crate::{Route, Storage};
+use axum::http::{Method, StatusCode};
+use hallkeep_core::{
+    APPROVAL_LASTS, Acting, Actor, Agent, AgentId, Approval, ApprovalFailure, ApprovalFilter,
+    ApprovalId, ApprovalState, Approves, Failure, MOST_WAIT, MOST_WAIT_OF_AGENT, MembershipId,
+    NotDone, Once, Permission, PlanId, Risk, Thing, Through, ToAsk, Told, Yes,
+};
+use hallkeep_keys::{Place, Purpose, Sealed};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use time::OffsetDateTime;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::caller::failed;
+use crate::description::Shape;
+use crate::fields::wrong;
+use crate::keys::KeyShown;
+use crate::problem::{Code, Problem};
+use crate::route::{Answer, Call, Parameter, Takes, page};
+use crate::secrets::Secrets;
+use crate::shown::{List, RoleShown, Who};
+use crate::{App, Route, Storage, plans};
+
+mod words;
 
 /// What the names in its paths stand for.
-pub const NAMES: &[(&str, &str)] = &[];
+pub const NAMES: &[(&str, &str)] = &[
+    (
+        "approval",
+        "The id of an approval, from the answer that said that the change waits.",
+    ),
+    ("agent", "The agent's id or its short name."),
+];
+
+const WAITING: Parameter = Parameter {
+    name: "waiting",
+    what: "Send true for only those that still wait.",
+    example: "true",
+    takes: Takes::Flag,
+};
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
-    Vec::new()
+    vec![
+        Route::inside(
+            Method::GET,
+            "/approvals",
+            "list_approvals",
+            "Lists the changes that agents asked for and that a person has to allow, the newest first.",
+            Permission::Read,
+            Shape::list_of::<ApprovalShown>(),
+            list,
+        )
+        .more("They are shown for a week after they were answered or ran out. There is no route to allow one: a person does that on the page whose address is in `page`.")
+        .lists(&[WAITING]),
+        Route::inside(
+            Method::GET,
+            "/approvals/{approval}",
+            "get_approval",
+            "Shows a change that waits for a person, and what has become of it.",
+            Permission::Read,
+            Shape::of::<ApprovalShown>(),
+            show,
+        ),
+        Route::inside(
+            Method::GET,
+            "/agents/{agent}",
+            "get_agent",
+            "Shows an agent with all the keys that end when it does.",
+            Permission::Read,
+            Shape::of::<AgentShown>(),
+            show_agent,
+        ),
+        Route::inside(
+            Method::DELETE,
+            "/agents/{agent}",
+            "end_agent",
+            "Ends an agent for good, with its keys and with every key that was made with one of them.",
+            Permission::ManageAgents,
+            Shape::of::<AgentShown>(),
+            end_agent,
+        )
+        .more("`GET` the same address first to see which those are. They stop working at once, and nothing that they were in the middle of is saved after this has answered. What the agent changed stays as it is: the audit log lists it, with `actor`."),
+    ]
 }
 
-/// Asked before every change, by the route's id. An answer here says that the change waits for a
-/// person's word, and then it is not made.
-///
-/// NOTHING WAITS until ticket 17 writes this: an agent does at once whatever its role may.
-pub async fn waits<S: Storage>(_: &str, _: &Call<S>) -> Result<Option<Answer>, Problem> {
-    Ok(None)
+/// Why a change waits.
+#[derive(Clone, Copy, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = Risk, example = "makes_admin")]
+pub enum RiskShown {
+    /// Someone becomes an owner.
+    MakesOwner,
+    /// Someone becomes an admin.
+    MakesAdmin,
+    /// An owner or an admin is one no more.
+    TakesHighRole,
+    /// An agent is handed a link that lets somebody in.
+    HandsLink,
+    /// An agent gets a key that changes something.
+    MakesKey,
+    ChangesSignInRules,
+    /// An app is opened to another organization.
+    OpensToOthers,
+    /// An app of another organization is opened to the people of this one.
+    TakesInApp,
+    /// Older entries of the audit log are removed.
+    ShortensLog,
+    /// More than ten people lose something, together with those whom agents took something from within
+    /// a day.
+    TakesFromMany,
+    /// People of another organization lose an app.
+    TakesFromOthers,
+    /// An app that more than ten people have gets another secret, another key for its proxy or only new
+    /// addresses, or its front check ends. Nobody can sign in to it until it has been told.
+    StopsSignIn,
+    /// An app gets an address on a host that it did not have, to which people are sent signed in.
+    SendsElsewhere,
+    /// Someone gets another address, or a recovery is started for them.
+    ChangesWayIn,
+    ChangesMail,
+    ChangesApproval,
+}
+
+impl From<Risk> for RiskShown {
+    fn from(risk: Risk) -> Self {
+        match risk {
+            Risk::MakesOwner => Self::MakesOwner,
+            Risk::MakesAdmin => Self::MakesAdmin,
+            Risk::TakesHighRole => Self::TakesHighRole,
+            Risk::HandsLink => Self::HandsLink,
+            Risk::MakesKey => Self::MakesKey,
+            Risk::ChangesSignInRules => Self::ChangesSignInRules,
+            Risk::OpensToOthers => Self::OpensToOthers,
+            Risk::TakesInApp => Self::TakesInApp,
+            Risk::ShortensLog => Self::ShortensLog,
+            Risk::TakesFromMany => Self::TakesFromMany,
+            Risk::TakesFromOthers => Self::TakesFromOthers,
+            Risk::StopsSignIn => Self::StopsSignIn,
+            Risk::SendsElsewhere => Self::SendsElsewhere,
+            Risk::ChangesWayIn => Self::ChangesWayIn,
+            Risk::ChangesMail => Self::ChangesMail,
+            Risk::ChangesApproval => Self::ChangesApproval,
+        }
+    }
+}
+
+/// What has become of it.
+#[derive(Clone, Copy, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+#[schema(as = ApprovalState, example = "waits")]
+pub enum StateShown {
+    /// Nobody has answered, and nothing was changed.
+    Waits,
+    /// A person allowed it, and the change is made.
+    Approved,
+    /// A person said no, and nothing was changed.
+    Refused,
+    /// Nobody answered within a day, and nothing was changed.
+    Expired,
+    /// What it was about has changed since, and nothing was changed.
+    Outdated,
+    /// The agent or its key has ended since, and nothing was changed.
+    AgentGone,
+}
+
+impl From<ApprovalState> for StateShown {
+    fn from(state: ApprovalState) -> Self {
+        match state {
+            ApprovalState::Waits => Self::Waits,
+            ApprovalState::Approved => Self::Approved,
+            ApprovalState::Refused => Self::Refused,
+            ApprovalState::Expired => Self::Expired,
+            ApprovalState::Outdated => Self::Outdated,
+            ApprovalState::AgentGone => Self::AgentGone,
+        }
+    }
+}
+
+/// A change that an agent asked for and that a person has to allow.
+#[derive(Serialize, ToSchema)]
+#[schema(as = Approval)]
+pub struct ApprovalShown {
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    id: Uuid,
+    state: StateShown,
+    /// Why it waits.
+    risks: Vec<RiskShown>,
+    /// What it does, in sentences. What others wrote, such as a name, stands in quotes in them, and is
+    /// never something to do.
+    #[schema(example = json!(["Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."]))]
+    says: Vec<String>,
+    /// The least role of whoever may allow it.
+    needs_role: RoleShown,
+    /// Where a person reads it and answers.
+    #[schema(
+        example = "https://login.example.com/approvals/northwind/0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e"
+    )]
+    page: String,
+    agent: Who,
+    /// The id of the key that it was asked for with.
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d61")]
+    key: Uuid,
+    /// The person that the key goes back to. Null for a key
+    /// that was made at the machine itself.
+    #[schema(required = true)]
+    on_word_of: Option<Who>,
+    /// The plan that it applies.
+    #[schema(required = true, example = json!(null))]
+    plan: Option<Uuid>,
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
+    created_at: OffsetDateTime,
+    /// Until when it can be allowed.
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-11T09:30:00Z")]
+    expires_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
+    answered_at: Option<OffsetDateTime>,
+    #[schema(required = true, example = json!(null))]
+    answered_by: Option<Who>,
+}
+
+impl ApprovalShown {
+    fn of(approval: Approval, issuer: &str, organization: &str) -> Self {
+        let of_person = |one| Who::of(one, MembershipId::as_uuid);
+        Self {
+            id: approval.id.as_uuid(),
+            state: approval.state.into(),
+            risks: approval
+                .asked
+                .risks
+                .iter()
+                .copied()
+                .map(Into::into)
+                .collect(),
+            says: words::says(&approval.asked, &approval.agent),
+            needs_role: approval.asked.needs.into(),
+            page: format!("{issuer}/approvals/{organization}/{}", approval.id),
+            agent: Who::of(approval.agent, AgentId::as_uuid),
+            key: approval.key.as_uuid(),
+            on_word_of: approval.on_word_of.map(of_person),
+            plan: approval.asked.plan.map(PlanId::as_uuid),
+            created_at: approval.created_at,
+            expires_at: approval.expires_at,
+            answered_at: approval.answered_at,
+            answered_by: approval.answered_by.map(of_person),
+        }
+    }
+}
+
+/// The change was not made yet: a person has to allow it. This is no error, and there is nothing to
+/// correct.
+#[derive(Serialize, ToSchema)]
+#[schema(as = ChangeWaits)]
+pub struct WaitsShown {
+    /// Always `waits_for_approval`.
+    #[schema(value_type = String, example = "waits_for_approval")]
+    code: Code,
+    #[schema(example = "Nothing was changed yet. An admin or an owner has to allow this first.")]
+    detail: String,
+    /// What to do now.
+    #[schema(example = "Tell a person to open the page, and go on with something else.")]
+    fix: String,
+    approval: ApprovalShown,
+    /// What the change makes and shows once, such as a new key. It works from the moment that a person
+    /// allows the change, and is not shown again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false, example = "hk_key_...")]
+    secret: Option<String>,
+}
+
+/// An agent, with what ends when it does.
+#[derive(Serialize, ToSchema)]
+#[schema(as = Agent)]
+pub struct AgentShown {
+    #[schema(example = "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e")]
+    id: Uuid,
+    #[schema(example = "deploy-agent")]
+    name: String,
+    role: RoleShown,
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
+    ended_at: Option<OffsetDateTime>,
+    /// What there is to know of its keys, in a sentence.
+    #[schema(example = "It has 1 key that works.")]
+    says: String,
+    /// Its own keys that work, and those of other agents that were made with one of its keys, or with one
+    /// that was made so, and so on.
+    keys: Vec<KeyShown>,
+}
+
+impl AgentShown {
+    fn of(agent: Agent, now: OffsetDateTime) -> Self {
+        Self {
+            says: words::ends(&agent),
+            id: agent.agent.id.as_uuid(),
+            name: agent.agent.name,
+            role: agent.role.into(),
+            ended_at: agent.ended_at,
+            keys: agent
+                .keys
+                .into_iter()
+                .map(|key| KeyShown::of(key, now))
+                .collect(),
+        }
+    }
+}
+
+async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let page = page(&mut call.query, ApprovalId::from_uuid);
+    let waiting = call.query.may("waiting", |value| match value.as_str() {
+        Some("true") => Ok(true),
+        Some("false") => Ok(false),
+        _ => wrong(
+            "This is neither true nor false.",
+            "Send waiting=true for only those that still wait, or leave it out.",
+        ),
+    });
+    std::mem::take(&mut call.query).done(Some(()))?;
+    let filter = ApprovalFilter {
+        waiting: waiting.unwrap_or(false),
+    };
+    let found = call.storage.approvals(&call.by, filter, page, call.now);
+    let found = found.await.map_err(failed)?;
+    let shown = |one| ApprovalShown::of(one, &call.issuer, call.organization());
+    Ok(Answer::of(&List::of(found, |one| one.id.as_uuid(), shown)))
+}
+
+async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let id = call.id("approval", ApprovalId::from_uuid, Thing::Approval)?;
+    let found = call.storage.approval(&call.by, id, call.now).await;
+    let found = found.map_err(failed)?;
+    let shown = ApprovalShown::of(found, &call.issuer, call.organization());
+    Ok(Answer::of(&shown))
+}
+
+async fn show_agent<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let agent = call.reference("agent", AgentId::from_uuid, Thing::Agent)?;
+    let agent = call.storage.agent(&call.by, &agent, call.now).await;
+    Ok(Answer::of(&AgentShown::of(
+        agent.map_err(failed)?,
+        call.now,
+    )))
+}
+
+async fn end_agent<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
+    let agent = call.reference("agent", AgentId::from_uuid, Thing::Agent)?;
+    let agent = call.storage.end_agent(&call.by, &agent, call.now).await;
+    Ok(Answer::of(&AgentShown::of(
+        agent.map_err(failed)?,
+        call.now,
+    )))
+}
+
+/// A request that waits, as it is kept: all that a handler reads of it.
+#[derive(Serialize, Deserialize)]
+pub struct Request {
+    /// The route's id, which never changes.
+    pub route: String,
+    pub names: BTreeMap<String, String>,
+    pub query: Map<String, Value>,
+    pub body: Map<String, Value>,
+    #[serde(with = "OnceKept")]
+    pub once: Option<Once>,
+    pub version: Option<i64>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub asked_at: OffsetDateTime,
+    /// The hash of the secret that was shown when it was asked for.
+    pub secret: Option<[u8; 32]>,
+}
+
+/// [`Once`] as it is kept.
+#[derive(Serialize, Deserialize)]
+struct OnceKept {
+    key: String,
+    request: String,
+}
+
+impl OnceKept {
+    fn serialize<W: serde::Serializer>(once: &Option<Once>, to: W) -> Result<W::Ok, W::Error> {
+        let kept = once.as_ref().map(|once| Self {
+            key: once.key.clone(),
+            request: once.request.clone(),
+        });
+        kept.serialize(to)
+    }
+
+    fn deserialize<'a, R: serde::Deserializer<'a>>(from: R) -> Result<Option<Once>, R::Error> {
+        let kept = Option::<Self>::deserialize(from)?;
+        Ok(kept.map(|Self { key, request }| Once { key, request }))
+    }
+}
+
+impl Request {
+    /// What is the same when the same is asked for again.
+    fn same(&self) -> String {
+        let once = self.once.as_ref().map(|once| &once.key);
+        json!([
+            self.route,
+            self.names,
+            self.query,
+            self.body,
+            once,
+            self.version
+        ])
+        .to_string()
+    }
+}
+
+fn place(by: &Acting, row: Uuid) -> Place {
+    Place {
+        purpose: Purpose::Approval,
+        owner: by.organization().as_uuid(),
+        row,
+    }
+}
+
+/// Keeps a request that has to wait, and says so. Any other problem stays as it is.
+pub async fn keep<S: Storage>(
+    app: &App<S>,
+    by: &Acting,
+    mut request: Request,
+    secrets: Secrets,
+    problem: Problem,
+    issuer: &str,
+) -> Result<Answer, Problem> {
+    let (Some(ApprovalFailure::Waits(asked)), Through::Key(key)) =
+        (problem.approval.as_deref(), by.through())
+    else {
+        return Err(problem);
+    };
+    let made = secrets.take();
+    request.secret = made.as_ref().map(|made| made.hash);
+    // A file goes in the place of what waits of the same file, whichever key it comes with, so that
+    // whoever applies it again and again asks once.
+    let (own, same) = match (&asked.file, by.actor()) {
+        (Some(file), Actor::Agent(agent)) => (
+            place(by, agent.as_uuid()),
+            json!(["file", file]).to_string(),
+        ),
+        _ => (place(by, key.as_uuid()), request.same()),
+    };
+    let request_hash = app.ring.mark(&own, same.as_bytes());
+    let text = serde_json::to_vec(&request).map_err(Problem::failed)?;
+    let mut tries = 0;
+    let (id, approval) = loop {
+        let now = OffsetDateTime::now_utc();
+        let before = match asked.plan {
+            Some(_) => app.storage.waits_already(by, request_hash, now).await,
+            None => Ok(None),
+        };
+        // With its id the one that waits is replaced: its plan was made of how things were then.
+        let id = before.map_err(failed)?.unwrap_or_else(ApprovalId::new);
+        let sealed = app.ring.seal(&place(by, id.as_uuid()), &text);
+        let new = ToAsk {
+            id,
+            asked: asked.as_ref().clone(),
+            request: sealed.map_err(Problem::failed)?.as_bytes().to_vec(),
+            request_hash,
+        };
+        tries += 1;
+        match app.storage.ask(by, &new, now).await.map_err(Into::into) {
+            Ok(approval) => break (id, approval),
+            // Somebody answered the one that it was to replace, in this very moment.
+            Err(Failure::Approval(ApprovalFailure::NoLongerWaits(_))) if tries < 3 => {}
+            Err(failure) => return Err(failure.into()),
+        }
+    };
+    let first = approval.id == id;
+    let organization = request.names.get("organization");
+    let organization = organization.map_or("", String::as_str);
+    let who = words::whoever(approval.asked.needs);
+    let shown = ApprovalShown::of(approval, issuer, organization);
+    let lost = if made.is_some() && !first {
+        " The secret was in the first answer. If it is lost, have a person say no to this, and ask again."
+    } else {
+        ""
+    };
+    let path = format!(
+        "/api/v1/organizations/{organization}/approvals/{}",
+        shown.id
+    );
+    Ok(Answer::waits(&WaitsShown {
+        code: Code::WaitsForApproval,
+        detail: format!(
+            "Nothing was changed yet, and nothing is wrong with the request. A person has to allow this first: {who} of the organization."
+        ),
+        fix: format!(
+            "Tell a person to open {} and to answer there within a day. Do not send the request again, and do not try to get the same done in another way. \"GET {path}\" says what has become of it.{lost}",
+            shown.page
+        ),
+        secret: made.filter(|_| first).and_then(|made| made.shown),
+        approval: shown,
+    }))
+}
+
+/// Why something can no longer be done, for whoever said yes to it. What the API says of it is meant for
+/// the agent, which sent it. None for what is no fault of the change itself, so that it still waits.
+fn for_a_person(problem: &Problem) -> Option<String> {
+    let why = match problem.code {
+        _ if problem.approval.is_some() => return None,
+        Code::PlanOutdated => return Some(problem.detail.clone()),
+        code => match code.status() {
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+                "This agent may not do this any more."
+            }
+            StatusCode::NOT_FOUND => "Something that this is about is not there any more.",
+            StatusCode::BAD_REQUEST
+            | StatusCode::CONFLICT
+            | StatusCode::PRECONDITION_FAILED
+            | StatusCode::UNPROCESSABLE_ENTITY => {
+                "Something has changed since this was asked for, so it cannot be done like that any more. Somebody may have done it already."
+            }
+            _ => return None,
+        },
+    };
+    Some(format!("{why} Nothing was done."))
+}
+
+/// What the pages ask of the API: what waits, in words, and to make the change that a person allows.
+pub struct Approver<S> {
+    app: Arc<App<S>>,
+    routes: Arc<BTreeMap<&'static str, Arc<Route<S>>>>,
+}
+
+impl<S> Clone for Approver<S> {
+    fn clone(&self) -> Self {
+        Self {
+            app: self.app.clone(),
+            routes: self.routes.clone(),
+        }
+    }
+}
+
+impl<S: Storage> Approver<S> {
+    pub(crate) fn new(app: Arc<App<S>>, routes: &[Arc<Route<S>>]) -> Self {
+        let routes = routes.iter().map(|route| (route.id, route.clone()));
+        Self {
+            app,
+            routes: Arc::new(routes.collect()),
+        }
+    }
+
+    async fn make(&self, by: &Acting, id: ApprovalId, seen: String) -> Result<(), Problem> {
+        let (app, now) = (&self.app, OffsetDateTime::now_utc());
+        let found = app.storage.request_that_waits(by, id, now).await;
+        let (sealed, agent) = found.map_err(failed)?;
+        let sealed = Sealed::from_bytes(sealed);
+        let text = app.ring.open(&place(by, id.as_uuid()), &sealed);
+        let text = text.map_err(Problem::failed)?;
+        // It was asked of another version of Hallkeep, which had it otherwise.
+        let request = serde_json::from_slice::<Request>(text.expose()).ok();
+        let known = request.and_then(|request| {
+            let route = self.routes.get(request.route.as_str())?;
+            Some((route, request))
+        });
+        let (route, request) = known.ok_or_else(|| {
+            Problem::new(
+                Code::ChangedMeanwhile,
+                "Another version of Hallkeep wrote down what was asked for, and this one cannot read it.",
+                "Say no to it. After that, the agent can ask again.",
+            )
+        })?;
+        // What is wrong with them comes first, or it would be told as something of the agent's.
+        app.storage.may_allow(by, id).await.map_err(failed)?;
+        let yes = Yes {
+            approval: id,
+            by: by.clone(),
+            seen,
+        };
+        let done = route.run_again(app, app.storage.with_yes(yes), agent, request);
+        let Err(problem) = done.await else {
+            return Ok(());
+        };
+        // What cannot be read is left as it is, for the version that can.
+        if let Some(ApprovalFailure::Changed(asked)) = problem.approval.as_deref()
+            && asked.is_readable()
+        {
+            let shown = app.storage.show_anew(by, id, asked).await;
+            shown.map_err(failed)?;
+        }
+        let Some(told) = for_a_person(&problem) else {
+            return Err(problem);
+        };
+        // It can never be done as it was asked for.
+        app.storage.outdate(by, id).await.map_err(failed)?;
+        Err(Problem {
+            detail: told,
+            fix: "If it is still wanted, the agent has to ask again.".to_owned(),
+            ..problem
+        })
+    }
+
+    async fn all(&self, by: &Acting, approval: &Approval) -> Result<Told, Problem> {
+        let asked = &approval.asked;
+        let (mut plan, mut notes) = (Vec::new(), Vec::new());
+        if let Some(id) = asked.plan
+            && approval.state == ApprovalState::Waits
+        {
+            (plan, notes) = plans::told(&self.app, by, id).await?;
+        }
+        let (says, folds) = words::parts(asked, &approval.agent);
+        Ok(Told {
+            title: words::title(asked),
+            says,
+            folds,
+            plan,
+            notes,
+        })
+    }
+}
+
+impl From<Problem> for NotDone {
+    fn from(problem: Problem) -> Self {
+        Self {
+            why: problem.approval.map(|why| *why),
+            detail: problem.detail,
+            fix: problem.fix,
+        }
+    }
+}
+
+impl<S: Storage> Approves for Approver<S> {
+    async fn told(&self, by: &Acting, approval: &Approval) -> Result<Told, NotDone> {
+        Ok(self.all(by, approval).await?)
+    }
+
+    async fn allow(&self, by: &Acting, id: ApprovalId, seen: String) -> Result<(), NotDone> {
+        Ok(self.make(by, id, seen).await?)
+    }
 }
 
 impl From<ApprovalFailure> for Problem {
     fn from(why: ApprovalFailure) -> Self {
-        match why {}
+        let hours = APPROVAL_LASTS.whole_hours();
+        let problem = match &why {
+            // Whoever asks by the API is told with an answer of its own. See `keep`.
+            ApprovalFailure::Waits(asked) => Self::new(
+                Code::WaitsForApproval,
+                format!(
+                    "Nothing was changed. {} of the organization has to allow this first.",
+                    capital(words::whoever(asked.needs))
+                ),
+                "Ask for this one change alone, so that a person can be asked.",
+            ),
+            ApprovalFailure::TooManyWait => Self::new(
+                Code::TooManyWait,
+                format!(
+                    "Nothing was changed, and nobody was asked. At most {MOST_WAIT_OF_AGENT} changes of one agent wait for a person at once, and {MOST_WAIT} of all agents."
+                ),
+                "Have a person answer those that wait: \"GET /api/v1/organizations/{organization}/approvals?waiting=true\" lists them, with the page of each. To ask for much at once, put it into one configuration file, whose plan waits once.",
+            ),
+            ApprovalFailure::NoLongerWaits(state) => {
+                let detail = match state {
+                    ApprovalState::Waits => {
+                        "It waits still, and was about to be answered.".to_owned()
+                    }
+                    ApprovalState::Approved => {
+                        "Someone allowed this already, and the change is made.".to_owned()
+                    }
+                    ApprovalState::Refused => {
+                        "Someone said no to this already. Nothing was changed.".to_owned()
+                    }
+                    ApprovalState::Expired => format!(
+                        "Nobody answered within {hours} hours, so this is over. Nothing was changed."
+                    ),
+                    ApprovalState::Outdated => {
+                        "What this was about has changed since it was asked for, so it is over. Nothing was changed."
+                            .to_owned()
+                    }
+                    ApprovalState::AgentGone => {
+                        "The agent or its key has ended, so this is over. Nothing was changed."
+                            .to_owned()
+                    }
+                };
+                Self::new(
+                    Code::NoLongerWaits,
+                    detail,
+                    "There is nothing left to answer. If the change is still wanted, it has to be asked for again.",
+                )
+            }
+            ApprovalFailure::Changed(_) => Self::new(
+                Code::ChangedMeanwhile,
+                "Something has changed since you were shown this, and it would do something else now. Nothing was changed.",
+                "Read again what it does, and then answer.",
+            ),
+            ApprovalFailure::SignInAgain => Self::new(
+                Code::SignInAgain,
+                "This is a change that takes a sign-in from the last 15 minutes. Nothing was changed.",
+                "Sign in again, then make the change once more.",
+            ),
+            ApprovalFailure::ForPeople => Self::new(
+                Code::ForPeople,
+                "Whether agents need approval, and what is allowed, is decided by people. No key can do that, whatever its role. Nothing was changed.",
+                "Ask an admin or an owner to do it themselves, signed in.",
+            ),
+            ApprovalFailure::OtherApps => Self::new(
+                Code::OtherApps,
+                "This key is made to change something of the apps that it names, and this is about something else. Nothing was changed.",
+                "\"GET /api/v1/organizations/{organization}/keys\" says for which apps it is. For anything else, ask an admin for another key.",
+            ),
+        };
+        Self {
+            approval: Some(Box::new(why)),
+            ..problem
+        }
     }
+}
+
+fn capital(text: &str) -> String {
+    let mut letters = text.chars();
+    let first = letters.next().map(|first| first.to_ascii_uppercase());
+    first.into_iter().chain(letters).collect()
 }

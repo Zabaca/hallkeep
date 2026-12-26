@@ -1,4 +1,5 @@
 import type { Problem } from "../lib/problem.ts";
+import { goSignIn } from "../session/sign-in.ts";
 import { words } from "./ProblemView.words.ts";
 import "./ProblemView.css";
 
@@ -25,6 +26,13 @@ export const ProblemView = ({
       </ul>
     )}
     {problem.fix !== undefined && <p className="problem-fix">{problem.fix}</p>}
+    {problem.code === "sign_in_again" && (
+      <p>
+        <button type="button" className="link-button" onClick={goSignIn}>
+          {words.signIn}
+        </button>
+      </p>
+    )}
     {onRetry !== undefined && (
       <p>
         <button type="button" className="link-button" onClick={onRetry}>

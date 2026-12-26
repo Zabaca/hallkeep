@@ -8,6 +8,7 @@ import type { Problem } from "../lib/problem.ts";
 const fixes: Record<string, string> = {
   not_signed_in: "Sign in again to go on.",
   sign_in_missing: "Sign in again to go on.",
+  sign_in_again: "You come back to this page. Then make the change once more.",
   not_permitted: "Ask someone who is an admin here to do it, or to give you the role.",
   organization_not_found: "Go to Home. If you were expecting it here, ask an admin of it.",
   version_old: "Look at what it is now, and save again.",
