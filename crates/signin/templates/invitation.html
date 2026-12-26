@@ -17,6 +17,8 @@
 <details class="other">
 <summary>I sign in here already</summary>
 <p>Then join as who you are, so that everything opens with one sign-in.</p>
+<div class="stack">
 <form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/sign-in"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b">Sign in to join</button></form>
+</div>
 </details>
 {% endif %}{% endblock %}

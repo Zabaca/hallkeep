@@ -120,7 +120,7 @@ mod tests {
         }
     }
 
-    /// Refusal R14: an organization's title and a person's name are in letters, and add nothing to them.
+    /// An organization's title and a person's name are in letters, and add nothing to them.
     #[test]
     fn what_people_wrote_stays_text() {
         let evil = Mail {

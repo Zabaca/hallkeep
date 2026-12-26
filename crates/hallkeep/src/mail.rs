@@ -809,7 +809,7 @@ mod tests {
         }
     }
 
-    /// Refusal R14: nothing of a letter is given to whoever is not known to be the mail server.
+    /// Nothing of a letter is given to whoever is not known to be the mail server.
     #[tokio::test]
     async fn a_letter_goes_nowhere_without_the_tls_that_was_asked_for() {
         // Nobody trusts its certificate.

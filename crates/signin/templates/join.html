@@ -17,7 +17,9 @@
 </div>
 {% endif %}<details class="other">
 <summary>I am not {{ name }}</summary>
+<div class="stack">
 <form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/sign-in"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b">Sign in as someone else</button></form>
+</div>
 {% if !invited.is_known %}<p><a href="{{ frame.issuer }}/invitation/{{ link }}?new">I have never signed in here</a></p>{% endif %}
 </details>
 {% endblock %}

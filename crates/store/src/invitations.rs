@@ -1257,7 +1257,7 @@ mod tests {
         fixture.database.value(sql).await
     }
 
-    /// Refusal R12.
+    /// Refusal R18, in the store.
     #[tokio::test]
     async fn of_50_who_use_a_link_at_once_one_gets_in() {
         let fixture = Fixture::create().await;
@@ -1320,7 +1320,7 @@ mod tests {
         assert_eq!(fixture.database.value(people).await, "0");
     }
 
-    /// Refusal R12.
+    /// Refusal R18, for a link that ended, was sent again or is too old.
     #[tokio::test]
     async fn a_link_that_is_over_lets_nobody_in() {
         let fixture = Fixture::create().await;
@@ -1525,7 +1525,7 @@ mod tests {
         assert_eq!(changed.await, Err(missing));
     }
 
-    /// Refusal R14: an address is verified by what came to it, and by nothing that an admin could do.
+    /// Refusal R12: an address is verified by what came to it, and by nothing that an admin could do.
     #[tokio::test]
     async fn only_a_link_that_the_installation_mailed_verifies_an_address() {
         let fixture = Fixture::create().await;
@@ -1570,7 +1570,7 @@ mod tests {
         assert_eq!(verified(&fixture, "mallory@example.com").await, "nobody");
     }
 
-    /// Refusal R14. The admin is told the same, and whoever has a link that anyone could have got.
+    /// Refusal R13. The admin is told the same, and whoever has a link that anyone could have got.
     #[tokio::test]
     async fn nobody_is_told_that_an_address_is_known_elsewhere() {
         let fixture = Fixture::create().await;

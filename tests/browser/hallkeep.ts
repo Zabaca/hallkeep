@@ -23,7 +23,8 @@ export class Hallkeep {
     readonly database: postgres.Sql,
   ) {}
 
-  static async start(): Promise<Hallkeep> {
+  /** `more` is settings beside those that it needs. */
+  static async start(more: NodeJS.ProcessEnv = {}): Promise<Hallkeep> {
     // scripts/test-postgres removes a database with such a name when a test left it behind.
     const time = Date.now().toString(16).padStart(12, "0");
     const name = `hallkeep_test_${time}7${randomBytes(10).toString("hex").slice(1)}`;
@@ -40,6 +41,7 @@ export class Hallkeep {
       HALLKEEP_KEY_RING: ringLine(),
       HALLKEEP_LISTEN: `127.0.0.1:${port}`,
       HALLKEEP_PUBLIC_ADDRESS: address,
+      ...more,
     };
     const database = postgres(url.href, { max: 1, connection: { search_path: "hallkeep" } });
     const hallkeep = new Hallkeep(env, address, database);

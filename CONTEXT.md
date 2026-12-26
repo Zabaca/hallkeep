@@ -158,7 +158,16 @@ _Avoid_: Token
 ### Joining and leaving
 
 **Invitation**:
-An admin's offer of a membership, which becomes one when the person accepts.
+An admin's offer of a membership, which becomes one when the person accepts. It is made to an address, and its link works once, for whoever has it, for as long as whoever made it may still give what it gives.
+_Avoid_: Invite (as a noun), sign-up link
+
+**Verified address**:
+An address that is known to be a person's: a link or a code that Hallkeep itself sent there came back, or the operator **vouched** for it. Only such an address is told to apps. The address that an organization shows of a member proves nothing.
+_Avoid_: Confirmed email
+
+**Vouch**:
+To take the operator's word, at the machine itself, that an address belongs to the person who gave it. No admin can, because it counts in every organization.
+_Avoid_: Confirm, approve
 
 **Offboarding**:
 The one action that ends a membership, the sessions that rest on it, and, where an app has provisioning, the person's account in that app. It reports each app where something is left to do by hand.

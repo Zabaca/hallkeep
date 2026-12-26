@@ -3323,7 +3323,7 @@ async fn a_person_is_changed_by_their_version_and_taken_out() {
     assert_eq!(api.delete(&admin, &owner).await.problem(), "last_owner");
 }
 
-/// Refusal R14: the password goes in and never comes out, and to no server but the one it was given for.
+/// The password goes in and never comes out, and to no server but the one it was given for.
 #[tokio::test]
 async fn the_password_of_a_mail_server_is_never_shown_or_sent_elsewhere() {
     let api = Api::start().await;
