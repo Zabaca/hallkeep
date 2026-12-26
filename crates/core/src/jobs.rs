@@ -839,6 +839,7 @@ mod tests {
                 }
             }
             now += Duration::SECOND;
+            assert!(now < NOW + Duration::DAY, "it never has its turn");
         }
     }
 
@@ -959,6 +960,7 @@ mod tests {
         let mut at = start;
         while let Some(again) = job.again_at(Met::Doubt, at) {
             job.attempts += 1;
+            assert!(job.attempts < 1_000, "it is never given up");
             at = again;
         }
         assert_eq!(job.attempts, 21);
