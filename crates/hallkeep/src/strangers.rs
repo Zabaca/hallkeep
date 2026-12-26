@@ -601,6 +601,18 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         "oidc CONTINUE",
         Ok(&[|they| they.opens(&format!("/oauth/continue?request={}", Uuid::now_v7()))]),
     ),
+    (
+        "oidc TRY",
+        Ok(&[
+            |they| they.opens(&format!("/oauth/try?client_id={}", they.app)),
+            |they| they.opens(&format!("/oauth/try?{}", they.wants(&they.app))),
+            |they| they.opens(&format!("/oauth/try?client_id={}", Uuid::now_v7())),
+        ]),
+    ),
+    (
+        "oidc TRIED",
+        Ok(&[|they| they.opens(&format!("/oauth/tried?request={}", Uuid::now_v7()))]),
+    ),
     // front-check
     (
         "front-check ASKED_BY_NGINX",
@@ -930,9 +942,11 @@ impl Everything {
     async fn note_all_there_is_room_for(&self) {
         let store = &self.fixture.store;
         // Of what an app or a stranger sends that cannot be read, so much is written down for each
-        // organization.
+        // network and organization.
         let event = Event::AppRequestRefused {
             app: None,
+            asked_at: None,
+            told_app: None,
             why: RequestFault::Unreadable,
             sign_in: None,
             sent: None,
@@ -941,8 +955,9 @@ impl Everything {
         let (a, b) = (&self.fixture.a, &self.fixture.b);
         for owner in [None, Some(a.organization), Some(b.organization)] {
             for _ in 0..400 {
-                let noted = store.app_request_refused(owner, None, &event, "one").await;
-                noted.unwrap();
+                let from = Some(self.they.from);
+                let noted = store.app_request_refused(owner, None, &event, "one", from);
+                noted.await.unwrap();
             }
         }
     }

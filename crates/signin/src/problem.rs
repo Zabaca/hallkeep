@@ -317,6 +317,22 @@ impl Problem {
                 "Hallkeep is doing as much as it can",
                 "Try again in a moment. Look first whether what you did was done.",
             ),
+            Self::Outage {
+                outage: Outage::Starting,
+                ..
+            } => (
+                "starting",
+                "Hallkeep is still starting",
+                "It takes a few seconds before anyone can sign in to an app. Try again in a moment. If this goes on, tell whoever runs Hallkeep.",
+            ),
+            Self::Outage {
+                outage: Outage::KeyClosed,
+                ..
+            } => (
+                "signing_key_closed",
+                "Hallkeep cannot sign anyone in to an app",
+                "You did nothing wrong, and trying again does not help. Tell whoever runs Hallkeep: its signing key does not open, and its log says what to do.",
+            ),
             Self::Failed { .. } => (
                 "failed",
                 "Something went wrong here",
@@ -367,6 +383,12 @@ impl Problem {
         if let Self::TooManyTries { wait } = self {
             let wait = wait.whole_seconds().max(1).into();
             response.headers_mut().insert(header::RETRY_AFTER, wait);
+        }
+        if let Self::Outage { outage, .. } = self
+            && let Some(wait) = outage.retry_after()
+        {
+            let headers = response.headers_mut();
+            headers.insert(header::RETRY_AFTER, wait.into());
         }
         protect(response.headers_mut());
         response
@@ -447,6 +469,8 @@ mod tests {
         for (outage, code) in [
             (Outage::Away, "database_unavailable"),
             (Outage::Busy, "database_busy"),
+            (Outage::Starting, "starting"),
+            (Outage::KeyClosed, "signing_key_closed"),
         ] {
             let reference = Some("7F3K-20QX".to_owned());
             let problem = Problem::Outage { outage, reference };

@@ -3,8 +3,8 @@
 
 use axum::http::HeaderMap;
 use axum::response::Response;
-use hallkeep_oidc::{Choosing, PageProblem, Pages, SignedOut};
-use hallkeep_signin::{ChoosePage, Problem, SignedOutPage};
+use hallkeep_oidc::{Choosing, PageProblem, Pages, SignedOut, Trial};
+use hallkeep_signin::{ChoosePage, Problem, SignedOutPage, TrialFault, TrialPage};
 
 #[derive(Clone, Copy)]
 pub struct Drawn;
@@ -19,6 +19,7 @@ impl Pages for Drawn {
             PageProblem::Unreadable { reference } => Problem::AppRequest { reference },
             PageProblem::SignOut { reference } => Problem::AppSignOut { reference },
             PageProblem::RequestOver => Problem::RequestOver,
+            PageProblem::NotToTry => Problem::not_to_try(),
             PageProblem::TooManyTries { wait } => Problem::TooManyTries { wait },
             PageProblem::NotSetUp => Problem::NotSetUp,
             PageProblem::Failed {
@@ -41,6 +42,28 @@ impl Pages for Drawn {
 
     fn signed_out(&self, signed_out: SignedOut) -> Response {
         SignedOutPage::answer(signed_out.back)
+    }
+
+    fn tried(&self, trial: Trial) -> Response {
+        let fault = trial.fault.map(|fault| TrialFault {
+            code: fault.why.code(),
+            detail: fault.detail,
+            sent: fault.sent,
+            allowed: fault.allowed,
+            compared: fault.compared,
+        });
+        let page = TrialPage {
+            app: trial.app,
+            name: trial.name,
+            fault,
+            refused: trial.refused,
+            address: trial.address,
+            id_token: trial.id_token,
+            userinfo: trial.userinfo,
+            is_without_address: trial.is_without_address,
+            is_its_own: trial.is_its_own,
+        };
+        page.answer()
     }
 }
 

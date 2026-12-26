@@ -1,40 +1,12 @@
 //! Where a person may be sent back to. An address of an app is compared as the text it is, and never
 //! taken apart, because a browser and a server do not take every address apart in the same way.
 
-use hallkeep_core::ConnectedApp;
+use hallkeep_core::{ConnectedApp, may_return_to};
 use url::form_urlencoded;
 
-/// This machine, as an app on it may name it. The name `localhost` is not here: it can be made to
-/// mean another machine (RFC 8252, 8.3).
-const THIS_MACHINE: [&str; 2] = ["http://127.0.0.1", "http://[::1]"];
-
-/// Whether the app may have people sent there.
-///
-/// An app without a secret runs on the person's own machine, and takes whatever port is free, so for
-/// it alone the port of [`THIS_MACHINE`] is not compared (RFC 8252, 7.3).
+/// Whether the app may have people sent there: see [`may_return_to`].
 pub fn is_allowed(app: &ConnectedApp, sent: &str) -> bool {
-    let own = |registered: &String| {
-        registered == sent
-            || app.secret.is_none()
-                && without_port(registered).is_some_and(|one| without_port(sent) == Some(one))
-    };
-    app.redirect_addresses.iter().any(own)
-}
-
-/// The two sides of the port in an address on this machine. None for any other address.
-fn without_port(address: &str) -> Option<(&str, &str)> {
-    THIS_MACHINE.iter().find_map(|machine| {
-        let rest = address.strip_prefix(machine)?;
-        let after = match rest.strip_prefix(':') {
-            Some(port) => {
-                let after = port.trim_start_matches(|letter: char| letter.is_ascii_digit());
-                port.strip_suffix(after)?.parse::<u16>().ok()?;
-                after
-            }
-            None => rest,
-        };
-        (after.is_empty() || after.starts_with(['/', '?'])).then_some((*machine, after))
-    })
+    may_return_to(&app.redirect_addresses, app.secret.is_none(), sent)
 }
 
 /// The way back to an app, for an address that [`is_allowed`].

@@ -142,7 +142,7 @@ impl Tokens for Store {
         let (store, turn) = self.for_person(person, caller).await?;
         let ended = store.as_person(person, |mut tx| async move {
             let row = sqlx::query(
-                "SELECT s.organization_id, s.membership_id, a.id, a.name::text, a.title::text
+                "SELECT s.organization_id, s.membership_id, s.sid, a.id, a.name::text, a.title::text
                 FROM app_sessions s LEFT JOIN apps a ON a.id = s.app_id
                 WHERE s.person_id = $1 AND s.id = $2",
             )
@@ -165,7 +165,8 @@ impl Tokens for Store {
                     name: row.try_get("name")?,
                     title: row.try_get("title")?,
                 };
-                let event = Event::AppSignedOut { app };
+                let sign_in = row.try_get("sid")?;
+                let event = Event::AppSignedOut { app, sign_in };
                 tx.record(Some(place), None, &event).await?;
             }
             Ok((tx, true))
@@ -478,7 +479,9 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
-    use crate::testing::{Fixture, Member, Side, end_membership, hold_line, until_waiting};
+    use crate::testing::{
+        Fixture, Member, Side, all_turns, end_membership, hold_line, until_waiting,
+    };
 
     const FIRST: [u8; 32] = [1; 32];
     /// Much longer than anything takes that waits for nothing.
@@ -867,10 +870,8 @@ mod tests {
             store.refresh(a.app, a.organization, hash, next, [7; 32], now())
         };
         assert!(matches!(refresh(FIRST).await, Ok(Refreshed::Given(..))));
-        let mut others = Vec::new();
-        while let Ok(turn) = store.for_person(a.member.person, Caller::Unknown).await {
-            others.push(turn);
-        }
+        let one_more = async || store.for_person(a.member.person, Caller::Unknown).await;
+        let others = all_turns(one_more).await;
         let (person, id) = (a.member.person, sign_in.app_session);
         assert_eq!(refresh(FIRST).await, Err(Error::Busy));
         let out = store.sign_out_of_app(person, id, now()).await;
@@ -1052,13 +1053,15 @@ mod tests {
         assert_eq!(end(a.member.person).await, Ok(false));
         assert_eq!(told(&fixture).await, sign_in.of.sid.to_string());
         let log = format!(
-            "SELECT string_agg(concat_ws(' ', actor, details #>> '{{app,title}}'), ', ')
+            "SELECT string_agg(concat_ws(' ', actor, details #>> '{{app,title}}',
+                details ->> 'sign_in'), ', ')
             FROM audit_log WHERE kind = 'app_signed_out' AND organization_id = '{}'
                 AND actor_id = '{}'",
             a.organization,
             a.member.membership.as_uuid()
         );
-        assert_eq!(fixture.database.value(log).await, "person Wiki");
+        let written = format!("person Wiki {}", sign_in.of.sid);
+        assert_eq!(fixture.database.value(log).await, written);
     }
 
     /// What ends a sign-in to an app, whoever does it.

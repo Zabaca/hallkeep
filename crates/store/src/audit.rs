@@ -630,6 +630,7 @@ mod tests {
                 if !found.more {
                     break;
                 }
+                assert!(seen.len() < 1_000, "the list never ends");
             }
             assert_eq!(seen.len(), 25);
             assert!(seen.is_sorted_by(|one, next| one > next));
@@ -694,6 +695,7 @@ mod tests {
                 title: "Wiki".to_owned(),
             },
             reason: Reason::NoAccess,
+            sign_in: None,
         };
         let place = |organization: OrganizationId| Place {
             organization,

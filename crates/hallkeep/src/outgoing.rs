@@ -639,6 +639,7 @@ mod tests {
             // Until nobody reads it any more.
             while stream.write_all(hints.as_bytes()).await.is_ok() {
                 written += hints.len();
+                assert!(written < 1 << 30, "it reads for ever");
             }
             written
         };

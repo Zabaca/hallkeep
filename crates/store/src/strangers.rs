@@ -78,6 +78,9 @@ const CODE: Ask = |store, known| {
         assert!(matches!(taken, Ok(hallkeep_core::CodeTaken::Unknown)));
     })
 };
+const CODE_OF: Ask = |store, known| {
+    Box::pin(async move { assert_eq!(store.code_of(known.app, made_up()).await, Ok(None)) })
+};
 const REFRESH: Ask = |store, known| {
     Box::pin(async move {
         let now = OffsetDateTime::now_utc();
@@ -113,7 +116,8 @@ const INVITATION: Ask = |store, _| {
 };
 const INSTALLATION: Ask =
     |store, _| Box::pin(async move { assert!(store.installation().await.unwrap().is_some()) });
-const ANSWERS: Ask = |store, _| Box::pin(async move { assert_eq!(store.answers().await, Ok(())) });
+const IS_SET_UP: Ask =
+    |store, _| Box::pin(async move { assert_eq!(store.is_set_up().await, Ok(true)) });
 const HOST: Ask = |store, _| {
     let host = format!("{}.example.com", Uuid::now_v7());
     Box::pin(async move { assert_eq!(store.guarded(&host, Some(made_up())).await, Ok(None)) })
@@ -132,12 +136,16 @@ const HELD: &[(&str, Held)] = &[
     ("sessions::session", Together(&[SESSION])),
     ("oidc::connected_apps", Together(&[APP])),
     ("oidc::origins", Together(&[ORIGIN])),
-    ("oidc::codes", Together(&[CODE])),
+    ("oidc::codes", Together(&[CODE, CODE_OF])),
     ("oidc::take_code", Together(&[CODE])),
     ("oidc::issue_code", Not("someone who was let in, in turn")),
     ("oidc::app_sessions", Together(&[SIGN_IN])),
     ("tokens::refresh", Together(&[REFRESH])),
     ("tokens::refresh_rows", Together(&[REFRESH_TOKEN, REFRESH])),
+    (
+        "explain::works",
+        Not("someone who may ask why, about an app of their organization, in turn"),
+    ),
     ("tokens::forget_salts", Not("the program itself")),
     ("sessions::to_sign_out", Together(&[SIGN_OUT])),
     (
@@ -151,7 +159,9 @@ const HELD: &[(&str, Held)] = &[
     ("jobs::note_given_up", Not("the program itself")),
     (
         "oidc::app_request_refused",
-        Not("so many for each organization, and then counted into one: `Memory::is_noted`"),
+        Not(
+            "so many for each network, app and organization, and then counted into one: `Memory::is_noted`. And one for each sign-in that it ended",
+        ),
     ),
     (
         "access::access_rows",
@@ -188,7 +198,7 @@ const HELD: &[(&str, Held)] = &[
         After(&[Try::PasskeyAnswered, Try::Link]),
     ),
     ("signin::installation", Together(&[INSTALLATION])),
-    ("signin::answers", Together(&[ANSWERS])),
+    ("signin::is_set_up", Together(&[IS_SET_UP])),
     ("signin::setup_link_works", After(&[Try::Link])),
     ("signin::set_up", After(&[Try::Link])),
     (
@@ -229,6 +239,7 @@ const HELD: &[(&str, Held)] = &[
     ("manage::organizations", Not("the machine itself")),
     ("signing::check_key_ring", Not("the program itself")),
     ("signing::issuers", Not("the program itself")),
+    ("signing::signing_keys", Not("the program itself")),
     ("signing::past_signing_keys", Not("the program itself")),
     ("signing::change_signing_keys", Not("the program itself")),
     ("setup::read", Not("the program itself, as it starts")),

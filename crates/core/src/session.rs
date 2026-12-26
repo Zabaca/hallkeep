@@ -104,6 +104,17 @@ impl<T> JustShown<T> {
     }
 }
 
+impl Proven {
+    /// What it is called where an app or an admin is told how somebody signed in.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::SignIn(by) => by.method().as_str(),
+            Self::SecondStep(SecondStep::Totp) => "totp",
+            Self::SecondStep(SecondStep::RecoveryCode) => "recovery_code",
+        }
+    }
+}
+
 /// A person's open session, found by its cookie. It says who is there. What they may open is for
 /// [`crate::decide_access`] and [`crate::decide_inside`] to say.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -306,7 +317,7 @@ impl Method {
     }
 
     /// A passkey asks for the finger or PIN as well, and an outside login has its own rules.
-    fn is_enough_alone(self) -> bool {
+    pub fn is_enough_alone(self) -> bool {
         matches!(self, Self::Passkey | Self::OutsideLogin)
     }
 }
@@ -569,6 +580,17 @@ impl AppSessionRow {
     }
 }
 
+impl Rules {
+    /// Whether somebody who proves the same again gets into this organization, or what they lack. It is
+    /// the decision that says so.
+    pub fn take(&self, organization: OrganizationId, proven: &[Proven]) -> Result<(), Missing> {
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let proofs = proven.iter().map(|proven| ProofRow::new(*proven, now));
+        let counts = |proven: Proven| proven.counts_for(organization);
+        counted(proofs.collect(), counts, self).map(|_| ())
+    }
+}
+
 /// Holds proofs that are recent enough against an organization's rules. `counts` says which of them
 /// mean anything there.
 ///
@@ -678,6 +700,16 @@ mod tests {
         to_show: false,
     };
 
+    #[test]
+    fn what_was_proven_is_told_by_its_name() {
+        let recovery = Proven::SecondStep(SecondStep::RecoveryCode);
+        let names = [PASSKEY, PASSWORD, EMAIL_CODE, TOTP, recovery].map(|proven| proven.name());
+        assert_eq!(
+            names,
+            ["passkey", "password", "email_code", "totp", "recovery_code"]
+        );
+    }
+
     /// Proven and seen an hour ago.
     fn session(proven: &[Proven]) -> SessionRow {
         SessionRow {
@@ -699,6 +731,32 @@ mod tests {
             methods: methods.iter().copied().collect(),
             second_step,
             ..Rules::default()
+        }
+    }
+
+    #[test]
+    fn rules_take_the_same_again_only_while_it_is_enough() {
+        let (here, elsewhere) = (OrganizationId::new(), OrganizationId::new());
+        let outside = |of| Proven::SignIn(SignedInBy::OutsideLogin(of));
+        let method = |methods: &[Method]| Err(Missing::Method(methods.iter().copied().collect()));
+        let (passkey, password) = (Method::Passkey, Method::Password);
+        for (methods, second_step, proven, taken) in [
+            (&[passkey, password][..], true, &[PASSKEY][..], Ok(())),
+            (&[password], true, &[PASSKEY], method(&[password])),
+            (&[password], true, &[PASSWORD], Err(Missing::SecondStep)),
+            (&[password], true, &[PASSWORD, TOTP], Ok(())),
+            (&[password], false, &[PASSWORD], Ok(())),
+            (&[password], false, &[TOTP], Err(Missing::SignIn)),
+            (&[Method::OutsideLogin], true, &[outside(here)], Ok(())),
+            (
+                &[Method::OutsideLogin],
+                true,
+                &[outside(elsewhere)],
+                method(&[Method::OutsideLogin]),
+            ),
+        ] {
+            let rules = rules(methods, second_step);
+            assert_eq!(rules.take(here, proven), taken, "{rules:?} {proven:?}");
         }
     }
 

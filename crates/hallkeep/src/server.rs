@@ -15,7 +15,7 @@ use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use hallkeep_core::{CameFrom, ConnectedFrom, Postbox};
-use hallkeep_keys::{KeyRing, KeysNow};
+use hallkeep_keys::{KeyRing, Keys, KeysNow, NoKeys};
 use hallkeep_signin::{Problem, PublicAddress};
 use hallkeep_store::Store;
 use hyper::body::Incoming;
@@ -24,6 +24,7 @@ use hyper::service::{Service, service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::graceful::GracefulShutdown;
 use hyper_util::service::TowerToHyperService;
+use time::OffsetDateTime;
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
 use tokio::time::{sleep, timeout};
@@ -78,13 +79,14 @@ pub fn router(
 ) -> Router {
     let store = &store.with_mail(post.has_server());
     let health = Router::new()
-        .route("/healthz", get(async || health(true)))
+        .route("/healthz", get(async || health(StatusCode::OK, "ok\n")))
         .route("/readyz", get(ready))
-        .with_state(store.clone());
+        .with_state((store.clone(), keys.clone()));
     let pages = hallkeep_signin::routes(
         store.with_patience(PAGE_PATIENCE),
         address,
         set_up,
+        keys.clone(),
         ring.clone(),
         post.has_server(),
     );
@@ -111,23 +113,29 @@ fn limited(routes: Router, limit: Duration) -> Router {
         .layer(from_fn(note))
 }
 
-fn health(good: bool) -> Response {
-    let (status, said) = if good {
-        (StatusCode::OK, "ok\n")
-    } else {
-        (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "the database does not answer\n",
-        )
-    };
+/// What `/readyz` says while nobody can sign in to an app. `hallkeep ready` knows it by this.
+pub fn unready(why: NoKeys) -> &'static str {
+    match why {
+        NoKeys::NotYet => "starting: there is no signing key yet\n",
+        NoKeys::Closed => "the signing key does not open: the log says what to do\n",
+        NoKeys::Stale => "the signing keys were not read for hours: the log says why\n",
+    }
+}
+
+fn health(status: StatusCode, said: &'static str) -> Response {
     (status, [(header::CACHE_CONTROL, "no-store")], said).into_response()
 }
 
-async fn ready(State(store): State<Store>) -> Response {
-    health(matches!(
-        timeout(READY_LIMIT, store.answers()).await,
-        Ok(Ok(()))
-    ))
+/// Before setup there is nothing to sign, and whoever sets it up has to reach it.
+async fn ready(State((store, keys)): State<(Store, KeysNow)>) -> Response {
+    let unavailable = StatusCode::SERVICE_UNAVAILABLE;
+    let Ok(Ok(is_set_up)) = timeout(READY_LIMIT, store.is_set_up()).await else {
+        return health(unavailable, "the database does not answer\n");
+    };
+    match Keys::now(&keys, OffsetDateTime::now_utc()) {
+        Err(why) if is_set_up => health(unavailable, unready(why)),
+        _ => health(StatusCode::OK, "ok\n"),
+    }
 }
 
 /// What is dropped here lets go of its connection to the database, whatever state that is in.
@@ -247,6 +255,7 @@ async fn wait_out(error: &io::Error, open: &Connections) {
 #[cfg(test)]
 mod tests {
     use axum::Extension;
+    use hallkeep_keys::READ_AGAIN_WITHIN;
     use hallkeep_store::testing::{Fixture, TestDatabase};
     use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
     use tokio::net::TcpStream;
@@ -254,6 +263,7 @@ mod tests {
     use tokio::task::JoinHandle;
 
     use super::*;
+    use crate::keys::Opened;
     use crate::proxies::Proxies;
 
     const SHORT: Limits = Limits {
@@ -335,7 +345,11 @@ mod tests {
 
     /// Everything, before there are any signing keys.
     fn whole(store: &Store, limits: Limits) -> Router {
-        let (_, keys) = tokio::sync::watch::channel(None);
+        without_keys(store, limits, NoKeys::NotYet)
+    }
+
+    fn without_keys(store: &Store, limits: Limits, why: NoKeys) -> Router {
+        let (_, keys) = tokio::sync::watch::channel(Err(why));
         let ring = Arc::new(KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap());
         let post = crate::mail::no_post(ring.clone());
         router(store, address(), Arc::default(), keys, ring, post, limits)
@@ -400,9 +414,88 @@ mod tests {
             assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
             assert!(answer.contains("cache-control: no-store"));
         }
+        let keys = server.get("/oauth/keys").await;
+        assert!(keys.starts_with("HTTP/1.1 503"), "{keys}");
+        assert!(keys.contains("Hallkeep is not set up yet"), "{keys}");
         drop(database);
         assert!(server.get("/healthz").await.starts_with("HTTP/1.1 200"));
-        assert!(server.get("/readyz").await.starts_with("HTTP/1.1 503"));
+        let answer = server.get("/readyz").await;
+        assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
+        assert!(answer.ends_with("the database does not answer\n"));
+    }
+
+    /// Between setup and the first signing key. Nobody is sent to look for a fault.
+    #[tokio::test]
+    async fn without_a_signing_key_hallkeep_says_that_it_is_starting() {
+        let fixture = Fixture::create().await;
+        let server = serve(whole(&fixture.store, SHORT)).await;
+        let page = "/oauth/sign-out?id_token_hint=hint";
+        for (path, says) in [
+            ("/readyz", unready(NoKeys::NotYet)),
+            ("/oauth/keys", "Hallkeep is still starting. Try again"),
+            (page, "<h1>Hallkeep is still starting"),
+        ] {
+            let answer = server.get(path).await;
+            assert!(answer.starts_with("HTTP/1.1 503"), "{path}: {answer}");
+            assert!(answer.contains(says), "{path}: {answer}");
+            assert!(!answer.to_lowercase().contains("reference"), "{answer}");
+            // A program that watches over it asks at its own pace.
+            let again = answer.contains("retry-after: 3\r\n");
+            assert_eq!(again, path != "/readyz", "{answer}");
+        }
+        // The program is well, and what needs no key goes on.
+        for path in ["/healthz", "/sign-in"] {
+            assert!(server.get(path).await.starts_with("HTTP/1.1 200"));
+        }
+    }
+
+    /// That does not pass, so nobody is told to wait.
+    #[tokio::test]
+    async fn a_signing_key_that_does_not_open_is_for_whoever_runs_hallkeep() {
+        let fixture = Fixture::create().await;
+        let routes = without_keys(&fixture.store, SHORT, NoKeys::Closed);
+        let server = serve(routes).await;
+        let page = "/oauth/sign-out?id_token_hint=hint";
+        for (path, says) in [
+            ("/readyz", unready(NoKeys::Closed)),
+            ("/oauth/keys", "Whoever runs Hallkeep has to look at it"),
+            (page, "<h1>Hallkeep cannot sign anyone in to an app"),
+        ] {
+            let answer = server.get(path).await;
+            assert!(answer.starts_with("HTTP/1.1 503"), "{path}: {answer}");
+            assert!(answer.contains(says), "{path}: {answer}");
+            for wrong in ["starting", "in a moment", "temporarily", "retry-after"] {
+                assert!(!answer.contains(wrong), "{path}: {answer}");
+            }
+        }
+    }
+
+    /// A copy that has lost its database for hours. `/readyz` says the same as the ways in.
+    #[tokio::test]
+    async fn signing_keys_that_were_not_read_for_hours_are_not_used() {
+        let fixture = Fixture::create().await;
+        // The fixture's own are no real ones.
+        let real = "DELETE FROM key_ring_checks; DELETE FROM signing_keys";
+        fixture.database.run(real).await;
+        let ring = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
+        let opened = Opened::open(&fixture.database.url(), ring).await.unwrap();
+        let (store, keys, ring) = (opened.store(), opened.keys(), opened.ring());
+        let post = crate::mail::no_post(ring.clone());
+        let routes = router(store, address(), Arc::default(), keys, ring, post, SHORT);
+        let server = serve(routes).await;
+        let now = OffsetDateTime::now_utc();
+        for (read, status) in [(now - READ_AGAIN_WITHIN, 503), (now, 200)] {
+            opened.rotate_signing_keys(read).await.unwrap();
+            let answer = server.get("/oauth/keys").await;
+            assert!(
+                answer.starts_with(&format!("HTTP/1.1 {status}")),
+                "{answer}"
+            );
+            assert!(!answer.contains("starting"), "{answer}");
+            let ready = server.get("/readyz").await;
+            assert!(ready.starts_with(&format!("HTTP/1.1 {status}")), "{ready}");
+            assert_eq!(ready.ends_with(unready(NoKeys::Stale)), status == 503);
+        }
     }
 
     /// Passes on what is said to the database, until it is stopped.

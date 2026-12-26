@@ -171,7 +171,7 @@ impl<S: Storage, P: Pages> App<S, P> {
                 return Err(wrong_token());
             }
         };
-        let mut told = tell(&access.userinfo_claims, &granted, &profile);
+        let mut told = tell(&access.userinfo_claims, granted.tells(), &profile);
         told.insert("sub".to_owned(), access.sub.to_string().into());
         Ok(Json(told).into_response())
     }

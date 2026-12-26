@@ -108,7 +108,7 @@ mod tests {
     use hallkeep_core::Connections;
 
     use super::*;
-    use crate::testing::{Fixture, hold_line};
+    use crate::testing::{Fixture, hold_line, until};
 
     static ASKED: AtomicU32 = AtomicU32::new(0);
     static MAY_ANSWER: Semaphore = Semaphore::const_new(0);
@@ -160,9 +160,7 @@ mod tests {
         };
         // The one who came first goes away, and is asked for all the same.
         let first = tokio::spawn(ask(2));
-        while ASKED.load(Ordering::Relaxed) == 0 {
-            tokio::task::yield_now().await;
-        }
+        until("the first asks", async || ASKED.load(Ordering::Relaxed) > 0).await;
         first.abort();
         let mut others = JoinSet::new();
         for number in 0..500 {
@@ -170,17 +168,13 @@ mod tests {
             others.spawn(async move { (number % 10, ask.await) });
         }
         let waiting = || NUMBERS.lock().as_ref().map_or(0, Vec::len);
-        while waiting() < 500 {
-            tokio::task::yield_now().await;
-        }
+        until("all others wait", async || waiting() >= 500).await;
         MAY_ANSWER.add_permits(2);
         for (number, found) in others.join_all().await {
             assert_eq!(found, Ok((number % 2 == 0).then_some(number * 2)));
         }
         assert_eq!(ASKED.load(Ordering::Relaxed), 2);
-        while NUMBERS.lock().is_some() {
-            tokio::task::yield_now().await;
-        }
+        until("nobody asks", async || NUMBERS.lock().is_none()).await;
 
         // One that breaks is not in the way of the next.
         MAY_ANSWER.add_permits(2);

@@ -178,7 +178,7 @@ mod tests {
     use super::*;
     use crate::error::Error;
     use crate::manage::tests::inside;
-    use crate::testing::Fixture;
+    use crate::testing::{Fixture, until};
 
     #[tokio::test]
     async fn all_keys_of_a_person_or_an_organization_end_in_one_step() {
@@ -298,13 +298,14 @@ mod tests {
                 }
             });
         }
-        while made.load(Ordering::Relaxed) < 10 {
-            assert!(
-                thieves.try_join_next().is_none(),
-                "one gave up before the end"
-            );
-            tokio::task::yield_now().await;
-        }
+        until("they made ten keys", async || {
+            made.load(Ordering::Relaxed) >= 10
+        })
+        .await;
+        assert!(
+            thieves.try_join_next().is_none(),
+            "one gave up before the end"
+        );
         let ended = store.end_keys(&owner, KeysOf::Organization, now).await;
         assert!(ended.unwrap().len() >= 10 + usize::from(THIEVES));
         // None of them stops before they are refused.

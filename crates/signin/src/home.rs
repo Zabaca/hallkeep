@@ -191,7 +191,7 @@ pub async fn no_access<S: Storage>(
     let reference = new_reference().map_err(Problem::failed)?;
     let noted = app
         .storage
-        .app_refused(person, &wanted, &refused, &reference);
+        .app_refused(person, &wanted, &refused, None, &reference);
     noted.await.map_err(Problem::stored::<S>)?;
     let home = app
         .storage

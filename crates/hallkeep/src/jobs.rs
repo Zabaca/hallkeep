@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hallkeep_core::{Doing, Job, Jobs, Met, SessionId, Whose, Work};
-use hallkeep_keys::{KeyRing, KeysNow};
+use hallkeep_keys::{KeyRing, Keys, KeysNow};
 use hallkeep_store::Store;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -219,16 +219,11 @@ pub async fn keep_doing(with: Arc<With>) {
     }
 }
 
-/// Nothing while this copy has no signing keys, as one that started before setup has none for a minute.
+/// Nothing while this copy has no signing keys to use, as one that started before setup has none for some seconds.
 /// It could tell no app anything, and would only use up what another copy can do.
 async fn take(with: &With, doing: &Doing) -> Vec<Job> {
     let now = OffsetDateTime::now_utc();
-    let is_ready = with
-        .keys
-        .borrow()
-        .as_ref()
-        .is_some_and(|keys| keys.signer.is_fresh(now));
-    if !is_ready {
+    if Keys::now(&with.keys, now).is_err() {
         return Vec::new();
     }
     let taken = with.store.take_jobs(doing, now).await;

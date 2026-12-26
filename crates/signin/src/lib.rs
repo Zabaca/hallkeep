@@ -17,7 +17,7 @@ use axum::extract::DefaultBodyLimit;
 use axum::middleware::{from_fn, from_fn_with_state};
 use axum::routing::{get, post};
 use hallkeep_core::{AccessStorage, Invitations, Means, Sessions, SignIns, Tries, Waiting};
-use hallkeep_keys::KeyRing;
+use hallkeep_keys::{KeyRing, KeysNow};
 use tokio::sync::Notify;
 
 mod address;
@@ -35,12 +35,14 @@ mod sign_in;
 mod sign_out;
 mod site;
 mod steps;
+mod trial;
 mod tries;
 
 pub use address::{BadAddress, PublicAddress};
 pub use pages::ChoosePage;
 pub use problem::Problem;
 pub use sign_out::SignedOutPage;
+pub use trial::{TrialFault, TrialPage};
 
 use hashing::Hashing;
 
@@ -64,6 +66,7 @@ struct App<S> {
     storage: S,
     address: Arc<PublicAddress>,
     set_up: Arc<Notify>,
+    keys: KeysNow,
     /// For what is kept sealed, such as the secret of a second step.
     ring: Arc<KeyRing>,
     /// Whether the installation has a mail server. Without one, nothing is offered that needs a letter.
@@ -71,11 +74,13 @@ struct App<S> {
     hashing: Hashing,
 }
 
-/// The pages. `address` counts until setup has stored it, and `set_up` is told when that is done.
+/// The pages. `address` counts until setup has stored it, and `set_up` is told when that is done:
+/// setup ends when the first of `keys` is there.
 pub fn routes<S: Storage>(
     storage: S,
     address: PublicAddress,
     set_up: Arc<Notify>,
+    keys: KeysNow,
     ring: Arc<KeyRing>,
     sends_mail: bool,
 ) -> Router {
@@ -83,6 +88,7 @@ pub fn routes<S: Storage>(
         storage,
         address: Arc::new(address),
         set_up,
+        keys,
         ring,
         sends_mail,
         hashing: Hashing::new(),

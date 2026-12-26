@@ -1101,6 +1101,21 @@ impl Tx<InOrganization> {
 
 /// Who can open what.
 impl Tx<InOrganization> {
+    /// Whether this app opens for this person, as [`Organizations::what_opens`] says it.
+    pub(crate) async fn opens(
+        &mut self,
+        app: AppRow,
+        person: MembershipId,
+        ended_at: Option<OffsetDateTime>,
+        now: OffsetDateTime,
+    ) -> Result<Result<BTreeSet<String>, hallkeep_core::Reason>> {
+        let (one, of) = (person.as_uuid(), app.name.id.as_uuid());
+        let mut grants = self.grants_of(&[one], &[of]).await?;
+        let grants = grants.remove(&(one, of)).unwrap_or_default();
+        let member = self.as_shown().await?.member(person, ended_at, &grants);
+        Ok(judge_opening(app, member, now))
+    }
+
     async fn as_shown(&mut self) -> Result<Shown> {
         let Mention { name, title, .. } = self.settings(None).await?.organization;
         let rules = self.rules(None).await?.rules;
@@ -3301,6 +3316,7 @@ pub(crate) mod tests {
             if !some.more {
                 return all;
             }
+            assert!(all.len() < 10_000, "the list never ends");
         }
     }
 

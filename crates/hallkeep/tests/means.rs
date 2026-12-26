@@ -1912,8 +1912,16 @@ async fn a_recovery_link_hashes_only_so_many_passwords() {
     // on, each time after twice as long.
     let took = began.elapsed().as_secs();
     let more = [10, 30, 70, 150].iter().filter(|wait| took >= **wait);
-    let held = 20 - more.count()..=20;
-    assert!(held.contains(&count(429)), "{took} s: {answers:?}");
+    // Whoever comes when the link is used up is told so, and nothing is hashed for them. So what counts is
+    // how many were let through, which is kept for a day.
+    let hashed = "SELECT max(counted) FROM tries WHERE kind LIKE 'password_set%'
+        AND kept_until > now() + interval '12 hours'";
+    let hashed: usize = place.value(hashed).await.parse().unwrap();
+    assert!(
+        hashed <= 10 + more.count(),
+        "{took} s: {hashed} {answers:?}"
+    );
+    assert!(hashed > 1 && count(429) > 0, "{hashed} {answers:?}");
 }
 
 /// The mail server is taken away while an organization takes nothing but a code by mail. The program says
