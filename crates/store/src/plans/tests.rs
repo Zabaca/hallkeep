@@ -1575,6 +1575,42 @@ async fn plans_of_several_organizations_hold_the_ways_into_apps_in_one_order() {
     }
 }
 
+/// They are held until the plan is done, so not before it comes to the first that it takes.
+#[tokio::test]
+async fn a_plan_holds_the_ways_into_apps_no_longer_than_it_has_to() {
+    let fixture = unmanaged().await;
+    let (database, a) = (&fixture.database, &fixture.a);
+    let wanted = Wanted {
+        groups: titled("New").groups,
+        ..of_app(WantedApp {
+            access: Some(vec![]),
+            ..app("wiki")
+        })
+    };
+    let made = plan(&fixture, &wanted).await;
+    assert!(made.tells.takes_away);
+    let mut holder = database.superuser().await;
+    let hold = format!(
+        "BEGIN; SELECT FROM groups WHERE id = '{}' FOR UPDATE",
+        a.group
+    );
+    holder.execute(AssertSqlSafe(hold)).await.unwrap();
+    let looks = async {
+        database.until_one_waits().await;
+        let lock = format!(
+            "SELECT pg_try_advisory_xact_lock(hallkeep.lock_of('ways {}'))",
+            a.app
+        );
+        let is_free = database.value(lock).await;
+        holder.execute("ROLLBACK").await.unwrap();
+        is_free
+    };
+    let by = Acting::operator(a.organization);
+    let (applied, is_free) = tokio::join!(fixture.store.apply_plan(&by, made.id, now()), looks);
+    assert!(applied.is_ok(), "{applied:?}");
+    assert_eq!(is_free, "true");
+}
+
 /// A plan that lost out against another transaction is done again, also while another plan waits for it.
 /// That the database cannot be reached is not so, and nobody is told it.
 #[tokio::test]
