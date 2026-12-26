@@ -79,7 +79,9 @@ impl Tx<InOrganization> {
 impl Tx<AsPerson> {
     /// Their memberships that have not ended, with the titles of the organizations, in the order in which
     /// these are held.
-    async fn own_places(&mut self) -> Result<Vec<(OrganizationId, MembershipId, String)>> {
+    pub(crate) async fn own_places(
+        &mut self,
+    ) -> Result<Vec<(OrganizationId, MembershipId, String)>> {
         let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
             "SELECT m.organization_id, m.id, o.title::text FROM memberships m
             JOIN organizations o ON o.id = m.organization_id

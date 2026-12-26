@@ -2,7 +2,7 @@
 {% block script %}{% if needs.is_none() %}<script src="/assets/{{ frame.assets }}/scripts/passkey.js" defer></script>{% endif %}{% endblock %}
 {% block title %}Get back in{% endblock %}
 {% block question %}{% if needs.is_none() %}Make a new passkey, {{ name }}{% else %}One more thing, {{ name }}{% endif %}{% endblock %}
-{% block more %}{% if needs == Some(RecoveryNeeds::SecondStep) %}<p class="lede">The link shows that you read your email. Your second step shows that it is you.</p>{% endif %}{% endblock %}
+{% block more %}{% for place in opens %}<p class="lede">No owner can get into {{ place }} the way it asks for now. Once you are back, {{ place }} takes a passkey too. You can change that in its sign-in rules.</p>{% endfor %}{% if needs == Some(RecoveryNeeds::SecondStep) %}<p class="lede">The link shows that you read your email. Your second step shows that it is you.</p>{% endif %}{% endblock %}
 {% block note %}Are you not {{ name }}? Close this page, and tell whoever sent you the link.{% endblock %}
 {% block answer %}
 {% if needs.is_none() %}<form data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/recover/{{ link }}" data-form="{{ frame.form }}" novalidate>

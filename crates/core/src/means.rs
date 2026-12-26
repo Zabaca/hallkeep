@@ -52,7 +52,7 @@ impl Rules {
 
     /// Whether they take nothing but the organization's own outside login, which no means of a
     /// person's opens.
-    pub(crate) fn take_only_outside(&self) -> bool {
+    pub fn take_only_outside(&self) -> bool {
         self.methods == BTreeSet::from([Method::OutsideLogin])
     }
 }
@@ -172,6 +172,15 @@ pub enum Next {
 }
 
 impl Has {
+    /// Whether these rules take nothing that they have or could set up. An outside login is not theirs,
+    /// so nothing is said of rules that take nothing else (ticket 44), and rules that let nobody in at
+    /// all have to be mended first.
+    pub fn is_kept_out_by(&self, rules: &Rules) -> bool {
+        rules.fault().is_none()
+            && !rules.take_only_outside()
+            && self.next_for(rules, &Missing::SignIn).is_none()
+    }
+
     /// The first of their own means that these rules take.
     fn first_for(&self, rules: &Rules) -> Option<Show> {
         let has_two = !rules.second_step || self.second_step;
@@ -428,6 +437,10 @@ pub struct Recovering {
     pub shown: Option<SecondStep>,
     /// Whether an organization of theirs takes a password.
     pub takes_password: bool,
+    /// The titles of the organizations that take a passkey too once they are back. There they are an
+    /// owner, and no owner has anything that the rules take, as where only a code by email is taken and
+    /// no mail is sent. Only a link from the machine itself does that.
+    pub opens: Vec<String>,
 }
 
 impl Recovering {
@@ -898,6 +911,41 @@ mod tests {
         assert!(unsent(password()).lets_them_in(&[codes]));
         assert!(unsent(with_step).lets_them_in(std::slice::from_ref(&usual)));
         assert!(unsent(passkey).lets_them_in(&[usual]));
+    }
+
+    #[test]
+    fn whoever_could_set_up_what_is_missing_is_not_kept_out() {
+        use Method::*;
+        let passkey = Has {
+            passkeys: 1,
+            ..Has::default()
+        };
+        let address = Has {
+            address: true,
+            ..passkey
+        };
+        let gets_codes = Has {
+            gets_codes: true,
+            ..address
+        };
+        let no_time = Rules {
+            idle_minutes: 0,
+            ..row(&[EmailCode], false).rules
+        };
+        for (rules, has, kept_out) in [
+            (row(&[EmailCode], true).rules, address, true),
+            (row(&[EmailCode], true).rules, gets_codes, false),
+            (row(&[EmailCode, Passkey], true).rules, passkey, false),
+            (row(&[Password], true).rules, passkey, true),
+            (row(&[Password], true).rules, address, false),
+            (row(&[EmailCode, OutsideLogin], true).rules, address, true),
+            (row(&[OutsideLogin], true).rules, address, false),
+            (row(&[], true).rules, address, false),
+            (no_time, address, false),
+            (Rules::unreadable(), address, false),
+        ] {
+            assert_eq!(has.is_kept_out_by(&rules), kept_out, "{rules:?} {has:?}");
+        }
     }
 
     #[test]

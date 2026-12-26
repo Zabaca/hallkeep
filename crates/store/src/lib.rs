@@ -58,6 +58,7 @@ mod waiting;
 mod walls;
 
 pub use error::{Error, Result, Taken};
+pub use organization::LockedOut;
 pub use scope::{AsPerson, InOrganization, Joining, System, Tx};
 pub use setup::{FEWEST_CONNECTIONS, SetupError, USUAL_CONNECTIONS, migrate};
 pub use signin::{Owner, Recovery};

@@ -8,7 +8,7 @@ use std::time::Duration;
 use hallkeep_core::{SignIns, Tokens};
 use hallkeep_keys::KeyRing;
 use hallkeep_signin::PublicAddress;
-use hallkeep_store::Store;
+use hallkeep_store::{LockedOut, Store};
 use time::OffsetDateTime;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
@@ -88,6 +88,7 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
     if !work.mailer.has_server() {
         tracing::info!("Hallkeep has no mail server, so links are shown to be passed on.");
     }
+    let mailing = store.with_mail(work.mailer.has_server());
     tracing::info!(%listening, "Hallkeep has started.");
     // Not in the log, which is often kept, and sent elsewhere.
     if let Some(link) = setup_link {
@@ -103,6 +104,7 @@ pub async fn serve(settings: &ServeSettings) -> Result<String, String> {
         () = opened.keep_signing_keys(&set_up) => {}
         () = keep_clean(store) => {}
         () = forget_salts(store) => {}
+        () = say_who_is_locked_out(&mailing) => {}
         () = jobs::keep_doing(work) => {}
     }
     // What was only counted until now would be lost.
@@ -193,6 +195,44 @@ async fn forget_salts(store: &Store) {
     }
 }
 
+/// Says once which organizations no owner gets into, such as after the mail server was taken away where
+/// only a code by email is taken. It holds up no start, and does not end.
+async fn say_who_is_locked_out(store: &Store) {
+    match store.locked_out().await {
+        Ok(found) => {
+            let (broken, others): (Vec<_>, Vec<_>) =
+                found.into_iter().partition(|one| one.by_broken_rules);
+            if !others.is_empty() {
+                tracing::warn!(
+                    code = "owner_locked_out",
+                    organizations = some_of(&others),
+                    "No owner of these organizations has what their sign-in rules ask for. A code by email counts only while Hallkeep has a mail server. Set one up, or make a link for an owner with \"hallkeep recover-owner\"."
+                );
+            }
+            if !broken.is_empty() {
+                tracing::warn!(
+                    code = "rules_let_nobody_in",
+                    organizations = some_of(&broken),
+                    "Nobody gets into these organizations, because their sign-in rules cannot be met or read. Make a key with \"hallkeep key create --owner\", and set them with \"hallkeep rules change\"."
+                );
+            }
+        }
+        Err(error) => tracing::error!(code = error.code(), "{error}"),
+    }
+    std::future::pending().await
+}
+
+/// The first of them, and how many more there are.
+fn some_of(all: &[LockedOut]) -> String {
+    const NAMED: usize = 10;
+    let names: Vec<_> = all.iter().map(|one| one.organization.as_str()).collect();
+    let named = names.iter().take(NAMED).copied().collect::<Vec<_>>();
+    match names.len().saturating_sub(NAMED) {
+        0 => named.join(", "),
+        more => format!("{} and {more} more", named.join(", ")),
+    }
+}
+
 async fn keep_clean(store: &Store) {
     loop {
         if let Err(error) = store.remove_expired().await {
@@ -204,5 +244,24 @@ async fn keep_clean(store: &Store) {
             Err(error) => tracing::error!(code = error.code(), "{error}"),
         }
         sleep(UPKEEP_EVERY).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_few_are_named_and_the_others_counted() {
+        let some = |count: u8| {
+            let one = |at| LockedOut {
+                organization: format!("org-{at}"),
+                by_broken_rules: false,
+            };
+            some_of(&(1..=count).map(one).collect::<Vec<_>>())
+        };
+        assert_eq!(some(2), "org-1, org-2");
+        assert!(some(10).ends_with("org-9, org-10"));
+        assert!(some(12).ends_with("org-9, org-10 and 2 more"));
     }
 }

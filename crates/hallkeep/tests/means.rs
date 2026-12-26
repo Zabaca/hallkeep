@@ -123,6 +123,18 @@ impl Place {
         panic!("the work was not done");
     }
 
+    /// The line of the log with this code, which comes a moment after the start.
+    async fn warned(&self, code: &str) -> String {
+        for _ in 0..1000 {
+            let log = self.server.logged().await;
+            if let Some(line) = log.lines().find(|line| line.contains(code)) {
+                return line.to_owned();
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+        panic!("nothing was said of {code}");
+    }
+
     async fn why(&self, page: &Page) -> String {
         let (_, after) = page.body.split_once("give them this number: ").unwrap();
         let reference = after.split('.').next().unwrap();
@@ -1735,4 +1747,70 @@ async fn a_recovery_link_hashes_only_so_many_passwords() {
     let count = |status| answers.iter().filter(|one| **one == status).count();
     assert_eq!(count(303), 1, "{answers:?}");
     assert_eq!(count(429), 20, "{answers:?}");
+}
+
+/// The mail server is taken away while an organization takes nothing but a code by mail. The program says
+/// so as it starts, and the link that whoever runs it can make is the way back.
+#[tokio::test]
+async fn an_owner_gets_back_in_where_only_codes_are_taken_and_no_mail_is_sent() {
+    let mut place = Place::with_a_password().await;
+    place.kim().await;
+    let only_codes = r#"{"methods":["email_code"],"second_step":true}"#;
+    place.rules(only_codes).await;
+    second_step(&mut place.browser).await;
+    let warned = "owner_locked_out";
+    place.server.start_with_mail_again(place.mail.port);
+    sleep(Duration::from_secs(1)).await;
+    let log = place.server.logged().await;
+    assert!(!log.contains(warned), "{log}");
+
+    place.server.start_without_mail();
+    let line = place.warned(warned).await;
+    assert!(
+        line.contains("organizations=\"northwind-dental\""),
+        "{line}"
+    );
+    assert!(line.contains("hallkeep recover-owner"), "{line}");
+
+    // Their passkey signs them in, and opens nothing there.
+    let mut robin = place.server.browser();
+    robin.sign_in("/sign-in", &mut place.passkey).await.onward();
+    assert_eq!(place.inside(&mut robin).await, "sign_in_method_missing");
+
+    let link = link_in(&run(&place.server.database, &["recover-owner"]).1).unwrap();
+    let mut back = place.server.browser();
+    let page = back.get(&link).await;
+    assert!(
+        page.body.contains("Northwind Dental takes a passkey too"),
+        "{}",
+        page.body
+    );
+    // Looking at the page changes nothing.
+    let methods = "SELECT rules ->> 'methods' FROM organizations";
+    assert_eq!(place.value(methods).await, r#"["email_code"]"#);
+    let mut passkey = Passkey::new();
+    let made = back
+        .make(&link, json!({ "old": "keep" }), &mut passkey)
+        .await;
+    assert_eq!(made.onward(), "/");
+    assert_eq!(place.inside(&mut back).await, "in");
+    // Everything else they ask for stays as it was, and the log says who did it.
+    let rules = "SELECT (rules -> 'methods') || (rules -> 'second_step') FROM organizations";
+    assert_eq!(
+        place.value(rules).await,
+        r#"["passkey", "email_code", true]"#
+    );
+    let by = "SELECT actor FROM audit_log WHERE kind = 'sign_in_rules_changed'";
+    assert_eq!(place.value(by).await, "operator");
+    // Kim, who is no owner, has got nothing by it.
+    let mut kim = place.server.browser();
+    password(&mut kim, KIM, PASSWORD).await.onward();
+    assert_ne!(place.inside(&mut kim).await, "in");
+
+    // What such a link does not mend is told apart from that.
+    place.rules(r#"{"methods":["passkey"],"later":1}"#).await;
+    place.server.stop();
+    place.server.start_again();
+    let line = place.warned("rules_let_nobody_in").await;
+    assert!(line.contains("hallkeep key create --owner"), "{line}");
 }

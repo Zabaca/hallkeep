@@ -63,6 +63,8 @@ Browser tests go through each path, wrong turns included. A timing test over 200
 - *What someone has to sign in with has one answer* (`Has`), for the last way in, for what they are asked for next, and for whether rules leave an owner who can get in. A code by email is in it only where mail is sent, and a password only with an address that was shown to be theirs.
 - *A wrong password is answered after two seconds.* With one, one of twelve people with hashes of authentik was turned away in CI, where a processor takes longer for them. One that is right waits for nothing.
 - *New recovery codes take the place of those that the form was made for,* and of no others. So a page that is loaded again makes none, and says that they were shown.
+- *A link of `hallkeep recover-owner` opens what no owner gets into.* Before, the owner made a passkey with it, was signed in, and was still kept out where only a code by email is taken and no mail is sent. Now such an organization takes a passkey too once they are back. Nothing else in its rules changes, the page says so before, and the log has it as the operator's. It happens only by a link from the machine itself, only for an owner, and only while no other owner gets in. Rules that nobody can meet or read are left alone: those are mended with a key from `hallkeep key create --owner`.
+- *The program says at its start which organizations no owner gets into* (`owner_locked_out`, `rules_let_nobody_in`), and which command helps. It looks after it has started, so it holds nothing up.
 - *Whoever cannot be helped by an admin is told of `hallkeep recover-owner`* in words that hold for everybody. The page of a link does not say whether they are an owner or whether there is another admin.
 - *New recovery codes end the links that wait,* because an old code may have been typed on the page of one. They end no session.
 - *Whoever started a recovery is told the same* whether or not the person has a verified address.
@@ -81,5 +83,6 @@ Browser tests go through each path, wrong turns included. A timing test over 200
 - *The clocks of the copies have to agree* to the second, or a sign-in right after a password was changed is asked for again.
 - *With 13:* its `Postbox` knows whether mail is sent. Whoever joins `main` second has `start_recovery` answer `NoMailServer` when it is not.
 - *An admin's sign-in from hours ago can still change the sign-in rules to one step,* and then no recovery asks for two. Ticket 17 has it.
-- *Taking the mail server away* where the rules take only a code by email locks that organization out. `hallkeep recover-owner` gets an owner back in.
+- *Taking the mail server away* where the rules take only a code by email keeps everybody out of that organization, until an owner is back by `hallkeep recover-owner` or there is a mail server again. Its other people then get in only with a passkey that they have.
+- *With 44:* rules that take nothing but an outside login are passed over by the warning at the start and by such a recovery, as nobody can say yet who has one.
 - *Not measured:* a flood of passwords against a release build, and memory while hashes from elsewhere are checked too, which take up to 64 MiB each.

@@ -449,8 +449,13 @@ impl Means for Store {
             let mut tx = tx
                 .as_person(PersonId::from_uuid(person.unwrap_or_default()))
                 .await?;
-            let found = tx.recovering(&link, &browser, now).await?;
-            Ok((tx, found))
+            let Some(mut found) = tx.recovering(&link, &browser, now).await? else {
+                return Ok((tx, None));
+            };
+            if tx.is_printed(&link).await? {
+                (tx, found.opens) = tx.closed_to_owners(false).await?;
+            }
+            Ok((tx, Some(found)))
         })
         .await
     }
@@ -490,9 +495,7 @@ impl Means for Store {
     async fn recover(&self, recovery: &RecoverWith, now: OffsetDateTime) -> Result<bool> {
         let person = recovery.person;
         self.as_person(person, |mut tx| async move {
-            if !recovery.keeps_old {
-                tx = tx.hold_places().await?;
-            }
+            tx = tx.hold_places().await?;
             hold(person).fetch_optional(tx.connection()).await?;
             let found = tx
                 .recovering(&recovery.link, &recovery.browser, now)
@@ -548,6 +551,9 @@ impl Means for Store {
                 .execute(tx.connection())
                 .await?;
             tx.record(None, None, &Event::Recovered).await?;
+            if tx.is_printed(&recovery.link).await? {
+                (tx, _) = tx.closed_to_owners(true).await?;
+            }
             if let Some(letter) = &recovery.letter {
                 tx.queue(letter).await?;
             }
@@ -1185,6 +1191,43 @@ impl Tx<AsPerson> {
         Ok(recovery)
     }
 
+    /// Whether a link was made at the machine itself, and not sent to anybody.
+    async fn is_printed(&mut self, link: &[u8; 32]) -> Result<bool> {
+        let printed = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM recovery_links
+                WHERE person_id = $1 AND token_hash = $2 AND sent_to IS NULL)",
+        )
+        .bind(self.person())
+        .bind(link.as_slice())
+        .fetch_one(self.connection())
+        .await?;
+        Ok(printed)
+    }
+
+    /// The titles of the organizations that they own and that no owner gets into, themselves with a
+    /// passkey included. With `open` each takes a passkey too from now on, by the word of whoever made
+    /// the link at the machine. Then their organizations have to be held.
+    async fn closed_to_owners(mut self, open: bool) -> Result<(Self, Vec<String>)> {
+        let person = PersonId::from_uuid(self.person());
+        let has = Has {
+            passkeys: 1,
+            ..self.has().await?
+        };
+        let places = self.own_places().await?;
+        let (mut tx, mut closed) = (self.anywhere(), Vec::new());
+        for (organization, _, title) in places {
+            let mut there = tx.in_organization(organization).await?;
+            if there.keeps_out_owner(person, &has).await? {
+                if open {
+                    there.take_passkeys_too().await?;
+                }
+                closed.push(title);
+            }
+            tx = there.anywhere();
+        }
+        Ok((tx.as_person(person).await?, closed))
+    }
+
     /// Whom a link is for, if it works and they are the person of this scope.
     async fn recovering(
         &mut self,
@@ -1227,6 +1270,7 @@ impl Tx<AsPerson> {
             needs: recovery_needs(&belongs_to, &has, &recovery),
             shown: recovery.shown,
             takes_password: rules.any(|rules| rules.methods.contains(&Method::Password)),
+            opens: Vec::new(),
             has,
         }))
     }

@@ -156,6 +156,7 @@ fn page_of(
         needs: found.needs,
         keys: KeysShown::of(keys),
         takes_password: found.takes_password && found.address.is_some(),
+        opens: found.opens,
         wrong,
     }
 }

@@ -124,4 +124,10 @@ export async function tour(hallkeep: Hallkeep, page: Page, at: (name: string) =>
   await at("ways-in-two-places");
   await open("/apps");
   await press("Sign out");
+  // An owner whom only a code by mail would let in, and who gets none.
+  await db`UPDATE organizations SET rules = '{"methods": ["email_code"]}' WHERE name = 'northwind-dental'`;
+  await db`UPDATE person_emails SET verified_at = NULL`;
+  await page.goto(hallkeep.recoveryLink());
+  await page.getByText("Northwind Dental takes a passkey too").waitFor();
+  await at("recover-opens");
 }

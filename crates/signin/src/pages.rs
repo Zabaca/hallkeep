@@ -134,6 +134,8 @@ pub struct RecoverPage {
     pub needs: Option<RecoveryNeeds>,
     pub keys: KeysShown,
     pub takes_password: bool,
+    /// The organizations that will take a passkey too.
+    pub opens: Vec<String>,
     pub wrong: Option<Wrong>,
 }
 
