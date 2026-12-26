@@ -73,6 +73,38 @@ impl Fixture {
         Self::fill(database, store.with_mail(true)).await
     }
 
+    /// How many rows of a table were read until now, from end to end or by an index. It ends every
+    /// connection of the store, because only then what it read is sure to be counted, and opens it again.
+    #[cfg(test)]
+    pub(crate) async fn rows_read(&mut self, table: &str) -> usize {
+        let lanes = [
+            &self.store.judging,
+            &self.store.reading,
+            &self.store.changing,
+        ];
+        for pool in lanes
+            .map(|lane| &lane.pool)
+            .into_iter()
+            .chain([&self.store.pool])
+        {
+            pool.close().await;
+        }
+        self.database.pool().close().await;
+        let others = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+            AND backend_type = 'client backend' AND pid <> pg_backend_pid()";
+        super::until("the connections are gone", async || {
+            self.database.value(others).await == "0"
+        })
+        .await;
+        let read = format!(
+            "SELECT coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0)
+            FROM pg_stat_user_tables WHERE relname = '{table}'"
+        );
+        let read = self.database.value(read).await;
+        self.store = super::open(&self.database.url()).await;
+        read.parse().expect("a number")
+    }
+
     /// The same in a database that is already set up.
     pub async fn fill(database: TestDatabase, store: Store) -> Self {
         let mut db = database.superuser().await;
@@ -518,6 +550,7 @@ async fn side(
         "INSERT INTO managed (organization_id, kind, object_id, file) VALUES ($1, 'app', $2, 'main')",
         "INSERT INTO approvals (id, organization_id, agent_id, key_id, kind, change, expires_at) VALUES (gen_random_uuid(), $1, $3, $4, 'key_made', '{}', now() + interval '1 day')",
         "INSERT INTO key_apps (organization_id, key_id, app_id) VALUES ($1, $4, $2)",
+        "INSERT INTO apps_that_worked (organization_id, app_id) VALUES ($1, $2)",
         "INSERT INTO not_told (organization_id, app_id, app, job_id, why, since, given_up_at, count) VALUES ($1, gen_random_uuid(), '{\"id\": \"00000000-0000-0000-0000-000000000001\", \"name\": \"gone\", \"title\": \"Gone\"}', gen_random_uuid(), 'It is silent.', now(), 'infinity', 1)",
     ] {
         // Postgres wants to know the type of a parameter that a statement leaves out.

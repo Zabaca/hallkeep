@@ -1418,6 +1418,25 @@ async fn whatever_becomes_of_the_list_of_addresses_the_front_check_goes_on() {
         assert_eq!(wiki.status(&server, &cookie).await, 200);
     }
 
+    // Whoever got in by it got into the app.
+    let mut app = Value::Null;
+    for _ in 0..1000 {
+        app = api.ask(Method::GET, "/apps/wiki", Value::Null).await;
+        if server
+            .database
+            .value("SELECT count(*) FROM apps_that_worked")
+            .await
+            != "0"
+        {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert_eq!(app["sign_ins"]["ever_worked"], true);
+    let kept = "SELECT count(*) FROM apps_that_worked w JOIN apps a ON a.id = w.app_id
+        WHERE a.name = 'wiki'";
+    assert_eq!(server.database.value(kept).await, "1");
+
     // It goes with the front check, and to where the app is now.
     let mut there = wiki.browser(&server);
     let asked = wiki.asked(&server, Way::Caddy, "/", &[OPENS]).await;
@@ -1674,7 +1693,13 @@ async fn a_thousand_requests_in_a_minute_are_one_write_over_two_copies() {
     // Every table but those of the program's own work.
     let count = "CREATE TABLE public.written (what text);
         CREATE FUNCTION public.count_one() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS
-            'BEGIN INSERT INTO public.written VALUES (TG_TABLE_NAME); RETURN NULL; END';
+            $$ BEGIN
+                -- What is over goes now and then, whoever asks for what.
+                IF current_setting('hallkeep.system', true) IS DISTINCT FROM 'upkeep' THEN
+                    INSERT INTO public.written VALUES (TG_TABLE_NAME);
+                END IF;
+                RETURN NULL;
+            END $$;
         DO $$ DECLARE t text; BEGIN
             FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'hallkeep'
                 AND tablename NOT IN ('jobs', 'signing_keys', 'silent_lines')
