@@ -26,6 +26,10 @@ ALTER POLICY upkeep_removes ON approvals USING (
 CREATE INDEX audit_log_of_answer ON audit_log (organization_id, approval_id)
     WHERE kind = 'approval_answered';
 
+-- Turning `offline_access` on again gives nobody back what they had before it was turned off. It is
+-- set when it is turned on, so that one given in the moment of turning off is over too.
+ALTER TABLE apps ADD COLUMN refresh_since timestamptz;
+
 -- A plan that waits for approval is there for as long as that waits.
 ALTER TABLE plans ADD COLUMN waits_until timestamptz;
 ALTER POLICY upkeep_reads ON plans USING (
