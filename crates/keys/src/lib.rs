@@ -21,10 +21,12 @@ mod signing_key;
 
 pub use cookies::{Cookies, KeptFor, sent_by_own_page};
 pub use hashes::{code_challenge, token_half_hash};
+pub use passwords::{Checked, LONGEST, Password, SHORTEST, Unfit};
 pub use random::{RandomToken, TokenHash, TokenKind, WrongToken, new_reference, new_salt};
 pub use ring::{
     KeyRing, OpenError, Place, Purpose, RingCheck, RingError, RingWarning, Sealed, Secret,
 };
+pub use second_step::{RecoveryCode, SixDigits, Totp};
 pub use signed::{Binding, CheckError, KnownKeys, LONGEST_TOKEN, SignError, TokenType};
 pub use signing_key::{
     ACTIVE_FOR, Algorithm, Change, KeySet, PUBLISHED_AHEAD, PastKey, PublicKey, READ_AGAIN_WITHIN,

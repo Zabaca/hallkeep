@@ -1443,6 +1443,7 @@ dependencies = [
  "time",
  "tokio",
  "totp-rs",
+ "unicode-normalization",
  "uuid",
  "zeroize",
 ]
