@@ -29,7 +29,7 @@ Browser tests for each path, at 360 px too. Someone made to leave loses an app t
 **Built**
 
 - *People:* the invited who have not come stand above, with an open mark; who is here can be searched by name or address, the server paging 50 at a time; who is open beside stays in the list, also after leaving ("Left today").
-- *Adding:* one form for as many addresses as are pasted, with or without names, and groups. Name, role and "I will pass the link on myself" are under Advanced. It ends in "a letter is on its way" with a button for a link instead, or in a link that is shown once. What did not go through is said by address, with the way to whoever has it.
+- *Adding:* one form for as many addresses as are pasted, with or without names, and groups. Name, role and "I will pass the link on myself" are under Advanced. Names are read as a mail program or a spreadsheet gives them. A long list is sent whole and says how far it is. It ends in "a letter is on its way" with a button for a link instead, or in a link that is shown once. What went through many times over is one line; what did not is a list with the reason beside each, and can be tried again with the same names, groups and role.
 - *Invited, here and left* are three pages. The invited one: letter or link, until when, a new link, send again, end it. Who is here: what they can open and through what, groups, signing in, a recovery, the log, and at the end, leaving. Advanced has name, address, role and the outside id.
 - *Leaving* (also found by typing "Jonas is leaving"): one line says how much ends, what is left for you, the question. It fits 1440 by 900.
 - *The report:* "Lena Ortiz is out", when and by whom, then one row for each app they signed in to, with what to do and what it notices; the apps they could open and never used are folded into one line; the five minutes are said until they are over; what ended is folded.
@@ -63,6 +63,7 @@ A changed address sends no letter. The spec said that one does; it is corrected 
 
 **Weak**
 
+- **The report after somebody left is not to be relied on yet** (the review). It is put together from the newest 200 entries of the log, so apps drop out after many sign-ins; "could not tell it" can be about somebody else; an app of another organization is said to be gone. Hallkeep is to write the report itself (`leaving`), and `Left.tsx` then only shows it.
 - Chromium only, and no screen reader was tried.
 - Beside an open thing Home shows its title and jobs and not its list of what happened, which is how ticket 21 built it.
 - The lists of invitations, keys and apps that the leaving page and the report look through are read up to 200.
