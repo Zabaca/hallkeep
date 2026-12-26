@@ -144,10 +144,10 @@ fi
 # A line that ran into the time limit was judged by no test: either the change loops without end, or
 # the tests have outgrown the limit, and then every survivor hides behind it. So it fails as well.
 timeouts="$(cat "$first/mutants.out/timeout.txt" target/mutants.out/timeout.txt 2>/dev/null || true)"
-# With nextest it is only the test that is stopped, and the first line of a log names its mutant.
+# With nextest it is only the test that is stopped, and its log names the mutant.
 if [ -s "$first/left.txt" ]; then
   timeouts+="$(grep -l TIMEOUT-PASS "$first"/mutants.out/log/*.log | while read -r log; do
-    sed -n '1s/^\*\*\* //p' "$log"
+    sed -n 's#^\*\*\* \(crates/.*\)#\1#p' "$log"
   done | LC_ALL=C sort | LC_ALL=C comm -12 "$first/left.txt" - || true)"
 fi
 if [ -n "$timeouts" ]; then
