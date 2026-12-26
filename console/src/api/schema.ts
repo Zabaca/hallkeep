@@ -1311,7 +1311,10 @@ export interface components {
             name?: string;
             title?: string;
         };
-        /** @description Whether an app gets people in, as it is set now. An explanation says the same. */
+        /**
+         * @description Whether an app gets people in, as it is set now. The latest that counts says it. An explanation goes by
+         *     the same.
+         */
         AppSignIns: {
             /**
              * @description Whether anybody ever got in, however it was set then and however long ago that was. With
@@ -1327,25 +1330,27 @@ export interface components {
              */
             last_at: string | null;
             /**
-             * @description Of the last that went wrong, for `GET .../explanation?reference=`. Null when nothing did, and when
-             *     the app was sent somebody and never came for them: then ask by the person.
+             * @description Of the last that went wrong, for `GET .../explanation?reference=`. Beside `works` and `not_known` it
+             *     is something that anyone can have sent in the app's name, and says nothing against it. Null when
+             *     nothing went wrong, and when the app was sent somebody and never came for them: then ask by the
+             *     person.
              * @example null
              */
             reference: string | null;
             state: components["schemas"]["AppSignInsState"];
             /**
              * Format: date-time
-             * @description Since when it has stopped, at the latest: more can have gone wrong before than is looked at. Null in
-             *     every other state.
+             * @description Since when nobody got in. Null in every other state.
              * @example null
              */
             stopped_since: string | null;
         };
         /**
-         * @description `never_tried`: nobody has come to it yet. `works`: it has got somebody in since it was last changed.
-         *     `stopped`: since then it got nobody in, or could do nothing with somebody it was sent, and without
-         *     `ever_worked` it never got anybody in. `not_known`: nobody signed in since then, or so long ago that it
-         *     cannot be told.
+         * @description `never_tried`: nobody has come to it yet. `works`: it got somebody in since it was last set in another
+         *     way, and nothing that counts went wrong since. `stopped`: an app that worked came with somebody's code
+         *     and could not use it, or did nothing with three sign-ins one after the other, and nobody got in since.
+         *     Without `ever_worked` nobody ever got in, and whatever went wrong counts. `not_known`: nobody signed in
+         *     since it was set in another way, or so long ago that it cannot be told.
          * @enum {string}
          */
         AppSignInsState: "never_tried" | "works" | "stopped" | "not_known";

@@ -729,7 +729,7 @@
         "type": "object"
       },
       "AppSignIns": {
-        "description": "Whether an app gets people in, as it is set now. An explanation says the same.",
+        "description": "Whether an app gets people in, as it is set now. The latest that counts says it. An explanation goes by\nthe same.",
         "properties": {
           "ever_worked": {
             "description": "Whether anybody ever got in, however it was set then and however long ago that was. With\n`stopped` it tells an app that was never set up right from one that worked.",
@@ -746,7 +746,7 @@
             ]
           },
           "reference": {
-            "description": "Of the last that went wrong, for `GET .../explanation?reference=`. Null when nothing did, and when\nthe app was sent somebody and never came for them: then ask by the person.",
+            "description": "Of the last that went wrong, for `GET .../explanation?reference=`. Beside `works` and `not_known` it\nis something that anyone can have sent in the app's name, and says nothing against it. Null when\nnothing went wrong, and when the app was sent somebody and never came for them: then ask by the\nperson.",
             "example": null,
             "type": [
               "string",
@@ -757,7 +757,7 @@
             "$ref": "#/components/schemas/AppSignInsState"
           },
           "stopped_since": {
-            "description": "Since when it has stopped, at the latest: more can have gone wrong before than is looked at. Null in\nevery other state.",
+            "description": "Since when nobody got in. Null in every other state.",
             "example": null,
             "format": "date-time",
             "type": [
@@ -776,7 +776,7 @@
         "type": "object"
       },
       "AppSignInsState": {
-        "description": "`never_tried`: nobody has come to it yet. `works`: it has got somebody in since it was last changed.\n`stopped`: since then it got nobody in, or could do nothing with somebody it was sent, and without\n`ever_worked` it never got anybody in. `not_known`: nobody signed in since then, or so long ago that it\ncannot be told.",
+        "description": "`never_tried`: nobody has come to it yet. `works`: it got somebody in since it was last set in another\nway, and nothing that counts went wrong since. `stopped`: an app that worked came with somebody's code\nand could not use it, or did nothing with three sign-ins one after the other, and nobody got in since.\nWithout `ever_worked` nobody ever got in, and whatever went wrong counts. `not_known`: nobody signed in\nsince it was set in another way, or so long ago that it cannot be told.",
         "enum": [
           "never_tried",
           "works",
