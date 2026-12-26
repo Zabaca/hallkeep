@@ -98,7 +98,7 @@ The last three are with 11, and with 49,800 admissions: everybody had opened all
 
 **Left**
 
-- **For 12, 13 and 17:** the walk fails for each setting you add, and says what to do. A route that changes what a file sets also goes into `pointed` in `api/src/plans.rs`; `whoever_changes_what_a_file_sets_is_told` fails until it does. Mail is not in a file yet, since there is nothing to set.
+- **For 12, 13 and 17:** the walk fails for each setting you add, and says what to do. A route that changes what a file sets also goes into `pointed` in `api/src/plans.rs`; `whoever_changes_what_a_file_sets_is_told` fails until it does. Mail settings came with 13 and are left out.
 - **For 17:** a key for named apps only, or one that only reads, has to be judged in `Work::step` as well, where the steps' permissions are. A change that waits for approval should be the plan as a whole. Turning on an app that is open to others gives access in those too: it is no `Effect`, but `There::Gain` in `Tells::elsewhere`. Count it wherever the gains of a plan count, for an approval as for what a key may do.
 - What only the database knows, such as a host that another organization has, or whether an owner has the means that new rules ask for, is said when the plan is applied and not before.
 - Five auditors' keys of one organization that plan without a pause keep its admin out of most plans, and 25 out of all of them: a place is for one of an organization at a time.

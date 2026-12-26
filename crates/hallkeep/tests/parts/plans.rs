@@ -346,6 +346,137 @@ async fn each_fault_of_a_file_has_its_line_and_what_to_write() {
     assert_eq!(codes["faults"][1]["code"], "field_unknown");
 }
 
+/// Refusal R19: an admin gives an address that a file names to somebody of their own, and the file is
+/// applied by an owner, or by nobody who looks.
+#[tokio::test]
+async fn an_admin_makes_no_owner_by_an_address_in_a_file() {
+    let api = Api::start().await;
+    let over = || json!({ "takes_over": "main" });
+    let (owner, admin) = (api.owner().await, api.admin(&api.fixture.a).await);
+    let theirs = api.fixture.a.member.membership;
+    let change = json!({ "address": "kim@example.com" });
+    let person = format!("{HERE}/people/{theirs}");
+    api.patch(&person, change, &admin).await.good();
+
+    let has = "[roles]\nowner = [";
+    let exported = api.exported(&owner).await;
+    assert!(!exported.contains("\"kim@example.com\"]\nadmin"));
+    let with = |who: &str| exported.replace(has, &format!("{has}\"{who}\", "));
+    let file = with("kim@example.com");
+    assert_ne!(file, exported);
+    let said = api.plan("a.toml", &file, over(), &owner).await;
+    assert_eq!(said.problem(), "file_wrong");
+    let faults = said.json()["faults"].clone();
+    assert_eq!(faults.as_array().unwrap().len(), 1, "{faults}");
+    assert_eq!(faults[0]["code"], "owner_by_address");
+    assert_eq!(faults[0]["field"], "roles.owner");
+    let fix = faults[0]["fix"].as_str().unwrap();
+    assert!(fix.contains(&theirs.to_string()), "{fix}");
+
+    // An owner who means them says so, and then the address will do: an admin cannot change it.
+    let by_id = with(&theirs.to_string());
+    api.have("a.toml", &by_id, over(), &owner).await;
+    let plan = api.plan("a.toml", &file, over(), &owner).await.good();
+    assert_eq!(plan["empty"], true, "{plan}");
+    let change = json!({ "address": "lee@example.com" });
+    let said = api.patch(&person, change, &admin).await;
+    assert_eq!(said.problem(), "role_above_own");
+}
+
+/// Refusal R19: whoever comes back begins with nothing, also when a file still names them as an owner. An
+/// admin alone can bring them back.
+#[tokio::test]
+async fn whoever_came_back_is_made_no_owner_by_a_file() {
+    let api = Api::start().await;
+    let over = || json!({ "takes_over": "main" });
+    let (owner, admin) = (api.owner().await, api.admin(&api.fixture.a).await);
+    let (a, bo) = (&api.fixture.a, &api.fixture.a.member);
+    // Or Bo would be the last who can sign in.
+    api.make_owner(a, &a.admin.membership).await;
+    let has = "[roles]\nowner = [";
+    let file = api.exported(&owner).await;
+    let file = file.replace(has, &format!("{has}\"{}\", ", bo.membership));
+    let person = format!("{HERE}/people/{}", bo.membership);
+    let owns = async || {
+        let shown = api.get(&person, &owner).await.good();
+        shown["roles"].to_string().contains("owner")
+    };
+    let earlier = api.plan("a.toml", &file, over(), &owner).await.good();
+    api.have("a.toml", &file, over(), &owner).await;
+    assert!(owns().await);
+
+    // An owner lets them go, and an admin invites them again, as a member.
+    api.delete(&person, &owner).await.good();
+    let invite = json!({ "address": "member@example.com", "send": false });
+    let invitations = format!("{HERE}/invitations");
+    let invited = api.post(&invitations, invite, &admin).await.good();
+    let link = invited["link"].as_str().unwrap().to_owned();
+    let link = link.rsplit('/').next().unwrap();
+    let link = RandomToken::presented(TokenKind::Invitation, link).unwrap();
+    let link = *link.hash().as_bytes();
+    let (store, now) = (&api.fixture.store, OffsetDateTime::now_utc());
+    let session = store.start_session(bo.person, SignedInBy::Passkey, [9; 32], now);
+    let session = session.await.unwrap().unwrap();
+    let by = hallkeep_core::decide_fully_signed_in(store, bo.person, session, now).await;
+    let by = by.unwrap().unwrap();
+    let joined = hallkeep_core::Invitations::join(store, link, &by, None, now).await;
+    assert_eq!(joined, Ok(hallkeep_core::Accepted::Joined));
+    // Whoever gives the role by hand sees that it was the admin who wrote name and address.
+    let shown = api.get(&person, &owner).await.good();
+    let wrote = &shown["changed"]["by"];
+    assert_eq!(
+        (&wrote["kind"], &wrote["name"]),
+        (&json!("agent"), &json!("test-admin"))
+    );
+
+    let said = api.plan("a.toml", &file, json!({}), &owner).await;
+    assert_eq!(said.problem(), "file_wrong");
+    let faults = said.json()["faults"].clone();
+    assert_eq!(faults[0]["code"], "owner_came_back", "{faults}");
+    let by_hand = format!("people/{}/roles", bo.membership);
+    assert!(faults[0]["fix"].as_str().unwrap().contains(&by_hand));
+    assert_ne!(api.apply(&earlier, &owner).await.status, 200);
+    assert!(!owns().await);
+
+    // Once an owner has said it by hand, the file fits again.
+    api.post(
+        &format!("{HERE}/{by_hand}"),
+        json!({ "role": "owner" }),
+        &owner,
+    )
+    .await
+    .good();
+    api.plan("a.toml", &file, json!({}), &owner).await.good();
+}
+
+/// What no file sets is not lost in silence: an exported file names it, with the mail server when there
+/// is one, and nothing of that server.
+#[tokio::test]
+async fn an_exported_file_says_what_is_not_in_it() {
+    let api = Api::start().await;
+    let over = || json!({ "takes_over": "main" });
+    let owner = api.owner().await;
+    let mail = format!("{HERE}/mail");
+    let server = json!({ "host": "smtp.example.com", "sender": "login@example.com", "login": "hallkeep",
+        "password": "correct-horse-battery" });
+    api.patch(&mail, server, &owner).await.good();
+    let text = api.exported(&owner).await;
+    for part in [
+        "people and their invitations",
+        "agents and keys",
+        "offers",
+        "\"hallkeep mail show\"",
+    ] {
+        assert!(text.contains(part), "{part}\n{text}");
+    }
+    assert!(!text.contains("smtp.example.com") && !text.contains("correct-horse"));
+    api.delete(&mail, &owner).await.good();
+    let without = api.exported(&owner).await;
+    assert!(!without.contains("mail show") && without.contains("the mail server"));
+    let plan = api.plan("a.toml", &text, over(), &owner).await.good();
+    assert_eq!(plan["empty"], true, "no plan brings it back: {plan}");
+}
+
 /// Two files each set their part, and no file sets what another does.
 #[tokio::test]
 async fn two_files_set_their_own_parts_and_never_the_same_thing() {

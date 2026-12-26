@@ -46,7 +46,7 @@ MCP, and the transcript of a real agent, come with the second part (`17b-mcp`).
 **Decided here**
 
 - *One judge, in the store, after the work and before it is saved* (`Tx::weigh`). It goes by what the change wrote in the log and by who lost a way into an app, not by the route. `Event::risk` names every kind of entry, so a new kind does not build until someone says whether it waits.
-- *Waits beyond the ticket's list:* any key that changes something, accepting an app from another organization, turning an app on again that others have, taking an app or a role in it from other organizations' people, a shorter audit log, mail settings, an invitation as admin or owner, taking the role of an owner or an admin from one person, someone's address and a recovery for them (13 and 12 bring what writes these).
+- *Waits beyond the ticket's list:* any key that changes something, accepting an app from another organization, turning an app on again that others have, taking an app or a role in it from other organizations' people, a shorter audit log, mail settings, an invitation as admin or owner, taking the role of an owner or an admin from one person, someone's address and a recovery for them (12 brings the recovery).
 - *An app's addresses:* a redirect address or a front check on a host that the app did not have waits as soon as anybody was given the app. Whether somebody was given it is also asked of the log, or an agent could take the app from its few people, move it and give it back. Another secret, another proxy key, only new addresses on a known host, and the end of a front check wait when more than ten people have the app or another organization does; that is counted per app and not over a day.
 - *Does not wait:* the role helper; a sign-out address, because nobody arrives there with anything that opens the app; a new secret for an app of ten people or fewer, because whoever is handed it can sign nobody in without an address of the app. The answer says that nobody can sign in until the app has it.
 - *What a thing is called* proves nothing (`Event::names`, `Tx::known`, and `is` in the words): the page says where an app led before the change, how many people have it, a person's address, and the names within 30 days with who changed them, always the first of them. A test goes through every kind of log entry that names something. Of more than 50 names, or of one renamed a thousand times, it says that it does not tell all.
@@ -55,7 +55,7 @@ MCP, and the transcript of a real agent, come with the second part (`17b-mcp`).
 - *The sum of small ones* is counted for all agents of an organization together, over a day. A person is counted alone.
 - *Whoever the key goes back to may say yes,* signed in from the last 15 minutes and as far as their role goes, also with others there (the lead's decision). So a single owner is not stuck, and no agent is let through without a person.
 - *The yes makes the change,* in one transaction. The request is kept sealed and is made again as the agent, judged as it is then. Another result than the one shown is not saved, and is shown.
-- *A new key's secret is given with the answer that it waits,* and does nothing until the yes. If it is lost, a person says no and the agent asks again.
+- *A new key's secret is given with the answer that it waits,* and does nothing until the yes. So is the link of an invitation that no letter brings, and the page says who is handed it. If it is lost, a person says no and the agent asks again.
 - *No API and no command says yes.* Only the page does. No agent changes `agents_need_approval`, in either direction.
 - *A key for named apps* is judged by what it writes: each entry has to be about one of them. What it reads is not narrowed.
 - *Exports:* all agents of an organization have two places together, of the six there now are.
@@ -64,7 +64,8 @@ MCP, and the transcript of a real agent, come with the second part (`17b-mcp`).
 **Left**
 
 - **For 24:** a page to turn approval off, a list of agents, and who allowed a change in the console's log. Until then it takes the API.
-- **For 12 and 13:** a new address and a recovery wait by the entries that they write (`member_changed` with `address`, `recovery_started`), which only a test of the rule itself has seen so far. 13 says for its new kinds of entry whether they wait: `Event::risk` does not build until then.
+- **For 12:** a recovery waits by the entry that it writes (`recovery_started`), which only a test of the rule itself has seen so far.
+- An agent that sets up an app gives access last, or the first address and the front check wait too.
 - The address that an app opens at from the list of apps (`launch_address`) does not wait on another host. Nobody arrives there signed in, but whoever clicks trusts the page.
 - An agent that waits out 30 days after a new name is not found out by the name any more, only by where the app leads and how many have it.
 - A look-up of a key takes 3 trips to the database where it took 5. Under heavy load that measured about 3.4 ms against 5 to 14; it was not measured on a quiet machine.

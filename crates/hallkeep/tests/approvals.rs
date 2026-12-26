@@ -395,6 +395,68 @@ async fn an_app_with_a_harmless_name_is_shown_for_what_it_is() {
     }
 }
 
+/// With an address of its own for somebody, and a recovery after that, an agent would get in as them. A
+/// name is changed at once, and told when something is asked for them.
+#[tokio::test]
+async fn an_agent_gives_nobody_another_address_and_hides_nobody_behind_a_name() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let member = place.a.member.membership.as_uuid();
+    let person = format!("/people/{member}");
+    let change = async |change: Value| {
+        place
+            .ask(Method::PATCH, &person, Some(change), &agent)
+            .await
+    };
+    let named = change(json!({ "name": "Nobody" })).await;
+    assert_eq!(named.status, 200, "{}", named.body);
+    let address = "SELECT address FROM memberships WHERE id = ";
+    let address = format!("{address}'{member}'");
+    let before = place.server.database.value(&address).await;
+    let asked = change(json!({ "address": "robin@example.com" })).await;
+    assert_eq!(asked.body["approval"]["risks"], json!(["changes_way_in"]));
+    assert_eq!(place.server.database.value(&address).await, before);
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let page = admin.get(&asked.page()).await;
+    for part in [
+        "asks to change the address of &#34;Nobody&#34;",
+        "robin@example.com",
+        &format!("&#34;Nobody&#34; has the address &#34;{before}&#34;"),
+        "was called &#34;member&#34; until",
+    ] {
+        assert!(page.body.contains(part), "{part}: {}", page.body);
+    }
+    let yes = answers(&mut admin, &asked.page(), "yes").await;
+    assert_eq!(yes.status, 303, "{}", yes.body);
+    let now = place.server.database.value(&address).await;
+    assert_eq!(now, "robin@example.com");
+}
+
+/// Whoever passes the link on can open it, so the page says who that is. It works once a person said yes.
+#[tokio::test]
+async fn an_invitation_as_an_admin_waits_with_its_link() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let new = json!({ "address": "robin@example.com", "role": "admin", "send": false });
+    let asked = place.post("/invitations", new, &agent).await;
+    let link = asked.body["secret"].as_str().unwrap().to_owned();
+    let link = link.strip_prefix(support::ISSUER).unwrap().to_owned();
+    let mut robin = place.server.browser();
+    assert_ne!(robin.get(&link).await.status, 200);
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let page = admin.get(&asked.page()).await;
+    assert!(
+        page.body
+            .contains("The agent &#34;ops-admin&#34;, which asks for it, is handed it"),
+        "{}",
+        page.body
+    );
+    let yes = answers(&mut admin, &asked.page(), "yes").await;
+    assert_eq!(yes.status, 303, "{}", yes.body);
+    let opened = robin.get(&link).await;
+    assert_eq!(opened.status, 200, "{}", opened.body);
+}
+
 /// Asked for again, a key would end a little later. The yes is to the first one, and that is made.
 #[tokio::test]
 async fn asking_again_does_not_spoil_the_yes() {

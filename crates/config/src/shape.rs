@@ -142,7 +142,7 @@ pub const SECTIONS: &[Section] = &[
             setting(
                 "owner",
                 Takes::People,
-                "They change everything, and only another owner changes them.",
+                "They change everything, and only another owner changes them. Whoever a file makes an owner is named by their id.",
             ),
             setting(
                 "admin",
@@ -449,6 +449,26 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
         "give_up_app",
         "It ends what two organizations agreed on, and both know of it.",
     ),
+    (
+        "invite",
+        "It asks somebody, who answers once, and it ends by itself. A file names whoever has joined.",
+    ),
+    ("invite_again", "As for inviting."),
+    ("end_invitation", "As for inviting."),
+    (
+        "change_person",
+        "What somebody is called and shown with is theirs, and a file finds them by it.",
+    ),
+    (
+        "end_membership",
+        "Nobody is put out of the organization because a line is missing in a file.",
+    ),
+    (
+        "change_mail",
+        "Only a letter shows whether a mail server, its login and its password work together, so they are set and tried by hand. An exported file says when there are such settings.",
+    ),
+    ("remove_mail", "As for changing it."),
+    ("test_mail", "It sends a letter and sets nothing."),
     ("make_plan", "It is how a file is used."),
     ("apply_plan", "It is how a file is used."),
 ];

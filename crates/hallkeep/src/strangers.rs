@@ -10,14 +10,15 @@
 //! What this cannot see: an address that a macro or a loop adds, but for the table of the API.
 
 use std::path::Path;
+use std::pin::Pin;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::Request;
 use hallkeep_api::table;
 use hallkeep_core::{
-    Attempt, CameFrom, CodeTaken, ConnectedFrom, Connections, Event, MayTry, RequestFault, Tokens,
-    Tries, Try,
+    Attempt, CameFrom, CodeTaken, ConnectedFrom, Connections, Event, Mail, MayTry, OrganizationId,
+    OwnMailServer, Postbox, RequestFault, Tokens, Tries, Try, Undelivered,
 };
 use hallkeep_keys::{Cookies, KeyRing, RandomToken, TokenKind};
 use hallkeep_store::Store;
@@ -109,6 +110,13 @@ impl Stranger {
     fn step(&self, path: &str, data: &Value) -> Asked {
         let sent = json!({ "form": self.form, "data": data });
         self.sends(path, "application/json", sent.to_string())
+    }
+
+    /// Presses a button of an invitation that was made up.
+    fn presses(&self, button: &str) -> Asked {
+        let path = format!("/invitation/{}/{button}", token(TokenKind::Invitation));
+        let body = format!("form={}&session={}", self.form, Uuid::now_v7());
+        self.sends(&path, "application/x-www-form-urlencoded", body)
     }
 
     /// Answers with a passkey that is none.
@@ -265,6 +273,42 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
     (
         "signin \"/passkeys/new/finish\"",
         Ok(&[|they| they.answers("/passkeys/new/finish", &ATTESTED())]),
+    ),
+    (
+        "signin \"/invitation\"",
+        Ok(&[|they| they.opens(&format!("/invitation?request={}", Uuid::now_v7()))]),
+    ),
+    (
+        "signin \"/invitation/{link}\"",
+        Ok(&[
+            |they| they.opens(&format!("/invitation/{}", token(TokenKind::Invitation))),
+            |they| they.opens(&format!("/invitation/{}", Uuid::now_v7())),
+        ]),
+    ),
+    (
+        "signin \"/invitation/{link}/sign-in\"",
+        Ok(&[|they| they.presses("sign-in")]),
+    ),
+    (
+        "signin \"/invitation/{link}/join\"",
+        Ok(&[|they| they.presses("join")]),
+    ),
+    (
+        "signin \"/invitation/{link}/start\"",
+        Ok(&[|they| {
+            let link = token(TokenKind::Invitation);
+            they.step(
+                &format!("/invitation/{link}/start"),
+                &json!({ "name": "Robin" }),
+            )
+        }]),
+    ),
+    (
+        "signin \"/invitation/{link}/finish\"",
+        Ok(&[|they| {
+            let link = token(TokenKind::Invitation);
+            they.answers(&format!("/invitation/{link}/finish"), &ATTESTED())
+        }]),
     ),
     (
         "signin \"/recover/{link}\"",
@@ -633,6 +677,24 @@ async fn use_up(store: &Store, from: CameFrom) {
     }
 }
 
+/// Of an installation that sends mail. No stranger gets as far as sending any here.
+struct Post;
+
+impl Postbox for Post {
+    fn has_server(&self) -> bool {
+        true
+    }
+
+    fn send_through<'a>(
+        &'a self,
+        _: OrganizationId,
+        _: OwnMailServer,
+        _: &'a Mail,
+    ) -> Pin<Box<dyn Future<Output = Result<(), Undelivered>> + Send + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
 struct Everything {
     fixture: Fixture,
     right: Right,
@@ -689,7 +751,8 @@ impl Everything {
         let address = ISSUER.parse().unwrap();
         let (keys, ring) = (opened.keys(), opened.ring());
         let set_up = std::sync::Arc::default();
-        let routes = router(opened.store(), address, set_up, keys, ring, LIMITS);
+        let post = std::sync::Arc::new(Post);
+        let routes = router(opened.store(), address, set_up, keys, ring, post, LIMITS);
         // The keys are gone with whoever reads them.
         std::mem::forget(opened);
         let routes = TowerToHyperService::new(routes);

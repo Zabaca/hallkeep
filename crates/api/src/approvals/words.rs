@@ -137,6 +137,13 @@ pub fn says(asked: &Asked, agent: &Named<AgentId>) -> Vec<String> {
             who(agent)
         ));
     }
+    let by_hand = |event: &&&Event| matches!(event, Event::InvitationMade { by_hand: true, .. });
+    if risky.iter().any(|event| by_hand(&event)) {
+        says.push(format!(
+            "No letter brings the link. The agent {}, which asks for it, is handed it, and whoever opens it first is the one who is let in.",
+            who(agent)
+        ));
+    }
     says.extend(asked.known.iter().filter_map(is));
     if asked.not_known > 0 {
         let more = count(asked.not_known, "more name", "more names");

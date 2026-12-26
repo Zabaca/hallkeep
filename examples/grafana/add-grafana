@@ -31,6 +31,10 @@ SAID
   exit 1
 fi
 
+# Grafana takes nobody without an email address, and Hallkeep tells an app only one that is known to be
+# the person's. Whoever runs this at the machine says that this one is.
+hallkeep vouch "$person" --yes
+
 # Hallkeep tells the secret once. It goes to a file that only its owner may read, and only a whole one
 # takes the place of what is there.
 umask 077

@@ -308,6 +308,9 @@ pub enum Event {
         address: String,
         role: Role,
         groups: Vec<Mention<GroupId>>,
+        /// No letter brings the link: whoever invited has it, to pass it on.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        by_hand: bool,
     },
     /// Also when it is sent again, because that makes another.
     InvitationEnded {
@@ -327,10 +330,15 @@ pub enum Event {
     AddressVouched {
         member: Named<MembershipId>,
     },
+    /// The address does not count as theirs any more. Whoever runs the machine said so, or Hallkeep did when
+    /// they joined another organization and had never given it.
+    AddressTakenBack {
+        member: Named<MembershipId>,
+    },
     MailSettingsChanged {
         changes: Vec<Change>,
     },
-    /// Its letters go through the installation's own server again, if there is one.
+    /// New letters go through the installation's own server again, if there is one.
     MailSettingsRemoved,
 
     // 14
@@ -401,6 +409,12 @@ pub enum Event {
     },
     FrontCheckEnded {
         app: Mention<AppId>,
+    },
+    /// Whoever runs the installation took the host from the app, so that another organization can have
+    /// it, and the front check ended with that.
+    HostFreed {
+        app: Mention<AppId>,
+        host: String,
     },
 
     // 16
@@ -516,6 +530,7 @@ impl Event {
             | Self::RecoveryCodesMade
             // 13
             | Self::InvitationEnded { .. }
+            | Self::AddressTakenBack { .. }
             | Self::MailSettingsRemoved
             // 14
             | Self::SignInRulesChanged { .. }
@@ -524,6 +539,7 @@ impl Event {
             // 15
             | Self::ProxyKeyMade { .. }
             | Self::FrontCheckEnded { .. }
+            | Self::HostFreed { .. }
             // 17
             | Self::AgentEnded { .. } => true,
             Self::SessionStarted { .. }
@@ -630,6 +646,7 @@ impl Event {
         "invitation_accepted",
         "member_changed",
         "address_vouched",
+        "address_taken_back",
         "mail_settings_changed",
         "mail_settings_removed",
         // 14
@@ -647,6 +664,7 @@ impl Event {
         "front_check_changed",
         "proxy_key_made",
         "front_check_ended",
+        "host_freed",
         // 16
         "plan_applied",
         // 17
@@ -1015,9 +1033,10 @@ mod tests {
                     address: "robin@example.com".to_owned(),
                     role: Role::Member,
                     groups: vec![group.clone()],
+                    by_hand: true,
                 },
                 json!({ "kind": "invitation_made", "invitation": id, "address": "robin@example.com",
-"role": "member", "groups": [staff] }),
+"role": "member", "groups": [staff], "by_hand": true }),
             ),
             (
                 Event::InvitationEnded {
@@ -1047,6 +1066,12 @@ mod tests {
                     member: member.clone(),
                 },
                 json!({ "kind": "address_vouched", "member": robin }),
+            ),
+            (
+                Event::AddressTakenBack {
+                    member: member.clone(),
+                },
+                json!({ "kind": "address_taken_back", "member": robin }),
             ),
             (
                 Event::MailSettingsChanged { changes: changes() },
@@ -1146,6 +1171,13 @@ mod tests {
             (
                 Event::FrontCheckEnded { app: app.clone() },
                 json!({ "kind": "front_check_ended", "app": wiki }),
+            ),
+            (
+                Event::HostFreed {
+                    app: app.clone(),
+                    host: "wiki.example.com".to_owned(),
+                },
+                json!({ "kind": "host_freed", "app": wiki, "host": "wiki.example.com" }),
             ),
             // 16
             (
@@ -1300,6 +1332,10 @@ mod tests {
             ),
             ("proxy_key_made", app.clone()),
             ("front_check_ended", app.clone()),
+            (
+                "host_freed",
+                json!({ "app": mention, "host": "a.example.com" }),
+            ),
             (
                 "approval_answered",
                 json!({ "approval": id, "approved": false }),

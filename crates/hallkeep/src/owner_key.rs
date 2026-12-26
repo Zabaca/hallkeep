@@ -93,7 +93,7 @@ fn the_one<'a>(
     found.ok_or_else(|| {
         let names: Vec<_> = all.iter().map(|one| one.name.as_str()).collect();
         format!(
-            "Say for which organization with --organization and one of these: {}. No key was made. [organization_unclear]",
+            "It is not clear for which organization, so no key was made. Say so with --organization and one of these: {}. [organization_unclear]",
             names.join(", ")
         )
     })

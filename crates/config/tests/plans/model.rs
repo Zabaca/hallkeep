@@ -22,6 +22,7 @@ pub fn nothing() -> Setup {
             name: name.to_uppercase(),
             address: format!("{name}@example.com"),
             roles,
+            came_back: None,
         };
         (person_id(name), person)
     });
@@ -43,6 +44,7 @@ pub fn nothing() -> Setup {
         apps: BTreeMap::new(),
         marks: BTreeMap::new(),
         keys: Vec::new(),
+        own_mail_server: false,
     }
 }
 
@@ -66,6 +68,21 @@ pub fn try_wanted(text: &str) -> Result<Wanted, Faults> {
         )
     };
     Ok(file.with_hashes(hash, |_| [0xee; 32]))
+}
+
+/// The same file with ids in the place of addresses in its list of owners. Without it, it makes no owner.
+pub fn owners_by_id(text: &str) -> String {
+    let Some((before, rest)) = text.split_once("owner = [") else {
+        return text.to_owned();
+    };
+    let (owners, after) = rest.split_once(']').unwrap();
+    let by_id = PEOPLE
+        .iter()
+        .fold(owners.to_ascii_lowercase(), |owners, name| {
+            let address = format!("\"{name}@example.com\"");
+            owners.replace(&address, &format!("\"{}\"", person_id(name)))
+        });
+    format!("{before}owner = [{by_id}]{after}")
 }
 
 pub fn removing(text: &str) -> Wanted {
@@ -101,6 +118,11 @@ pub fn apply(setup: &Setup, wanted: &Wanted) -> Setup {
     for step in &planned.steps {
         one_step(&mut is, step);
         hold(&is, step);
+    }
+    // On the way there an app can have neither: its front check comes after it.
+    for own in is.apps.values().filter_map(|there| there.own.as_ref()) {
+        let has_one = !own.app.oidc.redirect_addresses.is_empty() || own.front_check.is_some();
+        assert!(has_one, "nowhere to go back to: {}", own.app.name);
     }
     let ours = |file: &String| *file == wanted.file || Some(file) == wanted.takes_over.as_ref();
     is.marks.retain(|_, file| !ours(file));
@@ -159,17 +181,10 @@ fn hold(is: &Setup, step: &Step) {
         }
         if let Some(own) = &there.own {
             let addresses = &own.app.oidc.redirect_addresses;
-            assert!(
-                !addresses.is_empty(),
-                "nowhere to go back to after {step:?}"
-            );
             once(addresses.clone(), "an address");
-            if let Some(check) = &own.front_check {
-                assert!(
-                    addresses.contains(&back_address(&check.check.host)),
-                    "{step:?}"
-                );
-            }
+            let back = own.front_check.as_ref();
+            let back = back.map(|there| back_address(&there.check.host));
+            assert_eq!(own.app.oidc.front_check_address, back, "{step:?}");
         }
     }
     let owners = is
@@ -249,6 +264,7 @@ fn one_step(is: &mut Setup, step: &Step) {
                     offline_access: new.offline_access,
                     outlasts_sign_out: new.outlasts_sign_out,
                     tell_sign_out_address: new.tell_sign_out_address,
+                    front_check_address: None,
                 },
             };
             let here = is.settings.organization.id;
@@ -319,10 +335,7 @@ fn one_step(is: &mut Setup, step: &Step) {
             let app = is.apps[&id].row.name.clone();
             let own = own(is, id);
             assert!(own.front_check.is_none());
-            let back = back_address(&new.host);
-            if !own.app.oidc.redirect_addresses.contains(&back) {
-                own.app.oidc.redirect_addresses.push(back);
-            }
+            own.app.oidc.front_check_address = Some(back_address(&new.host));
             let check = FrontCheck {
                 app,
                 host: new.host,
@@ -339,20 +352,14 @@ fn one_step(is: &mut Setup, step: &Step) {
         Step::ChangeFrontCheck(id, change) => {
             let own = own(is, id);
             let there = own.front_check.as_mut().unwrap();
-            let before = back_address(&there.check.host);
             there.check = there.check.changed(&change).0;
-            let after = back_address(&there.check.host);
-            let addresses = &mut own.app.oidc.redirect_addresses;
-            addresses.retain(|one| *one != before);
-            if !addresses.contains(&after) {
-                addresses.push(after);
-            }
+            own.app.oidc.front_check_address = Some(back_address(&there.check.host));
         }
         Step::NewProxyKey(id, key) => own(is, id).front_check.as_mut().unwrap().proxy_key = key,
         Step::EndFrontCheck(id) => {
             let own = own(is, id);
-            let back = back_address(&own.front_check.take().unwrap().check.host);
-            own.app.oidc.redirect_addresses.retain(|one| *one != back);
+            assert!(own.front_check.take().is_some());
+            own.app.oidc.front_check_address = None;
         }
         Step::GiveRole(person, role) => {
             assert!(is.people.get_mut(&person).unwrap().roles.insert(role));

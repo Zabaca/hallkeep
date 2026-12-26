@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use hallkeep_core::{
     AppId, At, Effort, Holder, MembershipId, Method, Role, RulesChange, Spot, Wanted, WantedAccess,
     WantedApp, WantedAppRole, WantedFrontCheck, WantedGroup, WantedOpenedApp, WantedOrganization,
-    WantedRole, WantedRules, Who, back_address,
+    WantedRole, WantedRules, Who,
 };
 use toml::Spanned;
 use toml::de::{DeTable, DeValue};
@@ -948,13 +948,9 @@ impl<'t> Reader<'t> {
         let is_public = public.as_ref().is_some_and(|public| public.is);
         let most = (MOST_ADDRESSES, FEWER_ADDRESSES);
         let rule = |sent: &str| values::address(sent, is_public);
-        let mut redirect_addresses = self.texts(&mut part, "redirect_addresses", most, rule);
+        let may_be_sent = |sent: &str| values::redirect_address(sent, is_public);
+        let redirect_addresses = self.texts(&mut part, "redirect_addresses", most, may_be_sent);
         let logout_addresses = self.texts(&mut part, "logout_addresses", most, rule);
-        let host = front_check.as_ref().and_then(|check| check.host.as_ref());
-        if let Some((list, host)) = redirect_addresses.as_mut().zip(host) {
-            let back = back_address(&host.is);
-            list.is.retain(|one| *one != back);
-        }
         if let Some(list) = &redirect_addresses
             && list.is.is_empty()
             && front_check.is_none()

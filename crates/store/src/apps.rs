@@ -3,7 +3,7 @@
 
 use hallkeep_core::{
     App, AppId, AppRow, Failure, Listed, NewApp, OidcConnection, OrganizationFailure,
-    OrganizationId, Page, Ref, Thing, Words,
+    OrganizationId, Page, Ref, Thing, Words, back_address, is_back_address,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -23,6 +23,8 @@ macro_rules! select_apps {
                 a.created_at, c.client_id, c.client_secret_hash IS NULL AS public, c.pkce_required,
                 c.redirect_addresses, c.logout_addresses, c.groups_in_id_token,
                 a.launch_address, c.offline_access, c.outlasts_sign_out, c.tell_sign_out_address,
+                (SELECT f.host FROM front_checks f
+                    WHERE f.organization_id = a.organization_id AND f.app_id = a.id) AS front_host,
                 (SELECT count(*) FROM access g
                     WHERE g.organization_id = a.organization_id AND g.app_id = a.id) AS grants
             FROM apps a
@@ -47,7 +49,14 @@ pub(crate) fn read_app(row: &PgRow) -> Result<App> {
             client_id: row.try_get("client_id")?,
             public: row.try_get("public")?,
             pkce_required: row.try_get("pkce_required")?,
-            redirect_addresses: row.try_get("redirect_addresses")?,
+            redirect_addresses: row
+                .try_get::<Vec<String>, _>("redirect_addresses")?
+                .into_iter()
+                .filter(|address| !is_back_address(address))
+                .collect(),
+            front_check_address: row
+                .try_get::<Option<&str>, _>("front_host")?
+                .map(back_address),
             logout_addresses: row.try_get("logout_addresses")?,
             groups_in_id_token: row.try_get("groups_in_id_token")?,
             offline_access: row.try_get("offline_access")?,

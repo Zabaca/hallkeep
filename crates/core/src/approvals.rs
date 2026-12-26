@@ -192,6 +192,9 @@ impl Event {
             | Self::Recovered
             | Self::InvitationEnded { .. }
             | Self::InvitationAccepted { .. }
+            // Only whoever runs the machine does these two.
+            | Self::AddressTakenBack { .. }
+            | Self::HostFreed { .. }
             | Self::AddressVouched { .. }
             | Self::GroupChanged { .. }
             | Self::AppRoleAdded { .. }
@@ -278,6 +281,7 @@ impl Event {
             | Self::MembershipEnded { member, .. }
             | Self::MemberChanged { member, .. }
             | Self::AddressVouched { member }
+            | Self::AddressTakenBack { member }
             | Self::InvitationAccepted { member, .. }
             | Self::RecoveryStarted { member }
             | Self::RecoveryLinkMade { owner: member } => names.push(person(member)),
@@ -353,6 +357,7 @@ impl Event {
             | Self::FrontCheckAdded { app, .. }
             | Self::FrontCheckChanged { app, .. }
             | Self::ProxyKeyMade { app }
+            | Self::HostFreed { app, .. }
             | Self::FrontCheckEnded { app } => Some(app),
             _ => None,
         }
@@ -882,6 +887,7 @@ mod tests {
             address: "robin@example.com".to_owned(),
             role,
             groups: Vec::new(),
+            by_hand: false,
         }
     }
 
@@ -1207,6 +1213,7 @@ mod tests {
                 address: "robin@example.com".to_owned(),
                 role: Role::Member,
                 groups: Vec::new(),
+                by_hand: false,
             },
         ];
         assert_eq!(made.map(|event| event.made()), ids.map(Some));
@@ -1227,6 +1234,7 @@ mod tests {
                 expires_at: now + Duration::HOUR,
                 last_seen_at: now,
                 idle: Duration::ZERO,
+                seen_in: Vec::new(),
                 proofs: vec![ProofRow::new(passkey, now - ago)],
             };
             signed_in_lately(&session, OrganizationId::new(), &Rules::default(), now)

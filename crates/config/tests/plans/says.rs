@@ -350,7 +350,7 @@ fn each_change_is_told_with_what_it_means_for_people() {
             vec![],
         ),
     ] {
-        let (changes, effects) = does(&text);
+        let (changes, effects) = does(&owners_by_id(&text));
         assert_eq!((changes, effects), (own(&says), own(&means)), "{text}");
     }
 }
@@ -565,7 +565,7 @@ fn keys_that_do_less_are_said_beforehand() {
     let text = format!(
         "{SMALL}[roles]\nadmin = [\"di@example.com\", \"cy@example.com\"]\nauditor = [\"cy@example.com\"]\nowner = [\"ada@example.com\", \"bo@example.com\"]"
     );
-    assert_eq!(said(&removing(&text)), []);
+    assert_eq!(said(&removing(&owners_by_id(&text))), []);
 }
 
 /// Whoever connects an app needs its client id next, which an app with a front check alone has no use
@@ -796,7 +796,8 @@ fn an_owner_is_left_in_the_end() {
         faults(&small(), &nobody),
         [(2, "roles.owner".into(), Misfit::NoOwnerLeft)]
     );
-    let other = removing(&format!("{SMALL}[roles]\nowner = [\"bo@example.com\"]"));
+    let other = owners_by_id(&format!("{SMALL}[roles]\nowner = [\"bo@example.com\"]"));
+    let other = removing(&other);
     let planned = plan(&small(), &other);
     assert!(planned.tells.needs_owner && planned.tells.takes_away);
     assert_eq!(
@@ -804,6 +805,52 @@ fn an_owner_is_left_in_the_end() {
         ["Add Role roles.owner: bo", "Remove Role roles.owner: ada"]
     );
     apply(&small(), &other);
+}
+
+/// Refusal: an admin chooses the address that somebody is shown with, so an address makes no owner. It
+/// is enough for someone who is one, and for every other role.
+#[test]
+fn an_address_makes_no_owner() {
+    let text =
+        "[roles]\nadmin = [\"cy@example.com\"]\nowner = [\"Ada@example.com\", \"BO@example.com\"]";
+    for one in [wanted(text), removing(text), letting_go(text)] {
+        assert_eq!(
+            faults(&small(), &one),
+            [(
+                3,
+                "roles.owner".into(),
+                Misfit::OwnerByAddress(person_id("bo"), "BO@example.com".into())
+            )]
+        );
+    }
+    let by_id = text.replace("BO@example.com", &person_id("bo").to_string());
+    let is = applied(&small(), &by_id);
+    // From then on the address is theirs, as far as an admin goes.
+    assert!(plan(&is, &wanted(text)).tells.is_empty());
+}
+
+/// Refusal: an admin can bring back an owner who left, with the id from before, and a file that names it
+/// was never told. Any way to name them is refused, until somebody made them an owner by hand.
+#[test]
+fn whoever_came_back_is_made_no_owner() {
+    let mut was = small();
+    let bo = person_id("bo");
+    let there = was.people.get_mut(&bo).unwrap();
+    there.came_back = Some(NOW);
+    let text = format!("[roles]\nadmin = [\"{bo}\"]\nowner = [\"ada@example.com\", \"{bo}\"]");
+    let by_address = text.replace(&format!("\", \"{bo}\""), "\", \"bo@example.com\"");
+    for text in [&text, &by_address] {
+        let why = Misfit::OwnerCameBack(bo, "BO".into(), NOW);
+        assert_eq!(
+            faults(&was, &wanted(text)),
+            [(3, "roles.owner".into(), why)],
+            "{text}"
+        );
+    }
+    let there = was.people.get_mut(&bo).unwrap();
+    there.roles.insert(Role::Owner);
+    let tells = plan(&was, &wanted(&text)).tells;
+    assert_eq!(lines(&tells.changes), ["Add Role roles.admin: bo"]);
 }
 
 /// Of several groups, the one that has the outside id is named.
@@ -841,7 +888,7 @@ fn what_only_an_owner_may_is_said() {
         ("[roles]\nadmin = [\"ada@example.com\"]", false),
         ("[roles]\nadmin = [\"bo@example.com\"]", true),
     ] {
-        let tells = plan(&was, &removing(&format!("{SMALL}{text}"))).tells;
+        let tells = plan(&was, &removing(&owners_by_id(&format!("{SMALL}{text}")))).tells;
         assert!(!tells.is_empty(), "{text}");
         assert_eq!(tells.needs_owner, needs, "{text}");
     }
@@ -1096,6 +1143,7 @@ fn many_people_are_counted() {
             name: format!("P{number}"),
             address: format!("p{number}@example.com"),
             roles: BTreeSet::new(),
+            came_back: None,
         };
         was.people.insert(MembershipId::new(), person);
     }
@@ -1136,12 +1184,14 @@ fn an_app_that_is_there_keeps_what_it_is() {
     );
     assert!(!tells.takes_away);
 
-    // The address of its front check is not one more, also where the file does not have the check.
+    // With a front check it needs no address, also where the file does not have the check.
     let docs = "[apps.docs]\nredirect_addresses = [\"https://a.example.com/\"]\n";
     let check = "[apps.docs.front_check]\nhost = \"docs.example.com\"";
     let was = applied(&nothing(), &format!("{docs}{check}"));
-    let whole = docs.replace("[\"", "[\"https://docs.example.com/_hallkeep/back\", \"");
-    assert!(plan(&was, &wanted(&whole)).tells.is_empty());
+    assert!(plan(&was, &wanted(docs)).tells.is_empty());
+    let mut none = wanted(docs);
+    none.apps[0].redirect_addresses.as_mut().unwrap().is.clear();
+    assert_eq!(plan(&was, &none).steps.len(), 1);
 }
 
 /// A new app that is public, off, or closed by a front check alone.
@@ -1179,10 +1229,9 @@ refuse_sent_headers = false
         (check.proxy_key, check.check.refuse_sent_headers),
         ([0xee; 32], false)
     );
-    assert_eq!(
-        pages.app.oidc.redirect_addresses,
-        ["https://pages.example.com/_hallkeep/back"]
-    );
+    assert!(pages.app.oidc.redirect_addresses.is_empty());
+    let back = "https://pages.example.com/_hallkeep/back";
+    assert_eq!(pages.app.oidc.front_check_address.as_deref(), Some(back));
 }
 
 /// How a mark is stored, and read again.

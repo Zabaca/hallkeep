@@ -435,7 +435,7 @@ impl Organizations for Store {
 
 /// Refuses a change that was made for an earlier version. Nobody else changes anything in the
 /// organization until this one is done.
-fn expected(version: Option<i64>, is: i64) -> Result<()> {
+pub(crate) fn expected(version: Option<i64>, is: i64) -> Result<()> {
     match version {
         Some(version) if version != is => Err(Failure::VersionOld(is).into()),
         _ => Ok(()),
@@ -1918,8 +1918,8 @@ pub(crate) mod tests {
         let missing = Missing::Method(BTreeSet::from([Method::EmailCode]));
         assert_eq!(refused, Err(failure(RulesShutOutMaker(missing))));
         let sql = format!(
-            "UPDATE sessions SET last_seen_at = now() - interval '1 minute', idle_seconds = 1200
-            WHERE id = '{}'",
+            "UPDATE session_presence SET last_seen_at = now() - interval '1 minute',
+                idle_seconds = 1200 WHERE session_id = '{}'",
             a.admin.session.as_uuid()
         );
         fixture.database.run(sql).await;

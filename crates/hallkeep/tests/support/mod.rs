@@ -62,6 +62,8 @@ pub struct Server {
     pub base: String,
     /// Where it may reach apps beside public addresses. The apps of the tests are on this machine.
     pub networks: &'static str,
+    /// The port on this machine where its mail server is, if it has one.
+    pub mail: Option<u16>,
     /// How many threads answer requests, in place of one for each processor.
     pub threads: Option<u8>,
     process: Option<Child>,
@@ -69,12 +71,21 @@ pub struct Server {
 }
 
 /// Another copy of the program over the same database, which stops when this is dropped.
-pub struct Copy(Child);
+pub struct Copy {
+    process: Child,
+    pub base: String,
+}
+
+/// Where the program listens that said this as it started.
+fn base_in(said: &str) -> String {
+    let (_, port) = said.rsplit_once("listening=127.0.0.1:").unwrap();
+    format!("http://127.0.0.1:{}", port.trim())
+}
 
 impl Drop for Copy {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.process.kill();
+        let _ = self.process.wait();
     }
 }
 
@@ -95,19 +106,28 @@ impl Drop for Server {
 
 impl Server {
     pub async fn start() -> Self {
+        Self::start_with(None).await
+    }
+
+    pub async fn start_with(mail: Option<u16>) -> Self {
         let database = TestDatabase::ready().await;
         let store = open(&database.url()).await;
-        Self::over(database, store)
+        Self::with(database, store, mail)
     }
 
     /// Over a database that has something in it, such as that of a fixture.
     pub fn over(database: TestDatabase, store: Store) -> Self {
+        Self::with(database, store, None)
+    }
+
+    fn with(database: TestDatabase, store: Store, mail: Option<u16>) -> Self {
         let mut server = Self {
             store,
             database,
             ring: KeyRing::new_line().unwrap().to_string(),
             base: String::new(),
             networks: "127.0.0.0/8",
+            mail,
             threads: None,
             process: None,
             log: Arc::default(),
@@ -121,6 +141,13 @@ impl Server {
         command
             .env(KeyRing::VARIABLE, &self.ring)
             .env("HALLKEEP_OUTGOING_NETWORKS", self.networks);
+        if let Some(port) = self.mail {
+            command
+                .env("HALLKEEP_MAIL_HOST", "127.0.0.1")
+                .env("HALLKEEP_MAIL_PORT", port.to_string())
+                .env("HALLKEEP_MAIL_SECURITY", "none")
+                .env("HALLKEEP_MAIL_SENDER", "login@example.com");
+        }
         if let Some(threads) = self.threads {
             command.env("TOKIO_WORKER_THREADS", threads.to_string());
         }
@@ -133,10 +160,13 @@ impl Server {
         command.stdout(Stdio::null()).stderr(Stdio::piped());
         let mut process = command.spawn().unwrap();
         let mut log = BufReader::new(process.stderr.take().unwrap()).lines();
-        let started = |line: String| line.contains("Hallkeep has started.");
-        assert!(log.any(|line| started(line.unwrap())));
+        let mut lines = log.by_ref().map(Result::unwrap);
+        let started = lines.find(|line| line.contains("Hallkeep has started."));
         std::thread::spawn(move || log.map_while(Result::ok).for_each(drop));
-        Copy(process)
+        Copy {
+            process,
+            base: base_in(&started.unwrap()),
+        }
     }
 
     /// As whoever runs it does: when the database has not answered in time, once more.
@@ -176,8 +206,7 @@ impl Server {
                 kept.lock().unwrap().push_str(&format!("{line}\n"));
             }
         });
-        let (_, port) = said.rsplit_once("listening=127.0.0.1:").unwrap();
-        self.base = format!("http://127.0.0.1:{}", port.trim());
+        self.base = base_in(&said);
         said
     }
 
@@ -358,9 +387,22 @@ impl Browser {
 
     /// As the script of a page of ours sends it.
     pub async fn post(&mut self, path: &str, body: &Value) -> Page {
+        self.send_json(reqwest::Method::POST, path, body).await
+    }
+
+    pub async fn patch(&mut self, path: &str, body: &Value) -> Page {
+        self.send_json(reqwest::Method::PATCH, path, body).await
+    }
+
+    pub async fn delete(&mut self, path: &str) -> Page {
+        self.send_json(reqwest::Method::DELETE, path, &json!({}))
+            .await
+    }
+
+    async fn send_json(&mut self, method: reqwest::Method, path: &str, body: &Value) -> Page {
         let request = self
             .http
-            .post(format!("{}{path}", self.base))
+            .request(method, format!("{}{path}", self.base))
             .header("origin", ISSUER)
             .header("sec-fetch-site", "same-origin")
             .header("accept", "application/json")

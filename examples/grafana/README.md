@@ -24,6 +24,16 @@ hallkeep audit
 
 Someone who has access to Grafana without being in that group is a viewer there. Grafana lets nobody sign in who would stop being its last admin that way.
 
+Grafana takes nobody without an email address, and Hallkeep tells apps only an address that is known to be the person's. That takes a letter to it, or your word: `add-grafana` runs `hallkeep vouch` for the address you give it, and the audit log says so. This Hallkeep has no mail server, so to let a colleague in, pass their link on by hand and vouch for them once they have joined:
+
+```sh
+hallkeep person invite sam@example.com --group grafana-admins   # prints a link for them
+hallkeep vouch sam@example.com         # says whose address it would be
+hallkeep vouch sam@example.com --yes
+```
+
+Vouch only for an address of which you know that it is theirs: it counts in every app. `--take-back` takes your word back.
+
 Grafana asks Hallkeep again when someone does something there and it last asked five minutes ago or longer. Whoever has lost their access by then, or has signed out of Hallkeep, is signed out of Grafana too. What they are there, an admin or a viewer, changes only when they sign in again.
 
 ## When the secret is lost

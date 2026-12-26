@@ -11,6 +11,7 @@ use hallkeep_core::{
     RequestId, Yes,
 };
 use sqlx::PgPool;
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use together::Together;
@@ -58,6 +59,7 @@ mod waiting;
 mod walls;
 
 pub use error::{Error, Result, Taken};
+pub use people::{Holder, NewOrganization, Vouched};
 pub use scope::{AsPerson, InOrganization, Joining, System, Tx};
 pub use setup::{FEWEST_CONNECTIONS, SetupError, USUAL_CONNECTIONS, migrate};
 pub use signin::{Owner, Recovery};
@@ -95,6 +97,8 @@ pub struct Store {
     counting: Arc<Turns>,
     /// So is what one person asks who is signed in, in however many browsers.
     people: Arc<Turns>,
+    /// For noting that people are there: [`setup`] says how many at once.
+    noting: Arc<Semaphore>,
     /// The app that asks, if it is one that has shown who it is. It has a line of its own among those of
     /// people.
     asked_by: Option<AppId>,
@@ -105,6 +109,8 @@ pub struct Store {
     kept: Option<turns::Kept>,
     memory: Arc<tries::Memory>,
     pages: Arc<Pages>,
+    /// How many letters each organization may send in a day through the installation's mail server.
+    letters_a_day: i64,
     /// How many transactions were begun.
     #[cfg(any(test, feature = "testing"))]
     begun: Arc<AtomicU32>,
@@ -128,6 +134,8 @@ struct Pages {
     requests: Together<(RequestId, [u8; 32]), waiting::Kept>,
     /// Apps behind a front check, by their hosts.
     guarded: Together<String, Guarded>,
+    /// By their links.
+    invitations: Together<[u8; 32], hallkeep_core::Invited>,
     /// The cookies on the hosts of those apps.
     front_cookies: Together<[u8; 32], PersonId>,
     /// Whether the database is there.
@@ -168,6 +176,14 @@ impl Store {
     pub fn with_patience(&self, patience: Duration) -> Self {
         Self {
             patience,
+            ..self.clone()
+        }
+    }
+
+    /// The same, with as many letters a day for each organization as whoever runs it says.
+    pub fn with_letters_a_day(&self, letters_a_day: i64) -> Self {
+        Self {
+            letters_a_day,
             ..self.clone()
         }
     }

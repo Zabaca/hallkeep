@@ -6,11 +6,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::pin::Pin;
+use std::sync::Arc;
 
 use hallkeep_api::{Api as Mounted, Code, Route, description, table};
 use hallkeep_core::{
-    ASKS, Acting, Asking, Event, GroupId, KeyId, Management, MayTry, NewKey, OrganizationId,
-    Organizations, PersonId, Role, Sessions, SignedInBy,
+    ASKS, Acting, Asking, Event, GroupId, KeyId, Mail, Management, MayTry, NewKey, OrganizationId,
+    Organizations, OwnMailServer, PersonId, Postbox, Role, Sessions, SignedInBy, Undelivered,
 };
 use hallkeep_keys::{KeyRing, RandomToken, TokenHash, TokenKind};
 use hallkeep_store::Store;
@@ -25,6 +27,34 @@ mod parts;
 
 const ISSUER: &str = "https://login.example.com";
 const LINES: &str = "application/x-ndjson";
+
+/// An installation with a mail server. An organization's own takes every letter but those to nobody.
+struct Post;
+
+impl Postbox for Post {
+    fn has_server(&self) -> bool {
+        true
+    }
+
+    fn send_through<'a>(
+        &'a self,
+        _: OrganizationId,
+        _: OwnMailServer,
+        mail: &'a Mail,
+    ) -> Pin<Box<dyn Future<Output = Result<(), Undelivered>> + Send + 'a>> {
+        let refused = Undelivered {
+            code: "mail_recipient_refused",
+            detail: "The mail server does not take letters for this recipient (550).".to_owned(),
+            fix: "Check the address.".to_owned(),
+        };
+        let sent = if mail.to.starts_with("nobody@") {
+            Err(refused)
+        } else {
+            Ok(())
+        };
+        Box::pin(async { sent })
+    }
+}
 
 struct Api {
     fixture: Fixture,
@@ -111,7 +141,7 @@ impl Api {
         let fixture = Fixture::create().await;
         fixture.agents_need_no_approval().await;
         let ring = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
-        let router = Mounted::new(fixture.store.clone(), ring.into()).routes();
+        let router = Mounted::new(fixture.store.clone(), ring.into(), Arc::new(Post)).routes();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async { axum::serve(listener, router).await.unwrap() });
@@ -586,7 +616,8 @@ async fn a_change_with_the_consoles_session_comes_from_our_own_page() {
     // The same requests from our own page, in an order in which each still finds what it names. The
     // admin is not in the group.
     let mut good: Vec<_> = changes().collect();
-    good.sort_by_key(|route| route.method == Method::DELETE);
+    // Their own place goes last, and the session with it.
+    good.sort_by_key(|route| (route.id == "end_membership", route.method == Method::DELETE));
     let mut ended = BTreeSet::new();
     for route in good {
         let said = api
@@ -1161,7 +1192,8 @@ async fn the_description_is_true() {
     routes.sort_by_key(|route| {
         let first = ["remove_access", "remove_group_member", "remove_group"];
         let of_parts = PARTS.iter().flat_map(|part| part.last.iter().copied());
-        let mut last = first.into_iter().chain(of_parts).chain(["remove_app"]);
+        let holds = ["remove_app", "end_membership"];
+        let mut last = first.into_iter().chain(of_parts).chain(holds);
         last.position(|id| id == route.id).map_or(0, |at| at + 1)
     });
     for route in &routes {
@@ -1416,6 +1448,14 @@ async fn an_app_is_added_with_all_that_its_settings_need() {
         (409, "app_is_public")
     );
 
+    // For a front check.
+    let closed = json!({ "name": "closed", "oidc": { "public": true } });
+    let closed = api.post(APPS, closed, &admin).await.good();
+    assert_eq!(closed["oidc"]["front_check_address"], Value::Null);
+    assert_eq!(codes(&closed), ["nobody_has_access", "no_redirect_address"]);
+    let said = api.post(APPS, json!({ "name": "b" }), &admin).await;
+    assert_eq!(said.json()["field"], "oidc");
+
     let taken = api.post(APPS, wiki2(), &admin).await;
     assert_eq!(
         (taken.status, taken.problem().as_str()),
@@ -1485,13 +1525,20 @@ async fn a_change_leaves_the_rest_and_an_old_one_is_refused() {
         (json!({ "version": 3 }), "version"),
         (json!({ "oidc": { "public": true } }), "oidc.public"),
         (
-            json!({ "oidc": { "redirect_addresses": [] } }),
-            "oidc.redirect_addresses",
+            json!({ "oidc": { "redirect_addresses": ["https://a.example.com", "https://a.example.com/_hallkeep/back"] } }),
+            "oidc.redirect_addresses[1]",
         ),
     ] {
         let said = patch(body, None).await;
         assert_eq!((said.status, &said.json()["field"]), (422, &json!(field)));
     }
+    // This one has a front check, and an app without one would be left with nowhere to go.
+    api.post(APPS, wiki2(), &admin).await.good();
+    let none = json!({ "oidc": { "redirect_addresses": [] } });
+    let request = api.request(&Method::PATCH, &format!("{APPS}/notes"), &admin);
+    let said = api.send(request.json(&none)).await;
+    let field = json!("oidc.redirect_addresses");
+    assert_eq!((said.status, &said.json()["field"]), (422, &field));
     let request = api.request(&Method::DELETE, &wiki, &admin);
     let said = api.send(request.header("if-match", "\"2\"")).await;
     assert_eq!(said.problem(), "version_old");
@@ -3158,4 +3205,310 @@ async fn only_so_many_exports_run_at_once() {
         assert!(tries < 300, "there is no room");
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
+}
+
+/// The link is shown once, when no letter brings it, and is nowhere else.
+#[tokio::test]
+async fn the_link_of_an_invitation_is_shown_once_and_only_when_it_is_not_sent() {
+    let api = Api::start().await;
+    let agent = api.admin(&api.fixture.a).await;
+    let invitations = format!("{HERE}/invitations");
+    let robin = json!({
+        "address": "robin@example.com", "name": "Robin Vega", "groups": ["staff"], "send": false,
+    });
+    let once = |body: &Value| {
+        let request = api.request(&Method::POST, &invitations, &agent);
+        request.header("idempotency-key", "one").json(body)
+    };
+    let made = api.send(once(&robin)).await;
+    assert_eq!(made.status, 201);
+    let made = made.good();
+    let link = made["link"].as_str().unwrap().to_owned();
+    let start = format!("{ISSUER}/invitation/hk_invite_");
+    assert!(link.starts_with(&start), "{link}");
+    let token = link.rsplit('/').next().unwrap();
+    assert_eq!(made["notes"][0]["code"], "link_shown_once");
+    assert_eq!(
+        (&made["state"], &made["role"]),
+        (&json!("open"), &json!("member"))
+    );
+    assert_eq!(made["groups"][0]["name"], "staff");
+    assert_eq!(made["letter"], Value::Null);
+
+    let before = api.send(once(&robin)).await;
+    assert_eq!(before.status, 200);
+    let before = before.good();
+    assert_eq!(
+        (&before["id"], &before["link"]),
+        (&made["id"], &Value::Null)
+    );
+    assert_eq!(before["notes"][0]["code"], "link_not_shown");
+
+    // By a letter it is in no answer.
+    let one = format!("{invitations}/{}", made["id"].as_str().unwrap());
+    let again = format!("{one}/send-again");
+    let sent = api.post(&again, json!({}), &agent).await.good();
+    assert_ne!(sent["id"], made["id"]);
+    assert_eq!(
+        (&sent["link"], &sent["name"]),
+        (&Value::Null, &json!("Robin Vega"))
+    );
+    assert_eq!(sent["letter"]["state"], "waiting");
+    assert_eq!(sent["notes"][0]["code"], "link_is_sent");
+    assert_eq!(api.get(&one, &agent).await.good()["state"], "ended");
+    // Whoever lost the answer finds the new one by what it says.
+    let twice = api.post(&again, json!({}), &agent).await;
+    assert_eq!(twice.problem(), "already_invited");
+    let fix = twice.json()["fix"].as_str().unwrap().to_owned();
+    assert!(fix.contains(sent["id"].as_str().unwrap()), "{fix}");
+
+    let open = format!("{invitations}?state=open&address=ROBIN@example.com");
+    let open = api.get(&open, &agent).await.good();
+    assert_eq!(open["items"].as_array().unwrap().len(), 1);
+    assert_eq!(open["items"][0]["id"], sent["id"]);
+    for path in ["invitations?limit=200", "audit-log?limit=200"] {
+        let said = api.get(&format!("{HERE}/{path}"), &agent).await.text;
+        assert!(
+            !said.contains(token) && !said.contains("hk_invite"),
+            "{path}"
+        );
+    }
+    let clear = "SELECT count(*) FROM jobs WHERE position('robin'::bytea in sealed) + position('hk_'::bytea in sealed) > 0";
+    assert_eq!(api.fixture.database.value(clear).await, "0");
+}
+
+#[tokio::test]
+async fn an_invitation_that_cannot_be_is_told_with_what_to_do() {
+    let api = Api::start().await;
+    let agent = api.admin(&api.fixture.a).await;
+    let invitations = format!("{HERE}/invitations");
+    let robin = "robin@example.com";
+    for (body, status, code, field) in [
+        (json!({}), 422, "request_wrong", "address"),
+        (json!({ "email": robin }), 422, "request_wrong", ""),
+        (
+            json!({ "address": "Robin <robin@example.com>" }),
+            422,
+            "request_wrong",
+            "address",
+        ),
+        (
+            json!({ "address": robin, "role": "boss" }),
+            422,
+            "request_wrong",
+            "role",
+        ),
+        (
+            json!({ "address": robin, "role": "owner" }),
+            403,
+            "role_above_own",
+            "",
+        ),
+        (
+            json!({ "address": robin, "groups": ["sales"] }),
+            422,
+            "group_not_found",
+            "groups",
+        ),
+        (
+            json!({ "address": "member@example.com" }),
+            409,
+            "already_member",
+            "address",
+        ),
+        (
+            json!({ "address": "invited@example.com" }),
+            409,
+            "already_invited",
+            "address",
+        ),
+    ] {
+        let said = api.post(&invitations, body.clone(), &agent).await;
+        let shown = said.json()["field"].as_str().unwrap_or_default().to_owned();
+        let is = (said.status, said.problem(), shown);
+        // What is missing and named in the body is told by its own status.
+        let status = if code == "group_not_found" {
+            404
+        } else {
+            status
+        };
+        assert_eq!(is, (status, code.to_owned(), field.to_owned()), "{body}");
+    }
+    // An address that somebody has elsewhere is as good as any.
+    let elsewhere = json!({ "address": "member-b@example.com", "send": false });
+    assert_eq!(api.post(&invitations, elsewhere, &agent).await.status, 201);
+}
+
+#[tokio::test]
+async fn a_person_is_changed_by_their_version_and_taken_out() {
+    let api = Api::start().await;
+    let a = &api.fixture.a;
+    let agent = api.admin(a).await;
+    let member = format!("{HERE}/people/{}", a.member.membership);
+    let is = api.get(&member, &agent).await;
+    assert_eq!(is.header("etag"), "\"1\"");
+    let change = json!({ "name": "Robin Vega", "address": "robin@example.com" });
+    let changed = api.patch(&member, change.clone(), &agent).await;
+    assert_eq!(changed.header("etag"), "\"2\"");
+    assert_eq!(changed.good()["name"], "Robin Vega");
+    // Whoever looks at them is told whose word the name and the address are.
+    let shown = api.get(&member, &agent).await.good();
+    assert_eq!(is.json()["changed"], Value::Null);
+    assert_eq!(shown["changed"]["by"]["kind"], "agent");
+    assert!(shown["changed"]["by"]["name"].is_string() && shown["changed"]["at"].is_string());
+    let by_person = api.console(a.admin.person).await;
+    api.patch(&member, json!({ "name": "Robin" }), &by_person)
+        .await
+        .good();
+    let shown = api.get(&member, &agent).await.good();
+    assert_eq!(shown["changed"]["by"]["id"], a.admin.membership.to_string());
+    let old = api.request(&Method::PATCH, &member, &agent);
+    let old = old.header("if-match", "\"1\"").json(&change);
+    assert_eq!(api.send(old).await.problem(), "version_old");
+    let left = api.delete(&member, &agent).await.good();
+    assert!(left["ended_at"].is_string() && left["keys"].is_array());
+    assert_eq!(
+        api.delete(&member, &agent).await.problem(),
+        "person_not_found"
+    );
+
+    let admin = format!("{HERE}/people/{}", a.admin.membership);
+    api.make_owner(a, &a.admin.membership).await;
+    let (_, owner) = api.key(a.organization, Role::Owner).await;
+    assert_eq!(api.delete(&admin, &agent).await.problem(), "role_above_own");
+    assert_eq!(api.delete(&admin, &owner).await.problem(), "last_owner");
+}
+
+/// That can be the installation's own, which nobody is to give a bad name.
+#[tokio::test]
+async fn few_letters_try_a_mail_server_without_a_login() {
+    let api = Api::start().await;
+    let agent = api.admin(&api.fixture.a).await;
+    let mail = format!("{HERE}/mail");
+    api.delete(&mail, &agent).await.good();
+    let own = json!({ "host": "smtp.example.com", "sender": "login@example.com" });
+    let own = api.patch(&mail, own, &agent).await.good();
+    assert_eq!(own["notes"][0]["code"], "letters_are_counted");
+    let test = format!("{mail}/test");
+    let try_it = async |to: &str| api.post(&test, json!({ "address": to }), &agent).await;
+    for number in 0..5 {
+        // One that did not go does not count.
+        assert_eq!(try_it("nobody@example.com").await.good()["sent"], false);
+        let good = try_it("robin@example.com").await.good();
+        assert_eq!(good["sent"], true, "{number}");
+    }
+    let refused = try_it("robin@example.com").await;
+    let wait: u32 = refused.header("retry-after").parse().unwrap();
+    assert!((86_000..=86_400).contains(&wait), "{wait}");
+    assert!(refused.json()["fix"].as_str().unwrap().contains("login"));
+    assert_eq!(refused.problem(), "too_many_letters");
+    let login = json!({ "login": "hallkeep", "password": "correct-horse-battery" });
+    let with = api.patch(&mail, login, &agent).await.good();
+    assert_eq!(with["notes"], json!([]));
+    assert_eq!(try_it("robin@example.com").await.good()["sent"], true);
+}
+
+/// The password goes in and never comes out, and to no server but the one it was given for.
+#[tokio::test]
+async fn the_password_of_a_mail_server_is_never_shown_or_sent_elsewhere() {
+    let api = Api::start().await;
+    let agent = api.admin(&api.fixture.a).await;
+    let mail = format!("{HERE}/mail");
+    let removed = api.delete(&mail, &agent).await.good();
+    assert_eq!(removed["through"], "installation");
+    let test = format!("{mail}/test");
+    let to = |to: &str| json!({ "address": to });
+    let none = api.post(&test, to("robin@example.com"), &agent).await;
+    assert_eq!(none.problem(), "no_own_mail_server");
+
+    let secret = "correct-horse-battery";
+    let new = json!({
+        "host": "smtp.example.com", "login": "hallkeep", "password": secret,
+        "sender": "login@example.com",
+    });
+    let made = api.patch(&mail, new, &agent).await;
+    assert_eq!(made.header("etag"), "\"1\"");
+    let mut said = vec![made.text.clone()];
+    let made = made.good();
+    let server = &made["server"];
+    assert_eq!(
+        (&server["port"], &server["security"]),
+        (&json!(465), &json!("tls"))
+    );
+    for (body, code, field) in [
+        (
+            json!({ "host": "evil.example.com" }),
+            "password_needed_again",
+            "password",
+        ),
+        (json!({ "port": 587 }), "password_needed_again", "password"),
+        (json!({ "port": 5432 }), "request_wrong", "port"),
+        (
+            json!({ "security": "none" }),
+            "password_needed_again",
+            "password",
+        ),
+        (
+            json!({ "security": "none", "login": "a", "password": "b" }),
+            "request_wrong",
+            "security",
+        ),
+        (json!({ "login": "other" }), "request_wrong", "login"),
+        (
+            json!({ "login": null, "password": "b" }),
+            "request_wrong",
+            "password",
+        ),
+        (
+            json!({ "host": "smtp.example.com:25" }),
+            "request_wrong",
+            "host",
+        ),
+        (
+            json!({ "password": format!("{secret}\n") }),
+            "request_wrong",
+            "password",
+        ),
+    ] {
+        let refused = api.patch(&mail, body.clone(), &agent).await;
+        assert_eq!(refused.json()["field"], field, "{body}");
+        assert_eq!(refused.problem(), code, "{body}");
+        said.push(refused.text);
+    }
+    // Another password for the same login, and another sender.
+    let change = json!({ "password": format!("{secret}-2"), "sender": "other@example.com" });
+    let changed = api.patch(&mail, change, &agent).await;
+    assert_eq!(changed.header("etag"), "\"2\"");
+    said.push(changed.text);
+    said.push(api.get(&mail, &agent).await.text);
+    said.push(
+        api.get(&format!("{HERE}/audit-log?limit=200"), &agent)
+            .await
+            .text,
+    );
+    for said in said {
+        assert!(!said.contains(secret), "{said}");
+    }
+    let kept = "SELECT count(*) FROM mail_settings WHERE position('horse'::bytea in password) > 0";
+    assert_eq!(api.fixture.database.value(kept).await, "0");
+
+    let good = api
+        .post(&test, to("robin@example.com"), &agent)
+        .await
+        .good();
+    assert_eq!(good, json!({ "sent": true, "reason": null }));
+    let bad = api
+        .post(&test, to("nobody@example.com"), &agent)
+        .await
+        .good();
+    assert_eq!(bad["sent"], false);
+    assert_eq!(bad["reason"]["code"], "mail_recipient_refused");
+    for _ in 0..18 {
+        api.post(&test, to("robin@example.com"), &agent)
+            .await
+            .good();
+    }
+    let much = api.post(&test, to("robin@example.com"), &agent).await;
+    assert_eq!(much.problem(), "too_many_letters");
+    assert!(!much.header("retry-after").is_empty());
 }
