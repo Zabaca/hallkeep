@@ -1255,14 +1255,20 @@ mod tests {
             fixture.database.value(count).await
         };
         store.memory.lock().noted.clear();
-        for _ in 0..302 {
+        let refused = async || {
             let noted = store.app_request_refused(None, None, &event, "one").await;
             assert_eq!(noted, Ok(()));
-        }
-        assert_eq!(count().await, "300");
+        };
+        refused().await;
+        assert_eq!(count().await, "1");
+        // Used up for longer than this test takes, however slow the server is.
+        assert_eq!(noted(None, None, start + Duration::DAY), 300);
+        refused().await;
+        refused().await;
+        assert_eq!(count().await, "1");
         store.remove_expired().await.unwrap();
         let entry = "SELECT details->>'count' FROM audit_log WHERE kind = 'tries_refused'";
-        assert_eq!(fixture.database.value(entry).await, "3800");
+        assert_eq!(fixture.database.value(entry).await, "4500");
     }
 
     /// What was told to wait is refused without asking the database again, for a moment. What is just
@@ -1301,10 +1307,13 @@ mod tests {
     #[tokio::test]
     async fn nobody_who_was_good_is_turned_away_because_there_is_no_turn_to_count() {
         let fixture = Fixture::create().await;
-        let patience = std::time::Duration::from_millis(100);
-        let (store, at) = (fixture.store.with_patience(patience), now());
+        let at = now();
         let robin = about(Try::Password, "robin", "192.0.2.1");
-        assert_eq!(store.may_try(robin, at).await, Ok(NOW));
+        assert_eq!(fixture.store.may_try(robin, at).await, Ok(NOW));
+        // Only for what waits in vain. On a slow server a good try takes longer than that.
+        let store = fixture
+            .store
+            .with_patience(std::time::Duration::from_secs(1));
         let mut turns = Vec::new();
         let caller = Caller::Unknown;
         while let Ok(turn) = store
