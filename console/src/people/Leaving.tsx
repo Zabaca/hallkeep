@@ -6,6 +6,7 @@ import { Lines } from "../app/Lines.tsx";
 import { Section, Thing } from "../app/Page.tsx";
 import { useOpen } from "../frame/use-open.ts";
 import { ActionButton, Button } from "../kit/Button.tsx";
+import { byName } from "../lib/by-name.ts";
 import { words } from "./Leaving.words.ts";
 import { moment } from "./moment.ts";
 import { keepReport } from "./report.ts";
@@ -49,7 +50,8 @@ const What = ({ it, read }: { it: Person; read: Read<Person> }) => {
     );
   }
 
-  const apps = opens.load.state === "ready" ? opens.load.value.map((one) => one.app) : [];
+  const open = opens.load.state === "ready" ? opens.load.value.map((one) => one.app) : [];
+  const apps = byName(open, (app) => app.title);
   const groups = it.groups.map((group) => group.title);
   const roles = it.roles.filter((role) => role !== "member").map((role) => shared.roles[role]);
   const agents = [

@@ -270,13 +270,15 @@ const Results = ({
 
   return (
     <div className="stack">
-      <h2 role="status">
-        {failed.length === 0
-          ? text.all(made.length)
-          : made.length === 0
-            ? text.none
-            : text.some(made.length, outcomes.length)}
-      </h2>
+      <div role="status">
+        <h2>
+          {failed.length === 0
+            ? text.all(made.length)
+            : made.length === 0
+              ? text.none
+              : text.some(made.length, outcomes.length)}
+        </h2>
+      </div>
 
       {byLink.length > 0 && (
         <div className="stack-tight">

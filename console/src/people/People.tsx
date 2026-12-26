@@ -69,14 +69,17 @@ export default function People() {
   const waiting = useList("/invitations", {}, { state: "open" });
   const ranOut = useList("/invitations", {}, { state: "expired" });
 
+  // Two of the same name are told apart by their address, also where the line shows the name alone.
+  const names = people.load.state === "ready" ? people.load.value.map((one) => one.name) : [];
+  const twice = new Set(names.filter((name, at) => names.indexOf(name) !== at));
+
   const rowOf = (person: Person): Row => {
     const roles = person.roles.filter((role) => role !== "member");
     const self = person.id === organization.caller.id;
     return {
       id: thingId("person", person.id),
       kind: "person",
-      // Always with the address: two can have the same name.
-      name: person.name,
+      name: twice.has(person.name) ? `${person.name}, ${person.address}` : person.name,
       meta: [
         person.address,
         ...person.groups.map((group) => group.title),
