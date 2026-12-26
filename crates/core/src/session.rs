@@ -1154,7 +1154,7 @@ mod tests {
             proof.at = NOW - 8 * 24 * HOUR;
         }
         let refused = old.fully_signed_in(&[passwords], &password, NOW);
-        assert_eq!(refused, Err(no));
+        assert_eq!(refused, Err(Missing::SignIn));
     }
 
     #[test]
