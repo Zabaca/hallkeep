@@ -62,7 +62,7 @@ pub use people::{Holder, NewOrganization, Vouched};
 pub use scope::{AsPerson, InOrganization, Joining, System, Tx};
 pub use setup::{FEWEST_CONNECTIONS, SetupError, USUAL_CONNECTIONS, migrate};
 pub use signin::{Owner, Recovery};
-pub use signing::{PastKeyRow, SigningKeyChange, SigningKeyRow};
+pub use signing::{JudgedKeys, PastKeyRow, SigningKeyChange, SigningKeyRow};
 
 /// The database, ready for use. It is cheap to clone, and the clones share their connections.
 ///
@@ -135,8 +135,8 @@ struct Pages {
     invitations: Together<[u8; 32], hallkeep_core::Invited>,
     /// The cookies on the hosts of those apps.
     front_cookies: Together<[u8; 32], PersonId>,
-    /// Whether the database is there.
-    answers: Together<(), ()>,
+    /// Whether setup has been done.
+    is_set_up: Together<(), ()>,
 }
 
 /// Connections for one kind of work.

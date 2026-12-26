@@ -8,16 +8,20 @@ mod support;
 
 use std::sync::Arc;
 
-use hallkeep_keys::{RandomToken, TokenKind};
+use hallkeep_keys::{
+    Change, KeyRing, KeySet, Keys, KnownKeys, NoKeys, READ_AGAIN_WITHIN, RandomToken, TokenKind,
+};
 use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Method, Url};
 use serde_json::{Value, json};
 use support::{Browser, ISSUER, Page, SESSION, Server, command, run};
+use time::OffsetDateTime;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::task::JoinSet;
+use uuid::Uuid;
 
 const FRONT: &str = "__Host-hk_front";
 /// What a browser sends that opens a page.
@@ -1327,7 +1331,7 @@ async fn whatever_is_ended_closes_the_app_at_the_next_request() {
     // The cookie's own end, that of the sign-in to the app and of the session, the person's and the
     // membership's.
     for ends in [
-        "UPDATE front_sessions SET expires_at = now()",
+        "UPDATE front_sessions SET expires_at = now() - interval '1 minute'",
         "UPDATE app_sessions SET ended_at = now() WHERE ended_at IS NULL",
         "UPDATE sessions SET revoked_at = now() WHERE revoked_at IS NULL",
         "UPDATE people SET disabled_at = now()",
@@ -1716,7 +1720,23 @@ async fn when_something_of_ours_breaks_nobody_is_let_through() {
             panic!("no page is asked for")
         }
     }
-    let (_none, keys) = tokio::sync::watch::channel(None);
+    let (now, issuer) = (OffsetDateTime::now_utc(), Uuid::from_u128(1));
+    // As they were read then.
+    let keys_of = |read| {
+        let ring = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
+        let (id, kind) = (Uuid::from_u128(2), hallkeep_keys::Algorithm::Es256);
+        let made = hallkeep_keys::rotate(&ring, issuer, kind, &[], id, read).unwrap();
+        let [Change::Add(key)] = made.as_slice() else {
+            panic!("{made:?}")
+        };
+        let (published, _) = KeySet::published(&ring, std::slice::from_ref(key), issuer, read);
+        Arc::new(Keys {
+            signer: key.open(&ring, read).unwrap(),
+            known: KnownKeys::new(&published, &[]),
+            published,
+        })
+    };
+    let (keys_now, keys) = tokio::sync::watch::channel(Err(NoKeys::NotYet));
     let routes = hallkeep_front_check::routes(server.store.clone(), keys, NoPages);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut asks = server
@@ -1729,7 +1749,24 @@ async fn when_something_of_ours_breaks_nobody_is_let_through() {
         .with("x-forwarded-uri", "/");
     asks.base = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, routes).await });
-    assert_eq!(asks.get("/front-check/caddy").await.status, 503);
+    for (keys, status, says, again) in [
+        (Err(NoKeys::NotYet), 503, "still starting", "3"),
+        (Err(NoKeys::Closed), 503, "signing key does not open", ""),
+        (
+            Ok(keys_of(now - READ_AGAIN_WITHIN)),
+            503,
+            "cannot say at the moment",
+            "",
+        ),
+        (Ok(keys_of(now)), 200, "", ""),
+    ] {
+        let _ = keys_now.send_replace(keys);
+        let page = asks.get("/front-check/caddy").await;
+        assert_eq!(page.status, status, "{says}");
+        assert!(page.body.contains(says), "{}", page.body);
+        assert_eq!(page.header("retry-after"), again, "{says}");
+        assert_eq!(page.header("hallkeep-token").is_empty(), status != 200);
+    }
 }
 
 #[tokio::test]

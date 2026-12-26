@@ -8,6 +8,8 @@
 
 use std::sync::Arc;
 
+use hallkeep_core::Outage;
+use time::OffsetDateTime;
 use tokio::sync::watch;
 
 mod cookies;
@@ -42,9 +44,44 @@ pub struct Keys {
     pub known: KnownKeys,
 }
 
-/// The keys as they are now, which whoever reads them again replaces. None until there are any.
-/// Each way in that signs or checks tokens gets one.
-pub type KeysNow = watch::Receiver<Option<Arc<Keys>>>;
+/// The keys as they were last read, which whoever reads them again replaces. Each way in that signs or
+/// checks tokens gets one, and asks [`Keys::now`].
+pub type KeysNow = watch::Receiver<Result<Arc<Keys>, NoKeys>>;
+
+/// Why nothing can be signed or checked now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum NoKeys {
+    /// The first is made as soon as Hallkeep is set up.
+    #[error("there is no signing key yet")]
+    NotYet,
+    #[error("the signing key does not open")]
+    Closed,
+    /// This copy has lost its database for that long.
+    #[error("the signing keys were not read for hours")]
+    Stale,
+}
+
+impl Keys {
+    /// The keys, when they are fresh enough for what they sign to be checked by others.
+    pub fn now(keys: &KeysNow, now: OffsetDateTime) -> Result<Arc<Self>, NoKeys> {
+        let keys = keys.borrow().clone()?;
+        if keys.signer.is_fresh(now) {
+            Ok(keys)
+        } else {
+            Err(NoKeys::Stale)
+        }
+    }
+}
+
+impl NoKeys {
+    pub fn outage(self) -> Outage {
+        match self {
+            Self::NotYet => Outage::Starting,
+            Self::Closed => Outage::KeyClosed,
+            Self::Stale => Outage::Away,
+        }
+    }
+}
 
 /// The cryptography library could not do its work, such as finding no randomness. Nothing the
 /// caller passed in causes this.

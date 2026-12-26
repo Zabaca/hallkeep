@@ -7,6 +7,7 @@ use axum::response::{IntoResponse, Response};
 use hallkeep_core::{
     AppId, AskedAt, CameAs, CodeOf, Event, Mention, Outage, RequestFault, ToldApp,
 };
+use hallkeep_keys::NoKeys;
 use serde::Serialize;
 use time::Duration;
 use uuid::Uuid;
@@ -200,6 +201,15 @@ impl Failed {
         }
     }
 
+    /// Without a reference: nothing is wrong yet, or the log says what is each minute.
+    pub fn without_keys(why: NoKeys) -> Self {
+        tracing::warn!("a sign-in to an app could not go on: {why}");
+        Self {
+            outage: Some(why.outage()),
+            reference: None,
+        }
+    }
+
     pub fn stored<S: hallkeep_core::Storage>(error: S::Error) -> Self {
         Self {
             outage: S::outage(&error),
@@ -258,7 +268,21 @@ impl IntoResponse for AppProblem {
             Self::Failed(failed) => {
                 let reference = failed.reference.as_deref();
                 match failed.outage {
-                    Some(_) => (unavailable, "temporarily_unavailable", LATER, reference),
+                    Some(Outage::Starting) => (
+                        unavailable,
+                        "temporarily_unavailable",
+                        "Hallkeep is still starting. Try again in a moment.",
+                        reference,
+                    ),
+                    Some(Outage::KeyClosed) => (
+                        unavailable,
+                        "server_error",
+                        "Hallkeep cannot sign anyone in to an app: its signing key does not open. Whoever runs Hallkeep has to look at it, and its log says what to do.",
+                        reference,
+                    ),
+                    Some(Outage::Away | Outage::Busy) => {
+                        (unavailable, "temporarily_unavailable", LATER, reference)
+                    }
                     None => (
                         StatusCode::INTERNAL_SERVER_ERROR,
                         "server_error",
@@ -284,6 +308,11 @@ impl IntoResponse for AppProblem {
             }
             Self::TooManyTries(wait) => {
                 headers.insert(header::RETRY_AFTER, wait.whole_seconds().max(1).into());
+            }
+            Self::Failed(failed) => {
+                if let Some(wait) = failed.outage.and_then(Outage::retry_after) {
+                    headers.insert(header::RETRY_AFTER, wait.into());
+                }
             }
             _ => {}
         }

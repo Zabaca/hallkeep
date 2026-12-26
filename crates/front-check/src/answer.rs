@@ -4,6 +4,7 @@ use axum::Json;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::Outage;
+use hallkeep_keys::NoKeys;
 use serde::Serialize;
 use time::Duration;
 
@@ -51,6 +52,15 @@ impl Refusal {
         Self::Failed {
             outage: None,
             reference,
+        }
+    }
+
+    /// Without a reference: nothing is wrong yet, or the log says what is each minute.
+    pub fn without_keys(why: NoKeys) -> Self {
+        tracing::warn!("a front check could not be made: {why}");
+        Self::Failed {
+            outage: Some(why.outage()),
+            reference: None,
         }
     }
 
@@ -122,7 +132,26 @@ impl Refusal {
                 "Open the link that it printed when it started.",
             ),
             Self::Failed {
-                outage: Some(_), ..
+                outage: Some(Outage::Starting),
+                ..
+            } => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "starting",
+                "Hallkeep is still starting, so nobody is let through yet.",
+                LATER,
+            ),
+            Self::Failed {
+                outage: Some(Outage::KeyClosed),
+                ..
+            } => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "signing_key_closed",
+                "Hallkeep's signing key does not open, so nobody is let through.",
+                "Whoever runs Hallkeep has to look at it, and its log says what to do.",
+            ),
+            Self::Failed {
+                outage: Some(Outage::Away | Outage::Busy),
+                ..
             } => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "database_unavailable",
@@ -173,6 +202,11 @@ impl Refusal {
         }
         if let Self::TooManyTries(wait) = self {
             headers.insert(header::RETRY_AFTER, wait.whole_seconds().max(1).into());
+        }
+        if let Self::Failed { outage, .. } = self
+            && let Some(wait) = outage.and_then(Outage::retry_after)
+        {
+            headers.insert(header::RETRY_AFTER, wait.into());
         }
         response
     }

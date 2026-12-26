@@ -54,7 +54,7 @@ mod tests {
             from: None,
             storage: Full,
             pages: (),
-            keys: tokio::sync::watch::channel(None).1,
+            keys: tokio::sync::watch::channel(Err(hallkeep_keys::NoKeys::NotYet)).1,
             issuer: Arc::default(),
         };
         let attempt = Attempt {
