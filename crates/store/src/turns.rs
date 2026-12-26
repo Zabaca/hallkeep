@@ -362,8 +362,8 @@ mod tests {
     use std::time::Duration;
 
     use hallkeep_core::{
-        AppChange, KeyStorage, Management, NewKey, Page, Ref, SessionId, Sessions, SignedInBy,
-        decide_access, decide_inside, decide_key,
+        AppChange, Connections, KeyStorage, Management, NewKey, Page, Ref, SessionId, Sessions,
+        SignedInBy, decide_access, decide_inside, decide_key,
     };
     use sqlx::{AssertSqlSafe, Executor};
     use time::OffsetDateTime;
