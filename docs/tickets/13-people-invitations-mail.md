@@ -20,3 +20,39 @@
 ## Done when
 
 A test mail server receives an invitation, and a browser goes from its link to signed in to an app. The same for someone who already belongs to another organization. No answer tells an admin that an address is known elsewhere.
+
+## Result
+
+Built 2026-12-25. An admin or an agent invites somebody by address, a letter or a link that is passed on brings them in, and whoever runs the machine can make another organization and say whose an address is. The commands are `hallkeep person invite|change|end`, `invitation list|show|send-again|end` and `mail show|change|test|remove`, each with its route in the API, and at the machine itself `hallkeep organization create`, `vouch` and `test-mail`.
+
+**Tried with the real program**
+
+| What | Outcome |
+|---|---|
+| From `person invite` to signed in to an app, by the letter's link, in a browser that a test drives | 0.8 and 2.5 s in two runs. No person was timed, and the mail server was on the same machine, so this is what Hallkeep takes of the two minutes and not what a person does |
+| The same for someone who belongs to another organization | joined with the passkey they had, and still one person |
+| 50 who use one link at once | one joined, in the store and through the pages |
+| Grafana 13, with the stand-in taken out of the example | signs in with the address that `add-grafana` vouched for |
+| Another organization's app while 20 organizations have silent or slow apps | told at once. Before, up to 20 s |
+| The same with 200 | at most 6 s the first time and none after that, on the test's clock. Before, up to 133 s |
+
+**Decided here**
+
+- *What an invitation gives is judged when it is accepted.* It gives no more than whoever made it may give at that moment. If they lost the role, left, or came back after leaving, the link is over. One that an agent made is `suspended` when the agent's key was ended or replaced, and sending it again cures that. A key that ran out by itself still counts.
+- *Nobody joins by opening a link.* Someone who is signed in is shown who would join, and the button is good for that session alone. It takes a sign-in from the last 15 minutes.
+- *A verified address* comes from a letter of the installation's own mail server, to somebody new, or from `hallkeep vouch` (ADR 0002). An organization's own mail server verifies nothing, because its admins may read what goes through it. Someone who is here already gets no address verified by joining. The owner made at setup uses `vouch`, or a code by mail (12).
+- *An app is told a person's oldest verified address,* and not the one that an organization shows of them.
+- *What an answer tells.* No admin learns that an address is known elsewhere: it is not looked up when they invite, so there is no time to measure either. The page behind a link says it only when the installation's own letter brought the link. `organization create` does not look, so it cannot say.
+- *An organization's own mail server* is reached only at port 25, 465, 587 or 2525, and only at public addresses. **An installation in a private network** names that network in `HALLKEEP_OUTGOING_NETWORKS`, which then counts for apps as well. The operator's own mail server may stand anywhere. A new host, port or kind of security needs the password again, so it goes to no other server than the one it was given for.
+- *Limits:* for each organization 200 letters a day, 5 a day to one address, and 20 test letters an hour. The last is counted by each copy of the program for itself.
+- *Slow apps* have places of their own. A job that takes longer than a second gives its place to another and goes on among the slow ones, and all that goes to apps of that organization counts as slow for an hour. So there are 64 places for whoever is quick and 128 for whoever is not (`share_out` in `core`). Each copy of the program finds out for itself who is slow, and one that starts anew knows of nobody.
+- An invitation is removed three weeks after its time. The audit log keeps who invited whom.
+
+**Left, and weak**
+
+- What an organization is called stands in letters from the installation's own server. An admin can write something misleading there, within the limits above.
+- If the link of a first owner is lost, `hallkeep key create --owner --organization NAME` and `hallkeep invitation send-again` make another. `organization create` says so.
+- Nothing ends the last owner's membership, so the browser test of Grafana still does that in the database.
+- Two codes are alike: `no_mail_server` of the API, when a letter is asked for and there is no server, and `mail_no_server` of the mailer.
+- `busy::an_office_behind_one_address_signs_in_at_once` failed once in three runs, with the machine's load at about 100: five of 500 were told to wait two seconds. It passed alone, and in a second run of all 16. Nothing here changes how tries are counted.
+- Not checked: a mail server of a real provider, and how the letters look in mail programs.
