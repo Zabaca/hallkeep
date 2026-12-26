@@ -1,13 +1,15 @@
+import { useState } from "react";
 import { useApi, useOrganization } from "../api/organization.ts";
 import type { Read } from "../api/read.ts";
 import { Checks } from "../kit/Form.tsx";
 import { ProblemError } from "../lib/problem.ts";
 import { SavingForm } from "../save/SavingForm.tsx";
 import { useSaving } from "../save/use-saving.ts";
+import { Effect } from "./Effect.tsx";
 import { words as text } from "./SignIn.words.ts";
 import { ways } from "./summaries.ts";
 import { useFileWord } from "./use-file-word.ts";
-import type { Method, Rules } from "./usual.ts";
+import { type Method, type Rules, sameWays } from "./usual.ts";
 import { words } from "./words.ts";
 
 const NOTES: Record<Method, string> = {
@@ -22,6 +24,7 @@ export const SignIn = ({ rules, read }: { rules: Rules; read: Read<Rules> }) => 
   const api = useApi();
   const may = useOrganization().may("change_organization");
   const file = useFileWord();
+  const [refused, setRefused] = useState<string>();
   const saving = useSaving({
     name: "rules.signin",
     read,
@@ -35,9 +38,11 @@ export const SignIn = ({ rules, read }: { rules: Rules; read: Read<Rules> }) => 
         ...(changes.methods === undefined ? {} : { methods: changes.methods as Method[] }),
         ...(changes.second_step === undefined ? {} : { second_step: changes.second_step }),
       };
+      setRefused(undefined);
       try {
         return file.heard(await api.patch("/rules", {}, body, { version }));
       } catch (thrown) {
+        setRefused(JSON.stringify(body));
         // Said at what was changed: a refusal about who would be shut out names no field.
         if (thrown instanceof ProblemError && thrown.problem.field === undefined) {
           const field = changes.methods === undefined ? "second_step" : "methods";
@@ -52,8 +57,25 @@ export const SignIn = ({ rules, read }: { rules: Rules; read: Read<Rules> }) => 
   const methods = saving.field("methods");
   const second = saving.field("second_step");
   const chosen = methods.value as Method[];
-  const removed = rules.methods.filter((one) => !chosen.includes(one));
-  const added = chosen.filter((one) => !rules.methods.includes(one));
+  const asked = {
+    ...(sameWays(chosen, rules.methods) ? {} : { methods: chosen }),
+    ...(second.value === rules.second_step ? {} : { second_step: second.value }),
+  };
+  const sentences = ({ methods, second_step }: typeof asked) => {
+    const removed = rules.methods.filter((one) => methods !== undefined && !methods.includes(one));
+    const added = (methods ?? []).filter((one) => !rules.methods.includes(one));
+    return {
+      stricter: [
+        ...(removed.length > 0 ? [text.effect.removed(ways(removed))] : []),
+        ...(second_step === true ? [text.effect.secondOn] : []),
+        ...(removed.length > 0 || second_step === true ? [text.effect.atOnce] : []),
+      ],
+      looser: [
+        ...(added.length > 0 ? [text.effect.added(ways(added))] : []),
+        ...(second_step === false ? [text.effect.secondOff] : []),
+      ],
+    };
+  };
   // Another login is offered only where it was set already: it lets nobody in yet.
   const offered: Method[] = [
     "passkey",
@@ -88,18 +110,12 @@ export const SignIn = ({ rules, read }: { rules: Rules; read: Read<Rules> }) => 
             options={[{ id: "on", label: text.second, note: text.secondNote }]}
           />
         </div>
-        {saving.unsaved && (
-          <div className="effect" role="status">
-            <h3>{words.does}</h3>
-            {removed.length > 0 && <p>{text.effect.removed(ways(removed))}</p>}
-            {added.length > 0 && <p>{text.effect.added(ways(added))}</p>}
-            {second.value && !rules.second_step && <p>{text.effect.secondOn()}</p>}
-            {!second.value && rules.second_step && <p>{text.effect.secondOff}</p>}
-            {(removed.length > 0 || (second.value && !rules.second_step)) && (
-              <p>{text.effect.atOnce}</p>
-            )}
-          </div>
-        )}
+        <Effect
+          change={saving.unsaved && Object.keys(asked).length > 0 ? asked : undefined}
+          version={read.version}
+          refused={refused}
+          sentences={sentences}
+        />
       </SavingForm>
       {file.word !== undefined && <p role="status">{file.word}</p>}
     </>

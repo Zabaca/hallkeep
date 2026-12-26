@@ -54,6 +54,8 @@ test("the settings say what is not the usual, and what a change does", async ({
   await list.getByRole("button", { name: /How long a sign-in lasts/ }).click();
   await page.getByLabel("Sign in again after at most").fill("1");
   await expect(beside(page)).toContainText("whoever signed in more than 24 hours ago");
+  // The program does not count yet, and the page says so.
+  await expect(beside(page)).toContainText("could not be counted");
   await shown(page, "walk-lasting");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(list).toContainText("For 24 hours at most, or until 24 hours without use");
@@ -91,6 +93,95 @@ test("the settings say what is not the usual, and what a change does", async ({
   await page.getByLabel("What people call it").fill("Northwind Dental Care");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(list).toContainText("Northwind Dental Care · northwind-dental");
+});
+
+// The route that counts is not in the program yet, so its answers are made up here.
+test("what a change does to people is said with how many, the gravest first", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home } = await northwind(hallkeep, page);
+  const counts = { ready: 6, second_step: 0, another_way: 0, no_way: 1 };
+  const signedIn = { people: 4, again: 0, too_long: 0, away_too_long: 0, proved_too_little: 0 };
+  const touches = (then: Partial<typeof counts>, again = 0) => ({
+    json: {
+      people: 7,
+      now: counts,
+      // biome-ignore lint/suspicious/noThenProperty: the API's word, beside "now"
+      then: { ...counts, ...then },
+      signed_in: { ...signedIn, again },
+    },
+  });
+  const refusal = {
+    status: 422,
+    json: {
+      code: "rules_shut_out_maker",
+      title: "These rules would shut out whoever makes them",
+      detail: "These rules ask for a password. You would shut yourself out. Nothing was changed.",
+      fix: "Sign in with a password first, then save again.",
+    },
+  };
+  let answer: () => Promise<object> = async () => refusal;
+  const asked: { body: unknown; version: string | undefined }[] = [];
+  await page.route("**/rules/touches", async (route) => {
+    const request = route.request();
+    asked.push({ body: request.postDataJSON(), version: request.headers()["if-match"] });
+    await route.fulfill(await answer());
+  });
+  await page.goto(`${home}/settings?open=setting.signin`);
+  const passkey = page.getByRole("checkbox", { name: /A passkey/ });
+  const said = beside(page).getByRole("status").filter({ hasText: "What this does to people" });
+
+  // What Save would refuse is said before it is pressed, and once after it was.
+  await passkey.uncheck();
+  await expect(said).toContainText("You would shut yourself out.");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(beside(page)).toContainText("You would shut yourself out.");
+  await expect(said).toHaveCount(0);
+  await expect(beside(page).getByText("You would shut yourself out.")).toHaveCount(1);
+  await passkey.check();
+
+  answer = async () => touches({ ready: 2, second_step: 1, another_way: 1, no_way: 3 }, 3);
+  await passkey.uncheck();
+  await expect(said.locator("p")).toHaveText([
+    "2 people could not get in any more and would need a recovery.",
+    "1 person has to set up something else first, such as a passkey.",
+    "1 person has no second step and will be asked for one.",
+    "3 people who are signed in now have to sign in again, at once.",
+  ]);
+  expect(asked.at(-1)?.body).toEqual({ methods: ["password"] });
+  expect(asked.at(-1)?.version).toBeTruthy();
+  await held(page, "walk-touches", "wide");
+
+  // While the next one is counted, the last words stay.
+  let release = () => {};
+  const counted = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  answer = async () => {
+    await counted;
+    return touches({});
+  };
+  const before = asked.length;
+  await page.getByRole("checkbox", { name: /A code by mail/ }).check();
+  await expect.poll(() => asked.length).toBe(before + 1);
+  await expect(said).toContainText("2 people could not get in any more");
+  release();
+  await expect(said.locator("p")).toHaveText([
+    "Nobody has to sign in again or set anything up because of this.",
+    "People can also sign in with a code by mail.",
+  ]);
+
+  // Back as it was, there is nothing to say.
+  await page.getByRole("button", { name: "Put it back as it was" }).click();
+  await expect(said).toHaveCount(0);
+
+  answer = async () => touches({}, 1);
+  await page.goto(`${home}/settings?open=setting.lasting`);
+  await page.getByLabel("Sign in again after at most").fill("1");
+  await expect(said).toContainText("1 person who is signed in now has to sign in again, at once.");
+  expect(asked.at(-1)?.body).toEqual({ longest_hours: 24 });
 });
 
 test("a test letter that goes is said to have been taken", async ({ page, context }) => {
