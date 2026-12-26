@@ -545,21 +545,21 @@ pub enum ApprovalFailure {
     OtherApps,
 }
 
-/// Since when a session has had all that an organization asks for. None when it has not.
-pub fn signed_in_since(
+/// Whether a session has had all that an organization asks for since a few minutes ago at most.
+pub fn signed_in_lately(
     session: &SessionRow,
     organization: OrganizationId,
     rules: &Rules,
     now: OffsetDateTime,
-) -> Option<OffsetDateTime> {
+) -> bool {
     let counted = session.proofs_for(organization, rules, now);
-    counted.ok().map(|counted| counted.since)
+    counted.is_ok_and(|counted| now - counted.since < SIGNED_IN_LATELY)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Change, GroupId, InvitationId, Mention};
+    use crate::{Change, GroupId, InvitationId, Mention, ProofRow, Proven, SignedInBy};
 
     fn at<I>(id: I) -> Mention<I> {
         Mention {
@@ -749,7 +749,7 @@ mod tests {
         let (agent, invitation) = (who(AgentId::new()), InvitationId::new());
         let new = key(None, false);
         let Event::KeyMade { key, .. } = &new else {
-            unreachable!()
+            panic!("{new:?}")
         };
         let ids = [
             app.id.as_uuid(),
@@ -775,5 +775,26 @@ mod tests {
         ];
         assert_eq!(made.map(|event| event.made()), ids.map(Some));
         assert_eq!(Event::AppRemoved { app }.made(), None);
+    }
+
+    #[test]
+    fn a_sign_in_is_fresh_for_less_than_fifteen_minutes() {
+        let now = OffsetDateTime::UNIX_EPOCH + Duration::days(365);
+        let ago = |ago: Duration| {
+            let passkey = Proven::SignIn(SignedInBy::Passkey);
+            let session = SessionRow {
+                person_disabled_at: None,
+                revoked_at: None,
+                expires_at: now + Duration::HOUR,
+                last_seen_at: now,
+                idle: Duration::ZERO,
+                proofs: vec![ProofRow::new(passkey, now - ago)],
+            };
+            signed_in_lately(&session, OrganizationId::new(), &Rules::default(), now)
+        };
+        assert!(ago(Duration::ZERO));
+        assert!(ago(Duration::minutes(15) - Duration::SECOND));
+        assert!(!ago(Duration::minutes(15)));
+        assert!(!ago(Duration::HOUR));
     }
 }

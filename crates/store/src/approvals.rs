@@ -10,8 +10,8 @@ use hallkeep_core::{
     APPROVAL_LASTS, Acting, Actor, Agent, AgentId, AppId, Approval, ApprovalFailure,
     ApprovalFilter, ApprovalId, ApprovalState, Approvals, Asked, Did, Event, Failure, KeyId,
     KeysOf, Listed, MOST_NAMED, MOST_WAIT, MOST_WAIT_OF_AGENT, MembershipId, Named, NotAllowed,
-    OrganizationId, Page, Permission, PersonId, Ref, Risk, Role, SIGNED_IN_LATELY, SessionId,
-    Thing, Through, ToAsk, Yes, judge_key, signed_in_since,
+    OrganizationId, Page, Permission, PersonId, Ref, Risk, Role, SessionId, Thing, Through, ToAsk,
+    Yes, judge_key, signed_in_lately,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -194,8 +194,7 @@ impl Tx<InOrganization> {
         let rules = self.rules(None).await?.rules;
         let found = self.last_session_row(person, session).await?;
         let organization = OrganizationId::from_uuid(self.organization());
-        let since = found.and_then(|row| signed_in_since(&row, organization, &rules, now));
-        Ok(since.is_some_and(|since| now - since < SIGNED_IN_LATELY))
+        Ok(found.is_some_and(|row| signed_in_lately(&row, organization, &rules, now)))
     }
 
     /// Before ways into apps are taken: who has them now.

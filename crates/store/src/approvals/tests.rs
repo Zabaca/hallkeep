@@ -13,7 +13,7 @@ use tokio::time::timeout;
 use super::*;
 use crate::changes::Walk;
 use crate::manage::tests::{agent, inside};
-use crate::testing::Fixture;
+use crate::testing::{Fixture, end_membership};
 
 /// This part's share of the changes that [`crate::changes`] makes.
 pub(crate) async fn every_change(walk: &mut Walk<'_>) {
@@ -581,6 +581,66 @@ async fn many_small_changes_count_as_the_large_one_that_they_are() {
         UPDATE access_lost SET expires_at = now() - interval '1 second'";
     fixture.database.run(later).await;
     out(&one, members[12]).await.unwrap();
+}
+
+/// Whoever left or lost a role counts, though they had no app. Whoever keeps another way into their app
+/// does not, also when something else of the app changes in the same plan.
+#[tokio::test]
+async fn who_left_or_lost_a_role_counts_and_who_keeps_a_way_in_does_not() {
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let (group, members) = a_crowd(&fixture, 13).await;
+    let by = agent(store, a, "one", [1; 32]).await.0;
+    let each_has_it = format!(
+        "SET session_replication_role = replica;
+        INSERT INTO access (id, organization_id, app_id, membership_id)
+            SELECT gen_random_uuid(), organization_id, '{}', membership_id FROM group_members
+            WHERE group_id = '{group}'",
+        a.app
+    );
+    fixture.database.run(each_has_it).await;
+    fixture.database.run("TRUNCATE managed").await;
+    let wanted = Wanted {
+        file: "main".to_owned(),
+        allow_remove: true,
+        groups: vec![WantedGroup {
+            name: "crowd".to_owned(),
+            members: Some(Vec::new()),
+            ..WantedGroup::default()
+        }],
+        apps: vec![WantedApp {
+            name: "wiki".to_owned(),
+            title: Some("Handbook".to_owned()),
+            redirect_addresses: Some(at(vec!["https://wiki.example.com/back".to_owned()])),
+            ..WantedApp::default()
+        }],
+        ..Wanted::default()
+    };
+    let plan = store.make_plan(&by, &wanted, now()).await.unwrap().id;
+    store.apply_plan(&by, plan, now()).await.unwrap();
+    let count = "SELECT count(*) FROM access_lost";
+    assert_eq!(fixture.database.value(count).await, "0");
+
+    let ways = "SET session_replication_role = replica; DELETE FROM access";
+    fixture.database.run(ways).await;
+    let operator = Acting::operator(a.organization);
+    for member in &members[..5] {
+        store
+            .give_role(&operator, *member, Role::Helper)
+            .await
+            .unwrap();
+        store.take_role(&by, *member, Role::Helper).await.unwrap();
+    }
+    for member in &members[5..10] {
+        end_membership(store, &by, *member).await.unwrap();
+    }
+    let asked = waits(end_membership(store, &by, members[10]).await);
+    assert_eq!((asked.lose, asked.lately), (1, 10));
+    store
+        .give_role(&operator, members[11], Role::Helper)
+        .await
+        .unwrap();
+    waits(store.take_role(&by, members[11], Role::Helper).await);
 }
 
 /// Refusal R26. Whether agents need approval is for people, in both directions and whatever the agent's
