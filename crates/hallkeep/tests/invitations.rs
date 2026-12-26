@@ -1940,3 +1940,63 @@ async fn another_organization_is_made_without_a_word_of_whom_hallkeep_knows() {
     let (_, said) = create("Eastwind", SAM, &["--server", "https://login.example.com"]);
     assert!(said.contains("[machine_and_server_given]"), "{said}");
 }
+
+/// Refusal R12. The same when Sam had a password. A code goes with it as a second thing, and is not enough
+/// for somebody who does not know it.
+#[tokio::test]
+async fn whoever_has_the_mailbox_does_not_get_in_beside_a_password_that_they_do_not_know() {
+    const PASSWORD: &str = "eight red kites here";
+    let mail = TestServer::start(Security::None, Answers::default()).await;
+    let server = Server::start_with_mail(mail.port).await;
+    let (mut owner, _) = server.set_up().await;
+    let rules = "UPDATE organizations SET rules =
+        '{\"methods\": [\"passkey\", \"password\", \"email_code\"], \"second_step\": false}'";
+    server.database.run(rules).await;
+    let (invitations, body) = (format!("{HERE}/invitations"), json!({ "address": SAM }));
+    assert_eq!(owner.post(&invitations, &body).await.status, 201);
+    let link = link_in_letter(&mail, 1).await;
+    let mut sam = server.browser();
+    let typed = [("name", "Sam Ito"), ("password", PASSWORD)];
+    let done = sam.fill_in(&format!("{link}/password"), &typed).await;
+    assert_eq!(done.onward(), "/");
+    let people = owner.get(&format!("{HERE}/people")).await.json();
+    let mut people = people["items"].as_array().unwrap().iter();
+    let id = people.find(|one| one["address"] == SAM).unwrap()["id"].clone();
+    let ended = owner
+        .delete(&format!("{HERE}/people/{}", id.as_str().unwrap()))
+        .await;
+    assert_eq!(ended.status, 200, "{}", ended.body);
+    assert_eq!(owner.post(&invitations, &body).await.status, 201);
+    let link = link_in_letter(&mail, 2).await;
+
+    let mut lee = server.browser();
+    let asked = lee.fill_in("/sign-in/code", &[("address", SAM)]).await;
+    let code = digits_in_letter(&mail, 3, SAM).await;
+    let shown = lee.fill_in(&asked.onward(), &[("code", &code)]).await;
+    assert_eq!(shown.onward(), "/");
+    // Nothing of Sam's is changed or taken along without the password.
+    let to = lee.get("/ways-in").await.onward();
+    assert_eq!(to, "/sign-in/password?then=ways-in");
+    let page = lee.get(&link).await;
+    assert!(page.body.contains("Sign in again to"), "{}", page.body);
+    let sent = [("session", &*hidden(&page, "session"))];
+    let button = format!("{link}/join");
+    let joined = lee.send_in(&button, &page.form_token(), &sent).await;
+    let to = joined.onward();
+    assert!(to.starts_with("/sign-in/password"), "{to}");
+    assert_eq!(members(&server).await, "northwind-dental Robin Vega");
+
+    // They join as somebody new, also from there, and the address is no longer Sam's.
+    let page = lee.get(&format!("{link}?new")).await;
+    assert_eq!(page.status, 200);
+    let new = &mut Passkey::new();
+    let done = lee.make(&link, called("Lee Park"), new).await;
+    assert_eq!(done.onward(), "/");
+    assert_eq!(
+        members(&server).await,
+        "northwind-dental Robin Vega, northwind-dental Lee Park"
+    );
+    let typed = [("address", SAM), ("password", PASSWORD)];
+    let page = server.browser().fill_in("/sign-in/password", &typed).await;
+    assert_eq!(page.status, 403, "{}", page.body);
+}
