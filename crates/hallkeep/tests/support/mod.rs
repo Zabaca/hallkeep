@@ -62,6 +62,8 @@ pub struct Server {
     pub base: String,
     /// Where it may reach apps beside public addresses. The apps of the tests are on this machine.
     pub networks: &'static str,
+    /// How many threads answer requests, in place of one for each processor.
+    pub threads: Option<u8>,
     process: Option<Child>,
     log: Arc<Mutex<String>>,
 }
@@ -103,6 +105,7 @@ impl Server {
             ring: KeyRing::new_line().unwrap().to_string(),
             base: String::new(),
             networks: "127.0.0.0/8",
+            threads: None,
             process: None,
             log: Arc::default(),
         };
@@ -115,6 +118,9 @@ impl Server {
         command
             .env(KeyRing::VARIABLE, &self.ring)
             .env("HALLKEEP_OUTGOING_NETWORKS", self.networks);
+        if let Some(threads) = self.threads {
+            command.env("TOKIO_WORKER_THREADS", threads.to_string());
+        }
         command
     }
 

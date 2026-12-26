@@ -256,7 +256,7 @@ impl Setter<'_> {
 }
 
 /// Whom access is given to.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Holder<P, G> {
     Person(P),
@@ -298,7 +298,7 @@ pub struct Key {
 }
 
 /// A working key that does less from now on, because whoever made it lost a role or left.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct KeyLowered {
     pub id: KeyId,
     pub agent: Named<AgentId>,

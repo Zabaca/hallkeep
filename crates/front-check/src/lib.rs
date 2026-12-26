@@ -41,7 +41,8 @@ use axum::routing::{any, get};
 use hallkeep_core::{
     ASKED_BY_CADDY, ASKED_BY_ENVOY, ASKED_BY_NGINX, ASKED_BY_TRAEFIK, AccessStorage, Attempt,
     CameFrom, ConnectedFrom, Connections, FrontChecks, FrontSession, Granted, Guarded, MayTry,
-    OWN_PATH, Outage, Reason, Sessions, SignIns, There, Tries, Try, decide_while_there, origin_of,
+    OWN_PATH, Outage, Reason, Sessions, SignIns, StillThere, Tries, Try, decide_while_there,
+    origin_of,
 };
 use hallkeep_keys::{Binding, Cookies, Keys, KeysNow, TokenKind, TokenType};
 use serde_json::{Map, Value, json};
@@ -212,7 +213,7 @@ impl<S: Storage, P: Pages> App<S, P> {
         let (person, app_session) = (session.person, session.app_session);
         let decided = decide_while_there(&self.storage, person, app_session, now).await;
         match decided.map_err(Refusal::stored::<S>)? {
-            Ok(There { granted, last_seen }) if granted.app().id == guarded.app => {
+            Ok(StillThere { granted, last_seen }) if granted.app().id == guarded.app => {
                 let told = tell(&keys, &issuer, &guarded, &session, &granted, now)?;
                 if let Some(last_seen) = last_seen {
                     let storage = self.storage.clone();

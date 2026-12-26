@@ -1,0 +1,1312 @@
+//! What a plan says of particular files.
+
+use std::collections::BTreeSet;
+
+use hallkeep_core::*;
+
+use crate::model::*;
+
+const SMALL: &str = r#"
+[groups.staff]
+title = "Staff"
+external_id = "crm-1"
+members = ["bo@example.com", "cy@example.com"]
+[groups.ops]
+members = ["cy@example.com", "di@example.com"]
+[apps.wiki]
+title = "Wiki"
+redirect_addresses = ["https://wiki.example.com/back"]
+roles = { admin = "Admin", reader = "Reader" }
+access = ["staff", { to = "ops", role = "admin" }, "ed@example.com"]
+secret = { variable = "WIKI" }
+[apps.docs]
+access = ["ops"]
+[apps.docs.front_check]
+host = "docs.example.com"
+proxy_key = { variable = "DOCS" }
+"#;
+
+fn small() -> Setup {
+    applied(&nothing(), SMALL)
+}
+
+/// An entry on one line.
+fn line(entry: &PlanEntry) -> String {
+    let mut line = format!("{:?} {:?} {}", entry.does, entry.kind, entry.at);
+    if let Some(of) = &entry.of {
+        line += &format!(" of {of}");
+    }
+    if let Some(role) = &entry.role {
+        line += &format!(" as {role}");
+    }
+    for change in &entry.changes {
+        line += &format!(
+            ", {} \"{}\" to \"{}\"",
+            change.field, change.from, change.to
+        );
+    }
+    if !entry.who.is_empty() {
+        line += &format!(": {}", names(&entry.who));
+    }
+    line
+}
+
+fn names(who: &[About]) -> String {
+    let names = who.iter().map(|one| match one {
+        About::Group { name, .. } => name.clone(),
+        About::Person { address, .. } => address.replace("@example.com", ""),
+    });
+    names.collect::<Vec<_>>().join(" ")
+}
+
+fn lines(entries: &[PlanEntry]) -> Vec<String> {
+    entries.iter().map(line).collect()
+}
+
+fn effects(tells: &Tells) -> Vec<String> {
+    let line = |effect: &Effect| {
+        let part = |what, people: &People| {
+            if people.count == 0 {
+                String::new()
+            } else {
+                format!(" {what} {}", names(&people.who))
+            }
+        };
+        let (gain, lose) = (part("gain", &effect.gain), part("lose", &effect.lose));
+        format!(
+            "{}{gain}{lose}{}",
+            effect.name,
+            part("other", &effect.other_roles)
+        )
+    };
+    tells.effects.iter().map(line).collect()
+}
+
+/// What each file does to the small organization, with removing allowed.
+fn does(text: &str) -> (Vec<String>, Vec<String>) {
+    let tells = plan(&small(), &removing(text)).tells;
+    (lines(&tells.changes), effects(&tells))
+}
+
+/// The file of the small organization with something else in it.
+fn with(from: &str, to: &str) -> String {
+    assert!(SMALL.contains(from), "{from}");
+    SMALL.replace(from, to)
+}
+
+fn faults(setup: &Setup, wanted: &Wanted) -> Vec<(u32, String, Misfit)> {
+    let Err(PlanFailure::Misfits(faults)) = try_plan(setup, wanted) else {
+        panic!("it fits");
+    };
+    assert_eq!(faults.first.len(), faults.count);
+    let faults = faults.first.into_iter();
+    faults.map(|one| (one.spot.line, one.at, one.why)).collect()
+}
+
+fn fault(text: &str) -> (u32, String, Misfit) {
+    let mut all = faults(&small(), &removing(text));
+    assert_eq!(all.len(), 1, "{all:?}");
+    all.remove(0)
+}
+
+#[test]
+fn a_first_file_says_all_that_it_makes() {
+    let tells = plan(&nothing(), &wanted(SMALL)).tells;
+    assert_eq!(
+        lines(&tells.changes),
+        [
+            "Add Group groups.staff, external_id \"\" to \"crm-1\"",
+            "Add GroupMembers groups.staff.members: bo cy",
+            "Add Group groups.ops",
+            "Add GroupMembers groups.ops.members: cy di",
+            "Add App apps.wiki, redirect_addresses \"\" to \"https://wiki.example.com/back\"",
+            "Add AppRole apps.wiki.roles.admin of Wiki",
+            "Add AppRole apps.wiki.roles.reader of Wiki",
+            "Add Access apps.wiki.access: staff ed",
+            "Add Access apps.wiki.access as admin: ops",
+            "Add App apps.docs",
+            "Add FrontCheck apps.docs.front_check, host \"\" to \"docs.example.com\"",
+            "Add Access apps.docs.access: ops",
+        ]
+    );
+    assert_eq!(
+        effects(&tells),
+        ["docs gain cy di", "wiki gain bo cy di ed"]
+    );
+    assert!(tells.without_secret.is_empty() && tells.without_access.is_empty());
+    assert!(tells.without_proxy_key.is_empty());
+    assert_eq!(
+        (tells.takes_up, tells.takes_away, tells.needs_owner),
+        (5, false, false)
+    );
+}
+
+/// Each setting of a new app that is not as usual is told.
+#[test]
+fn a_new_app_is_told_with_all_that_is_its_own() {
+    let text = r#"
+[apps.new]
+enabled = false
+launch_address = "https://new.example.com/"
+redirect_addresses = ["https://new.example.com/back"]
+logout_addresses = ["https://new.example.com/bye"]
+pkce_required = false
+groups_in_id_token = true
+offline_access = true
+outlasts_sign_out = true
+tell_sign_out_address = "https://new.example.com/told"
+"#;
+    let told = plan(&nothing(), &wanted(text)).tells.changes;
+    let fields: Vec<_> = told[0].changes.iter().map(|one| &*one.field).collect();
+    let mut expected: Vec<_> = text
+        .lines()
+        .filter_map(|line| line.split_once(" = "))
+        .collect();
+    assert_eq!(expected.len(), 9);
+    for (name, is) in &mut expected {
+        *is = is.trim_matches(['[', ']', '"']);
+        let one = told[0].changes.iter().find(|one| one.field == *name);
+        assert_eq!(one.map(|one| &*one.to), Some(*is), "{name}: {fields:?}");
+    }
+    assert_eq!(fields.len(), 9);
+    // All that is wrong with one is told at once.
+    let text = "[apps.new]\naccess = [\"stuff\"]";
+    let whys = faults(&nothing(), &wanted(text));
+    let whys: Vec<_> = whys.into_iter().map(|(_, _, why)| why).collect();
+    assert_eq!(
+        whys,
+        [
+            Misfit::NoAddress,
+            Misfit::NoGroup("stuff".into(), Vec::new())
+        ]
+    );
+}
+
+/// What was forgotten is told, and only where it matters.
+#[test]
+fn a_new_app_without_access_or_a_secret_is_told() {
+    let new = |more: &str| {
+        let text =
+            format!("[apps.new]\nredirect_addresses = [\"https://new.example.com/\"]\n{more}");
+        let tells = plan(&small(), &wanted(&text)).tells;
+        (tells.without_access.len(), tells.without_secret.len())
+    };
+    assert_eq!(new(""), (1, 1));
+    assert_eq!(new("access = [\"staff\"]"), (0, 1));
+    // An empty group opens nothing.
+    assert_eq!(new("access = [\"none\"]\n[groups.none]"), (1, 1));
+    assert_eq!(new("enabled = false"), (0, 1));
+    assert_eq!(new("public = true"), (1, 0));
+    assert_eq!(new("secret = { variable = \"NEW\" }"), (1, 0));
+    let checked = "[apps.new.front_check]\nhost = \"new.example.com\"";
+    let tells = plan(&small(), &wanted(checked)).tells;
+    assert_eq!(
+        (tells.without_secret.len(), tells.without_proxy_key.len()),
+        (0, 1)
+    );
+}
+
+/// Each change alone, as one line, and what it means for people.
+#[test]
+fn each_change_is_told_with_what_it_means_for_people() {
+    for (text, says, means) in [
+        (SMALL.to_owned(), vec![], vec![]),
+        // Settings.
+        (
+            format!("{SMALL}[organization]\naudit_kept_days = 400\ntitle = \"New\""),
+            vec![
+                "Change Organization organization, title \"Example\" to \"New\", audit_kept_days \"365\" to \"400\"",
+            ],
+            vec![],
+        ),
+        (
+            format!("{SMALL}[rules]\nidle_minutes = 5"),
+            vec!["Change SignInRules rules, idle_minutes \"1440\" to \"5\""],
+            vec![],
+        ),
+        // Groups.
+        (
+            with("external_id = \"crm-1\"", "external_id = \"\""),
+            vec!["Change Group groups.staff, external_id \"crm-1\" to \"\""],
+            vec![],
+        ),
+        (
+            with("[groups.ops]", "[groups.platform]\nrenamed_from = \"ops\"")
+                .replace("\"ops\", role", "\"platform\", role")
+                .replace("access = [\"ops\"]", "access = [\"platform\"]"),
+            vec!["Change Group groups.platform, name \"ops\" to \"platform\""],
+            vec![],
+        ),
+        (
+            with("\"bo@example.com\", \"cy", "\"flo@example.com\", \"cy"),
+            vec![
+                "Add GroupMembers groups.staff.members: flo",
+                "Remove GroupMembers groups.staff.members: bo",
+            ],
+            vec!["wiki gain flo lose bo"],
+        ),
+        // Someone who is in another group that has the app loses nothing but the role.
+        (
+            with("[\"cy@example.com\", \"di", "[\"di"),
+            vec!["Remove GroupMembers groups.ops.members: cy"],
+            vec!["docs lose cy", "wiki other cy"],
+        ),
+        // Apps.
+        (
+            with("title = \"Wiki\"", "title = \"Wiki\"\nenabled = false"),
+            vec!["Change App apps.wiki, enabled \"true\" to \"false\""],
+            vec!["wiki lose bo cy di ed"],
+        ),
+        (
+            with(
+                "title = \"Wiki\"",
+                "title = \"Wiki\"\nlaunch_address = \"https://wiki.example.com/\"\noffline_access = true",
+            ),
+            vec![
+                "Change App apps.wiki, launch_address \"\" to \"https://wiki.example.com/\", offline_access \"false\" to \"true\"",
+            ],
+            vec![],
+        ),
+        (
+            with("\"WIKI\"", "\"OTHER\""),
+            vec!["Change AppSecret apps.wiki.secret"],
+            vec![],
+        ),
+        (
+            with("\"DOCS\"", "\"OTHER\""),
+            vec!["Change ProxyKey apps.docs.front_check.proxy_key"],
+            vec![],
+        ),
+        (
+            with(
+                "host = \"docs",
+                "refuse_sent_headers = false\nhost = \"pages",
+            ),
+            vec![
+                "Change FrontCheck apps.docs.front_check, host \"docs.example.com\" to \"pages.example.com\", refuse_sent_headers \"true\" to \"false\"",
+            ],
+            vec![],
+        ),
+        (
+            with(
+                "host = \"docs",
+                "proxy_networks = [\"192.0.2.0/24\"]\nhost = \"docs",
+            ),
+            vec![
+                "Change FrontCheck apps.docs.front_check, proxy_networks \"\" to \"192.0.2.0/24\"",
+            ],
+            vec![],
+        ),
+        // Its own address follows from the host, before and after.
+        (
+            with(
+                "[apps.docs.front_check]",
+                "redirect_addresses = [\"https://a.example.com/\"]\n[apps.docs.front_check]",
+            ),
+            vec!["Change App apps.docs, redirect_addresses \"\" to \"https://a.example.com/\""],
+            vec![],
+        ),
+        (
+            with(
+                "reader = \"Reader\"",
+                "reader = \"All\", writer = \"Writer\"",
+            ),
+            vec![
+                "Change AppRole apps.wiki.roles.reader of Wiki, title \"Reader\" to \"All\"",
+                "Add AppRole apps.wiki.roles.writer of Wiki",
+            ],
+            vec![],
+        ),
+        (
+            with(
+                "reader = \"Reader\"",
+                "all = { title = \"Reader\", renamed_from = \"reader\" }",
+            ),
+            vec!["Change AppRole apps.wiki.roles.all of Wiki, name \"reader\" to \"all\""],
+            vec![],
+        ),
+        (
+            with("admin = \"Admin\", ", "").replace(", role = \"admin\"", ""),
+            vec![
+                "Remove AppRole apps.wiki.roles.admin of Wiki",
+                "Add Access apps.wiki.access: ops",
+            ],
+            vec!["wiki other cy di"],
+        ),
+        (
+            with("role = \"admin\"", "role = \"reader\""),
+            vec![
+                "Add Access apps.wiki.access as reader: ops",
+                "Remove Access apps.wiki.access as admin: ops",
+            ],
+            vec!["wiki other cy di"],
+        ),
+        // Inside Hallkeep.
+        (
+            format!(
+                "{SMALL}[roles]\nadmin = [\"bo@example.com\"]\nowner = [\"ada@example.com\", \"cy@example.com\"]"
+            ),
+            vec!["Add Role roles.owner: cy", "Add Role roles.admin: bo"],
+            vec![],
+        ),
+    ] {
+        let (changes, effects) = does(&text);
+        assert_eq!((changes, effects), (own(&says), own(&means)), "{text}");
+    }
+}
+
+/// An app can be open to other organizations, whose people nobody here can count.
+#[test]
+fn what_it_means_for_others_is_said_with_their_names() {
+    let mut was = small();
+    let wiki = was
+        .apps
+        .values_mut()
+        .find(|one| one.row.name.name == "wiki");
+    let wiki = wiki.unwrap().own.as_mut().unwrap();
+    wiki.open_to = (0..25)
+        .map(|number| Mention {
+            id: OrganizationId::from_uuid(uuid::Uuid::from_u128(1000 + number)),
+            name: format!("other-{number}"),
+            title: format!("Other {number}"),
+        })
+        .collect();
+    let said = |wanted: &Wanted| {
+        let tells = plan(&was, wanted).tells;
+        let said = tells.elsewhere.into_iter();
+        let said = said.map(|one| (one.name, one.what, one.count, one.first.len()));
+        said.collect::<Vec<_>>()
+    };
+    let whole = [("wiki".to_owned(), There::Lose, 25, 20)];
+    let off = with("title = \"Wiki\"", "title = \"Wiki\"\nenabled = false");
+    assert_eq!(said(&wanted(&off)), whole);
+    let without = SMALL.split("[apps.wiki]").next().unwrap();
+    assert_eq!(said(&removing(without)), whole);
+    let no_admin = with("admin = \"Admin\", ", "").replace(", role = \"admin\"", "");
+    let role = There::LoseRole("admin".to_owned());
+    let role = [("wiki".to_owned(), role, 25, 20)];
+    assert_eq!(said(&removing(&no_admin)), role);
+    // Nothing goes, or it is open to nobody else.
+    assert_eq!(said(&wanted(&no_admin)), []);
+    assert_eq!(said(&wanted(without)), []);
+    assert_eq!(
+        said(&removing(&with("access = [\"ops\"]", "enabled = false"))),
+        []
+    );
+    // It is off, and the file turns it on.
+    let on = with("title = \"Wiki\"", "title = \"Wiki\"\nenabled = true");
+    assert_eq!(said(&wanted(&on)), []);
+    let wiki = was.apps.values_mut();
+    let wiki = { wiki }.find(|one| one.row.name.name == "wiki").unwrap();
+    wiki.own.as_mut().unwrap().app.enabled = false;
+    wiki.row.disabled_at = Some(time::OffsetDateTime::UNIX_EPOCH);
+    let tells = plan(&was, &wanted(&on)).tells;
+    let [there] = &tells.elsewhere[..] else {
+        panic!("{tells:?}");
+    };
+    assert_eq!((&there.what, there.count), (&There::Gain, 25));
+    assert!(!tells.takes_away);
+    // The proxy before it shows another key.
+    let mut was = small();
+    let docs = was.apps.values_mut();
+    let docs = { docs }.find(|one| one.row.name.name == "docs").unwrap();
+    docs.own.as_mut().unwrap().open_to.push(Mention {
+        id: OrganizationId::from_uuid(uuid::Uuid::from_u128(1000)),
+        name: "other".to_owned(),
+        title: "Other".to_owned(),
+    });
+    let tells = plan(&was, &wanted(&with("\"DOCS\"", "\"NEW\""))).tells;
+    let said: Vec<_> = tells.elsewhere.iter().map(|one| &one.what).collect();
+    assert_eq!(said, [&There::SignInChanges]);
+}
+
+fn own(lines: &[&str]) -> Vec<String> {
+    lines.iter().map(|line| (*line).to_owned()).collect()
+}
+
+/// What a file named and does not name any more goes only when that is allowed. Until then it stays, no
+/// file sets it, and the plan says so.
+#[test]
+fn what_is_left_out_goes_only_when_that_is_allowed() {
+    let less = r#"
+[groups.staff]
+members = ["cy@example.com"]
+[apps.wiki]
+roles = { admin = "Admin" }
+access = ["staff"]
+"#;
+    let gone = [
+        "Remove Group groups.ops",
+        "Remove App apps.docs",
+        "Remove GroupMembers groups.staff.members: bo",
+        "Remove AppRole apps.wiki.roles.reader of Wiki",
+        "Remove Access apps.wiki.access: ed",
+        "Remove Access apps.wiki.access as admin: ops",
+    ];
+    let was = small();
+    let kept = plan(&was, &wanted(less)).tells;
+    assert!(kept.is_empty() && !kept.takes_away && kept.effects.is_empty());
+    assert_eq!(
+        BTreeSet::from_iter(lines(&kept.left)),
+        BTreeSet::from_iter(own(&gone))
+    );
+    // It stays the file's, so each plan says so again, and it can be removed at any later time.
+    assert!(kept.lets_go.is_empty());
+    let is = apply(&was, &wanted(less));
+    assert_eq!(is.marks, was.marks);
+    assert_eq!(plan(&is, &wanted(less)).tells, kept);
+    assert_eq!(
+        plan(&is, &removing(less)).tells,
+        plan(&was, &removing(less)).tells
+    );
+
+    // Its front check goes with the app, without a word of its own.
+    let let_go = plan(&was, &letting_go(less)).tells;
+    assert_eq!(let_go.lets_go, ["groups.ops", "apps.docs"]);
+    assert!(let_go.is_empty() && !let_go.takes_away);
+    assert_eq!(lines(&let_go.left).len(), 4, "of lists that it has still");
+    let is = apply(&was, &letting_go(less));
+    assert_eq!(is.marks.len(), 2, "{:?}", is.marks);
+    assert_eq!(is.apps.len(), was.apps.len());
+    // Nothing of that is this file's any more, so allowing it later does not remove it either.
+    assert!(!lines(&plan(&is, &removing(less)).tells.changes).contains(&own(&gone)[1]));
+
+    let tells = plan(&was, &removing(less)).tells;
+    // The access of a group goes with the group.
+    let (with_group, others) = (gone[5].to_owned(), own(&gone[..5]));
+    assert_eq!(
+        BTreeSet::from_iter(lines(&tells.changes)),
+        BTreeSet::from_iter(others)
+    );
+    assert!(!lines(&tells.changes).contains(&with_group));
+    assert_eq!(
+        effects(&tells),
+        ["docs lose cy di", "wiki lose bo di ed other cy"]
+    );
+    assert!(tells.takes_away && tells.left.is_empty() && tells.lets_go.is_empty());
+}
+
+/// What is in the log and older goes for good, so that is agreed to like every other removal.
+#[test]
+fn a_shorter_log_takes_something_away() {
+    let text = format!("{SMALL}[organization]\naudit_kept_days = 90\ntitle = \"New\"");
+    let title = "Change Organization organization, title \"Example\" to \"New\"";
+    let days = "Change Organization organization, audit_kept_days \"365\" to \"90\"";
+    let kept = plan(&small(), &wanted(&text)).tells;
+    assert_eq!(lines(&kept.changes), [title]);
+    assert_eq!(lines(&kept.left), [days]);
+    assert!(!kept.takes_away && !kept.needs_owner);
+    let is = apply(&small(), &wanted(&text));
+    assert_eq!(is.settings.audit_kept_days, 365);
+    assert_eq!(lines(&plan(&is, &wanted(&text)).tells.left), [days]);
+
+    let tells = plan(&small(), &removing(&text)).tells;
+    assert_eq!(lines(&tells.changes), [title, days]);
+    assert!(tells.takes_away && tells.needs_owner && tells.left.is_empty());
+    assert_eq!(applied(&small(), &text).settings.audit_kept_days, 90);
+}
+
+/// Every file can say which organization it is for.
+#[test]
+fn the_name_of_the_organization_alone_sets_nothing() {
+    let guard = "[organization]\nname = \"example\"\n";
+    let was = small();
+    let is = applied(&was, &format!("{SMALL}{guard}"));
+    assert_eq!(is.marks, was.marks);
+    let other = Wanted {
+        file: "b.toml".into(),
+        ..wanted(&format!("{guard}title = \"New\""))
+    };
+    let is = apply(&is, &other);
+    let again = plan(&is, &wanted(&format!("{SMALL}{guard}")));
+    assert!(again.tells.is_empty() && again.tells.takes_up == 0);
+}
+
+/// A key does no more than whoever made it, so taking their role is told with the keys.
+#[test]
+fn keys_that_do_less_are_said_beforehand() {
+    let list =
+        |who: &str| format!("{SMALL}[roles]\nadmin = [{who}]\nauditor = [\"cy@example.com\"]");
+    let mut was = applied(
+        &small(),
+        &list("\"bo@example.com\", \"cy@example.com\", \"di@example.com\""),
+    );
+    let mut key = |name: &str, role, of: &str| {
+        let agent = Named {
+            id: AgentId::new(),
+            name: name.to_owned(),
+        };
+        was.keys.push(KeyThere {
+            id: KeyId::new(),
+            agent,
+            role,
+            goes_back_to: person_id(of),
+        });
+    };
+    key("bo-admin", Role::Admin, "bo");
+    key("bo-member", Role::Member, "bo");
+    key("cy-admin", Role::Admin, "cy");
+    key("cy-auditor", Role::Auditor, "cy");
+    key("di-admin", Role::Admin, "di");
+    let text = list("\"di@example.com\"");
+    let said = |wanted: &Wanted| {
+        let keys = plan(&was, wanted).tells.keys.into_iter();
+        let mut keys: Vec<_> = keys.map(|key| (key.agent.name, key.role)).collect();
+        keys.sort();
+        keys
+    };
+    let less = [
+        ("bo-admin".to_owned(), Some(Role::Member)),
+        ("cy-admin".to_owned(), Some(Role::Auditor)),
+    ];
+    assert_eq!(said(&removing(&text)), less);
+    assert_eq!(said(&wanted(&text)), []);
+    // Whoever loses one role and is given a higher one loses nothing.
+    let text = format!(
+        "{SMALL}[roles]\nadmin = [\"di@example.com\", \"cy@example.com\"]\nauditor = [\"cy@example.com\"]\nowner = [\"ada@example.com\", \"bo@example.com\"]"
+    );
+    assert_eq!(said(&removing(&text)), []);
+}
+
+/// Whoever connects an app needs its client id next, which an app with a front check alone has no use
+/// for.
+#[test]
+fn new_apps_that_sign_in_are_told_with_their_ids() {
+    let text = "[apps.one]\nredirect_addresses = [\"https://one.example.com/b\"]\n[apps.two.front_check]\nhost = \"two.example.com\"";
+    let planned = plan(&small(), &wanted(text));
+    let added = planned.steps.iter().filter_map(|step| match step {
+        Step::AddApp(id, new) if new.name == "one" => Some(id.to_string()),
+        _ => None,
+    });
+    let made = planned.made.iter().map(|made| made.client_id.clone());
+    assert_eq!(made.collect::<Vec<_>>(), added.collect::<Vec<_>>());
+    assert_eq!(planned.made[0].name, "one");
+    assert!(planned.tells.made.is_empty(), "each plan would be another");
+}
+
+/// What there is always one of stays as it is, and no file sets it any more.
+#[test]
+fn what_cannot_go_is_let_go_of() {
+    let text = "[organization]\ntitle = \"New\"\n[rules]\nidle_minutes = 5\n[roles]\nadmin = [\"bo@example.com\"]";
+    let was = applied(&small(), text);
+    let tells = plan(&was, &removing(SMALL)).tells;
+    assert_eq!(tells.lets_go, ["organization", "rules", "roles.admin"]);
+}
+
+/// The front check alone can go, when the app has another address to come back to.
+#[test]
+fn a_front_check_that_is_left_out_goes_when_that_is_allowed() {
+    let both = "[apps.docs]\nredirect_addresses = [\"https://docs.example.com/b\"]\n[apps.docs.front_check]\nhost = \"docs.example.com\"";
+    let was = applied(&nothing(), both);
+    let less = both.split("[apps.docs.front_check]").next().unwrap();
+    let kept = plan(&was, &wanted(less)).tells;
+    assert_eq!(
+        lines(&kept.left),
+        ["Remove FrontCheck apps.docs.front_check"]
+    );
+    assert!(kept.lets_go.is_empty());
+    let let_go = plan(&was, &letting_go(less)).tells;
+    assert_eq!(let_go.lets_go, ["apps.docs.front_check"]);
+    let tells = plan(&was, &removing(less)).tells;
+    assert_eq!(
+        lines(&tells.changes),
+        ["Remove FrontCheck apps.docs.front_check"]
+    );
+    let is = applied(&was, less);
+    let own = is.apps.values().next().unwrap().own.as_ref().unwrap();
+    assert_eq!(
+        own.app.oidc.redirect_addresses,
+        ["https://docs.example.com/b"]
+    );
+
+    let (line, at, why) = fault(&with(
+        "[apps.docs.front_check]\nhost = \"docs.example.com\"\nproxy_key = { variable = \"DOCS\" }\n",
+        "",
+    ));
+    assert_eq!(
+        (line, &*at, why),
+        (14, "apps.docs.redirect_addresses", Misfit::NoAddress)
+    );
+}
+
+/// Someone who allows removing may not see that a group goes which the file still counts on.
+#[test]
+fn a_group_that_goes_cannot_be_given_access() {
+    let text = "[apps.wiki]\naccess = [\"staff\"]";
+    let why = Misfit::GroupGoes;
+    assert_eq!(fault(text), (2, "apps.wiki.access".into(), why));
+    // One that never was is told as that, also when others go.
+    let text = "[apps.wiki]\naccess = [\"stuff\"]";
+    let why = Misfit::NoGroup("stuff".into(), Vec::new());
+    assert_eq!(fault(text), (2, "apps.wiki.access".into(), why));
+}
+
+#[test]
+fn what_does_not_fit_is_told_where_it_stands() {
+    let names = |names: &[&str]| own(names);
+    for (text, line, at, why) in [
+        (
+            "[organization]\nname = \"other\"",
+            2,
+            "organization.name",
+            Misfit::OtherOrganization("example".into()),
+        ),
+        (
+            "[groups.staff]\nmembers = [\"gus@example.com\"]",
+            2,
+            "groups.staff.members",
+            Misfit::NobodyHere("gus@example.com".into()),
+        ),
+        (
+            "[apps.wiki]\naccess = [\"stuff\"]",
+            2,
+            "apps.wiki.access",
+            Misfit::NoGroup("stuff".into(), names(&["ops", "staff"])),
+        ),
+        (
+            "[apps.wiki]\naccess = [{ to = \"staff\", role = \"boss\" }]",
+            2,
+            "apps.wiki.access",
+            Misfit::NoAppRole("boss".into(), names(&["admin", "reader"])),
+        ),
+        (
+            "[apps.new]",
+            1,
+            "apps.new.redirect_addresses",
+            Misfit::NoAddress,
+        ),
+        (
+            "[apps.wiki.front_check]\nproxy_networks = []",
+            1,
+            "apps.wiki.front_check.host",
+            Misfit::NoHost,
+        ),
+        (
+            "[apps.wiki]\npublic = true",
+            2,
+            "apps.wiki.public",
+            Misfit::PublicNeverChanges,
+        ),
+        (
+            "[groups.a]\nrenamed_from = \"b\"",
+            2,
+            "groups.a.renamed_from",
+            Misfit::NothingToRename,
+        ),
+        (
+            "[groups.ops]\nrenamed_from = \"staff\"",
+            2,
+            "groups.ops.renamed_from",
+            Misfit::BothNamesThere,
+        ),
+        (
+            "[groups.ops]\nexternal_id = \"crm-1\"",
+            2,
+            "groups.ops.external_id",
+            Misfit::OutsideIdTaken("staff".into()),
+        ),
+        (
+            "[apps.new.front_check]\nhost = \"docs.example.com\"",
+            2,
+            "apps.new.front_check.host",
+            Misfit::HostTaken("docs".into()),
+        ),
+        (
+            "[opened_apps.0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e]",
+            1,
+            "opened_apps.0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            Misfit::NoOpenedApp,
+        ),
+    ] {
+        let mut faults = faults(&small(), &wanted(text));
+        for (_, _, why) in &mut faults {
+            if let Misfit::NoGroup(_, names) | Misfit::NoAppRole(_, names) = why {
+                names.sort();
+            }
+        }
+        assert_eq!(faults, [(line, at.to_owned(), why)], "{text}");
+    }
+}
+
+/// Refusal: another file sets it already, and nothing is taken over without a word.
+#[test]
+fn two_files_cannot_set_one_thing() {
+    let was = small();
+    let other = |text: &str| Wanted {
+        file: "b.toml".into(),
+        ..removing(text)
+    };
+    let fault = faults(
+        &was,
+        &other("[apps.docs]\n[apps.docs.front_check]\n[groups.new]"),
+    );
+    let by = || Misfit::SetByFile("a.toml".into());
+    assert_eq!(
+        fault,
+        [
+            (1, "apps.docs".into(), by()),
+            (2, "apps.docs.front_check".into(), by())
+        ]
+    );
+    // Each has its own part, and what one leaves out the other never removes.
+    let new = "[groups.new]\n[organization]\ntitle = \"Example\"\n[rules]\n[roles]\nadmin = []";
+    let is = apply(&was, &other(new));
+    assert_eq!(
+        is.marks.values().filter(|file| *file == "b.toml").count(),
+        4
+    );
+    assert!(
+        plan(&is, &other(""))
+            .tells
+            .changes
+            .iter()
+            .all(|one| one.at == "groups.new")
+    );
+    assert!(plan(&is, &removing(SMALL)).steps.is_empty());
+    for part in [
+        "[organization]\ntitle = \"A\"",
+        "[rules]",
+        "[roles]\nadmin = []",
+    ] {
+        let fault = faults(&is, &wanted(part));
+        assert_eq!(fault[0].2, Misfit::SetByFile("b.toml".into()), "{part}");
+    }
+    // A file that takes the place of another has all that the other set.
+    let follows = Wanted {
+        takes_over: Some("a.toml".into()),
+        ..other(&format!("{SMALL}{new}"))
+    };
+    let tells = plan(&is, &follows).tells;
+    assert_eq!((tells.is_empty(), tells.takes_up), (true, 0));
+    assert_eq!(tells.takes_from, Some(("a.toml".to_owned(), 5)));
+    assert!(
+        apply(&is, &follows)
+            .marks
+            .values()
+            .all(|file| file == "b.toml")
+    );
+}
+
+/// Refusal: nobody would be left who can do everything. It is judged by the end, so an owner can be
+/// named in the place of another.
+#[test]
+fn an_owner_is_left_in_the_end() {
+    let nobody = removing("[roles]\nowner = []");
+    assert_eq!(
+        faults(&small(), &nobody),
+        [(2, "roles.owner".into(), Misfit::NoOwnerLeft)]
+    );
+    let other = removing(&format!("{SMALL}[roles]\nowner = [\"bo@example.com\"]"));
+    let planned = plan(&small(), &other);
+    assert!(planned.tells.needs_owner && planned.tells.takes_away);
+    assert_eq!(
+        lines(&planned.tells.changes)[..2],
+        ["Add Role roles.owner: bo", "Remove Role roles.owner: ada"]
+    );
+    apply(&small(), &other);
+}
+
+/// Of several groups, the one that has the outside id is named.
+#[test]
+fn the_group_with_the_outside_id_is_named() {
+    let ops = wanted("[groups.ops]\nexternal_id = \"crm-2\"");
+    let was = apply(&small(), &ops);
+    for (outside, has_it) in [("crm-1", "staff"), ("crm-2", "ops")] {
+        let text = wanted(&format!("[groups.new]\nexternal_id = \"{outside}\""));
+        let why = Misfit::OutsideIdTaken(has_it.into());
+        assert_eq!(
+            faults(&was, &text),
+            [(2, "groups.new.external_id".into(), why)]
+        );
+    }
+}
+
+/// Only an owner does these, and an admin hears it when planning.
+#[test]
+fn what_only_an_owner_may_is_said() {
+    let was = applied(
+        &small(),
+        &format!("{SMALL}[roles]\nadmin = [\"ada@example.com\", \"bo@example.com\"]"),
+    );
+    for (text, needs) in [
+        ("[organization]\naudit_kept_days = 364", true),
+        ("[organization]\naudit_kept_days = 366", false),
+        ("[organization]\ntitle = \"New\"", false),
+        (
+            "[roles]\nowner = [\"ada@example.com\", \"bo@example.com\"]",
+            true,
+        ),
+        ("[roles]\nhelper = [\"bo@example.com\"]", false),
+        ("[roles]\nhelper = [\"ada@example.com\"]", true),
+        ("[roles]\nadmin = [\"ada@example.com\"]", false),
+        ("[roles]\nadmin = [\"bo@example.com\"]", true),
+    ] {
+        let tells = plan(&was, &removing(&format!("{SMALL}{text}"))).tells;
+        assert!(!tells.is_empty(), "{text}");
+        assert_eq!(tells.needs_owner, needs, "{text}");
+    }
+    let kept = plan(&was, &wanted("[roles]\nowner = []\nadmin = []")).tells;
+    assert!(!kept.needs_owner && kept.is_empty());
+}
+
+/// A host or an outside id that goes from one to another is free when the other takes it.
+#[test]
+fn what_is_there_once_can_go_from_one_to_another() {
+    let two = |one: &str, other: &str| {
+        format!(
+            "[apps.a.front_check]\nhost = \"{one}.example.com\"\n[apps.b.front_check]\nhost = \"{other}.example.com\"\n"
+        )
+    };
+    let was = applied(&nothing(), &two("x", "y"));
+    for (one, other) in [("y", "z"), ("z", "x")] {
+        applied(&was, &two(one, other));
+    }
+    let (line, at, why) = faults(&was, &wanted(&two("y", "x"))).remove(0);
+    assert_eq!((line, &*at), (1, "apps.a.front_check.host"));
+    assert_eq!(why, Misfit::HostTaken("b".into()));
+    let to_another = "[apps.b.front_check]\nhost = \"y.example.com\"\n[apps.c.front_check]\nhost = \"x.example.com\"";
+    applied(&was, to_another);
+
+    let ids = |one: &str, other: &str| {
+        format!("[groups.a]\nexternal_id = \"{one}\"\n[groups.b]\nexternal_id = \"{other}\"")
+    };
+    let was = applied(&nothing(), &ids("1", "2"));
+    for (one, other) in [("2", "1"), ("", "1"), ("2", "")] {
+        let is = applied(&was, &ids(one, other));
+        let groups: Vec<_> = is
+            .groups
+            .values()
+            .map(|there| there.group.external_id.clone().unwrap_or_default())
+            .collect();
+        assert_eq!(
+            BTreeSet::from_iter(groups),
+            BTreeSet::from([one.to_owned(), other.to_owned()])
+        );
+    }
+}
+
+/// An address that two people here have in different capitals names neither. An id does.
+#[test]
+fn someone_is_named_for_certain() {
+    let mut was = small();
+    was.people.get_mut(&person_id("flo")).unwrap().address = "BO@example.com".into();
+    let text = "[groups.new]\nmembers = [\"bo@example.com\"]";
+    assert_eq!(
+        faults(&was, &wanted(text)),
+        [(
+            2,
+            "groups.new.members".into(),
+            Misfit::SeveralHere("bo@example.com".into())
+        )]
+    );
+    let by_id = text.replace("bo@example.com", &person_id("bo").to_string());
+    assert_eq!(
+        lines(&plan(&was, &wanted(&by_id)).tells.changes)[1],
+        "Add GroupMembers groups.new.members: bo"
+    );
+    let written = hallkeep_config::write(&was);
+    assert!(plan(&was, &wanted(&written)).steps.is_empty(), "{written}");
+}
+
+/// An app of another organization has only who can open it, and one that is closed takes nobody new.
+#[test]
+fn an_opened_app_has_access_alone() {
+    let mut was = small();
+    let id = AppId::new();
+    let mut there = was.apps.values().next().unwrap().clone();
+    let here = was.settings.organization.id;
+    there.row.name = Mention {
+        id,
+        name: "wiki".into(),
+        title: "Their \u{1b}wiki".into(),
+    };
+    there.row.owner = OrganizationId::new();
+    there.own = None;
+    there.owner_title = Some("Partner".into());
+    there.grants.clear();
+    was.apps.insert(id, there);
+    let text = format!("[opened_apps.{id}]\naccess = [\"ops\"]");
+    let planned = plan(&was, &wanted(&text));
+    let changes = lines(&planned.tells.changes);
+    assert_eq!(
+        changes,
+        [format!("Add Access opened_apps.{id}.access: ops")]
+    );
+    assert_eq!(effects(&planned.tells), ["wiki gain cy di"]);
+    assert!(planned.marks.contains(&Mark::OpenedApp(id)));
+    let written = hallkeep_config::write(&apply(&was, &wanted(&text)));
+    assert!(
+        written.contains(&format!(
+            "# Their \u{fffd}wiki, an app of Partner\n[opened_apps.{id}]\naccess = [\"ops\"]"
+        )),
+        "{written}"
+    );
+    let is = apply(&was, &wanted(&text));
+    let again = plan(&is, &wanted(&text)).tells;
+    assert!(again.is_empty() && again.lets_go.is_empty());
+    let gone = plan(&is, &wanted("")).tells.lets_go;
+    assert_eq!(gone, [format!("opened_apps.{id}")]);
+    // The short name in a file is of the organization's own apps alone.
+    assert!(
+        matches!(&plan(&was, &wanted("[apps.wiki]\ntitle = \"W\"")).steps[..], [Step::ChangeApp(app, _)] if *app != id)
+    );
+
+    was.apps.get_mut(&id).unwrap().row.serves.remove(&here);
+    was.apps
+        .get_mut(&id)
+        .unwrap()
+        .row
+        .serves
+        .insert(OrganizationId::new());
+    let elsewhere = plan(&was, &wanted(&text));
+    assert!(elsewhere.tells.effects.is_empty(), "nobody opens it");
+    was.apps.get_mut(&id).unwrap().row.serves.clear();
+    assert_eq!(
+        faults(&was, &wanted(&text)),
+        [(2, format!("opened_apps.{id}.access"), Misfit::NotOpenHere)]
+    );
+}
+
+/// Rules that are stored and cannot be read let nobody in. A file that has all of them mends that.
+#[test]
+fn rules_that_cannot_be_read_are_given_whole() {
+    let mut was = small();
+    was.rules = Rules::read(&serde_json::json!({ "methods": "?" }));
+    assert!(was.rules.fault().is_some());
+    let part = wanted("[rules]\nidle_minutes = 5");
+    assert_eq!(
+        faults(&was, &part),
+        [(1, "rules".into(), Misfit::RulesUnread)]
+    );
+    let written = hallkeep_config::write(&was);
+    assert!(written.contains("cannot be read") && !written.contains("\n[rules]"));
+    let whole = wanted(
+        "[rules]\nmethods = [\"passkey\"]\nsecond_step = true\nidle_minutes = 5\nlongest_hours = 9",
+    );
+    let means = effects(&plan(&was, &whole).tells);
+    assert_eq!(means, ["docs gain cy di", "wiki gain bo cy di ed"]);
+}
+
+/// Rules that let nobody in because of what the file does not say are refused with just that.
+#[test]
+fn rules_that_nobody_meets_are_named() {
+    let mut was = small();
+    was.rules.idle_minutes = 0;
+    let part = wanted("[rules]\nlongest_hours = 9");
+    let nobody = Misfit::RulesNobodyMeets(RulesFault::NoIdleTime);
+    assert_eq!(faults(&was, &part), [(1, "rules".into(), nobody)]);
+}
+
+/// What the plan read is noted, so a change of any of it is seen when the plan is applied. What it did
+/// not read can change.
+#[test]
+fn what_a_plan_rests_on_is_noted() {
+    let was = small();
+    let text = "[organization]\ntitle = \"Example\"\n[rules]\n[roles]\nadmin = [\"bo@example.com\"]\n[apps.wiki]\naccess = [\"staff\", { to = \"ops\", role = \"admin\" }]";
+    let wanted = wanted(text);
+    let seen = |setup: &Setup| plan(setup, &wanted).seen;
+    let before = seen(&was);
+    let changed = |change: &dyn Fn(&mut Setup)| {
+        let mut is = was.clone();
+        change(&mut is);
+        let after = seen(&is);
+        let names = after
+            .iter()
+            .filter(|(at, what)| before.get(*at) != Some(what));
+        names.map(|(at, _)| at.clone()).collect::<Vec<_>>()
+    };
+    let group = |setup: &Setup, name: &str| {
+        setup
+            .groups
+            .values()
+            .find(|one| one.group.name == name)
+            .unwrap()
+            .group
+            .id
+    };
+    let app = |setup: &Setup, name: &str| {
+        setup
+            .apps
+            .values()
+            .find(|one| one.row.name.name == name)
+            .unwrap()
+            .row
+            .name
+            .id
+    };
+    assert_eq!(changed(&|is| is.settings.version += 1), ["organization"]);
+    assert_eq!(changed(&|is| is.rules.idle_minutes = 7), ["rules"]);
+    assert_eq!(
+        changed(&|is| {
+            is.marks.insert(Mark::Rules, "a.toml".into());
+        }),
+        ["rules"]
+    );
+    assert_eq!(
+        changed(&|is| {
+            is.people
+                .get_mut(&person_id("ed"))
+                .unwrap()
+                .roles
+                .insert(Role::Admin);
+        }),
+        ["roles.admin"]
+    );
+    assert_eq!(
+        changed(&|is| {
+            is.groups
+                .get_mut(&group(is, "staff"))
+                .unwrap()
+                .members
+                .insert(person_id("ed"));
+        }),
+        ["groups.staff"]
+    );
+    assert_eq!(
+        changed(&|is| {
+            let wiki = is.apps.get_mut(&app(&was, "wiki")).unwrap();
+            wiki.own.as_mut().unwrap().secret = None;
+        }),
+        ["apps.wiki"]
+    );
+    assert!(
+        changed(&|is| {
+            is.people
+                .get_mut(&person_id("ed"))
+                .unwrap()
+                .roles
+                .insert(Role::Helper);
+        })
+        .is_empty()
+    );
+    // Bo was Bo's address. When it is someone else's, that is another person.
+    let bo = changed(&|is| {
+        is.people.get_mut(&person_id("bo")).unwrap().address = "x@example.com".into();
+        is.people.get_mut(&person_id("flo")).unwrap().address = "bo@example.com".into();
+    });
+    assert_eq!(bo, ["people.bo@example.com"]);
+}
+
+/// All of them are named.
+#[test]
+fn many_people_are_counted() {
+    let mut was = nothing();
+    for number in 0..50 {
+        let person = PersonThere {
+            name: format!("P{number}"),
+            address: format!("p{number}@example.com"),
+            roles: BTreeSet::new(),
+        };
+        was.people.insert(MembershipId::new(), person);
+    }
+    let all: Vec<_> = (0..50)
+        .map(|number| format!("\"p{number}@example.com\""))
+        .collect();
+    let text = format!(
+        "[groups.all]\nmembers = [{}]\n[apps.a]\nredirect_addresses = [\"https://a.example.com/\"]\naccess = [\"all\"]",
+        all.join(",")
+    );
+    let tells = plan(&was, &wanted(&text)).tells;
+    let gain = &tells.effects[0].gain;
+    assert_eq!((gain.count, gain.who.len()), (50, 50));
+    assert_eq!(tells.changes[1].who.len(), 50);
+}
+
+/// What an app is already counts for a file that does not say it.
+#[test]
+fn an_app_that_is_there_keeps_what_it_is() {
+    let phone = "[apps.phone]\npublic = true\nenabled = false\nredirect_addresses = [\"com.example.phone:/back\"]\n";
+    let was = applied(&nothing(), phone);
+    let secret = "[apps.phone]\nsecret = { variable = \"PHONE\" }";
+    let at = |name: &str| format!("apps.phone.{name}");
+    assert_eq!(
+        faults(&was, &wanted(secret)),
+        [(2, at("secret"), Misfit::PublicHasNoSecret)]
+    );
+    let pkce = "[apps.phone]\npkce_required = false";
+    assert_eq!(
+        faults(&was, &wanted(pkce)),
+        [(2, at("pkce_required"), Misfit::PublicNeedsPkce)]
+    );
+    // It is off, so nothing is taken from anyone when the file says so again.
+    let tells = plan(&was, &wanted(&format!("{phone}title = \"Phone\""))).tells;
+    assert_eq!(
+        lines(&tells.changes),
+        ["Change App apps.phone, title \"phone\" to \"Phone\""]
+    );
+    assert!(!tells.takes_away);
+
+    // With a front check it needs no address, also where the file does not have the check.
+    let docs = "[apps.docs]\nredirect_addresses = [\"https://a.example.com/\"]\n";
+    let check = "[apps.docs.front_check]\nhost = \"docs.example.com\"";
+    let was = applied(&nothing(), &format!("{docs}{check}"));
+    assert!(plan(&was, &wanted(docs)).tells.is_empty());
+    let mut none = wanted(docs);
+    none.apps[0].redirect_addresses.as_mut().unwrap().is.clear();
+    assert_eq!(plan(&was, &none).steps.len(), 1);
+}
+
+/// A new app that is public, off, or closed by a front check alone.
+#[test]
+fn a_new_app_is_as_the_file_says() {
+    let text = r#"
+[apps.phone]
+public = true
+enabled = false
+redirect_addresses = ["com.example.phone:/back"]
+access = ["ada@example.com"]
+[apps.pages.front_check]
+host = "pages.example.com"
+refuse_sent_headers = false
+"#;
+    let planned = plan(&nothing(), &wanted(text));
+    // It shows its secret to nobody.
+    assert!(planned.tells.without_secret.is_empty());
+    assert_eq!(planned.tells.without_access, ["pages"]);
+    assert_eq!(planned.tells.without_proxy_key, ["pages"]);
+    assert!(planned.tells.effects.is_empty(), "it is off");
+    let is = apply(&nothing(), &wanted(text));
+    let find = |name: &str| {
+        is.apps
+            .values()
+            .find(|one| one.row.name.name == name)
+            .unwrap()
+    };
+    let phone = find("phone").own.as_ref().unwrap();
+    assert!(phone.app.oidc.public && !phone.app.enabled && phone.secret.is_none());
+    let pages = find("pages").own.as_ref().unwrap();
+    assert_eq!(pages.secret, Some([0xee; 32]));
+    let check = pages.front_check.as_ref().unwrap();
+    assert_eq!(
+        (check.proxy_key, check.check.refuse_sent_headers),
+        ([0xee; 32], false)
+    );
+    assert!(pages.app.oidc.redirect_addresses.is_empty());
+    let back = "https://pages.example.com/_hallkeep/back";
+    assert_eq!(pages.app.oidc.front_check_address.as_deref(), Some(back));
+}
+
+/// How a mark is stored, and read again.
+#[test]
+fn a_mark_is_read_as_it_was_stored() {
+    let here = OrganizationId::new();
+    let marks = [
+        Mark::Organization,
+        Mark::Rules,
+        Mark::Role(Role::Owner),
+        Mark::Role(Role::Auditor),
+        Mark::Group(GroupId::new()),
+        Mark::App(AppId::new()),
+        Mark::FrontCheck(AppId::new()),
+        Mark::OpenedApp(AppId::new()),
+    ];
+    let mut kinds = BTreeSet::new();
+    for mark in marks {
+        let (kind, id) = mark.stored(here);
+        assert_eq!(Mark::read(&kind, id), Some(mark));
+        assert!(
+            kind.len() <= 40
+                && kind
+                    .bytes()
+                    .all(|one| one.is_ascii_lowercase() || one == b'_')
+        );
+        kinds.insert(kind);
+    }
+    assert_eq!(kinds.len(), marks.len());
+    assert_eq!(Mark::read("mail", here.as_uuid()), None);
+    assert_eq!(Mark::read("role_boss", here.as_uuid()), None);
+}
+
+/// Whether a plan takes something away is also whether an app can go on as before, and not only whether
+/// people can.
+#[test]
+fn what_an_app_can_do_no_more_counts_as_taken_away() {
+    let app = |settings: &str| {
+        format!("[apps.lamp]\nredirect_addresses = [\"https://a.example.com/\"]\n{settings}")
+    };
+    let check = "[apps.lamp.front_check]\nhost = \"lamp.example.com\"\n";
+    for (more, less) in [
+        (
+            "offline_access = true".to_owned(),
+            "offline_access = false".to_owned(),
+        ),
+        (
+            "logout_addresses = [\"https://a.example.com/bye\"]".to_owned(),
+            "logout_addresses = []".to_owned(),
+        ),
+        (
+            "groups_in_id_token = true".to_owned(),
+            "groups_in_id_token = false".to_owned(),
+        ),
+        (
+            "tell_sign_out_address = \"https://a.example.com/out\"".to_owned(),
+            "tell_sign_out_address = \"\"".to_owned(),
+        ),
+        (
+            "pkce_required = false".to_owned(),
+            "pkce_required = true".to_owned(),
+        ),
+        (
+            format!("{check}refuse_sent_headers = false"),
+            format!("{check}refuse_sent_headers = true"),
+        ),
+    ] {
+        let (more, less) = (app(&more), app(&less));
+        for (was, becomes, takes) in [(&more, &less, true), (&less, &more, false)] {
+            let tells = plan(&applied(&nothing(), was), &wanted(becomes)).tells;
+            assert_eq!(tells.changes.len(), 1, "{becomes}");
+            assert_eq!(tells.takes_away, takes, "{becomes}");
+        }
+    }
+    let two = app("").replace("com/\"]", "com/\", \"https://b.example.com/\"]");
+    let other = app("").replace("//a.", "//c.");
+    for (was, becomes, takes) in [
+        (&two, &app(""), true),
+        (&app(""), &two, false),
+        (&two, &other, true),
+    ] {
+        let tells = plan(&applied(&nothing(), was), &wanted(becomes)).tells;
+        assert_eq!(tells.takes_away, takes, "{becomes}");
+    }
+    // Another title takes nothing.
+    let title = plan(
+        &applied(&nothing(), &two),
+        &wanted(&format!("{two}title = \"New\"")),
+    );
+    assert!(!title.tells.takes_away);
+}
+
+/// It takes both settings to outlast signing out, so either can begin it.
+#[test]
+fn an_app_outlasts_signing_out_only_with_refresh_tokens() {
+    let app = |(offline, outlasts): (bool, bool)| {
+        format!(
+            "[apps.lamp]\ntitle = \"Lamp\"\nredirect_addresses = [\"https://a.example.com/\"]
+            offline_access = {offline}\noutlasts_sign_out = {outlasts}"
+        )
+    };
+    let all = [(false, false), (false, true), (true, false), (true, true)];
+    let new = all.map(|is| (None, is));
+    let changed = all
+        .into_iter()
+        .flat_map(|was| all.map(|is| (Some(was), is)));
+    for (was, is) in new.into_iter().chain(changed) {
+        let before = was.map_or(nothing(), |was| applied(&nothing(), &app(was)));
+        let said = plan(&before, &wanted(&app(is))).tells.outlasting;
+        let expected = match (was == Some((true, true)), is) {
+            (false, (true, true)) => Some(true),
+            (true, (true, false)) => Some(false),
+            _ => None,
+        };
+        let from_now_on: Vec<_> = said.iter().map(|one| one.from_now_on).collect();
+        assert_eq!(from_now_on, Vec::from_iter(expected), "{was:?} {is:?}");
+        assert!(
+            said.iter()
+                .all(|one| (&*one.name, &*one.title) == ("lamp", "Lamp"))
+        );
+    }
+    // One that is new and off is told once.
+    let off = format!("{}\nenabled = false", app((true, true)));
+    let said = plan(&nothing(), &wanted(&off)).tells.outlasting;
+    assert_eq!(said.len(), 1);
+}

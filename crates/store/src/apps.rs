@@ -7,10 +7,11 @@ use hallkeep_core::{
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
+use sqlx::types::Json;
 use time::OffsetDateTime;
 
 use crate::error::Result;
-use crate::manage::{id_and_name, listed, mention, missing, rows_of};
+use crate::manage::{each, id_and_name, listed, mention, missing, rows_of};
 use crate::scope::{InOrganization, Tx};
 use crate::tokens::Ended;
 
@@ -34,7 +35,7 @@ macro_rules! select_apps {
     };
 }
 
-fn read(row: &PgRow) -> Result<App> {
+pub(crate) fn read_app(row: &PgRow) -> Result<App> {
     Ok(App {
         id: AppId::from_uuid(row.try_get("id")?),
         name: row.try_get("name")?,
@@ -65,6 +66,18 @@ fn read(row: &PgRow) -> Result<App> {
     })
 }
 
+/// Reads `id`, `name`, `title`, `disabled_at`, `owner`, and `open`, which is whether the app is open to
+/// the organization that this is for.
+pub(crate) fn read_here(row: &PgRow, here: OrganizationId) -> Result<AppRow> {
+    let open: bool = row.try_get("open")?;
+    Ok(AppRow {
+        name: mention(row, ["id", "name", "title"], AppId::from_uuid)?,
+        owner: OrganizationId::from_uuid(row.try_get("owner")?),
+        disabled_at: row.try_get("disabled_at")?,
+        serves: open.then_some(here).into_iter().collect(),
+    })
+}
+
 impl Tx<InOrganization> {
     pub(crate) async fn apps(
         &mut self,
@@ -83,7 +96,13 @@ impl Tx<InOrganization> {
         .bind(search.map(|words| &words.0))
         .fetch_all(self.connection())
         .await?;
-        listed(rows, page.limit, read)
+        listed(rows, page.limit, read_app)
+    }
+
+    /// For [`read_app`].
+    pub(crate) async fn every_app(&mut self) -> Result<Vec<PgRow>> {
+        let rows = sqlx::query(select_apps!("ORDER BY a.id")).bind(self.organization());
+        Ok(rows.fetch_all(self.connection()).await?)
     }
 
     pub(crate) async fn app(&mut self, app: &Ref<AppId>) -> Result<App> {
@@ -94,7 +113,7 @@ impl Tx<InOrganization> {
             .bind(name)
             .fetch_optional(self.connection())
             .await?;
-        read(&row.ok_or(missing(Thing::App))?)
+        read_app(&row.ok_or(missing(Thing::App))?)
     }
 
     /// An app that the organization's people can be given access to: its own, or one of another
@@ -114,25 +133,13 @@ impl Tx<InOrganization> {
         .bind(name)
         .fetch_all(self.connection())
         .await?;
-        let mut rows = rows.iter().map(|row| self.read_here(row));
+        let here = OrganizationId::from_uuid(self.organization());
+        let mut rows = rows.iter().map(|row| read_here(row, here));
         let first = rows.next().ok_or(missing(Thing::App))??;
         if rows.next().is_some() && first.owner.as_uuid() != self.organization() {
             return Err(OrganizationFailure::SeveralApps.into());
         }
         Ok(first)
-    }
-
-    /// Reads `id`, `name`, `title`, `disabled_at`, `owner`, and `open`, which is whether the app is
-    /// open to this organization.
-    pub(crate) fn read_here(&self, row: &PgRow) -> Result<AppRow> {
-        let open: bool = row.try_get("open")?;
-        let here = OrganizationId::from_uuid(self.organization());
-        Ok(AppRow {
-            name: mention(row, ["id", "name", "title"], AppId::from_uuid)?,
-            owner: OrganizationId::from_uuid(row.try_get("owner")?),
-            disabled_at: row.try_get("disabled_at")?,
-            serves: open.then_some(here).into_iter().collect(),
-        })
     }
 
     /// The app, which nobody else can change until this transaction ends. `version` is the one that is
@@ -162,58 +169,75 @@ impl Tx<InOrganization> {
         Ok(app)
     }
 
-    /// With its connection, and open to the organization itself. The client id is the app's own.
-    pub(crate) async fn create_app(&mut self, id: AppId, new: &NewApp) -> Result<()> {
+    /// Each with its connection, and open to the organization itself. The client id is the app's own.
+    pub(crate) async fn create_apps(&mut self, new: &[(AppId, &NewApp)]) -> Result<()> {
+        let ids: Vec<_> = new.iter().map(|(id, _)| id.as_uuid()).collect();
+        let new: Vec<_> = new.iter().map(|(_, new)| *new).collect();
         sqlx::query(
             "INSERT INTO apps (organization_id, id, issuer_id, name, title, launch_address)
-            VALUES ($1, $2, (SELECT id FROM issuers ORDER BY id LIMIT 1), $3, $4, $5)",
+            SELECT $1, id, (SELECT id FROM issuers ORDER BY id LIMIT 1), name, title, launch_address
+            FROM unnest($2::uuid[], $3::text[], $4::text[], $5::text[])
+                AS new (id, name, title, launch_address)",
         )
         .bind(self.organization())
-        .bind(id.as_uuid())
-        .bind(&new.name)
-        .bind(&new.title)
-        .bind(&new.launch_address)
+        .bind(&ids)
+        .bind(each(&new, |new| new.name.clone()))
+        .bind(each(&new, |new| new.title.clone()))
+        .bind(each(&new, |new| new.launch_address.clone()))
         .execute(self.connection())
         .await?;
         sqlx::query(
             "INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
-            VALUES ($1, $2, $1)",
+            SELECT $1, unnest($2::uuid[]), $1",
         )
         .bind(self.organization())
-        .bind(id.as_uuid())
+        .bind(&ids)
         .execute(self.connection())
         .await?;
+        // A list of lists has to be even in Postgres, so each of these comes as JSON.
         sqlx::query(
             "INSERT INTO oidc_connections (organization_id, app_id, client_id, client_secret_hash,
                 pkce_required, redirect_addresses, logout_addresses, groups_in_id_token,
                 offline_access, outlasts_sign_out, tell_sign_out_address)
-            VALUES ($1, $2, $2::text, $3, $4, $5, $6, $7, $8, $9, $10)",
+            SELECT $1, id, id::text, secret, pkce,
+                ARRAY(SELECT jsonb_array_elements_text(redirect)),
+                ARRAY(SELECT jsonb_array_elements_text(logout)),
+                groups, offline, outlasts, tell
+            FROM unnest($2::uuid[], $3::bytea[], $4::bool[], $5::jsonb[], $6::jsonb[], $7::bool[],
+                    $8::bool[], $9::bool[], $10::text[])
+                AS new (id, secret, pkce, redirect, logout, groups, offline, outlasts, tell)",
         )
         .bind(self.organization())
-        .bind(id.as_uuid())
-        .bind(new.secret.as_ref().map(<[u8; 32]>::as_slice))
-        .bind(new.pkce_required)
-        .bind(&new.redirect_addresses)
-        .bind(&new.logout_addresses)
-        .bind(new.groups_in_id_token)
-        .bind(new.offline_access)
-        .bind(new.outlasts_sign_out)
-        .bind(&new.tell_sign_out_address)
+        .bind(&ids)
+        .bind(each(&new, |new| new.secret.map(Vec::from)))
+        .bind(each(&new, |new| new.pkce_required))
+        .bind(each(&new, |new| Json(new.redirect_addresses.clone())))
+        .bind(each(&new, |new| Json(new.logout_addresses.clone())))
+        .bind(each(&new, |new| new.groups_in_id_token))
+        .bind(each(&new, |new| new.offline_access))
+        .bind(each(&new, |new| new.outlasts_sign_out))
+        .bind(each(&new, |new| new.tell_sign_out_address.clone()))
         .execute(self.connection())
         .await?;
         Ok(())
     }
 
-    pub(crate) async fn save_app(&mut self, app: &App, now: OffsetDateTime) -> Result<()> {
+    /// The app as it becomes, of which only what differs from what it was is written.
+    pub(crate) async fn save_app(
+        &mut self,
+        was: &App,
+        app: &App,
+        now: OffsetDateTime,
+    ) -> Result<()> {
         // On its own, because an update that names it, changed or not, waits for whoever signs in.
-        let rename =
-            "UPDATE apps SET name = $3 WHERE organization_id = $1 AND id = $2 AND name <> $3";
-        sqlx::query(rename)
-            .bind(self.organization())
-            .bind(app.id.as_uuid())
-            .bind(&app.name)
-            .execute(self.connection())
-            .await?;
+        if app.name != was.name {
+            sqlx::query("UPDATE apps SET name = $3 WHERE organization_id = $1 AND id = $2")
+                .bind(self.organization())
+                .bind(app.id.as_uuid())
+                .bind(&app.name)
+                .execute(self.connection())
+                .await?;
+        }
         sqlx::query(
             "UPDATE apps SET title = $3, version = version + 1, launch_address = $6,
                 disabled_at = CASE WHEN $4 THEN NULL ELSE coalesce(disabled_at, $5) END
@@ -227,6 +251,9 @@ impl Tx<InOrganization> {
         .bind(&app.launch_address)
         .execute(self.connection())
         .await?;
+        if app.oidc == was.oidc {
+            return Ok(());
+        }
         sqlx::query(
             "UPDATE oidc_connections SET pkce_required = $3, redirect_addresses = $4,
                 logout_addresses = $5, groups_in_id_token = $6, offline_access = $7,
@@ -265,12 +292,12 @@ impl Tx<InOrganization> {
         Ok(())
     }
 
-    /// Everything that hangs on it goes too, but for the audit log.
-    pub(crate) async fn delete_app(&mut self, id: AppId) -> Result<Ended> {
-        let ended = self.tell_before_removal(id, None).await?;
-        sqlx::query("DELETE FROM apps WHERE organization_id = $1 AND id = $2")
+    /// Everything that hangs on them goes too, but for the audit log.
+    pub(crate) async fn delete_apps(&mut self, ids: &[AppId]) -> Result<Ended> {
+        let ended = self.tell_before_removal(ids, None).await?;
+        sqlx::query("DELETE FROM apps WHERE organization_id = $1 AND id = ANY ($2)")
             .bind(self.organization())
-            .bind(id.as_uuid())
+            .bind(each(ids, |id| id.as_uuid()))
             .execute(self.connection())
             .await?;
         Ok(ended)

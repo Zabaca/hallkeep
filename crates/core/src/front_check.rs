@@ -228,7 +228,7 @@ pub trait FrontChecks: Storage {
     /// [`Granted`]. It counts for the organization that they came through and for no other, and with it is
     /// kept how long they had been away.
     ///
-    /// `last_seen` is from [`There`](crate::There). Of many requests at once, also at several copies of
+    /// `last_seen` is from [`StillThere`](crate::StillThere). Of many requests at once, also at several copies of
     /// the program, one writes, and none waits: while something else holds the session, it is left to
     /// the next request. A few are written at once, so that most connections are left to who signs in, and
     /// nobody has a place among those while they wait behind other requests of their own.

@@ -350,7 +350,7 @@ async fn to_take_access_away_reads_nobody_else_whatever_postgres_believes() {
                     read.at_most([1000, 0, 0, 1000], &what).await;
                 }
                 let app = AppId::from_uuid(id(&fixture, "app", 1).await);
-                let _ = read.tx.tell_before_removal(app, None).await.unwrap();
+                let _ = read.tx.tell_before_removal(&[app], None).await.unwrap();
                 let what = format!("{case}, an app removed");
                 read.at_most([10, 0, 0, 0], &what).await;
             }

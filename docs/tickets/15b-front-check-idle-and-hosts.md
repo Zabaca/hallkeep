@@ -28,7 +28,7 @@ Built 2026-12-25. Whoever was away for longer than the rules allow signs in agai
 | Ticket | What it needs to know |
 |---|---|
 | Any that lets people on where each request is seen | Ask with `decide_while_there`, and note the person with `note_there` only after they were let through. `decide_again` stays for apps that renew on their own |
-| 16 | `oidc.redirect_addresses` holds what people wrote and never the front check's address, which is refused there. `front_check_address` is shown beside it and cannot be set. The list may be left out of a new app |
+| 16 | `oidc.redirect_addresses` holds what people wrote and never the front check's address, which is refused there. `front_check_address` is shown beside it and cannot be set. The list may be left out of a new app. A configuration file is held to the same: it had left the address out without a word, and says now that it does not belong there |
 | 22 | `oidc.front_check_address` and the note `no_redirect_address` have no place on the app's page yet, as the other addresses have none |
 | 45 | A host is kept for an organization in `kept_hosts`, and the trigger `refuse_kept_host` refuses it to the others. Proof by DNS can use the same |
 | 53, 54 | What happens while copies of the version before still run is in `docs/front-check/README.md`, "While Hallkeep is updated". There are no notes for operators on updating yet, where it belongs |

@@ -13,16 +13,68 @@ use uuid::Uuid;
 use crate::Store;
 use crate::error::{Error, Result};
 use crate::manage::{listed, rows_of};
-use crate::scope::{AsPerson, InOrganization, System, Tx};
+use crate::scope::{AsPerson, InOrganization, ROWS_AT_ONCE, System, Tx};
 
 impl Tx<InOrganization> {
+    /// What a plan does is written down all at once in the end, by [`Tx::write_entries`]: a trip to the
+    /// database for each took longer than a large plan may.
     pub async fn record(&mut self, actor: Actor, event: &Event) -> Result<()> {
+        if self.word.plan.is_some() {
+            self.entries.push((actor, event.clone()));
+            return Ok(());
+        }
         let entry = Entry {
             organization: Some(self.organization()),
             word: self.word,
             ..Entry::by(actor, event)
         };
         entry.write(self.connection()).await
+    }
+
+    /// Whoever saves a plan calls this first.
+    pub(crate) async fn write_entries(&mut self) -> Result<()> {
+        let entries = std::mem::take(&mut self.entries);
+        for some in entries.chunk_by(|(one, _), (next, _)| one == next) {
+            for some in some.chunks(ROWS_AT_ONCE) {
+                self.write_some(some).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Of one actor.
+    async fn write_some(&mut self, entries: &[(Actor, Event)]) -> Result<()> {
+        let Some((actor, first)) = entries.first() else {
+            return Ok(());
+        };
+        let of = Entry::by(*actor, first);
+        let ids: Vec<Uuid> = entries.iter().map(|_| Uuid::now_v7()).collect();
+        let entries = entries.iter().map(|(_, event)| stored(event));
+        let (kinds, details): (Vec<String>, Vec<Value>) =
+            entries.collect::<Result<Vec<_>>>()?.into_iter().unzip();
+        let word = self.word;
+        sqlx::query(
+            "INSERT INTO audit_log
+                (id, organization_id, actor, actor_id, actor_name, kind, details,
+                    key_id, plan_id, approval_id)
+            SELECT e.id, $1, $2, $3, coalesce(
+                (SELECT name FROM memberships WHERE organization_id = $1 AND id = $3),
+                (SELECT name FROM agents WHERE organization_id = $1 AND id = $3)
+            ), e.kind, e.details, $7, $8, $9
+            FROM unnest($4::uuid[], $5::text[], $6::jsonb[]) AS e (id, kind, details)",
+        )
+        .bind(self.organization())
+        .bind(of.actor)
+        .bind(of.actor_id)
+        .bind(ids)
+        .bind(kinds)
+        .bind(details)
+        .bind(word.key.map(KeyId::as_uuid))
+        .bind(word.plan.map(PlanId::as_uuid))
+        .bind(word.approval.map(ApprovalId::as_uuid))
+        .execute(self.connection())
+        .await?;
+        Ok(())
     }
 
     /// Something that Hallkeep did by itself. `reference` is what the program's own log has for it.
@@ -600,6 +652,10 @@ mod tests {
                 tx.word.plan = Some(plan);
                 tx.word.approval = Some(approval);
                 tx.record(by.actor(), event).await?;
+                for _ in 0..2 {
+                    tx.record(Actor::System, event).await?;
+                }
+                tx.write_entries().await?;
                 Ok((tx, ()))
             }
         });
@@ -610,15 +666,21 @@ mod tests {
         };
         let page = Page {
             after: None,
-            limit: 1,
+            limit: 9,
         };
         let entries = store.entries(&by, &filter, page).await.unwrap().items;
+        // Each by whoever did it, although a plan writes them together.
+        let actors: Vec<_> = entries
+            .iter()
+            .map(|entry| entry.actor.kind.as_str())
+            .collect();
+        assert_eq!(actors, ["system", "system", "agent"]);
         let word = Word {
             key: Some(key),
             plan: Some(plan),
             approval: Some(approval),
         };
-        assert_eq!(entries[0].word, word);
+        assert!(entries.iter().all(|entry| entry.word == word));
     }
 
     #[tokio::test]

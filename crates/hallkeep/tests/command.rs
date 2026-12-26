@@ -16,6 +16,8 @@ use hallkeep_keys::{RandomToken, TokenKind};
 use serde_json::Value;
 use support::{ISSUER, Server, command};
 use tempfile::TempDir;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 
 /// Whoever types: a home folder of their own, and what they have set.
 struct Someone {
@@ -491,6 +493,192 @@ fn no_server_keeps_the_command_reading() {
     }
 }
 
+/// The program itself, with one thread that answers. If that one read the file, nobody else would be
+/// answered from the last byte of it to its answer. So this counts who is, and compares no times.
+#[tokio::test]
+async fn others_are_answered_while_a_file_is_read() {
+    let mut server = Server::start().await;
+    server.set_up().await;
+    let key = owner_key(&server);
+    server.stop();
+    server.threads = Some(1);
+    server.start_again();
+
+    let me = reqwest::Client::new().get(format!("{}/api/v1/me", server.base));
+    let me = me.bearer_auth(&key).send().await.unwrap();
+    let me: Value = me.json().await.unwrap();
+    let id = me["organizations"][0]["id"].as_str().unwrap();
+    let apps =
+        (0..12_000).map(|app| format!("[apps.a{app}.front_check]\nhost = \"a{app}.a.example\"\n"));
+    let text = format!("{}[elsewhere]\n", apps.collect::<String>());
+    let body = serde_json::json!({ "file": "a.toml", "text": text }).to_string();
+    let (most, last) = body.split_at(body.len() - 1);
+    let address = server.base.trim_start_matches("http://");
+    let head = format!(
+        "POST /api/v1/organizations/{id}/plans HTTP/1.1\r\nhost: {address}\r\nauthorization: Bearer {key}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        body.len()
+    );
+    let mut plans = TcpStream::connect(address).await.unwrap();
+    plans.write_all(head.as_bytes()).await.unwrap();
+    plans.write_all(most.as_bytes()).await.unwrap();
+    let mut browser = server.browser();
+    // By then it has all but the last of it, and knows who asks.
+    for _ in 0..20 {
+        assert_eq!(browser.get("/sign-in").await.status, 200);
+    }
+    plans.write_all(last.as_bytes()).await.unwrap();
+    let answer = tokio::spawn(async move {
+        let mut answer = String::new();
+        plans.read_to_string(&mut answer).await.unwrap();
+        answer
+    });
+    let mut answered = 0;
+    while !answer.is_finished() {
+        assert_eq!(browser.get("/sign-in").await.status, 200);
+        answered += 1;
+    }
+    let answer = answer.await.unwrap();
+    println!("{answered} were answered before the file");
+    assert!(answer.contains("\"code\":\"file_wrong\""), "{answer}");
+    // One is on its way already when the file is whole, and one when its answer is.
+    assert!(answered > 10, "only {answered} were answered meanwhile");
+}
+
+/// Refusal: more files of one caller at once than wait in their line. What they send is large, and JSON
+/// takes many times that, so whoever is not in the line is told before any of it is read.
+#[tokio::test]
+async fn files_are_taken_from_a_few_at_a_time() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let key = owner_key(&server);
+    let me = reqwest::Client::new().get(format!("{}/api/v1/me", server.base));
+    let me = me.bearer_auth(&key).send().await.unwrap();
+    let me: Value = me.json().await.unwrap();
+    let id = me["organizations"][0]["id"].as_str().unwrap();
+    let address = server.base.trim_start_matches("http://");
+    // None of them sends what it said it would.
+    let begun = format!(
+        "POST /api/v1/organizations/{id}/plans HTTP/1.1\r\nhost: {address}\r\nauthorization: Bearer {key}\r\ncontent-type: application/json\r\ncontent-length: 3000000\r\n\r\n{{"
+    );
+    let mut answers = tokio::task::JoinSet::new();
+    for _ in 0..6 {
+        let mut one = TcpStream::connect(address).await.unwrap();
+        one.write_all(begun.as_bytes()).await.unwrap();
+        answers.spawn(async move {
+            let mut answer = [0; 4096];
+            let long = one.read(&mut answer).await.unwrap();
+            String::from_utf8_lossy(&answer[..long]).into_owned()
+        });
+    }
+    // The other five wait to be read on, and are told only after a while that they took too long.
+    let answer = answers.join_next().await.unwrap().unwrap();
+    assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
+    assert!(answer.contains("plans_busy"), "{answer}");
+
+    // A key that was stolen can do this, and the same agent's new one is not held up by it.
+    let ask = |path: &str, key: &str, body: Value| {
+        let url = format!("{}/api/v1/organizations/{id}/{path}", server.base);
+        let ask = reqwest::Client::new().post(url).bearer_auth(key);
+        ask.json(&body).send()
+    };
+    let new = serde_json::json!({ "agent": "owner" });
+    let new: Value = ask("keys", &key, new).await.unwrap().json().await.unwrap();
+    let new = new["secret"].as_str().unwrap_or_else(|| panic!("{new}"));
+    let file = serde_json::json!({ "file": "a.toml", "text": "" });
+    let made = ask("plans", new, file).await.unwrap();
+    assert_eq!(made.status(), 200, "{}", made.text().await.unwrap());
+}
+
+/// The same for what a plan does, when it is made and when it is applied. One more person in a group
+/// that has every app: that is one step, and all who can open each app are looked at for it.
+#[tokio::test]
+async fn others_are_answered_while_a_plan_is_worked_out() {
+    let mut server = Server::start().await;
+    server.set_up().await;
+    let key = owner_key(&server);
+    let people = "WITH new AS (INSERT INTO people (id, name)
+            SELECT gen_random_uuid(), 'Person ' || n FROM generate_series(1, 1500) n RETURNING id, name)
+        INSERT INTO memberships (id, organization_id, person_id, name, address)
+        SELECT gen_random_uuid(), (SELECT id FROM organizations), id, name,
+            replace(name, 'Person ', 'p') || '@example.com' FROM new;
+        INSERT INTO groups (id, organization_id, name, title)
+        SELECT gen_random_uuid(), (SELECT id FROM organizations), 'g' || n, 'Group'
+            FROM generate_series(0, 19) n;
+        INSERT INTO group_members (organization_id, group_id, membership_id)
+        SELECT g.organization_id, g.id, m.id FROM groups g, memberships m
+            WHERE m.address <> 'p1500@example.com'";
+    server.database.run(people).await;
+    let list = |all: Vec<String>| format!("[{}]", all.join(", "));
+    let access = list((0..20).map(|n| format!("\"g{n}\"")).collect());
+    // The optimized program does the same in a tenth of the time, or less.
+    let count = if cfg!(debug_assertions) { 30 } else { 300 };
+    let apps = (0..count).map(|n| {
+        format!(
+            "[apps.a{n}]\nredirect_addresses = [\"https://a.example.com/\"]\naccess = {access}\n"
+        )
+    });
+    let text = apps.collect::<String>();
+
+    // The server waits for connections that are kept when it stops.
+    let client = reqwest::Client::builder().pool_max_idle_per_host(0);
+    let client = client.build().unwrap();
+    let me = client.get(format!("{}/api/v1/me", server.base));
+    let me = me.bearer_auth(&key).send().await.unwrap();
+    let me: Value = me.json().await.unwrap();
+    let id = me["organizations"][0]["id"].as_str().unwrap().to_owned();
+    let ask = |base: &str, path: &str, body: Value| {
+        let ask = client.post(format!("{base}/api/v1/organizations/{id}/plans{path}"));
+        ask.bearer_auth(&key).json(&body).send()
+    };
+    let file = |text: &str| serde_json::json!({ "file": "a.toml", "text": text });
+    let apply = |plan: &Value| format!("/{}/apply", plan["id"].as_str().unwrap());
+    let plan: Value = ask(&server.base, "", file(&text))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let done = ask(&server.base, &apply(&plan), serde_json::json!({}))
+        .await
+        .unwrap();
+    assert_eq!(done.status(), 200, "{}", done.text().await.unwrap());
+    server.stop();
+    server.threads = Some(1);
+    server.start_again();
+    let mut browser = server.browser();
+    // Everything about these two is the same, but for how much there is to work out.
+    let title = "[groups.g0]\ntitle = \"First\"\n";
+    let one_more = "[groups.g0]\nmembers = [\"p1500@example.com\"]\n";
+    let mut answered = Vec::new();
+    for text in [title, one_more] {
+        let mut plan = Value::Null;
+        for what in ["made", "applied"] {
+            let (path, body) = match what {
+                "made" => (String::new(), file(text)),
+                _ => (apply(&plan), serde_json::json!({})),
+            };
+            let answer = tokio::spawn(ask(&server.base, &path, body));
+            let mut count = 0;
+            while !answer.is_finished() {
+                assert_eq!(browser.get("/sign-in").await.status, 200);
+                count += 1;
+            }
+            let answer = answer.await.unwrap().unwrap();
+            assert_eq!(answer.status(), 200);
+            plan = answer.json().await.unwrap();
+            println!("{count} were answered before the plan was {what}");
+            answered.push(count);
+        }
+        let effects = plan["effects"].as_array().unwrap().len();
+        assert_eq!(effects, if text == title { 0 } else { count });
+    }
+    let [little_made, little_applied, much_made, much_applied] = answered[..] else {
+        panic!("{answered:?}");
+    };
+    assert!(much_made > 2 * little_made, "made: {answered:?}");
+    assert!(much_applied > 2 * little_applied, "applied: {answered:?}");
+}
+
 /// Nothing is advised that the command does not take.
 #[test]
 fn a_change_whose_answer_is_lost_says_how_to_go_on() {
@@ -507,6 +695,55 @@ fn a_change_whose_answer_is_lost_says_how_to_go_on() {
     assert!(lost("group add staff").contains("--idempotency-key from the start"));
     let said = lost("group add staff --idempotency-key first");
     assert!(said.contains("with the same --idempotency-key"));
+}
+
+/// A program that reads only the one object has to learn that something was done.
+#[test]
+fn a_command_that_fails_after_a_change_says_what_was_done() {
+    let (address, _heard) = answers_with(|request| {
+        let json = "content-type: application/json\r\nhallkeep-warning: A file sets this.";
+        let whole = answer("200 OK", json, "{\"organizations\": [{\"id\": \"a\"}]}");
+        if request.starts_with("GET") {
+            return whole;
+        }
+        // It breaks off in the middle.
+        whole.split_at(whole.len() - 9).0.to_owned()
+    });
+    let someone = Someone::with(&address, "hk_key_hunter2");
+    let heard = someone.types("group remove staff --json");
+    assert_eq!((heard.exit, heard.out.as_str()), (1, ""));
+    let said: Value = serde_json::from_str(&heard.err).unwrap();
+    let done = serde_json::json!([
+        { "method": "DELETE", "path": "/api/v1/organizations/a/groups/staff" }
+    ]);
+    assert_eq!(
+        (&said["code"], &said["done"]),
+        (&"answer_lost".into(), &done)
+    );
+    assert_eq!(said["warning"], "A file sets this.");
+    let detail = said["detail"].as_str().unwrap();
+    assert!(detail.starts_with("This was done"), "{detail}");
+    let said = someone.types("group remove staff").bad(1, "answer_lost");
+    assert!(said.contains("This was done"), "{said}");
+
+    // Nothing was done by a question, nor by a change that was refused.
+    for (method, line) in [
+        ("GET", "app list --json"),
+        ("DELETE", "group remove staff --json"),
+    ] {
+        let (address, _heard) = answers_with(move |request| {
+            let json = "content-type: application/json";
+            if request.starts_with(method) && !request.contains("/me ") {
+                let no = "{\"code\": \"name_taken\", \"detail\": \"No.\", \"fix\": \"\"}";
+                return answer("409 Conflict", json, no);
+            }
+            answer("200 OK", json, "{\"organizations\": [{\"id\": \"a\"}]}")
+        });
+        let someone = Someone::with(&address, "hk_key_hunter2");
+        let heard = someone.types(line);
+        let said: Value = serde_json::from_str(&heard.err).unwrap();
+        assert_eq!((heard.exit, said.get("done")), (6, None), "{said}");
+    }
 }
 
 #[test]
@@ -1002,4 +1239,184 @@ async fn a_key_follows_its_maker_and_the_command_says_so() {
     server.database.run(gone).await;
     let refused = nightly.types("group list").bad(3, "key_maker_gone");
     assert!(refused.contains("Someone else"), "{refused}");
+}
+
+/// The whole of ticket 16 with the command alone, from a folder with one file in it.
+#[tokio::test]
+async fn an_organization_is_set_up_from_a_file_with_the_command_alone() {
+    let server = Server::start().await;
+    server.set_up().await;
+    let key = owner_key(&server);
+    let mut agent = Someone::with(&server.base, &key);
+    let file = agent.home.path().join("hallkeep.toml");
+    let path = file.display().to_string();
+    let write = |text: &str| std::fs::write(&file, text).unwrap();
+
+    // Without a server or a key.
+    let nobody = Someone::new();
+    let secret = nobody.types("new-secret app").good().trim().to_owned();
+    let for_proxy = nobody.types("new-secret proxy").good().trim().to_owned();
+    assert!(secret.starts_with("hk_app_") && for_proxy.starts_with("hk_proxy_"));
+    nobody.types("check --example").good();
+    let schema = nobody.types("check --schema").json();
+    assert_eq!(schema["type"], "object");
+    write(
+        "[apps.wiki]\ntitel = \"Wiki\"\nredirect_addresses = \"https://wiki.example.com/back\"\n",
+    );
+    let said = nobody.types(&format!("check {path}")).bad(7, "file_wrong");
+    for part in [
+        ":2:1: apps.wiki.titel",
+        "You probably meant \"title\"",
+        ":3:22: ",
+    ] {
+        assert!(said.contains(part), "{part}\n{said}");
+    }
+
+    write(
+        "[rules]
+idle_minutes = 60
+
+[groups.office]
+title = \"Office\"
+members = [\"robin@example.com\"]
+
+[apps.wiki]
+title = \"Wiki\"
+redirect_addresses = [\"https://wiki.example.com/back\"]
+secret = { variable = \"WIKI_SECRET\" }
+access = [\"office\"]
+
+[apps.status]
+title = \"Status\"
+access = [\"office\"]
+
+[apps.status.front_check]
+host = \"status.example.com\"
+proxy_key = { file = \"proxy.key\" }
+",
+    );
+    let said = nobody.types(&format!("check {path}")).good();
+    assert!(said.contains("the variable WIKI_SECRET") && said.contains("the file proxy.key"));
+    // The plan is not even asked for before every secret is there.
+    let said = agent.types(&format!("plan {path}"));
+    let said = said.bad(7, "file_wrong");
+    assert!(said.contains(":11:10: ") && said.contains("[secret_not_there]"));
+    std::fs::write(
+        agent.home.path().join("proxy.key"),
+        format!("{for_proxy}\n"),
+    )
+    .unwrap();
+    agent.set.push(("WIKI_SECRET", secret.clone()));
+
+    let said = agent.types(&format!("plan {path}")).good();
+    for part in [
+        "Nothing was changed yet.",
+        "+ Add the app \"Wiki\" (wiki)",
+        "idle_minutes becomes \"60\"",
+        "1 person gains \"Wiki\" (wiki): \"Robin Vega\" <robin@example.com>.",
+        "To do just this, until ",
+    ] {
+        assert!(said.contains(part), "{part}\n{said}");
+    }
+    let id = said.trim().rsplit(' ').next().unwrap().to_owned();
+    let nothing = agent.types("app list --json").json();
+    assert_eq!(nothing["items"], serde_json::json!([]));
+    let done = agent.types(&format!("apply {id}")).good();
+    assert!(done.starts_with("Applied."), "{done}");
+    let wiki = agent.types("app show wiki --json").json();
+    let client = wiki["settings"]["client_id"].as_str().unwrap();
+    assert!(
+        done.contains(&format!("wiki  client id {client}")),
+        "{done}"
+    );
+    assert!(!done.contains("status  client id"), "{done}");
+    for show in ["app show wiki", "group show office"] {
+        let shown = agent.types(show).good();
+        let line = shown.lines().find(|line| line.contains("Set by the file"));
+        assert!(
+            line.is_some_and(|line| line.ends_with("hallkeep.toml")),
+            "{shown}"
+        );
+    }
+    agent.types(&format!("apply {id}")).bad(6, "plan_applied");
+    let again = agent.types(&format!("plan {path}")).good();
+    assert!(again.contains("There is nothing to change."), "{again}");
+    let log = agent.types("audit").good();
+    assert!(log.contains("owner applied a plan from the file hallkeep.toml."));
+
+    // Changed beside the file: it works, warns on standard error alone, and the next plan has it.
+    let heard = agent.types("group change office --title Bureau");
+    assert_eq!(heard.exit, 0);
+    assert!(heard.out.contains("Bureau") && !heard.out.contains("sets this"));
+    assert!(
+        heard
+            .err
+            .contains("The configuration file \"hallkeep.toml\" sets this.")
+    );
+    // A program has it in the one object that it reads.
+    let heard = agent.types("group change office --title Bureau --json");
+    let warning = heard.json()["warning"].as_str().unwrap().to_owned();
+    assert!(warning.contains("hallkeep.toml"), "{warning}");
+    let said = agent.types(&format!("plan {path}")).good();
+    assert!(said.contains("title becomes \"Office\" and was \"Bureau\""));
+
+    // Taken out of the file, it stays until whoever plans says that it goes.
+    write("[groups.office]\ntitle = \"Bureau\"\n");
+    let said = agent.types(&format!("plan {path}")).good();
+    assert!(said.contains("Not done without --allow-remove:"), "{said}");
+    assert!(said.contains("again with \"--allow-remove\""), "{said}");
+    let id = said.trim().rsplit(' ').next().unwrap().to_owned();
+    let done = agent.types(&format!("apply {id}")).good();
+    assert!(done.contains("Not done without --allow-remove:"), "{done}");
+    let plan = agent.types(&format!("plan {path} --allow-remove --json"));
+    let plan = plan.json();
+    assert_eq!(plan["takes_away"], true);
+    // What changed in between makes it worth nothing.
+    agent.types("app change wiki --title Handbook");
+    let id = plan["id"].as_str().unwrap();
+    let said = agent.types(&format!("apply {id}")).bad(6, "plan_outdated");
+    assert!(said.contains("apps.wiki"), "{said}");
+
+    // Exported to a file, and never over one that is there.
+    let whole = agent.home.path().join("whole.toml");
+    let whole = whole.display().to_string();
+    let said = agent.types(&format!("export {whole}")).good();
+    assert!(said.contains("--takes-over hallkeep.toml"), "{said}");
+    agent
+        .types(&format!("export {whole}"))
+        .bad(7, "file_not_made");
+    let said = agent.types(&format!("plan {whole} --takes-over hallkeep.toml"));
+    let said = said.good();
+    for part in [
+        "There is nothing to change.",
+        "that the file \"hallkeep.toml\" set before",
+        "apply it all the same",
+    ] {
+        assert!(said.contains(part), "{part}\n{said}");
+    }
+
+    // A log for less time than now is asked for and not there, so nothing says that it is.
+    let shorter = agent.home.path().join("shorter.toml");
+    std::fs::write(&shorter, "[organization]\naudit_kept_days = 60\n").unwrap();
+    let shorter = format!("plan {} --takes-over hallkeep.toml", shorter.display());
+    let said = agent.types(&shorter).good();
+    for part in [
+        "The organization is not as shorter.toml says, and this plan changes nothing.",
+        "Not done without --allow-remove:",
+        "To shorten it, make the plan again with \"--allow-remove\".",
+    ] {
+        assert!(said.contains(part), "{part}\n{said}");
+    }
+    let printed = agent.types("export").good();
+    let written = std::fs::read_to_string(&whole).unwrap();
+    assert_eq!(printed.trim(), written.trim());
+
+    // No secret in what was said, kept or logged.
+    let logged = server.logged().await;
+    let kept = "SELECT string_agg(row_to_json(p)::text, '') FROM plans p";
+    let kept = server.database.value(kept).await;
+    for text in [&log, &written, &done, &logged, &kept] {
+        assert!(!text.contains(&secret) && !text.contains(&for_proxy));
+        assert!(!text.contains(&key));
+    }
 }

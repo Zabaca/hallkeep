@@ -361,7 +361,7 @@ pub async fn decide_again<S: AccessStorage>(
 /// Someone may go on in an app, and has just asked it for something.
 #[derive(Debug)]
 #[must_use]
-pub struct There {
+pub struct StillThere {
     pub granted: Granted,
     /// When they were last seen, as far as the organization they came through is concerned, once that is
     /// so long ago that it is to be noted anew.
@@ -380,7 +380,7 @@ pub async fn decide_while_there<S: AccessStorage>(
     person: PersonId,
     app_session: AppSessionId,
     now: OffsetDateTime,
-) -> Result<Result<There, Refused>, S::Error> {
+) -> Result<Result<StillThere, Refused>, S::Error> {
     let rows = storage.there_rows(person, app_session).await?;
     Ok(judge_while_there(person, rows, now))
 }
@@ -631,13 +631,13 @@ fn judge_while_there(
     person: PersonId,
     rows: ThereRows,
     now: OffsetDateTime,
-) -> Result<There, Refused> {
+) -> Result<StillThere, Refused> {
     let session = session_of(rows.session, now)?;
     let (signed_in, app, member) = signed_in_at(rows.again)?;
     let rules = &member.organization.rules;
     member.proofs(&session, now)?;
     let proofs = member.asks(signed_in.proofs_for(rules, now))?;
-    Ok(There {
+    Ok(StillThere {
         last_seen: session.to_be_noted_for(member.row.organization, rules, now),
         granted: member.granted(app, person, signed_in.session, proofs),
     })

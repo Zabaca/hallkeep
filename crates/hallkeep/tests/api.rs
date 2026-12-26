@@ -389,7 +389,8 @@ async fn no_route_reaches_another_organization() {
             assert!(console, "{place}: {}", said.text);
         } else {
             let said = said.good().to_string();
-            for id in ids_a.values() {
+            // A role inside Hallkeep has a name, which is the same everywhere.
+            for id in ids_a.values().filter(|id| id.len() == 36) {
                 assert!(!said.contains(id), "{place}: {said}");
             }
         }
@@ -515,7 +516,8 @@ async fn no_route_does_what_the_callers_role_does_not_allow() {
             );
         }
         let said = api.ask(&route.method, &asked, &auditor).await;
-        if route.method == Method::GET {
+        // A plan is a question too, though it is sent with a file.
+        if route.method == Method::GET || route.id == "make_plan" {
             said.good();
         } else {
             assert_eq!(
@@ -747,7 +749,7 @@ async fn what_is_sent_wrong_is_refused_in_words_and_changes_nothing() {
         }
         let request = api.request(method, &good.path, &admin).body("name=a");
         assert_eq!(api.send(request).await.problem(), "content_type_wrong");
-        let long = format!("{{\"name\":\"{}\"}}", "a".repeat(64 * 1024));
+        let long = format!("{{\"name\":\"{}\"}}", "a".repeat(route.longest));
         let request = api.request(method, &good.path, &admin);
         let request = request
             .header("content-type", "application/json")
@@ -1052,6 +1054,24 @@ fn found(schema: &Value, all: &Value) -> Value {
     schema.clone()
 }
 
+/// The fields of all the schemas that this one is made of, and of those that they are made of.
+fn whole(schema: &Value, all: &Value) -> Value {
+    let schema = found(schema, all);
+    let Some(parts) = schema["allOf"].as_array() else {
+        return schema;
+    };
+    let mut whole = json!({ "type": "object", "properties": {}, "required": [] });
+    for part in parts.iter().map(|part| self::whole(part, all)) {
+        let fields = part["properties"].as_object().unwrap().clone();
+        whole["properties"].as_object_mut().unwrap().extend(fields);
+        if let Some(required) = part["required"].as_array() {
+            let known = whole["required"].as_array_mut().unwrap();
+            known.extend(required.clone());
+        }
+    }
+    whole
+}
+
 /// Whether a value is what the schema says. Says where it is not.
 fn fits(value: &Value, schema: &Value, all: &Value, at: &str) -> Result<(), String> {
     if let Some(name) = schema["$ref"].as_str() {
@@ -1069,19 +1089,8 @@ fn fits(value: &Value, schema: &Value, all: &Value, at: &str) -> Result<(), Stri
             Ok(())
         };
     }
-    if let Some(parts) = schema["allOf"].as_array() {
-        let mut whole = json!({ "type": "object", "properties": {}, "required": [] });
-        for part in parts.iter().map(|part| found(part, all)) {
-            let fields = part["properties"].as_object().unwrap().clone();
-            whole["properties"].as_object_mut().unwrap().extend(fields);
-            if let Some(required) = part["required"].as_array() {
-                whole["required"]
-                    .as_array_mut()
-                    .unwrap()
-                    .extend(required.clone());
-            }
-        }
-        return fits(value, &whole, all, at);
+    if schema["allOf"].is_array() {
+        return fits(value, &whole(schema, all), all, at);
     }
     let types = match &schema["type"] {
         Value::Array(types) => types.clone(),

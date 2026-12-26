@@ -30,7 +30,7 @@ pub async fn free(
     to: Option<To<'_>>,
 ) -> Result<String, String> {
     let url = database.alone().map_err(|faults| faults.to_string())?;
-    let host = hallkeep_api::host_of(typed).ok_or_else(|| {
+    let host = hallkeep_config::values::host_of(typed).ok_or_else(|| {
         format!(
             "{typed:?} is no host. Give it as people open the app, such as wiki.example.com. [value_wrong]"
         )

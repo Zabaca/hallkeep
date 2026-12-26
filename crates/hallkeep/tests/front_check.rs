@@ -1519,8 +1519,13 @@ async fn no_answer_waits_until_it_is_noted_that_someone_is_there() {
     let wiki = Arc::new(Api::of(&server).guard("wiki").await);
     let cookie = wiki.signed_in(&server, &mut here).await;
     go_away(&server, "10 minutes").await;
+    let seen = server.database.value(SEEN).await;
+    // Until the test lets go of it, or for half a minute. An answer that waits is not there by then.
     let held = server.database.run(
-        "BEGIN; LOCK TABLE sessions, session_presence IN SHARE MODE; SELECT pg_sleep(3); COMMIT",
+        "BEGIN; LOCK TABLE sessions, session_presence IN SHARE MODE;
+        DO $$ BEGIN FOR _ IN 1..1500 LOOP
+            EXIT WHEN to_regclass('public.let_go') IS NOT NULL;
+            PERFORM pg_sleep(0.02); END LOOP; END $$; COMMIT",
     );
     let asked = async {
         until_locked(&server, "sessions", "l.granted AND l.mode = 'ShareLock'").await;
@@ -1530,14 +1535,13 @@ async fn no_answer_waits_until_it_is_noted_that_someone_is_there() {
             all.spawn(async move { wiki.status_at(&base, &cookie).await });
         }
         assert_eq!(all.join_all().await, [200; 100]);
-        until_locked(&server, "session_presence", "NOT l.granted").await;
         server.database.run("DELETE FROM access").await;
         assert_eq!(wiki.status(&server, &cookie).await, 403);
         // All of that was while it could not be noted.
-        until_locked(&server, "session_presence", "NOT l.granted").await;
+        assert_eq!(server.database.value(SEEN).await, seen);
+        server.database.run("CREATE TABLE public.let_go ()").await;
     };
     tokio::join!(held, asked);
-    until_noted(&server, "northwind-dental").await;
 }
 
 /// They seem to have been away for longer than they were, and get on with their work.
@@ -1645,7 +1649,8 @@ async fn a_thousand_requests_in_a_minute_are_one_write_over_two_copies() {
 async fn until_locked(server: &Server, table: &str, how: &str) {
     let count = format!(
         "SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
-        WHERE c.relname = '{table}' AND {how}"
+        JOIN pg_database d ON d.oid = l.database
+        WHERE d.datname = current_database() AND c.relname = '{table}' AND {how}"
     );
     for _ in 0..1000 {
         if server.database.value(&count).await != "0" {
