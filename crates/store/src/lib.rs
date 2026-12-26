@@ -100,6 +100,9 @@ pub struct Store {
     asked_by: Option<AppId>,
     /// A person's yes to the one change that this copy of it is for.
     yes: Option<Arc<Yes>>,
+    /// The turn that a request has among those of people, if it keeps it: see
+    /// [`Connections::in_one_turn`](hallkeep_core::Connections::in_one_turn).
+    kept: Option<turns::Kept>,
     memory: Arc<tries::Memory>,
     pages: Arc<Pages>,
     /// How many transactions were begun.
