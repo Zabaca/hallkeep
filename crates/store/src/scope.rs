@@ -55,6 +55,12 @@ impl Limits {
         lock: Duration::from_secs(1),
         statement: Duration::from_secs(1),
     };
+    /// See [`crate::testing::patient`].
+    #[cfg(test)]
+    pub const PATIENT: Self = Self {
+        lock: Duration::from_secs(60),
+        statement: Duration::from_secs(60),
+    };
 }
 
 /// How long a plan goes on while someone waits for it who takes something away...

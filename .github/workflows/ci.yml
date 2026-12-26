@@ -70,17 +70,18 @@ jobs:
           if-no-files-found: ignore
 
   mutants:
-    # Not for a draft: they take many machines for up to an hour each.
+    # Not for a draft: they take many machines for up to two hours each.
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
-    # The same share takes 26 minutes on one machine and more than 100 on another. One that is cut off
-    # has to be judged all over again.
+    # A share takes 14 to 114 minutes: all tests run on each mutant that survives. One that is cut off has
+    # to be judged all over again.
     timeout-minutes: 200
     strategy:
       # One run names every survivor.
       fail-fast: false
-      # GitHub gives the owner twenty machines at once, for all repositories together.
-      max-parallel: 10
+      # GitHub gives the owner twenty machines at once, for all repositories together. So two of these
+      # runs leave some for the other checks.
+      max-parallel: 8
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     services:

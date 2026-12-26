@@ -4,7 +4,8 @@
 {% block more %}{% if signed_out %}<p class="lede" role="status">You are signed out of Hallkeep. An app you opened may keep you signed in until you sign out there too.</p>{% endif %}{% endblock %}
 {% block note %}Not expecting this page? Close it.{% if let Some(app) = app %} Nothing has been sent to {{ app }}.{% endif %}{% endblock %}
 {% block answer %}
-<form data-passkey="use" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/sign-in" data-form="{{ frame.form }}">
+<form method="post" action="{{ frame.issuer }}/sign-in" data-passkey="use" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/sign-in" data-form="{{ frame.form }}">
+<input type="hidden" name="form" value="{{ frame.form }}">
 {% if let Some(request) = request %}<input type="hidden" name="request" value="{{ request }}">{% endif %}
 {% if let Some(through) = through %}<input type="hidden" name="through" value="{{ through }}">{% endif %}
 {% include "trouble.html" %}
