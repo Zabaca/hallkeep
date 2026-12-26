@@ -45,7 +45,7 @@ Built 2026-12-25. Whoever was away for longer than the rules allow signs in agai
 | What the store takes to answer one request, asked in turns in one process: before this ticket, with the one question more that the time away needs, and as it is now (medians of 1,500, two runs, load 20 to 35) | One at a time 5.1 and 5.4 ms, then 5.4 and 5.7, now 5.0 and 5.3. Four at once 9.6 and 9.0 ms, then 10.2 and 9.6, now 9.2 and 8.8 |
 | A script that puts the front check back on a host without a pause, while the host is freed for another organization, ten times | It never had it again |
 
-The four real proxies pass their 40 tests with this. The test for one write and the ones for the idle limit were broken by hand, and failed.
+The four real proxies pass their 40 tests with this. The test for one write and the ones for the idle limit were broken by hand, and failed. Of 148 mutants two survived, both at the edge of who loses a note when there is no room. A test holds that now.
 
 **Decided here**
 

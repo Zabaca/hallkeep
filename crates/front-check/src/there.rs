@@ -234,6 +234,31 @@ mod tests {
         slow.until_done(101).await;
     }
 
+    /// Whoever would have as many as the one with the most takes nothing from them, or two who flood would
+    /// take from each other without end.
+    #[tokio::test]
+    async fn nobody_loses_a_note_to_someone_who_would_have_as_many() {
+        let slow = Slow::new();
+        let [sam, kim, robin] = [1, 2, 3].map(person);
+        let half = MOST / 2;
+        for session in 0..half {
+            slow.note(sam, whom(session, 1));
+        }
+        for session in 0..half - 1 {
+            slow.note(kim, whom(session, 2));
+        }
+        slow.note(robin, whom(0, 3));
+        assert_eq!(slow.count(), MOST);
+        let last_of_sam = whom(half - 1, 1);
+        slow.note(kim, whom(MOST, 2));
+        let is_there = |whom| slow.notes.all().whom.contains(&whom);
+        assert!(is_there(last_of_sam) && !is_there(whom(MOST, 2)));
+        // Someone with fewer does.
+        slow.note(robin, whom(MOST, 3));
+        assert!(!is_there(last_of_sam) && is_there(whom(MOST, 3)));
+        assert_eq!(slow.count(), MOST);
+    }
+
     #[tokio::test]
     async fn a_note_that_goes_wrong_keeps_the_next_one_from_nothing() {
         let slow = Slow::new();
