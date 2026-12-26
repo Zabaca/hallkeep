@@ -1,0 +1,939 @@
+//! Passwords, codes by mail, second steps and recovery against the running program: what each lets in,
+//! and what it turns away (refusals R8, R10, R13, R18, R21, R22 and R25).
+
+#![cfg(test)]
+#![allow(clippy::string_slice, reason = "a test may panic")]
+
+mod support;
+#[path = "../src/mail/test_server.rs"]
+mod test_server;
+
+use std::time::Duration;
+
+use hallkeep_core::{PersonId, Sessions, SignedInBy};
+use hallkeep_keys::{RandomToken, TokenKind, Totp};
+use serde_json::json;
+use support::{Browser, ISSUER, Page, Passkey, SESSION, Server, altered, link_in, run};
+use test_server::{Answers, Security, TestServer};
+use time::OffsetDateTime;
+use tokio::task::JoinSet;
+use tokio::time::{Instant, sleep};
+
+const ROBIN: &str = "robin@example.com";
+const KIM: &str = "kim@example.com";
+const PASSWORD: &str = "seven green boats";
+/// What an organization takes that wants one thing and no more.
+const ONE_STEP: &str = r#"{"methods":["passkey","password","email_code"],"second_step":false}"#;
+const TWO_STEPS: &str = r#"{"methods":["passkey","password","email_code"],"second_step":true}"#;
+
+const KIM_IS_ADMIN: &str = "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+    SELECT organization_id, md5('kim here')::uuid, id FROM roles
+    WHERE key = 'admin' AND app_id IS NULL";
+
+/// Everything with a mail server, and the owner signed in.
+struct Place {
+    server: Server,
+    mail: TestServer,
+    browser: Browser,
+    passkey: Passkey,
+}
+
+impl Place {
+    async fn new() -> Self {
+        let mail = TestServer::start(Security::None, Answers::default()).await;
+        let server = Server::start_with_mail(mail.port).await;
+        let (browser, passkey) = server.set_up().await;
+        Self {
+            server,
+            mail,
+            browser,
+            passkey,
+        }
+    }
+
+    /// With the owner's address shown to be theirs, and a password.
+    async fn with_a_password() -> Self {
+        let mut place = Self::new().await;
+        place
+            .run("UPDATE person_emails SET verified_at = now()")
+            .await;
+        let set = [("password", PASSWORD)];
+        let done = place.browser.fill_in("/ways-in/password", &set).await;
+        assert_eq!(done.onward(), "/ways-in?said=password-set");
+        place
+    }
+
+    async fn run(&self, sql: &str) {
+        self.server.database.run(sql).await;
+    }
+
+    async fn value(&self, sql: &str) -> String {
+        self.server.database.value(sql).await
+    }
+
+    async fn rules(&self, rules: &str) {
+        let sql = format!("UPDATE organizations SET rules = '{rules}'");
+        self.run(&sql).await;
+    }
+
+    /// The letter that this address was sent after so many others.
+    async fn letter(&self, to: &str, before: usize) -> String {
+        for _ in 0..1000 {
+            let letters = self.mail.letters().into_iter();
+            if let Some(letter) = letters.filter(|letter| letter.to == to).nth(before) {
+                return letter.text;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+        panic!("no letter came to {to}");
+    }
+
+    /// Waits until all work is done, so that what was not sent will not be.
+    async fn all_sent(&self) {
+        for _ in 0..1000 {
+            if self
+                .value("SELECT count(*) FROM jobs WHERE done_at IS NULL")
+                .await
+                == "0"
+            {
+                return;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the work was not done");
+    }
+
+    async fn why(&self, page: &Page) -> String {
+        let (_, after) = page.body.split_once("give them this number: ").unwrap();
+        let reference = after.split('.').next().unwrap();
+        self.value(&format!(
+            "SELECT (details ->> 'why') || ' ' || (person_id IS NOT NULL)
+            FROM audit_log WHERE reference = '{reference}'"
+        ))
+        .await
+    }
+
+    /// Another person in the same organization, whose address is theirs, with the same password.
+    async fn kim(&self) {
+        self.run(&format!(
+            "INSERT INTO people (id, name) VALUES (md5('kim')::uuid, 'Kim Aziz');
+            INSERT INTO person_emails (id, person_id, address, verified_at)
+                VALUES (gen_random_uuid(), md5('kim')::uuid, '{KIM}', now());
+            INSERT INTO passwords (person_id, hash) SELECT md5('kim')::uuid, hash FROM passwords;
+            INSERT INTO memberships (id, organization_id, person_id, name, address)
+                SELECT md5('kim here')::uuid, id, md5('kim')::uuid, 'Kim Aziz', '{KIM}' FROM organizations"
+        ))
+        .await;
+    }
+
+    /// Whether the organization lets this browser in, and the code of the refusal if not. A member may
+    /// not read the list, and is told so only once they are in.
+    async fn inside(&self, browser: &mut Browser) -> String {
+        let people = "/api/v1/organizations/northwind-dental/people";
+        let page = browser.get(people).await;
+        if page.status == 200 || page.code() == "not_permitted" {
+            "in".to_owned()
+        } else {
+            page.code()
+        }
+    }
+}
+
+fn digits_in(letter: &str) -> String {
+    let mut lines = letter.lines().map(str::trim);
+    let digits = lines.find(|line| line.len() == 6 && line.bytes().all(|b| b.is_ascii_digit()));
+    digits.unwrap_or_else(|| panic!("{letter}")).to_owned()
+}
+
+fn recovery_link_in(letter: &str) -> String {
+    let (_, after) = letter.split_once(&format!("{ISSUER}/recover/")).unwrap();
+    let link: String = after
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || "-_".contains(*c))
+        .collect();
+    format!("/recover/{link}")
+}
+
+/// What stands between two parts of a page.
+fn between<'a>(page: &'a str, start: &str, end: &str) -> &'a str {
+    let (_, after) = page.split_once(start).unwrap_or_else(|| panic!("{page}"));
+    after.split_once(end).unwrap().0
+}
+
+/// An authenticator app.
+struct Phone(Totp);
+
+impl Phone {
+    /// Types in the key that the page shows.
+    fn with(key: &str) -> Self {
+        let (mut bits, mut held, mut secret) = (0_u32, 0, Vec::new());
+        for letter in key.bytes().filter(|letter| *letter != b' ') {
+            let value = match letter {
+                b'A'..=b'Z' => letter - b'A',
+                _ => letter - b'2' + 26,
+            };
+            bits = (bits << 5) | u32::from(value);
+            held += 5;
+            if held >= 8 {
+                held -= 8;
+                secret.push(u8::try_from((bits >> held) & 0xff).unwrap());
+            }
+        }
+        Self(Totp::kept(&secret).unwrap())
+    }
+
+    /// Its digits so many half minutes from now. Those of the next one are taken too, and each counts
+    /// once, so a test that needs new ones need not wait.
+    fn shows(&self, later: i64) -> String {
+        let at = OffsetDateTime::now_utc() + time::Duration::seconds(30 * later);
+        self.0.digits_at(at)
+    }
+}
+
+/// Sets up a second step for whoever is signed in there. Gives the phone and the recovery codes.
+async fn second_step(browser: &mut Browser) -> (Phone, Vec<String>) {
+    let page = browser.get("/ways-in/second-step").await;
+    assert_eq!(page.status, 200, "{}", page.body);
+    let id = between(&page.body, "name=\"id\" value=\"", "\"");
+    let phone = Phone::with(between(&page.body, "<code class=\"secret\">", "<"));
+    let sent = [("id", id), ("code", &phone.shows(0))];
+    let form = page.form_token();
+    let done = browser.send_in("/ways-in/second-step", &form, &sent).await;
+    assert_eq!(done.status, 200, "{}", done.body);
+    let codes = done.body.split("<li><code>").skip(1);
+    let codes: Vec<_> = codes
+        .map(|code| code.split('<').next().unwrap().to_owned())
+        .collect();
+    assert_eq!(codes.len(), 10);
+    (phone, codes)
+}
+
+/// Types an address and a password.
+async fn password(browser: &mut Browser, address: &str, password: &str) -> Page {
+    let sent = [("address", address), ("password", password)];
+    browser.fill_in("/sign-in/password", &sent).await
+}
+
+/// Asks for a code by mail, and gives the page for its digits.
+async fn asks_for_a_code(browser: &mut Browser, address: &str) -> String {
+    let sent = [("address", address)];
+    browser.fill_in("/sign-in/code", &sent).await.onward()
+}
+
+#[tokio::test]
+async fn a_password_with_a_second_step_signs_someone_in() {
+    let mut place = Place::with_a_password().await;
+    let (phone, codes) = second_step(&mut place.browser).await;
+    let mut there = place.server.browser();
+    let next = password(&mut there, " ROBIN@example.com ", PASSWORD).await;
+    // 303, so that the password is not sent on (refusal R8).
+    assert_eq!(next.status, 303);
+    let next = next.onward();
+    assert!(next.starts_with("/sign-in/second-step/"), "{next}");
+    // With the password alone nobody is signed in.
+    assert!(!there.cookies.contains_key(SESSION));
+    assert_eq!(there.get("/apps").await.onward(), "/sign-in");
+    let done = there.fill_in(&next, &[("code", &phone.shows(1))]).await;
+    assert_eq!(done.onward(), "/");
+    assert_eq!(place.inside(&mut there).await, "in");
+    assert_eq!(there.get("/").await.onward(), "/console");
+
+    // A recovery code does the same, however it is typed.
+    let mut there = place.server.browser();
+    let next = password(&mut there, ROBIN, PASSWORD).await.onward();
+    let typed = codes[0].to_uppercase().replace('-', " ");
+    assert_eq!(
+        there.fill_in(&next, &[("code", &typed)]).await.onward(),
+        "/"
+    );
+    assert_eq!(place.inside(&mut there).await, "in");
+}
+
+#[tokio::test]
+async fn a_wrong_password_and_an_unknown_address_get_the_same_answer() {
+    let place = Place::with_a_password().await;
+    place
+        .run(
+            "INSERT INTO people (id, name) VALUES (md5('sam')::uuid, 'Sam Ito');
+        INSERT INTO person_emails (id, person_id, address, verified_at)
+            VALUES (gen_random_uuid(), md5('sam')::uuid, 'sam@example.com', now()),
+                (gen_random_uuid(), md5('sam')::uuid, 'other@example.com', NULL)",
+        )
+        .await;
+    let mut answers = Vec::new();
+    for (address, typed, why) in [
+        (ROBIN, "seven green goats", "password_wrong true"),
+        (ROBIN, "", "password_wrong true"),
+        // Nobody has it, its person has no password, and it was never shown to be theirs.
+        ("nobody@example.com", PASSWORD, "password_wrong false"),
+        ("sam@example.com", PASSWORD, "password_wrong true"),
+        ("other@example.com", PASSWORD, "password_wrong false"),
+    ] {
+        let mut browser = place.server.browser();
+        let page = password(&mut browser, address, typed).await;
+        assert_eq!(page.status, 403, "{}", page.body);
+        assert!(!browser.cookies.contains_key(SESSION));
+        assert_eq!(place.why(&page).await, why, "{address}");
+        let reference = between(&page.body, "give them this number: ", ".").to_owned();
+        let form = page.form_token();
+        let body = page.body.replace(&reference, "").replace(&form, "");
+        let names: Vec<_> = page.headers.keys().map(ToString::to_string).collect();
+        answers.push((names, body.replace(address, "")));
+    }
+    for answer in &answers {
+        assert_eq!(answer, &answers[0]);
+    }
+}
+
+#[tokio::test]
+async fn a_second_step_belongs_to_one_browser_and_one_person_and_counts_once() {
+    let mut place = Place::with_a_password().await;
+    let (phone, codes) = second_step(&mut place.browser).await;
+    place.kim().await;
+    let mut robin = place.server.browser();
+    let step = password(&mut robin, ROBIN, PASSWORD).await.onward();
+
+    // In another browser it is nothing, also for someone who signed in there (refusal R10).
+    let mut kim = place.server.browser();
+    let landed = password(&mut kim, KIM, PASSWORD).await.onward();
+    assert_eq!(landed, "/");
+    for mut other in [place.server.browser(), kim.clone()] {
+        let page = other.fill_in(&step, &[("code", &phone.shows(1))]).await;
+        assert_eq!(page.status, 409, "{}", page.body);
+        assert!(page.body.contains("begin again"));
+    }
+    // Nor do Robin's digits count for Kim, who has no second step.
+    let typed = [("code", codes[0].as_str())];
+    let page = kim.fill_in("/sign-in/second-step", &typed).await;
+    assert_eq!(page.status, 403);
+    assert_eq!(place.why(&page).await, "second_step_wrong true");
+    assert_eq!(place.inside(&mut kim).await, "second_step_missing");
+
+    // Wrong ones, and those that were used to set it up.
+    for wrong in ["000000", "", "abcd-efgh-jkmn-pqrs", &phone.shows(-20)] {
+        let page = robin.fill_in(&step, &[("code", wrong)]).await;
+        assert_eq!(page.status, 403, "{wrong}: {}", page.body);
+        assert!(!robin.cookies.contains_key(SESSION));
+        place.run("DELETE FROM tries").await;
+    }
+    let late = step.clone();
+    let form = robin.get(&step).await.form_token();
+    assert_eq!(robin.send_in(&step, &form, &typed).await.onward(), "/");
+    // The step is over, and so is the code.
+    assert_eq!(
+        robin
+            .send_in(&late, &form, &[("code", &phone.shows(1))])
+            .await
+            .status,
+        409
+    );
+    let step = password(&mut place.server.browser(), ROBIN, PASSWORD).await;
+    let mut again = place.server.browser();
+    assert_eq!(step.status, 303);
+    let step = password(&mut again, ROBIN, PASSWORD).await.onward();
+    assert_eq!(again.fill_in(&step, &typed).await.status, 403);
+    // And it runs out.
+    place
+        .run("UPDATE first_steps SET expires_at = now() - interval '1 minute'")
+        .await;
+    let page = again.fill_in(&step, &[("code", &codes[1])]).await;
+    assert_eq!(page.status, 409);
+    assert!(!again.cookies.contains_key(SESSION));
+}
+
+#[tokio::test]
+async fn of_50_at_once_one_second_step_signs_in() {
+    let mut place = Place::with_a_password().await;
+    let (_, codes) = second_step(&mut place.browser).await;
+    let mut browser = place.server.browser();
+    let step = password(&mut browser, ROBIN, PASSWORD).await.onward();
+    let form = browser.get(&step).await.form_token();
+    let mut tries = JoinSet::new();
+    for _ in 0..50 {
+        let (mut browser, step, form) = (browser.clone(), step.clone(), form.clone());
+        let code = codes[0].clone();
+        tries.spawn(async move {
+            browser
+                .send_in(&step, &form, &[("code", &code)])
+                .await
+                .status
+        });
+    }
+    let answers = tries.join_all().await;
+    let won = answers.iter().filter(|status| **status == 303).count();
+    assert_eq!(won, 1, "{answers:?}");
+    let sessions = "SELECT count(*) FROM session_proofs WHERE method = 'recovery_code'";
+    assert_eq!(place.value(sessions).await, "1");
+}
+
+#[tokio::test]
+async fn a_code_by_mail_counts_once_in_time_and_in_its_own_browser() {
+    let place = Place::with_a_password().await;
+    place.rules(ONE_STEP).await;
+    let mut browser = place.server.browser();
+    let page = asks_for_a_code(&mut browser, ROBIN).await;
+    let digits = digits_in(&place.letter(ROBIN, 0).await);
+
+    let mut other = place.server.browser();
+    let sent = [("code", digits.as_str())];
+    let stolen = other.fill_in(&page, &sent).await;
+    assert_eq!(stolen.status, 403);
+    assert_eq!(place.why(&stolen).await, "email_code_wrong false");
+    let wrong = if digits == "123456" {
+        "123457"
+    } else {
+        "123456"
+    };
+    let refused = browser.fill_in(&page, &[("code", wrong)]).await;
+    assert_eq!(refused.status, 403);
+    assert_eq!(place.why(&refused).await, "email_code_wrong true");
+
+    let form = browser.get(&page).await.form_token();
+    let mut tries = JoinSet::new();
+    // Beyond five tries it is dead, so no more than those that are left.
+    for _ in 0..4 {
+        let (mut browser, page, form) = (browser.clone(), page.clone(), form.clone());
+        let digits = digits.clone();
+        tries.spawn(async move { browser.send_in(&page, &form, &[("code", &digits)]).await });
+    }
+    let answers = tries.join_all().await;
+    let mut won = answers.iter().filter(|page| page.status == 303);
+    assert!(won.next().is_some() && won.next().is_none());
+    assert_eq!(browser.send_in(&page, &form, &sent).await.status, 403);
+    place.run("DELETE FROM tries").await;
+
+    let page = asks_for_a_code(&mut browser, ROBIN).await;
+    let digits = digits_in(&place.letter(ROBIN, 1).await);
+    place
+        .run("UPDATE email_codes SET expires_at = now() - interval '1 minute'")
+        .await;
+    let late = browser.fill_in(&page, &[("code", &digits)]).await;
+    assert_eq!(late.status, 403);
+    assert!(!browser.cookies.contains_key(SESSION));
+    place.run("DELETE FROM tries").await;
+
+    let page = asks_for_a_code(&mut browser, ROBIN).await;
+    let digits = digits_in(&place.letter(ROBIN, 2).await);
+    assert_eq!(
+        browser.fill_in(&page, &[("code", &digits)]).await.onward(),
+        "/"
+    );
+    assert_eq!(place.inside(&mut browser).await, "in");
+}
+
+/// Refusal R13: the page says the same, and only a letter to somebody's own address says more.
+#[tokio::test]
+async fn asking_for_a_code_or_a_link_tells_nothing() {
+    let place = Place::with_a_password().await;
+    place.rules(ONE_STEP).await;
+    let mut seen = Vec::new();
+    for address in [ROBIN, "nobody@example.com"] {
+        let mut browser = place.server.browser();
+        let to = asks_for_a_code(&mut browser, address).await;
+        let page = browser.get(&to).await;
+        let id = to.rsplit('/').next().unwrap().to_owned();
+        let shown = page.body.replace(&page.form_token(), "").replace(&id, "");
+        let asked = browser.fill_in("/recover", &[("address", address)]).await;
+        let to = asked.onward();
+        seen.push((shown, to.clone(), browser.get(&to).await.body));
+    }
+    assert_eq!(seen[0], seen[1]);
+    place.all_sent().await;
+    let letters = place.mail.letters();
+    assert_eq!(letters.len(), 2, "{letters:?}");
+    assert!(letters.iter().all(|letter| letter.to == ROBIN));
+
+    // Where codes are not taken the letter says so, and has none. Beside a password they are.
+    place.rules("{}").await;
+    place.run("DELETE FROM passwords").await;
+    asks_for_a_code(&mut place.server.browser(), ROBIN).await;
+    let letter = place.letter(ROBIN, 2).await;
+    assert!(
+        letter.contains("does not let you sign in that way"),
+        "{letter}"
+    );
+    let digits = |line: &str| line.trim().len() == 6 && line.trim().parse::<u32>().is_ok();
+    assert!(!letter.lines().any(digits), "{letter}");
+}
+
+/// Refusal R22. Two steps are asked for whichever way someone came in.
+#[tokio::test]
+async fn an_organization_that_asks_for_two_steps_gets_two() {
+    let mut place = Place::with_a_password().await;
+    place.kim().await;
+    place.rules(ONE_STEP).await;
+    // From before the rules changed.
+    let mut before = place.server.browser();
+    password(&mut before, KIM, PASSWORD).await.onward();
+    assert_eq!(place.inside(&mut before).await, "in");
+    let mut by_code = place.server.browser();
+    let page = asks_for_a_code(&mut by_code, KIM).await;
+    let digits = digits_in(&place.letter(KIM, 0).await);
+    by_code.fill_in(&page, &[("code", &digits)]).await.onward();
+    assert_eq!(place.inside(&mut by_code).await, "in");
+
+    place.rules(TWO_STEPS).await;
+    let mut by_password = place.server.browser();
+    password(&mut by_password, KIM, PASSWORD).await.onward();
+    for browser in [&mut before, &mut by_code, &mut by_password] {
+        assert_eq!(place.inside(browser).await, "second_step_missing");
+    }
+    // Another organization's outside login.
+    let member = format!(
+        "INSERT INTO organizations (id, name, title)
+            VALUES (md5('southwind')::uuid, 'southwind', 'Southwind Dental');
+        INSERT INTO memberships (id, organization_id, person_id, name, address)
+            VALUES (gen_random_uuid(), md5('southwind')::uuid, md5('kim')::uuid, 'Kim Aziz', '{KIM}')"
+    );
+    place.run(&member).await;
+    let other = place.value("SELECT md5('southwind')::uuid").await;
+    let token = RandomToken::new(TokenKind::Session).unwrap();
+    let kim = place.value("SELECT md5('kim')::uuid").await;
+    let kim = PersonId::from_uuid(kim.parse().unwrap());
+    let by = SignedInBy::OutsideLogin(other.parse().unwrap());
+    let (hash, now) = (*token.hash().as_bytes(), OffsetDateTime::now_utc());
+    let started = place.server.store.start_session(kim, by, hash, now).await;
+    assert!(started.unwrap().is_ok());
+    let mut outside = place.server.browser();
+    let cookie = token.expose().to_owned();
+    outside.cookies.insert(SESSION.to_owned(), cookie);
+    let own = "/api/v1/organizations/northwind-dental/people";
+    assert_ne!(outside.get(own).await.status, 200);
+    // Nor does it open the pages about what they sign in with, or tell what they have.
+    assert_eq!(
+        outside.get("/ways-in").await.onward(),
+        "/sign-in?then=ways-in"
+    );
+
+    // A recovery by mail alone: the letter and the page say that it is not enough.
+    place
+        .run("DELETE FROM passwords WHERE person_id = md5('kim')::uuid")
+        .await;
+    let mut back = place.server.browser();
+    back.fill_in("/recover", &[("address", KIM)]).await.onward();
+    let letter = place.letter(KIM, 1).await;
+    assert!(letter.contains("This link alone is not enough"), "{letter}");
+    let link = recovery_link_in(&letter);
+    let page = back.get(&link).await;
+    assert!(page.body.contains("This link alone is not enough"));
+    let form = back.get("/sign-in").await.form_token();
+    let sent = [("password", "eight red kites here"), ("old", "keep")];
+    let set = back
+        .send_in(&format!("{link}/password"), &form, &sent)
+        .await;
+    assert_eq!(set.status, 403, "{}", set.body);
+    let start = json!({ "form": form, "data": { "old": "keep" } });
+    let start = back.post(&format!("{link}/start"), &start).await;
+    assert_eq!(start.code(), "recovery_needs_more");
+
+    // A passkey is two in one.
+    let mut robin = place.server.browser();
+    robin.sign_in("/sign-in", &mut place.passkey).await.onward();
+    assert_eq!(place.inside(&mut robin).await, "in");
+}
+
+/// Whoever is refused for want of a second step is led to it, and is in once it is set up.
+#[tokio::test]
+async fn whoever_lacks_a_second_step_is_led_to_it() {
+    let mut place = Place::with_a_password().await;
+    place.kim().await;
+    place.run(KIM_IS_ADMIN).await;
+    let mut kim = place.server.browser();
+    assert_eq!(password(&mut kim, KIM, PASSWORD).await.onward(), "/");
+    assert_eq!(place.inside(&mut kim).await, "second_step_missing");
+    assert_eq!(kim.get("/").await.onward(), "/ways-in/second-step");
+    // One they have just set is enough to go on.
+    place.run("UPDATE passwords SET changed_at = now()").await;
+    assert_eq!(kim.get("/ways-in/second-step").await.status, 200);
+    // One that has been theirs for long is not enough to change how they sign in, and with no mail
+    // there is nothing more to show.
+    place
+        .run("UPDATE passwords SET changed_at = now() - interval '1 day'")
+        .await;
+    place.server.start_without_mail();
+    kim.base = place.server.base.clone();
+    let page = kim.get("/ways-in/second-step").await;
+    assert_eq!(page.status, 403, "{}", page.body);
+    assert!(page.body.contains("Ask an admin of your organization"));
+    assert_eq!(kim.get("/sign-in/code").await.status, 404);
+    // With mail, a code is the second thing.
+    place.server.start_with_mail_again(place.mail.port);
+    kim.base = place.server.base.clone();
+    let ask = kim.get("/ways-in/second-step").await.onward();
+    assert_eq!(ask, "/sign-in/code?then=second-step");
+    let page = asks_for_a_code(&mut kim, KIM).await;
+    let to = format!("{page}?then=second-step");
+    let digits = digits_in(&place.letter(KIM, 0).await);
+    let done = kim.fill_in(&to, &[("code", &digits)]).await;
+    assert_eq!(done.onward(), "/ways-in/second-step");
+    second_step(&mut kim).await;
+    assert_eq!(place.inside(&mut kim).await, "in");
+    assert_eq!(kim.get("/").await.onward(), "/console");
+}
+
+#[tokio::test]
+async fn a_recovery_link_and_a_second_step_bring_someone_back_once() {
+    let mut place = Place::with_a_password().await;
+    let (phone, codes) = second_step(&mut place.browser).await;
+    let mut browser = place.server.browser();
+    browser
+        .fill_in("/recover", &[("address", ROBIN)])
+        .await
+        .onward();
+    let letter = place.letter(ROBIN, 0).await;
+    assert!(letter.contains("authenticator app"), "{letter}");
+    let link = recovery_link_in(&letter);
+    assert_eq!(browser.get(&altered(&link)).await.status, 404);
+    let page = browser.get(&link).await;
+    assert!(page.body.contains("One more thing, Robin Vega"));
+    let form = page.form_token();
+    let step = format!("{link}/second-step");
+    let wrong = browser.send_in(&step, &form, &[("code", "000000")]).await;
+    assert_eq!(wrong.status, 403);
+    assert_eq!(place.why(&wrong).await, "second_step_wrong true");
+    let right = browser
+        .send_in(&step, &form, &[("code", &phone.shows(1))])
+        .await;
+    assert_eq!(right.onward(), link);
+
+    // It counts in this browser alone.
+    let mut other = place.server.browser();
+    let page = other.get(&link).await;
+    assert!(page.body.contains("One more thing"));
+    let sent = [("password", "eight red kites here"), ("old", "remove")];
+    let password_page = format!("{link}/password");
+    let refused = other
+        .send_in(&password_page, &page.form_token(), &sent)
+        .await;
+    assert_eq!(refused.status, 403, "{}", refused.body);
+
+    // Nothing is assumed of what they had, and a password is held against the same rules.
+    let page = browser.get(&password_page).await;
+    let form = page.form_token();
+    let page = browser.send_in(&password_page, &form, &sent[..1]).await;
+    assert_eq!(page.status, 422);
+    assert!(page.body.contains("Choose one of the two."));
+    let common = [("password", "password1234"), ("old", "remove")];
+    let page = browser.send_in(&password_page, &form, &common).await;
+    assert_eq!(page.status, 422, "{}", page.body);
+
+    let mut tries = JoinSet::new();
+    for _ in 0..50 {
+        let (mut browser, form) = (browser.clone(), form.clone());
+        let path = password_page.clone();
+        tries.spawn(async move {
+            let done = browser.send_in(&path, &form, &sent).await;
+            (done.status, browser)
+        });
+    }
+    let done = tries.join_all().await;
+    let mut won = done.into_iter().filter(|(status, _)| *status == 303);
+    let (_, mut browser) = won.next().unwrap();
+    assert!(won.next().is_none());
+    assert_eq!(place.inside(&mut browser).await, "in");
+    assert_eq!(browser.get(&link).await.status, 404);
+
+    // What they had is gone, with its sessions, and they are told so by mail and on their pages.
+    assert_eq!(place.browser.get("/apps").await.onward(), "/sign-in");
+    let old = place
+        .server
+        .browser()
+        .sign_in("/sign-in", &mut place.passkey)
+        .await;
+    assert_eq!(old.code(), "passkey_refused");
+    let old = password(&mut place.server.browser(), ROBIN, PASSWORD).await;
+    assert_eq!(old.status, 403);
+    assert!(place.letter(ROBIN, 1).await.contains("got back in as you"));
+    assert!(
+        browser
+            .get("/apps")
+            .await
+            .body
+            .contains("Someone got back in as you on")
+    );
+    // The app was shown and stays. A code from before does not.
+    let mut again = place.server.browser();
+    let step = password(&mut again, ROBIN, "eight red kites here")
+        .await
+        .onward();
+    assert!(step.starts_with("/sign-in/second-step/"), "{step}");
+    let used = again.fill_in(&step, &[("code", &codes[3])]).await;
+    assert_eq!(used.status, 403);
+    let left = "SELECT string_agg(kind, ' ') FROM second_steps";
+    assert_eq!(place.value(left).await, "totp");
+}
+
+/// An admin says that it is them, and never sees the link.
+#[tokio::test]
+async fn an_admin_starts_a_recovery_and_only_the_person_gets_the_link() {
+    let mut place = Place::with_a_password().await;
+    place.kim().await;
+    let kim = place.value("SELECT md5('kim here')::uuid").await;
+    let start = format!("/api/v1/organizations/northwind-dental/people/{kim}/recovery");
+    let started = place.browser.post(&start, &json!({})).await;
+    assert_eq!(started.status, 200, "{}", started.body);
+    assert!(!started.body.contains("/recover/"), "{}", started.body);
+    let link = recovery_link_in(&place.letter(KIM, 0).await);
+    assert!(place.mail.letters().iter().all(|letter| letter.to == KIM));
+    // Nor does anything keep it that somebody here can read.
+    let log = place
+        .browser
+        .get("/api/v1/organizations/northwind-dental/audit-log")
+        .await;
+    let secret = link.rsplit('/').next().unwrap();
+    assert!(
+        log.body.contains("recovery_started") && !log.body.contains(secret),
+        "{}",
+        log.body
+    );
+
+    // The admin's word takes the place of the second thing.
+    let mut browser = place.server.browser();
+    let mut passkey = Passkey::new();
+    let done = browser
+        .make(&link, json!({ "old": "keep" }), &mut passkey)
+        .await;
+    assert_eq!(done.onward(), "/");
+    assert_eq!(place.inside(&mut browser).await, "in");
+    // Their password goes on working, as they chose.
+    let old = password(&mut place.server.browser(), KIM, PASSWORD).await;
+    assert_eq!(old.onward(), "/");
+
+    // Kim may start none, least of all for the owner.
+    let robin = "SELECT id FROM memberships WHERE id <> md5('kim here')::uuid";
+    let robin = place.value(robin).await;
+    let start = format!("/api/v1/organizations/northwind-dental/people/{robin}/recovery");
+    assert_eq!(
+        browser.post(&start, &json!({})).await.code(),
+        "not_permitted"
+    );
+    place.run(KIM_IS_ADMIN).await;
+    assert_eq!(
+        browser.post(&start, &json!({})).await.code(),
+        "role_above_own"
+    );
+}
+
+#[tokio::test]
+async fn a_recovery_link_that_ran_out_or_was_replaced_does_nothing() {
+    let place = Place::with_a_password().await;
+    let link = || link_in(&run(&place.server.database, &["recover-owner"]).1).unwrap();
+    let link = link();
+    let mut browser = place.server.browser();
+    let form = browser.get(&link).await.form_token();
+    place
+        .run("UPDATE recovery_links SET expires_at = now() - interval '1 minute'")
+        .await;
+    let sent = [("password", "eight red kites here"), ("old", "remove")];
+    let late = browser
+        .send_in(&format!("{link}/password"), &form, &sent)
+        .await;
+    assert_eq!(late.status, 404, "{}", late.body);
+    assert!(late.body.contains("Ask for a new one"));
+    assert_eq!(place.value("SELECT count(*) FROM passkeys").await, "1");
+}
+
+#[tokio::test]
+async fn the_last_way_in_stays_also_when_two_are_removed_at_once() {
+    let mut place = Place::new().await;
+    let mut second = Passkey::new();
+    let name = json!({ "name": "Phone" });
+    place
+        .browser
+        .make("/passkeys/new", name, &mut second)
+        .await
+        .onward();
+    // Making one gave the browser another session, and each removal does so again.
+    let form = place.browser.get("/ways-in").await.form_token();
+    let ids = place
+        .value("SELECT string_agg(id::text, ' ') FROM passkeys")
+        .await;
+    let mut tries = JoinSet::new();
+    for id in ids.split(' ') {
+        let (mut browser, form) = (place.browser.clone(), form.clone());
+        let path = format!("/ways-in/passkeys/{id}/remove");
+        tries.spawn(async move { browser.send_in(&path, &form, &[]).await });
+    }
+    let answers = tries.join_all().await;
+    let mut told: Vec<_> = answers.iter().map(|page| page.status).collect();
+    told.sort_unstable();
+    assert_eq!(told, [303, 409]);
+    let last = answers.iter().find(|page| page.status == 409).unwrap();
+    assert!(last.body.contains("Add another way first"), "{}", last.body);
+    assert_eq!(place.value("SELECT count(*) FROM passkeys").await, "1");
+}
+
+#[tokio::test]
+async fn an_address_is_shown_by_a_code_in_ones_own_browser() {
+    let mut place = Place::new().await;
+    // Nobody signs in with an address that was not shown to be theirs.
+    let page = place.browser.get("/ways-in/password").await;
+    assert_eq!(page.status, 409);
+    assert!(page.body.contains("First show that your address is yours"));
+    let page = place.browser.get("/ways-in").await;
+    assert!(page.body.contains("Not yet shown to be yours"));
+    let id = place.value("SELECT id FROM person_emails").await;
+    let path = format!("/ways-in/addresses/{id}");
+    let sent = place.browser.send_in(&path, &page.form_token(), &[]).await;
+    let to = sent.onward();
+    let digits = digits_in(&place.letter(ROBIN, 0).await);
+    // It signs nobody in.
+    let as_sign_in = to.replace("/ways-in/codes/", "/sign-in/code/");
+    let typed = [("code", digits.as_str())];
+    let refused = place.browser.fill_in(&as_sign_in, &typed).await;
+    assert_eq!(refused.status, 403);
+    let refused = place.browser.fill_in(&to, &[("code", "")]).await;
+    assert_eq!(refused.status, 403);
+    let done = place.browser.fill_in(&to, &typed).await;
+    assert_eq!(done.onward(), "/ways-in?said=address-shown");
+    assert_eq!(
+        place
+            .value("SELECT count(verified_at) FROM person_emails")
+            .await,
+        "1"
+    );
+    assert_eq!(place.browser.get("/ways-in/password").await.status, 200);
+}
+
+/// Refusal R22: whoever finds an open browser makes themselves no way in.
+#[tokio::test]
+async fn how_one_signs_in_is_changed_only_right_after_signing_in() {
+    let mut place = Place::with_a_password().await;
+    let page = place.browser.get("/ways-in").await;
+    let form = page.form_token();
+    place
+        .run("UPDATE session_proofs SET proven_at = now() - interval '16 minutes'")
+        .await;
+    let id = place.value("SELECT id FROM passkeys").await;
+    let nobody = "00000000-0000-7000-8000-000000000000";
+    for path in [
+        format!("/ways-in/passkeys/{id}/name"),
+        format!("/ways-in/passkeys/{id}/remove"),
+        "/ways-in/password".to_owned(),
+        "/ways-in/password/remove".to_owned(),
+        "/ways-in/second-step/remove".to_owned(),
+        "/ways-in/recovery-codes".to_owned(),
+        format!("/ways-in/addresses/{nobody}"),
+        format!("/ways-in/codes/{nobody}"),
+        "/ways-in/second-step".to_owned(),
+    ] {
+        let sent = [
+            ("id", nobody),
+            ("name", "Mine"),
+            ("password", "eight red kites here"),
+            ("code", "1"),
+        ];
+        let page = place.browser.send_in(&path, &form, &sent).await;
+        assert_eq!(page.status, 403, "{path}: {}", page.body);
+        assert!(
+            page.body.contains("sign-in from the last few minutes"),
+            "{path}"
+        );
+    }
+    for (path, then) in [
+        ("/ways-in", "ways-in"),
+        ("/passkeys/new", "passkey"),
+        ("/ways-in/password", "password"),
+        ("/ways-in/second-step", "second-step"),
+    ] {
+        let to = place.browser.get(path).await.onward();
+        assert_eq!(to, format!("/sign-in?then={then}"));
+        let back = place.browser.clone().sign_in(&to, &mut place.passkey).await;
+        assert_eq!(back.onward(), path);
+    }
+}
+
+/// How sure one can be that two rows of numbers differ, in standard deviations (Mann and Whitney).
+/// It looks at the order alone, so one slow moment of the machine weighs little.
+fn differ(a: &[f64], b: &[f64]) -> f64 {
+    let wins: f64 = a
+        .iter()
+        .flat_map(|a| {
+            b.iter().map(move |b| {
+                if a > b {
+                    1.0
+                } else if a < b {
+                    0.0
+                } else {
+                    0.5
+                }
+            })
+        })
+        .sum();
+    let count = f64::from(u32::try_from(a.len()).unwrap());
+    let middle = count * count / 2.0;
+    let spread = (count * count * (2.0 * count + 1.0) / 12.0).sqrt();
+    ((wins - middle) / spread).abs()
+}
+
+/// Or the test below could pass by seeing nothing.
+#[test]
+fn a_millisecond_among_two_that_are_scattered_would_be_seen() {
+    let took = |more: f64| -> Vec<f64> {
+        let scattered = (0..100_u32).map(|n| f64::from(n * 37 % 100) / 50_000.0);
+        scattered.map(|time| 0.002 + time + more).collect()
+    };
+    assert!(differ(&took(0.0), &took(0.0)) < 0.1);
+    assert!(differ(&took(0.0), &took(0.001)) > 4.0);
+}
+
+/// Refusal R13, by the clock: over 200 tries, nobody can tell an address that is known from another.
+#[tokio::test]
+async fn no_clock_tells_a_known_address_from_an_unknown_one() {
+    const EACH: usize = 100;
+    let place = Place::with_a_password().await;
+    place.rules(ONE_STEP).await;
+    // People enough that nobody is tried twice, which would be counted.
+    place
+        .run(&format!(
+            "INSERT INTO people (id, name) SELECT md5('p' || n)::uuid, 'Person' FROM generate_series(1, {EACH}) n;
+            INSERT INTO person_emails (id, person_id, address, verified_at)
+                SELECT gen_random_uuid(), md5('p' || n)::uuid, 'known' || n || '@example.com', now()
+                FROM generate_series(1, {EACH}) n;
+            INSERT INTO passwords (person_id, hash)
+                SELECT md5('p' || n)::uuid, hash FROM passwords, generate_series(1, {EACH}) n"
+        ))
+        .await;
+    // A wrong password is answered after a second, so ten of each wait that out together.
+    let password = Some(("password", "not their password"));
+    for (path, more, at_once) in [
+        ("/sign-in/password", password, 10),
+        ("/sign-in/code", None, 1),
+        ("/recover", None, 1),
+    ] {
+        let mut took = [Vec::new(), Vec::new()];
+        for round in 0..EACH / at_once {
+            // What was asked before is counted by network, and is not what is measured.
+            place.run("DELETE FROM tries").await;
+            let mut both = JoinSet::new();
+            for each in 0..2 * at_once {
+                let (n, at) = (round * at_once + each / 2 + 1, each % 2);
+                let who = ["known", "nobody"][at];
+                let mut browser = place.server.browser();
+                let form = browser.get(path).await.form_token();
+                both.spawn(async move {
+                    // The two of a pair never meet on their way, and take turns in going first.
+                    let first = (n + at) % 2 == 0;
+                    sleep(Duration::from_millis(if first { 0 } else { 40 })).await;
+                    let address = format!("{who}{n}@example.com");
+                    let mut sent = vec![("address", address.as_str())];
+                    sent.extend(more);
+                    let began = Instant::now();
+                    let page = browser.send_in(path, &form, &sent).await;
+                    let took = began.elapsed().as_secs_f64();
+                    assert!(page.status == 303 || page.status == 403, "{}", page.body);
+                    (at, took)
+                });
+            }
+            for (at, time) in both.join_all().await {
+                took[at].push(time);
+            }
+        }
+        let sure = differ(&took[0], &took[1]);
+        println!(
+            "{path}: {sure:.2} standard deviations apart over {} tries",
+            2 * EACH
+        );
+        assert!(sure < 4.0, "{path}: {sure}");
+    }
+}

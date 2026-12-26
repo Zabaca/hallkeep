@@ -62,8 +62,19 @@ pub struct Server {
     pub base: String,
     /// Where it may reach apps beside public addresses. The apps of the tests are on this machine.
     pub networks: &'static str,
+    /// What else it is told, such as which mail server it has.
+    settings: Vec<(&'static str, String)>,
     process: Option<Child>,
     log: Arc<Mutex<String>>,
+}
+
+fn mail_at(port: u16) -> Vec<(&'static str, String)> {
+    vec![
+        ("HALLKEEP_MAIL_HOST", "127.0.0.1".to_owned()),
+        ("HALLKEEP_MAIL_PORT", port.to_string()),
+        ("HALLKEEP_MAIL_SECURITY", "none".to_owned()),
+        ("HALLKEEP_MAIL_SENDER", "login@example.com".to_owned()),
+    ]
 }
 
 /// Another copy of the program over the same database, which stops when this is dropped.
@@ -87,6 +98,28 @@ impl Drop for Server {
 
 impl Server {
     pub async fn start() -> Self {
+        Self::start_with(Vec::new()).await
+    }
+
+    /// With a mail server at this port, which has no TLS and asks for no password.
+    pub async fn start_with_mail(port: u16) -> Self {
+        Self::start_with(mail_at(port)).await
+    }
+
+    /// Stops, and starts over the same database with no mail server.
+    pub fn start_without_mail(&mut self) {
+        self.stop();
+        self.settings.clear();
+        self.start_again();
+    }
+
+    pub fn start_with_mail_again(&mut self, port: u16) {
+        self.stop();
+        self.settings = mail_at(port);
+        self.start_again();
+    }
+
+    async fn start_with(settings: Vec<(&'static str, String)>) -> Self {
         let database = TestDatabase::create().await;
         let mut server = Self {
             store: Store::open(&database.url()).await.unwrap(),
@@ -94,6 +127,7 @@ impl Server {
             ring: KeyRing::new_line().unwrap().to_string(),
             base: String::new(),
             networks: "127.0.0.0/8",
+            settings,
             process: None,
             log: Arc::default(),
         };
@@ -105,7 +139,8 @@ impl Server {
         let mut command = command(&self.database, &["serve"]);
         command
             .env(KeyRing::VARIABLE, &self.ring)
-            .env("HALLKEEP_OUTGOING_NETWORKS", self.networks);
+            .env("HALLKEEP_OUTGOING_NETWORKS", self.networks)
+            .envs(self.settings.iter().map(|(name, value)| (name, value)));
         command
     }
 
@@ -345,15 +380,31 @@ impl Browser {
         self.send(request).await
     }
 
+    /// Opens the page at `path`, fills this in and sends it, as someone without a script does. The hidden
+    /// fields are what the address holds.
+    pub async fn fill_in(&mut self, path: &str, fields: &[(&str, &str)]) -> Page {
+        let page = self.get(path).await;
+        assert_eq!(page.status, 200, "{path}: {}", page.body);
+        self.send_in(path, &page.form_token(), fields).await
+    }
+
+    /// The same with the token of a page that is open already.
+    pub async fn send_in(&mut self, path: &str, form: &str, fields: &[(&str, &str)]) -> Page {
+        let (path, hidden) = path.split_once('?').unwrap_or((path, ""));
+        let mut body = encoded(&[&[("form", form)], fields].concat());
+        if !hidden.is_empty() {
+            body = format!("{body}&{hidden}");
+        }
+        self.submit(path, body).await
+    }
+
     /// As a program sends it, or a page of another site: nothing says that it is ours.
     pub async fn send_form(&mut self, path: &str, fields: &[(&str, &str)]) -> Page {
-        let mut url = reqwest::Url::parse("https://a.example.com").unwrap();
-        url.query_pairs_mut().extend_pairs(fields);
         let request = self
             .http
             .post(format!("{}{path}", self.base))
             .header("content-type", "application/x-www-form-urlencoded")
-            .body(url.query().unwrap_or_default().to_owned());
+            .body(encoded(fields));
         self.send(request).await
     }
 
@@ -408,6 +459,12 @@ impl Browser {
         let form = self.get("/apps").await.form_token();
         self.submit("/sign-out", format!("form={form}")).await
     }
+}
+
+fn encoded(fields: &[(&str, &str)]) -> String {
+    let mut url = reqwest::Url::parse("https://a.example.com").unwrap();
+    url.query_pairs_mut().extend_pairs(fields);
+    url.query().unwrap_or_default().to_owned()
 }
 
 /// The hidden fields of the sign-in page, which are what its address holds.

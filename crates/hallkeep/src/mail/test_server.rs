@@ -13,6 +13,7 @@ use tokio_rustls::rustls::{ClientConfig, RootCertStore, ServerConfig};
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code, reason = "each program that takes this in uses some of it")]
 pub enum Security {
     Tls,
     Starttls,
@@ -66,6 +67,7 @@ struct Seen {
 pub struct TestServer {
     pub port: u16,
     /// What to trust to reach it. None without TLS.
+    #[allow(dead_code, reason = "the same")]
     pub certificate: Option<CertificateDer<'static>>,
     seen: Arc<Seen>,
     /// So that a test can change its mind.

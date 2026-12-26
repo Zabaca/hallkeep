@@ -479,6 +479,14 @@ impl Means for Store {
             if !app_works && (is_password || !recovery.keeps_old) {
                 tx.remove_all("second_steps", &Event::SecondStepRemoved)
                     .await?;
+            } else if !recovery.keeps_old {
+                // They have the app in their hand, and who has the codes is not known.
+                sqlx::query(
+                    "DELETE FROM second_steps WHERE person_id = $1 AND kind = 'recovery_code'",
+                )
+                .bind(tx.person())
+                .execute(tx.connection())
+                .await?;
             }
             match &recovery.means {
                 NewMeans::Passkey(passkey) => {

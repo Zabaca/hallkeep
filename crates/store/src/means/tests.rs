@@ -617,7 +617,7 @@ async fn a_second_step_on_the_page_of_a_link_counts_in_that_browser() {
     assert_eq!(store.recover(&own, now()).await, Ok(true));
     // The app was seen to be theirs, so it stays. Nothing else does.
     let has = store.has(person).await.unwrap();
-    assert!(has.second_step && has.recovery_codes == 1);
+    assert!(has.second_step && has.recovery_codes == 0);
     assert_eq!((has.passkeys, has.password_since), (1, None));
 }
 
