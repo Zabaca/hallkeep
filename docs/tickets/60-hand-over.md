@@ -11,6 +11,21 @@
 - **The numbers** of 52 and 55.
 - What waits for his word: a release and a published image, an announcement, spending, a public address, moving other logins onto it.
 
+## Decided for him, for the honest list
+
+The lead adds a line here at each decision that changes what people meet. Each can still be changed; look up what became of it before it goes on the list.
+
+| Decision | What it costs | Ticket |
+|---|---|---|
+| A mailbox shows who reads it now, not who somebody was. Whoever left every organization and cannot sign in as before begins as a new person | Somebody who really comes back and lost their passkey starts anew in their apps | 12, 13 |
+| Whoever joins a further organization says which addresses are theirs alone; the others stop counting | A question more on that page | 12, 13 |
+| An app is told the address that the organization shows, once it is verified, and otherwise none | Some apps let nobody in until the address was shown by a code | 13 |
+| "Remove it" in a recovery ends all that somebody had: sign-ins to apps that would outlast signing out, and every key they made | Agents that use such a key stop | 12 |
+| Being there counts for the idle limit only of the organization through which somebody came | A sign-in more for whoever works for two | 15b |
+| A page that asks by itself keeps its person there, until the longest time | An open tab outlives the idle limit | 15b |
+| The owner of an app opened to another organization sees that it works for them, not when | Less to go by when something fails there | 18 |
+| Without a mail server, somebody who is no owner and lost everything does not come back alone | An admin invites them again | 12 |
+
 ## Done when
 
 It is on his Desk, and everything it says was checked on the day it was written.
