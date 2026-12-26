@@ -1278,7 +1278,7 @@ async fn an_app_can_insist_on_a_way_of_signing_in() {
     // With a password alone they are asked for the passkey, unless the app wants no page.
     let one_step = r#"UPDATE organizations SET rules = '{"second_step": false}'"#;
     server.database.run(one_step).await;
-    let password = "UPDATE session_proofs SET method = 'password'";
+    let password = "UPDATE session_proofs SET passkey_id = NULL, method = 'password'";
     server.database.run(password).await;
     let asks = [("claims", by_passkey.as_str())];
     let quiet = [asks[0], ("prompt", "none")];

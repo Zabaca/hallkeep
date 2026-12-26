@@ -3416,7 +3416,7 @@ mod tests {
                 UPDATE memberships SET address = 'admins-own@example.com' WHERE person_id = '{0}';
                 INSERT INTO passwords VALUES ('{0}', 'hash', now() - interval '1 day')
                     ON CONFLICT (person_id) DO UPDATE SET changed_at = now() - interval '1 day';
-                UPDATE session_proofs SET method = 'password' WHERE person_id = '{0}'",
+                UPDATE session_proofs SET passkey_id = NULL, method = 'password' WHERE person_id = '{0}'",
                 person.as_uuid()
             ))
             .await;

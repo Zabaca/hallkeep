@@ -1147,7 +1147,7 @@ async fn a_password_alone_opens_no_app_where_two_steps_are_asked_for() {
     let run = async |sql| server.database.run(sql).await;
     run("UPDATE organizations SET rules = '{\"methods\": [\"password\"], \"second_step\": false}'")
         .await;
-    run("UPDATE session_proofs SET method = 'password'").await;
+    run("UPDATE session_proofs SET passkey_id = NULL, method = 'password'").await;
     let cookie = wiki.signed_in(&server, &mut here).await;
     assert_eq!(wiki.status(&server, &cookie).await, 200);
     run("UPDATE organizations SET rules = '{\"methods\": [\"password\"], \"second_step\": true}'")

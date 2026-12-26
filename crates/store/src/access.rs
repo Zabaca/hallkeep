@@ -433,7 +433,7 @@ mod tests {
             ),
             (
                 format!(
-                    "UPDATE session_proofs SET method = 'password' WHERE session_id = '{session}'"
+                    "UPDATE session_proofs SET passkey_id = NULL, method = 'password' WHERE session_id = '{session}'"
                 ),
                 format!(
                     "UPDATE session_proofs SET method = 'passkey' WHERE session_id = '{session}'"
