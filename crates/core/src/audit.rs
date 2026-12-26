@@ -331,9 +331,12 @@ pub enum Event {
         address: String,
         role: Role,
         groups: Vec<Mention<GroupId>>,
-        /// No letter brings the link: whoever invited has it, to pass it on.
+        /// No letter brings the link. A person who invites has it, to pass it on.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         by_hand: bool,
+        /// The agent that invited was handed the link.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        handed: bool,
     },
     /// Also when it is sent again, because that makes another.
     InvitationEnded {
@@ -416,9 +419,6 @@ pub enum Event {
         /// Empty in an entry from before it was written down.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         host: String,
-        /// People were sent to no address there from the app before.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        elsewhere: bool,
     },
     /// The field `proxy_networks` is where a proxy may ask from. One that is not among them any more
     /// is believed no longer.
@@ -1103,9 +1103,10 @@ mod tests {
                     role: Role::Member,
                     groups: vec![group.clone()],
                     by_hand: true,
+                    handed: true,
                 },
                 json!({ "kind": "invitation_made", "invitation": id, "address": "robin@example.com",
-"role": "member", "groups": [staff], "by_hand": true }),
+"role": "member", "groups": [staff], "by_hand": true, "handed": true }),
             ),
             (
                 Event::InvitationEnded {
@@ -1220,10 +1221,9 @@ mod tests {
                 Event::FrontCheckAdded {
                     app: app.clone(),
                     host: "wiki.example.com".to_owned(),
-                    elsewhere: true,
                 },
                 json!({ "kind": "front_check_added", "app": wiki,
-"host": "wiki.example.com", "elsewhere": true }),
+"host": "wiki.example.com" }),
             ),
             (
                 Event::FrontCheckChanged {

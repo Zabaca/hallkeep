@@ -819,6 +819,7 @@ impl Tx<InOrganization> {
             role: made.role,
             groups: made.groups,
             by_hand: link.letter.is_none(),
+            handed: link.handed,
         };
         self.record(by.actor(), &event).await
     }
@@ -1399,7 +1400,11 @@ mod tests {
     const WITHOUT_LOGIN: &str = "UPDATE mail_settings SET login = NULL, password = NULL";
 
     pub fn by_hand(hash: [u8; 32]) -> NewLink {
-        NewLink { hash, letter: None }
+        NewLink {
+            hash,
+            letter: None,
+            handed: false,
+        }
     }
 
     fn by_mail(hash: [u8; 32], organization: OrganizationId, through: MailRoute) -> NewLink {
@@ -1417,7 +1422,11 @@ mod tests {
             sealed: Some(vec![1]),
         };
         let letter = Some(Letter { job, through });
-        NewLink { hash, letter }
+        NewLink {
+            hash,
+            letter,
+            handed: false,
+        }
     }
 
     pub fn new(address: &str, hash: [u8; 32]) -> NewInvitation {

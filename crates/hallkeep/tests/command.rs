@@ -1274,7 +1274,15 @@ async fn somebody_is_invited_and_let_go_with_the_command() {
     server.set_up().await;
     let owner = Someone::with(&server.base, &owner_key(&server).await);
     owner.types("group add staff").good();
-    let invite = "person invite sam@example.com --group staff --idempotency-key one";
+    let nobody = "person invite not-handed@example.com";
+    let said = owner.types(nobody).good();
+    assert!(
+        support::link_in(&said).is_none() && !said.contains("hk_invite_"),
+        "{said}"
+    );
+    assert!(said.contains("--hand-me-the-link"), "{said}");
+    let invite =
+        "person invite sam@example.com --group staff --idempotency-key one --hand-me-the-link";
     let said = owner.types(invite).good();
     let link = support::link_in(&said).unwrap();
     assert!(said.contains("is invited as member") && said.contains("never shown again"));
@@ -1294,7 +1302,7 @@ async fn somebody_is_invited_and_let_go_with_the_command() {
         .bad(5, "group_not_found");
 
     let said = owner
-        .types("invitation send-again SAM@example.com --by-hand")
+        .types("invitation send-again SAM@example.com --hand-me-the-link")
         .good();
     let again = support::link_in(&said).unwrap();
     assert_ne!(link, again);
@@ -1786,7 +1794,7 @@ async fn a_file_waits_as_a_whole_and_the_page_shows_all_of_it() {
     for part in [
         "Somebody changed these since the plan was made",
         "Nothing was done.",
-        "The agent can ask again.",
+        "the agent has to ask again.",
     ] {
         assert!(told.body.contains(part), "{part}: {}", told.body);
     }

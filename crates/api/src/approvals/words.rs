@@ -2,7 +2,7 @@
 //! roles. What others wrote stands in quotes.
 
 use hallkeep_core::{
-    Agent, AgentId, AppId, Asked, Before, Change, Event, GroupId, Holder, Known, KnownKind,
+    Agent, AgentId, AppId, Asked, Before, Came, Change, Event, GroupId, Holder, Known, KnownKind,
     MembershipId, Mention, Named, OrganizationId, Risk, Role,
 };
 use time::OffsetDateTime;
@@ -27,8 +27,13 @@ pub fn title(asked: &Asked) -> String {
     let Some(gravest) = asked.risks.first() else {
         return "Do something that this version of Hallkeep cannot show".to_owned();
     };
-    let risky = || asked.events.iter().filter(|event| asked.is_risky(event));
-    let Some(event) = risky().find(|event| event.risk() == Some(*gravest)) else {
+    let risky = || {
+        asked
+            .events
+            .iter()
+            .filter(|event| asked.risk_of(event).is_some())
+    };
+    let Some(event) = risky().find(|event| asked.risk_of(event) == Some(*gravest)) else {
         // No part of it by itself, but all together.
         let title = match gravest {
             Risk::TakesFromMany => {
@@ -47,10 +52,10 @@ pub fn title(asked: &Asked) -> String {
         risky().count()
     };
     match all.saturating_sub(1) {
-        0 => in_short(event),
+        0 => in_short(event, *gravest),
         more => {
             let more = count(more, "more thing", "more things");
-            format!("{}, and {more}", in_short(event))
+            format!("{}, and {more}", in_short(event, *gravest))
         }
     }
 }
@@ -62,7 +67,7 @@ fn opens(event: &Event) -> bool {
 }
 
 /// One risky change.
-fn in_short(event: &Event) -> String {
+fn in_short(event: &Event, risk: Risk) -> String {
     match event {
         Event::RoleGiven { to, role } => format!("Make {} {}", short(&to.name), a(*role)),
         Event::RoleTaken { from, role } => {
@@ -72,6 +77,9 @@ fn in_short(event: &Event) -> String {
             format!("End the membership of {}", short(&member.name))
         }
         Event::KeyMade { agent, .. } => format!("Give the agent {} a key", short(&agent.name)),
+        Event::InvitationMade { address, .. } if risk == Risk::HandsLink => {
+            format!("Hand the agent a link to join as {}", short(address))
+        }
         Event::InvitationMade { address, role, .. } => {
             format!("Invite {} as {}", short(address), a(*role))
         }
@@ -85,7 +93,7 @@ fn in_short(event: &Event) -> String {
         Event::AppChanged { app, .. }
         | Event::FrontCheckAdded { app, .. }
         | Event::FrontCheckChanged { app, .. }
-            if event.risk() == Some(Risk::SendsElsewhere) =>
+            if risk == Risk::SendsElsewhere =>
         {
             format!("Send people who open {} elsewhere", short(&app.title))
         }
@@ -108,7 +116,7 @@ fn in_short(event: &Event) -> String {
         Event::MailSettingsChanged { .. } | Event::MailSettingsRemoved => {
             "Change how letters are sent".to_owned()
         }
-        Event::OrganizationChanged { .. } if event.risk() == Some(Risk::ShortensLog) => {
+        Event::OrganizationChanged { .. } if risk == Risk::ShortensLog => {
             "Remove old entries of the audit log".to_owned()
         }
         Event::OrganizationChanged { .. } => "Change what agents may do alone".to_owned(),
@@ -117,17 +125,32 @@ fn in_short(event: &Event) -> String {
     }
 }
 
+/// So many that there is little to say of are told one by one, and more are put together.
+const FEW: usize = 5;
+
 /// All that it does, what matters most first. The agent is the one that asks.
 pub fn says(asked: &Asked, agent: &Named<AgentId>) -> Vec<String> {
+    let (mut says, folds) = parts(asked, agent);
+    says.extend(folds.into_iter().map(|(title, _)| title));
+    says
+}
+
+/// The same with what there is little to say of apart, under a line about all of it.
+pub fn parts(asked: &Asked, agent: &Named<AgentId>) -> (Vec<String>, Vec<(String, Vec<String>)>) {
     if !asked.is_readable() {
-        return vec![
-            "Another version of Hallkeep wrote down what it does, and this one cannot show it. So nobody can say yes to it here, only no. The agent can ask again.".to_owned(),
-        ];
+        return (
+            vec![
+                "Another version of Hallkeep wrote down what it does, and this one cannot show it. So nobody can say yes to it here, only no. After a no, the agent can ask again.".to_owned(),
+            ],
+            Vec::new(),
+        );
     }
-    let (mut risky, others): (Vec<_>, Vec<_>) =
-        asked.events.iter().partition(|event| asked.is_risky(event));
-    risky.sort_by_key(|event| event.risk());
-    let mut says: Vec<_> = risky.iter().map(|event| will(event)).collect();
+    let (mut risky, others): (Vec<_>, Vec<_>) = asked
+        .events
+        .iter()
+        .partition(|event| asked.risk_of(event).is_some());
+    risky.sort_by_key(|event| asked.risk_of(event));
+    let mut says: Vec<_> = risky.iter().map(|event| shall(event, asked)).collect();
     if risky
         .iter()
         .any(|event| matches!(event, Event::KeyMade { .. }))
@@ -137,25 +160,53 @@ pub fn says(asked: &Asked, agent: &Named<AgentId>) -> Vec<String> {
             who(agent)
         ));
     }
-    let by_hand = |event: &&&Event| matches!(event, Event::InvitationMade { by_hand: true, .. });
-    if risky.iter().any(|event| by_hand(&event)) {
-        says.push(format!(
-            "No letter brings the link. The agent {}, which asks for it, is handed it, and whoever opens it first is the one who is let in.",
-            who(agent)
-        ));
+    for event in &risky {
+        if let Event::InvitationMade {
+            address,
+            handed: true,
+            ..
+        } = event
+        {
+            says.push(format!(
+                "The agent {} is handed the link. Whoever has it can join as {}.",
+                who(agent),
+                quoted(address)
+            ));
+        }
     }
-    says.extend(asked.known.iter().filter_map(is));
     if asked.not_known > 0 {
         let more = count(asked.not_known, "more name", "more names");
         says.push(format!(
-            "There are {more} in this of which it is not told what they stood for before. Say yes only if you know all of it."
+            "There are {more} in this that stood for something else lately, and it is not told what. Say yes only if you know all of it."
+        ));
+    }
+    let (told, plain): (Vec<_>, Vec<_>) = asked.known.iter().partition(|one| stands_out(one));
+    says.extend(told.into_iter().filter_map(is));
+    let mut folds = Vec::new();
+    for kind in [KnownKind::Person, KnownKind::App] {
+        let some: Vec<_> = plain
+            .iter()
+            .filter(|one| one.kind == kind)
+            .copied()
+            .collect();
+        let lines: Vec<_> = some.iter().filter_map(|one| is(one)).collect();
+        if some.len() <= FEW {
+            says.extend(lines);
+        } else {
+            folds.push((together(kind, &some), lines));
+        }
+    }
+    if asked.unchanged > 0 {
+        let more = count(asked.unchanged, "more thing is", "more things are");
+        says.push(format!(
+            "{more} named in this. None had another name lately."
         ));
     }
     if asked.lose > 0 {
         says.push(losers(asked));
     }
     says.extend(asked.elsewhere.iter().filter_map(elsewhere));
-    says.extend(others.into_iter().map(will));
+    says.extend(others.into_iter().map(|event| shall(event, asked)));
     if let Some(file) = &asked.file {
         let all = count(asked.all, "change", "changes");
         says.push(format!(
@@ -163,7 +214,66 @@ pub fn says(asked: &Asked, agent: &Named<AgentId>) -> Vec<String> {
             quoted(file)
         ));
     }
-    says
+    (says, folds)
+}
+
+/// Whether there is something to say of it that whoever answers has to have read.
+fn stands_out(known: &Known) -> bool {
+    let came = known.came.as_ref().is_some_and(|came| {
+        let handed = came.invited.as_ref().is_some_and(|by| by.handed);
+        !came.shown || handed || !came.like_them.is_empty()
+    });
+    came || !known.before.is_empty() || !known.was_at.is_empty()
+}
+
+/// Many of a kind in one line, of which nothing stands out.
+fn together(kind: KnownKind, some: &[&Known]) -> String {
+    if kind == KnownKind::Person {
+        let people = count(some.len(), "more person", "more people");
+        return format!(
+            "{people}, who all have shown that their address is theirs. None had another name lately."
+        );
+    }
+    let apps = count(some.len(), "more app", "more apps");
+    let most = some.iter().filter_map(|one| one.people).max();
+    let open = match most.unwrap_or_default() {
+        0 => "all open to nobody here yet".to_owned(),
+        most => format!("open to at most {} here", count(most, "person", "people")),
+    };
+    format!("{apps}, none of them renamed lately, {open}.")
+}
+
+/// How somebody came to be here.
+fn came(came: &Came) -> Vec<String> {
+    let mut said = Vec::new();
+    if !came.shown {
+        said.push("never showed that this address is theirs".to_owned());
+    }
+    let since = format!("belongs here since {}", day(came.since));
+    said.push(match &came.invited {
+        Some(invited) => {
+            let by = match &invited.by {
+                Some(by) if invited.by_agent => format!("the agent {}", quoted(by)),
+                Some(by) => quoted(by),
+                None => "whoever runs Hallkeep".to_owned(),
+            };
+            let handed = if invited.handed {
+                ", which was handed the link and could have joined itself"
+            } else {
+                ""
+            };
+            format!("{since}, invited by {by}{handed}")
+        }
+        None => since,
+    });
+    said.extend(came.like_them.iter().map(|one| {
+        let until = one.until.map_or_else(String::new, day);
+        format!(
+            "is not {}, who had the same name or address and left on {until}",
+            quoted(&one.was)
+        )
+    }));
+    said
 }
 
 /// What a name stands for: what it is by what no agent changes without a person, who has it, and what
@@ -207,6 +317,7 @@ fn is(known: &Known) -> Option<String> {
     };
     said.extend(known.before.iter().map(|one| had("was called", one)));
     said.extend(known.was_at.iter().map(|one| had("had the address", one)));
+    said.extend(known.came.iter().flat_map(came));
     (!said.is_empty()).then(|| format!("{what} {}.", listed(&said)))
 }
 
@@ -324,14 +435,32 @@ fn apps(apps: &[Mention<AppId>]) -> String {
     }
 }
 
-/// Where people are sent from then on.
-fn sent(event: &Event) -> String {
-    let hosts: Vec<_> = event.new_hosts().into_iter().map(quoted).collect();
-    if hosts.is_empty() {
-        return String::new();
+/// The same with where people are sent from then on, when that is a new place for them.
+fn shall(event: &Event, asked: &Asked) -> String {
+    let will = will(event);
+    if asked.risk_of(event) != Some(Risk::SendsElsewhere) {
+        return will;
     }
+    let app = event.app().map(|app| app.as_uuid());
+    let had = asked
+        .known
+        .iter()
+        .find(|one| one.kind == KnownKind::App && Some(one.id) == app);
+    let had = had.map_or(&[][..], |one| &one.at);
+    let is_new = |origin: &String| {
+        let host = origin
+            .split_once("://")
+            .map_or(origin.as_str(), |(_, host)| host);
+        !had.iter().any(|one| one == host)
+    };
+    let mut hosts: Vec<_> = event.new_hosts().into_iter().filter(is_new).collect();
+    if hosts.is_empty() {
+        // The same host by another way of asking.
+        hosts.extend(event.new_hosts());
+    }
+    let hosts: Vec<_> = hosts.iter().map(|host| quoted(host)).collect();
     format!(
-        " Whoever opens the app can then be sent, signed in, to {}, which it did not have before. Whoever has that place can act there as them.",
+        "{will} Whoever opens the app can then be sent to {}, which it did not have before. Whoever has that place can act there as them.",
         listed(&hosts)
     )
 }
@@ -380,16 +509,15 @@ fn will(event: &Event) -> String {
             }
             [only] if only.field == "enabled" => format!("Turn on the app {} again.", of(app)),
             _ => {
-                let stops = if event.risk() == Some(Risk::StopsSignIn) {
+                let stops = if event.stops_sign_in() {
                     " None of the addresses that it had is left, so nobody can sign in to it until it uses one of the new ones."
                 } else {
                     ""
                 };
                 format!(
-                    "Change the app {}. {}{}{stops}",
+                    "Change the app {}. {}{stops}",
                     of(app),
-                    settings::say(changes),
-                    sent(event)
+                    settings::say(changes)
                 )
             }
         },
@@ -532,16 +660,14 @@ fn will(event: &Event) -> String {
             of(organization)
         ),
         Event::FrontCheckAdded { app, host, .. } => format!(
-            "Put a front check before the app {} at {}.{}",
+            "Put a front check before the app {} at {}.",
             of(app),
-            quoted(host),
-            sent(event)
+            quoted(host)
         ),
         Event::FrontCheckChanged { app, changes } => format!(
-            "Change the front check of the app {}. {}{}",
+            "Change the front check of the app {}. {}",
             of(app),
-            settings::say(changes),
-            sent(event)
+            settings::say(changes)
         ),
         Event::ProxyKeyMade { app } => format!(
             "Give the proxy of the app {} another key. The one it has stops working, and nobody gets to the app until the proxy has the new one.",
@@ -608,6 +734,7 @@ mod tests {
             lately: 0,
             needs: Role::Admin,
             known: Vec::new(),
+            unchanged: 0,
             not_known: 0,
             seen: String::new(),
             file: None,
@@ -643,6 +770,8 @@ mod tests {
             at: Vec::new(),
             was_at: Vec::new(),
             people: None,
+            id: AppId::new().as_uuid(),
+            came: None,
         }
     }
 

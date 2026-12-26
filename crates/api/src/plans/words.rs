@@ -98,18 +98,28 @@ fn settings(changes: &[Change], new: bool) -> String {
     settings.collect::<Vec<_>>().join("; ")
 }
 
-/// With a colon before them, when there are any.
-fn with_settings(begins: String, entry: &PlanEntry) -> String {
-    if entry.changes.is_empty() {
-        format!("{begins}.")
-    } else {
-        let new = entry.does == Does::Add;
-        format!("{begins}: {}.", settings(&entry.changes, new))
-    }
+/// Who reads a plan.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Reader {
+    /// Whoever has the file open. A setting has the name that it has there.
+    File,
+    /// Whoever is asked to allow it, and never saw the file.
+    Person,
 }
 
 /// What an entry does, in a sentence.
-pub fn of_entry(entry: &PlanEntry) -> String {
+pub fn of_entry(entry: &PlanEntry, reader: Reader) -> String {
+    let with_settings = |begins: String, entry: &PlanEntry| {
+        let new = entry.does == Does::Add;
+        match reader {
+            _ if entry.changes.is_empty() => format!("{begins}."),
+            Reader::File => format!("{begins}: {}.", settings(&entry.changes, new)),
+            Reader::Person if new => {
+                format!("{begins}. {}", crate::settings::say_of_new(&entry.changes))
+            }
+            Reader::Person => format!("{begins}. {}", crate::settings::say(&entry.changes)),
+        }
+    };
     let it = called(&entry.title, &entry.name);
     let who = all(&entry.who, entry.who.len());
     let app = quoted(entry.of.as_deref().unwrap_or_default());

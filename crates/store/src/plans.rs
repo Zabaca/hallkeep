@@ -59,6 +59,10 @@ impl Plans for Store {
         let (plan, seen, wanted, tells) = &made.await?;
         self.read(by, |mut tx| async move {
             tx.save_plan(by, plan, wanted, tells, seen).await?;
+            // The file says nothing any more that is not so, and neither does what waits of it.
+            if plan.tells.changes.is_empty() && matches!(by.actor(), Actor::Agent(_)) {
+                tx.drop_older_plans(plan.id).await?;
+            }
             Ok((tx, ()))
         })
         .await?;

@@ -7,48 +7,56 @@ use crate::plans::words::{count, listed, quoted};
 
 /// Each in a sentence of its own, with what it was before.
 pub fn say(changes: &[Change]) -> String {
-    changes.iter().map(one).collect::<Vec<_>>().join(" ")
+    let each = changes.iter().map(|change| {
+        let (now, before) = one(change);
+        now + &before.map_or_else(String::new, |before| format!(" Before: {before}."))
+    });
+    each.collect::<Vec<_>>().join(" ")
 }
 
-fn one(change: &Change) -> String {
+/// The same of something new, which was nothing before.
+pub fn say_of_new(changes: &[Change]) -> String {
+    let each = changes.iter().map(|change| one(change).0);
+    each.collect::<Vec<_>>().join(" ")
+}
+
+/// What it is, and what it was where that is not said with it.
+fn one(change: &Change) -> (String, Option<String>) {
     let (from, to) = (change.from.as_str(), change.to.as_str());
     let on = to == "true";
     let begins = match change.field.as_str() {
         "idle_minutes" => {
-            return format!(
-                "Whoever is away for {} signs in again. Before: {}.",
-                time(to, 1),
-                time(from, 1)
-            );
+            let now = format!("Whoever is away for {} signs in again.", time(to, 1));
+            return (now, Some(time(from, 1)));
         }
         "longest_hours" => {
-            return format!(
-                "After {} everyone signs in again in any case. Before: {}.",
-                time(to, 60),
-                time(from, 60)
+            let now = format!(
+                "After {} everyone signs in again in any case.",
+                time(to, 60)
             );
+            return (now, Some(time(from, 60)));
         }
         "audit_kept_days" => {
-            return format!(
-                "The audit log is kept for {}. Before: {}.",
-                time(to, 24 * 60),
-                time(from, 24 * 60)
-            );
+            let now = format!("The audit log is kept for {}.", time(to, 24 * 60));
+            return (now, Some(time(from, 24 * 60)));
         }
         "methods" => {
-            return format!(
-                "To sign in, people can use {}. Before: {}.",
-                methods(to),
-                methods(from)
+            let now = format!("To sign in, people can use {}.", methods(to));
+            return (now, Some(methods(from)));
+        }
+        "rules" => return alone("The rules before could not be read."),
+        "second_step" if on => {
+            return alone(
+                "Whoever signs in with a password or a code sent by mail has to show a second step too.",
             );
         }
-        "rules" => return "The rules before could not be read.".to_owned(),
-        "second_step" if on => return "Whoever signs in with a password or a code sent by mail has to show a second step too.".to_owned(),
-        "second_step" => return "A password or a code sent by mail is enough, without a second step.".to_owned(),
-        NEED_APPROVAL if on => return "Agents ask a person before a risky change.".to_owned(),
-        NEED_APPROVAL => return "Agents make risky changes without asking anyone.".to_owned(),
-        "enabled" if on => return "It is turned on.".to_owned(),
-        "enabled" => return "It is turned off, so nobody can open it.".to_owned(),
+        "second_step" => {
+            return alone("A password or a code sent by mail is enough, without a second step.");
+        }
+        NEED_APPROVAL if on => return alone("Agents ask a person before a risky change."),
+        NEED_APPROVAL => return alone("Agents make risky changes without asking anyone."),
+        "enabled" if on => return alone("It is turned on."),
+        "enabled" => return alone("It is turned off, so nobody can open it."),
         "oidc.pkce_required" => "It has to prove that it began the sign-in itself (PKCE)",
         "oidc.groups_in_id_token" => {
             "It is told the groups of whoever signs in with the sign-in itself"
@@ -61,6 +69,8 @@ fn one(change: &Change) -> String {
         "address" => "The address",
         "launch_address" => "The address that it opens at",
         "oidc.redirect_addresses" => "Where people are sent after signing in",
+        "public" => "It cannot keep a secret, so it has none",
+        "external_id" => "The id that it has elsewhere",
         "oidc.logout_addresses" => "Where people are sent after signing out",
         "oidc.tell_sign_out_address" => "Where it is told that somebody signed out",
         "host" => "The host",
@@ -70,10 +80,15 @@ fn one(change: &Change) -> String {
         "proxy_networks" => "The networks that its proxy may ask from",
         other => {
             let name = other.replace(['_', '.'], " ");
-            return format!("{name}: {}. Before: {}.", value(to), value(from));
+            return (format!("{name}: {}.", value(to)), Some(value(from)));
         }
     };
-    format!("{begins}: {}. Before: {}.", value(to), value(from))
+    (format!("{begins}: {}.", value(to)), Some(value(from)))
+}
+
+/// A sentence that says by itself what it was before.
+fn alone(now: &str) -> (String, Option<String>) {
+    (now.to_owned(), None)
 }
 
 /// So many of what has this many minutes, in the largest measure that leaves nothing over.

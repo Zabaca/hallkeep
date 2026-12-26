@@ -1229,6 +1229,10 @@ async fn the_description_is_true() {
         if route.id == "grant_access" {
             right.body = Some(json!({ "app": "grafana-prod", "group": "staff" }));
         }
+        // Without a letter, which is when somebody has to pass the link on.
+        if let ("invite" | "invite_again", Some(body)) = (route.id, &mut right.body) {
+            body["send"] = false.into();
+        }
         // Accepting it used the one offer up.
         if route.id == "refuse_offer" {
             let again = format!(
@@ -1248,6 +1252,9 @@ async fn the_description_is_true() {
             route.id,
             said.text
         );
+        // Whatever an agent asks, it is handed nothing with which it would be a person.
+        let has_door = TokenKind::lets_in_with(&said.text);
+        assert!(!has_door, "{}: {}", route.id, said.text);
         let answer = &place["responses"]["200"];
         let schema = &content(answer, kind)["schema"];
         let said_it = said.json();
@@ -3228,7 +3235,8 @@ async fn the_link_of_an_invitation_is_shown_once_and_only_when_it_is_not_sent() 
     let agent = api.admin(&api.fixture.a).await;
     let invitations = format!("{HERE}/invitations");
     let robin = json!({
-        "address": "robin@example.com", "name": "Robin Vega", "groups": ["staff"], "send": false,
+        "address": "robin@example.com", "name": "Robin Vega", "groups": ["staff"],
+        "hand_me_the_link": true,
     });
     let once = |body: &Value| {
         let request = api.request(&Method::POST, &invitations, &agent);

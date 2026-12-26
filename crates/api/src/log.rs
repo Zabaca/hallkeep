@@ -260,17 +260,16 @@ pub struct Details {
     #[schema(nullable = false)]
     belongs_to: Option<Short>,
     // 13
-    /// Whether whoever invited got the link to pass it on, because no letter brings it.
+    /// Whether no letter brings the link, and whether the agent that invited was handed it.
     #[schema(nullable = false)]
     by_hand: Option<bool>,
+    #[schema(nullable = false)]
+    handed: Option<bool>,
     // 15
     /// Where a front check was put, or where people opened the app until its host was freed for another
     /// organization.
     #[schema(nullable = false, example = "wiki.example.com")]
     host: Option<String>,
-    /// Whether people were sent to no address on that host before.
-    #[schema(nullable = false)]
-    elsewhere: Option<bool>,
     // 16
     /// The id of the plan, and the name of its file.
     #[schema(nullable = false)]

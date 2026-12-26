@@ -107,6 +107,11 @@ impl Place {
         browser
     }
 
+    async fn no_mail_server(&self) {
+        let none = "DELETE FROM mail_settings";
+        self.server.database.run(none).await;
+    }
+
     async fn make_admin(&self, member: uuid::Uuid) {
         let sql = format!(
             "INSERT INTO membership_roles (organization_id, membership_id, role_id)
@@ -432,29 +437,246 @@ async fn an_agent_gives_nobody_another_address_and_hides_nobody_behind_a_name() 
     assert_eq!(now, "robin@example.com");
 }
 
-/// Whoever passes the link on can open it, so the page says who that is. It works once a person said yes.
+/// With a link of its own an agent would be a person, whom no approval holds. So it is handed one only on
+/// a person's word, whatever it is invited as, and the page says what that means.
 #[tokio::test]
-async fn an_invitation_as_an_admin_waits_with_its_link() {
+async fn an_agent_is_handed_no_link_that_lets_somebody_in() {
     let place = Place::new().await;
     let agent = place.agent(Role::Admin).await;
-    let new = json!({ "address": "robin@example.com", "role": "admin", "send": false });
-    let asked = place.post("/invitations", new, &agent).await;
+    place.no_mail_server().await;
+    let robin = json!({ "address": "robin@example.com", "send": false });
+    let made = place.post("/invitations", robin, &agent).await;
+    assert_eq!(made.status, 201, "{}", made.body);
+    assert_eq!(made.body["link"], Value::Null);
+    assert_eq!(made.body["notes"][0]["code"], "link_not_handed");
+    assert!(!made.body.to_string().contains("hk_invite_"));
+
+    let again = format!(
+        "/invitations/{}/send-again",
+        made.body["id"].as_str().unwrap()
+    );
+    let anew = place.post(&again, json!({ "send": false }), &agent).await;
+    assert_eq!((anew.status, &anew.body["link"]), (200, &Value::Null));
+    let again = format!(
+        "/invitations/{}/send-again",
+        anew.body["id"].as_str().unwrap()
+    );
+    let mine = json!({ "hand_me_the_link": true });
+    let asked = place.post(&again, mine.clone(), &agent).await;
+    assert_eq!(asked.body["approval"]["risks"], json!(["hands_link"]));
     let link = asked.body["secret"].as_str().unwrap().to_owned();
     let link = link.strip_prefix(support::ISSUER).unwrap().to_owned();
     let mut robin = place.server.browser();
     assert_ne!(robin.get(&link).await.status, 200);
     let mut admin = place.signed_in(place.a.admin.person).await;
     let page = admin.get(&asked.page()).await;
+    let says = "The agent &#34;ops-admin&#34; is handed the link. Whoever has it can join as &#34;robin@example.com&#34;.";
+    assert!(page.body.contains(says), "{}", page.body);
+    let yes = answers(&mut admin, &asked.page(), "yes").await;
+    assert_eq!(yes.status, 303, "{}", yes.body);
+    assert_eq!(robin.get(&link).await.status, 200);
+
+    // As an admin it waits also without that, and then nobody is handed anything.
+    let boss = json!({ "address": "boss@example.com", "role": "admin", "send": false });
+    let boss = place.post("/invitations", boss, &agent).await;
+    assert_eq!(boss.body["approval"]["risks"], json!(["makes_admin"]));
+    assert!(boss.body.get("secret").is_none(), "{}", boss.body);
+}
+
+/// An ordinary day where nobody set up a mail server: nobody is asked anything.
+#[tokio::test]
+async fn a_day_without_a_mail_server_asks_nobody() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    place.no_mail_server().await;
+    let app = json!({ "name": "notes", "oidc": {
+        "redirect_addresses": ["https://notes.example.com/callback"] } });
+    assert_eq!(place.post("/apps", app, &agent).await.status, 201);
+    for group in ["sales", "care"] {
+        let made = place
+            .post("/groups", json!({ "name": group }), &agent)
+            .await;
+        assert_eq!(made.status, 201, "{}", made.body);
+        let access = json!({ "app": "notes", "group": group });
+        assert_eq!(place.post("/access", access, &agent).await.status, 201);
+    }
+    for number in 0..5 {
+        let address = format!("new-{number}@example.com");
+        let new = json!({ "address": address, "groups": ["sales"] });
+        let made = place.post("/invitations", new, &agent).await;
+        assert_eq!(made.status, 201, "{}", made.body);
+    }
+}
+
+/// Whoever took the place of somebody is not told from them by their name. The page tells them apart, by
+/// either way there is: a link that was handed to the agent, and a member who was removed and invited anew.
+#[tokio::test]
+async fn whoever_came_by_the_agents_hand_is_not_taken_for_somebody_else() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let real = place.a.member.membership.as_uuid();
+    let page_for = async |member: uuid::Uuid| {
+        let roles = format!("/people/{member}/roles");
+        let asked = place.post(&roles, json!({ "role": "admin" }), &agent).await;
+        asked.body["approval"]["says"].to_string()
+    };
+    let about_the_real_one = page_for(real).await;
+    assert!(about_the_real_one.contains("belongs here since"));
+
+    let gone = place
+        .ask(Method::DELETE, &format!("/people/{real}"), None, &agent)
+        .await;
+    assert_eq!(gone.status, 200, "{}", gone.body);
+    // Somebody new with the same name and address, who came by a link that the agent had.
+    let (org, stranger, invitation) = (
+        place.a.organization,
+        uuid::Uuid::now_v7(),
+        uuid::Uuid::now_v7(),
+    );
+    let sql = format!(
+        "SET session_replication_role = replica;
+        INSERT INTO people (id, name) VALUES ('{stranger}', 'member');
+        INSERT INTO memberships (id, organization_id, person_id, name, address)
+            SELECT '{stranger}', '{org}', '{stranger}', name, address FROM memberships
+            WHERE id = '{real}';
+        SET session_replication_role = origin;
+        INSERT INTO audit_log (id, organization_id, actor, actor_name, kind, details) VALUES
+            (gen_random_uuid(), '{org}', 'agent', 'ops-admin', 'invitation_made',
+                '{{\"invitation\": \"{invitation}\", \"handed\": true}}'),
+            (gen_random_uuid(), '{org}', 'person', 'member', 'invitation_accepted',
+                '{{\"invitation\": \"{invitation}\", \"member\": {{\"id\": \"{stranger}\", \"name\": \"member\"}}}}')"
+    );
+    place.server.database.run(sql).await;
+    let about_the_other = page_for(stranger).await;
+    for part in [
+        "never showed that this address is theirs",
+        "which was handed the link and could have joined itself",
+        "who had the same name or address and left on",
+    ] {
+        assert!(about_the_other.contains(part), "{part}: {about_the_other}");
+        assert!(!about_the_real_one.contains(&part[..20]) || part.starts_with("never"));
+    }
+    assert_ne!(about_the_other, about_the_real_one);
+}
+
+/// In a large organization, whose people open apps all day.
+#[tokio::test]
+async fn a_long_log_does_not_keep_an_agent_from_asking() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let (org, app) = (place.a.organization, place.a.app);
+    let filled = format!(
+        "SET session_replication_role = replica;
+        INSERT INTO groups (id, organization_id, name, title)
+            SELECT md5('a' || n)::uuid, '{org}', 'many-' || n, 'Many ' || n
+            FROM generate_series(0, 9) AS n;
+        INSERT INTO audit_log (id, organization_id, at, actor, kind, details)
+            SELECT gen_random_uuid(), '{org}', now() - random() * interval '30 days', 'system',
+                'app_opened', jsonb_build_object('app',
+                    jsonb_build_object('id', '{app}', 'name', 'wiki', 'title', 'Wiki'))
+            FROM generate_series(1, 300000);
+        ANALYZE audit_log"
+    );
+    place.server.database.run(filled).await;
+    let groups: Vec<_> = (0..10).map(|n| format!("many-{n}")).collect();
+    let new = json!({ "address": "robin@example.com", "role": "admin", "groups": groups });
+    let began = std::time::Instant::now();
+    let asked = place.post("/invitations", new, &agent).await;
+    assert_eq!(asked.status, 202, "{}", asked.body);
+    let member = place.a.member.membership;
+    let roles = format!("/people/{member}/roles");
+    let asked = place.post(&roles, json!({ "role": "admin" }), &agent).await;
+    assert_eq!(asked.status, 202, "{}", asked.body);
+    // Each of them took seconds when all of the log was read.
+    assert!(began.elapsed().as_secs() < 3, "{:?}", began.elapsed());
+}
+
+/// What can never be done as it was asked for is told to whoever says yes in words for them, and waits no
+/// longer. What only fails now still waits.
+#[tokio::test]
+async fn what_can_no_longer_be_done_is_over() {
+    let place = Place::new().await;
+    let member = place.a.member.membership.as_uuid();
+    let roles = format!("/people/{member}/roles");
+    let (id, agent) = {
+        let by = Acting::operator(place.a.organization);
+        place.key(&by, "ops", Role::Admin).await
+    };
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let lowered = format!(
+        "UPDATE agents SET role_id = '{}' WHERE id = (SELECT agent_id FROM keys WHERE id = '{id}')",
+        place.a.roles.member.as_uuid()
+    );
+    let has_it = format!(
+        "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+        VALUES ('{}', '{member}', '{}')",
+        place.a.organization,
+        place.a.roles.admin.as_uuid()
+    );
+    let left = format!(
+        "SET session_replication_role = replica;
+        UPDATE memberships SET ended_at = now() WHERE id = '{member}'"
+    );
+    for (meanwhile, told) in [
+        (has_it, "Somebody may have done it already."),
+        (left, "is not there any more."),
+        (lowered, "This agent may not do this any more."),
+    ] {
+        // Each begins with somebody who is a member and no more.
+        let fresh = format!(
+            "SET session_replication_role = replica;
+            DELETE FROM membership_roles WHERE membership_id = '{member}' AND role_id = '{}';
+            UPDATE memberships SET ended_at = NULL WHERE id = '{member}'",
+            place.a.roles.admin.as_uuid()
+        );
+        place.server.database.run(fresh).await;
+        let asked = place.post(&roles, json!({ "role": "admin" }), &agent).await;
+        let path = asked.page();
+        let page = admin.get(&path).await;
+        place.server.database.run(meanwhile).await;
+        let said = admin.submit(&path, sends(&page, "yes")).await;
+        assert!(said.body.contains(told), "{told}: {}", said.body);
+        assert!(said.body.contains("Nothing was done."));
+        assert!(!said.body.contains("/api/v1") && !said.body.contains("GET "));
+        assert!(!said.body.contains("name=\"answer\""), "{}", said.body);
+        let list = admin.get("/approvals").await;
+        assert!(list.body.contains("Nothing waits for you"), "{}", list.body);
+    }
+}
+
+/// Many apps that there is little to say of take one line, and the one that has another name comes first.
+#[tokio::test]
+async fn what_there_is_little_to_say_of_is_put_together() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    for n in 1..=60 {
+        let app = json!({ "name": format!("app-{n}"), "title": format!("App {n}"),
+            "oidc": { "public": true } });
+        assert_eq!(place.post("/apps", app, &agent).await.status, 201);
+    }
+    let change = json!({ "title": "Harmless" });
+    let renamed = place
+        .ask(Method::PATCH, "/apps/app-60", Some(change), &agent)
+        .await;
+    assert_eq!(renamed.status, 200, "{}", renamed.body);
+    let named: Vec<_> = (1..=60).map(|n| format!("app-{n}")).collect();
+    let new = json!({ "agent": "helper", "role": "admin", "apps": named });
+    let asked = place.post("/keys", new, &agent).await;
+    let says = asked.body["approval"]["says"].as_array().unwrap();
+    let told = says
+        .iter()
+        .position(|one| one.as_str().unwrap().contains("was called \"App 60\""));
+    assert!(told.unwrap() < 4, "{says:?}");
+    let folded = "59 more apps, none of them renamed lately, all open to nobody here yet.";
+    assert!(says.iter().any(|one| one == folded), "{says:?}");
+    assert!(says.len() < 8, "{says:?}");
+    let mut admin = place.signed_in(place.a.admin.person).await;
+    let page = admin.get(&asked.page()).await;
     assert!(
-        page.body
-            .contains("The agent &#34;ops-admin&#34;, which asks for it, is handed it"),
+        page.body.contains(&format!("<summary>{folded}</summary>")),
         "{}",
         page.body
     );
-    let yes = answers(&mut admin, &asked.page(), "yes").await;
-    assert_eq!(yes.status, 303, "{}", yes.body);
-    let opened = robin.get(&link).await;
-    assert_eq!(opened.status, 200, "{}", opened.body);
 }
 
 /// Asked for again, a key would end a little later. The yes is to the first one, and that is made.

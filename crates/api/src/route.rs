@@ -16,7 +16,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use hallkeep_core::{Acting, Actor, Once, Page, Permission, Postbox, Ref, Thing, Words};
-use hallkeep_keys::KeyRing;
+use hallkeep_keys::{KeyRing, TokenKind};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
@@ -363,6 +363,16 @@ impl<S: Storage> Route<S> {
         let by = call.by.clone();
         let warning = plans::warning(self.id, &call).await?;
         match (run(call).await, request) {
+            // Whatever route forgets [`Secrets::door`]: no agent becomes a person by what it is answered.
+            (Ok(answer), _)
+                if answer.has_door
+                    && matches!(by.actor(), Actor::Agent(_))
+                    && !secrets.may_show_a_door() =>
+            {
+                Err(Problem::failed(
+                    "an agent was about to be handed a link that lets somebody in",
+                ))
+            }
             (Ok(answer), _) => Ok(Answer { warning, ..answer }),
             (Err(problem), Some(request)) => {
                 approvals::keep(app, &by, request, secrets, problem, &issuer).await
@@ -750,14 +760,18 @@ pub struct Answer {
     before: bool,
     /// That a file sets what was changed here, so that it has to be changed there too.
     warning: Option<HeaderValue>,
+    /// Whether it holds something that lets somebody in.
+    has_door: bool,
 }
 
 impl Answer {
     pub fn of(shown: &impl Serialize) -> Self {
+        let body = serde_json::to_string(shown);
         Self {
             status: StatusCode::OK,
             kind: "application/json",
-            body: serde_json::to_string(shown).map(Body::from),
+            has_door: body.as_deref().is_ok_and(TokenKind::lets_in_with),
+            body: body.map(Body::from),
             version: None,
             before: false,
             warning: None,
@@ -774,6 +788,7 @@ impl Answer {
             version: None,
             before: false,
             warning: None,
+            has_door: false,
         }
     }
 

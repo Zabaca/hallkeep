@@ -155,6 +155,10 @@ pub(crate) fn notes(answer: &Value) -> String {
                 "If it is lost, make a new one with \"hallkeep invitation send-again {}\".",
                 text(answer, "/id")
             ),
+            "link_not_handed" => format!(
+                "Tell a person. Or ask for the link with \"hallkeep invitation send-again {} --hand-me-the-link\", which waits until a person allows it. With a mail server it goes out by itself.",
+                text(answer, "/id")
+            ),
             "link_is_sent" => format!(
                 "\"hallkeep invitation show {}\" says whether the mail server took it.",
                 text(answer, "/id")

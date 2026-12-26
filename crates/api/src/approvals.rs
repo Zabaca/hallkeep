@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use axum::http::Method;
+use axum::http::{Method, StatusCode};
 use hallkeep_core::{
     APPROVAL_LASTS, Acting, Actor, Agent, AgentId, Approval, ApprovalFailure, ApprovalFilter,
     ApprovalId, ApprovalState, Approves, Failure, MOST_WAIT, MOST_WAIT_OF_AGENT, MembershipId,
@@ -103,6 +103,8 @@ pub enum RiskShown {
     MakesAdmin,
     /// An owner or an admin is one no more.
     TakesHighRole,
+    /// An agent is handed a link that lets somebody in.
+    HandsLink,
     /// An agent gets a key that changes something.
     MakesKey,
     ChangesSignInRules,
@@ -134,6 +136,7 @@ impl From<Risk> for RiskShown {
             Risk::MakesOwner => Self::MakesOwner,
             Risk::MakesAdmin => Self::MakesAdmin,
             Risk::TakesHighRole => Self::TakesHighRole,
+            Risk::HandsLink => Self::HandsLink,
             Risk::MakesKey => Self::MakesKey,
             Risk::ChangesSignInRules => Self::ChangesSignInRules,
             Risk::OpensToOthers => Self::OpensToOthers,
@@ -501,6 +504,29 @@ pub async fn keep<S: Storage>(
     }))
 }
 
+/// Why something can no longer be done, for whoever said yes to it. What the API says of it is meant for
+/// the agent, which sent it. None for what is no fault of the change itself, so that it still waits.
+fn for_a_person(problem: &Problem) -> Option<String> {
+    let why = match problem.code {
+        _ if problem.approval.is_some() => return None,
+        Code::PlanOutdated => return Some(problem.detail.clone()),
+        code => match code.status() {
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+                "This agent may not do this any more."
+            }
+            StatusCode::NOT_FOUND => "Something that this is about is not there any more.",
+            StatusCode::BAD_REQUEST
+            | StatusCode::CONFLICT
+            | StatusCode::PRECONDITION_FAILED
+            | StatusCode::UNPROCESSABLE_ENTITY => {
+                "Something has changed since this was asked for, so it cannot be done like that any more. Somebody may have done it already."
+            }
+            _ => return None,
+        },
+    };
+    Some(format!("{why} Nothing was done."))
+}
+
 /// What the pages ask of the API: what waits, in words, and to make the change that a person allows.
 pub struct Approver<S> {
     app: Arc<App<S>>,
@@ -542,9 +568,11 @@ impl<S: Storage> Approver<S> {
             Problem::new(
                 Code::ChangedMeanwhile,
                 "Another version of Hallkeep wrote down what was asked for, and this one cannot read it.",
-                "Say no to it, and have the agent ask again.",
+                "Say no to it. After that, the agent can ask again.",
             )
         })?;
+        // What is wrong with them comes first, or it would be told as something of the agent's.
+        app.storage.may_allow(by, id).await.map_err(failed)?;
         let yes = Yes {
             approval: id,
             by: by.clone(),
@@ -561,15 +589,16 @@ impl<S: Storage> Approver<S> {
             let shown = app.storage.show_anew(by, id, asked).await;
             shown.map_err(failed)?;
         }
-        if problem.code == Code::PlanOutdated {
-            app.storage.outdate(by, id).await.map_err(failed)?;
-            // The person who reads this did not plan it, and cannot.
-            return Err(Problem {
-                fix: "The agent can ask again.".to_owned(),
-                ..problem
-            });
-        }
-        Err(problem)
+        let Some(told) = for_a_person(&problem) else {
+            return Err(problem);
+        };
+        // It can never be done as it was asked for.
+        app.storage.outdate(by, id).await.map_err(failed)?;
+        Err(Problem {
+            detail: told,
+            fix: "If it is still wanted, the agent has to ask again.".to_owned(),
+            ..problem
+        })
     }
 
     async fn all(&self, by: &Acting, approval: &Approval) -> Result<Told, Problem> {
@@ -580,9 +609,11 @@ impl<S: Storage> Approver<S> {
         {
             (plan, notes) = plans::told(&self.app, by, id).await?;
         }
+        let (says, folds) = words::parts(asked, &approval.agent);
         Ok(Told {
             title: words::title(asked),
-            says: words::says(asked, &approval.agent),
+            says,
+            folds,
             plan,
             notes,
         })

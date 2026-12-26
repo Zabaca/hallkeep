@@ -640,7 +640,7 @@ export interface paths {
         put?: never;
         /**
          * Invites somebody into the organization by a link, which works once and for seven days.
-         * @description The link is sent to the address when there is a mail server, and otherwise it is in this answer, to be passed on. Whoever has it can join with it, so pass it on only to the person it is for. Nobody invites as a role above their own. The link stops working when whoever made it may no longer give what it gives. Whether the address belongs to somebody in another organization is never said. An organization can have 500 open invitations. It can send 200 letters in a day, or as many as whoever runs Hallkeep sets, and 5 of those to one address. Links that are passed on by hand, and letters through a mail server of the organization's own that it has a login for, have no limit but the first. Needs the permission `manage_people`.
+         * @description The link is sent to the address when there is a mail server, and otherwise it is in this answer, to be passed on. Whoever has it can join with it, so pass it on only to the person it is for. An agent is not handed it unless a person allows that. Nobody invites as a role above their own. The link stops working when whoever made it may no longer give what it gives. Whether the address belongs to somebody in another organization is never said. An organization can have 500 open invitations. It can send 200 letters in a day, or as many as whoever runs Hallkeep sets, and 5 of those to one address. Links that are passed on by hand, and letters through a mail server of the organization's own that it has a login for, have no limit but the first. Needs the permission `manage_people`.
          */
         post: operations["invite"];
         delete?: never;
@@ -1589,13 +1589,11 @@ export interface components {
             belongs_to?: components["schemas"]["Short"];
             /** @description The organization that answered an offer, and what it said. */
             by?: components["schemas"]["Short"];
-            /** @description Whether whoever invited got the link to pass it on, because no letter brings it. */
+            /** @description Whether no letter brings the link, and whether the agent that invited was handed it. */
             by_hand?: boolean;
             changes?: components["schemas"]["Changed"][];
             /** Format: int32 */
             count?: number;
-            /** @description Whether people were sent to no address on that host before. */
-            elsewhere?: boolean;
             /**
              * Format: date-time
              * @description Until when the key was made to work.
@@ -1606,6 +1604,7 @@ export interface components {
             from?: components["schemas"]["Holding"];
             group?: components["schemas"]["Short"];
             groups?: components["schemas"]["Short"][];
+            handed?: boolean;
             /**
              * @description Where a front check was put, or where people opened the app until its host was freed for another
              *     organization.
@@ -2301,6 +2300,11 @@ export interface components {
          */
         LinkToMake: {
             /**
+             * @description For an agent, which is otherwise not handed the link: true to get it and pass it on. Whoever has it
+             *     can join, so that waits until a person allows it.
+             */
+            hand_me_the_link?: boolean;
+            /**
              * @description Whether to send the link. With false it is in the answer, to be passed on by hand. Without this
              *     it is sent when there is a mail server.
              */
@@ -2837,6 +2841,11 @@ export interface components {
             address: string;
             /** @description The ids or short names of the groups that they come into, which give them access to apps. */
             groups?: string[];
+            /**
+             * @description For an agent, which is otherwise not handed the link: true to get it and pass it on. Whoever has it
+             *     can join, so that waits until a person allows it.
+             */
+            hand_me_the_link?: boolean;
             /** @description What to call them until they say it themselves. */
             name?: string;
             /** @description What they become inside Hallkeep. Without this, a member: they open apps and change nothing here. */
@@ -3055,7 +3064,7 @@ export interface components {
          * @example makes_admin
          * @enum {string}
          */
-        Risk: "makes_owner" | "makes_admin" | "takes_high_role" | "makes_key" | "changes_sign_in_rules" | "opens_to_others" | "takes_in_app" | "shortens_log" | "takes_from_many" | "takes_from_others" | "stops_sign_in" | "sends_elsewhere" | "changes_way_in" | "changes_mail" | "changes_approval";
+        Risk: "makes_owner" | "makes_admin" | "takes_high_role" | "hands_link" | "makes_key" | "changes_sign_in_rules" | "opens_to_others" | "takes_in_app" | "shortens_log" | "takes_from_many" | "takes_from_others" | "stops_sign_in" | "sends_elsewhere" | "changes_way_in" | "changes_mail" | "changes_approval";
         /**
          * @description A role inside Hallkeep.
          * @example admin
