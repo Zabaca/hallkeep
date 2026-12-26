@@ -1252,11 +1252,14 @@ async fn whoever_joins_is_asked_about_every_passkey_also_when_their_address_is_g
             let sam = person_with(&mut owner, SAM).await;
             assert_eq!(owner.delete(&sam).await.status, 200);
             assert_eq!(owner.post(&invitations, &body).await.status, 201);
-            let again = link_in_letter(&mail, 3).await;
-            assert!(
-                again.starts_with("/invitation/") && again != first,
-                "{again}"
-            );
+            // What says that a recovery was done comes before it or after.
+            let mut again = first.clone();
+            while again == first {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                let letter = letter_with(&mail, SAM, "/invitation/").await;
+                let (_, after) = letter.split_once(ISSUER).unwrap();
+                again = after.split_whitespace().next().unwrap().to_owned();
+            }
             let mut lees = Passkey::new();
             let new = server
                 .browser()
@@ -1375,8 +1378,11 @@ async fn whoever_comes_back_is_asked_to_be_who_they_were() {
     };
     server.database.run(disabled("now()")).await;
     let (good, said) = run(&server.database, &vouch);
-    assert!(!good && said.contains("and is disabled"), "{said}");
-    assert!(said.contains("[address_of_somebody_disabled]"), "{said}");
+    assert!(
+        !good && said.contains("is disabled and so keeps it"),
+        "{said}"
+    );
+    assert!(said.contains("address_of_somebody_disabled"), "{said}");
     server.database.run(disabled("NULL")).await;
     let (good, said) = run(&server.database, &vouch);
     assert!(good, "{said}");

@@ -231,7 +231,7 @@ pub async fn vouch(
             ))
         }
         Vouched::Disabled(one) => Err(format!(
-            "{address} counts as the address of {}, who belongs to no organization any more and is disabled. Somebody who is disabled keeps their address, so nobody takes it over with an invitation or with your word. If you know that it is somebody else's now, take it back with \"hallkeep vouch {address} --take-back\", and then vouch for it again. Nothing was changed. [address_of_somebody_disabled]",
+            "{address} counts as the address of {}, who belongs to no organization any more, but is disabled and so keeps it. If you know that it is somebody else's now, take it back with \"hallkeep vouch {address} --take-back\", and then vouch for it again. Nothing was changed. [address_of_somebody_disabled]",
             called(&one)
         )),
         Vouched::Another => Err(format!(
