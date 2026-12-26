@@ -8,7 +8,7 @@ use std::net::IpAddr;
 
 use time::{Duration, OffsetDateTime};
 
-use crate::Storage;
+use crate::{AppId, OrganizationId, Storage};
 
 /// Where a request comes from: the address of its connection, unless the operator has named a proxy
 /// that may say otherwise. The program puts it with each request.
@@ -37,7 +37,9 @@ pub enum Try {
     NoAccessPage,
     /// A key that the API does not know.
     UnknownKey,
-    /// An app showing its secret.
+    /// An app showing a wrong secret. This, a key and what a proxy shows are secrets that we made, too
+    /// long to guess, so they are looked at first and only a wrong one is counted. A right one is
+    /// never held back, whatever comes from the same address.
     AppSecret,
 
     // 12
@@ -72,15 +74,144 @@ impl Try {
     }
 }
 
+/// So many at once, and one more each time that `every` has passed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rate {
+    pub at_once: u32,
+    pub every: Duration,
+}
+
+/// So many that do not work, and then each holds the next one back for twice as long as the one
+/// before did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Growing {
+    pub free: u32,
+    pub first: Duration,
+    pub longest: Duration,
+    /// When nothing was tried for this long after a wait was over, it begins anew.
+    pub forgotten: Duration,
+}
+
+/// How often something may be tried. All of these count at once, and one that is used up holds back
+/// the try.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TryLimits {
+    /// From one network, whatever it is about. An office is one, so this is wide.
+    pub of_network: Rate,
+    /// About one person or thing from one network. Nobody elsewhere is held back by it.
+    pub of_one: Option<Growing>,
+    /// About one person from everywhere together, where strangers cannot use it up or where there has
+    /// to be an end. It does not count in a browser in which that person signed in before.
+    pub of_person: Option<Rate>,
+}
+
+/// What someone may do whose browser shows that they signed in there before. It is theirs alone, so
+/// nobody at the same address takes it from them.
+pub const OWN_TRIES: Rate = Rate {
+    at_once: 100,
+    every: Duration::seconds(5),
+};
+
+/// What one key or session may ask of the API, over all copies of the program.
+pub const ASKS: Rate = Rate {
+    at_once: 100,
+    every: Duration::milliseconds(100),
+};
+
+impl Try {
+    /// The numbers are for an office of 500 people behind one address, who all come at the same
+    /// moment, each on the way to two apps.
+    pub fn limits(self) -> TryLimits {
+        let rate = |at_once, every| Rate { at_once, every };
+        let network = |at_once, every| TryLimits {
+            of_network: rate(at_once, every),
+            of_one: None,
+            of_person: None,
+        };
+        // A long random secret, which nobody guesses. This is against the work that a wrong one makes,
+        // and keeps a program that has a wrong one from using up what its neighbours may do.
+        let secret = |every| TryLimits {
+            of_one: Some(Growing {
+                free: 100,
+                first: Duration::SECOND,
+                longest: Duration::minutes(5),
+                forgotten: Duration::minutes(10),
+            }),
+            ..network(300, every)
+        };
+        let guessed = TryLimits {
+            of_one: Some(Growing {
+                free: 10,
+                first: Duration::seconds(10),
+                longest: Duration::minutes(15),
+                forgotten: Duration::DAY,
+            }),
+            ..network(500, Duration::seconds(20))
+        };
+        match self {
+            Self::PasskeyAsked | Self::SignInBegun => network(1000, Duration::milliseconds(200)),
+            Self::NoAccessPage => network(500, Duration::seconds(2)),
+            // Each that does not work is an entry in the audit log.
+            Self::PasskeyAnswered => network(500, Duration::seconds(10)),
+            Self::Link => network(100, Duration::seconds(10)),
+            Self::UnknownKey => secret(Duration::SECOND),
+            Self::AppSecret | Self::ProxyKey => secret(Duration::seconds(10)),
+            // A letter is work for others and a nuisance to whoever gets it, so this has an end for all
+            // networks together. A stranger who has several can use it up, and then a new browser of
+            // that person has to wait, or use a passkey.
+            Self::EmailCodeSent => TryLimits {
+                of_one: Some(Growing {
+                    free: 5,
+                    first: Duration::MINUTE,
+                    longest: Duration::minutes(15),
+                    forgotten: Duration::HOUR,
+                }),
+                of_person: Some(rate(40, Duration::minutes(14))),
+                ..network(500, Duration::seconds(5))
+            },
+            // Only someone who has the first step gets here, so no stranger uses this up. It is six
+            // digits, so all networks together have so many. One that never stops gets 96 a day, and
+            // `of_person` takes in half as many again.
+            Self::SecondStep => TryLimits {
+                of_person: Some(rate(100, Duration::minutes(10))),
+                ..guessed
+            },
+            // Anybody can try these about anybody, so there is no limit for all networks together: it
+            // would shut out the person. A password is long, so is a recovery code, and of a code by
+            // email each has its own few tries.
+            Self::Password | Self::EmailCode | Self::RecoveryCode => guessed,
+        }
+    }
+
+    /// Whether what it is about is a person, by their address or id.
+    pub fn is_about_a_person(self) -> bool {
+        matches!(
+            self,
+            Self::Password
+                | Self::EmailCodeSent
+                | Self::EmailCode
+                | Self::SecondStep
+                | Self::RecoveryCode
+        )
+    }
+}
+
 /// One try. It has no `Debug`, because `about` can be somebody's address.
 #[derive(Clone, Copy)]
 pub struct Attempt<'a> {
     pub what: Try,
-    /// Whom or what it is about, as it was sent: an address, a client id, the hash of a key. The
-    /// same whether that exists or not. Only its hash is kept.
+    /// Whom or what it is about, as it was sent: an address, a person's id, a client id, the hash of
+    /// a key. The same whether that exists or not. Only its hash is kept, and small and capital
+    /// letters are the same.
     pub about: Option<&'a [u8]>,
     /// None where it is not known, as in a test without a connection.
     pub from: Option<CameFrom>,
+    /// The app that it is about, and the organization that it belongs to, whose log says how often this
+    /// was refused.
+    pub at: Option<(OrganizationId, AppId)>,
+    /// The hash of the cookie of a session that the browser shows, whether that is still open or
+    /// not. Someone signed in there, so they are not counted with strangers at the same address.
+    pub session: Option<[u8; 32]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,12 +230,18 @@ pub trait Tries: Storage {
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<MayTry, Self::Error>> + Send;
 
-    /// The try was a good one, so it does not count against anybody.
-    fn it_worked(
+    /// The try was a good one, so it does not count against anybody. Whoever made it goes on whatever
+    /// becomes of this: what cannot be put right now is put right a little later.
+    fn it_worked(&self, attempt: Attempt<'_>) -> impl Future<Output = ()> + Send;
+}
+
+pub trait Asking: Storage {
+    /// Takes one from [`ASKS`] of a key or session that was let in, by its hash.
+    fn may_ask(
         &self,
-        attempt: Attempt<'_>,
+        caller: [u8; 32],
         now: OffsetDateTime,
-    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    ) -> impl Future<Output = Result<MayTry, Self::Error>> + Send;
 }
 
 #[cfg(test)]
@@ -132,5 +269,29 @@ mod tests {
         let mut names = all.map(Try::as_str);
         names.sort_unstable();
         assert!(names.is_sorted_by(|one, next| one < next), "{names:?}");
+    }
+
+    /// What a stranger can try about somebody has no end for all networks together, but for letters.
+    #[test]
+    fn no_stranger_uses_up_the_tries_of_a_person() {
+        use Try::{EmailCode, EmailCodeSent, Password, RecoveryCode, SecondStep};
+        for what in [Password, EmailCode, RecoveryCode] {
+            assert_eq!(what.limits().of_person, None);
+        }
+        for what in [Password, EmailCode, RecoveryCode, SecondStep, EmailCodeSent] {
+            assert!(what.is_about_a_person());
+            assert!(what.limits().of_one.is_some());
+        }
+        // One network alone does not use up what there is an end to.
+        for what in [SecondStep, EmailCodeSent] {
+            let limits = what.limits();
+            let (of_one, of_person) = (limits.of_one.unwrap(), limits.of_person.unwrap());
+            assert!(of_one.free * 4 <= of_person.at_once);
+            assert!(of_one.longest > of_person.every);
+        }
+        for what in [Try::PasskeyAsked, Try::PasskeyAnswered, Try::UnknownKey] {
+            assert!(!what.is_about_a_person());
+            assert_eq!(what.limits().of_person, None);
+        }
     }
 }

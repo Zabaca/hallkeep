@@ -722,7 +722,8 @@ async fn each_reason_of_the_decision_is_explained_and_the_fix_mends_it() {
             let (good, said) = world.helper.types(&format!("hallkeep explain {reference}"));
             assert!(!good && said.contains("[sign_in_not_found]"), "{said}");
             assert!(
-                said.contains("give the reference to whoever runs Hallkeep"),
+                said.contains("give the reference to whoever runs Hallkeep")
+                    && said.contains("\"hallkeep audit --kind tries_refused\" shows how often"),
                 "{said}"
             );
             let asked = world.helper.explain(ROBIN);

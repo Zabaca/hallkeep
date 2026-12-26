@@ -6,9 +6,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use hallkeep_core::Outage;
+use hallkeep_core::{
+    AppId, ConnectedApp, Guarded, Installation, Outage, PersonId, RefreshRow, RequestId,
+};
 use sqlx::PgPool;
+use uuid::Uuid;
 
+use together::Together;
 use turns::Turns;
 
 mod access;
@@ -40,8 +44,11 @@ mod sessions;
 mod setup;
 mod signin;
 mod signing;
+#[cfg(test)]
+mod strangers;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+mod together;
 mod tokens;
 mod tries;
 mod turns;
@@ -83,6 +90,42 @@ pub struct Store {
     known: Arc<keys::Known>,
     /// Each organization reads over half of the connections there are for it, at most.
     readers: Arc<Turns>,
+    /// What strangers try is counted over half of the connections for signing in, at most.
+    counting: Arc<Turns>,
+    /// So is what one person asks who is signed in, in however many browsers.
+    people: Arc<Turns>,
+    /// The app that asks, if it is one that has shown who it is. It has a line of its own among those of
+    /// people.
+    asked_by: Option<AppId>,
+    memory: Arc<tries::Memory>,
+    pages: Arc<Pages>,
+    /// How many transactions were begun.
+    #[cfg(any(test, feature = "testing"))]
+    begun: Arc<AtomicU32>,
+}
+
+/// What strangers ask for, with each page and with each secret that they made up. The test
+/// `strangers` finds what is asked for them in another way.
+#[derive(Default)]
+struct Pages {
+    keys: Together<[u8; 32], hallkeep_core::KeyRow>,
+    installation: Together<(), Installation>,
+    /// By their client ids.
+    apps: Together<String, ConnectedApp>,
+    /// Those of apps.
+    origins: Together<String, ()>,
+    /// Whose they are, and of which sign-in to an app.
+    codes: Together<[u8; 32], oidc::FoundCode>,
+    refresh_tokens: Together<[u8; 32], RefreshRow>,
+    /// By the ids that apps know them by.
+    app_sessions: Together<Uuid, oidc::FoundSignIn>,
+    requests: Together<(RequestId, [u8; 32]), waiting::Kept>,
+    /// Apps behind a front check, by their hosts.
+    guarded: Together<String, Guarded>,
+    /// The cookies on the hosts of those apps.
+    front_cookies: Together<[u8; 32], PersonId>,
+    /// Whether the database is there.
+    answers: Together<(), ()>,
 }
 
 /// Connections for one kind of work.
@@ -108,7 +151,7 @@ impl hallkeep_core::Storage for Store {
     fn outage(error: &Error) -> Option<Outage> {
         match error {
             Error::Unavailable | Error::Interrupted => Some(Outage::Away),
-            Error::Busy | Error::TooLong | Error::TooManyWaiting => Some(Outage::Busy),
+            Error::Busy | Error::TooLong => Some(Outage::Busy),
             _ => None,
         }
     }
@@ -120,6 +163,14 @@ impl Store {
         Self {
             patience,
             ..self.clone()
+        }
+    }
+
+    /// The connections that this uses.
+    fn own_lane(&self) -> Lane {
+        Lane {
+            pool: self.pool.clone(),
+            open: self.open.clone(),
         }
     }
 

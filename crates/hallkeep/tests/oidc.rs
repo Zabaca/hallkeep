@@ -1386,15 +1386,24 @@ async fn visits_that_lead_nowhere_do_not_pile_up() {
         app.code(&page);
     }
 
-    // When there are too many of everyone's, nobody new is kept. Who needs none is let in.
+    // When there are too many of everyone's, those of whoever has the most make room.
     let fill = "INSERT INTO pending_requests (id, browser_hash, continue_at, data, expires_at)
         SELECT gen_random_uuid(), sha256(n::text::bytea), '/a', '{}', now() + interval '1 hour'
         FROM generate_series(1, 20000) AS n";
     server.database.run(fill).await;
-    let page = server.browser().get(&app.asking(&[])).await;
-    assert_eq!(page.status, 503, "{}", page.body);
-    assert_eq!(page.header("set-cookie"), "");
+    let mut late = server.browser();
+    let visit = late.get(&app.asking(&[])).await.onward();
+    let kept = count(&server, "pending_requests").await;
+    assert!(kept.parse::<u32>().unwrap() <= 20_000, "{kept}");
+    let visit = visit.replace("/sign-in", "/oauth/continue");
+    app.code(&through_sign_in(&mut late, &mut passkey, &visit).await);
     app.code(&signed_in.get(&app.asking(&[])).await);
+
+    // Whoever is signed in is not counted with those at the same address who are not.
+    let begun = "SELECT count(*) FROM tries WHERE kind = 'sign_in_begun'";
+    assert_eq!(server.database.value(begun).await, "1");
+    signed_in.get(&app.asking(&[("prompt", "login")])).await;
+    assert_eq!(server.database.value(begun).await, "2");
 }
 
 /// Another member, in a browser where they are signed in.
@@ -2005,4 +2014,47 @@ async fn nothing_secret_is_logged_or_stored() {
     let hex: String = hash.as_bytes().iter().map(|b| format!("{b:02x}")).collect();
     let stored = "SELECT encode(hash, 'hex') FROM auth_codes";
     assert_eq!(server.database.value(stored).await, hex);
+}
+
+/// Whoever looks after an app finds in their own log that somebody tries its secret, and how often. What
+/// was counted last is written down when the program stops.
+#[tokio::test]
+async fn an_attack_on_an_app_is_in_its_organizations_log_when_the_program_stops() {
+    let mut server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let mut send = async |secret: &str| {
+        let fields = [
+            ("grant_type", "authorization_code"),
+            ("code", "made up"),
+            ("redirect_uri", app.redirect.as_str()),
+            ("client_id", app.client_id.as_str()),
+            ("client_secret", secret),
+        ];
+        let answer = browser.send_form("/oauth/token", &fields).await;
+        (
+            answer.status,
+            answer.json()["error"].as_str().unwrap().to_owned(),
+        )
+    };
+    let mut held = 0;
+    for _ in 0..130 {
+        let made_up = RandomToken::new(TokenKind::AppSecret).unwrap();
+        held += u32::from(send(made_up.expose()).await.0 == 429);
+    }
+    assert!((20..=30).contains(&held), "{held}");
+    // The app itself is not held back by it.
+    let right = app.secret.clone().unwrap();
+    assert_eq!(send(&right).await, (400, "invalid_grant".to_owned()));
+
+    let written = "SELECT count(*) FROM audit_log WHERE kind = 'tries_refused'";
+    assert_eq!(server.database.value(written).await, "0");
+    assert!(server.stop().trim().ends_with("Hallkeep has stopped."));
+    let written =
+        "SELECT string_agg(concat_ws(' ', o.name, l.details->>'what', l.details->>'count',
+            l.details->'app'->>'title'), ', ')
+        FROM audit_log l JOIN organizations o ON o.id = l.organization_id
+        WHERE l.kind = 'tries_refused' AND l.details->>'what' = 'app_secret'";
+    let written = server.database.value(written).await;
+    assert_eq!(written, format!("northwind-dental app_secret {held} Wiki"));
 }

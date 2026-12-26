@@ -391,7 +391,7 @@ fn no_such_sign_in() -> Problem {
     Problem::new(
         Code::SignInNotFound,
         "This organization's log has no sign-in with this reference.",
-        "Ask by the person and the app: \"GET /api/v1/organizations/{organization}/explanation?person=PERSON&app=APP\". If the page said that Hallkeep does not know the app, the app was set up with another client_id than the one that \"GET /api/v1/organizations/{organization}/apps/APP\" shows: \"hallkeep try APP --sent ADDRESS\" compares them. If it was about signing out, the app sent neither its client_id nor an id_token_hint that says which app it is. If it said anything else, give the reference to whoever runs Hallkeep.",
+        "It can be one of many: what one person or one network causes over and over is only counted, and \"GET /api/v1/organizations/{organization}/audit-log?kind=tries_refused\" shows how often, at most ten minutes later. Then open the app once more in a minute, and use the new reference. Or ask by the person and the app: \"GET /api/v1/organizations/{organization}/explanation?person=PERSON&app=APP\". If the page said that Hallkeep does not know the app, the app was set up with another client_id than the one that \"GET /api/v1/organizations/{organization}/apps/APP\" shows: \"hallkeep try APP --sent ADDRESS\" compares them. If it was about signing out, the app sent neither its client_id nor an id_token_hint that says which app it is. If it said anything else, give the reference to whoever runs Hallkeep.",
     )
 }
 

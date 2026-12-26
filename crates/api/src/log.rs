@@ -540,8 +540,19 @@ fn did(event: &Event) -> String {
         Event::SigningKeyRetired { .. } => "stopped signing with a signing key".to_owned(),
         Event::SigningKeyRemoved { .. } => "removed a signing key".to_owned(),
         // 10b
-        Event::TriesRefused { what, count } => {
-            format!("did not look at {count} tries ({})", what.replace('_', " "))
+        Event::TriesRefused {
+            what,
+            count,
+            app: one,
+        } => {
+            let at = one.as_ref().map(|one| format!(" at {}", app(one)));
+            let did = match what.as_str() {
+                // Each of them was looked at, and has no entry of its own.
+                "app_request" | "app_refused" => format!("counted {count} more refusals"),
+                _ => format!("did not look at {count} tries"),
+            };
+            let what = what.replace('_', " ");
+            format!("{did}{} ({what})", at.unwrap_or_default())
         }
         // 11
         Event::AppSignedOut { app: one, .. } => format!("was signed out of {}", app(one)),

@@ -243,6 +243,9 @@ fn command_for(request: &str) -> Option<String> {
                 ),
             }
         }
+        ("GET", [asked]) if asked.starts_with("audit-log?kind=") => {
+            format!("hallkeep audit --kind {}", asked.split_once('=')?.1)
+        }
         ("GET", ["access"]) => "hallkeep access list".to_owned(),
         ("GET", ["people", person]) => format!("hallkeep person show {person}"),
         ("PATCH", ["apps", app]) => format!("hallkeep app change {app}"),
@@ -297,6 +300,10 @@ mod tests {
             (
                 "\"GET /api/v1/organizations/northwind/explanation?reference=7F3K-20QX\" explains it.",
                 "\"hallkeep explain 7F3K-20QX\" explains it.",
+            ),
+            (
+                "\"GET /api/v1/organizations/northwind/audit-log?kind=tries_refused\" shows how often.",
+                "\"hallkeep audit --kind tries_refused\" shows how often.",
             ),
             (
                 "Ask: \"GET /api/v1/organizations/northwind/explanation?person=PERSON&app=APP\".",

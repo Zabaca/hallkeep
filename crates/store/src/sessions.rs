@@ -11,6 +11,7 @@ use uuid::Uuid;
 use crate::Store;
 use crate::error::{Error, Result};
 use crate::scope::{AsPerson, Question, System, Tx};
+use crate::turns::Caller;
 
 /// How many sign-ins to one app may be open that were begun with the same session.
 #[derive(Clone, Copy)]
@@ -146,7 +147,15 @@ impl Sessions for Store {
     }
 
     async fn session(&self, cookie_hash: [u8; 32], now: OffsetDateTime) -> Result<Option<Session>> {
-        self.system(System::FindSession, |mut tx| async move {
+        // Anyone can send a cookie that they made up, as fast as they like, and those take no
+        // connection each.
+        let Some(whose) = self.whose(cookie_hash).await? else {
+            return Ok(None);
+        };
+        let (store, turn) = self
+            .for_person(whose, Caller::with_cookie(cookie_hash))
+            .await?;
+        let found = store.system(System::FindSession, |mut tx| async move {
             let nobody = || {
                 (
                     SessionId::from_uuid(Uuid::nil()),
@@ -168,8 +177,10 @@ impl Sessions for Store {
                 proofs: row.proofs,
             };
             Ok((tx, Some(session)))
-        })
-        .await
+        });
+        let found = found.await;
+        turn.done();
+        found
     }
 
     async fn to_sign_out(
@@ -177,7 +188,13 @@ impl Sessions for Store {
         cookie_hash: [u8; 32],
         now: OffsetDateTime,
     ) -> Result<Option<ToSignOut>> {
-        self.system(System::FindSession, |mut tx| async move {
+        // As in `session`.
+        let Some(whose) = self.whose(cookie_hash).await? else {
+            return Ok(None);
+        };
+        let browser = Caller::with_cookie(cookie_hash);
+        let (store, turn) = self.for_person(whose, browser).await?;
+        let found = store.system(System::FindSession, |mut tx| async move {
             let found = tx.find_session(&cookie_hash).await?;
             // As in `session`: none has the id zero.
             let nobody = PersonId::from_uuid(Uuid::nil());
@@ -194,8 +211,10 @@ impl Sessions for Store {
                 is_open,
             };
             Ok((tx, is_left.then_some(found)))
-        })
-        .await
+        });
+        let found = found.await;
+        turn.done();
+        found
     }
 
     async fn end_session(

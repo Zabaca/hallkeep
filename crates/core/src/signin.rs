@@ -171,7 +171,7 @@ pub trait SignIns: Storage {
     /// Writes that someone may not open an app, in the log of each place the refusal is about, or
     /// where it is about none, in no organization's. Where it is the app's owner that can mend it, it
     /// is in the owner's log too, without who it was. `sign_in` is the one that the app had, as it
-    /// knows it.
+    /// knows it. When someone was refused too often, it is only counted.
     fn app_refused(
         &self,
         person: PersonId,

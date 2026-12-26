@@ -31,7 +31,7 @@ async fn working<S: Storage>(
     app.may_try(attempt).await?;
     let found = app.storage.recovering(hash, OffsetDateTime::now_utc());
     let (person, name) = found.await.map_err(Problem::stored::<S>)?.ok_or(OVER)?;
-    app.it_worked(attempt).await?;
+    app.storage.it_worked(attempt).await;
     Ok((hash, person, name))
 }
 

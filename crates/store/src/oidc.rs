@@ -1,10 +1,12 @@
 //! Apps that sign people in with OpenID Connect: whom a request comes from, and codes from the making
 //! to the end.
 
+use std::collections::HashMap;
+
 use hallkeep_core::{
-    AppId, AppSessionId, AppSignIn, CameAs, ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken,
-    ConnectedApp, Connections, Event, Granted, KnownSignIn, Mention, NewCode, OrganizationId,
-    PersonId, Profile, RequestId, SessionId,
+    AppId, AppSessionId, AppSignIn, CameAs, CameFrom, ClaimsAsked, CodeIssued, CodeOf, CodeRow,
+    CodeTaken, ConnectedApp, Connections, Event, Granted, KnownSignIn, Mention, NewCode,
+    OrganizationId, PersonId, Profile, RequestId, SessionId,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -14,43 +16,138 @@ use uuid::Uuid;
 use crate::Store;
 use crate::error::{Error, Result};
 use crate::scope::{AsPerson, InOrganization, System, Tx};
+use crate::tries::ToNote;
+use crate::turns::Caller;
 
-impl Connections for Store {
-    async fn connected_app(&self, client_id: &str) -> Result<Option<ConnectedApp>> {
+impl Store {
+    async fn connected_apps(self, ids: Vec<String>) -> Result<HashMap<String, ConnectedApp>> {
+        let ids = &ids;
         self.system(System::FindApp, |mut tx| async move {
-            let row = sqlx::query(
+            let rows = sqlx::query(
                 "SELECT a.id, a.name::text, a.title::text, a.organization_id, c.client_id, c.client_secret_hash,
                     c.pkce_required, c.redirect_addresses, c.logout_addresses, c.groups_in_id_token,
                     c.offline_access
                 FROM oidc_connections c
                 JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
-                WHERE c.client_id = $1",
+                WHERE c.client_id = ANY($1)",
             )
-            .bind(client_id)
-            .fetch_optional(tx.connection())
+            .bind(ids)
+            .fetch_all(tx.connection())
             .await?;
-            let app = row.as_ref().map(connected_app).transpose()?;
-            Ok((tx, app))
+            let apps = rows.iter().map(|row| {
+                let app = connected_app(row)?;
+                Ok((app.client_id.clone(), app))
+            });
+            let apps = apps.collect::<Result<_>>()?;
+            Ok((tx, apps))
         })
         .await
     }
 
-    async fn is_origin_of_an_app(&self, origin: &str) -> Result<bool> {
+    /// Those of these on which an app that is turned on has a redirect address.
+    async fn origins(self, origins: Vec<String>) -> Result<HashMap<String, ()>> {
+        let origins = &origins;
         self.system(System::FindApp, |mut tx| async move {
-            let is = sqlx::query_scalar(
-                "SELECT EXISTS (
-                    SELECT FROM oidc_connections c
-                    JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
-                    CROSS JOIN unnest(c.redirect_addresses) AS address
-                    WHERE a.disabled_at IS NULL AND (address = $1
-                        OR starts_with(address, $1 || '/') OR starts_with(address, $1 || '?')))",
+            // An origin is all before the path, so each address is held against all of them at once.
+            let found: Vec<String> = sqlx::query_scalar(
+                "SELECT DISTINCT origin FROM oidc_connections c
+                JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
+                CROSS JOIN unnest(c.redirect_addresses) AS address
+                CROSS JOIN substring(address FROM '^[^:/?]+://[^/?]+') AS origin
+                WHERE a.disabled_at IS NULL AND origin = ANY($1)",
             )
-            .bind(origin)
-            .fetch_one(tx.connection())
+            .bind(origins)
+            .fetch_all(tx.connection())
             .await?;
-            Ok((tx, is))
+            let found = found.into_iter().map(|origin| (origin, ()));
+            Ok((tx, found.collect()))
         })
         .await
+    }
+
+    /// Which of these are codes, whether they still work or not, and for which sign-in.
+    async fn codes(self, hashes: Vec<[u8; 32]>) -> Result<HashMap<[u8; 32], FoundCode>> {
+        let hashes: &Vec<&[u8]> = &hashes.iter().map(|hash| &hash[..]).collect();
+        self.system(System::FindToken, |mut tx| async move {
+            let rows = sqlx::query(
+                "SELECT c.hash::bytea, c.person_id, c.organization_id, c.app_id, c.app_session_id, s.sid
+                FROM auth_codes c JOIN app_sessions s ON s.id = c.app_session_id
+                WHERE c.hash = ANY($1)",
+            )
+            .bind(hashes)
+            .fetch_all(tx.connection())
+            .await?;
+            let found = rows.iter().map(|row| {
+                let found = FoundCode {
+                    of: code_of(row)?,
+                    app: AppId::from_uuid(row.try_get("app_id")?),
+                    app_session: AppSessionId::from_uuid(row.try_get("app_session_id")?),
+                };
+                Ok((row.try_get("hash")?, found))
+            });
+            let found = found.collect::<Result<_, sqlx::Error>>()?;
+            Ok((tx, found))
+        })
+        .await
+    }
+
+    async fn app_sessions(self, sids: Vec<Uuid>) -> Result<HashMap<Uuid, FoundSignIn>> {
+        let sids = &sids;
+        self.system(System::FindToken, |mut tx| async move {
+            let found: Vec<(Uuid, Uuid, Uuid, Option<Uuid>)> = sqlx::query_as(
+                "SELECT sid, person_id, id, session_id FROM app_sessions WHERE sid = ANY($1)",
+            )
+            .bind(sids)
+            .fetch_all(tx.connection())
+            .await?;
+            let found = found.into_iter().map(|(sid, person, id, session)| {
+                let found = FoundSignIn {
+                    person: PersonId::from_uuid(person),
+                    app_session: AppSessionId::from_uuid(id),
+                    session: session.map(SessionId::from_uuid),
+                };
+                (sid, found)
+            });
+            Ok((tx, found.collect()))
+        })
+        .await
+    }
+}
+
+/// What a code was given for, whether it still works or not.
+#[derive(Clone, Copy)]
+pub(crate) struct FoundCode {
+    of: CodeOf,
+    app: AppId,
+    app_session: AppSessionId,
+}
+
+/// A sign-in to an app, over or not.
+#[derive(Clone, Copy)]
+pub(crate) struct FoundSignIn {
+    person: PersonId,
+    app_session: AppSessionId,
+    session: Option<SessionId>,
+}
+
+impl Connections for Store {
+    fn asked_by(&self, app: AppId) -> Self {
+        Self {
+            asked_by: self.asked_by.or(Some(app)),
+            ..self.clone()
+        }
+    }
+
+    async fn connected_app(&self, client_id: &str) -> Result<Option<ConnectedApp>> {
+        let id = client_id.to_owned();
+        self.together(|store| &store.pages.apps, id, Self::connected_apps)
+            .await
+    }
+
+    async fn is_origin_of_an_app(&self, origin: &str) -> Result<bool> {
+        let origin = origin.to_owned();
+        let is = self.together(|store| &store.pages.origins, origin, Self::origins);
+        Ok(is.await?.is_some())
     }
 
     async fn issue_code(
@@ -60,7 +157,10 @@ impl Connections for Store {
         now: OffsetDateTime,
     ) -> Result<CodeIssued> {
         let granted = &granted;
-        let issued = self.as_person(granted.person(), |mut tx| async move {
+        let session = granted.session().map(SessionId::as_uuid);
+        let browser = Caller::SignedIn(session.unwrap_or_default());
+        let (store, turn) = self.for_person(granted.person(), browser).await?;
+        let issued = store.as_person(granted.person(), |mut tx| async move {
             // First what can turn out to be over, so that nothing has to be taken back.
             if !tx.holds_session(granted).await? {
                 return Ok((tx, CodeIssued::SessionOver));
@@ -92,7 +192,9 @@ impl Connections for Store {
             tx.record(Some(granted.place()), None, &event).await?;
             Ok((tx, CodeIssued::Issued))
         });
-        match issued.await {
+        let issued = issued.await;
+        turn.done();
+        match issued {
             // What the code would have hung on is gone.
             Err(Error::Reference) => Ok(CodeIssued::Changed),
             issued => issued,
@@ -106,7 +208,15 @@ impl Connections for Store {
         hash: [u8; 32],
         now: OffsetDateTime,
     ) -> Result<CodeTaken> {
-        self.system(System::FindToken, |mut tx| async move {
+        // Anyone can make one up in the name of an app that has no secret. And whoever had one can send it
+        // again without end, so those of one person go in turn.
+        let whose = self.together(|store| &store.pages.codes, hash, Self::codes);
+        let Some(found) = whose.await? else {
+            return Ok(CodeTaken::Unknown);
+        };
+        let session = Caller::SignedIn(found.app_session.as_uuid());
+        let (store, turn) = self.for_person(found.of.person, session).await?;
+        let taken = store.system(System::FindToken, |mut tx| async move {
             let row = sqlx::query(
                 "SELECT c.person_id, c.organization_id, c.app_id, c.app_session_id, s.sid,
                     c.redirect_address, c.code_challenge, c.nonce, c.scopes, c.id_token_claims,
@@ -144,25 +254,16 @@ impl Connections for Store {
                 CodeTaken::Over(of)
             };
             Ok((tx, taken))
-        })
-        .await
+        });
+        let taken = taken.await;
+        turn.done();
+        taken
     }
 
     async fn code_of(&self, app: AppId, hash: [u8; 32]) -> Result<Option<CodeOf>> {
-        self.system(System::FindToken, |mut tx| async move {
-            let row = sqlx::query(
-                "SELECT c.person_id, c.organization_id, s.sid
-                FROM auth_codes c JOIN app_sessions s ON s.id = c.app_session_id
-                WHERE c.hash = $1 AND c.app_id = $2",
-            )
-            .bind(hash.as_slice())
-            .bind(app.as_uuid())
-            .fetch_optional(tx.connection())
-            .await?;
-            let of = row.as_ref().map(code_of).transpose()?;
-            Ok((tx, of))
-        })
-        .await
+        let found = self.together(|store| &store.pages.codes, hash, Self::codes);
+        let found = found.await?.filter(|found| found.app == app);
+        Ok(found.map(|found| found.of))
     }
 
     async fn end_app_session(
@@ -179,36 +280,47 @@ impl Connections for Store {
     }
 
     async fn app_session(&self, sid: Uuid, owner: OrganizationId) -> Result<Option<KnownSignIn>> {
-        self.system(System::FindToken, |mut tx| async move {
-            let found: Option<(Uuid, Uuid, Option<Uuid>)> =
-                sqlx::query_as("SELECT person_id, id, session_id FROM app_sessions WHERE sid = $1")
-                    .bind(sid)
-                    .fetch_optional(tx.connection())
-                    .await?;
-            // As in `take_code`: none has the id zero.
-            let person = found.map_or(Uuid::nil(), |(person, ..)| person);
-            let person = PersonId::from_uuid(person);
-            let mut tx = tx.as_person(person).await?;
-            let Some((_, id, session)) = found else {
-                return Ok((tx, None));
-            };
+        // It comes from a token that we signed, but whoever has an old one can send it without end.
+        let found = self.together(|store| &store.pages.app_sessions, sid, Self::app_sessions);
+        let Some(FoundSignIn {
+            person,
+            app_session,
+            session,
+        }) = found.await?
+        else {
+            return Ok(None);
+        };
+        let caller = Caller::SignedIn(app_session.as_uuid());
+        let (store, turn) = self.for_person(person, caller).await?;
+        let known = store.as_person(person, |mut tx| async move {
             let known = KnownSignIn {
                 person,
-                app_session: AppSessionId::from_uuid(id),
-                session: session.map(SessionId::from_uuid),
+                app_session,
+                session,
                 profile: tx.profile(owner).await?,
             };
-            Ok((tx, Some(known)))
-        })
-        .await
+            Ok((tx, known))
+        });
+        let known = known.await;
+        turn.done();
+        known.map(Some)
     }
 
-    async fn profile(&self, person: PersonId, owner: OrganizationId) -> Result<Profile> {
-        self.as_person(person, |mut tx| async move {
+    async fn profile(
+        &self,
+        person: PersonId,
+        session: SessionId,
+        owner: OrganizationId,
+    ) -> Result<Profile> {
+        let browser = Caller::SignedIn(session.as_uuid());
+        let (store, turn) = self.for_person(person, browser).await?;
+        let profile = store.as_person(person, |mut tx| async move {
             let profile = tx.profile(owner).await?;
             Ok((tx, profile))
-        })
-        .await
+        });
+        let profile = profile.await;
+        turn.done();
+        profile
     }
 
     async fn app_request_refused(
@@ -217,7 +329,24 @@ impl Connections for Store {
         came_as: Option<CameAs>,
         event: &Event,
         reference: &str,
+        from: Option<CameFrom>,
     ) -> Result<()> {
+        let app = match event {
+            Event::AppRequestRefused { app, .. } => app.as_ref(),
+            Event::RefreshReplayed { app, .. } => Some(app),
+            _ => None,
+        };
+        let one = ToNote {
+            what: "app_request",
+            owner,
+            app: app.map(|app| app.id),
+            person: came_as.map(|came_as| came_as.person),
+            from,
+        };
+        // With it the entry of another organization is not made either.
+        if !self.memory.is_noted(one, OffsetDateTime::now_utc()) {
+            return Ok(());
+        }
         let Some(owner) = owner else {
             return self
                 .system(System::FindApp, |mut tx| async move {
@@ -509,7 +638,7 @@ mod tests {
     use tokio::task::JoinSet;
 
     use super::*;
-    use crate::testing::{Fixture, Member};
+    use crate::testing::{Fixture, Member, Side};
 
     const BROWSER: [u8; 32] = [1; 32];
 
@@ -810,7 +939,7 @@ mod tests {
         let me = &a.member;
         let take = |app, hash, at| store.take_code(app, a.organization, hash, at);
         let subject = async || {
-            let profile = store.profile(me.person, a.organization).await;
+            let profile = store.profile(me.person, me.session, a.organization).await;
             profile.unwrap().subject
         };
         let (before, answers) = (subject().await, Some((pending(store).await, BROWSER)));
@@ -897,6 +1026,33 @@ mod tests {
         assert_eq!(ended, Ok(()));
         let decided = decide_again(store, me.person, code.sign_in.app_session, now()).await;
         assert!(decided.unwrap().is_err());
+    }
+
+    /// Whoever had a code can send it again without end, and that takes no more than any person has.
+    #[tokio::test]
+    async fn codes_of_one_person_go_in_turn() {
+        let fixture = Fixture::create().await;
+        let store = fixture
+            .store
+            .with_patience(std::time::Duration::from_millis(500));
+        let (a, b) = (&fixture.a, &fixture.b);
+        let take = |app, side: &Side, hash| store.take_code(app, side.organization, hash, now());
+        let first = take(a.app, a, a.member.code).await;
+        assert!(matches!(first, Ok(CodeTaken::Taken(_))));
+        let mut others = Vec::new();
+        while let Ok(turn) = store.for_person(a.member.person, Caller::Unknown).await {
+            others.push(turn);
+        }
+        let again = take(a.app, a, a.member.code).await;
+        assert!(matches!(again, Err(Error::Busy)));
+        // Nobody else waits for that.
+        let made_up = take(a.app, a, [9; 32]).await;
+        assert!(matches!(made_up, Ok(CodeTaken::Unknown)));
+        let theirs = take(b.app, b, b.member.code).await;
+        assert!(matches!(theirs, Ok(CodeTaken::Taken(_))));
+        drop(others);
+        let again = take(a.app, a, a.member.code).await;
+        assert!(matches!(again, Ok(CodeTaken::Used(_))));
     }
 
     /// Whatever ends in between, there is either a code with all that belongs to it or nothing.
@@ -1391,7 +1547,10 @@ mod tests {
         let (store, a) = (&fixture.store, &fixture.a);
         let me = a.member.person;
         let told = async || {
-            let profile = store.profile(me, a.organization).await.unwrap();
+            let profile = store
+                .profile(me, a.member.session, a.organization)
+                .await
+                .unwrap();
             assert_eq!(profile.name, "member-a");
             profile.address
         };
@@ -1415,7 +1574,10 @@ mod tests {
             .await;
         assert_eq!(told().await, None);
         // The id is the organization's own.
-        let theirs = store.profile(me, fixture.b.organization).await.unwrap();
+        let theirs = store
+            .profile(me, a.member.session, fixture.b.organization)
+            .await
+            .unwrap();
         assert_eq!(theirs.subject, None);
     }
 
@@ -1446,7 +1608,7 @@ mod tests {
             // Nor is one who is and came through another, which is told what is its own.
             (owner, came_as(shared, b), "R5"),
         ] {
-            let noted = store.app_request_refused(owner, person, &event, reference);
+            let noted = store.app_request_refused(owner, person, &event, reference, None);
             noted.await.unwrap();
         }
         let log = format!(

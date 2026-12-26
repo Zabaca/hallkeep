@@ -257,10 +257,12 @@ pub enum Event {
     // be ended has a kind for its end, or one that says so in a field: see `takes_away`.
 
     // 10b
-    /// Tries that were not looked at any more, counted into one entry.
+    /// Tries that were not looked at any more, counted into one entry. `app` is the one that they were
+    /// about, in the log of its organization.
     TriesRefused {
         what: String,
         count: u32,
+        app: Option<Mention<AppId>>,
     },
 
     // 11
@@ -990,10 +992,11 @@ mod tests {
             // 10b
             (
                 Event::TriesRefused {
-                    what: "password".to_owned(),
+                    what: "app_secret".to_owned(),
                     count: 40,
+                    app: Some(app.clone()),
                 },
-                json!({ "kind": "tries_refused", "what": "password", "count": 40 }),
+                json!({ "kind": "tries_refused", "what": "app_secret", "count": 40, "app": wiki }),
             ),
             // 11
             (

@@ -8,8 +8,8 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
-    AccessStorage, AppId, AppSessionId, Event, Granted, Mention, OrganizationId, PersonId,
-    RequestId, SessionId,
+    AccessStorage, AppId, AppSessionId, CameFrom, Event, Granted, Mention, OrganizationId,
+    PersonId, RequestId, SessionId,
 };
 
 /// The addresses under an issuer. Only the first is the standard's. The others are in what it answers,
@@ -224,6 +224,13 @@ pub struct Profile {
 
 /// What the crate `oidc` needs of the database.
 pub trait Connections: AccessStorage {
+    /// The same storage, for what an app asks that has shown who it is. That waits in a line of the app,
+    /// and never in that of a person, which others stand in. When it is one already, it stays the first
+    /// app's.
+    fn asked_by(&self, app: AppId) -> Self
+    where
+        Self: Sized;
+
     fn connected_app(
         &self,
         client_id: &str,
@@ -281,10 +288,11 @@ pub trait Connections: AccessStorage {
         owner: OrganizationId,
     ) -> impl Future<Output = Result<Option<KnownSignIn>, Self::Error>> + Send;
 
-    /// `owner` is the organization that the app belongs to.
+    /// What can be told of someone who opens an app of `owner` in the browser with this session.
     fn profile(
         &self,
         person: PersonId,
+        session: SessionId,
         owner: OrganizationId,
     ) -> impl Future<Output = Result<Profile, Self::Error>> + Send;
 
@@ -294,12 +302,15 @@ pub trait Connections: AccessStorage {
     ///
     /// When they did, it is in the log of that one as well, which knows who it was and not what the app
     /// sent or has registered: that is its owner's.
+    ///
+    /// `from` counts for whoever is not known. When there was too much of it, it is only counted.
     fn app_request_refused(
         &self,
         owner: Option<OrganizationId>,
         person: Option<CameAs>,
         event: &Event,
         reference: &str,
+        from: Option<CameFrom>,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
 

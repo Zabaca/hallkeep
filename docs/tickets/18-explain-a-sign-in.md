@@ -52,19 +52,21 @@ For each reason in `Reason` and each refusal of the token endpoint a test brings
 - *An app that proved its secret* gets codes and refresh tokens that nobody knows written down. In the name of one without a secret anybody can make one up, so those are not.
 - *An address at another host, port or scheme* is never offered as a command to run, since whoever answers there could sign in as people.
 - *A refusal is told also when it cannot be written down.* The reference then finds the line in the program's own log. A sign-in that works still needs its entry, which is written with the code (ADR 0007), as before.
+- *How many entries refusals make* is counted in the memory of each copy, for each organization's log, on top of what 10b built. One network, or one person who is signed in, makes 300 at once and one more each 10 s, and 100 of those about one app. All strangers together make 1000 at once and one more each 5 s, however many networks they have. So one network that sends nonsense about one app hides the faults of no other app, and none that other networks or people who are signed in have with the same one. Someone with many networks can still use up what strangers have in one organization's log. Being turned away from an app counts with it. What is over is counted into `tries_refused`, in the log of the app's owner, or where that is not told, in that of the person's organization. No entry in the first log means none in the second.
+- *A reference can be one of those that were only counted.* The answer for one that is not found says so, with the command that shows the counts. It says it for every reference that is not found, so it does not tell which there are.
 - *How to sign in* is said by the rules of now, which can be others than those that somebody was held against.
 - *An app that was removed and added again* is told as that, by the name.
 - *A test sign-in is for the app's own organization.* Everyone else gets one answer, whether there is such an app or not.
 
 **Changed outside this ticket's files**
 
+- 10b's: the limit on entries in `store/src/tries.rs`, `strangers.rs` in `store` and `hallkeep` (`/oauth/try`, `/oauth/tried` and the look-up of a code), the words for `tries_refused` in `api/src/log.rs`. The look-up of a code (`codes` in `store/src/oidc.rs`) now says for which app and sign-in it was given.
 - `core`: `access.rs` (`Tells`, `decide_trying`, `Refused::app_owner`), `audit.rs` (a sign-out of an app names its sign-in too), `oidc.rs`, `session.rs`, `signin.rs`, one line in `roles.rs`. `store`: `oidc.rs`, `tokens.rs`, `sessions.rs`, `signin.rs`, `organization.rs`, `audit.rs`, `walls.rs`. `api`: `log.rs`, `fields.rs`. `cli`: `run.rs`, `problem.rs`.
 - `signin`: the page of a test sign-in with its template and style. `hallkeep`: `pages.rs`, `tests/oidc.rs`, `tests/ended`, `tests/api.rs`, `tests/parts/mod.rs`. `tests/browser/app.spec.ts`. `CONTEXT.md`: explanation, fault, reference.
 
 **Left**
 
 - That an app works is known from its sign-ins, and those go a day after they end. An app that nobody was signed in to for longer has its command again, with the warning.
-- How many entries a stranger can cause is 10b's. When it is merged, `/oauth/try` and `/oauth/tried` belong in its list of what a stranger reaches, `app_refused` belongs in its limit on entries, and the entry for a second organization is written only when the first is.
 - Whoever runs Hallkeep has no command for a reference that is no organization's, nor one that enables a person.
 - "Invite them again" is said without a command until 13 has one.
 - An admin of an organization that an app was opened to cannot try it.

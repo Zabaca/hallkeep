@@ -366,10 +366,12 @@ fn serve_says_all_that_is_missing_or_wrong_at_once() {
         ("HALLKEEP_PUBLIC_ADDRESS", "http://hunter2.example.com"),
         ("HALLKEEP_LISTEN", "hunter2"),
         ("HALLKEEP_DATABASE_CONNECTIONS", "hunter2"),
+        ("HALLKEEP_PROXIES", "10.0.0.5, hunter2"),
         ("HALLKEEP_OUTGOING_NETWORKS", "10.0.0.0/8,hunter2"),
     ]);
     for code in [
-        "6 settings",
+        "7 settings",
+        "[proxies_wrong]",
         "[outgoing_networks_wrong]",
         "[database_connections_wrong]",
         "[setting_given_twice]",
@@ -404,6 +406,7 @@ async fn every_setting_is_read_from_a_file_or_a_flag() {
         ("HALLKEEP_DATABASE_URL", url.as_str()),
         ("HALLKEEP_KEY_RING", ring.as_str()),
         ("HALLKEEP_DATABASE_CONNECTIONS", "8"),
+        ("HALLKEEP_PROXIES", "10.0.0.5\n10.1.0.0/16"),
         ("HALLKEEP_OUTGOING_NETWORKS", "10.20.0.0/16"),
         ADDRESS,
         LISTEN,

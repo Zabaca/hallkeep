@@ -428,6 +428,33 @@ async fn a_passkey_is_added_only_to_the_person_who_asked() {
     );
 }
 
+/// Refusal R25: a browser in which someone signed in is not counted with strangers at the same address,
+/// so none of those can use up its tries.
+#[tokio::test]
+async fn a_browser_that_knows_someone_is_counted_apart() {
+    let server = Server::start().await;
+    let (mut known, _) = server.set_up().await;
+    let counts = async |what: &str| {
+        let counts = format!("SELECT count(*) FROM tries WHERE kind = '{what}'");
+        server.database.value(counts).await
+    };
+    server.database.run("DELETE FROM tries").await;
+    for (browser, page, apart) in [
+        (&mut server.browser(), "/sign-in", "1"),
+        (&mut server.browser(), "/sign-in", "1"),
+        (&mut known, "/passkeys/new", "2"),
+    ] {
+        let begun = browser.get("/console/_sign-in?to=/console/acme").await;
+        assert_eq!(begun.status, 303);
+        assert_eq!(counts("sign_in_begun").await, apart);
+        let form = browser.get(page).await.form_token();
+        let sent = json!({ "form": form, "data": {} });
+        let asked = browser.post("/sign-in/start", &sent).await;
+        assert_eq!(asked.status, 200, "{}", asked.body);
+        assert_eq!(counts("passkey_asked").await, apart);
+    }
+}
+
 /// The state of one button is no good for another.
 #[tokio::test]
 async fn a_step_is_good_only_for_its_own_button() {

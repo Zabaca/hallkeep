@@ -582,6 +582,27 @@ mod tests {
         Some(Cause::of(&attempt.event, attempt.fetched)?.code())
     }
 
+    /// It can cost more than most of what is asked, and is in the way of nobody else.
+    #[tokio::test]
+    async fn an_explanation_waits_with_what_its_organization_reads() {
+        let fixture = Fixture::create().await;
+        let store = fixture.store.with_connections(20);
+        let store = store.with_patience(std::time::Duration::from_millis(400));
+        let [a, b] = [&fixture.a, &fixture.b].map(|side| Acting::operator(side.organization));
+        let (_, _first) = store.reader(&a).await.unwrap();
+        let (_, second) = store.reader(&a).await.unwrap();
+        let app = Ref::Id(fixture.a.app);
+        let by_reference = async |by| store.sign_in_by_reference(by, "NEVER", now()).await;
+        let person = fixture.a.member.membership;
+        let of = async || store.sign_in_of(&a, person, &app, now()).await;
+        assert_eq!(by_reference(&a).await, Err(Error::Busy));
+        assert_eq!(of().await.err(), Some(Error::Busy));
+        assert_eq!(by_reference(&b).await, Ok(None));
+        second.done();
+        assert_eq!(by_reference(&a).await, Ok(None));
+        assert!(of().await.is_ok());
+    }
+
     /// Whoever has a reference learns from it only what is their own organization's.
     #[tokio::test]
     async fn a_reference_is_found_only_where_it_belongs() {
@@ -592,7 +613,7 @@ mod tests {
             Acting::operator(b.organization),
         );
         let note = async |owner, came_as, event: &Event, reference| {
-            let noted = store.app_request_refused(owner, came_as, event, reference);
+            let noted = store.app_request_refused(owner, came_as, event, reference, None);
             noted.await.unwrap();
         };
         let owner = Some(a.organization);
@@ -669,7 +690,7 @@ mod tests {
                 Some(_) => &event,
                 None => &wrong(Some(a.app), None),
             };
-            let noted = store.app_request_refused(owner, came_as, event, reference);
+            let noted = store.app_request_refused(owner, came_as, event, reference, None);
             noted.await.unwrap();
         }
         let after = of(me, a.app).await.unwrap();
@@ -701,7 +722,7 @@ mod tests {
             (came_as, wrong(Some(a.app), Some(Uuid::now_v7())), "MINE"),
             (None, wrong(Some(a.app), None), "NOBODYS"),
         ] {
-            let noted = store.app_request_refused(owner, came_as, &event, reference);
+            let noted = store.app_request_refused(owner, came_as, &event, reference, None);
             noted.await.unwrap();
         }
         // Of a person with another app, and then of nobody with this one.
@@ -849,7 +870,7 @@ mod tests {
             through: b.organization,
         });
         let event = wrong(Some(a.app), Some(Uuid::now_v7()));
-        let noted = store.app_request_refused(Some(a.organization), came_as, &event, "BOTH");
+        let noted = store.app_request_refused(Some(a.organization), came_as, &event, "BOTH", None);
         noted.await.unwrap();
         let state = async |organization| {
             let by = Acting::operator(organization);

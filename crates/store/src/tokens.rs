@@ -1,5 +1,7 @@
 //! Refresh tokens, and the ends of sign-ins to apps (ticket 11).
 
+use std::collections::HashMap;
+
 use hallkeep_core::{
     ASKED_TWICE_WITHIN, AccessId, AppId, AppSessionId, AppSignIn, CodeOf, Event, GroupId,
     MembershipId, Mention, OrganizationId, PersonId, Place, RefreshRow, Refreshed, RoleId, Tokens,
@@ -13,6 +15,7 @@ use crate::Store;
 use crate::error::{Error, Result};
 use crate::oidc::{code_of, sign_in};
 use crate::scope::{AsPerson, InOrganization, System, Tx};
+use crate::turns::Caller;
 
 /// What a refresh token is that could not be used, of a sign-in that is not over.
 enum Spent {
@@ -52,10 +55,17 @@ impl Tokens for Store {
         salt: [u8; 32],
         now: OffsetDateTime,
     ) -> Result<Refreshed> {
+        // Anyone can make one up in the name of an app that has no secret, and whoever had one can send
+        // it again without end: as with a code.
+        let Some(row) = self.refresh_token(hash).await? else {
+            return Ok(Refreshed::Unknown);
+        };
+        let app_session = Caller::SignedIn(row.app_session.as_uuid());
+        let (store, turn) = self.for_person(row.of.person, app_session).await?;
         let next = &next;
         let refresh = || {
-            self.system(System::FindToken, |mut tx| async move {
-                let row = tx.find_refresh_token(&hash).await?;
+            store.system(System::FindToken, |mut tx| async move {
+                let row = tx.find_refresh_tokens(&[hash]).await?.pop();
                 // As with a code: without a token there is no person either, and none has the id zero.
                 let of = row.as_ref().map(code_of).transpose()?;
                 let person = of.map_or(PersonId::from_uuid(Uuid::nil()), |of| of.person);
@@ -91,11 +101,13 @@ impl Tokens for Store {
                 Ok((tx, refreshed))
             })
         };
-        match refresh().await {
+        let refreshed = match refresh().await {
             // What the sign-in rests on was taken in that moment. Now it is seen to be over.
             Err(Error::Reference) => refresh().await,
             refreshed => refreshed,
-        }
+        };
+        turn.done();
+        refreshed
     }
 
     async fn forget_salts(&self, now: OffsetDateTime) -> Result<u64> {
@@ -119,7 +131,10 @@ impl Tokens for Store {
         app_session: AppSessionId,
         now: OffsetDateTime,
     ) -> Result<bool> {
-        self.as_person(person, |mut tx| async move {
+        // An app can give the same token back without end.
+        let caller = Caller::SignedIn(app_session.as_uuid());
+        let (store, turn) = self.for_person(person, caller).await?;
+        let ended = store.as_person(person, |mut tx| async move {
             let row = sqlx::query(
                 "SELECT s.organization_id, s.membership_id, s.sid, a.id, a.name::text, a.title::text
                 FROM app_sessions s LEFT JOIN apps a ON a.id = s.app_id
@@ -149,15 +164,32 @@ impl Tokens for Store {
                 tx.record(Some(place), None, &event).await?;
             }
             Ok((tx, true))
-        })
-        .await
+        });
+        let ended = ended.await;
+        turn.done();
+        ended
     }
 
     async fn refresh_token(&self, hash: [u8; 32]) -> Result<Option<RefreshRow>> {
+        self.together(
+            |store| &store.pages.refresh_tokens,
+            hash,
+            Self::refresh_rows,
+        )
+        .await
+    }
+}
+
+impl Store {
+    async fn refresh_rows(self, hashes: Vec<[u8; 32]>) -> Result<HashMap<[u8; 32], RefreshRow>> {
+        let hashes = &hashes;
         self.system(System::FindToken, |mut tx| async move {
-            let row = tx.find_refresh_token(&hash).await?;
-            let row = row.as_ref().map(refresh_row).transpose()?;
-            Ok((tx, row))
+            let rows = tx.find_refresh_tokens(hashes).await?;
+            let rows = rows
+                .iter()
+                .map(|row| Ok((row.try_get("hash")?, refresh_row(row)?)));
+            let rows = rows.collect::<Result<_, sqlx::Error>>()?;
+            Ok((tx, rows))
         })
         .await
     }
@@ -176,18 +208,19 @@ fn refresh_row(row: &PgRow) -> Result<RefreshRow, sqlx::Error> {
 }
 
 impl Tx<System> {
-    async fn find_refresh_token(&mut self, hash: &[u8; 32]) -> Result<Option<PgRow>> {
-        let row = sqlx::query(
-            "SELECT t.person_id, t.organization_id, t.app_id, t.app_session_id, s.sid, t.scopes,
+    async fn find_refresh_tokens(&mut self, hashes: &[[u8; 32]]) -> Result<Vec<PgRow>> {
+        let hashes: Vec<&[u8]> = hashes.iter().map(|hash| &hash[..]).collect();
+        let rows = sqlx::query(
+            "SELECT t.hash::bytea, t.person_id, t.organization_id, t.app_id, t.app_session_id, s.sid, t.scopes,
                 t.id_token_claims, t.userinfo_claims, t.expires_at,
                 t.used_at IS NULL AND t.revoked_at IS NULL AS is_unused
             FROM refresh_tokens t JOIN app_sessions s ON s.id = t.app_session_id
-            WHERE t.hash = $1",
+            WHERE t.hash = ANY($1)",
         )
-        .bind(hash.as_slice())
-        .fetch_optional(self.connection())
+        .bind(hashes)
+        .fetch_all(self.connection())
         .await?;
-        Ok(row)
+        Ok(rows)
     }
 }
 
@@ -408,7 +441,7 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
-    use crate::testing::{Fixture, Member, Side, end_membership};
+    use crate::testing::{Fixture, Member, Side, end_membership, hold_line};
 
     const FIRST: [u8; 32] = [1; 32];
     /// Much longer than anything takes that waits for nothing.
@@ -487,7 +520,9 @@ mod tests {
             ))
             .await;
         let sid = format!("SELECT sid FROM app_sessions WHERE id = '{id}'");
-        let profile = fixture.store.profile(member.person, side.organization);
+        let profile = fixture
+            .store
+            .profile(member.person, member.session, side.organization);
         AppSignIn {
             of: CodeOf {
                 person: member.person,
@@ -771,6 +806,88 @@ mod tests {
         let over = send(store, a, FIRST, 32, now()).await;
         assert_eq!(over, Refreshed::Over(sign_in.of));
         assert!(!give(store, &sign_in).await);
+    }
+
+    /// Whoever had a token can send it again without end, and that takes no more than any person has.
+    #[tokio::test]
+    async fn refresh_tokens_of_one_person_go_in_turn() {
+        let fixture = Fixture::create().await;
+        let patience = std::time::Duration::from_millis(500);
+        let store = &fixture.store.with_patience(patience);
+        let (a, b) = (&fixture.a, &fixture.b);
+        let sign_in = signed_in(&fixture, a, &a.member).await;
+        assert!(give(store, &sign_in).await);
+        let refresh = |hash| {
+            let next = |salt: &[u8; 32]| *salt;
+            store.refresh(a.app, a.organization, hash, next, [7; 32], now())
+        };
+        assert!(matches!(refresh(FIRST).await, Ok(Refreshed::Given(..))));
+        let mut others = Vec::new();
+        while let Ok(turn) = store.for_person(a.member.person, Caller::Unknown).await {
+            others.push(turn);
+        }
+        let (person, id) = (a.member.person, sign_in.app_session);
+        assert_eq!(refresh(FIRST).await, Err(Error::Busy));
+        let out = store.sign_out_of_app(person, id, now()).await;
+        assert_eq!(out, Err(Error::Busy));
+        assert!(matches!(
+            store
+                .profile(person, a.member.session, a.organization)
+                .await,
+            Err(Error::Busy)
+        ));
+        let sid = sign_in.of.sid;
+        let known = store.app_session(sid, a.organization).await;
+        assert_eq!(known, Err(Error::Busy));
+        // Nobody else waits for that.
+        assert_eq!(refresh([9; 32]).await, Ok(Refreshed::Unknown));
+        let theirs = store
+            .profile(b.member.person, b.member.session, b.organization)
+            .await;
+        assert!(theirs.is_ok());
+        drop(others);
+        assert!(matches!(refresh(FIRST).await, Ok(Refreshed::Given(..))));
+        assert_eq!(store.sign_out_of_app(person, id, now()).await, Ok(true));
+    }
+
+    /// Whatever an app asks about someone, and however often, it keeps them out of no other app: not of
+    /// another organization's, nor of one of the same.
+    #[tokio::test]
+    async fn an_app_that_never_stops_is_in_nobody_elses_way() {
+        let fixture = Fixture::create().await;
+        let patience = std::time::Duration::from_millis(500);
+        let store = &fixture.store.with_patience(patience);
+        let (a, b, person) = (&fixture.a, &fixture.b, fixture.shared);
+        let sign_in = signed_in(&fixture, a, &a.shared).await;
+        assert!(give(store, &sign_in).await);
+        // All that an app can ask about someone with its secret, but what ends the sign-in.
+        let answers = async |store: &Store| {
+            let (id, owner) = (sign_in.app_session, a.organization);
+            let known = store.app_session(sign_in.of.sid, owner).await;
+            let decided = decide_again(store, person, id, now()).await.map(drop);
+            let next = |salt: &[u8; 32]| *salt;
+            let refreshed = store.refresh(a.app, owner, FIRST, next, [7; 32], now());
+            [known.map(drop), decided, refreshed.await.map(drop)]
+        };
+        let (all, none) = ([const { Ok(()) }; 3], [const { Err(Error::Busy) }; 3]);
+        let never_stops = store.asked_by(a.app);
+        let line = hold_line(store, a.app.as_uuid()).await;
+        assert_eq!(answers(&never_stops).await, none);
+        // It is in the way of whatever else is asked with its secret.
+        assert_eq!(answers(&never_stops.asked_by(b.app)).await, none);
+        for other in [b.app, AppId::new()] {
+            assert_eq!(answers(&store.asked_by(other)).await, all, "{other}");
+        }
+        // Nor of the person in their own browser.
+        assert_eq!(answers(store).await, all);
+        let session = fixture.shared_session;
+        let profile = store.profile(person, session, b.organization).await;
+        assert!(profile.is_ok());
+        drop(line);
+        // And the person not of an app.
+        let _line = hold_line(store, person.as_uuid()).await;
+        assert_eq!(answers(store).await, none);
+        assert_eq!(answers(&never_stops).await, all);
     }
 
     #[tokio::test]

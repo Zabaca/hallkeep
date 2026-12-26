@@ -8,8 +8,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use hallkeep_core::{
-    AppSessionId, AskedAt, CameFrom, CodeOf, ConnectedApp, OrganizationId, PersonId, RequestFault,
-    decide_again,
+    AppSessionId, AskedAt, CameFrom, CodeOf, ConnectedApp, PersonId, RequestFault, decide_again,
 };
 use hallkeep_keys::{TokenHash, TokenKind};
 use serde_json::{Value, json};
@@ -31,8 +30,8 @@ pub async fn revoke<S: Storage, P: Pages>(
     headers: HeaderMap,
     sent: Result<RawForm, RawFormRejection>,
 ) -> Result<Response, AppProblem> {
-    let app = app.at(AskedAt::Revocation);
-    let (caller, sent) = app.asks_about_a_token(from, &headers, sent).await?;
+    let app = app.at(AskedAt::Revocation).from(from);
+    let (app, caller, sent) = app.asks_about_a_token(from, &headers, sent).await?;
     let token = sent.get("token").unwrap_or_default();
     let whose = match TokenHash::of_presented(TokenKind::Refresh, token) {
         Ok(hash) => {
@@ -72,8 +71,8 @@ pub async fn introspect<S: Storage, P: Pages>(
     headers: HeaderMap,
     sent: Result<RawForm, RawFormRejection>,
 ) -> Result<Response, AppProblem> {
-    let app = app.at(AskedAt::Introspection);
-    let (caller, sent) = app.asks_about_a_token(from, &headers, sent).await?;
+    let app = app.at(AskedAt::Introspection).from(from);
+    let (app, caller, sent) = app.asks_about_a_token(from, &headers, sent).await?;
     // Anyone can call themselves an app that has none, and could then try out tokens they found.
     if caller.secret.is_none() {
         let detail = "Only an app with a secret can ask about a token.";
@@ -96,15 +95,15 @@ impl<S: Storage, P: Pages> App<S, P> {
         from: Option<Extension<CameFrom>>,
         headers: &HeaderMap,
         sent: Result<RawForm, RawFormRejection>,
-    ) -> Result<(ConnectedApp, Parameters), AppProblem> {
+    ) -> Result<(Self, ConnectedApp, Parameters), AppProblem> {
         self.issuer().await?.ok_or(AppProblem::NotSetUp)?;
         let sent = self.read(sent, PARAMETERS).await?;
-        let caller = self.caller(from, headers, &sent).await?;
+        let (app, caller) = self.caller(from, headers, &sent).await?;
         if sent.get("token").is_none() {
             let wrong = Wrong::unreadable("The parameter token is missing.");
-            return Err(self.wrong(Some(&caller), wrong).await);
+            return Err(app.wrong(Some(&caller), wrong).await);
         }
-        Ok((caller, sent))
+        Ok((app, caller, sent))
     }
 
     async fn about_refresh(
@@ -119,7 +118,10 @@ impl<S: Storage, P: Pages> App<S, P> {
         else {
             return Ok(None);
         };
-        let subject = self.subject(row.of.person, caller.owner).await?;
+        let known = self.storage.app_session(row.of.sid, caller.owner).await;
+        let subject = known
+            .map_err(Failed::stored::<S>)?
+            .and_then(|known| known.profile.subject);
         let now = OffsetDateTime::now_utc();
         if row.expires_at <= now
             || !self
@@ -165,15 +167,6 @@ impl<S: Storage, P: Pages> App<S, P> {
             "iat": access.iat,
             "exp": access.exp,
         })))
-    }
-
-    async fn subject(
-        &self,
-        person: PersonId,
-        owner: OrganizationId,
-    ) -> Result<Option<uuid::Uuid>, Failed> {
-        let profile = self.storage.profile(person, owner).await;
-        Ok(profile.map_err(Failed::stored::<S>)?.subject)
     }
 
     /// Asked last of all: see the crate's documentation.

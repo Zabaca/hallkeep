@@ -135,7 +135,8 @@ impl<S: Storage, P: Pages> App<S, P> {
         let Some(app) = self.app(Some(&client_id)).await? else {
             return Ok(None);
         };
-        let found = self.storage.app_session(access.sid, app.owner).await;
+        let storage = &self.asked_by(&app).storage;
+        let found = storage.app_session(access.sid, app.owner).await;
         let found = found.map_err(Failed::stored::<S>)?;
         let found = found.filter(|found| found.profile.subject == Some(access.sub));
         Ok(found.map(|found| Held {
@@ -159,7 +160,8 @@ impl<S: Storage, P: Pages> App<S, P> {
 
         // From here on nothing is read: see the crate's documentation.
         let now = OffsetDateTime::now_utc();
-        let decided = decide_again(&self.storage, person, app_session, now).await;
+        let storage = &self.asked_by(&app).storage;
+        let decided = decide_again(storage, person, app_session, now).await;
         let granted = match decided.map_err(Failed::stored::<S>)? {
             Ok(granted) if granted.app().id == app.app.id => granted,
             Ok(_) => return Err(wrong_token()),

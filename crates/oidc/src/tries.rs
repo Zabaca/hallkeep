@@ -15,11 +15,6 @@ impl<S: Tries, P> App<S, P> {
             MayTry::After(wait) => Some(wait),
         })
     }
-
-    pub async fn it_worked(&self, attempt: Attempt<'_>) -> Result<(), Failed> {
-        let said = self.storage.it_worked(attempt, OffsetDateTime::now_utc());
-        said.await.map_err(Failed::stored::<S>)
-    }
 }
 
 #[cfg(test)]
@@ -33,7 +28,7 @@ mod tests {
 
     const WAIT: Duration = Duration::seconds(90);
 
-    /// Lets nothing through, and cannot write down what worked.
+    /// Lets nothing through.
     struct Full;
 
     impl Storage for Full {
@@ -49,15 +44,14 @@ mod tests {
             Ok(MayTry::After(WAIT))
         }
 
-        async fn it_worked(&self, _: Attempt<'_>, _: OffsetDateTime) -> io::Result<()> {
-            Err(io::Error::other("away"))
-        }
+        async fn it_worked(&self, _: Attempt<'_>) {}
     }
 
     #[tokio::test]
     async fn a_try_waits_as_long_as_the_store_says() {
         let app = App {
             asked_at: hallkeep_core::AskedAt::Token,
+            from: None,
             storage: Full,
             pages: (),
             keys: tokio::sync::watch::channel(None).1,
@@ -67,9 +61,9 @@ mod tests {
             what: Try::AppSecret,
             about: None,
             from: None,
+            at: None,
+            session: None,
         };
         assert_eq!(app.has_to_wait(attempt).await, Ok(Some(WAIT)));
-        let failed = app.it_worked(attempt).await.unwrap_err();
-        assert_eq!(failed.outage, Some(Outage::Away));
     }
 }

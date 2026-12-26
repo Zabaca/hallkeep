@@ -159,14 +159,14 @@ pub async fn exchange<S: Storage, P: Pages>(
     headers: HeaderMap,
     sent: Result<RawForm, RawFormRejection>,
 ) -> Result<Response, AppProblem> {
-    let app = app.at(AskedAt::Token);
+    let app = app.at(AskedAt::Token).from(from);
     let issuer = app.issuer().await?.ok_or(AppProblem::NotSetUp)?;
     let sent = app.read(sent, PARAMETERS).await?;
     let app = match sent.get("grant_type") {
         Some("refresh_token") => app.at(AskedAt::Refresh),
         _ => app,
     };
-    let caller = app.caller(from, &headers, &sent).await?;
+    let (app, caller) = app.caller(from, &headers, &sent).await?;
     let refuse = |wrong| app.wrong(Some(&caller), wrong);
     match sent.get("grant_type") {
         Some("authorization_code") => {}
@@ -345,21 +345,21 @@ impl<S: Storage, P: Pages> App<S, P> {
         }
     }
 
-    /// The app that calls, once it has shown that it is that app. Whether there is one
-    /// with this client id is not told, nor how long it took to find out: the entry in the log takes
-    /// longer for an app that there is.
+    /// The app that calls, once it has shown that it is that app, and what to ask for it with. Whether
+    /// there is one with this client id is not told, nor how long it took to find out: the entry in the
+    /// log takes longer for an app that there is.
     pub async fn caller(
         &self,
         from: Option<Extension<CameFrom>>,
         headers: &HeaderMap,
         sent: &Parameters,
-    ) -> Result<ConnectedApp, AppProblem> {
+    ) -> Result<(Self, ConnectedApp), AppProblem> {
         let answers_at = Instant::now() + WRONG_CALLER_WAITS;
         let caller = self.find_caller(from, headers, sent).await;
         if caller.is_err() {
             sleep_until(answers_at).await;
         }
-        caller
+        caller.map(|caller| (self.asked_by(&caller), caller))
     }
 
     async fn find_caller(
@@ -380,41 +380,48 @@ impl<S: Storage, P: Pages> App<S, P> {
                 return Err(self.wrong(app.as_ref(), wrong).await);
             }
         };
-        let attempt = Attempt {
-            what: Try::AppSecret,
-            about: Some(credentials.client_id.as_bytes()),
-            from: from.map(|Extension(from)| from),
-        };
-        if credentials.secret.is_some()
-            && let Some(wait) = self.has_to_wait(attempt).await?
-        {
-            return Err(AppProblem::TooManyTries(wait));
-        }
-        let Some(app) = self.app(Some(&credentials.client_id)).await? else {
-            let wrong = Wrong::new(RequestFault::AppUnknown, "invalid_client", WRONG);
-            let wrong = wrong.sent_client_id(&credentials.client_id);
-            return Err(self.wrong(None, wrong).await);
-        };
+        let app = self.app(Some(&credentials.client_id)).await?;
         let hash = |secret: &str| {
             let hash = TokenHash::of_presented(TokenKind::AppSecret, secret);
             hash.ok().map(|hash| *hash.as_bytes())
         };
-        let wrong = match (app.secret, credentials.secret.as_deref()) {
-            (None, None) => return Ok(app),
-            (Some(known), Some(sent)) if hash(sent) == Some(known) => {
-                self.it_worked(attempt).await?;
-                return Ok(app);
+        let shown = credentials.secret.as_deref();
+        let wrong = match &app {
+            None => {
+                let wrong = Wrong::new(RequestFault::AppUnknown, "invalid_client", WRONG);
+                wrong.sent_client_id(&credentials.client_id)
             }
             // In words of ours, and nothing of the secret itself.
-            (Some(_), None) => not_proven(WRONG).sent("no secret"),
-            (Some(_), Some(_)) => not_proven(WRONG).sent("a wrong secret"),
-            (None, Some(_)) => not_proven(WRONG).sent("a secret, and the app has none"),
+            Some(there) => match (there.secret, shown) {
+                (None, None) => return Ok(there.clone()),
+                (Some(known), Some(sent)) if hash(sent) == Some(known) => return Ok(there.clone()),
+                (Some(_), None) => not_proven(WRONG).sent("no secret"),
+                (Some(_), Some(_)) => not_proven(WRONG).sent("a wrong secret"),
+                (None, Some(_)) => not_proven(WRONG).sent("a secret, and the app has none"),
+            },
         };
-        let wrong = match self.sign_in_behind(&app, sent).await? {
+        let attempt = Attempt {
+            what: Try::AppSecret,
+            about: Some(credentials.client_id.as_bytes()),
+            from: from.map(|Extension(from)| from),
+            at: app.as_ref().map(|app| (app.owner, app.app.id)),
+            session: None,
+        };
+        // Only now, so that the right secret is never held back.
+        if shown.is_some()
+            && let Some(wait) = self.has_to_wait(attempt).await?
+        {
+            return Err(AppProblem::TooManyTries(wait));
+        }
+        let behind = match &app {
+            Some(app) => self.sign_in_behind(app, sent).await?,
+            None => None,
+        };
+        let wrong = match behind {
             Some(of) => wrong.about(of),
             None => wrong,
         };
-        Err(self.wrong(Some(&app), wrong).await)
+        Err(self.wrong(app.as_ref(), wrong).await)
     }
 
     /// The sign-in that an app came for which has not shown who it is. Only whoever has a code or a

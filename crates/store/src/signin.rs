@@ -1,6 +1,8 @@
 //! What the sign-in pages keep and read, before and after it is known who is there, and the links
 //! that the machine itself hands out.
 
+use std::collections::HashMap;
+
 use hallkeep_core::{
     Actor, AppId, Event, FullySignedIn, Home, Installation, IssuerId, LINK_LASTS, MembershipId,
     Mention, Named, NewInstallation, NewPasskey, OrganizationId, PersonId, Refused, Role, RoleId,
@@ -14,6 +16,7 @@ use crate::Store;
 use crate::error::Result;
 use crate::scope::{AsPerson, InOrganization, Joining, System, Tx};
 use crate::sessions::still_open;
+use crate::tries::ToNote;
 
 /// An owner who can be recovered, as the operator is shown them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,11 +37,17 @@ pub enum Recovery {
 
 impl SignIns for Store {
     async fn installation(&self) -> Result<Option<Installation>> {
-        self.system(System::Setup, |mut tx| async move {
-            let installation = tx.installation().await?;
-            Ok((tx, installation))
-        })
-        .await
+        // Every page asks for it.
+        let look_up = |store: Self, _| async move {
+            store
+                .system(System::Setup, |mut tx| async move {
+                    let installation = tx.installation().await?;
+                    Ok((tx, installation.map(|one| ((), one)).into_iter().collect()))
+                })
+                .await
+        };
+        self.together(|store| &store.pages.installation, (), look_up)
+            .await
     }
 
     async fn setup_link_works(&self, link: [u8; 32], now: OffsetDateTime) -> Result<bool> {
@@ -262,6 +271,18 @@ impl SignIns for Store {
         sign_in: Option<Uuid>,
         reference: &str,
     ) -> Result<()> {
+        let place = refused.places.first().map(|place| place.organization);
+        let one = ToNote {
+            what: "app_refused",
+            owner: refused.app_owner.or(place),
+            app: Some(app.id),
+            person: Some(person),
+            from: None,
+        };
+        // Someone can open an app that is off as often as they like.
+        if !self.memory.is_noted(one, OffsetDateTime::now_utc()) {
+            return Ok(());
+        }
         let event = &Event::AppRefused {
             app: app.clone(),
             reason: refused.reason.clone(),
@@ -415,6 +436,8 @@ impl Store {
     /// Removes links, passkey steps, requests, codes, sessions, sign-ins to apps and what was created
     /// once, when their time is over, and says how many.
     pub async fn remove_expired(&self) -> Result<u64> {
+        // 10b. What is over goes also when this fails.
+        let noted = self.note_refused().await;
         let mut removed = 0;
         for sql in EXPIRED {
             // Each time in a transaction of its own, so that nobody waits for long behind it. What is
@@ -431,18 +454,24 @@ impl Store {
                 }
             }
         }
-        Ok(removed)
+        noted.map(|()| removed)
     }
 
     /// Whether a query comes back.
     pub async fn answers(&self) -> Result<()> {
-        self.system(System::Setup, |mut tx| async move {
-            sqlx::query("SELECT FROM issuers")
-                .execute(tx.connection())
-                .await?;
-            Ok((tx, ()))
-        })
-        .await
+        // Anyone can ask, not only what looks after the program.
+        let ask = |store: Self, _| async move {
+            store
+                .system(System::Setup, |mut tx| async move {
+                    sqlx::query("SELECT FROM issuers")
+                        .execute(tx.connection())
+                        .await?;
+                    Ok((tx, HashMap::new()))
+                })
+                .await
+        };
+        let asked = self.together(|store| &store.pages.answers, (), ask);
+        asked.await.map(|_: Option<()>| ())
     }
 }
 

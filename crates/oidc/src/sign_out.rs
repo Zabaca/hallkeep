@@ -89,20 +89,20 @@ pub async fn by_get<S: Storage, P: Pages>(
     RawQuery(sent): RawQuery,
     headers: HeaderMap,
 ) -> Response {
-    let app = app.at(AskedAt::SignOut);
+    let app = app.at(AskedAt::SignOut).from(from);
     let sent = Parameters::read(sent.unwrap_or_default().as_bytes(), PARAMETERS);
-    let from = from.map(|Extension(from)| from);
-    app.show(app.sign_out(&headers, from, &sent).await, &headers)
+    app.show(app.sign_out(&headers, &sent).await, &headers)
 }
 
 /// A browser does not send our cookies with a form of another site, so it is sent here once more
 /// without the form.
 pub async fn by_post<S: Storage, P: Pages>(
     State(app): State<App<S, P>>,
+    from: Option<Extension<CameFrom>>,
     headers: HeaderMap,
     sent: Result<RawForm, RawFormRejection>,
 ) -> Response {
-    let app = app.at(AskedAt::SignOut);
+    let app = app.at(AskedAt::SignOut).from(from);
     let answer = async {
         let Ok(RawForm(sent)) = sent else {
             let wrong = Wrong::unreadable("The request is no form, or a longer one than is read.");
@@ -249,7 +249,6 @@ impl<S: Storage, P: Pages> App<S, P> {
     async fn sign_out(
         &self,
         headers: &HeaderMap,
-        from: Option<CameFrom>,
         sent: &Parameters,
     ) -> Result<Response, PageProblem> {
         let issuer = self.issuer().await?.ok_or(PageProblem::NotSetUp)?;
@@ -267,8 +266,7 @@ impl<S: Storage, P: Pages> App<S, P> {
         };
         match here {
             Some(here) if begun_with != Some(here.session) => {
-                self.ask_first(headers, &issuer, from, here.person, &asked)
-                    .await
+                self.ask_first(headers, &issuer, here.person, &asked).await
             }
             Some(here) => {
                 let now = OffsetDateTime::now_utc();
@@ -303,7 +301,6 @@ impl<S: Storage, P: Pages> App<S, P> {
         &self,
         headers: &HeaderMap,
         issuer: &str,
-        from: Option<CameFrom>,
         person: PersonId,
         asked: &Asked,
     ) -> Result<Response, PageProblem> {
@@ -323,8 +320,9 @@ impl<S: Storage, P: Pages> App<S, P> {
         let by = By {
             headers,
             issuer,
-            from,
+            from: self.from,
             person: Some(person),
+            at: Some((app.owner, app.app.id)),
         };
         let to = |request| format!("{issuer}/sign-out?request={request}");
         self.keep_and_send(&by, &request, to).await

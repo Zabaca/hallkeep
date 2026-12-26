@@ -27,6 +27,7 @@
 
 use std::sync::{Arc, OnceLock};
 
+use axum::Extension;
 use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, header};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
@@ -34,8 +35,8 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::{Router, routing::post};
 use hallkeep_core::{
-    AccessStorage, AskedAt, ConnectedApp, Connections, Explains, OidcAddresses, Sessions, SignIns,
-    Tokens, Tries, Waiting,
+    AccessStorage, AskedAt, CameFrom, ConnectedApp, Connections, Explains, OidcAddresses, Sessions,
+    SignIns, Tokens, Tries, Waiting,
 };
 use hallkeep_keys::{Keys, KeysNow, new_reference};
 use time::{Duration, OffsetDateTime};
@@ -136,6 +137,8 @@ struct App<S, P> {
     issuer: Arc<OnceLock<Arc<str>>>,
     /// Where the app came with what is being answered, for what is written down of it.
     asked_at: AskedAt,
+    /// Where that came from, because there is an end to what is written down for one network.
+    from: Option<CameFrom>,
 }
 
 pub fn routes<S: Storage, P: Pages>(storage: S, pages: P, keys: KeysNow) -> Router {
@@ -145,6 +148,7 @@ pub fn routes<S: Storage, P: Pages>(storage: S, pages: P, keys: KeysNow) -> Rout
         keys,
         issuer: Arc::default(),
         asked_at: AskedAt::SignIn,
+        from: None,
     };
     let for_scripts = Router::new()
         .route(
@@ -227,6 +231,11 @@ impl<S: Storage, P: Pages> App<S, P> {
         Self { asked_at, ..self }
     }
 
+    fn from(self, from: Option<Extension<CameFrom>>) -> Self {
+        let from = from.map(|Extension(from)| from);
+        Self { from, ..self }
+    }
+
     /// The stored one, whatever the request says it was sent to (refusal R14). None before setup.
     async fn issuer(&self) -> Result<Option<Arc<str>>, Failed> {
         if let Some(issuer) = self.issuer.get() {
@@ -237,6 +246,17 @@ impl<S: Storage, P: Pages> App<S, P> {
             return Ok(None);
         };
         Ok(Some(self.issuer.get_or_init(|| made.issuer.into()).clone()))
+    }
+
+    /// The same, for what is asked by an app or with a token of its. With a secret it is the app that asks,
+    /// or someone to whom it gave the token, and that waits in a line of the app. Anyone can say that they
+    /// are an app without one, so what they ask with a token is that of the person who signed in.
+    fn asked_by(&self, app: &ConnectedApp) -> Self {
+        let mut asks = self.clone();
+        if app.secret.is_some() {
+            asks.storage = self.storage.asked_by(app.app.id);
+        }
+        asks
     }
 
     /// The keys, when they are fresh enough for what they sign to be checked by others.
@@ -282,7 +302,13 @@ impl<S: Storage, P: Pages> App<S, P> {
         let owner = app.map(|app| app.owner);
         let noted = self
             .storage
-            .app_request_refused(owner, wrong.person.as_deref().copied(), &event, &reference)
+            .app_request_refused(
+                owner,
+                wrong.person.as_deref().copied(),
+                &event,
+                &reference,
+                self.from,
+            )
             .await;
         Ok(self.noted(noted, reference))
     }

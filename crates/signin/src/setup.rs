@@ -43,7 +43,7 @@ async fn working<S: Storage>(app: &App<S>, here: &Here, link: &str) -> Result<[u
     if !works.await.map_err(Problem::stored::<S>)? {
         return Err(OVER);
     }
-    app.it_worked(attempt).await?;
+    app.storage.it_worked(attempt).await;
     Ok(hash)
 }
 
