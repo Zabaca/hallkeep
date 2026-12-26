@@ -16,13 +16,17 @@ interface Short {
 }
 
 export interface LeftApp extends Short {
-  /** False when it is gone or closed to this organization; the title is what it was called. */
-  is_here: boolean;
+  /**
+   * False when it is gone or closed to this organization; the title is what it was called. Null when
+   * that could not be read.
+   */
+  is_here: boolean | null;
   launch_address: string | null;
-  /** Empty when it had been taken before. */
+  /** Empty when it had been taken before, and saying nothing when `unread` has `access`. */
   access: { id: string; group: Short | null; role: string | null }[];
-  /** Null when there is no sign-in since `log_since`. */
+  /** Null when there is no sign-in since `log_since`, or when `unread` has `apps_opened`. */
   last_opened_at: string | null;
+  /** `unknown` when it could not be read. */
   sign_ins: { state: string; at: string | null; why: string | null };
   front_check: boolean;
   /** `by_hand`, and later other words. */

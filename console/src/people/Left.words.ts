@@ -22,12 +22,14 @@ export const words = {
   hand: {
     title: "Left to do by hand",
     signed: (when: string) => `They last signed in ${when}.`,
+    signedUnread: "Hallkeep could not read whether they signed in to it.",
     remove: "Remove their account there.",
     removeIf: "Remove their account there, if it has one.",
     /** For a word about their account that this page does not know. */
     look: "Look there.",
     open: (app: string) => `Open ${app}`,
     none: "No sign-in of theirs to an app is known.",
+    noneUnread: "Hallkeep could not read whether there is an app left to see to.",
     unused: (n: number, more: boolean, since: string) => {
       const apps = more ? `${n} more` : n === 1 ? "1 app" : `${n} apps`;
       return `${apps} that they could open. No sign-in of theirs is in the log since ${since}.`;
@@ -50,7 +52,9 @@ export const words = {
     notTold: (why: string | null) =>
       `Hallkeep could not tell it that they are out, and has given up${why === null ? "." : `: ${why}`} Its own session goes on until it ends it.`,
     unknown: "Look there for whether it knows.",
+    unread: "Hallkeep could not read whether it was told that they are out.",
     gone: "It is not among the apps here any more.",
+    hereUnread: "Hallkeep could not read whether it is still among the apps here.",
   },
   until: (time: string) =>
     `Until ${time} an app that checks tokens by itself may still accept them.`,

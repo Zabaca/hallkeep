@@ -631,6 +631,45 @@ test("the report says all that Hallkeep does, also what it could not read or do"
   await shown(page, "left-all");
 });
 
+test("what could not be read is not said to be nothing", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  const { home, people } = await northwind(hallkeep, page);
+  const ana = people.get("Ana Duarte") as string;
+  const person = { id: ana, name: "Ana Duarte", address: "ana.duarte@example.com" };
+  const report = {
+    apps: [
+      leftApp("Notes", {
+        is_here: null,
+        access: [],
+        sign_ins: { state: "unknown", at: null, why: null },
+      }),
+    ],
+    unread: ["access", "apps_opened", "sign_ins"],
+  };
+  await reports(page, person, report);
+
+  await page.goto(`${home}/people?open=leaving.${ana}`);
+  const page_ = beside(page);
+  await page_.getByText("Ends at once:").click();
+  await expect(page_).toContainText("Hallkeep could not read what they can open.");
+  await expect(page_).not.toContainText("They can open no app.");
+  await page.getByRole("button", { name: "Yes, end Ana Duarte's membership" }).click();
+
+  const waiting = page_.locator(".waiting");
+  await expect(waiting).toContainText("Hallkeep could not read whether they signed in to it.");
+  await expect(waiting).toContainText("Hallkeep could not read whether it was told");
+  await expect(waiting).toContainText("Hallkeep could not read whether it is still among the apps");
+  await expect(page_).not.toContainText("No sign-in of theirs");
+
+  await reports(page, person, { unread: ["access"] });
+  await page.reload();
+  await expect(page_).toContainText("Hallkeep could not read whether there is an app left");
+  await expect(page_).not.toContainText("No sign-in of theirs");
+});
+
 test("leaving yourself, what is left is left for somebody else", async ({
   hallkeep,
   device: _,

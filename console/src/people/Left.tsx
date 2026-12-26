@@ -79,6 +79,8 @@ const Report = ({ report }: { report: Departure }) => {
   const apps = byName(report.apps, (app) => app.title);
   // Without that part nobody can say who did not sign in.
   const blind = report.unread.includes("apps_opened");
+  // Nor, without it or what they could open, that there is no app at all.
+  const partly = blind || report.unread.includes("access");
   const isUsed = (app: LeftApp) =>
     blind ||
     app.last_opened_at !== null ||
@@ -122,8 +124,10 @@ const Report = ({ report }: { report: Departure }) => {
                   <p>
                     <Titled app={app} />
                   </p>
-                  {app.last_opened_at !== null && (
+                  {app.last_opened_at !== null ? (
                     <p>{words.hand.signed(moment(app.last_opened_at))}</p>
+                  ) : (
+                    blind && <p>{words.hand.signedUnread}</p>
                   )}
                   <p>
                     <b>{todoFor(app)}</b> {noticeOf(app)}
@@ -136,7 +140,7 @@ const Report = ({ report }: { report: Departure }) => {
             <p>{words.ownPassword}</p>
           </div>
         ) : (
-          <p>{words.hand.none}</p>
+          <p>{partly ? words.hand.noneUnread : words.hand.none}</p>
         )}
         {unused.length > 0 && (
           <details className="more">
@@ -227,7 +231,7 @@ const Back = ({ person }: { person: Person }) => {
 
 /** An app by its name, which opens it when it is still here. */
 const Titled = ({ app }: { app: LeftApp }) =>
-  app.is_here ? (
+  app.is_here === true ? (
     <Handle kind="app" id={app.id} name={app.title} />
   ) : (
     <Name kind="app" name={app.title} />
@@ -250,13 +254,18 @@ const todoFor = (app: LeftApp): string => {
 
 /** How this app learns that they are out. */
 const noticeOf = (app: LeftApp): string => {
-  const gone = app.is_here ? "" : ` ${words.notice.gone}`;
+  const gone =
+    app.is_here === true
+      ? ""
+      : ` ${app.is_here === false ? words.notice.gone : words.notice.hereUnread}`;
   const { state, at, why } = app.sign_ins;
   const said = (() => {
     if (app.front_check) return words.notice.front;
     switch (state) {
       case "none":
         return "";
+      case "unknown":
+        return words.notice.unread;
       case "ended":
         return words.notice.ended;
       case "telling":

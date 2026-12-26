@@ -84,7 +84,11 @@ const Question = ({ it, read, report }: { it: Person; read: Read<Person>; report
   const lines = [
     text.membership(organization.title),
     ...(groups.length === 0 ? [] : [text.groups(groups.length, shared.list(groups))]),
-    apps.length === 0 ? text.noApps : text.apps(apps.length, shared.list(apps)),
+    report.unread.includes("access")
+      ? text.appsUnread
+      : apps.length === 0
+        ? text.noApps
+        : text.apps(apps.length, shared.list(apps)),
     text.signIns,
     ...(roles.length === 0 ? [] : [text.roles(shared.list(roles))]),
     ...(agents.length === 0 ? [] : [text.keys(shared.list(agents))]),
