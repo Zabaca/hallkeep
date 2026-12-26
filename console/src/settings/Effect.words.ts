@@ -4,7 +4,14 @@ const persons = (n: number, one: string, many: string) =>
 export const words = {
   counting: "Counting whom this touches…",
   notCounted: "How many people this touches could not be counted.",
-  nothing: "Nobody has to sign in again or set anything up because of this.",
+  nothing: "Nobody has to set anything up because of this.",
+  nothingCounted: "Of those counted, nobody has to set anything up because of this.",
+  joined: (n: number) =>
+    persons(
+      n,
+      "who joined in the last week is not counted here.",
+      "who joined in the last week are not counted here.",
+    ),
   no_way: (n: number) =>
     persons(
       n,
@@ -22,11 +29,5 @@ export const words = {
       n,
       "has no second step and will be asked for one.",
       "have no second step and will be asked for one.",
-    ),
-  again: (n: number) =>
-    persons(
-      n,
-      "who is signed in now has to sign in again, at once.",
-      "who are signed in now have to sign in again, at once.",
     ),
 } as const;

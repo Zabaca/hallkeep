@@ -1,11 +1,10 @@
-import { useId, useState } from "react";
+import { useId } from "react";
 import { useApi, useOrganization } from "../api/organization.ts";
 import type { Read } from "../api/read.ts";
 import { Field } from "../kit/Form.tsx";
 import { ProblemError } from "../lib/problem.ts";
 import { SavingForm } from "../save/SavingForm.tsx";
 import { useSaving } from "../save/use-saving.ts";
-import { Effect } from "./Effect.tsx";
 import { words as text } from "./Lasting.words.ts";
 import { lasts } from "./summaries.ts";
 import { useFileWord } from "./use-file-word.ts";
@@ -34,7 +33,6 @@ export const Lasting = ({ rules, read }: { rules: Rules; read: Read<Rules> }) =>
   const api = useApi();
   const may = useOrganization().may("change_organization");
   const file = useFileWord();
-  const [refused, setRefused] = useState<string>();
   const saving = useSaving({
     name: "rules.lasting",
     read,
@@ -52,12 +50,10 @@ export const Lasting = ({ rules, read }: { rules: Rules; read: Read<Rules> }) =>
           : {}),
         ...("idle" in changes || "idle_unit" in changes ? { idle_minutes: idle } : {}),
       };
-      setRefused(undefined);
       try {
         return file.heard(await api.patch("/rules", {}, body, { version }));
       } catch (thrown) {
         if (!(thrown instanceof ProblemError)) throw thrown;
-        setRefused(JSON.stringify(body));
         const named = thrown.problem.field ?? Object.keys(body)[0];
         const field = named === "idle_minutes" ? "idle" : "longest";
         throw new ProblemError({ ...thrown.problem, field, faults: undefined });
@@ -69,25 +65,6 @@ export const Lasting = ({ rules, read }: { rules: Rules; read: Read<Rules> }) =>
   const longest = minutesOf(saving.values.longest, saving.values.longest_unit);
   const idle = minutesOf(saving.values.idle, saving.values.idle_unit);
   const was = rules.longest_hours * 60;
-  const asked = {
-    ...(longest === undefined || longest === was ? {} : { longest_hours: longest / 60 }),
-    ...(idle === undefined || idle === rules.idle_minutes ? {} : { idle_minutes: idle }),
-  };
-  const sentences = ({ longest_hours, idle_minutes }: typeof asked) => {
-    const long = longest_hours === undefined ? was : longest_hours * 60;
-    const away = idle_minutes ?? rules.idle_minutes;
-    return {
-      stricter: [
-        ...(long < was ? [text.effect.shorter(lasts(long))] : []),
-        ...(away < rules.idle_minutes ? [text.effect.shorterIdle(lasts(away))] : []),
-      ],
-      looser: [
-        ...(long > was ? [text.effect.longer] : []),
-        ...(away > rules.idle_minutes ? [text.effect.longerIdle] : []),
-      ],
-    };
-  };
-  const whole = longest !== undefined && idle !== undefined;
   return (
     <>
       <SavingForm
@@ -122,12 +99,15 @@ export const Lasting = ({ rules, read }: { rules: Rules; read: Read<Rules> }) =>
           />
         </div>
         <p className="help">{text.idleHelp}</p>
-        <Effect
-          change={saving.unsaved && whole && Object.keys(asked).length > 0 ? asked : undefined}
-          version={read.version}
-          refused={refused}
-          sentences={sentences}
-        />
+        {saving.unsaved && longest !== undefined && idle !== undefined && (
+          <div className="effect" role="status">
+            <h3>{words.does}</h3>
+            {longest < was && <p>{text.effect.shorter(lasts(longest))}</p>}
+            {longest > was && <p>{text.effect.longer}</p>}
+            {idle < rules.idle_minutes && <p>{text.effect.shorterIdle(lasts(idle))}</p>}
+            {idle > rules.idle_minutes && <p>{text.effect.longerIdle}</p>}
+          </div>
+        )}
       </SavingForm>
       {file.word !== undefined && <p role="status">{file.word}</p>}
     </>

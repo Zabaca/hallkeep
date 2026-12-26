@@ -54,8 +54,6 @@ test("the settings say what is not the usual, and what a change does", async ({
   await list.getByRole("button", { name: /How long a sign-in lasts/ }).click();
   await page.getByLabel("Sign in again after at most").fill("1");
   await expect(beside(page)).toContainText("whoever signed in more than 24 hours ago");
-  // The program does not count yet, and the page says so.
-  await expect(beside(page)).toContainText("could not be counted");
   await shown(page, "walk-lasting");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(list).toContainText("For 24 hours at most, or until 24 hours without use");
@@ -103,14 +101,15 @@ test("what a change does to people is said with how many, the gravest first", as
 }) => {
   const { home } = await northwind(hallkeep, page);
   const counts = { ready: 6, second_step: 0, another_way: 0, no_way: 1 };
-  const signedIn = { people: 4, again: 0, too_long: 0, away_too_long: 0, proved_too_little: 0 };
-  const touches = (then: Partial<typeof counts>, again = 0) => ({
+  const none = { second_step: 0, another_way: 0, no_way: 0 };
+  const touches = (worse: Partial<typeof none>, joined_lately = 0) => ({
     json: {
       people: 7,
+      joined_lately,
       now: counts,
       // biome-ignore lint/suspicious/noThenProperty: the API's word, beside "now"
-      then: { ...counts, ...then },
-      signed_in: { ...signedIn, again },
+      then: counts,
+      worse: { ...none, ...worse },
     },
   });
   const refusal = {
@@ -142,13 +141,15 @@ test("what a change does to people is said with how many, the gravest first", as
   await expect(beside(page).getByText("You would shut yourself out.")).toHaveCount(1);
   await passkey.check();
 
-  answer = async () => touches({ ready: 2, second_step: 1, another_way: 1, no_way: 3 }, 3);
+  // The totals are as they were: it is said by who stands lower.
+  answer = async () => touches({ second_step: 1, another_way: 1, no_way: 2 }, 2);
   await passkey.uncheck();
   await expect(said.locator("p")).toHaveText([
     "2 people could not get in any more and would need a recovery.",
     "1 person has to set up something else first, such as a passkey.",
     "1 person has no second step and will be asked for one.",
-    "3 people who are signed in now have to sign in again, at once.",
+    "2 people who joined in the last week are not counted here.",
+    "It counts at once, also for those who are signed in: whoever does not meet it has to sign in again.",
   ]);
   expect(asked.at(-1)?.body).toEqual({ methods: ["password"] });
   expect(asked.at(-1)?.version).toBeTruthy();
@@ -169,7 +170,8 @@ test("what a change does to people is said with how many, the gravest first", as
   await expect(said).toContainText("2 people could not get in any more");
   release();
   await expect(said.locator("p")).toHaveText([
-    "Nobody has to sign in again or set anything up because of this.",
+    "Nobody has to set anything up because of this.",
+    "It counts at once, also for those who are signed in: whoever does not meet it has to sign in again.",
     "People can also sign in with a code by mail.",
   ]);
 
@@ -193,11 +195,6 @@ test("what a change does to people is said with how many, the gravest first", as
   await expect(said).not.toContainText("is asked to set one up");
   await page.getByRole("button", { name: "Put it back as it was" }).click();
 
-  answer = async () => touches({}, 1);
-  await page.goto(`${home}/settings?open=setting.lasting`);
-  await page.getByLabel("Sign in again after at most").fill("1");
-  await expect(said).toContainText("1 person who is signed in now has to sign in again, at once.");
-  expect(asked.at(-1)?.body).toEqual({ longest_hours: 24 });
 });
 
 test("a test letter that goes is said to have been taken", async ({ page, context }) => {

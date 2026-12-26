@@ -18,27 +18,18 @@ interface Counts {
 
 export interface Touches {
   people: number;
+  /** Who joined or came back within the last week: in `people`, and in none of the counts. */
+  joined_lately: number;
   now: Counts;
   then: Counts;
-  signed_in: {
-    people: number;
-    /** Whose session would not do any more; the three after it say why. */
-    again: number;
-    too_long: number;
-    away_too_long: number;
-    proved_too_little: number;
-  };
+  /** How many stand lower then than now, by where they end. */
+  worse: Pick<Counts, "second_step" | "another_way" | "no_way">;
 }
 
-export type Worse = "no_way" | "another_way" | "second_step" | "again";
+export type Worse = keyof Touches["worse"];
 
 /** What gets worse, each with how many people it is, the gravest first. */
-export const worse = ({ now, then, signed_in }: Touches): [Worse, number][] => {
-  const all: [Worse, number][] = [
-    ["no_way", then.no_way - now.no_way],
-    ["another_way", then.another_way - now.another_way],
-    ["second_step", then.second_step - now.second_step],
-    ["again", signed_in.again],
-  ];
-  return all.filter(([, people]) => people > 0);
-};
+export const worse = (of: Touches): [Worse, number][] =>
+  (["no_way", "another_way", "second_step"] as const)
+    .map((where): [Worse, number] => [where, of.worse[where]])
+    .filter(([, people]) => people > 0);

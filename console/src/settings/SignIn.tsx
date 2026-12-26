@@ -72,8 +72,8 @@ export const SignIn = ({ rules, read }: { rules: Rules; read: Read<Rules> }) => 
         ...(second_step === true
           ? [noMail ? text.effect.secondWithoutMail : text.effect.secondOn]
           : []),
-        ...(removed.length > 0 || second_step === true ? [text.effect.atOnce] : []),
       ],
+      signedIn: removed.length > 0 || second_step === true ? [text.effect.atOnce] : [],
       looser: [
         ...(added.length > 0 ? [text.effect.added(ways(added))] : []),
         ...(second_step === false ? [text.effect.secondOff] : []),
