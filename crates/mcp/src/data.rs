@@ -380,6 +380,24 @@ mod tests {
         );
     }
 
+    /// Each step has to take something of the text, or it would go on without end and keep all of it.
+    #[test]
+    fn a_sentence_of_any_form_comes_to_its_end() {
+        let parts = [
+            "", "\"", "\\", "<", "@>", "https://", "http://.", "[1]", "\u{fc}", " ",
+        ];
+        for one in parts {
+            for two in parts {
+                for three in parts {
+                    let text = format!("{one}{two}{three}");
+                    for names in [[one, two], [three, ""]] {
+                        assert!(told_about(&text, &names).to_string().len() < 200, "{text}");
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_file_keeps_its_lines() {
         let text = "[apps.wiki]\ntitle = \"a\u{202e}b\"\n";

@@ -573,10 +573,11 @@ pub struct Asked {
     /// The file that the plan was made of.
     #[serde(default)]
     pub file: Option<String>,
-    /// How many changes it is in all. Of a plan, only the risky ones are here.
+    /// How many changes it is in all. Of a plan, only some are here.
     #[serde(default)]
     pub all: usize,
-    /// What it does, in the words of the audit log. Of a plan, only what is risky.
+    /// What it does, in the words of the audit log. Of a plan, only what is risky and who gets a role, here
+    /// or in an app.
     pub events: Vec<Event>,
     /// What it does to the people of other organizations.
     pub elsewhere: Vec<Event>,
@@ -596,6 +597,10 @@ pub struct Asked {
     /// Of how many more it is not said, and they had other names.
     #[serde(default)]
     pub not_known: usize,
+    /// What comes after the @ in the address of somebody who gets a role or is invited, where nobody else
+    /// here has such an address.
+    #[serde(default)]
+    pub alone_at: Vec<String>,
     /// The hash of all that it does. When it is another one by the time that someone says yes, they
     /// did not see what would happen.
     pub seen: String,
@@ -618,6 +623,7 @@ impl Asked {
             known: Vec::new(),
             unchanged: 0,
             not_known: 0,
+            alone_at: Vec::new(),
             seen: String::new(),
             file: None,
             all: 0,

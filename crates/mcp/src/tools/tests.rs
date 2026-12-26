@@ -393,66 +393,35 @@ async fn a_person_is_found_by_address_id_or_whole_name_and_never_guessed() {
     assert_eq!(before, changes());
 }
 
-/// First it says what will end, and nothing ends. What nothing shows afterwards is in the answer.
+/// First it says what will end, and nothing ends.
 #[tokio::test]
 async fn whoever_leaves_is_told_of_before_anything_ends() {
     let fake = Fake::new(|ask| {
-        let path: Vec<_> = ask.path.iter().map(String::as_str).collect();
-        let by = |id: &str| json!({ "id": id });
-        let app = json!({ "id": "a1", "name": "wiki", "title": "wiki" });
-        Ok(match (ask.method, path.as_slice()) {
-            (_, ["people", "gone"]) => json!({ "id": "gone", "ended_at": "2027-01-10T09:30:00Z" }),
-            (_, ["people", ..]) if path.get(2).is_none() => {
-                let group = json!({ "name": "staff", "title": "staff" });
-                let mut who = json!({ "id": ID, "roles": ["helper"], "groups": [group] });
-                let one = who.clone();
-                put(&mut who, "items", json!([one]));
-                who
-            }
-            (_, ["people", _, "apps"]) => json!({ "items": [{ "app": app }] }),
-            (_, ["keys"]) => json!({ "items": [
-                { "state": "works", "agent": { "name": "theirs" }, "made_by": by(ID) },
-                { "state": "ended", "agent": { "name": "ended" }, "made_by": by(ID) },
-                { "state": "works", "agent": { "name": "another" }, "made_by": by("p2") },
-            ] }),
-            (_, ["invitations"]) => json!({ "items": [
-                { "address": "sam@example.com", "made_by": by(ID) },
-                { "address": "kim@example.com", "made_by": by("p2") },
-            ] }),
-            (_, ["audit-log"]) => json!({ "next": "more", "items": [
-                { "at": "2027-01-10T09:30:00Z", "details": { "app": app } },
-                { "at": "2027-01-09T09:30:00Z", "details": { "app": app } },
-            ] }),
-            other => panic!("{other:?}"),
+        let who = json!({ "id": ID, "roles": ["helper"], "groups": [{ "name": "staff", "title": "staff" }] });
+        Ok(match (ask.method, ask.path.len()) {
+            (Method::Delete, _) => json!({ "id": ID, "keys": [{ "agent": { "name": "ops" } }] }),
+            (_, 1) => json!({ "items": [who] }),
+            _ => json!({ "id": ID, "ended_at": "2027-01-10T09:30:00Z" }),
         })
     });
-    let sent = |now: bool| json!({ "person": "robin@example.com", "now": now });
-    let first = fake.call("person_leaves", sent(false)).await.unwrap();
-    assert_eq!(first["done"], false);
-    assert!(!fake.asked().iter().any(|ask| ask.starts_with("DELETE")));
-    let ended = fake.call("person_leaves", sent(true)).await.unwrap();
+    let sent = |person: &str, now: bool| json!({ "person": person, "now": now });
+    let call = async |sent: Value| fake.call("person_leaves", sent).await;
+    let first = call(sent("robin@example.com", false)).await.unwrap();
+    assert_eq!(
+        (&first["done"], &first["roles"]),
+        (&json!(false), &json!(["helper"]))
+    );
+    assert_eq!(first["groups"], json!([{ "name": "staff" }]));
+    assert_eq!(fake.asked(), ["GET people?address=robin@example.com"]);
+    let ended = call(sent("robin@example.com", true)).await.unwrap();
     assert_eq!(ended["done"], true);
+    assert_eq!(
+        ended["agents_whose_keys_do_less"],
+        json!([{ THEIRS: "ops" }])
+    );
     assert_eq!(fake.asked().last().unwrap(), &format!("DELETE people/{ID}"));
-    for (said, name) in [(&first, "will_end"), (&ended, "ended")] {
-        let ends = &said[name];
-        assert_eq!(ends["apps"], json!([{ "name": "wiki" }]));
-        assert_eq!(ends["groups"], json!([{ "name": "staff" }]));
-        assert_eq!(ends["roles"], json!(["helper"]));
-        assert_eq!(
-            ends["agents_whose_keys_stop"],
-            json!([{ THEIRS: "theirs" }])
-        );
-        assert_eq!(
-            ends["invitations_that_stop"],
-            json!([{ THEIRS: "sam@example.com" }])
-        );
-        let accounts = &said["left_to_do_by_hand"]["accounts_to_remove"];
-        assert_eq!(
-            accounts,
-            &json!([{ "name": "wiki", "last_signed_in": "2027-01-10T09:30:00Z" }])
-        );
-        assert!(said["there_is_more"].is_string());
-    }
+    let gone = call(sent(ID, true)).await.unwrap_err();
+    assert_eq!(gone["code"], "person_left");
 }
 
 #[test]

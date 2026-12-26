@@ -457,12 +457,11 @@ async fn somebody_leaves_with_a_tool() {
     let member = place.a.member.membership.to_string();
     let first = agent.does("person_leaves", json!({ "person": member }));
     assert_eq!(first["done"], false);
-    assert!(first["will_end"]["groups"].is_array(), "{first}");
+    assert!(first["groups"].is_array(), "{first}");
     let ended = format!("SELECT ended_at IS NOT NULL FROM memberships WHERE id = '{member}'");
     assert_eq!(place.server.database.value(&ended).await, "false");
     let done = agent.does("person_leaves", json!({ "person": member, "now": true }));
     assert_eq!(done["done"], true, "{done}");
-    assert_eq!(done["ended"], first["will_end"]);
     assert_eq!(place.server.database.value(&ended).await, "true");
     let again = agent.fails("person_leaves", json!({ "person": member, "now": true }));
     assert_eq!(again["code"], "person_left");

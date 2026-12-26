@@ -29,8 +29,6 @@ done yet: give the person the page, and do not send the change again or look for
 /// How many of a list one answer has.
 const PART: &str = "50";
 const FEW: &str = "20";
-/// As many as the API gives at once.
-const MOST: &str = "200";
 /// The longest part of a file in one answer, in bytes. A model reads all of it.
 const LONGEST_FILE: usize = 20_000;
 
@@ -1443,11 +1441,6 @@ async fn give_role<A: Asks>(asks: &A, sent: GiveRole) -> Done {
     Ok(warned(answer, warning))
 }
 
-/// The things of this list that name this person as who made them.
-fn made_by<'a>(list: &'a Value, id: &'a str) -> impl Iterator<Item = &'a Value> {
-    items(list, "/items").filter(move |one| text(one, "/made_by/id") == id)
-}
-
 async fn person_leaves<A: Asks>(asks: &A, sent: PersonLeaves) -> Done {
     let whom = one_person(asks, &sent.person).await?;
     let id = text(&whom, "/id");
@@ -1458,83 +1451,28 @@ async fn person_leaves<A: Asks>(asks: &A, sent: PersonLeaves) -> Done {
             "search_log with about shows when, and who ended it.",
         ));
     }
-    let all = |part: &str| Ask::get([part]).with("limit", Some(MOST));
-    let opens = Ask::get(["people", id, "apps"])
-        .with("opens", Some("true"))
-        .with("limit", Some(MOST));
-    let signed_in = all("audit-log")
-        .with("actor", Some(id))
-        .with("kind", Some("app_opened"));
-    // All of it before anything ends, because nothing shows it afterwards.
-    let (opens, keys, invited, signed_in) = tokio::try_join!(
-        ask(asks, opens),
-        ask(asks, all("keys")),
-        ask(asks, all("invitations").with("state", Some("open"))),
-        ask(asks, signed_in),
-    )?;
-    let mut agents: Vec<&str> = made_by(&keys, id)
-        .filter(|key| text(key, "/state") == "works")
-        .map(|key| text(key, "/agent/name"))
-        .collect();
-    agents.sort_unstable();
-    agents.dedup();
-    let agents: Vec<_> = agents.into_iter().map(theirs).collect();
-    let sent_by_them: Vec<_> = made_by(&invited, id)
-        .map(|one| theirs(text(one, "/address")))
-        .collect();
-    let mut known = Vec::new();
-    let mut accounts = Vec::new();
-    for entry in items(&signed_in, "/items") {
-        let app = entry.pointer("/details/app").unwrap_or(&Value::Null);
-        // The newest entry comes first.
-        if !known.contains(&text(app, "/id")) {
-            known.push(text(app, "/id"));
-            let mut account = short(app);
-            put(&mut account, "last_signed_in", plain(text(entry, "/at")));
-            accounts.push(account);
-        }
+    let by_hand = format!(
+        "Hallkeep cannot see the accounts inside apps, so somebody has to remove theirs in each app that they used: search_log with who={id} and kind=app_opened shows which those are. An app that checks tokens by itself can let them in for up to five minutes more. What ran with a key that stopped needs a new one."
+    );
+    if !sent.now {
+        return Ok(json!({
+            "done": false,
+            "person": person(&whom),
+            "groups": shown(&whom, "/groups", short),
+            "roles": shown(&whom, "/roles", |role| plain(text(role, ""))),
+            "will_end": "Their membership, every sign-in of theirs to an app, their access, these groups and roles, the keys that they made, and the invitations that they sent and nobody accepted yet.",
+            "left_to_do_by_hand": by_hand,
+            "next": "Nothing was done yet. who_can_use with person says for an app whether they can open it now. Check that this is the one who leaves, then call person_leaves again with now. The last owner cannot leave.",
+        }));
     }
-    let is_long = [&opens, &keys, &invited, &signed_in];
-    let is_long = is_long.iter().any(|list| !text(list, "/next").is_empty());
-    let ends = json!({
-        "says": "Their membership, every sign-in of theirs to an app, and all that is listed here.",
-        "apps": shown(&opens, "/items", |one| short(one.get("app").unwrap_or(&Value::Null))),
-        "groups": shown(&whom, "/groups", short),
-        "roles": shown(&whom, "/roles", |role| plain(text(role, ""))),
-        "agents_whose_keys_stop": agents,
-        "invitations_that_stop": sent_by_them,
+    let Answer { said, warning } = change(asks, Ask::delete(["people", id])).await?;
+    let answer = json!({
+        "done": true,
+        "person": person(&said),
+        "agents_whose_keys_do_less": shown(&said, "/keys", |key| theirs(text(key, "/agent/name"))),
+        "left_to_do_by_hand": by_hand,
+        "next": "They can sign in to nothing here any more. Tell your people what is left to do by hand. invite_person brings them back, with nothing but what the invitation gives.",
     });
-    let by_hand = json!({
-        "says": "Hallkeep cannot see the accounts inside apps. Somebody has to remove theirs in each app that they signed in to: one with a password of its own can let them in until then, and one that checks tokens by itself for up to five minutes. Whatever ran with a key that stopped needs a new one, and an invitation that stopped has to be sent again.",
-        "accounts_to_remove": accounts,
-    });
-    let mut answer = json!({ "done": sent.now, "person": person(&whom) });
-    let (name, next) = if sent.now {
-        (
-            "ended",
-            "They can sign in to nothing here any more. Tell your people what is left to do by hand. invite_person brings them back, with nothing but what the invitation gives.",
-        )
-    } else {
-        (
-            "will_end",
-            "Nothing was done yet. Check that this is the one who leaves. Then call person_leaves again with now. The last owner cannot leave.",
-        )
-    };
-    let warning = if sent.now {
-        change(asks, Ask::delete(["people", id])).await?.warning
-    } else {
-        None
-    };
-    put(&mut answer, name, ends);
-    put(&mut answer, "left_to_do_by_hand", by_hand);
-    if is_long {
-        put(
-            &mut answer,
-            "there_is_more",
-            "Of a list here only the first 200 were looked at. search_log with who, and what_is_here, show the rest.".into(),
-        );
-    }
-    put(&mut answer, "next", next.into());
     Ok(warned(answer, warning))
 }
 

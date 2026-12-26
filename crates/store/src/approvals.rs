@@ -600,13 +600,23 @@ impl Tx<InOrganization> {
     async fn asked(&mut self, did: &Did, risks: BTreeSet<Risk>) -> Result<Asked> {
         let plan = self.word.plan;
         let shown = did.events.iter();
-        let shown = shown.filter(|event| plan.is_none() || did.risk_of(event).is_some());
+        // Whoever gets a role by the same file is not only among all that it does.
+        let gives_role = |event: &Event| {
+            matches!(
+                event,
+                Event::RoleGiven { .. } | Event::AccessGiven { role: Some(_), .. }
+            )
+        };
+        let is_shown =
+            |event: &&Event| plan.is_none() || did.risk_of(event).is_some() || gives_role(event);
+        let shown = shown.filter(is_shown);
         let shown: Vec<&Event> = shown.collect();
         let AllKnown {
             known,
             unchanged,
             not_known,
         } = self.known(&shown, did).await?;
+        let alone_at = self.alone_at(&shown, &known).await?;
         // Without the times and how many people there are, which are others from one hour to the next.
         let names = known.iter().map(|one| {
             let was = |all: &[Before]| each(all, |before| before.was.clone());
@@ -657,6 +667,7 @@ impl Tx<InOrganization> {
             known,
             unchanged,
             not_known,
+            alone_at,
             seen: row.try_get("seen")?,
         })
     }
@@ -794,6 +805,37 @@ impl Tx<InOrganization> {
         }
         self.how_they_came(&mut all.known).await?;
         Ok(all)
+    }
+
+    /// The ends of the addresses of whoever gets a role or is invited that nobody else here has. One that
+    /// looks like the organization's own is found out by that.
+    async fn alone_at(&mut self, shown: &[&Event], known: &[Known]) -> Result<Vec<String>> {
+        let (mut people, mut addresses) = (Vec::new(), Vec::new());
+        for event in shown {
+            match event {
+                Event::RoleGiven { to, .. } => people.push(to.id.as_uuid()),
+                Event::InvitationMade { address, .. } => addresses.push(address.clone()),
+                _ => {}
+            }
+        }
+        let theirs = known.iter().filter(|one| people.contains(&one.id));
+        addresses.extend(theirs.flat_map(|one| one.at.iter().cloned()));
+        if addresses.is_empty() {
+            return Ok(Vec::new());
+        }
+        let found = sqlx::query_scalar(
+            "WITH here AS (SELECT DISTINCT lower(split_part(address, '@', 2)) AS at FROM memberships
+                WHERE organization_id = $1 AND ended_at IS NULL AND id <> ALL($2))
+            SELECT DISTINCT lower(split_part(address, '@', 2)) AS at FROM unnest($3::text[]) AS a (address)
+            WHERE lower(split_part(address, '@', 2)) NOT IN (SELECT at FROM here WHERE at IS NOT NULL)
+            ORDER BY at",
+        )
+        .bind(self.organization())
+        .bind(&people)
+        .bind(&addresses)
+        .fetch_all(self.connection())
+        .await?;
+        Ok(found)
     }
 
     /// Fills in for each person how they came to be here.

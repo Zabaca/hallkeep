@@ -73,6 +73,7 @@ fn asked_for(risk: Risk) -> Asked {
         known: Vec::new(),
         unchanged: 0,
         not_known: 0,
+        alone_at: Vec::new(),
         file: None,
         all: 1,
         seen: "seen".to_owned(),

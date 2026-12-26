@@ -576,7 +576,13 @@ async fn whoever_gets_a_role_is_never_put_together_with_others() {
         INSERT INTO person_emails (id, person_id, address, verified_at)
             SELECT gen_random_uuid(), id, address, now() FROM new;
         INSERT INTO memberships (id, organization_id, person_id, name, address)
-            SELECT id, '{org}', id, name, address FROM new"
+            SELECT id, '{org}', id, name, address FROM new;
+        INSERT INTO audit_log (id, organization_id, actor, actor_name, kind, details)
+            SELECT gen_random_uuid(), '{org}'::uuid, 'agent', 'ops-admin', 'invitation_made',
+                jsonb_build_object('invitation', id) FROM new WHERE n = 5
+            UNION ALL SELECT gen_random_uuid(), '{org}'::uuid, 'person', name, 'invitation_accepted',
+                jsonb_build_object('invitation', id, 'member', jsonb_build_object('id', id, 'name', name))
+                FROM new WHERE n = 5"
     );
     place.server.database.run(people).await;
     let mut admin = place.signed_in(place.a.admin.person).await;
@@ -600,6 +606,21 @@ async fn whoever_gets_a_role_is_never_put_together_with_others() {
         let apply = format!("/plans/{}/apply", plan.body["id"].as_str().unwrap());
         let asked = place.post(&apply, json!({}), &agent).await;
         let page = admin.get(&asked.page()).await;
+        assert!(
+            page.body
+                .contains("Nobody else here has an address at &#34;outside.example&#34;."),
+            "{}",
+            page.body
+        );
+        // The one whom an agent brought stands first, with what they get and who they are.
+        let first = format!("<li>Of the {count} people told of here, 1 was invited by an agent.");
+        let first = page
+            .body
+            .find(&first)
+            .unwrap_or_else(|| panic!("{}", page.body));
+        let brought = page.body.find("Make &#34;Person 5&#34; an admin").unwrap();
+        let others = page.body.find("Make &#34;Person 1&#34; an admin").unwrap();
+        assert!(first < brought && brought < others, "{}", page.body);
         // What is not folded stands before the first line that opens.
         let (open, _) = page.body.split_once("<details").unwrap();
         for address in &all {
@@ -607,6 +628,38 @@ async fn whoever_gets_a_role_is_never_put_together_with_others() {
             assert!(open.contains(&who), "{count}, {address}: {open}");
         }
         assert!(!page.body.contains("more people, who all"), "{}", page.body);
+    }
+}
+
+/// Refusal: a smaller role beside a large one in the same file, told only under what has to be opened.
+#[tokio::test]
+async fn a_smaller_role_in_the_same_file_is_told_too() {
+    let place = Place::new().await;
+    let agent = place.agent(Role::Admin).await;
+    let (member, admin) = (place.a.member.membership, place.a.admin.membership);
+    let text = format!(
+        "[roles]\nadmin = [\"{admin}\", \"{member}\"]\nhelper = [\"{member}\"]\n[apps.lamp]\nredirect_addresses = [\"https://lamp.example.com/back\"]\nroles = {{ boss = \"Boss\" }}\naccess = [{{ to = \"{member}\", role = \"boss\" }}]\n"
+    );
+    let plan = json!({ "file": "hallkeep.toml", "text": text });
+    let plan = place.post("/plans", plan, &agent).await;
+    let id = plan.body["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{}", plan.body));
+    let asked = place
+        .post(&format!("/plans/{id}/apply"), json!({}), &agent)
+        .await;
+    let page = place
+        .signed_in(place.a.admin.person)
+        .await
+        .get(&asked.page())
+        .await;
+    let (open, _) = page.body.split_once("<details").unwrap();
+    for part in [
+        "an admin of this organization",
+        "a helper of this organization",
+        "with the role &#34;",
+    ] {
+        assert!(open.contains(part), "{part}: {open}");
     }
 }
 

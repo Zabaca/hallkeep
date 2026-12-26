@@ -1,14 +1,17 @@
 //! What waits for a person's word, in sentences that someone understands who never heard of keys and
 //! roles. What others wrote stands in quotes.
 
+use std::collections::BTreeSet;
+
 use hallkeep_core::{
     Agent, AgentId, AppId, Asked, Before, Came, Change, Event, GroupId, Holder, InvitedBy, Known,
     KnownKind, MembershipId, Mention, Named, OrganizationId, Risk, Role,
 };
 use time::OffsetDateTime;
+use uuid::Uuid;
 
 use crate::log;
-use crate::plans::words::{NAMED, called, count, listed, quoted};
+use crate::plans::words::{NAMED, called, count, first_of, listed, quoted};
 use crate::settings;
 
 /// How much of a name stands in a title. The sentences below have all of it.
@@ -149,8 +152,40 @@ pub fn parts(asked: &Asked, agent: &Named<AgentId>) -> (Vec<String>, Vec<(String
         .events
         .iter()
         .partition(|event| asked.risk_of(event).is_some());
-    risky.sort_by_key(|event| asked.risk_of(event));
-    let mut says: Vec<_> = risky.iter().map(|event| shall(event, asked)).collect();
+    // Among those who get a role, whoever there is something to say of comes first.
+    let person = |id: Uuid| {
+        let mut people = asked.known.iter();
+        people.find(|one| one.kind == KnownKind::Person && one.id == id)
+    };
+    let gets = |event: &Event| match event {
+        Event::RoleGiven { to, .. } => person(to.id.as_uuid()),
+        _ => None,
+    };
+    let order = |event: &&Event| (asked.risk_of(event), !gets(event).is_some_and(stands_out));
+    risky.sort_by_key(order);
+    let get_a_role = asked.get_a_role();
+    let (mut told, plain): (Vec<_>, Vec<_>) = asked
+        .known
+        .iter()
+        .partition(|one| get_a_role.contains(&one.id) || stands_out(one));
+    told.sort_by_key(|one| !stands_out(one));
+    let mut says: Vec<_> = to_look_at(&told).into_iter().collect();
+    // Who they are stands beside what they get.
+    let mut said = BTreeSet::new();
+    for event in &risky {
+        says.push(shall(event, asked));
+        if let Some(one) = gets(event).filter(|one| said.insert(one.id)) {
+            says.extend(is(one));
+        }
+    }
+    told.retain(|one| !said.contains(&one.id));
+    if !asked.alone_at.is_empty() {
+        let at: Vec<_> = asked.alone_at.iter().map(|at| quoted(at)).collect();
+        says.push(format!(
+            "Nobody else here has an address at {}.",
+            first_of(&at)
+        ));
+    }
     if risky
         .iter()
         .any(|event| matches!(event, Event::KeyMade { .. }))
@@ -180,11 +215,6 @@ pub fn parts(asked: &Asked, agent: &Named<AgentId>) -> (Vec<String>, Vec<(String
             "There are {more} in this that stood for something else lately, and it is not told what. Say yes only if you know all of it."
         ));
     }
-    let get_a_role = asked.get_a_role();
-    let (told, plain): (Vec<_>, Vec<_>) = asked
-        .known
-        .iter()
-        .partition(|one| get_a_role.contains(&one.id) || stands_out(one));
     says.extend(told.into_iter().filter_map(is));
     let mut folds = Vec::new();
     for kind in [KnownKind::Person, KnownKind::App] {
@@ -210,7 +240,19 @@ pub fn parts(asked: &Asked, agent: &Named<AgentId>) -> (Vec<String>, Vec<(String
         says.push(losers(asked));
     }
     says.extend(asked.elsewhere.iter().filter_map(elsewhere));
-    says.extend(others.into_iter().map(|event| shall(event, asked)));
+    let others: Vec<_> = others
+        .into_iter()
+        .map(|event| shall(event, asked))
+        .collect();
+    if others.len() <= FEW {
+        says.extend(others);
+    } else {
+        let title = format!(
+            "{} more changes, none of which waits by itself.",
+            others.len()
+        );
+        folds.push((title, others));
+    }
     if let Some(file) = &asked.file {
         let all = count(asked.all, "change", "changes");
         says.push(format!(
@@ -219,6 +261,42 @@ pub fn parts(asked: &Asked, agent: &Named<AgentId>) -> (Vec<String>, Vec<(String
         ));
     }
     (says, folds)
+}
+
+/// Where there are many people, how many of them to look at first.
+fn to_look_at(told: &[&Known]) -> Option<String> {
+    let people = told.iter().filter(|one| one.kind == KnownKind::Person);
+    let came: Vec<_> = people.filter_map(|one| one.came.as_ref()).collect();
+    if came.len() <= FEW {
+        return None;
+    }
+    let of_agents = |came: &&&Came| came.invited.as_ref().is_some_and(|by| by.by_agent);
+    let by_agent = came.iter().filter(of_agents).count();
+    let not_shown = came.iter().filter(|came| !came.shown).count();
+    let mut to_look_at = Vec::new();
+    if by_agent > 0 {
+        to_look_at.push(format!("{} invited by an agent", were(by_agent)));
+    }
+    if not_shown > 0 {
+        to_look_at.push(format!(
+            "{not_shown} never showed that their address is theirs"
+        ));
+    }
+    (!to_look_at.is_empty()).then(|| {
+        format!(
+            "Of the {} people told of here, {}. They stand first.",
+            came.len(),
+            listed(&to_look_at)
+        )
+    })
+}
+
+fn were(number: usize) -> String {
+    if number == 1 {
+        "1 was".to_owned()
+    } else {
+        format!("{number} were")
+    }
 }
 
 /// Whether there is something to say of it that whoever answers has to have read.
@@ -745,6 +823,7 @@ mod tests {
             known: Vec::new(),
             unchanged: 0,
             not_known: 0,
+            alone_at: Vec::new(),
             seen: String::new(),
             file: None,
             all: 0,

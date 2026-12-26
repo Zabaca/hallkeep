@@ -105,7 +105,7 @@ MCP is the second part, with a Result of its own below.
 - *A plan says beforehand that it waits:* for an agent it is applied for that and taken back, so it knows what applying it would say, also of what agents took that day. When Hallkeep is too busy for it, it says that it may wait.
 - *Whoever is named is asked for exactly* (`called` and `person` in the API). A search is read in parts, and somebody else with the name can be in the next.
 - *Only names are marked.* What Hallkeep says is told as its own, or a model that keeps to the rule would not do what the fix says. A sentence of the log is marked whole, because names stand in it without quotes.
-- *Somebody leaves* has a tool, `person_leaves`, in two steps, with what the console says too.
+- *Somebody leaves* has a tool, `person_leaves`, in two steps. It hands on what the API answers and makes no report of its own: that comes with the API's (`leaving`).
 - *An invitation has a tool,* with `new_link` for one that is open and `hand_me_the_link`, which waits. Explaining a sign-in names the tools that mend it, and says that an address is not right because an app sent it. Provisioning is 34.
 
 **Left**
