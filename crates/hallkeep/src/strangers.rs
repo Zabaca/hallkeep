@@ -111,6 +111,17 @@ impl Stranger {
         self.sends(path, "application/json", sent.to_string())
     }
 
+    /// Sends a form that works without a script.
+    fn fills_in(&self, path: &str, fields: &str) -> Asked {
+        let body = format!("form={}&{fields}", self.form);
+        self.sends(path, "application/x-www-form-urlencoded", body)
+    }
+
+    /// One that nobody has, and another each time.
+    fn an_address(&self) -> String {
+        format!("address={}%40example.com", Uuid::now_v7())
+    }
+
     /// Answers with a passkey that is none.
     fn answers(&self, path: &str, response: &Value) -> Asked {
         let credential =
@@ -248,6 +259,17 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         Ok(&[|they| they.answers("/passkeys/new/finish", &ATTESTED())]),
     ),
     (
+        "signin \"/recover\"",
+        Ok(&[
+            |they| they.opens("/recover"),
+            |they| they.fills_in("/recover", &they.an_address()),
+        ]),
+    ),
+    (
+        "signin \"/recover/asked\"",
+        Ok(&[|they| they.opens("/recover/asked")]),
+    ),
+    (
         "signin \"/recover/{link}\"",
         Ok(&[|they| they.opens(&format!("/recover/{}", token(TokenKind::Recovery)))]),
     ),
@@ -255,8 +277,139 @@ const ROUTES: &[(&str, Result<&[Ask], &str>)] = &[
         "signin \"/recover/{link}/start\"",
         Ok(&[|they| {
             let link = token(TokenKind::Recovery);
-            they.step(&format!("/recover/{link}/start"), &Value::Null)
+            they.step(&format!("/recover/{link}/start"), &json!({ "old": "keep" }))
         }]),
+    ),
+    (
+        "signin \"/recover/{link}/second-step\"",
+        Ok(&[|they| {
+            let link = token(TokenKind::Recovery);
+            they.fills_in(&format!("/recover/{link}/second-step"), "code=123456")
+        }]),
+    ),
+    (
+        "signin \"/recover/{link}/password\"",
+        Ok(&[
+            |they| {
+                let link = token(TokenKind::Recovery);
+                they.opens(&format!("/recover/{link}/password"))
+            },
+            |they| {
+                let link = token(TokenKind::Recovery);
+                let sent = "old=keep&password=seven+green+boats";
+                they.fills_in(&format!("/recover/{link}/password"), sent)
+            },
+        ]),
+    ),
+    // signin, the other ways in
+    (
+        "signin \"/sign-in/password\"",
+        Ok(&[
+            |they| they.opens("/sign-in/password"),
+            |they| {
+                let sent = format!("{}&password=seven+green+boats", they.an_address());
+                they.fills_in("/sign-in/password", &sent)
+            },
+            |they| {
+                let sent = "address=robin%40example.com&password=seven+green+boats";
+                they.fills_in("/sign-in/password", sent)
+            },
+        ]),
+    ),
+    (
+        "signin \"/sign-in/code\"",
+        Ok(&[
+            |they| they.opens("/sign-in/code"),
+            |they| they.fills_in("/sign-in/code", &they.an_address()),
+        ]),
+    ),
+    (
+        "signin \"/sign-in/code/{id}\"",
+        Ok(&[
+            |they| they.opens(&format!("/sign-in/code/{}", Uuid::now_v7())),
+            |they| {
+                let path = format!("/sign-in/code/{}", Uuid::now_v7());
+                they.fills_in(&path, "code=123456")
+            },
+        ]),
+    ),
+    (
+        "signin \"/sign-in/second-step\"",
+        Ok(&[
+            |they| they.opens("/sign-in/second-step"),
+            |they| they.fills_in("/sign-in/second-step", "code=123456"),
+        ]),
+    ),
+    (
+        "signin \"/sign-in/second-step/{id}\"",
+        Ok(&[
+            |they| they.opens(&format!("/sign-in/second-step/{}", Uuid::now_v7())),
+            |they| {
+                let path = format!("/sign-in/second-step/{}", Uuid::now_v7());
+                they.fills_in(&path, "code=123456")
+            },
+        ]),
+    ),
+    (
+        "signin \"/ways-in\"",
+        Ok(&[|they| they.opens("/ways-in?said=password-set")]),
+    ),
+    (
+        "signin \"/ways-in/passkeys/{id}/name\"",
+        Ok(&[|they| {
+            let path = format!("/ways-in/passkeys/{}/name", Uuid::now_v7());
+            they.fills_in(&path, "name=laptop")
+        }]),
+    ),
+    (
+        "signin \"/ways-in/passkeys/{id}/remove\"",
+        Ok(&[|they| {
+            let path = format!("/ways-in/passkeys/{}/remove", Uuid::now_v7());
+            they.fills_in(&path, "")
+        }]),
+    ),
+    (
+        "signin \"/ways-in/password\"",
+        Ok(&[
+            |they| they.opens("/ways-in/password"),
+            |they| they.fills_in("/ways-in/password", "password=seven+green+boats"),
+        ]),
+    ),
+    (
+        "signin \"/ways-in/password/remove\"",
+        Ok(&[|they| they.fills_in("/ways-in/password/remove", "")]),
+    ),
+    (
+        "signin \"/ways-in/second-step\"",
+        Ok(&[
+            |they| they.opens("/ways-in/second-step"),
+            |they| {
+                let sent = format!("id={}&code=123456", Uuid::now_v7());
+                they.fills_in("/ways-in/second-step", &sent)
+            },
+        ]),
+    ),
+    (
+        "signin \"/ways-in/second-step/remove\"",
+        Ok(&[|they| they.fills_in("/ways-in/second-step/remove", "")]),
+    ),
+    (
+        "signin \"/ways-in/recovery-codes\"",
+        Ok(&[|they| they.fills_in("/ways-in/recovery-codes", "")]),
+    ),
+    (
+        "signin \"/ways-in/addresses/{id}\"",
+        Ok(&[|they| they.fills_in(&format!("/ways-in/addresses/{}", Uuid::now_v7()), "")]),
+    ),
+    (
+        "signin \"/ways-in/codes/{id}\"",
+        Ok(&[
+            |they| they.opens(&format!("/ways-in/codes/{}", Uuid::now_v7())),
+            |they| {
+                let path = format!("/ways-in/codes/{}", Uuid::now_v7());
+                they.fills_in(&path, "code=123456")
+            },
+        ]),
     ),
     (
         "signin \"/recover/{link}/finish\"",
@@ -589,6 +742,12 @@ async fn use_up(store: &Store, from: CameFrom) {
         Try::UnknownKey,
         Try::AppSecret,
         Try::ProxyKey,
+        Try::Password,
+        Try::EmailCodeSent,
+        Try::EmailCode,
+        Try::SecondStep,
+        Try::RecoveryCode,
+        Try::RecoveryAsked,
     ] {
         let attempt = Attempt {
             what,

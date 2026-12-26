@@ -288,6 +288,144 @@ code {
   display: block;
 }
 
+.trouble ~ .f,
+.trouble ~ p,
+.other ~ .f,
+.f ~ .b:not(.key) {
+  margin-top: var(--space-5);
+}
+.other a {
+  font-weight: 650;
+}
+.digits {
+  font-family: var(--font-mono);
+  letter-spacing: 0.08em;
+}
+
+/* One of two, with what each means */
+.choice {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.choice legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+  font-weight: 650;
+}
+.choice label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-3) 0;
+  cursor: pointer;
+}
+.choice input {
+  width: 1.375rem;
+  height: 1.375rem;
+  margin: 0.125rem 0 0;
+  accent-color: var(--on-accent);
+}
+.choice small {
+  display: block;
+  font-size: var(--text-small);
+  font-weight: 450;
+  line-height: 1.45;
+}
+
+/* A second step, and the codes that take its place */
+.qr {
+  display: block;
+  width: 13rem;
+  max-width: 100%;
+  margin-top: var(--space-4);
+  border-radius: var(--radius-m);
+}
+.secret {
+  display: block;
+  margin-top: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.codes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: var(--space-2) var(--space-5);
+  margin-bottom: var(--space-5);
+  font-size: 1.125rem;
+}
+
+/* How you sign in */
+.note {
+  margin-top: var(--space-5);
+  padding: var(--space-4) 1.125rem;
+  border-radius: var(--radius-m);
+  background: var(--ground-2);
+}
+.note b {
+  display: block;
+}
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.ways h2 {
+  margin: var(--space-7) 0 var(--space-3);
+  font-size: var(--text-h2);
+  line-height: 1.25;
+}
+.ways h2:first-child {
+  margin-top: 0;
+}
+.ways li {
+  padding: var(--space-3) 0;
+}
+.ways p + p,
+.ways li .b,
+.ways ul + p {
+  margin-top: var(--space-3);
+}
+.ways details {
+  margin-top: var(--space-2);
+}
+.ways summary {
+  width: fit-content;
+  padding: var(--space-1) 0;
+  color: var(--ink-soft);
+  text-decoration: underline;
+  text-underline-offset: 0.24em;
+  cursor: pointer;
+}
+.ways details form,
+.ways details > p {
+  margin-top: var(--space-4);
+}
+.ways details form .b {
+  margin-top: var(--space-3);
+}
+.ways .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.ways .row .b {
+  margin-top: 0;
+}
+.ways .in {
+  flex: 1 1 12rem;
+  width: auto;
+  min-width: 0;
+  height: 2.875rem;
+  border-color: var(--edge);
+  background: var(--sheet);
+  color: var(--ink);
+}
+
 /* My apps */
 .head {
   display: flex;

@@ -8,8 +8,9 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::{
-    Acting, FullySignedIn, MembershipId, Method, NewJob, NewPasskey, OrganizationId, PersonId,
-    ProofRow, Proven, RequestId, Rules, RulesRow, SecondStep, SignedInBy, Storage,
+    Acting, Attempt, FullySignedIn, MembershipId, Method, Missing, NewJob, NewPasskey,
+    OrganizationId, PersonId, ProofRow, Proven, RequestId, Rules, RulesRow, SecondStep, SignedInBy,
+    Storage,
 };
 
 /// How long the state between the two steps of a sign-in is good for.
@@ -131,6 +132,138 @@ impl Has {
         .into_iter()
         .flatten()
         .max()
+    }
+}
+
+/// Something of theirs that someone can show on a page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Show {
+    Passkey,
+    Password,
+    EmailCode,
+    /// The digits of their app, or a recovery code.
+    SecondStep,
+}
+
+/// Something that someone can set up for themselves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetUp {
+    Passkey,
+    Password,
+    SecondStep,
+}
+
+/// What gets someone further who was refused for want of a proof.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Next {
+    /// They have it, and did not show it.
+    Show(Show),
+    /// They have nothing that is enough, and can set this up.
+    SetUp(SetUp),
+}
+
+impl Has {
+    /// The first of their own means that these rules take. `codes` is whether codes can be sent.
+    fn first_for(&self, rules: &Rules, codes: bool) -> Option<Show> {
+        let has_two = !rules.second_step || self.second_step;
+        let has_password = self.password_since.is_some() && self.address;
+        [
+            (Method::Passkey, self.passkeys > 0, Show::Passkey),
+            (Method::Password, has_password && has_two, Show::Password),
+            (
+                Method::EmailCode,
+                self.address && codes && has_two,
+                Show::EmailCode,
+            ),
+        ]
+        .into_iter()
+        .find(|(method, has, _)| *has && rules.methods.contains(method))
+        .map(|(_, _, show)| show)
+    }
+
+    /// What opens an organization that said that this is missing. It is exactly what that one asks for,
+    /// and nothing more. None when there is nothing they can do about it themselves.
+    pub fn next_for(&self, rules: &Rules, missing: &Missing, codes: bool) -> Option<Next> {
+        if rules.unread {
+            return None;
+        }
+        let rules = rules.or_usual();
+        if *missing == Missing::SecondStep && self.second_step {
+            return Some(Next::Show(Show::SecondStep));
+        }
+        if let Some(show) = self.first_for(&rules, codes) {
+            return Some(Next::Show(show));
+        }
+        let one_step = Rules {
+            second_step: false,
+            ..rules.clone()
+        };
+        if self.first_for(&one_step, codes).is_some() {
+            Some(Next::SetUp(SetUp::SecondStep))
+        } else if rules.methods.contains(&Method::Passkey) {
+            Some(Next::SetUp(SetUp::Passkey))
+        } else if rules.methods.contains(&Method::Password) && self.address {
+            Some(Next::SetUp(SetUp::Password))
+        } else {
+            None
+        }
+    }
+
+    /// What to ask someone for next, until [`crate::decide_fully_signed_in`] agrees. `recent` is what
+    /// they showed lately. Nothing in it is asked for again, so this comes to an end. None when they have
+    /// nothing else that would do.
+    pub fn next_of_own(
+        &self,
+        belongs_to: &[RulesRow],
+        recent: &[Proven],
+        codes: bool,
+    ) -> Option<Show> {
+        let shown = |by| recent.contains(&Proven::SignIn(by));
+        let passkey = shown(SignedInBy::Passkey);
+        let (password, code) = (shown(SignedInBy::Password), shown(SignedInBy::EmailCode));
+        let mut proofs = recent.iter();
+        let second = proofs.any(|proven| matches!(proven, Proven::SecondStep(_)));
+        if self.second_step && (password || code) && !second {
+            return Some(Show::SecondStep);
+        }
+        let is_new = |show: &Show| match show {
+            Show::Passkey => !passkey,
+            Show::Password => !password,
+            Show::EmailCode => !code,
+            Show::SecondStep => !second,
+        };
+        let asked = asked_of_own(belongs_to.iter().map(|row| &row.rules));
+        let wanted = asked.iter().filter_map(|rules| {
+            let rules = Rules {
+                second_step: rules.second_step || self.second_step,
+                ..rules.clone()
+            };
+            let takes = |method| rules.methods.contains(&method);
+            let one = (password && takes(Method::Password)) || (code && takes(Method::EmailCode));
+            let is_met =
+                (passkey && takes(Method::Passkey)) || (one && (second || !rules.second_step));
+            (!is_met).then(|| self.first_for(&rules, codes)).flatten()
+        });
+        if let Some(show) = wanted.into_iter().find(is_new) {
+            return Some(show);
+        }
+        // Two things of theirs, whichever they are.
+        let usual = Rules {
+            methods: BTreeSet::from([Method::Passkey, Method::Password]),
+            second_step: false,
+            ..Rules::default()
+        };
+        let mail = Rules {
+            methods: BTreeSet::from([Method::EmailCode]),
+            ..usual.clone()
+        };
+        let password_alone = Rules {
+            methods: BTreeSet::from([Method::Password]),
+            ..usual.clone()
+        };
+        let all = [&usual, &password_alone, &mail];
+        let mut all = all.iter().filter_map(|rules| self.first_for(rules, codes));
+        all.find(is_new).filter(|_| !passkey)
     }
 }
 
@@ -407,6 +540,13 @@ pub enum Changed {
 
 /// What `signin` needs of the database for them.
 pub trait Means: Storage {
+    /// Whether whoever this try is about signed in before in the browser that it comes from. Those go
+    /// first where people wait for their password to be looked at.
+    fn is_known_there(
+        &self,
+        attempt: &Attempt<'_>,
+    ) -> impl Future<Output = Result<bool, Self::Error>> + Send;
+
     /// The password of whoever has this address. The same work whether anyone does.
     fn password_of(
         &self,
@@ -762,6 +902,103 @@ mod tests {
         }
     }
 
+    #[test]
+    fn exactly_what_a_stricter_organization_wants_is_offered() {
+        use Method::*;
+        let passkey = Has {
+            passkeys: 1,
+            address: true,
+            ..Has::default()
+        };
+        let with_step = Has {
+            second_step: true,
+            ..password()
+        };
+        let nothing = Has::default();
+        let method = Missing::Method(BTreeSet::new());
+        for (methods, second_step, has, missing, next) in [
+            // A password where a passkey is asked for, and the reverse.
+            (
+                &[Passkey][..],
+                false,
+                password(),
+                &method,
+                Some(Next::SetUp(SetUp::Passkey)),
+            ),
+            (
+                &[Password],
+                false,
+                passkey,
+                &method,
+                Some(Next::SetUp(SetUp::Password)),
+            ),
+            (
+                &[Password],
+                true,
+                password(),
+                &Missing::SecondStep,
+                Some(Next::SetUp(SetUp::SecondStep)),
+            ),
+            (
+                &[Password],
+                true,
+                with_step,
+                &Missing::SecondStep,
+                Some(Next::Show(Show::SecondStep)),
+            ),
+            (
+                &[Password],
+                true,
+                with_step,
+                &method,
+                Some(Next::Show(Show::Password)),
+            ),
+            (
+                &[Passkey, Password],
+                true,
+                passkey,
+                &method,
+                Some(Next::Show(Show::Passkey)),
+            ),
+            (
+                &[EmailCode],
+                false,
+                passkey,
+                &method,
+                Some(Next::Show(Show::EmailCode)),
+            ),
+            // Only an admin can help these.
+            (&[OutsideLogin], false, with_step, &method, None),
+            (&[Password], false, nothing, &method, None),
+            (&[EmailCode], false, nothing, &method, None),
+        ] {
+            let rules = row(methods, second_step).rules;
+            let found = has.next_for(&rules, missing, true);
+            assert_eq!(found, next, "{rules:?} {has:?} {missing:?}");
+        }
+        assert_eq!(passkey.next_for(&Rules::unreadable(), &method, true), None);
+        let mailed = row(&[EmailCode], false).rules;
+        assert_eq!(passkey.next_for(&mailed, &method, false), None);
+    }
+
+    /// Everything that someone could show here at all.
+    fn all_of(has: &Has, codes: bool) -> Vec<Proven> {
+        let mut all = Vec::new();
+        if has.passkeys > 0 {
+            all.push(Proven::SignIn(SignedInBy::Passkey));
+        }
+        if has.password_since.is_some() && has.address {
+            all.push(Proven::SignIn(SignedInBy::Password));
+        }
+        if has.address && codes {
+            all.push(Proven::SignIn(SignedInBy::EmailCode));
+        }
+        if has.second_step && !all.is_empty() {
+            all.push(Proven::SecondStep(SecondStep::Totp));
+        }
+        all
+    }
+
     fn a_method() -> impl Strategy<Value = Method> {
         prop_oneof![
             Just(Method::Passkey),
@@ -772,6 +1009,55 @@ mod tests {
     }
 
     proptest! {
+        /// Whoever does what they are asked for next is let in after a few pages, or is told that they
+        /// cannot do it alone, and then that is so. Nobody goes round in a circle.
+        #[test]
+        fn showing_what_is_asked_for_next_comes_to_an_end(
+            organizations in proptest::collection::vec(
+                (proptest::collection::btree_set(a_method(), 0..4), any::<bool>()), 0..4),
+            passkeys in 0..2_usize, has_password in any::<bool>(), second_step in any::<bool>(),
+            address in any::<bool>(), codes in any::<bool>(),
+            begins_with in 0..4_usize,
+        ) {
+            let belongs_to: Vec<_> = organizations.into_iter()
+                .map(|(methods, second_step)| {
+                    row(&methods.into_iter().collect::<Vec<_>>(), second_step)
+                })
+                .collect();
+            let rules: Vec<_> = belongs_to.iter().map(|row| row.rules.clone()).collect();
+            let has = Has {
+                passkeys, second_step, address,
+                password_since: has_password.then_some(NOW - Duration::DAY),
+                recovery_codes: 0,
+            };
+            let is_in = |shown: &[Proven]| {
+                let session = crate::SessionRow {
+                    person_disabled_at: None, revoked_at: None, expires_at: NOW + Duration::HOUR,
+                    last_seen_at: NOW, idle: Duration::ZERO,
+                    proofs: shown.iter().map(|proven| ProofRow::new(*proven, NOW)).collect(),
+                };
+                session.fully_signed_in(&rules, &has, NOW).is_ok()
+            };
+            let all = all_of(&has, codes);
+            let first = all.get(begins_with).filter(|proven| matches!(proven, Proven::SignIn(_)));
+            let mut shown: Vec<_> = first.copied().into_iter().collect();
+            while !is_in(&shown) {
+                let Some(next) = has.next_of_own(&belongs_to, &shown, codes) else {
+                    prop_assert!(!is_in(&all), "{:?} would do for {:?}", all, belongs_to);
+                    break;
+                };
+                let next = match next {
+                    Show::Passkey => Proven::SignIn(SignedInBy::Passkey),
+                    Show::Password => Proven::SignIn(SignedInBy::Password),
+                    Show::EmailCode => Proven::SignIn(SignedInBy::EmailCode),
+                    Show::SecondStep => Proven::SecondStep(SecondStep::Totp),
+                };
+                prop_assert!(all.contains(&next), "they do not have {:?}", next);
+                prop_assert!(!shown.contains(&next), "{:?} again", next);
+                shown.push(next);
+            }
+        }
+
         /// Whatever an organization asks for, a link that goes to a mailbox does not open it alone when
         /// it asks for two, and no admin of another helps.
         #[test]

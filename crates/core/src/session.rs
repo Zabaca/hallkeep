@@ -65,6 +65,18 @@ impl Session {
     pub fn tells_of(&self, organization: OrganizationId) -> bool {
         signed_in_for(&self.proofs, organization)
     }
+
+    /// Whether they signed in by some means of their own. Whoever came through the outside login of an
+    /// organization alone is not told what this person has, nor asked for it.
+    pub fn has_own_sign_in(&self) -> bool {
+        own_sign_in(&self.proofs)
+    }
+}
+
+/// Whether one of these is a sign-in by some means of the person's own, however long ago.
+fn own_sign_in(proofs: &[ProofRow]) -> bool {
+    let mut proofs = proofs.iter();
+    proofs.any(|proof| proof.is_sign_in() && proof.proven.is_own())
 }
 
 /// Whether one of these is a sign-in, however long ago, that says something to this organization.
@@ -324,8 +336,7 @@ impl SessionRow {
 
     /// Whether they signed in by some means of their own, however long ago.
     pub(crate) fn has_own_sign_in(&self) -> bool {
-        let mut proofs = self.proofs.iter();
-        proofs.any(|proof| proof.is_sign_in() && proof.proven.is_own())
+        own_sign_in(&self.proofs)
     }
 
     /// Whether they signed in, however long ago, in a way that says something to this organization.

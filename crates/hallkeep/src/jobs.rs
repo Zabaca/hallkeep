@@ -24,6 +24,7 @@ use tokio::time::{sleep, timeout};
 use crate::mail::{Mailer, NotSent};
 use crate::outgoing::Outgoing;
 
+mod codes;
 mod letters;
 mod recovery;
 mod sign_out;
@@ -211,7 +212,8 @@ async fn do_one(with: &With, job: &Job) -> Result<(), NotDone> {
             (Work::EndSignInsToApp { .. } | Work::EndSignInsOfSession { .. }, _) => {
                 Err(NotDone::silence("It does not say whose sign-ins ended."))
             }
-            (Work::SendRecovery, _) => recovery::send(with, job).await,
+            (Work::SendRecovery { started }, _) => recovery::send(with, job, *started).await,
+            (Work::SendCode { code }, _) => codes::send(with, *code).await,
             (Work::SendMail, _) => letters::send(with, job).await,
         }
     };
@@ -274,7 +276,8 @@ fn what(work: &Work) -> (&'static str, Option<&str>) {
             "The end of sign-ins, which work no more, could not be written down",
             None,
         ),
-        Work::SendRecovery => ("A recovery link could not be sent", None),
+        Work::SendRecovery { .. } => ("A recovery link could not be sent", None),
+        Work::SendCode { .. } => ("A code could not be sent", None),
         Work::SendMail => ("A letter could not be sent", None),
     }
 }

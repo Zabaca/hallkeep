@@ -19,6 +19,7 @@ mod ring;
 mod second_step;
 mod signed;
 mod signing_key;
+mod unwritten;
 
 pub use cookies::{Cookies, KeptFor, sent_by_own_page};
 pub use hashes::{code_challenge, token_half_hash};
@@ -33,6 +34,9 @@ pub use signed::{Binding, CheckError, KnownKeys, LONGEST_TOKEN, SignError, Token
 pub use signing_key::{
     ACTIVE_FOR, Algorithm, Change, KeySet, PUBLISHED_AHEAD, PastKey, PublicKey, READ_AGAIN_WITHIN,
     RETIRED_FOR, Signer, SigningKey, SigningKeyError, StaleKeys, State, rotate,
+};
+pub use unwritten::{
+    address_asked, code_asked, open_digits, recovery_asked, recovery_started, seal_digits,
 };
 
 /// The issuer's keys as they were last read.

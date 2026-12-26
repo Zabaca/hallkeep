@@ -1,11 +1,26 @@
 {% extends "door.html" %}
-{% block title %}Make a new passkey{% endblock %}
-{% block question %}Make a new passkey, {{ name }}{% endblock %}
-{% block more %}<p class="lede">Your other passkeys go on working.</p>{% endblock %}
+{% block script %}{% if needs.is_none() %}<script src="/assets/{{ frame.assets }}/scripts/passkey.js" defer></script>{% endif %}{% endblock %}
+{% block title %}Get back in{% endblock %}
+{% block question %}{% if needs.is_none() %}Make a new passkey, {{ name }}{% else %}One more thing, {{ name }}{% endif %}{% endblock %}
+{% block more %}{% if needs == Some(RecoveryNeeds::SecondStep) %}<p class="lede">The link shows that you read your email. Your second step shows that it is you.</p>{% endif %}{% endblock %}
 {% block note %}Are you not {{ name }}? Close this page, and tell whoever sent you the link.{% endblock %}
 {% block answer %}
-<form data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/recover/{{ link }}" data-form="{{ frame.form }}" data-empty>
+{% if needs.is_none() %}<form data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/recover/{{ link }}" data-form="{{ frame.form }}" novalidate>
+{% let old = None::<bool> %}{% let wrong_old = None::<&str> %}{% include "old.html" %}
 {% include "trouble.html" %}
 <button class="b yes key">{% include "key.html" %}<span>Make your passkey<small>Then you are signed in</small></span></button>
 </form>
+{% if takes_password %}<p class="other"><a href="{{ frame.issuer }}/recover/{{ link }}/password">Set a password instead</a></p>{% endif %}
+{% else if needs == Some(RecoveryNeeds::SecondStep) %}<form method="post" action="{{ frame.issuer }}/recover/{{ link }}/second-step">
+<input type="hidden" name="form" value="{{ frame.form }}">
+{% include "wrong.html" %}
+{% include "digits.html" %}
+<button class="b yes">Go on</button>
+</form>
+<details class="other">
+<summary>I have neither</summary>
+<p>Ask an admin of your organization to start a recovery for you. They know you, and that takes the place of your second step. You then get another link.</p>
+</details>
+{% else %}<p class="big">This link alone is not enough, because your organization asks for two things that show it is you. Ask an admin there to start a recovery for you. They know you, and that is the second thing. You then get another link.</p>
+{% endif %}
 {% endblock %}

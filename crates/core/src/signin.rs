@@ -52,6 +52,8 @@ pub struct Home {
     /// The apps they were given access to. Whether one opens is decided when it is
     /// opened: its organization can still ask for another proof.
     pub apps: Vec<HomeApp>,
+    /// When they last came back by a recovery. If that was not them, they are to see it.
+    pub recovered_at: Option<OffsetDateTime>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,6 +81,9 @@ pub enum SignInRefusal {
     PasskeyFailed,
     /// It is not theirs, or they have none. Without a person, nobody has the address.
     PasswordWrong,
+    /// The digits of a code by mail were wrong, or it had run out. Without a person, nobody has the
+    /// address, or it is not known which it was.
+    EmailCodeWrong,
     /// Of an app, or a recovery code. Their password or their code by mail was right.
     SecondStepWrong,
     PersonDisabled,

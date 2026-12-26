@@ -30,6 +30,15 @@ pub struct Told {
     pub detail: &'static str,
 }
 
+impl From<&'static Told> for Problem {
+    fn from(told: &'static Told) -> Self {
+        Self::Told {
+            told,
+            reference: None,
+        }
+    }
+}
+
 /// Everything that can be wrong, with the words for it. None of them says whether a person exists.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Problem {
@@ -232,12 +241,12 @@ impl Problem {
             Self::PersonDisabled { .. } => (
                 "person_disabled",
                 "Your sign-in is turned off",
-                "Your passkey is right, and nobody can sign in as you at the moment. Someone who runs Hallkeep can turn it on again.",
+                "What you showed is right, and nobody can sign in as you at the moment. Someone who runs Hallkeep can turn it on again.",
             ),
             Self::SignInAgain => (
                 "sign_in_again",
                 "Sign in again first",
-                "A new passkey opens everything you can open, so Hallkeep asks for a sign-in from the last few minutes. Load the page again.",
+                "Nothing was changed. How you sign in opens everything you can open, so to change it Hallkeep asks for a sign-in from the last few minutes. Load the page again.",
             ),
             Self::AppUnknown { .. } => (
                 "app_unknown",

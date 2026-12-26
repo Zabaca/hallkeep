@@ -223,11 +223,6 @@ async fn another_site_cannot_send_our_forms() {
             "/passkeys/new/start",
             &format!("{recover}/start"),
         ] {
-            let data = if path.contains("recover") {
-                json!(null)
-            } else {
-                data.clone()
-            };
             let answer = browser
                 .post(path, &json!({ "form": token, "data": data }))
                 .await;

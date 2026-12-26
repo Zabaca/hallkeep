@@ -395,7 +395,7 @@ impl Tx<System> {
 impl Store {
     /// The person who signed in where this is tried, as the cookie says that the browser shows. When
     /// the try is about somebody, only if it is about them.
-    async fn known_there(&self, attempt: &Attempt<'_>) -> Result<Option<PersonId>> {
+    pub(crate) async fn known_there(&self, attempt: &Attempt<'_>) -> Result<Option<PersonId>> {
         let Some(cookie) = attempt.session else {
             return Ok(None);
         };

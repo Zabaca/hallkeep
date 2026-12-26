@@ -1,18 +1,21 @@
 {% extends "door.html" %}
 {% block title %}Sign in to {% if let Some(app) = app %}{{ app }}{% else %}{{ frame.place }}{% endif %}{% endblock %}
 {% block question %}Sign in{% if let Some(app) = app %} to open {{ app }}{% endif %}{% endblock %}
-{% block more %}{% if signed_out %}<p class="lede" role="status">You are signed out of Hallkeep. An app you opened may keep you signed in until you sign out there too.</p>{% endif %}{% endblock %}
+{% block more %}{% if signed_out %}<p class="lede" role="status">You are signed out of Hallkeep. An app you opened may keep you signed in until you sign out there too.</p>{% else if is_in %}<p class="lede">You are signed in already. To go on, show once more that it is you.</p>{% endif %}{% endblock %}
 {% block note %}Not expecting this page? Close it.{% if let Some(app) = app %} Nothing has been sent to {{ app }}.{% endif %}{% endblock %}
 {% block answer %}
 <form data-passkey="use" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/sign-in" data-form="{{ frame.form }}">
-{% if let Some(request) = request %}<input type="hidden" name="request" value="{{ request }}">{% endif %}
-{% if let Some(through) = through %}<input type="hidden" name="through" value="{{ through }}">{% endif %}
+{% include "going.html" %}
 {% include "trouble.html" %}
 <button class="b yes key">{% include "key.html" %}<span>Use your passkey<small>Your fingerprint, face or screen lock</small></span></button>
 </form>
 <details class="other">
 <summary>Another way</summary>
 <p>A passkey on your phone works here too. Press the button and choose the phone in the window that opens.</p>
-<p>Lost your passkey, and you are an owner? Whoever runs this Hallkeep makes you a link for a new one with <code>hallkeep recover-owner</code>.</p>
+<div class="stack">
+{% if takes_password %}<a class="b" href="{{ frame.issuer }}{{ asked.at("/sign-in/password") }}">Use your password</a>
+{% endif %}{% if takes_code %}<a class="b" href="{{ frame.issuer }}{{ asked.at("/sign-in/code") }}">Get a code by email</a>
+{% endif %}<a class="b" href="{{ frame.issuer }}{{ asked.at("/recover") }}">I cannot get in</a>
+</div>
 </details>
 {% endblock %}

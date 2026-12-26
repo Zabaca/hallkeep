@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use hallkeep_core::{
-    Acting, CODE_LASTS, Changed, CodeFor, CodeToSend, Event, FIRST_STEP_LASTS, FirstStep,
+    Acting, Attempt, CODE_LASTS, Changed, CodeFor, CodeToSend, Event, FIRST_STEP_LASTS, FirstStep,
     FullySignedIn, Has, KeptPasskey, KeptPassword, KeptTotp, LINK_LASTS, MOST_LINKS, MailedCode,
     Means, MeansChange, MembershipId, Method, NewJob, NewMeans, NotAllowed, OrganizationId,
     OwnAddress, OwnMeans, Permission, PersonId, RecoverWith, Recovering, RecoveryRow, RequestId,
@@ -30,6 +30,10 @@ fn nobody() -> PersonId {
 }
 
 impl Means for Store {
+    async fn is_known_there(&self, attempt: &Attempt<'_>) -> Result<bool> {
+        Ok(self.known_there(attempt).await?.is_some())
+    }
+
     async fn password_of(&self, address: &str) -> Result<KeptPassword> {
         self.system(System::FindPerson, |mut tx| async move {
             let person = tx.person_at(address).await?;
@@ -562,7 +566,9 @@ impl Store {
     }
 
     /// Who is to be sent a recovery link, with what it would be short of. None when nobody is: there is
-    /// no such person, no address was shown to be theirs, or enough links wait for them already.
+    /// no such person, no address was shown to be theirs, or enough links wait for them already. Those
+    /// that strangers asked for and those of each organization are counted apart, so that nobody uses up
+    /// what an admin starts.
     pub async fn to_recover(
         &self,
         address: Option<&str>,
@@ -598,7 +604,8 @@ impl Store {
                 JOIN people p ON p.id = e.person_id
                 WHERE e.person_id = $1 AND e.verified_at IS NOT NULL AND p.disabled_at IS NULL
                     AND (SELECT count(*) FROM recovery_links l WHERE l.person_id = $1
-                        AND l.used_at IS NULL AND l.expires_at > $3 AND l.sent_to IS NOT NULL) < $4
+                        AND l.used_at IS NULL AND l.expires_at > $3 AND l.sent_to IS NOT NULL
+                        AND l.started_in IS NOT DISTINCT FROM $5) < $4
                 ORDER BY lower(e.address COLLATE \"C\") <> lower($2 COLLATE \"C\"), e.verified_at,
                     e.id LIMIT 1",
             )
@@ -606,6 +613,7 @@ impl Store {
             .bind(&wanted)
             .bind(now)
             .bind(MOST_LINKS)
+            .bind(started.map(|by| by.organization.as_uuid()))
             .fetch_optional(tx.connection())
             .await?;
             let to = match found {
@@ -629,7 +637,8 @@ impl Store {
         .await
     }
 
-    /// Keeps the hash of a link that is about to be sent.
+    /// Keeps the hash of a link that was sent. Not before: while the mail server is away each try makes
+    /// another, and those would be counted although nobody has them.
     pub async fn add_sent_link(
         &self,
         link: [u8; 32],

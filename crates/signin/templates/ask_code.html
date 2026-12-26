@@ -1,0 +1,13 @@
+{% extends "door.html" %}
+{% block script %}{% endblock %}
+{% block title %}Get a code by email{% endblock %}
+{% block question %}Get a code by email{% endblock %}
+{% block more %}<p class="lede">You get six digits, and type them on the next page.</p>{% endblock %}
+{% block note %}<a href="{{ frame.issuer }}{{ asked.at("/sign-in") }}">Sign in another way</a>{% endblock %}
+{% block answer %}
+<form method="post" action="{{ frame.issuer }}/sign-in/code">
+<input type="hidden" name="form" value="{{ frame.form }}">{% include "going.html" %}
+<div class="f"><label for="address">Your email address</label><input class="in" id="address" name="address" type="email" autocomplete="username" value="{{ address }}"{% if wrong.is_some() %} aria-invalid="true" aria-describedby="address-wrong"{% endif %} required>{% if let Some(message) = wrong %}<p class="wrong" id="address-wrong">{{ message }}</p>{% endif %}</div>
+<button class="b yes">Send me a code</button>
+</form>
+{% endblock %}

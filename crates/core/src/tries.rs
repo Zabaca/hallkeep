@@ -48,6 +48,9 @@ pub enum Try {
     EmailCode,
     SecondStep,
     RecoveryCode,
+    /// Asking for a recovery link. It is a letter as [`Try::EmailCodeSent`] is, and counted by itself:
+    /// whoever has used up somebody's codes has not taken their way back.
+    RecoveryAsked,
 
     // 15
     ProxyKey,
@@ -69,6 +72,7 @@ impl Try {
             Self::EmailCode => "email_code",
             Self::SecondStep => "second_step",
             Self::RecoveryCode => "recovery_code",
+            Self::RecoveryAsked => "recovery_asked",
             Self::ProxyKey => "proxy_key",
         }
     }
@@ -159,7 +163,7 @@ impl Try {
             // A letter is work for others and a nuisance to whoever gets it, so this has an end for all
             // networks together. A stranger who has several can use it up, and then a new browser of
             // that person has to wait, or use a passkey.
-            Self::EmailCodeSent => TryLimits {
+            Self::EmailCodeSent | Self::RecoveryAsked => TryLimits {
                 of_one: Some(Growing {
                     free: 5,
                     first: Duration::MINUTE,
@@ -192,6 +196,7 @@ impl Try {
                 | Self::EmailCode
                 | Self::SecondStep
                 | Self::RecoveryCode
+                | Self::RecoveryAsked
         )
     }
 }
@@ -264,6 +269,7 @@ mod tests {
             Try::EmailCode,
             Try::SecondStep,
             Try::RecoveryCode,
+            Try::RecoveryAsked,
             Try::ProxyKey,
         ];
         let mut names = all.map(Try::as_str);
@@ -274,16 +280,20 @@ mod tests {
     /// What a stranger can try about somebody has no end for all networks together, but for letters.
     #[test]
     fn no_stranger_uses_up_the_tries_of_a_person() {
-        use Try::{EmailCode, EmailCodeSent, Password, RecoveryCode, SecondStep};
+        use Try::{EmailCode, EmailCodeSent, Password, RecoveryAsked, RecoveryCode, SecondStep};
         for what in [Password, EmailCode, RecoveryCode] {
             assert_eq!(what.limits().of_person, None);
         }
-        for what in [Password, EmailCode, RecoveryCode, SecondStep, EmailCodeSent] {
+        let with_an_end = [SecondStep, EmailCodeSent, RecoveryAsked];
+        for what in [Password, EmailCode, RecoveryCode]
+            .iter()
+            .chain(&with_an_end)
+        {
             assert!(what.is_about_a_person());
             assert!(what.limits().of_one.is_some());
         }
         // One network alone does not use up what there is an end to.
-        for what in [SecondStep, EmailCodeSent] {
+        for what in with_an_end {
             let limits = what.limits();
             let (of_one, of_person) = (limits.of_one.unwrap(), limits.of_person.unwrap());
             assert!(of_one.free * 4 <= of_person.at_once);

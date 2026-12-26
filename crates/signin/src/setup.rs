@@ -149,7 +149,7 @@ pub fn wrong_title(value: &str) -> Option<&'static str> {
 }
 
 /// Whether it can be an address. Whether it is theirs only a mail to it can show.
-fn wrong_address(value: &str) -> Option<&'static str> {
+pub fn wrong_address(value: &str) -> Option<&'static str> {
     let parts = value.split_once('@');
     let fits = parts
         .is_some_and(|(name, host)| !name.is_empty() && !host.is_empty() && !host.contains('@'));

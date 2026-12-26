@@ -1,0 +1,13 @@
+{% extends "door.html" %}
+{% block script %}{% endblock %}
+{% block title %}Look at your email{% endblock %}
+{% block question %}Look at your email{% endblock %}
+{% block note %}<a href="{{ frame.issuer }}/sign-in">Back to signing in</a>{% endblock %}
+{% block answer %}
+<p class="big">If the address is known here, a letter with a link is on its way to it. The link works once, for an hour.</p>
+<details class="other">
+<summary>No letter came</summary>
+<p>Wait a minute and look in the spam folder. Then check that you typed the address your organization knows you by.</p>
+<p>Still nothing? An admin of your organization can start a recovery for you. The link then goes to your own address, and the admin never sees it.</p>
+</details>
+{% endblock %}

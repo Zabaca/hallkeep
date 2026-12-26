@@ -1,0 +1,219 @@
+//! Signing in with a password, and setting or removing one.
+
+use axum::Extension;
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Redirect, Response};
+use hallkeep_core::{MeansChange, OwnMeans, SignInRefusal, SignedInBy, Try};
+use hallkeep_keys::{Checked, LONGEST, Password, SHORTEST, Unfit};
+use serde::Deserialize;
+use time::OffsetDateTime;
+
+use crate::means::NO_ADDRESS;
+use crate::means::own::{Said, change, fresh, fresh_to_change};
+use crate::pages::{Frame, PasswordPage, SetPasswordPage, Wrong, show, show_as};
+use crate::problem::Problem;
+use crate::setup::wrong_address;
+use crate::sign_in::{Asked, Own, with_cookie};
+use crate::site::Here;
+use crate::steps::{Nothing, Posted};
+use crate::{App, Storage};
+
+pub async fn page<S: Storage>(
+    State(_): State<App<S>>,
+    Extension(here): Extension<Here>,
+    asked: Result<Query<Asked>, QueryRejection>,
+) -> Result<Response, Problem> {
+    show(&PasswordPage {
+        frame: Frame::of(&here),
+        asked: Asked::of(asked),
+        address: String::new(),
+        wrong_address: None,
+        wrong: None,
+    })
+}
+
+#[derive(Deserialize)]
+pub struct Typed {
+    #[serde(default)]
+    address: String,
+    #[serde(default)]
+    password: String,
+}
+
+/// An address that nobody has, one whose password is another and one that has none go through the same
+/// steps in the same time, and get the same answer (refusal R13).
+pub async fn typed<S: Storage>(
+    State(app): State<App<S>>,
+    Posted(here, asked, typed): Posted<Typed>,
+) -> Result<Response, Problem> {
+    let address = typed.address.trim().to_owned();
+    let again = |wrong_address, wrong| PasswordPage {
+        frame: Frame::of(&here),
+        asked: asked.clone(),
+        address: address.clone(),
+        wrong_address,
+        wrong,
+    };
+    if let Some(message) = wrong_address(&address) {
+        let page = again(Some(message), None);
+        return show_as(StatusCode::UNPROCESSABLE_ENTITY, &page);
+    }
+    let attempt = here.attempt(Try::Password, Some(address.as_bytes()));
+    app.may_try(attempt).await?;
+    let kept = app.storage.password_of(&address).await;
+    let kept = kept.map_err(Problem::stored::<S>)?;
+    let password = Password::typed(typed.password);
+    let looked = app.look_at_password(&attempt, password, kept.hash.clone());
+    let looked = looked.await?;
+    let is_right = match looked.checked {
+        Checked::Right | Checked::RightAndOld => true,
+        Checked::Wrong => false,
+        Checked::Unreadable => {
+            tracing::error!(
+                "the hash of a password cannot be read or takes too long to check, so its person cannot sign in with it. They can get back in by a recovery and set another."
+            );
+            false
+        }
+    };
+    let Some(person) = kept.person.filter(|_| is_right) else {
+        let reference = app.refused(kept.person, SignInRefusal::PasswordWrong);
+        let reference = reference.await?;
+        looked.until_told().await;
+        let wrong = Wrong {
+            title: "That address and that password do not go together",
+            detail: "Check both and try again. If you are not sure of your password, choose another way below.",
+            reference: Some(reference),
+        };
+        return show_as(StatusCode::FORBIDDEN, &again(None, Some(wrong)));
+    };
+    app.storage.it_worked(attempt).await;
+    if let (Some(anew), Some(was)) = (&looked.anew, &kept.hash) {
+        let kept = app.storage.hash_password_again(person, was, anew);
+        kept.await.map_err(Problem::stored::<S>)?;
+    }
+    app.first_shown(&here, person, SignedInBy::Password, &asked)
+        .await
+}
+
+/// What came of a password that somebody wants to have.
+pub enum New {
+    /// Its hash.
+    Kept(String),
+    /// Why it is not taken, for beside the field.
+    Unfit(&'static str),
+}
+
+/// Looks whether a new password may be one, and hashes it. `about` is what others would try first: the
+/// person's name and addresses.
+pub async fn new_password<S: Storage>(
+    app: &App<S>,
+    here: &Here,
+    password: String,
+    about: &[&str],
+) -> Result<New, Problem> {
+    const {
+        assert!(
+            SHORTEST == 12 && LONGEST == 256,
+            "the words below say these numbers"
+        );
+    }
+    let password = Password::typed(password);
+    let of_the_place = [here.site.title.as_str(), here.site.domain.as_str()];
+    Ok(match password.is_fit(&[about, &of_the_place].concat()) {
+        Ok(()) => New::Kept(app.hash_password(here, password).await?),
+        Err(Unfit::TooShort) => {
+            New::Unfit("Use at least 12 characters. A few words in a row are easy to remember.")
+        }
+        Err(Unfit::TooLong) => New::Unfit("Use at most 256 characters."),
+        Err(Unfit::Common) => {
+            New::Unfit("Many people use this one, so it is tried first. Choose another.")
+        }
+        Err(Unfit::AboutThem) => New::Unfit(
+            "This is little more than your name, your address or this place. Choose something else.",
+        ),
+    })
+}
+
+pub fn about(means: &OwnMeans) -> Vec<&str> {
+    let addresses = means.addresses.iter().map(|one| one.address.as_str());
+    let places = means.places.iter().map(String::as_str);
+    let name = std::iter::once(means.name.as_str());
+    name.chain(addresses).chain(places).collect()
+}
+
+fn set_as(
+    here: &Here,
+    asked: Asked,
+    means: &OwnMeans,
+    wrong: Option<&'static str>,
+) -> SetPasswordPage {
+    let own = means.addresses.iter().find(|one| one.is_verified);
+    SetPasswordPage {
+        frame: Frame::of(here),
+        asked,
+        address: own.map(|one| one.address.clone()).unwrap_or_default(),
+        has_one: means.has.password_since.is_some(),
+        wrong,
+    }
+}
+
+pub async fn set_page<S: Storage>(
+    State(app): State<App<S>>,
+    Extension(here): Extension<Here>,
+    asked: Result<Query<Asked>, QueryRejection>,
+) -> Result<Response, Problem> {
+    let asked = Asked::of(asked);
+    let full = match fresh(&app, &here, Own::Password, &asked).await? {
+        Ok(full) => full,
+        Err(show_first) => return Ok(show_first),
+    };
+    let means = app.storage.own_means(full.person()).await;
+    let means = means.map_err(Problem::stored::<S>)?;
+    if !means.has.address {
+        return Err(Problem::from(&NO_ADDRESS));
+    }
+    show(&set_as(&here, asked, &means, None))
+}
+
+#[derive(Deserialize)]
+pub struct NewOne {
+    #[serde(default)]
+    password: String,
+}
+
+pub async fn set<S: Storage>(
+    State(app): State<App<S>>,
+    Posted(here, asked, typed): Posted<NewOne>,
+) -> Result<Response, Problem> {
+    let full = fresh_to_change(&app, &here).await?;
+    let means = app.storage.own_means(full.person()).await;
+    let means = means.map_err(Problem::stored::<S>)?;
+    if !means.has.address {
+        return Err(Problem::from(&NO_ADDRESS));
+    }
+    let hash = match new_password(&app, &here, typed.password, &about(&means)).await? {
+        New::Kept(hash) => hash,
+        New::Unfit(message) => {
+            let page = set_as(&here, asked, &means, Some(message));
+            return show_as(StatusCode::UNPROCESSABLE_ENTITY, &page);
+        }
+    };
+    change(&app, &full, &MeansChange::SetPassword { hash }).await?;
+    // Whoever set it a moment ago knows it.
+    let (person, now) = (full.person(), OffsetDateTime::now_utc());
+    let shown = here.shown(&app, person, SignedInBy::Password, None, now);
+    let cookie = shown.await?.map_err(|_| Problem::SignInAgain)?;
+    let to = Said::PasswordSet.then_on(&app, &here, &asked).await?;
+    Ok(with_cookie(&to, cookie))
+}
+
+pub async fn remove<S: Storage>(
+    State(app): State<App<S>>,
+    Posted(here, _, Nothing {}): Posted<Nothing>,
+) -> Result<Response, Problem> {
+    let full = fresh_to_change(&app, &here).await?;
+    change(&app, &full, &MeansChange::RemovePassword).await?;
+    Ok(Redirect::to(&Said::PasswordRemoved.page(&here)).into_response())
+}

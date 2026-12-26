@@ -9,7 +9,8 @@ use crate::scope::{AsPerson, Tx};
 
 impl Tx<AsPerson> {
     pub(crate) async fn home(&mut self, session: &Session) -> Result<Home> {
-        let name = sqlx::query_scalar("SELECT name::text FROM people WHERE id = $1")
+        let person = "SELECT name::text, recovered_at FROM people WHERE id = $1";
+        let (name, recovered_at) = sqlx::query_as(person)
             .bind(self.person())
             .fetch_one(self.connection())
             .await?;
@@ -60,7 +61,12 @@ impl Tx<AsPerson> {
             launch_address,
         };
         let apps = apps.into_iter().map(app).collect();
-        Ok(Home { name, places, apps })
+        Ok(Home {
+            name,
+            places,
+            apps,
+            recovered_at,
+        })
     }
 }
 

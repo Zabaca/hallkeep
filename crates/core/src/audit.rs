@@ -728,6 +728,12 @@ mod tests {
             ),
             (
                 Event::SignInRefused {
+                    why: SignInRefusal::EmailCodeWrong,
+                },
+                json!({ "kind": "sign_in_refused", "why": "email_code_wrong" }),
+            ),
+            (
+                Event::SignInRefused {
                     why: SignInRefusal::SecondStepWrong,
                 },
                 json!({ "kind": "sign_in_refused", "why": "second_step_wrong" }),

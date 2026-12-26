@@ -1,12 +1,14 @@
 //! What each page shows. The words are in `templates/`.
 
 use askama::Template;
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
-use hallkeep_core::Home;
+use hallkeep_core::{Home, Next, OwnMeans, RecoveryNeeds};
+use time::{OffsetDateTime, UtcOffset};
 
 use crate::assets;
 use crate::problem::{Problem, protect};
+use crate::sign_in::Asked;
 use crate::site::Here;
 
 /// What every page has.
@@ -36,11 +38,42 @@ pub fn show(page: &impl Template) -> Result<Response, Problem> {
     Ok(Html(page).into_response())
 }
 
+/// A page that says what was wrong with what it was sent.
+pub fn show_as(status: StatusCode, page: &impl Template) -> Result<Response, Problem> {
+    let mut response = show(page)?;
+    *response.status_mut() = status;
+    Ok(response)
+}
+
 #[derive(Template)]
 #[template(path = "setup.html")]
 pub struct SetupPage {
     pub frame: Frame,
     pub link: String,
+}
+
+/// What a form was refused for, above its fields.
+pub struct Wrong {
+    pub title: &'static str,
+    pub detail: &'static str,
+    pub reference: Option<String>,
+}
+
+/// Asks somebody for the address to send a link to.
+#[derive(Template)]
+#[template(path = "ask_recovery.html")]
+pub struct AskRecoveryPage {
+    pub frame: Frame,
+    pub asked: Asked,
+    pub address: String,
+    pub sends_mail: bool,
+    pub wrong: Option<&'static str>,
+}
+
+#[derive(Template)]
+#[template(path = "recovery_asked.html")]
+pub struct RecoveryAskedPage {
+    pub frame: Frame,
 }
 
 #[derive(Template)]
@@ -49,6 +82,25 @@ pub struct RecoverPage {
     pub frame: Frame,
     pub link: String,
     pub name: String,
+    /// What has to be shown beside the link before anything is set up.
+    pub needs: Option<RecoveryNeeds>,
+    pub takes_password: bool,
+    pub wrong: Option<Wrong>,
+}
+
+#[derive(Template)]
+#[template(path = "recover_password.html")]
+pub struct RecoverPasswordPage {
+    pub frame: Frame,
+    pub link: String,
+    /// What they type the password with. A browser keeps the two together.
+    pub address: String,
+    /// Whether the second step they have goes, since they did not show it.
+    pub loses_step: bool,
+    /// Whether what they had is to go on working, as far as they have said.
+    pub old: Option<bool>,
+    pub wrong: Option<&'static str>,
+    pub wrong_old: Option<&'static str>,
 }
 
 #[derive(Template)]
@@ -57,22 +109,149 @@ pub struct SignInPage {
     pub frame: Frame,
     /// The title of the app they are on their way to.
     pub app: Option<String>,
-    pub request: Option<String>,
-    pub through: Option<String>,
+    pub asked: Asked,
     pub signed_out: bool,
+    /// Whether they are signed in, and it was not enough.
+    pub is_in: bool,
+    pub takes_password: bool,
+    pub takes_code: bool,
+}
+
+#[derive(Template)]
+#[template(path = "password.html")]
+pub struct PasswordPage {
+    pub frame: Frame,
+    pub asked: Asked,
+    pub address: String,
+    pub wrong_address: Option<&'static str>,
+    pub wrong: Option<Wrong>,
+}
+
+#[derive(Template)]
+#[template(path = "ask_code.html")]
+pub struct AskCodePage {
+    pub frame: Frame,
+    pub asked: Asked,
+    pub address: String,
+    pub wrong: Option<&'static str>,
+}
+
+/// Asks for the six digits of a letter.
+#[derive(Template)]
+#[template(path = "code.html")]
+pub struct CodePage {
+    pub frame: Frame,
+    pub asked: Asked,
+    pub send_to: String,
+    /// Where another code is asked for. None on the way to showing that an address is theirs.
+    pub again: Option<String>,
+    pub wrong: Option<Wrong>,
+}
+
+#[derive(Template)]
+#[template(path = "second_step.html")]
+pub struct SecondStepPage {
+    pub frame: Frame,
+    pub asked: Asked,
+    pub send_to: String,
+    pub wrong: Option<Wrong>,
 }
 
 #[derive(Template)]
 #[template(path = "passkey.html")]
 pub struct PasskeyPage {
     pub frame: Frame,
+    pub asked: Asked,
+}
+
+#[derive(Template)]
+#[template(path = "set_password.html")]
+pub struct SetPasswordPage {
+    pub frame: Frame,
+    pub asked: Asked,
+    pub address: String,
+    pub has_one: bool,
+    pub wrong: Option<&'static str>,
+}
+
+#[derive(Template)]
+#[template(path = "set_second_step.html")]
+pub struct SetSecondStepPage {
+    pub frame: Frame,
+    pub asked: Asked,
+    /// Which secret the page shows.
+    pub id: String,
+    /// The dark squares of the picture, as the outline of a path.
+    pub outline: String,
+    pub side: i32,
+    /// The secret, for whoever cannot use the picture.
+    pub to_type: String,
+    pub has_one: bool,
+    pub wrong: Option<Wrong>,
+}
+
+/// The only time that recovery codes are shown.
+#[derive(Template)]
+#[template(path = "recovery_codes.html")]
+pub struct RecoveryCodesPage {
+    pub frame: Frame,
+    pub codes: Vec<String>,
+    /// Whether the second step was set up with them.
+    pub is_new_step: bool,
+    pub next: String,
+}
+
+#[derive(Template)]
+#[template(path = "ways_in.html")]
+pub struct WaysInPage {
+    pub frame: Frame,
+    /// What they have just done.
+    pub said: Option<&'static str>,
+    /// The day on which someone came back as them, when that was lately.
+    pub recovered: Option<String>,
+    pub takes_password: bool,
+    pub takes_step: bool,
+    pub sends_mail: bool,
+    pub means: OwnMeans,
+}
+
+impl WaysInPage {
+    fn title(&self) -> String {
+        let has = &self.means.has;
+        let password = has.password_since.is_some() && has.address;
+        match has.passkeys + usize::from(password) {
+            0 => "How you sign in".to_owned(),
+            1 => "You have one way to sign in".to_owned(),
+            count => format!(
+                "You have {} ways to sign in",
+                in_words(count).to_lowercase()
+            ),
+        }
+    }
 }
 
 #[derive(Template)]
 #[template(path = "apps.html")]
 pub struct AppsPage {
     pub frame: Frame,
+    /// The day on which someone came back as them, when that was lately.
+    pub recovered: Option<String>,
     pub home: Home,
+}
+
+/// Such as "25 December 2026", by the clock of Greenwich.
+pub fn day(at: &OffsetDateTime) -> String {
+    let at = at.to_offset(UtcOffset::UTC);
+    format!("{} {} {}", at.day(), at.month(), at.year())
+}
+
+fn in_words(count: usize) -> String {
+    const WORDS: [&str; 13] = [
+        "No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten",
+        "Eleven", "Twelve",
+    ];
+    let word = WORDS.get(count);
+    word.map_or_else(|| count.to_string(), |word| (*word).to_owned())
 }
 
 #[derive(Template)]
@@ -118,23 +297,19 @@ impl ChoosePage {
 
 /// What a person is told of [`hallkeep_core::Reason`]. Theirs to know is what to do, and not which
 /// organization has or does not have them.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum NoAccess {
     NotGiven,
     AppOff,
+    /// Something of theirs opens it, on the page that this leads to.
+    Next(Next, String),
     AnotherProof,
 }
 
 impl AppsPage {
     fn title(&self) -> String {
-        const WORDS: [&str; 13] = [
-            "No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten",
-            "Eleven", "Twelve",
-        ];
         let count = self.home.apps.len();
-        let number = WORDS
-            .get(count)
-            .map_or_else(|| count.to_string(), |word| (*word).to_owned());
+        let number = in_words(count);
         match count {
             0 => "No apps are open to you yet".to_owned(),
             1 => format!("{number} app is open to you"),
@@ -184,7 +359,9 @@ mod tests {
                 place: String::new(),
                 form: String::new(),
             },
+            recovered: None,
             home: Home {
+                recovered_at: None,
                 name: "Robin".to_owned(),
                 places: places.iter().map(place).collect(),
                 apps: vec![app; apps],
@@ -203,6 +380,14 @@ mod tests {
         ] {
             assert_eq!(page(count, &[]).title(), title);
         }
+    }
+
+    #[test]
+    fn a_day_reads_as_people_write_it() {
+        let at = OffsetDateTime::UNIX_EPOCH;
+        assert_eq!(day(&at), "1 January 1970");
+        let west = UtcOffset::from_hms(-9, 0, 0).unwrap();
+        assert_eq!(day(&at.to_offset(west)), "1 January 1970");
     }
 
     #[test]

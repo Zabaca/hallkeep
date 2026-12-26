@@ -1,4 +1,4 @@
-//! Signing in with a passkey, and signing out.
+//! Signing in with a passkey, going on to where someone was on their way to, and signing out.
 
 use axum::extract::rejection::{FormRejection, QueryRejection};
 use axum::extract::{Query, State};
@@ -6,7 +6,7 @@ use axum::http::header::SET_COOKIE;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Extension, Form};
 use hallkeep_core::{
-    OrganizationId, PendingRequest, PersonId, RequestId, SignInRefusal, SignedInBy, Try,
+    FirstStep, OrganizationId, PendingRequest, PersonId, RequestId, SignInRefusal, SignedInBy, Try,
 };
 use hallkeep_keys::{TokenKind, new_reference};
 use serde::Deserialize;
@@ -20,8 +20,46 @@ use crate::site::{Here, secret_value};
 use crate::steps::{Answer, Sent, Step, go};
 use crate::{App, Storage};
 
-/// What can be asked of a page in its address. Anything else in it is passed over.
-#[derive(Default, Deserialize)]
+/// A page about what someone signs in with. It asks for a sign-in from a moment ago, and they come back
+/// to it. The name is in addresses, and one that is none of these is passed over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Own {
+    WaysIn,
+    Passkey,
+    Password,
+    SecondStep,
+}
+
+impl Own {
+    const ALL: [Self; 4] = [
+        Self::WaysIn,
+        Self::Passkey,
+        Self::Password,
+        Self::SecondStep,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::WaysIn => "ways-in",
+            Self::Passkey => "passkey",
+            Self::Password => "password",
+            Self::SecondStep => "second-step",
+        }
+    }
+
+    pub fn path(self) -> &'static str {
+        match self {
+            Self::WaysIn => "/ways-in",
+            Self::Passkey => "/passkeys/new",
+            Self::Password => "/ways-in/password",
+            Self::SecondStep => "/ways-in/second-step",
+        }
+    }
+}
+
+/// What can be asked of a page in its address, and goes along from page to page until they are where
+/// they were going. Anything else in it is passed over.
+#[derive(Clone, Default, Deserialize)]
 pub struct Asked {
     /// The id of a pending request. It is text here, so that one that is no id is none.
     #[serde(default)]
@@ -29,8 +67,12 @@ pub struct Asked {
     /// The id of the organization that they chose to open the app through.
     #[serde(default)]
     pub through: Option<String>,
+    /// The page of their own that they go to first.
+    #[serde(default)]
+    pub then: Option<String>,
+    /// That they come from signing out.
     #[serde(default, rename = "signed-out")]
-    signed_out: Option<String>,
+    pub signed_out: Option<String>,
 }
 
 impl Asked {
@@ -42,6 +84,45 @@ impl Asked {
     /// One that is no id is of no organization, and so not a choice.
     pub fn through(&self) -> Option<OrganizationId> {
         self.through.as_deref().and_then(|id| id.parse().ok())
+    }
+
+    fn request(&self) -> Option<RequestId> {
+        self.request.as_deref().and_then(|id| id.parse().ok())
+    }
+
+    pub fn own(&self) -> Option<Own> {
+        let name = self.then.as_deref()?;
+        Own::ALL.into_iter().find(|own| own.name() == name)
+    }
+
+    /// The same, by way of a page of their own.
+    pub fn by_way_of(&self, own: Own) -> Self {
+        Self {
+            then: Some(own.name().to_owned()),
+            ..self.clone()
+        }
+    }
+
+    /// For the hidden fields of a form. Only what could be read is in it.
+    pub fn fields(&self) -> Vec<(&'static str, String)> {
+        let request = self.request().map(|id| ("request", id.to_string()));
+        let through = self.through().map(|id| ("through", id.to_string()));
+        let then = self.own().map(|own| ("then", own.name().to_owned()));
+        [request, through, then].into_iter().flatten().collect()
+    }
+
+    /// A path of this server with all of this in it.
+    pub fn at(&self, path: &str) -> String {
+        let fields = self.fields();
+        let fields: Vec<_> = fields
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
+        if fields.is_empty() {
+            path.to_owned()
+        } else {
+            format!("{path}?{}", fields.join("&"))
+        }
     }
 }
 
@@ -68,6 +149,22 @@ impl<S: Storage> App<S> {
             .map(|request| (id, request)))
     }
 
+    /// Where someone goes once they have shown what they were asked for.
+    pub async fn goes_to(&self, here: &Here, asked: &Asked) -> Result<String, Problem> {
+        if let Some(own) = asked.own() {
+            let rest = Asked {
+                then: None,
+                ..asked.clone()
+            };
+            return Ok(here.link(&rest.at(own.path())));
+        }
+        let onward = match self.request(here, asked.request.as_deref()).await? {
+            Some((id, request)) => onward(&request.continue_at, id, asked.through()),
+            None => "/".to_owned(),
+        };
+        Ok(here.link(&onward))
+    }
+
     /// Writes a refused sign-in down, and gives the number it is found by.
     pub async fn refused(
         &self,
@@ -79,6 +176,65 @@ impl<S: Storage> App<S> {
         noted.await.map_err(Problem::stored::<S>)?;
         Ok(reference)
     }
+
+    /// Someone with something that works is refused only for being disabled.
+    async fn disabled(&self, person: PersonId, why: SignInRefusal) -> Result<Problem, Problem> {
+        let reference = self.refused(Some(person), why).await?;
+        Ok(Problem::PersonDisabled { reference })
+    }
+
+    /// Goes on with someone whose password or code by mail was right. Whoever has a second step is asked
+    /// for it before there is any session, whatever they were on the way to.
+    pub async fn first_shown(
+        &self,
+        here: &Here,
+        person: PersonId,
+        by: SignedInBy,
+        asked: &Asked,
+    ) -> Result<Response, Problem> {
+        let now = OffsetDateTime::now_utc();
+        let has = self.storage.has(person).await;
+        if !has.map_err(Problem::stored::<S>)?.second_step {
+            return self.all_shown(here, person, by, None, now, asked).await;
+        }
+        let step = FirstStep {
+            person,
+            by,
+            proven_at: now,
+            request: asked.request(),
+            through: asked.through(),
+        };
+        let kept = self.storage.keep_first_step(here.browser(), &step, now);
+        let id = kept.await.map_err(Problem::stored::<S>)?;
+        let next = asked.at(&format!("/sign-in/second-step/{id}"));
+        Ok(Redirect::to(&here.link(&next)).into_response())
+    }
+
+    /// Signs someone in who has shown all they were asked for, the first of it at `at`.
+    pub async fn all_shown(
+        &self,
+        here: &Here,
+        person: PersonId,
+        by: SignedInBy,
+        second: Option<hallkeep_core::SecondStep>,
+        at: OffsetDateTime,
+        asked: &Asked,
+    ) -> Result<Response, Problem> {
+        let cookie = match here.shown(self, person, by, second, at).await? {
+            Ok(cookie) => cookie,
+            Err(why) => return Err(self.disabled(person, why).await?),
+        };
+        let to = self.goes_to(here, asked).await?;
+        Ok(with_cookie(&to, cookie))
+    }
+}
+
+/// Goes on to another page, with the session's cookie. 303, so that the browser does not send the form
+/// on (refusal R8).
+pub fn with_cookie(to: &str, cookie: axum::http::HeaderValue) -> Response {
+    let mut response = Redirect::to(to).into_response();
+    response.headers_mut().append(SET_COOKIE, cookie);
+    response
 }
 
 pub async fn page<S: Storage>(
@@ -88,17 +244,24 @@ pub async fn page<S: Storage>(
 ) -> Result<Response, Problem> {
     let asked = Asked::of(asked);
     let request = app.request(&here, asked.request.as_deref()).await?;
+    let is_in = here.session(&app).await?.is_some();
     // Whoever is on the way to something is asked although they are signed in: it was not enough.
-    if request.is_none() && here.session(&app).await?.is_some() {
+    if request.is_none() && asked.own().is_none() && is_in {
         return Ok(Redirect::to(&here.link("/")).into_response());
     }
-    let (id, request) = request.unzip();
+    let asked = Asked {
+        request: request.as_ref().map(|(id, _)| id.to_string()),
+        ..asked
+    };
+    let app_title = request.and_then(|(_, request)| request.app);
     show(&SignInPage {
         frame: Frame::of(&here),
-        app: request.and_then(|request| request.app).map(|app| app.title),
-        request: id.map(|id| id.to_string()),
-        through: asked.through().map(|id| id.to_string()),
+        app: app_title.map(|app| app.title),
         signed_out: asked.signed_out.is_some(),
+        is_in,
+        takes_password: here.site.takes.password,
+        takes_code: here.site.takes.email_code && app.sends_mail,
+        asked,
     })
 }
 
@@ -113,6 +276,7 @@ pub async fn start<S: Storage>(
         state,
         request: request.map(|(id, _)| id),
         through: asked.through(),
+        then: asked.own().map(|own| own.name().to_owned()),
     };
     app.ask(&here, &step, options).await
 }
@@ -131,6 +295,7 @@ pub async fn finish<S: Storage>(
         state,
         request,
         through,
+        then,
     } = step
     else {
         return Err(Problem::StepOver);
@@ -166,18 +331,15 @@ pub async fn finish<S: Storage>(
     let by = SignedInBy::Passkey;
     let session = match here.start_session(&app, person, by).await? {
         Ok(session) => session,
-        // Someone with a passkey that works is refused only for being disabled.
-        Err(why) => {
-            let reference = app.refused(Some(person), why).await?;
-            return Err(Problem::PersonDisabled { reference });
-        }
+        Err(why) => return Err(app.disabled(person, why).await?),
     };
-    let id = request.map(|id| id.to_string());
-    let onward = match app.request(&here, id.as_deref()).await? {
-        Some((id, request)) => onward(&request.continue_at, id, through),
-        None => "/".to_owned(),
+    let asked = Asked {
+        request: request.map(|id| id.to_string()),
+        through: through.map(|id| id.to_string()),
+        then,
+        signed_out: None,
     };
-    Ok(go(&here.link(&onward), Some(session)))
+    Ok(go(&app.goes_to(&here, &asked).await?, Some(session)))
 }
 
 #[derive(Deserialize)]
@@ -207,9 +369,41 @@ pub async fn out<S: Storage>(
         Some((id, _)) => onward("/sign-in", id, None),
         None => "/sign-in?signed-out".to_owned(),
     };
-    // 303, so that the browser does not send the form on (refusal R8).
-    let mut response = Redirect::to(&here.link(&to)).into_response();
     let cleared = secret_value(&here.site.cookies.clear(TokenKind::Session))?;
-    response.headers_mut().append(SET_COOKIE, cleared);
-    Ok(response)
+    Ok(with_cookie(&here.link(&to), cleared))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_can_be_read_goes_along() {
+        let (request, through) = (RequestId::new(), OrganizationId::new());
+        let asked = Asked {
+            request: Some(request.to_string()),
+            through: Some(through.to_string()),
+            then: Some("password".to_owned()),
+            signed_out: Some(String::new()),
+        };
+        let all = format!("/a?request={request}&through={through}&then=password");
+        assert_eq!(asked.at("/a"), all);
+        for made_up in [
+            "//evil.example",
+            "https://evil.example/ways-in",
+            "/ways-in",
+            "x&request=1",
+            "",
+        ] {
+            let made_up = || Some(made_up.to_owned());
+            let asked = Asked {
+                request: made_up(),
+                through: made_up(),
+                then: made_up(),
+                signed_out: None,
+            };
+            assert_eq!(asked.at("/a"), "/a");
+            assert!(asked.fields().is_empty() && asked.own().is_none());
+        }
+    }
 }

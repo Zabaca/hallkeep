@@ -1,38 +1,142 @@
-//! A new passkey for an owner who has lost theirs, with a link made at the machine itself. Opening
-//! the link does not use it up; the passkey does.
+//! Getting back in: asking for a link, and what someone does with one. The link goes to the person's own
+//! address, or was made at the machine itself. Opening it does not use it up; the new way in does.
+//!
+//! A link shows one thing, that they read that mailbox. Where that is not enough the page says what is
+//! missing, and nothing is set up before it is there (`hallkeep_core::recovery_needs`).
 
 use axum::Extension;
+use axum::extract::Query;
 use axum::extract::State;
-use axum::response::Response;
-use hallkeep_core::{PersonId, SignedInBy, Try};
-use hallkeep_keys::{TokenHash, TokenKind};
+use axum::extract::rejection::QueryRejection;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Redirect, Response};
+use hallkeep_core::{Mail, NewJob, NewMeans, RecoverWith, Recovering, SignedInBy, Try, Whose};
+use hallkeep_keys::{TokenHash, TokenKind, letter, recovery_asked};
+use serde::Deserialize;
 use time::OffsetDateTime;
 use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
-use crate::pages::{Frame, RecoverPage, show};
-use crate::problem::Problem;
+use crate::means::{New, check, new_password, wrong_code};
+use crate::pages::{
+    AskRecoveryPage, Frame, RecoverPage, RecoverPasswordPage, RecoveryAskedPage, Wrong, show,
+    show_as,
+};
+use crate::problem::{Problem, Told, WrongField};
+use crate::setup::wrong_address;
+use crate::sign_in::{Asked, with_cookie};
 use crate::site::{Here, Part};
-use crate::steps::{Answer, Sent, Step, go};
+use crate::steps::{Answer, Posted, Sent, Step, go};
 use crate::{App, Storage};
 
-const OVER: Problem = Problem::LinkOver {
-    command: "hallkeep recover-owner",
+const OVER: Told = Told {
+    status: StatusCode::NOT_FOUND,
+    code: "link_over",
+    title: "This link does not work any more",
+    detail: "A link works once and for an hour. Ask for a new one from the sign-in page, under \"I cannot get in\". Whoever runs Hallkeep can also make one for an owner with the command \"hallkeep recover-owner\".",
 };
 
-/// The hash of a link that still works, and whose it is.
+const MORE_NEEDED: Told = Told {
+    status: StatusCode::FORBIDDEN,
+    code: "recovery_needs_more",
+    title: "This link alone is not enough",
+    detail: "Nothing was changed. Open the link again: the page says what else to show.",
+};
+
+/// Someone who asks for a link, by the address they typed.
+#[derive(Deserialize)]
+pub struct Address {
+    #[serde(default)]
+    address: String,
+}
+
+pub async fn ask<S: Storage>(
+    State(app): State<App<S>>,
+    Extension(here): Extension<Here>,
+    asked: Result<Query<Asked>, QueryRejection>,
+) -> Result<Response, Problem> {
+    show(&AskRecoveryPage {
+        frame: Frame::of(&here),
+        asked: Asked::of(asked),
+        address: String::new(),
+        sends_mail: app.sends_mail,
+        wrong: None,
+    })
+}
+
+/// The answer is the same for every address. Whether anybody has it is seen when the letter is written.
+pub async fn asked<S: Storage>(
+    State(app): State<App<S>>,
+    Posted(here, asked, typed): Posted<Address>,
+) -> Result<Response, Problem> {
+    let address = typed.address.trim();
+    let wrong = wrong_address(address);
+    if wrong.is_some() || !app.sends_mail {
+        let page = AskRecoveryPage {
+            frame: Frame::of(&here),
+            asked,
+            address: address.to_owned(),
+            sends_mail: app.sends_mail,
+            wrong,
+        };
+        return show_as(StatusCode::UNPROCESSABLE_ENTITY, &page);
+    }
+    let attempt = here.attempt(Try::RecoveryAsked, Some(address.as_bytes()));
+    app.may_try(attempt).await?;
+    let job = recovery_asked(&app.ring, address).map_err(Problem::failed)?;
+    let queued = app.storage.ask_recovery(&job).await;
+    queued.map_err(Problem::stored::<S>)?;
+    Ok(Redirect::to(&here.link("/recover/asked")).into_response())
+}
+
+pub async fn sent<S: Storage>(
+    State(_): State<App<S>>,
+    Extension(here): Extension<Here>,
+) -> Result<Response, Problem> {
+    show(&RecoveryAskedPage {
+        frame: Frame::of(&here),
+    })
+}
+
+/// The hash of a link that still works, and whom it is for.
 async fn working<S: Storage>(
     app: &App<S>,
     here: &Here,
     link: &str,
-) -> Result<([u8; 32], PersonId, String), Problem> {
-    let hash = TokenHash::of_presented(TokenKind::Recovery, link).map_err(|_| OVER)?;
+) -> Result<([u8; 32], Recovering), Problem> {
+    let over = || Problem::from(&OVER);
+    let hash = TokenHash::of_presented(TokenKind::Recovery, link).map_err(|_| over())?;
     let hash = *hash.as_bytes();
     let attempt = here.attempt(Try::Link, Some(&hash));
     app.may_try(attempt).await?;
-    let found = app.storage.recovering(hash, OffsetDateTime::now_utc());
-    let (person, name) = found.await.map_err(Problem::stored::<S>)?.ok_or(OVER)?;
+    let now = OffsetDateTime::now_utc();
+    let found = app.storage.recovering(hash, here.browser(), now).await;
+    let found = found.map_err(Problem::stored::<S>)?.ok_or_else(over)?;
     app.storage.it_worked(attempt).await;
-    Ok((hash, person, name))
+    Ok((hash, found))
+}
+
+/// The same once nothing is missing any more.
+async fn enough<S: Storage>(
+    app: &App<S>,
+    here: &Here,
+    link: &str,
+) -> Result<([u8; 32], Recovering), Problem> {
+    let (hash, found) = working(app, here, link).await?;
+    if found.needs.is_some() {
+        return Err(Problem::from(&MORE_NEEDED));
+    }
+    Ok((hash, found))
+}
+
+fn page_of(here: &Here, link: String, found: Recovering, wrong: Option<Wrong>) -> RecoverPage {
+    RecoverPage {
+        frame: Frame::of(here),
+        link,
+        name: found.name,
+        needs: found.needs,
+        takes_password: found.takes_password && found.address.is_some(),
+        wrong,
+    }
 }
 
 pub async fn page<S: Storage>(
@@ -40,29 +144,141 @@ pub async fn page<S: Storage>(
     Extension(here): Extension<Here>,
     Part(link): Part<String>,
 ) -> Result<Response, Problem> {
-    let (_, _, name) = working(&app, &here, &link).await?;
-    show(&RecoverPage {
-        frame: Frame::of(&here),
-        link,
-        name,
-    })
+    let (_, found) = working(&app, &here, &link).await?;
+    show(&page_of(&here, link, found, None))
+}
+
+#[derive(Deserialize)]
+pub struct Code {
+    #[serde(default)]
+    code: String,
+}
+
+/// The second step on the page of a link. It counts for this link, in this browser.
+pub async fn second_step<S: Storage>(
+    State(app): State<App<S>>,
+    Part(link): Part<String>,
+    Posted(here, _, typed): Posted<Code>,
+) -> Result<Response, Problem> {
+    let (hash, found) = working(&app, &here, &link).await?;
+    let person = found.person;
+    let to = here.link(&format!("/recover/{link}"));
+    if found.needs.is_none() {
+        return Ok(Redirect::to(&to).into_response());
+    }
+    let step = match check(&app, &here, person, &typed.code).await? {
+        Ok(step) => step,
+        Err(reference) => {
+            let page = page_of(&here, link, found, Some(wrong_code(reference)));
+            return show_as(StatusCode::FORBIDDEN, &page);
+        }
+    };
+    let now = OffsetDateTime::now_utc();
+    let storage = &app.storage;
+    let shown = storage.shown_in_recovery(hash, here.browser(), person, step, now);
+    if !shown.await.map_err(Problem::stored::<S>)? {
+        return Err(Problem::from(&OVER));
+    }
+    Ok(Redirect::to(&to).into_response())
+}
+
+/// Whether what they had goes on working. It is asked and never assumed.
+#[derive(Deserialize)]
+pub struct Choice {
+    #[serde(default)]
+    old: Option<String>,
+}
+
+const CHOOSE: &str = "Choose one of the two.";
+
+impl Choice {
+    fn keeps_old(&self) -> Option<bool> {
+        match self.old.as_deref() {
+            Some("keep") => Some(true),
+            Some("remove") => Some(false),
+            _ => None,
+        }
+    }
 }
 
 pub async fn start<S: Storage>(
     State(app): State<App<S>>,
     Part(link): Part<String>,
-    Sent(here, ()): Sent<()>,
+    Sent(here, choice): Sent<Choice>,
 ) -> Result<Response, Problem> {
-    let (link, person, name) = working(&app, &here, &link).await?;
+    let (link, found) = enough(&app, &here, &link).await?;
+    let Some(keeps_old) = choice.keeps_old() else {
+        let (name, message) = ("old", CHOOSE);
+        return Err(Problem::Fields(vec![WrongField { name, message }]));
+    };
+    let person = found.person;
     let have = app.storage.passkey_ids(person, &here.site.domain);
     let have = have.await.map_err(Problem::stored::<S>)?;
-    let (options, state) = here.site.passkeys.ask_new(person, &name, have)?;
+    // A device that had one can make another in its place only when the old one is to go.
+    let have = if keeps_old { have } else { Vec::new() };
+    let (options, state) = here.site.passkeys.ask_new(person, &found.name, have)?;
     let step = Step::Recover {
         state,
         link,
         person: person.as_uuid(),
+        keeps_old,
     };
     app.ask(&here, &step, options).await
+}
+
+impl<S: Storage> App<S> {
+    /// The letter that says that someone came back, to their own address.
+    fn came_back(
+        &self,
+        here: &Here,
+        found: &Recovering,
+        keeps_old: bool,
+    ) -> Result<Option<NewJob>, Problem> {
+        let Some(address) = found.address.as_ref().filter(|_| self.sends_mail) else {
+            return Ok(None);
+        };
+        let old = if keeps_old {
+            "What you signed in with before goes on working."
+        } else {
+            "What you signed in with before does not work any more, and you are signed out everywhere else."
+        };
+        let mail = Mail {
+            to: address.clone(),
+            subject: "You are back in".to_owned(),
+            text: format!(
+                "Hello {},\n\nSomeone has just got back in as you with a recovery link, and set up a new way to sign in at {}. {old}\n\nIf that was you, there is nothing to do. If it was not, tell an admin of your organization now: they can keep whoever it is out.",
+                found.name, here.site.title
+            ),
+            code: None,
+            link: None,
+            good_until: None,
+        };
+        let job = letter(&self.ring, Whose::Person(found.person), None, &mail);
+        job.map(Some).map_err(Problem::failed)
+    }
+
+    async fn recover(
+        &self,
+        here: &Here,
+        link: [u8; 32],
+        found: &Recovering,
+        means: NewMeans,
+        keeps_old: bool,
+    ) -> Result<(), Problem> {
+        let recovery = RecoverWith {
+            link,
+            browser: here.browser(),
+            person: found.person,
+            means,
+            keeps_old,
+            letter: self.came_back(here, found, keeps_old)?,
+        };
+        let done = self.storage.recover(&recovery, OffsetDateTime::now_utc());
+        if !done.await.map_err(Problem::stored::<S>)? {
+            return Err(Problem::from(&OVER));
+        }
+        Ok(())
+    }
 }
 
 pub async fn finish<S: Storage>(
@@ -70,30 +286,99 @@ pub async fn finish<S: Storage>(
     Part(link): Part<String>,
     Sent(here, answer): Sent<Answer<RegisterPublicKeyCredential>>,
 ) -> Result<Response, Problem> {
-    let (used, ..) = working(&app, &here, &link).await?;
+    let (used, found) = enough(&app, &here, &link).await?;
     let step = app.step(&here, answer.step).await?;
     let Step::Recover {
         state,
         link,
         person,
+        keeps_old,
     } = step
     else {
         return Err(Problem::StepOver);
     };
-    if used != link {
+    if used != link || found.person.as_uuid() != person {
         return Err(Problem::StepOver);
     }
-    let person = PersonId::from_uuid(person);
-    let passkey = here.site.passkeys.read_new(
-        &answer.credential,
-        &state,
-        "Passkey made in recovery".to_owned(),
-    )?;
-    let now = OffsetDateTime::now_utc();
-    let done = app.storage.recover(link, person, &passkey, now);
-    if !done.await.map_err(Problem::stored::<S>)? {
-        return Err(OVER);
-    }
-    let session = here.start_session(&app, person, SignedInBy::Passkey);
+    let name = "Passkey made in recovery".to_owned();
+    let passkey = here
+        .site
+        .passkeys
+        .read_new(&answer.credential, &state, name)?;
+    let means = NewMeans::Passkey(passkey);
+    app.recover(&here, link, &found, means, keeps_old).await?;
+    let session = here.start_session(&app, found.person, SignedInBy::Passkey);
     Ok(go(&here.link("/"), session.await?.ok()))
+}
+
+fn password_page_of(
+    here: &Here,
+    link: String,
+    found: &Recovering,
+    old: Option<bool>,
+    wrong: Option<&'static str>,
+    wrong_old: Option<&'static str>,
+) -> RecoverPasswordPage {
+    RecoverPasswordPage {
+        frame: Frame::of(here),
+        link,
+        address: found.address.clone().unwrap_or_default(),
+        // Their app stays only when they have just shown it.
+        loses_step: found.has.second_step && found.shown != Some(hallkeep_core::SecondStep::Totp),
+        old,
+        wrong,
+        wrong_old,
+    }
+}
+
+pub async fn password_page<S: Storage>(
+    State(app): State<App<S>>,
+    Extension(here): Extension<Here>,
+    Part(link): Part<String>,
+) -> Result<Response, Problem> {
+    let (_, found) = enough(&app, &here, &link).await?;
+    show(&password_page_of(&here, link, &found, None, None, None))
+}
+
+#[derive(Deserialize)]
+pub struct WithPassword {
+    #[serde(flatten)]
+    choice: Choice,
+    #[serde(default)]
+    password: String,
+}
+
+pub async fn password<S: Storage>(
+    State(app): State<App<S>>,
+    Part(link): Part<String>,
+    Posted(here, _, typed): Posted<WithPassword>,
+) -> Result<Response, Problem> {
+    let (hash, found) = enough(&app, &here, &link).await?;
+    // Without an address there is nothing to type it with.
+    let Some(address) = found.address.clone() else {
+        return Err(Problem::from(&MORE_NEEDED));
+    };
+    let old = typed.choice.keeps_old();
+    let again = |wrong, wrong_old| {
+        let page = password_page_of(&here, link.clone(), &found, old, wrong, wrong_old);
+        show_as(StatusCode::UNPROCESSABLE_ENTITY, &page)
+    };
+    let Some(keeps_old) = old else {
+        return again(None, Some(CHOOSE));
+    };
+    let about = [found.name.as_str(), address.as_str()];
+    let new = match new_password(&app, &here, typed.password, &about).await? {
+        New::Kept(new) => new,
+        New::Unfit(message) => return again(Some(message), None),
+    };
+    let means = NewMeans::Password(new);
+    app.recover(&here, hash, &found, means, keeps_old).await?;
+    let (person, now) = (found.person, OffsetDateTime::now_utc());
+    // What they showed on the page of the link was their second step.
+    let shown = here.shown(&app, person, SignedInBy::Password, found.shown, now);
+    let to = here.link("/");
+    Ok(match shown.await? {
+        Ok(cookie) => with_cookie(&to, cookie),
+        Err(_) => Redirect::to(&to).into_response(),
+    })
 }

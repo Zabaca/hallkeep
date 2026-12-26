@@ -1167,9 +1167,8 @@ async fn a_request_for_another_page_opens_no_app() {
     let server = Server::start().await;
     let (mut browser, _) = server.set_up().await;
     connect(&server, "Wiki", true).await;
-    let an_hour_later = "UPDATE session_proofs SET proven_at = proven_at - interval '1 hour'";
-    server.database.run(an_hour_later).await;
-    let sign_in = browser.get("/passkeys/new").await.onward();
+    let sign_in = browser.get("/console/_sign-in?to=/console/acme").await;
+    let sign_in = sign_in.onward();
     let elsewhere = sign_in.replace("/sign-in", "/oauth/continue");
     assert!(elsewhere.starts_with("/oauth/continue?request="));
     assert_eq!(browser.get(&elsewhere).await.status, 410);

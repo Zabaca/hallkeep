@@ -736,6 +736,13 @@ async fn nobody_gets_a_link_whom_there_is_none_for() {
     }
     assert_eq!(to(Some("member-a@example.com"), None).await, None);
     assert!(to(Some(SHARED), None).await.is_some());
+    // What strangers have used up is not what an admin has.
+    let vouched = started(a, a.member.membership);
+    assert!(to(None, Some(vouched)).await.is_some());
+    for at in 10..15 {
+        send(&fixture, Some(a), [at; 32]).await;
+    }
+    assert_eq!(to(None, Some(vouched)).await, None);
 
     // What the organization calls their address is not theirs until they have shown it.
     let elsewhere = "UPDATE memberships SET address = 'typed@example.com'";

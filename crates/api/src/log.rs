@@ -383,6 +383,7 @@ fn did(event: &Event) -> String {
                 SignInRefusal::PasskeyUnknown => "the passkey is not known",
                 SignInRefusal::PasskeyFailed => "the passkey's answer was wrong",
                 SignInRefusal::PasswordWrong => "the password was wrong",
+                SignInRefusal::EmailCodeWrong => "the code from the email was wrong or had run out",
                 SignInRefusal::SecondStepWrong => "the code of the second step was wrong",
                 SignInRefusal::PersonDisabled => "their sign-in is turned off",
                 SignInRefusal::NotAMember =>
