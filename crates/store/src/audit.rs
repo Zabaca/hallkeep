@@ -695,6 +695,7 @@ mod tests {
                 title: "Wiki".to_owned(),
             },
             reason: Reason::NoAccess,
+            sign_in: None,
         };
         let place = |organization: OrganizationId| Place {
             organization,

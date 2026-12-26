@@ -22,8 +22,8 @@ use std::time::Duration as Pause;
 
 use aws_lc_rs::digest::{SHA256, digest};
 use hallkeep_core::{
-    ASKS, Actor, AppId, Asking, Attempt, CameFrom, Event, Growing, MayTry, OWN_TRIES,
-    OrganizationId, PersonId, Rate, Storage, Tries, Try,
+    ASKS, Actor, AppId, Asking, Attempt, CameFrom, Event, Failure, Growing, MayTry, OWN_TRIES,
+    OrganizationId, PersonId, Rate, Ref, Storage, Tries, Try,
 };
 use time::{Duration, OffsetDateTime};
 use tokio::sync::oneshot;
@@ -33,7 +33,6 @@ use uuid::Uuid;
 use crate::Store;
 use crate::error::{Error, Result};
 use crate::keys::UNKNOWN_KEYS;
-use crate::manage::mention;
 use crate::scope::{InOrganization, Limits, System, Tx};
 use crate::together::Together;
 use crate::turns::{Caller, Turn};
@@ -49,12 +48,27 @@ const NO_ROOM: Duration = Duration::SECOND;
 /// How many of each are remembered. With more, all are forgotten, and the database is asked again.
 const MOST: usize = 10_000;
 
-/// How many entries what apps send wrong can make in one organization's log, or in that of none, in
-/// each copy of the program. Anyone can name an app and send nonsense, and an entry is kept for
-/// long. What there is more of is counted into one.
+/// How many entries one network, or one person who is signed in, can make with what apps send wrong and
+/// with being turned away, in one organization's log, or in that of none, in each copy of the program.
+/// Anyone can name an app and send nonsense, and an entry is kept for long. What there is more of is
+/// counted into one.
 const NOTED: Rate = Rate {
     at_once: 300,
     every: Duration::seconds(10),
+};
+
+/// As much of that can be about one app. So an app that is set up wrong, or that somebody plays with,
+/// leaves room for what is wrong with the others.
+const NOTED_OF_AN_APP: Rate = Rate {
+    at_once: 100,
+    every: Duration::seconds(10),
+};
+
+/// What all strangers together can make, however many networks they have. Those who are signed in are
+/// only as many as there are.
+const NOTED_OF_STRANGERS: Rate = Rate {
+    at_once: 1000,
+    every: Duration::seconds(5),
 };
 
 /// What something is counted under: its kind, and the hash of what it is.
@@ -168,11 +182,35 @@ struct Remembered {
     /// What has to wait, until when, and until when this is believed.
     held: HashMap<Count, (OffsetDateTime, OffsetDateTime)>,
     refused: HashMap<Refused, u32>,
-    /// Until when what is noted of requests that were refused is used up, by whose app it was and who
-    /// was signed in. All strangers are one, so they use up nobody else's.
-    noted: HashMap<(Option<OrganizationId>, Option<PersonId>), OffsetDateTime>,
+    /// Until when what is noted of requests that were refused is used up.
+    noted: HashMap<NotedOf, OffsetDateTime>,
+    /// With so many of these it is looked for those that are as good as new. That goes through all of
+    /// them, so the next time is when there are twice as many as were left.
+    noted_cleared_at: usize,
     /// What waits to be counted together. It is there for as long as someone sees to it.
     together: HashMap<Count, Waiting>,
+}
+
+/// What the entries are counted for that a refusal makes, by whose log they are in. Who is a person that
+/// is signed in, or a network.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum NotedOf {
+    App(Option<OrganizationId>, AppId, [u8; 32]),
+    One(Option<OrganizationId>, [u8; 32]),
+    Strangers(Option<OrganizationId>),
+}
+
+/// A refusal that is to be written down.
+#[derive(Clone, Copy)]
+pub(crate) struct ToNote {
+    /// What more of it is counted as.
+    pub what: &'static str,
+    /// Whose log it is for.
+    pub owner: Option<OrganizationId>,
+    pub app: Option<AppId>,
+    pub person: Option<PersonId>,
+    /// Where they come from, which counts for whoever is not known.
+    pub from: Option<CameFrom>,
 }
 
 #[derive(Default)]
@@ -228,22 +266,39 @@ impl Memory {
         after(wait)
     }
 
-    /// Whether a request of an app that was refused gets an entry of its own. If not, it is counted.
-    pub fn is_noted(
-        &self,
-        owner: Option<OrganizationId>,
-        person: Option<PersonId>,
-        app: Option<AppId>,
-        now: OffsetDateTime,
-    ) -> bool {
+    /// Whether a refusal gets an entry of its own. If not, it is counted. Nothing is remembered of one
+    /// that gets none, so there is never more of it than there are entries.
+    pub fn is_noted(&self, one: ToNote, now: OffsetDateTime) -> bool {
+        let ToNote { owner, app, .. } = one;
+        let who = one.person.map_or_else(|| network(one.from), person);
+        let of_app = app.map(|app| (NotedOf::App(owner, app, who), NOTED_OF_AN_APP));
+        let of_strangers = (NotedOf::Strangers(owner), NOTED_OF_STRANGERS);
+        let of_strangers = one.person.is_none().then_some(of_strangers);
+        let counts = [
+            Some((NotedOf::One(owner, who), NOTED)),
+            of_app,
+            of_strangers,
+        ];
+        let counts = counts.into_iter().flatten();
+
         let remembered = &mut *self.lock();
-        let at_first = now - NOTED.every * NOTED.at_once.saturating_sub(1);
-        let until = remembered.noted.entry((owner, person)).or_insert(at_first);
-        if now < *until {
-            remembered.count_refused(("app_request", owner.zip(app)), 1);
+        let noted = &mut remembered.noted;
+        let is_used_up = |of: &NotedOf| noted.get(of).is_some_and(|until| now < *until);
+        if counts.clone().any(|(of, _)| is_used_up(&of)) {
+            remembered.count_refused((one.what, owner.zip(app)), 1);
             return false;
         }
-        *until = at_first.max(*until) + NOTED.every;
+        if noted.len() >= remembered.noted_cleared_at.max(MOST) {
+            // As good as new, for each of them: this one takes the longest.
+            let longest = NOTED_OF_STRANGERS.every * NOTED_OF_STRANGERS.at_once;
+            noted.retain(|_, until| *until > now - longest);
+            remembered.noted_cleared_at = noted.len() * 2;
+        }
+        for (of, rate) in counts {
+            let at_first = now - rate.every * rate.at_once.saturating_sub(1);
+            let until = noted.entry(of).or_insert(at_first);
+            *until = at_first.max(*until) + rate.every;
+        }
         true
     }
 
@@ -619,18 +674,13 @@ impl Store {
             return noted.await;
         };
         self.in_organization(organization, |mut tx: Tx<InOrganization>| async move {
-            // It can have been removed since.
-            let app = sqlx::query(
-                "SELECT id, name::text, title::text FROM apps
-                WHERE organization_id = $1 AND id = $2",
-            )
-            .bind(tx.organization())
-            .bind(app.as_uuid())
-            .fetch_optional(tx.connection())
-            .await?;
-            let names = ["id", "name", "title"];
-            let app = app.map(|row| mention(&row, names, AppId::from_uuid));
-            let event = event(app.transpose()?);
+            let app = match tx.app_here(&Ref::Id(app)).await {
+                Ok(app) => Some(app.name),
+                // It can have been removed since.
+                Err(Error::Management(Failure::NotFound(_))) => None,
+                Err(error) => return Err(error),
+            };
+            let event = event(app);
             tx.record(Actor::System, &event).await?;
             Ok((tx, ()))
         })
@@ -786,7 +836,10 @@ impl Asking for Store {
 mod tests {
     use std::net::IpAddr;
 
-    use hallkeep_core::{Connections, Sessions, SignedInBy};
+    use hallkeep_core::{
+        CameAs, Connections, Mention, Place, Reason, Refused as TurnedAway, RequestFault, Sessions,
+        SignIns, SignedInBy,
+    };
     use tokio::task::JoinSet;
 
     use super::*;
@@ -1151,23 +1204,27 @@ mod tests {
         let app = fixture.database.value(format!("{app}'{}'", a.app)).await;
         let event = Event::AppRequestRefused {
             app: serde_json::from_str(&app).unwrap(),
-            why: hallkeep_core::RequestFault::Unreadable,
+            asked_at: None,
+            told_app: None,
+            why: RequestFault::Unreadable,
             sign_in: None,
             sent: None,
             allowed: Vec::new(),
         };
         let owner = Some(a.organization);
-        for _ in 0..NOTED.at_once + 5 {
-            let noted = store.app_request_refused(owner, None, &event, "one").await;
+        for _ in 0..NOTED_OF_AN_APP.at_once + 5 {
+            let noted = store
+                .app_request_refused(owner, None, &event, "one", None)
+                .await;
             assert_eq!(noted, Ok(()));
         }
 
         // While there is no connection to be had, they stay counted.
         let mut taken = Vec::new();
-        let hurried = store.with_patience(std::time::Duration::from_millis(50));
         for _ in 0..store.pool.options().get_max_connections() {
             taken.push(store.begin(System::Upkeep).await.unwrap());
         }
+        let hurried = store.with_patience(std::time::Duration::from_millis(50));
         for _ in 0..3 {
             assert_eq!(hurried.note_refused().await, Err(Error::Busy));
         }
@@ -1233,37 +1290,296 @@ mod tests {
         let (store, start) = (&fixture.store, now());
         let owner = Some(fixture.a.organization);
         let person = Some(fixture.a.member.person);
-        let noted = |owner, person, at| {
-            (0..1000)
-                .filter(|_| store.memory.is_noted(owner, person, None, at))
+        let one = ToNote {
+            what: "app_request",
+            owner,
+            app: None,
+            person: None,
+            from: from("192.0.2.1"),
+        };
+        let noted = |one, times, at| {
+            (0..times)
+                .filter(|_| store.memory.is_noted(one, at))
                 .count()
         };
-        assert_eq!(noted(None, None, start), 300);
-        assert_eq!(noted(owner, None, start), 300);
-        // Strangers do not use up what is noted of someone who is signed in.
-        assert_eq!(noted(owner, person, start), 300);
-        assert_eq!(noted(None, None, start + NOTED.every * 2), 2);
-        assert_eq!(noted(None, None, start + Duration::DAY), 300);
+        assert_eq!(noted(ToNote { owner: None, ..one }, 400, start), 300);
+        // An app takes a part of what a network can have written down, whoever it is of.
+        let [wiki, desk] = [AppId::new(), AppId::new()].map(Some);
+        let of_app = |app| ToNote { app, ..one };
+        assert_eq!(noted(of_app(wiki), 400, start), 100);
+        assert_eq!(noted(of_app(desk), 400, start), 100);
+        assert_eq!(noted(one, 400, start), 100);
+        // Neither someone who is signed in there, nor another network, has less because of it.
+        let known = ToNote {
+            person,
+            ..of_app(wiki)
+        };
+        assert_eq!(noted(known, 400, start), 100);
+        let other = ToNote {
+            from: from("192.0.2.2"),
+            ..of_app(wiki)
+        };
+        assert_eq!(noted(other, 400, start), 100);
+        let later = start + NOTED_OF_AN_APP.every * 2;
+        assert_eq!(noted(of_app(wiki), 400, later), 2);
+
+        // However many networks there are, there is an end to it, and not for who is signed in.
+        let start = start + Duration::DAY;
+        let many = (0..2000)
+            .filter(|n| {
+                let from = from(&format!("198.51.{}.{}", 100 + n / 250, n % 250));
+                store.memory.is_noted(ToNote { from, ..one }, start)
+            })
+            .count();
+        assert_eq!(many, 1000);
+        assert_eq!(noted(known, 400, start), 100);
+        // Of those that got no entry nothing is kept: the networks, their sum, the person and the app.
+        let kept = |at| {
+            let noted = &store.memory.lock().noted;
+            noted.values().filter(|until| **until > at).count()
+        };
+        assert_eq!(kept(start - Duration::HOUR), 1000 + 1 + 2);
         let event = Event::SessionEnded;
         let count = async || {
             let count = "SELECT count(*) FROM audit_log WHERE reference = 'one'";
             fixture.database.value(count).await
         };
-        store.memory.lock().noted.clear();
+        *store.memory.lock() = Remembered::default();
         let refused = async || {
-            let noted = store.app_request_refused(None, None, &event, "one").await;
+            let noted = store
+                .app_request_refused(None, None, &event, "one", None)
+                .await;
             assert_eq!(noted, Ok(()));
         };
         refused().await;
         assert_eq!(count().await, "1");
         // Used up for longer than this test takes, however slow the server is.
-        assert_eq!(noted(None, None, start + Duration::DAY), 300);
+        let nobodys = ToNote {
+            owner: None,
+            from: None,
+            ..one
+        };
+        assert_eq!(noted(nobodys, 300, start + Duration::DAY), 300);
         refused().await;
         refused().await;
         assert_eq!(count().await, "1");
         store.remove_expired().await.unwrap();
         let entry = "SELECT details->>'count' FROM audit_log WHERE kind = 'tries_refused'";
-        assert_eq!(fixture.database.value(entry).await, "4500");
+        assert_eq!(fixture.database.value(entry).await, "2");
+    }
+
+    /// Uses up what someone, or a network, can have written down at one app, for longer than a test takes,
+    /// however slow the server is.
+    fn write_all_down(store: &Store, one: ToNote) {
+        let later = now() + Duration::DAY;
+        let times = (0..200).filter(|_| store.memory.is_noted(one, later));
+        assert_eq!(times.count(), NOTED_OF_AN_APP.at_once as usize);
+        store.memory.lock().refused.clear();
+    }
+
+    /// The same for someone who opens an app over and over that does not open for them. What gets no
+    /// entry in one log gets none in the other.
+    #[tokio::test]
+    async fn who_is_turned_away_does_not_fill_two_logs() {
+        let fixture = Fixture::create().await;
+        let (a, b, store) = (&fixture.a, &fixture.b, &fixture.store);
+        let app = "SELECT jsonb_build_object('id', id, 'name', name::text, 'title', title::text)
+            FROM apps WHERE id = ";
+        let app = fixture.database.value(format!("{app}'{}'", a.app)).await;
+        let app: Mention<AppId> = serde_json::from_str(&app).unwrap();
+        let place = Place {
+            organization: b.organization,
+            membership: b.shared.membership,
+        };
+        let is_off = TurnedAway {
+            reason: Reason::AppOff,
+            places: vec![place],
+            app_owner: Some(a.organization),
+        };
+        let refused = async |turned_away: &TurnedAway, times| {
+            for _ in 0..times {
+                let noted = store.app_refused(fixture.shared, &app, turned_away, None, "off");
+                assert_eq!(noted.await, Ok(()));
+            }
+        };
+        let theirs = ToNote {
+            what: "app_refused",
+            owner: Some(a.organization),
+            app: Some(app.id),
+            person: Some(fixture.shared),
+            from: None,
+        };
+        refused(&is_off, 1).await;
+        write_all_down(store, theirs);
+        refused(&is_off, 5).await;
+        // What an app sends in the name of the same person counts with it.
+        let came_as = Some(CameAs {
+            person: fixture.shared,
+            through: b.organization,
+        });
+        let wrong = Event::AppRequestRefused {
+            app: Some(app.clone()),
+            asked_at: None,
+            told_app: None,
+            why: RequestFault::Unreadable,
+            sign_in: None,
+            sent: None,
+            allowed: Vec::new(),
+        };
+        let noted = async |came_as, reference| {
+            let owner = Some(a.organization);
+            let noted = store.app_request_refused(owner, came_as, &wrong, reference, None);
+            assert_eq!(noted.await, Ok(()));
+        };
+        noted(came_as, "wrong").await;
+        noted(None, "strangers").await;
+        let count = async |reference, side: OrganizationId| {
+            let count = format!(
+                "SELECT count(*) FROM audit_log
+                WHERE reference = '{reference}' AND organization_id = '{side}'"
+            );
+            fixture.database.value(count).await
+        };
+        for side in [a.organization, b.organization] {
+            assert_eq!(count("off", side).await, "1");
+            assert_eq!(count("wrong", side).await, "0");
+        }
+        assert_eq!(count("strangers", a.organization).await, "1");
+        store.note_refused().await.unwrap();
+        // Only the owner of the app is told how often.
+        let counted = "SELECT string_agg(concat_ws(' ', details->>'what', details->>'count',
+                details->'app'->>'id' = '{app}', organization_id = '{owner}'), ', '
+                ORDER BY details->>'what')
+            FROM audit_log WHERE kind = 'tries_refused'";
+        let counted = counted.replace("{app}", &a.app.to_string());
+        let counted = counted.replace("{owner}", &a.organization.to_string());
+        let told = "app_refused 5 t t, app_request 1 t t";
+        assert_eq!(fixture.database.value(counted).await, told);
+
+        // Where it is their own organization that does not let them in, that one is told, and at which app.
+        let open = format!(
+            "SET session_replication_role = replica;
+            INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+            VALUES ('{}', '{}', '{}')",
+            a.organization, a.app, b.organization
+        );
+        fixture.database.run(open).await;
+        let not_given = TurnedAway {
+            reason: Reason::NoAccess,
+            app_owner: None,
+            ..is_off
+        };
+        let owner = Some(b.organization);
+        write_all_down(store, ToNote { owner, ..theirs });
+        refused(&not_given, 5).await;
+        store.note_refused().await.unwrap();
+        let counted = format!(
+            "SELECT concat_ws(' ', details->>'count', details->'app'->>'title')
+            FROM audit_log WHERE kind = 'tries_refused' AND organization_id = '{}'",
+            b.organization
+        );
+        assert_eq!(fixture.database.value(counted).await, "5 Wiki");
+    }
+
+    /// Going through all of them for each new one would take longer the more there are.
+    #[tokio::test]
+    async fn what_is_noted_is_forgotten_now_and_then() {
+        let (memory, start) = (Memory::default(), now());
+        let note = |organizations: u32, at| {
+            for _ in 0..organizations {
+                let owner = Some(OrganizationId::new());
+                for n in 0..1000 {
+                    let one = ToNote {
+                        what: "app_request",
+                        owner,
+                        app: None,
+                        person: None,
+                        from: from(&format!("198.51.{}.{}", 100 + n / 250, n % 250)),
+                    };
+                    assert!(memory.is_noted(one, at));
+                }
+            }
+        };
+        let kept = || {
+            let remembered = memory.lock();
+            (remembered.noted.len(), remembered.noted_cleared_at)
+        };
+        note(9, start);
+        assert_eq!(kept(), (9 * 1001, 0));
+        // None of them is as good as new yet.
+        note(2, start);
+        assert_eq!(kept(), (11 * 1001, 2 * MOST));
+        // The moment in which each network is as good as new, after one entry that was written down.
+        let is_new = start - NOTED.every * (NOTED.at_once - 2)
+            + NOTED_OF_STRANGERS.every * NOTED_OF_STRANGERS.at_once;
+        note(8, is_new);
+        assert_eq!(kept(), (19 * 1001, 2 * MOST));
+        note(1, is_new);
+        let (there, again_at) = kept();
+        assert!(
+            there < 10 * 1001 && again_at < 2 * MOST,
+            "{there} {again_at}"
+        );
+        assert!(again_at > 8 * 1001);
+    }
+
+    /// Whoever holds a token of an app without a secret can send faults in the name of its person, and so
+    /// can a stranger in that of nobody. What tells that a sign-in was ended by one has its entry all
+    /// the same, and there is one of those for each sign-in.
+    #[tokio::test]
+    async fn no_faults_crowd_out_what_ended_a_sign_in() {
+        let fixture = Fixture::create().await;
+        let (a, store) = (&fixture.a, &fixture.store);
+        let wiki = Mention {
+            id: a.app,
+            name: "wiki".to_owned(),
+            title: "Wiki".to_owned(),
+        };
+        let fault = |why| Event::AppRequestRefused {
+            app: Some(wiki.clone()),
+            asked_at: None,
+            told_app: None,
+            why,
+            sign_in: Some(Uuid::now_v7()),
+            sent: None,
+            allowed: Vec::new(),
+        };
+        let member = Some(CameAs {
+            person: a.member.person,
+            through: a.organization,
+        });
+        let is_written = async |came_as, event: &Event, reference: &str| {
+            let owner = Some(a.organization);
+            let noted = store.app_request_refused(owner, came_as, event, reference, None);
+            assert_eq!(noted.await, Ok(()));
+            let count = format!("SELECT count(*) FROM audit_log WHERE reference = '{reference}'");
+            fixture.database.value(count).await == "1"
+        };
+        for came_as in [member, None] {
+            let often = ToNote {
+                what: "app_request",
+                owner: Some(a.organization),
+                app: Some(a.app),
+                person: came_as.map(|came_as| came_as.person),
+                from: None,
+            };
+            write_all_down(store, often);
+            let replayed = Event::RefreshReplayed {
+                app: wiki.clone(),
+                sign_in: Some(Uuid::now_v7()),
+            };
+            let who = if came_as.is_some() {
+                "member"
+            } else {
+                "nobody"
+            };
+            assert!(is_written(came_as, &replayed, &format!("{who} replayed")).await);
+            for why in RequestFault::ALL {
+                let reference = format!("{who} {}", why.code());
+                let is_there = is_written(came_as, &fault(why), &reference).await;
+                assert_eq!(is_there, why.ends_the_sign_in(), "{reference}");
+            }
+        }
     }
 
     /// What was told to wait is refused without asking the database again, for a moment. What is just

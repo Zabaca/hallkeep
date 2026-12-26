@@ -4,9 +4,9 @@
 use std::collections::HashMap;
 
 use hallkeep_core::{
-    AppId, AppSessionId, AppSignIn, ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken,
-    ConnectedApp, Connections, Event, Granted, KnownSignIn, Mention, NewCode, OrganizationId,
-    PersonId, Profile, RequestId, SessionId, back_address, is_back_address,
+    AppId, AppSessionId, AppSignIn, CameAs, CameFrom, ClaimsAsked, CodeIssued, CodeOf, CodeRow,
+    CodeTaken, ConnectedApp, Connections, EndedBy, Event, Granted, KnownSignIn, Mention, NewCode,
+    OrganizationId, PersonId, Profile, RequestId, SessionId, back_address, is_back_address,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -16,6 +16,7 @@ use uuid::Uuid;
 use crate::Store;
 use crate::error::{Error, Result};
 use crate::scope::{AsPerson, InOrganization, System, Tx};
+use crate::tries::ToNote;
 use crate::turns::{Caller, Kept};
 
 impl Store {
@@ -67,25 +68,28 @@ impl Store {
         .await
     }
 
-    /// Which of these are codes, whether they still work or not, and in whose name.
-    async fn codes(
-        self,
-        hashes: Vec<[u8; 32]>,
-    ) -> Result<HashMap<[u8; 32], (PersonId, AppSessionId)>> {
+    /// Which of these are codes, whether they still work or not, and for which sign-in.
+    async fn codes(self, hashes: Vec<[u8; 32]>) -> Result<HashMap<[u8; 32], FoundCode>> {
         let hashes: &Vec<&[u8]> = &hashes.iter().map(|hash| &hash[..]).collect();
         self.system(System::FindToken, |mut tx| async move {
-            let found: Vec<([u8; 32], Uuid, Uuid)> = sqlx::query_as(
-                "SELECT hash::bytea, person_id, app_session_id FROM auth_codes WHERE hash = ANY($1)",
+            let rows = sqlx::query(
+                "SELECT c.hash::bytea, c.person_id, c.organization_id, c.app_id, c.app_session_id, s.sid
+                FROM auth_codes c JOIN app_sessions s ON s.id = c.app_session_id
+                WHERE c.hash = ANY($1)",
             )
             .bind(hashes)
             .fetch_all(tx.connection())
             .await?;
-            let found = found.into_iter();
-            let found = found.map(|(hash, person, session)| {
-                let session = AppSessionId::from_uuid(session);
-                (hash, (PersonId::from_uuid(person), session))
+            let found = rows.iter().map(|row| {
+                let found = FoundCode {
+                    of: code_of(row)?,
+                    app: AppId::from_uuid(row.try_get("app_id")?),
+                    app_session: AppSessionId::from_uuid(row.try_get("app_session_id")?),
+                };
+                Ok((row.try_get("hash")?, found))
             });
-            Ok((tx, found.collect()))
+            let found = found.collect::<Result<_, sqlx::Error>>()?;
+            Ok((tx, found))
         })
         .await
     }
@@ -115,6 +119,14 @@ impl Store {
         })
         .await
     }
+}
+
+/// What a code was given for, whether it still works or not.
+#[derive(Clone, Copy)]
+pub(crate) struct FoundCode {
+    of: CodeOf,
+    app: AppId,
+    app_session: AppSessionId,
 }
 
 /// A sign-in to an app, over or not.
@@ -177,7 +189,7 @@ impl Connections for Store {
                 }
             }
             let session = tx.start_app_session(granted).await?;
-            let session = session.ok_or(Error::Reference)?;
+            let (session, sid) = session.ok_or(Error::Reference)?;
             tx.create_subject(granted.app_owner()).await?;
             tx.create_code(granted, session, code).await?;
             let mut claims = code.claims.id_token.iter().chain(&code.claims.userinfo);
@@ -193,6 +205,8 @@ impl Connections for Store {
                 app: granted.app().clone(),
                 scopes: code.scopes.clone(),
                 without,
+                sign_in: Some(sid),
+                with: granted.proofs().iter().map(|proof| proof.proven).collect(),
             };
             tx.record(Some(granted.place()), None, &event).await?;
             Ok((tx, CodeIssued::Issued))
@@ -216,12 +230,11 @@ impl Connections for Store {
         // Anyone can make one up in the name of an app that has no secret. And whoever had one can send it
         // again without end, so those of one person go in turn.
         let whose = self.together(|store| &store.pages.codes, hash, Self::codes);
-        let Some((whose, session)) = whose.await? else {
+        let Some(found) = whose.await? else {
             return Ok(CodeTaken::Unknown);
         };
-        let (store, turn) = self
-            .for_person(whose, Caller::SignedIn(session.as_uuid()))
-            .await?;
+        let session = Caller::SignedIn(found.app_session.as_uuid());
+        let (store, turn) = self.for_person(found.of.person, session).await?;
         let taken = store.system(System::FindToken, |mut tx| async move {
             let row = sqlx::query(
                 "SELECT c.person_id, c.organization_id, c.app_id, c.app_session_id, s.sid,
@@ -264,6 +277,12 @@ impl Connections for Store {
         let taken = taken.await;
         turn.done();
         taken
+    }
+
+    async fn code_of(&self, app: AppId, hash: [u8; 32]) -> Result<Option<CodeOf>> {
+        let found = self.together(|store| &store.pages.codes, hash, Self::codes);
+        let found = found.await?.filter(|found| found.app == app);
+        Ok(found.map(|found| found.of))
     }
 
     async fn end_app_session(
@@ -327,16 +346,25 @@ impl Connections for Store {
     async fn app_request_refused(
         &self,
         owner: Option<OrganizationId>,
-        person: Option<PersonId>,
+        came_as: Option<CameAs>,
         event: &Event,
         reference: &str,
+        from: Option<CameFrom>,
     ) -> Result<()> {
-        let now = OffsetDateTime::now_utc();
         let app = match event {
-            Event::AppRequestRefused { app, .. } => app.as_ref().map(|app| app.id),
+            Event::AppRequestRefused { app, .. } => app.as_ref(),
             _ => None,
         };
-        if !self.memory.is_noted(owner, person, app, now) {
+        let one = ToNote {
+            what: "app_request",
+            owner,
+            app: app.map(|app| app.id),
+            person: came_as.map(|came_as| came_as.person),
+            from,
+        };
+        // Of what tells that a sign-in was ended by this there is one for each sign-in, and ordinary
+        // faults are not to hide it. Without this entry that of another organization is not made either.
+        if EndedBy::of(event).is_none() && !self.memory.is_noted(one, OffsetDateTime::now_utc()) {
             return Ok(());
         }
         let Some(owner) = owner else {
@@ -347,16 +375,38 @@ impl Connections for Store {
                 })
                 .await;
         };
+        // Someone who came through another organization is not told to the app's owner, also when they
+        // belong to both, and what the app sent is not told to the other one.
+        let elsewhere = came_as
+            .map(|came_as| (came_as.person, came_as.through))
+            .filter(|(_, through)| *through != owner);
+        let here = came_as.filter(|_| elsewhere.is_none());
+        let theirs = &without_what_is_the_apps(event);
         self.in_organization(owner, |mut tx| async move {
-            let member = match person {
-                Some(person) => tx.membership_of(person).await?,
+            let member = match here {
+                Some(came_as) => tx.membership_of(came_as.person).await?,
                 None => None,
             };
             tx.record_for(member, reference, event).await?;
+            if let Some((person, through)) = elsewhere {
+                tx = tx.in_organization(through).await?;
+                let member = tx.membership_of(person).await?;
+                tx.record_for(member, reference, theirs).await?;
+            }
             Ok((tx, ()))
         })
         .await
     }
+}
+
+/// What another organization than the app's own may read of a request that was wrong.
+fn without_what_is_the_apps(event: &Event) -> Event {
+    let mut event = event.clone();
+    if let Event::AppRequestRefused { sent, allowed, .. } = &mut event {
+        *sent = None;
+        allowed.clear();
+    }
+    event
 }
 
 fn connected_app(row: &PgRow) -> Result<ConnectedApp, sqlx::Error> {
@@ -1646,33 +1696,50 @@ mod tests {
             app: None,
             why: RequestFault::AppUnknown,
             sign_in: None,
-            sent: None,
-            allowed: Vec::new(),
+            sent: Some("x".to_owned()),
+            allowed: vec!["y".to_owned()],
+            asked_at: None,
+            told_app: None,
         };
         let owner = Some(fixture.a.organization);
         let (me, other) = (fixture.a.member.person, fixture.b.member.person);
+        let shared = fixture.shared;
+        let (a, b) = (fixture.a.organization, fixture.b.organization);
+        let came_as = |person, through| Some(CameAs { person, through });
         for (owner, person, reference) in [
             (owner, None, "R1"),
             (None, None, "R2"),
-            (owner, Some(me), "R3"),
+            (owner, came_as(me, a), "R3"),
             // Someone who is no member of the owner's is not named there.
-            (owner, Some(other), "R4"),
+            (owner, came_as(other, a), "R4"),
+            // Nor is one who is and came through another, which is told what is its own.
+            (owner, came_as(shared, b), "R5"),
         ] {
-            let noted = store.app_request_refused(owner, person, &event, reference);
+            let noted = store.app_request_refused(owner, person, &event, reference, None);
             noted.await.unwrap();
         }
         let log = format!(
             "SELECT string_agg(concat_ws(' ', reference, actor, details ->> 'why',
                 organization_id = '{0}', actor_id = (SELECT id FROM memberships
                     WHERE organization_id = '{0}' AND person_id = '{1}')), ', ' ORDER BY reference)
-            FROM audit_log WHERE kind = 'app_request_refused'",
+            FROM audit_log WHERE kind = 'app_request_refused'
+                AND organization_id IS DISTINCT FROM '{2}'",
             fixture.a.organization,
-            me.as_uuid()
+            me.as_uuid(),
+            fixture.b.organization
         );
         assert_eq!(
             fixture.database.value(log).await,
-            "R1 person app_unknown t, R2 person app_unknown, R3 person app_unknown t t, R4 person app_unknown t"
+            "R1 person app_unknown t, R2 person app_unknown, R3 person app_unknown t t, R4 person app_unknown t, \
+            R5 person app_unknown t"
         );
+        let log = format!(
+            "SELECT string_agg(concat_ws(' ', reference, actor_id = '{}', details ->> 'sent',
+                details ->> 'allowed'), ', ') FROM audit_log WHERE organization_id = '{}'
+                AND kind = 'app_request_refused'",
+            fixture.b.shared.membership, fixture.b.organization
+        );
+        assert_eq!(fixture.database.value(log).await, "R5 t []");
     }
 
     #[tokio::test]

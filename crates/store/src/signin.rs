@@ -16,6 +16,7 @@ use crate::Store;
 use crate::error::Result;
 use crate::scope::{AsPerson, InOrganization, Joining, System, Tx};
 use crate::sessions::still_open;
+use crate::tries::ToNote;
 
 /// An owner who can be recovered, as the operator is shown them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -272,11 +273,25 @@ impl SignIns for Store {
         person: PersonId,
         app: &Mention<AppId>,
         refused: &Refused,
+        sign_in: Option<Uuid>,
         reference: &str,
     ) -> Result<()> {
+        let place = refused.places.first().map(|place| place.organization);
+        let one = ToNote {
+            what: "app_refused",
+            owner: refused.app_owner.or(place),
+            app: Some(app.id),
+            person: Some(person),
+            from: None,
+        };
+        // Someone can open an app that is off as often as they like.
+        if !self.memory.is_noted(one, OffsetDateTime::now_utc()) {
+            return Ok(());
+        }
         let event = &Event::AppRefused {
             app: app.clone(),
             reason: refused.reason.clone(),
+            sign_in,
         };
         self.as_person(person, |mut tx| async move {
             for place in &refused.places {
@@ -284,6 +299,11 @@ impl SignIns for Store {
             }
             if refused.places.is_empty() {
                 tx.record(None, Some(reference), event).await?;
+            }
+            if let Some(owner) = refused.app_owner {
+                let mut there = tx.in_organization(owner).await?;
+                there.record_for(None, reference, event).await?;
+                tx = there.as_person(person).await?;
             }
             Ok((tx, ()))
         })
@@ -293,7 +313,7 @@ impl SignIns for Store {
 
 /// What goes when its time is over, a thousand at a time where there can be many. What hangs on others
 /// is before them.
-const EXPIRED: [&str; 22] = [
+const EXPIRED: [&str; 21] = [
     "DELETE FROM setup_links WHERE expires_at < now()",
     "DELETE FROM recovery_links WHERE expires_at < now()",
     "DELETE FROM passkey_steps WHERE expires_at < now()",
@@ -315,8 +335,6 @@ const EXPIRED: [&str; 22] = [
     "DELETE FROM plans WHERE expires_at < now()",
     // 17
     "DELETE FROM approvals WHERE expires_at < now()",
-    // 18
-    "DELETE FROM sign_in_steps WHERE expires_at < now()",
     // 11
     "DELETE FROM jobs WHERE id IN (
         SELECT id FROM jobs WHERE done_at < now() - interval '30 days' LIMIT 1000)",
@@ -478,21 +496,22 @@ impl Store {
         Ok(count)
     }
 
-    /// Whether a query comes back.
-    pub async fn answers(&self) -> Result<()> {
+    /// Whether setup has been done. An error is what shows that the database does not answer.
+    pub async fn is_set_up(&self) -> Result<bool> {
         // Anyone can ask, not only what looks after the program.
         let ask = |store: Self, _| async move {
             store
                 .system(System::Setup, |mut tx| async move {
-                    sqlx::query("SELECT FROM issuers")
+                    let issuers = sqlx::query("SELECT FROM issuers")
                         .execute(tx.connection())
                         .await?;
-                    Ok((tx, HashMap::new()))
+                    let is_set_up = issuers.rows_affected() > 0;
+                    Ok((tx, HashMap::from_iter(is_set_up.then_some(((), ())))))
                 })
                 .await
         };
-        let asked = self.together(|store| &store.pages.answers, (), ask);
-        asked.await.map(|_: Option<()>| ())
+        let asked = self.together(|store| &store.pages.is_set_up, (), ask);
+        asked.await.map(|found: Option<()>| found.is_some())
     }
 }
 
@@ -1283,24 +1302,48 @@ mod tests {
         let refused = |places| Refused {
             reason: Reason::NoAccess,
             places,
+            app_owner: None,
         };
         let unknown = SignInRefusal::PasskeyUnknown;
         store.sign_in_refused(None, unknown, "R1").await.unwrap();
         let failed = SignInRefusal::PasskeyFailed;
         store.sign_in_refused(Some(me), failed, "R2").await.unwrap();
         let there = refused(vec![place]);
-        store.app_refused(me, &app, &there, "R3").await.unwrap();
+        let noted = store.app_refused(me, &app, &there, None, "R3").await;
+        noted.unwrap();
         let nowhere = refused(vec![]);
-        store.app_refused(me, &app, &nowhere, "R4").await.unwrap();
+        let noted = store.app_refused(me, &app, &nowhere, None, "R4").await;
+        noted.unwrap();
+        // The owner of the app reads that someone was turned away, and not who.
+        let off = Refused {
+            reason: Reason::AppOff,
+            places: Vec::new(),
+            app_owner: Some(fixture.b.organization),
+        };
+        let sid = Some(Uuid::now_v7());
+        let noted = store.app_refused(me, &app, &off, sid, "R5").await;
+        noted.unwrap();
+        let owners = format!(
+            "SELECT concat_ws(' ', reference, actor, actor_id, actor_name, person_id,
+                details ->> 'reason', details ? 'sign_in')
+            FROM audit_log WHERE reference = 'R5' AND organization_id = '{}'",
+            fixture.b.organization
+        );
+        let expected = "R5 person app_off t";
+        assert_eq!(fixture.database.value(owners).await, expected);
         let log = "SELECT string_agg(concat_ws(' ', reference, actor, kind, details ->> 'why',
-                organization_id IS NOT NULL, person_id IS NOT NULL), ', ' ORDER BY reference)
+                organization_id IS NOT NULL, person_id IS NOT NULL), ', '
+                ORDER BY reference, organization_id IS NOT NULL)
             FROM audit_log WHERE reference IS NOT NULL";
         assert_eq!(
             fixture.database.value(log).await,
             "R1 person sign_in_refused passkey_unknown f f, \
             R2 person sign_in_refused passkey_failed f t, \
-            R3 person app_refused t t, R4 person app_refused f t"
+            R3 person app_refused t t, R4 person app_refused f t, \
+            R5 person app_refused f t, R5 person app_refused t f"
         );
-        store.answers().await.unwrap();
+        assert_eq!(store.is_set_up().await, Ok(true));
+        fixture.database.run("TRUNCATE issuers CASCADE").await;
+        assert_eq!(store.is_set_up().await, Ok(false));
     }
 }

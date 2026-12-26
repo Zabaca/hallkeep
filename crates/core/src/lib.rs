@@ -16,6 +16,9 @@
 //! | an agent, with its key | [`decide_key`] | [`Acting`] |
 //! | a person, to change how they sign in | [`decide_fully_signed_in`] | [`FullySignedIn`] |
 //!
+//! [`decide_trying`] is no door. It tells someone who looks after an app what the first would say to
+//! them, and the [`SignInTells`] in it open nothing.
+//!
 //! **Where the rows come from.** Each takes an id, or the hash of a key, and never rows. It asks
 //! [`AccessStorage`] or [`KeyStorage`] for everything there is to judge, all of it from one moment,
 //! each time it is called. So a caller cannot hand in something it read earlier, and cannot leave a check
@@ -114,11 +117,13 @@ mod waiting;
 
 pub use access::{
     AccessRows, AccessStorage, AppRow, AppSessionRows, Choice, Decision, FullySignedIn, Granted,
-    MembershipRow, Missing, OrganizationRow, Place, Reason, Refused, StillThere, ThereRows,
-    decide_access, decide_again, decide_fully_signed_in, decide_inside, decide_while_there,
-    judge_opening,
+    MembershipRow, Missing, OrganizationRow, Place, Reason, Refused, SignInTells, StillThere,
+    ThereRows, Tried, decide_access, decide_again, decide_fully_signed_in, decide_inside,
+    decide_trying, decide_while_there, judge_opening,
 };
-pub use audit::{Actor, Change, Entry, EntryActor, EntryFilter, Event, Named, RequestFault, Word};
+pub use audit::{
+    Actor, Change, Entry, EntryActor, EntryFilter, Event, Named, RequestFault, ToldApp, Word,
+};
 pub use id::*;
 pub use manage::{
     App, AppChange, Failure, Grant, GrantFilter, Holder, Key, KeyLowered, Listed, MOST_KEYS,
@@ -126,8 +131,8 @@ pub use manage::{
     NewApp, NewKey, ONCE_LASTS, OidcConnection, Once, Page, Ref, Thing, Whoami, Words,
 };
 pub use oidc::{
-    AppSignIn, ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp, Connections,
-    KnownSignIn, NewCode, OidcAddresses, Profile,
+    AppSignIn, CameAs, ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp,
+    Connections, KnownSignIn, NewCode, OidcAddresses, Profile, may_return_to, to_register,
 };
 pub use record::{Group, NewGroup};
 pub use roles::{
@@ -165,11 +170,22 @@ pub trait Storage: Send + Sync {
     fn outage(error: &Self::Error) -> Option<Outage>;
 }
 
-/// Why the database did not do its work this time.
+/// Why Hallkeep could not do its work this time, where that is no fault in the program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outage {
-    /// It cannot be reached, or went away in the middle.
+    /// The database cannot be reached, or went away in the middle.
     Away,
-    /// It has as much to do as it can.
+    /// The database has as much to do as it can.
     Busy,
+    /// There is no signing key yet. It is made as soon as Hallkeep is set up.
+    Starting,
+    /// The signing key does not open, which only whoever runs Hallkeep can put right.
+    KeyClosed,
+}
+
+impl Outage {
+    /// After how many seconds it is worth trying again, where that is known.
+    pub fn retry_after(self) -> Option<u32> {
+        (self == Self::Starting).then_some(3)
+    }
 }

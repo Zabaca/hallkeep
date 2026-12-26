@@ -8,7 +8,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use hallkeep_core::{
-    AppSessionId, CameFrom, CodeOf, ConnectedApp, PersonId, RequestFault, decide_again,
+    AppSessionId, AskedAt, CameFrom, CodeOf, ConnectedApp, PersonId, RequestFault, decide_again,
 };
 use hallkeep_keys::{TokenHash, TokenKind};
 use serde_json::{Value, json};
@@ -30,6 +30,7 @@ pub async fn revoke<S: Storage, P: Pages>(
     headers: HeaderMap,
     sent: Result<RawForm, RawFormRejection>,
 ) -> Result<Response, AppProblem> {
+    let app = app.at(AskedAt::Revocation).from(from);
     let (app, caller, sent) = app.asks_about_a_token(from, &headers, sent).await?;
     let token = sent.get("token").unwrap_or_default();
     let whose = match TokenHash::of_presented(TokenKind::Refresh, token) {
@@ -52,7 +53,7 @@ pub async fn revoke<S: Storage, P: Pages>(
         // Another organization's people are not this app's owner's to know of.
         let theirs = sign_in.filter(|of: &CodeOf| of.organization == caller.owner);
         let wrong = match theirs {
-            Some(of) => wrong.about(of, &caller),
+            Some(of) => wrong.about(of),
             None => wrong,
         };
         return Err(app.wrong(Some(&caller), wrong).await);
@@ -70,6 +71,7 @@ pub async fn introspect<S: Storage, P: Pages>(
     headers: HeaderMap,
     sent: Result<RawForm, RawFormRejection>,
 ) -> Result<Response, AppProblem> {
+    let app = app.at(AskedAt::Introspection).from(from);
     let (app, caller, sent) = app.asks_about_a_token(from, &headers, sent).await?;
     // Anyone can call themselves an app that has none, and could then try out tokens they found.
     if caller.secret.is_none() {

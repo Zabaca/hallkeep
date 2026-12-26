@@ -6,9 +6,10 @@ has no limit that holds for a process, so this measures. Run it beside whatever 
 
     scripts/memory-guard [GiB for one process] [GiB for all together]
 
-It looks each second at every process whose program has `hallkeep` in its path, wherever it was built.
-One runs at a time: a second says so and ends well. `scripts/guarded` starts it for all that cargo runs;
-what it ended is in /tmp/hallkeep-memory-guard.log.
+It looks ten times a second, since one was seen to take 10 GiB in a second, at every process whose
+program has `hallkeep` in its path, wherever it was built. One runs at a time: a second says so and ends
+well. `scripts/guarded` starts it for all that cargo runs; what it ended is in
+/tmp/hallkeep-memory-guard.log.
 """
 
 import ctypes
@@ -75,7 +76,7 @@ def main():
             else:
                 break
             total -= size
-        time.sleep(1)
+        time.sleep(0.1)
 
 
 if __name__ == "__main__":

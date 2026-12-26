@@ -5,6 +5,7 @@
 #![allow(clippy::string_slice, reason = "a test may panic")]
 
 mod ended;
+mod explained;
 mod support;
 
 use std::collections::BTreeMap;
@@ -258,11 +259,13 @@ async fn logged(server: &Server, page: &Page) -> Value {
     entry(server, &number[..9]).await
 }
 
+/// In an organization's log, when it is in one.
 async fn entry(server: &Server, reference: &str) -> Value {
     let entry = server.database.value(format!(
         "SELECT details || jsonb_build_object('kind', kind, 'told', organization_id IS NOT NULL,
             'by', actor_name)
-        FROM audit_log WHERE reference = '{reference}'"
+        FROM audit_log l WHERE reference = '{reference}' AND (organization_id IS NOT NULL OR
+            NOT EXISTS (SELECT FROM audit_log WHERE reference = l.reference AND organization_id IS NOT NULL))"
     ));
     serde_json::from_str(&entry.await).unwrap()
 }
@@ -503,7 +506,7 @@ async fn nobody_is_sent_to_an_address_that_is_not_the_apps() {
         "https://wiki.example.com@other.example.com/callback",
         "//wiki.example.com/callback",
         "https://wiki.example.com/callback/",
-        "https://wiki.example.com/callback?a=b",
+        "https://wiki.example.com/callback?a=hush",
         "https://wiki.example.com:8443/callback",
         "http://wiki.example.com/callback",
         "javascript:alert(1)//",
@@ -529,7 +532,10 @@ async fn nobody_is_sent_to_an_address_that_is_not_the_apps() {
             assert!(!page.body.contains("example.com"), "{}", page.body);
             let said = logged(&server, &page).await;
             assert_eq!(said["why"], "redirect_address");
-            assert_eq!(said["sent"], address);
+            // Only what cannot be somebody's password or token.
+            let kept = address.replace("a=hush", "...");
+            let kept = kept.replace("javascript:alert(1)", "...");
+            assert_eq!(said["sent"], kept.replace("wiki.example.com@", "...@"));
             assert_eq!(said["allowed"], json!([app.redirect]));
             assert_eq!(
                 (&said["told"], &said["app"]["title"]),
@@ -765,10 +771,20 @@ async fn a_code_counts_once_in_time_and_for_its_own_app() {
         (&json!("code_of_another_app"), &me)
     );
     assert_eq!(said["sign_in"], sid(&tokens).await);
-    // Anybody can make one up, so nothing is written of it.
-    assert_eq!(none.json().get("reference"), None);
+    // The app has shown its secret, so whoever looks after it is told. In the name of one without a
+    // secret anybody can make one up, and nothing is written of it.
+    let said = noted(&server, &none).await;
+    assert_eq!(
+        (&said["why"], &said["sent"]),
+        (&json!("code_unknown"), &Value::Null)
+    );
+    let phone = connect(&server, "Phone", false).await;
+    let made_up = RandomToken::new(TokenKind::Code).unwrap();
+    let made_up = phone.exchange(&server, made_up.expose(), &[]).await;
+    assert_eq!(refused(&made_up), grant);
+    assert_eq!(made_up.json().get("reference"), None);
     let unknown = "SELECT count(*) FROM audit_log WHERE details ->> 'why' LIKE '%unknown'";
-    assert_eq!(server.database.value(unknown).await, "0");
+    assert_eq!(server.database.value(unknown).await, "1");
 
     // Late.
     let late = code().await;
@@ -1080,6 +1096,23 @@ async fn access_that_is_lost_while_an_app_asks_is_gone() {
     assert_eq!(refused(&page), (401, "invalid_token".to_owned()));
 }
 
+/// Between the use of the code and the last look at what it rests on. The app and the log say that it is
+/// over, and not that the person may not open the app any more.
+#[tokio::test]
+async fn a_sign_in_that_ends_while_an_app_asks_is_over() {
+    let server = Server::start().await;
+    let (mut browser, _) = server.set_up().await;
+    let app = connect(&server, "Wiki", true).await;
+    let code = app.code(&browser.get(&app.asking(&[])).await);
+    let ends = "CREATE FUNCTION ends() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS
+            $$ BEGIN UPDATE hallkeep.app_sessions SET ended_at = now(); RETURN NULL; END $$;
+        CREATE TRIGGER ends AFTER UPDATE ON auth_codes EXECUTE FUNCTION ends()";
+    server.database.run(ends).await;
+    let page = app.exchange(&server, &code, &[]).await;
+    assert_eq!(refused(&page), (400, "invalid_grant".to_owned()));
+    assert_eq!(noted(&server, &page).await["why"], "code_over");
+}
+
 /// Whoever opens an app in the moment that it is closed reads why it does not open.
 #[tokio::test]
 async fn an_app_that_is_closed_while_someone_opens_it_says_so() {
@@ -1203,6 +1236,10 @@ impl hallkeep_oidc::Pages for NoPages {
     fn signed_out(&self, _: hallkeep_oidc::SignedOut) -> Response {
         StatusCode::IM_A_TEAPOT.into_response()
     }
+
+    fn tried(&self, _: hallkeep_oidc::Trial) -> Response {
+        StatusCode::IM_A_TEAPOT.into_response()
+    }
 }
 
 /// Another server over the same database, which has not read the keys yet.
@@ -1212,7 +1249,7 @@ async fn a_code_is_not_used_up_where_there_are_no_keys() {
     let (mut browser, _) = server.set_up().await;
     let app = connect(&server, "Wiki", true).await;
     let code = app.code(&browser.get(&app.asking(&[])).await);
-    let (_none, keys) = tokio::sync::watch::channel(None);
+    let (_none, keys) = tokio::sync::watch::channel(Err(hallkeep_keys::NoKeys::NotYet));
     let routes = hallkeep_oidc::routes(server.store.clone(), NoPages, keys);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut without_keys = app.caller(&server);
@@ -1221,6 +1258,7 @@ async fn a_code_is_not_used_up_where_there_are_no_keys() {
     let sent = app.exchanges(&code, &[]);
     let page = send(&mut without_keys, "/oauth/token", &sent).await;
     assert_eq!(refused(&page), (503, "temporarily_unavailable".to_owned()));
+    assert!(page.body.contains("still starting"), "{}", page.body);
     app.tokens(&server, &code).await;
 }
 
@@ -2103,7 +2141,7 @@ async fn an_attack_on_an_app_is_in_its_organizations_log_when_the_program_stops(
         "SELECT string_agg(concat_ws(' ', o.name, l.details->>'what', l.details->>'count',
             l.details->'app'->>'title'), ', ')
         FROM audit_log l JOIN organizations o ON o.id = l.organization_id
-        WHERE l.kind = 'tries_refused'";
+        WHERE l.kind = 'tries_refused' AND l.details->>'what' = 'app_secret'";
     let written = server.database.value(written).await;
     assert_eq!(written, format!("northwind-dental app_secret {held} Wiki"));
 }

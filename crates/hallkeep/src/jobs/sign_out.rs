@@ -1,7 +1,7 @@
 //! Telling an app that a sign-in to it has ended (OpenID Connect Back-Channel Logout).
 
 use hallkeep_core::{SignIns, SignedOut};
-use hallkeep_keys::{Binding, TokenType};
+use hallkeep_keys::{Binding, Keys, TokenType};
 use hyper::StatusCode;
 use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime};
@@ -32,14 +32,13 @@ pub async fn tell(with: &With, end: &SignedOut) -> Result<(), NotDone> {
     let installation = installation
         .map_err(NotDone::silence)?
         .ok_or_else(|| NotDone::silence("Hallkeep is not set up yet."))?;
-    let keys = with.keys.borrow().clone();
-    let keys = keys.ok_or_else(|| NotDone::silence("There is no signing key yet."))?;
     let binding = Binding {
         token_type: TokenType::SignedOut,
         issuer: &installation.issuer,
         audience: &told.client_id,
     };
     let now = OffsetDateTime::now_utc();
+    let keys = Keys::now(&with.keys, now).map_err(NotDone::silence)?;
     let token = keys.signer.sign(&binding, &claims(end), now, HOLDS);
     let token = token.map_err(NotDone::silence)?;
     // A signed token has nothing in it that a form writes in another way.
