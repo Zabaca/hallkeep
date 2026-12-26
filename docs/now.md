@@ -18,7 +18,7 @@ Rewritten by the lead at each step. Git wins where they disagree.
 
 **On main since 33:** a failed browser test leaves its evidence (PR 32), and each test copies a ready-made database (PR 33): a test that reads `pg_locks` must name its database, since a table has the same id in each copy.
 
-**Red on main:** containers at 8dcd099, on the arm machine only: `front-check.spec.ts` hung after "Make your passkey", the setup page was asked for twice and no step reached Hallkeep. hk-bmut looks for the cause; the guess is a press before the script is there.
+**Red on main:** containers at 8dcd099, on arm. Cause: the browser lost a part of the setup page, `passkey.js` with it; the button then sent a plain form, with what was typed in the address, and the test waited 20 minutes. PR 35 (`containers-evidence`) has the tests load again and keeps the evidence: merge when green. The program's own fault is mended in `button-without-script` by hk-bmut: without its script a passkey button loses nothing, says why, and nothing typed goes into an address. One reviewer.
 
 **Open question:** the browser test `console.spec.ts:74` hung once for 30 s in CI. hk-r10b-2 looked: the program cannot hold a session's row for more than some seconds (limits of 4 s for a lock, 5 s for an idle transaction; cut requests tried), and Postgres's log of that run shows no lock. What hung is not known. hk-bmut has CI keep the page's snapshot and Postgres say who waits, so that the next time tells.
 
