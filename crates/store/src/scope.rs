@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 use crate::error::{Error, Result};
 use crate::sessions::{not_disabled, still_open};
+use crate::setup::PATIENCE;
 use crate::turns::{Caller, Turn, Turns};
 use crate::{Lane, Store};
 
@@ -505,6 +506,7 @@ impl Store {
         W: Fn(Tx<InOrganization>) -> F,
         F: Future<Output = Result<(Tx<E>, T)>>,
     {
+        self.leave_line();
         let now = Instant::now();
         let mut turn = self
             .turns
@@ -541,8 +543,10 @@ impl Store {
     /// see [`Connections::asked_by`](hallkeep_core::Connections::asked_by). Otherwise one app could keep
     /// a person out of the apps of others.
     ///
-    /// All who use an app wait in that one line, so it is waited in for longer still. Whoever is turned
-    /// away there can lose their sign-in, since the code that the app sent may be used up.
+    /// All who use an app wait in that one line, so it is waited in for longer still. A person's is never
+    /// waited in for longer than the API has for an answer.
+    ///
+    /// A request that keeps its turn has it already in its second step.
     pub(crate) async fn for_person(
         &self,
         person: PersonId,
@@ -550,10 +554,17 @@ impl Store {
     ) -> Result<(Self, Turn)> {
         let (line, wait) = match self.asked_by {
             Some(app) => (app.as_uuid(), self.patience * 4),
-            None => (person.as_uuid(), self.patience * 2),
+            None => (person.as_uuid(), (self.patience * 2).min(PATIENCE)),
         };
-        let turn = self.people.wait(line, Some(browser), Instant::now() + wait);
-        let (mut turn, lane) = (turn.await?, self.own_lane());
+        let mut turn = match self.kept.as_ref().and_then(|kept| kept.take(line)) {
+            Some(turn) => turn,
+            None => {
+                let until = Instant::now() + wait;
+                self.people.wait(line, Some(browser), until).await?
+            }
+        };
+        turn.keep_in(self.kept.as_ref());
+        let lane = self.own_lane();
         turn.begin(&lane);
         Ok((self.over(&lane, self.limits), turn))
     }
@@ -566,6 +577,13 @@ impl Store {
             .await
     }
 
+    /// Before waiting in another line, so that nobody waits for someone who waits.
+    fn leave_line(&self) {
+        if let Some(kept) = &self.kept {
+            kept.give_back();
+        }
+    }
+
     async fn turn(
         &self,
         turns: &Arc<Turns>,
@@ -574,6 +592,7 @@ impl Store {
         lane: &Lane,
         limits: Limits,
     ) -> Result<(Self, Turn)> {
+        self.leave_line();
         let until = Instant::now() + self.patience / 2;
         let mut turn = turns.wait(id, caller, until).await?;
         turn.begin(lane);

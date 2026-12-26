@@ -71,7 +71,11 @@ impl Store {
     {
         let (tell, told) = oneshot::channel();
         if of(self).ask(key, tell) {
-            let store = self.clone();
+            // What it goes on with is not only for the one who came first, and has no turn of theirs.
+            let store = Self {
+                kept: None,
+                ..self.clone()
+            };
             // It goes on for the others when the one who came first has gone away.
             tokio::spawn(async move {
                 while let Some(asked) = of(&store).next() {

@@ -223,6 +223,7 @@ impl Turns {
             number,
             is_change: caller.is_none(),
             works_over: None,
+            kept: None,
         };
         if let Some(wait) = wait {
             let went = timeout_at(until, wait).await;
@@ -265,11 +266,22 @@ impl Turns {
                         number,
                         is_change: true,
                         works_over: None,
+                        kept: None,
                     });
                 }
                 assert!(!there.is_empty());
             }
         }
+    }
+
+    /// Whether someone waits in this line, and has no turn yet.
+    #[cfg(test)]
+    pub fn has_someone_waiting(&self, id: Uuid) -> bool {
+        let lines = self.lines();
+        lines
+            .of
+            .get(&id)
+            .is_some_and(|line| !line.callers.is_empty())
     }
 
     fn lines(&self) -> MutexGuard<'_, Lines> {
@@ -284,9 +296,41 @@ pub(crate) struct Turn {
     number: u64,
     is_change: bool,
     works_over: Option<Lane>,
+    /// Where it goes when this step is done, for the next.
+    kept: Option<Kept>,
+}
+
+/// Where one request keeps its turn between a step and the next, so that it waits for one once. What it
+/// did in the first step would be lost if there were no time left for the second.
+#[derive(Clone, Default)]
+pub(crate) struct Kept(Arc<Mutex<Option<Turn>>>);
+
+impl Kept {
+    /// The turn of the step before, if that was in this line.
+    pub fn take(&self, line: Uuid) -> Option<Turn> {
+        let mut turn = self.put(None).filter(|turn| turn.of == line)?;
+        turn.kept = Some(self.clone());
+        Some(turn)
+    }
+
+    /// Whoever goes to wait in another line leaves this one, so that nobody waits for someone who
+    /// waits.
+    pub fn give_back(&self) {
+        drop(self.put(None));
+    }
+
+    fn put(&self, turn: Option<Turn>) -> Option<Turn> {
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::replace(&mut kept, turn)
+    }
 }
 
 impl Turn {
+    /// It is not given back after this step, but kept there for the next.
+    pub fn keep_in(&mut self, kept: Option<&Kept>) {
+        self.kept = kept.cloned();
+    }
+
     /// The change begins, over one of these connections.
     pub fn begin(&mut self, lane: &Lane) {
         self.works_over = Some(lane.clone());
@@ -302,6 +346,15 @@ impl Turn {
     /// The change has ended, well or not, and its connection is free.
     pub fn done(mut self) {
         self.works_over = None;
+        if let Some(kept) = self.kept.take() {
+            kept.put(Some(self));
+        }
+    }
+
+    /// The same after the last step of a request, whose turn is over even if it was kept until now.
+    pub fn over(mut self) {
+        self.kept = None;
+        self.done();
     }
 }
 
@@ -319,6 +372,7 @@ impl Drop for Turn {
                 number: self.number,
                 is_change: self.is_change,
                 works_over: None,
+                kept: None,
             };
             runtime.spawn(async move {
                 let let_go = async {
@@ -615,11 +669,13 @@ mod tests {
     #[tokio::test]
     async fn a_person_waits_longer_for_their_turn_than_for_a_connection_and_an_app_longest() {
         let fixture = Fixture::create().await;
-        let store = fixture.store.with_patience(Duration::from_secs(4));
+        let page = fixture.store.with_patience(Duration::from_secs(4));
         // No connection is asked for from here on, so the time that passes need not be real.
         tokio::time::pause();
         let person = fixture.a.admin.person;
-        for (store, seconds) in [(store.asked_by(fixture.a.app), 16), (store, 8)] {
+        // The API has 15 seconds for a whole answer.
+        let api = fixture.store.with_patience(Duration::from_secs(10));
+        for (store, seconds) in [(page.asked_by(fixture.a.app), 16), (page, 8), (api, 10)] {
             let one_more = || store.for_person(person, Caller::SignedIn(Uuid::now_v7()));
             let mut others = Vec::new();
             for _ in 0..store.people.at_once {
