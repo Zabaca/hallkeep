@@ -167,14 +167,14 @@ pub enum MailRoute {
 
 /// Whether an invitation still counts. `by` is the role that whoever made it has at this moment, and
 /// None when they may do nothing here any more.
-pub fn still_invites(by: Option<Role>, role: Role, has_groups: bool) -> bool {
-    by.is_some_and(|by| may_invite(by, role, has_groups).is_ok())
+pub fn still_invites(by: Option<Role>, role: Role) -> bool {
+    by.is_some_and(|by| may_invite(by, role).is_ok())
 }
 
-/// Whether someone with the role `by` may invite somebody as `role`, and into groups. The same is asked
-/// when they do it and when it is accepted.
-pub fn may_invite(by: Role, role: Role, has_groups: bool) -> Result<(), NotAllowed> {
-    if !by.may(Permission::ManagePeople) || has_groups && !by.may(Permission::ManageGroups) {
+/// Whether someone with the role `by` may invite somebody as `role`, into any groups: whoever manages
+/// people manages those too. The same is asked when they do it and when it is accepted.
+pub fn may_invite(by: Role, role: Role) -> Result<(), NotAllowed> {
+    if !by.may(Permission::ManagePeople) {
         return Err(NotAllowed::Permission);
     }
     if !by.reaches(role) {
@@ -389,22 +389,21 @@ mod tests {
     fn nobody_invites_above_their_own_role_nor_has_invited_once_theirs_is_less() {
         for by in Role::ALL {
             for role in Role::ALL {
-                for has_groups in [false, true] {
-                    let may = by >= Role::Admin && role <= by;
-                    assert_eq!(
-                        may_invite(by, role, has_groups).is_ok(),
-                        may,
-                        "{by:?} {role:?}"
-                    );
-                    assert_eq!(still_invites(Some(by), role, has_groups), may);
-                }
-                assert!(!still_invites(None, role, false));
+                let may = by >= Role::Admin && role <= by;
+                assert_eq!(may_invite(by, role).is_ok(), may, "{by:?} {role:?}");
+                assert_eq!(still_invites(Some(by), role), may);
+                assert!(!still_invites(None, role));
             }
+            assert_eq!(
+                by.may(Permission::ManagePeople),
+                by.may(Permission::ManageGroups),
+                "an invitation gives groups, so may_invite has to ask about them now"
+            );
         }
         let above = Err(NotAllowed::AboveOwnRole);
-        assert_eq!(may_invite(Role::Admin, Role::Owner, false), above);
+        assert_eq!(may_invite(Role::Admin, Role::Owner), above);
         let not = Err(NotAllowed::Permission);
-        assert_eq!(may_invite(Role::Helper, Role::Member, false), not);
+        assert_eq!(may_invite(Role::Helper, Role::Member), not);
     }
 
     #[test]
@@ -419,6 +418,7 @@ mod tests {
             groups: Vec::new(),
             created_at: OffsetDateTime::UNIX_EPOCH,
             ended_at: None,
+            changed: None,
         };
         let same = MemberChange {
             name: Some("Robin".to_owned()),

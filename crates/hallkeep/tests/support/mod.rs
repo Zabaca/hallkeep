@@ -95,7 +95,7 @@ impl Server {
     }
 
     pub async fn start_with(mail: Option<u16>) -> Self {
-        let database = TestDatabase::create().await;
+        let database = TestDatabase::ready().await;
         let mut server = Self {
             store: Store::open(&database.url()).await.unwrap(),
             database,

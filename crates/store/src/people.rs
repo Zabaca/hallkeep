@@ -1,9 +1,9 @@
 //! People as their organization knows them, which is by their memberships, and whoever is asking.
 
 use hallkeep_core::{
-    Acting, Actor, Event, GroupId, Invitation, InvitationId, Listed, Member, MemberFilter,
-    MembershipId, Mention, Named, NewLink, OrganizationId, Page, PersonId, Role, Thing, Through,
-    Whoami,
+    Acting, Actor, Event, GroupId, Invitation, InvitationId, Listed, Member, MemberChanged,
+    MemberFilter, MembershipId, Mention, Named, NewLink, OrganizationId, Page, PersonId, Role,
+    Thing, Through, Whoami,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -15,6 +15,7 @@ use crate::Store;
 use crate::access::role;
 use crate::error::{Error, Result, Taken};
 use crate::invitations::To;
+use crate::keys::made_by;
 use crate::manage::{listed, mention, missing, rows_of};
 use crate::scope::{AsPerson, InOrganization, System, Tx};
 use crate::sessions::hold;
@@ -25,7 +26,14 @@ macro_rules! select_members {
     ($rest:literal) => {
         concat!(
             "SELECT m.id, m.name::text, m.address::text, m.external_id, m.version, m.created_at,
-                m.ended_at, ARRAY(
+                m.ended_at, m.changed_at, m.changed_by_membership AS made_by_membership,
+                m.changed_by_agent AS made_by_agent,
+                coalesce(
+                    (SELECT w.name::text FROM memberships w
+                        WHERE w.organization_id = m.organization_id AND w.id = m.changed_by_membership),
+                    (SELECT w.name::text FROM agents w
+                        WHERE w.organization_id = m.organization_id AND w.id = m.changed_by_agent)
+                ) AS made_by_name, ARRAY(
                     SELECT r.key::text FROM membership_roles h
                     JOIN roles r ON r.organization_id = h.organization_id AND r.id = h.role_id
                     WHERE h.organization_id = m.organization_id AND h.membership_id = m.id
@@ -63,6 +71,13 @@ fn read(row: &PgRow) -> Result<Member> {
         groups: groups.into_iter().map(group).collect(),
         created_at: row.try_get("created_at")?,
         ended_at: row.try_get("ended_at")?,
+        changed: match row.try_get("changed_at")? {
+            Some(at) => Some(MemberChanged {
+                at,
+                by: made_by(row)?,
+            }),
+            None => None,
+        },
     })
 }
 

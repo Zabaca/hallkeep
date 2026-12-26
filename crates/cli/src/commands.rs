@@ -487,7 +487,7 @@ pub enum PersonCommand {
     },
     /// Give a person a role inside Hallkeep, up to your own.
     GiveRole {
-        /// Their email address or id
+        /// Their email address or id. To make an owner, the id
         person: String,
         /// owner, admin, helper, auditor or member
         role: String,

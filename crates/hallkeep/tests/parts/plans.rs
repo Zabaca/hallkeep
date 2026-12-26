@@ -383,6 +383,65 @@ async fn an_admin_makes_no_owner_by_an_address_in_a_file() {
     assert_eq!(said.problem(), "role_above_own");
 }
 
+/// Refusal R19: whoever comes back begins with nothing, also when a file still names them as an owner. An
+/// admin alone can bring them back.
+#[tokio::test]
+async fn whoever_came_back_is_made_no_owner_by_a_file() {
+    let api = Api::start().await;
+    let over = || json!({ "takes_over": "main" });
+    let (owner, admin) = (api.owner().await, api.admin(&api.fixture.a).await);
+    let (a, bo) = (&api.fixture.a, &api.fixture.a.member);
+    // Or Bo would be the last who can sign in.
+    api.make_owner(a, &a.admin.membership).await;
+    let has = "[roles]\nowner = [";
+    let file = api.exported(&owner).await;
+    let file = file.replace(has, &format!("{has}\"{}\", ", bo.membership));
+    let person = format!("{HERE}/people/{}", bo.membership);
+    let owns = async || {
+        let shown = api.get(&person, &owner).await.good();
+        shown["roles"].to_string().contains("owner")
+    };
+    let earlier = api.plan("a.toml", &file, over(), &owner).await.good();
+    api.have("a.toml", &file, over(), &owner).await;
+    assert!(owns().await);
+
+    // An owner lets them go, and an admin invites them again, as a member.
+    api.delete(&person, &owner).await.good();
+    let invite = json!({ "address": "member@example.com", "send": false });
+    let invitations = format!("{HERE}/invitations");
+    let invited = api.post(&invitations, invite, &admin).await.good();
+    let link = invited["link"].as_str().unwrap().to_owned();
+    let link = link.rsplit('/').next().unwrap();
+    let link = RandomToken::presented(TokenKind::Invitation, link).unwrap();
+    let link = *link.hash().as_bytes();
+    let (store, now) = (&api.fixture.store, OffsetDateTime::now_utc());
+    let session = store.start_session(bo.person, SignedInBy::Passkey, [9; 32], now);
+    let session = session.await.unwrap().unwrap();
+    let by = hallkeep_core::decide_fully_signed_in(store, bo.person, session, now).await;
+    let by = by.unwrap().unwrap();
+    let joined = hallkeep_core::Invitations::join(store, link, &by, None, now).await;
+    assert_eq!(joined, Ok(hallkeep_core::Accepted::Joined));
+
+    let said = api.plan("a.toml", &file, json!({}), &owner).await;
+    assert_eq!(said.problem(), "file_wrong");
+    let faults = said.json()["faults"].clone();
+    assert_eq!(faults[0]["code"], "owner_came_back", "{faults}");
+    let by_hand = format!("people/{}/roles", bo.membership);
+    assert!(faults[0]["fix"].as_str().unwrap().contains(&by_hand));
+    assert_ne!(api.apply(&earlier, &owner).await.status, 200);
+    assert!(!owns().await);
+
+    // Once an owner has said it by hand, the file fits again.
+    api.post(
+        &format!("{HERE}/{by_hand}"),
+        json!({ "role": "owner" }),
+        &owner,
+    )
+    .await
+    .good();
+    api.plan("a.toml", &file, json!({}), &owner).await.good();
+}
+
 /// What no file sets is not lost in silence: an exported file names it, with the mail server when there
 /// is one, and nothing of that server.
 #[tokio::test]

@@ -90,7 +90,7 @@ impl Invitations for Store {
                 let found = tx.invitation(InvitationId::from_uuid(id), now).await;
                 return Ok((tx, before(found)?));
             }
-            may_invite(own.role(), new.role, !new.groups.is_empty())?;
+            may_invite(own.role(), new.role)?;
             let mut groups = Vec::with_capacity(new.groups.len());
             for group in &new.groups {
                 groups.push(tx.group(group).await?.id);
@@ -118,7 +118,7 @@ impl Invitations for Store {
     ) -> Result<Invitation> {
         self.take_away(by, Permission::ManagePeople, |mut tx, own| async move {
             let was = tx.invitation(id, now).await?;
-            may_invite(own.role(), was.role, !was.groups.is_empty())?;
+            may_invite(own.role(), was.role)?;
             tx.end_one(by, &was, now).await?;
             let groups: Vec<_> = was.groups.iter().map(|group| group.id).collect();
             let to = To {
@@ -173,14 +173,22 @@ impl Invitations for Store {
             if changes.is_empty() {
                 return Ok((tx, was));
             }
+            let (person, agent) = match by.actor() {
+                Actor::Person(id) => (Some(id.as_uuid()), None),
+                Actor::Agent(id) => (None, Some(id.as_uuid())),
+                Actor::Operator | Actor::System => (None, None),
+            };
             sqlx::query(
-                "UPDATE memberships SET name = $3, address = $4, version = version + 1
+                "UPDATE memberships SET name = $3, address = $4, version = version + 1,
+                    changed_at = clock_timestamp(), changed_by_membership = $5, changed_by_agent = $6
                 WHERE organization_id = $1 AND id = $2",
             )
             .bind(tx.organization())
             .bind(id.as_uuid())
             .bind(&becomes.name)
             .bind(&becomes.address)
+            .bind(person)
+            .bind(agent)
             .execute(tx.connection())
             .await?;
             let member = Named {
@@ -657,7 +665,7 @@ impl Tx<InOrganization> {
             }
         };
         let by = of_maker.role_for(one.created_at);
-        if !still_invites(by, one.role, !one.groups.is_empty()) {
+        if !still_invites(by, one.role) {
             one.state = InvitationState::Suspended;
         }
         Ok(one)
@@ -997,9 +1005,7 @@ impl Tx<InOrganization> {
         let row = sqlx::query(
             "SELECT i.id, i.address::text, i.name::text, r.key::text AS role, i.by_mail,
                 i.letter_id, i.created_at, i.expires_at, i.made_by_membership, i.made_by_agent,
-                i.made_with, EXISTS (SELECT FROM invitation_groups n
-                    WHERE n.organization_id = i.organization_id AND n.invitation_id = i.id)
-                    AS has_groups
+                i.made_with
             FROM invitations i
             JOIN roles r ON r.organization_id = i.organization_id AND r.id = i.role_id
             WHERE i.organization_id = $1 AND i.token_hash = $2 AND i.used_at IS NULL
@@ -1025,7 +1031,7 @@ impl Tx<InOrganization> {
         };
         let by = self.stands(MadeBy::of(&row)?).await?;
         let by = by.role_for(used.created_at);
-        let found = if still_invites(by, used.role, row.try_get("has_groups")?) {
+        let found = if still_invites(by, used.role) {
             Some((used, row.try_get("expires_at")?))
         } else {
             None
@@ -1268,7 +1274,8 @@ impl Tx<Joining> {
         let (organization, person) = self.both();
         sqlx::query(
             "UPDATE memberships SET ended_at = NULL, external_id = NULL, name = $4, address = $5,
-                version = version + 1
+                version = version + 1, changed_at = NULL, changed_by_membership = NULL,
+                changed_by_agent = NULL
             WHERE organization_id = $1 AND person_id = $2 AND id = $3",
         )
         .bind(organization)
@@ -2044,7 +2051,7 @@ mod tests {
         assert_eq!(is.ended_at, None);
         assert_eq!(is.roles, BTreeSet::from([Role::Helper]));
         assert_eq!((is.groups, is.external_id), (vec![], None));
-        assert_eq!(is.address, "back@example.com");
+        assert_eq!((&*is.address, is.changed), ("back@example.com", None));
         assert_eq!(fixture.database.value(&*subject).await, known_as);
         let access = "SELECT count(*) FROM access WHERE membership_id = ";
         let access = format!("{access}'{}'", robin.membership);
@@ -2352,7 +2359,8 @@ mod tests {
                 last = sent.unwrap().id;
             }
         }
-        // So none of them is sent another time.
+        // So none of them is sent another time. A slow machine can be past the first time by now.
+        let start = now() + Duration::seconds(5);
         let waiting = letters(store, start).await;
         assert_eq!(waiting.len(), 1);
         for job in waiting {
@@ -2372,6 +2380,7 @@ mod tests {
             .await;
         }
         let none = store.with_letters_a_day(0);
+        let start = now() + Duration::seconds(5);
         let waiting = letters(&none, start).await;
         assert!(!waiting.is_empty());
         for job in waiting {
@@ -2382,6 +2391,7 @@ mod tests {
         let other = mailed("kim@example.com", 20, MailRoute::Installation);
         invite(store, &by, &other).await;
         let full = store.with_letters_a_day(6);
+        let start = now() + Duration::seconds(5);
         let waiting = letters(&full, start).await;
         let job = waiting.into_iter().find(|job| job.work == Work::SendMail);
         let job = job.unwrap();

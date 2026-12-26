@@ -46,7 +46,8 @@ proxy_key = { variable = "STATUS_PROXY_KEY" }
 
 - **What the file does not say stays as it is.** A group without `members` keeps those it has. A list that is there is the whole list.
 - **People are named and not added.** They are in the organization already, and a file names them by their address. Where two people have one address, use the id from `hallkeep person list`. When an admin changes somebody's address, change it in the files too: the next plan refuses the old one as `person_not_found`.
-- **A new owner is named by their id**, not by their address (`owner_by_address`). An admin can change with which address somebody is shown, and may not make an owner. For whoever is an owner already the address will do, since only an owner changes that one.
+- **A new owner is named by their id**, not by their address (`owner_by_address`). An admin can change with which address somebody is shown, and may not make an owner. `hallkeep person show` says who changed the name or the address of somebody last. For whoever is an owner already the address will do, since only an owner changes that one. An admin can still give the same address to somebody else, and then the file is refused (`several_people`) until it has the id.
+- **Whoever left and came back is made an owner by hand**, once, with `hallkeep person give-role` (`owner_came_back`). Coming back brings nothing back of what they had, and an admin alone can invite them. After that the file fits again.
 - **There is no word for everyone.** Access is given to groups and people. For everyone, make a group with all of them, such as `[groups.everyone]`, and add whoever joins.
 - **A new name for something** is `renamed_from = "its old name"`. Without it, a new name is a new thing, and the old one stays without its file.
 
@@ -54,7 +55,7 @@ For an editor that knows JSON Schema, put this first in the file: `#:schema http
 
 ## Removing
 
-Taking something out of the file removes nothing by itself. Every plan of the file lists it under "Not done without --allow-remove" for as long as it is there, whether or not you applied one in between. To remove it, plan with `--allow-remove`, now or in a month: that removes what this file set before and does not name now, and whatever is in one of its lists there and not here. It never removes something that no file set. Whoever moves or removes many people at once needs several plans: one takes away at most 1000 grants and places in groups (see "What a plan is worth").
+Taking something out of the file removes nothing by itself. Every plan of the file lists it under "Not done without --allow-remove" for as long as it is there, whether or not you applied one in between. To remove it, plan with `--allow-remove`, now or in a month: that removes what this file set before and does not name now, and whatever is in one of its lists there and not here. It never removes something that no file set. A group that goes is also taken out of the invitations that are still open, and the plan does not say so: `hallkeep invitation list --state open` shows them. Whoever moves or removes many people at once needs several plans: one takes away at most 1000 grants and places in groups (see "What a plan is worth").
 
 To keep it without the file, plan with `--let-go` and apply that: it stays as it is, and no file sets it from then on. The rules, the roles inside Hallkeep, the organization and the access to an app of another organization cannot be removed, so leaving them out always lets go of them.
 

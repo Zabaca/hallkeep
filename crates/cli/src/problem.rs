@@ -344,6 +344,7 @@ fn command_for(request: &str) -> Option<String> {
         ("GET", ["apps"]) => "hallkeep app list".to_owned(),
         ("GET", ["access"]) => "hallkeep access list".to_owned(),
         ("GET", ["people", person]) => format!("hallkeep person show {person}"),
+        ("POST", ["people", person, "roles"]) => format!("hallkeep person give-role {person}"),
         ("DELETE", ["people", "{person}"]) => "hallkeep person end PERSON".to_owned(),
         ("PATCH", ["apps", app]) => format!("hallkeep app change {app}"),
         ("GET", ["rules"]) => "hallkeep rules show".to_owned(),
@@ -399,6 +400,10 @@ mod tests {
             (
                 "Pass it on with \"send\": false, or send \"login\": null and \"password\".",
                 "Pass it on with \"--by-hand\", or send --login \"\" and \"--password-file\".",
+            ),
+            (
+                "Use \"POST /api/v1/organizations/northwind/people/0193/roles\" and the role owner.",
+                "Use \"hallkeep person give-role 0193\" and the role owner.",
             ),
             (
                 "Use \"POST /api/v1/organizations/northwind/invitations/0193/send-again\".",

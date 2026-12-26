@@ -829,6 +829,30 @@ fn an_address_makes_no_owner() {
     assert!(plan(&is, &wanted(text)).tells.is_empty());
 }
 
+/// Refusal: an admin can bring back an owner who left, with the id from before, and a file that names it
+/// was never told. Any way to name them is refused, until somebody made them an owner by hand.
+#[test]
+fn whoever_came_back_is_made_no_owner() {
+    let mut was = small();
+    let bo = person_id("bo");
+    let there = was.people.get_mut(&bo).unwrap();
+    there.came_back = Some(NOW);
+    let text = format!("[roles]\nadmin = [\"{bo}\"]\nowner = [\"ada@example.com\", \"{bo}\"]");
+    let by_address = text.replace(&format!("\", \"{bo}\""), "\", \"bo@example.com\"");
+    for text in [&text, &by_address] {
+        let why = Misfit::OwnerCameBack(bo, "BO".into(), NOW);
+        assert_eq!(
+            faults(&was, &wanted(text)),
+            [(3, "roles.owner".into(), why)],
+            "{text}"
+        );
+    }
+    let there = was.people.get_mut(&bo).unwrap();
+    there.roles.insert(Role::Owner);
+    let tells = plan(&was, &wanted(&text)).tells;
+    assert_eq!(lines(&tells.changes), ["Add Role roles.admin: bo"]);
+}
+
 /// Of several groups, the one that has the outside id is named.
 #[test]
 fn the_group_with_the_outside_id_is_named() {
@@ -1119,6 +1143,7 @@ fn many_people_are_counted() {
             name: format!("P{number}"),
             address: format!("p{number}@example.com"),
             roles: BTreeSet::new(),
+            came_back: None,
         };
         was.people.insert(MembershipId::new(), person);
     }

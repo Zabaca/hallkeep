@@ -1510,7 +1510,7 @@ export interface components {
          * @description Every code there is. A code never changes, so programs decide by it and not by the words.
          * @enum {string}
          */
-        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy";
+        Code: "not_signed_in" | "key_malformed" | "key_unknown" | "key_ended" | "key_expired" | "key_maker_gone" | "sign_in_missing" | "sign_in_method_missing" | "second_step_missing" | "person_disabled" | "request_from_elsewhere" | "not_permitted" | "role_above_own" | "last_owner" | "too_many_requests" | "route_not_found" | "method_not_allowed" | "organization_not_found" | "person_not_found" | "group_not_found" | "app_not_found" | "access_not_found" | "key_not_found" | "invitation_not_found" | "role_not_found" | "offer_not_found" | "plan_not_found" | "agent_not_found" | "approval_not_found" | "sign_in_not_found" | "content_type_wrong" | "body_too_long" | "body_unreadable" | "request_wrong" | "field_unknown" | "field_missing" | "field_twice" | "value_wrong" | "header_not_taken" | "too_much_to_read" | "name_taken" | "already_in_group" | "not_in_group" | "already_has_access" | "app_is_public" | "agent_needs_role" | "agent_has_another_role" | "outlives_own_key" | "too_many_keys" | "version_old" | "removed_meanwhile" | "idempotency_key_reused" | "made_and_removed" | "not_set_up" | "took_too_long" | "database_unavailable" | "database_busy" | "database_interrupted" | "failed" | "already_member" | "already_invited" | "invitation_accepted" | "too_many_invitations" | "too_many_letters" | "no_mail_server" | "no_own_mail_server" | "password_needed_again" | "external_id_taken" | "already_has_role" | "role_not_held" | "too_many_exports" | "log_shortened_by_owner" | "rules_nobody_meets" | "rules_unreadable" | "rules_shut_out_maker" | "rules_shut_out_owners" | "rules_first" | "nobody_to_offer" | "already_offered" | "offer_refused_lately" | "too_many_offers" | "already_open" | "not_open_here" | "opening_not_found" | "several_apps" | "front_check_not_found" | "front_check_exists" | "host_taken" | "too_many_app_roles" | "file_wrong" | "file_too_long" | "file_not_toml" | "setting_unknown" | "setting_missing" | "named_twice" | "secret_in_file" | "secret_not_sent" | "other_organization" | "several_people" | "owner_by_address" | "owner_came_back" | "group_goes" | "set_by_another_file" | "nothing_to_rename" | "never_changes" | "plan_applied" | "plan_outdated" | "plan_too_long" | "plan_too_large" | "plans_busy";
         /** @description What a plan means for the people who can open an app. */
         EffectShown: {
             /**
@@ -2329,6 +2329,7 @@ export interface components {
              * @example robin@example.com
              */
             address: string;
+            changed: components["schemas"]["PersonLastChanged"] | null;
             /**
              * Format: date-time
              * @description When they left. Null while they belong here.
@@ -2368,6 +2369,15 @@ export interface components {
         PersonChanged: components["schemas"]["Person"] & {
             /** @description What else to know. Often there is nothing. */
             notes: components["schemas"]["Note"][];
+        };
+        /** @description When what somebody is called or shown with was changed last, and by whom. */
+        PersonLastChanged: {
+            /**
+             * Format: date-time
+             * @example 2027-01-10T09:30:00Z
+             */
+            at: string;
+            by: components["schemas"]["Actor"];
         };
         /** @description Part of a list. */
         PersonList: {
@@ -2906,6 +2916,7 @@ export interface components {
          *     | `other_organization` | 422 | The file is for another organization |
          *     | `several_people` | 422 | Several people have this address |
          *     | `owner_by_address` | 422 | A new owner has to be named by their id |
+         *     | `owner_came_back` | 422 | Whoever came back is made an owner by hand |
          *     | `group_goes` | 422 | The plan removes the group |
          *     | `set_by_another_file` | 409 | Another file sets this |
          *     | `nothing_to_rename` | 422 | There is nothing with the name before |
@@ -5451,6 +5462,14 @@ export interface operations {
                      *       "items": [
                      *         {
                      *           "address": "robin@example.com",
+                     *           "changed": {
+                     *             "at": "2027-01-10T09:30:00Z",
+                     *             "by": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "kind": "agent",
+                     *               "name": "deploy-agent"
+                     *             }
+                     *           },
                      *           "ended_at": null,
                      *           "external_id": "e-1042",
                      *           "groups": [
@@ -5510,6 +5529,14 @@ export interface operations {
                     /**
                      * @example {
                      *       "address": "robin@example.com",
+                     *       "changed": {
+                     *         "at": "2027-01-10T09:30:00Z",
+                     *         "by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         }
+                     *       },
                      *       "ended_at": null,
                      *       "external_id": "e-1042",
                      *       "groups": [
@@ -5559,6 +5586,14 @@ export interface operations {
                     /**
                      * @example {
                      *       "address": "robin@example.com",
+                     *       "changed": {
+                     *         "at": "2027-01-10T09:30:00Z",
+                     *         "by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         }
+                     *       },
                      *       "ended_at": null,
                      *       "external_id": "e-1042",
                      *       "groups": [
@@ -6592,6 +6627,14 @@ export interface operations {
                      *       "items": [
                      *         {
                      *           "address": "robin@example.com",
+                     *           "changed": {
+                     *             "at": "2027-01-10T09:30:00Z",
+                     *             "by": {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "kind": "agent",
+                     *               "name": "deploy-agent"
+                     *             }
+                     *           },
                      *           "ended_at": null,
                      *           "external_id": "e-1042",
                      *           "groups": [
@@ -6647,6 +6690,14 @@ export interface operations {
                     /**
                      * @example {
                      *       "address": "robin@example.com",
+                     *       "changed": {
+                     *         "at": "2027-01-10T09:30:00Z",
+                     *         "by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         }
+                     *       },
                      *       "ended_at": null,
                      *       "external_id": "e-1042",
                      *       "groups": [
@@ -6694,6 +6745,14 @@ export interface operations {
                     /**
                      * @example {
                      *       "address": "robin@example.com",
+                     *       "changed": {
+                     *         "at": "2027-01-10T09:30:00Z",
+                     *         "by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         }
+                     *       },
                      *       "ended_at": null,
                      *       "external_id": "e-1042",
                      *       "groups": [
@@ -6771,6 +6830,14 @@ export interface operations {
                     /**
                      * @example {
                      *       "address": "robin@example.com",
+                     *       "changed": {
+                     *         "at": "2027-01-10T09:30:00Z",
+                     *         "by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         }
+                     *       },
                      *       "ended_at": null,
                      *       "external_id": "e-1042",
                      *       "groups": [
@@ -6915,6 +6982,14 @@ export interface operations {
                     /**
                      * @example {
                      *       "address": "robin@example.com",
+                     *       "changed": {
+                     *         "at": "2027-01-10T09:30:00Z",
+                     *         "by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         }
+                     *       },
                      *       "ended_at": null,
                      *       "external_id": "e-1042",
                      *       "groups": [
@@ -6964,6 +7039,14 @@ export interface operations {
                     /**
                      * @example {
                      *       "address": "robin@example.com",
+                     *       "changed": {
+                     *         "at": "2027-01-10T09:30:00Z",
+                     *         "by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "kind": "agent",
+                     *           "name": "deploy-agent"
+                     *         }
+                     *       },
                      *       "ended_at": null,
                      *       "external_id": "e-1042",
                      *       "groups": [

@@ -22,6 +22,7 @@ pub fn nothing() -> Setup {
             name: name.to_uppercase(),
             address: format!("{name}@example.com"),
             roles,
+            came_back: None,
         };
         (person_id(name), person)
     });

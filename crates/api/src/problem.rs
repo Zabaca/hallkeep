@@ -167,6 +167,7 @@ codes! {
     OtherOrganization "other_organization" UNPROCESSABLE_ENTITY "The file is for another organization",
     SeveralPeople "several_people" UNPROCESSABLE_ENTITY "Several people have this address",
     OwnerByAddress "owner_by_address" UNPROCESSABLE_ENTITY "A new owner has to be named by their id",
+    OwnerCameBack "owner_came_back" UNPROCESSABLE_ENTITY "Whoever came back is made an owner by hand",
     GroupGoes "group_goes" UNPROCESSABLE_ENTITY "The plan removes the group",
     SetByAnotherFile "set_by_another_file" CONFLICT "Another file sets this",
     NothingToRename "nothing_to_rename" UNPROCESSABLE_ENTITY "There is nothing with the name before",

@@ -444,6 +444,19 @@ pub(crate) async fn person_id(server: &Server, sent: &str) -> Result<String, Pro
     }
 }
 
+/// An admin may not make an owner, and can change with which address and name somebody is shown.
+fn owner_by_address(address: &str) -> Problem {
+    let address = crate::shown::clean(address.trim());
+    Problem::new(
+        Exit::Refused,
+        "owner_by_address",
+        "An owner is made by their id, because an admin can change with which address somebody is shown. Nothing was done.",
+        format!(
+            "Look at \"hallkeep person show {address}\": it says who has the address now, and who changed their name or address last. If that is who you mean, give the id from there."
+        ),
+    )
+}
+
 async fn holder(
     server: &Server,
     group: Option<&String>,
@@ -821,6 +834,9 @@ async fn person(server: &Server, command: &PersonCommand) -> Done {
             ))
         }
         PersonCommand::GiveRole { person, role } => {
+            if role.trim().eq_ignore_ascii_case("owner") && person.contains('@') {
+                return Err(owner_by_address(person));
+            }
             let id = person_id(server, person).await?;
             let ask = Ask::post(&["people", &id, "roles"], json!({ "role": role }));
             Ok(Said::new(server.ask(ask).await?, with_roles))
@@ -848,6 +864,11 @@ async fn person(server: &Server, command: &PersonCommand) -> Done {
                 let left = time(person, "/ended_at");
                 if !left.is_empty() {
                     about.push(("Left", left));
+                }
+                let changed = time(person, "/changed/at");
+                if !changed.is_empty() {
+                    let by = whoever(person, "/changed/by");
+                    about.push(("Last changed", format!("{changed}, {by}")));
                 }
                 format!("{}\n{}", text(person, "/name"), pairs(&about))
             }))
@@ -898,13 +919,18 @@ async fn key<M: Args>(server: &Server, command: &KeyCommand<M>) -> Done {
     }
 }
 
-/// Who made a key. Whoever did it at the machine itself has no name.
+/// Who made a key.
 fn maker(key: &Value) -> String {
-    let kind = text(key, "/made_by/kind");
+    whoever(key, "/made_by")
+}
+
+/// Who did something. Whoever did it at the machine itself has no name.
+fn whoever(of: &Value, at: &str) -> String {
+    let kind = text(of, &format!("{at}/kind"));
     if kind == "operator" {
         return "at the machine".to_owned();
     }
-    format!("{kind} {}", text(key, "/made_by/name"))
+    format!("{kind} {}", text(of, &format!("{at}/name")))
 }
 
 async fn create_key<M: Args>(server: &Server, new: &KeyToCreate<M>) -> Done {

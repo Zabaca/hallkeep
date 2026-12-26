@@ -14,7 +14,7 @@ use crate::description::Shape;
 use crate::fields::{text, wrong};
 use crate::problem::Problem;
 use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, page, search};
-use crate::shown::{List, RoleShown, Short};
+use crate::shown::{ActorShown, List, RoleShown, Short};
 
 pub fn routes<S: Storage>() -> Vec<Route<S>> {
     vec![
@@ -94,6 +94,19 @@ pub struct Person {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, required = true, format = DateTime, example = json!(null))]
     ended_at: Option<OffsetDateTime>,
+    /// The last change of the name or the address, and who made it. Null while they are as they were when
+    /// the person joined. An address says who somebody is only as far as you trust whoever wrote it.
+    #[schema(required = true)]
+    changed: Option<PersonLastChanged>,
+}
+
+/// When what somebody is called or shown with was changed last, and by whom.
+#[derive(Serialize, ToSchema)]
+pub struct PersonLastChanged {
+    #[serde(with = "time::serde::rfc3339")]
+    #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
+    at: OffsetDateTime,
+    by: ActorShown,
 }
 
 impl From<Member> for Person {
@@ -111,6 +124,10 @@ impl From<Member> for Person {
                 .collect(),
             joined_at: member.created_at,
             ended_at: member.ended_at,
+            changed: member.changed.map(|changed| PersonLastChanged {
+                at: changed.at,
+                by: changed.by.into(),
+            }),
         }
     }
 }

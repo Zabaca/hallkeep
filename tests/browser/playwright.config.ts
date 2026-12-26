@@ -14,5 +14,10 @@ export default defineConfig({
   forbidOnly: ci,
   retries: 0,
   reporter: ci ? [["list"], ["github"]] : "list",
-  use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } },
+  use: {
+    ...devices["Desktop Chrome"],
+    viewport: { width: 1440, height: 900 },
+    // What the page showed and asked for, step by step.
+    trace: ci ? "retain-on-failure" : "off",
+  },
 });

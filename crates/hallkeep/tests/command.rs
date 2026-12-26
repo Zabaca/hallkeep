@@ -1050,6 +1050,19 @@ async fn an_organization_is_looked_after_with_the_command_alone() {
         .types("person give-role robin@example.com auditor")
         .bad(6, "already_has_role");
     good("person take-role robin@example.com auditor");
+    // Not even for one who is an owner already: whom an address names is an admin's to change.
+    for role in ["owner", "Owner"] {
+        let said = owner
+            .types(&format!("person give-role robin@example.com {role}"))
+            .bad(7, "owner_by_address");
+        has(&said, &["hallkeep person show robin@example.com", "the id"]);
+    }
+    let id = owner.types("person show robin@example.com --json").json();
+    let id = id["id"].as_str().unwrap().to_owned();
+    owner
+        .types(&format!("person give-role {id} owner"))
+        .bad(6, "already_has_role");
+    assert!(!good("person show robin@example.com").contains("Last changed"));
     owner
         .types("person take-role robin@example.com owner")
         .bad(6, "last_owner");
@@ -1290,6 +1303,12 @@ async fn somebody_is_invited_and_let_go_with_the_command() {
         .good();
     assert!(said.contains("version 2"), "{said}");
     assert!(said.contains("see no address of them until then"), "{said}");
+    let shown = owner.types("person show samira@example.com").good();
+    let line = shown.lines().find(|line| line.contains("Last changed"));
+    assert!(
+        line.is_some_and(|line| line.contains(", agent ")),
+        "{shown}"
+    );
     let said = owner
         .types("person change samira@example.com --address samira")
         .bad(7, "request_wrong");

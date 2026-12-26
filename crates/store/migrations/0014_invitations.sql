@@ -30,6 +30,18 @@ CREATE INDEX invitations_made ON invitations (organization_id, created_at);
 -- organization showed of them is here once the operator vouched for it.
 ALTER TABLE person_emails ADD COLUMN given boolean NOT NULL DEFAULT true;
 
+-- The last change of the name or the address of somebody here, and who made it. Null while they are as
+-- they were when the person joined.
+ALTER TABLE memberships
+    ADD COLUMN changed_at timestamptz,
+    ADD COLUMN changed_by_membership uuid,
+    ADD COLUMN changed_by_agent uuid,
+    ADD CHECK (num_nonnulls(changed_by_membership, changed_by_agent) <= 1),
+    ADD CHECK (changed_at IS NOT NULL OR num_nonnulls(changed_by_membership, changed_by_agent) = 0),
+    ADD FOREIGN KEY (organization_id, changed_by_membership)
+        REFERENCES memberships (organization_id, id),
+    ADD FOREIGN KEY (organization_id, changed_by_agent) REFERENCES agents (organization_id, id);
+
 -- An invitation goes three weeks after its time is over, before the job does that says what came of its
 -- letter. The audit log keeps who was invited by whom.
 CREATE POLICY upkeep_reads ON invitations FOR SELECT USING (

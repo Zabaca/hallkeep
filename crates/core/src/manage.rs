@@ -75,6 +75,15 @@ pub struct Member {
     pub groups: Vec<Mention<GroupId>>,
     pub created_at: OffsetDateTime,
     pub ended_at: Option<OffsetDateTime>,
+    /// None while the name and the address are as they were when the person joined.
+    pub changed: Option<MemberChanged>,
+}
+
+/// The last change of what somebody is called or shown with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberChanged {
+    pub at: OffsetDateTime,
+    pub by: Maker,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

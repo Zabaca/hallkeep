@@ -20,7 +20,8 @@ use crate::organization::known_by_id;
 use crate::scope::{InOrganization, Tx};
 
 /// The people whose membership has not ended.
-const PEOPLE: &str = "SELECT m.id, m.name::text, m.address::text, coalesce(h.roles, '{}') AS roles
+const PEOPLE: &str = "SELECT m.id, m.name::text, m.address::text, m.last_ended_at,
+        coalesce(h.roles, '{}') AS roles
     FROM memberships m LEFT JOIN (
         SELECT h.membership_id, array_agg(r.key::text) AS roles
         FROM membership_roles h
@@ -228,6 +229,7 @@ fn person(row: &PgRow) -> Result<(MembershipId, PersonThere)> {
             .iter()
             .map(|name| role(name))
             .collect::<Result<_, _>>()?,
+        came_back: row.try_get("last_ended_at")?,
     };
     Ok((MembershipId::from_uuid(row.try_get("id")?), person))
 }

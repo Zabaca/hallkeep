@@ -3315,6 +3315,17 @@ async fn a_person_is_changed_by_their_version_and_taken_out() {
     let changed = api.patch(&member, change.clone(), &agent).await;
     assert_eq!(changed.header("etag"), "\"2\"");
     assert_eq!(changed.good()["name"], "Robin Vega");
+    // Whoever looks at them is told whose word the name and the address are.
+    let shown = api.get(&member, &agent).await.good();
+    assert_eq!(is.json()["changed"], Value::Null);
+    assert_eq!(shown["changed"]["by"]["kind"], "agent");
+    assert!(shown["changed"]["by"]["name"].is_string() && shown["changed"]["at"].is_string());
+    let by_person = api.console(a.admin.person).await;
+    api.patch(&member, json!({ "name": "Robin" }), &by_person)
+        .await
+        .good();
+    let shown = api.get(&member, &agent).await.good();
+    assert_eq!(shown["changed"]["by"]["id"], a.admin.membership.to_string());
     let old = api.request(&Method::PATCH, &member, &agent);
     let old = old.header("if-match", "\"1\"").json(&change);
     assert_eq!(api.send(old).await.problem(), "version_old");
