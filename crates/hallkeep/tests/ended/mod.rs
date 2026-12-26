@@ -294,11 +294,14 @@ async fn of_50_refreshes_at_once_one_family_is_left() {
     let fifty = async || {
         let mut tries = JoinSet::new();
         for _ in 0..50 {
-            let (mut caller, token) = (app.caller(&server), token.clone());
-            tries.spawn(async move {
-                let fields = [("grant_type", "refresh_token"), ("refresh_token", &token)];
-                caller.send_form("/oauth/token", &fields).await
-            });
+            let (caller, token) = (app.caller(&server), token.clone());
+            tries.spawn(answered(move || {
+                let (mut caller, token) = (caller.clone(), token.clone());
+                async move {
+                    let fields = [("grant_type", "refresh_token"), ("refresh_token", &token)];
+                    caller.send_form("/oauth/token", &fields).await
+                }
+            }));
         }
         tries.join_all().await
     };
@@ -896,8 +899,11 @@ async fn an_app_is_told_of_an_end_until_it_has_heard_it() {
     }
     assert_ne!(ids[0], ids[1]);
     let log = server.logged().await;
-    // Which app, what is wrong, and since when, in one place.
-    let mut lines = log.lines().filter(|line| line.contains(" WARN "));
+    // Which app, what is wrong, and since when, in one place. On a slow server there are warnings of
+    // slow statements too.
+    let mut lines = log
+        .lines()
+        .filter(|line| line.contains(" WARN ") && !line.contains(" WARN sqlx::query: "));
     let line = lines.next().unwrap();
     for said in [
         "An app could not be told that someone signed out, and it is tried again.",

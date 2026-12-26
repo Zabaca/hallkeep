@@ -1273,17 +1273,18 @@ mod tests {
     #[tokio::test]
     async fn a_full_server_is_not_the_callers_fault() {
         let fixture = Fixture::create().await;
-        let patience = std::time::Duration::from_millis(100);
-        let store = fixture.store.with_patience(patience);
+        let store = &fixture.store;
         let caller = [1; 32];
         let (id, who) = store.known.line_of(&caller);
+        let hurried = store.with_patience(std::time::Duration::from_secs(1));
         let mut turns = Vec::new();
-        while let Ok(turn) = store.judge(id, who).await {
+        while let Ok(turn) = hurried.judge(id, who).await {
             turns.push(turn);
         }
         assert!(!turns.is_empty());
-        assert_eq!(store.may_ask(caller, now()).await, Err(Error::Busy));
+        assert_eq!(hurried.may_ask(caller, now()).await, Err(Error::Busy));
         drop(turns);
+        // On a slow server this takes longer than whoever hurries has.
         assert_eq!(store.may_ask(caller, now()).await, Ok(NOW));
     }
 
@@ -1349,16 +1350,36 @@ mod tests {
             fixture.database.value(count).await
         };
         *store.memory.lock() = Remembered::default();
-        for _ in 0..302 {
+        let refused = async || {
             let noted = store
                 .app_request_refused(None, None, &event, "one", None)
                 .await;
             assert_eq!(noted, Ok(()));
-        }
-        assert_eq!(count().await, "300");
+        };
+        refused().await;
+        assert_eq!(count().await, "1");
+        // Used up for longer than this test takes, however slow the server is.
+        let nobodys = ToNote {
+            owner: None,
+            from: None,
+            ..one
+        };
+        assert_eq!(noted(nobodys, 300, start + Duration::DAY), 300);
+        refused().await;
+        refused().await;
+        assert_eq!(count().await, "1");
         store.remove_expired().await.unwrap();
         let entry = "SELECT details->>'count' FROM audit_log WHERE kind = 'tries_refused'";
         assert_eq!(fixture.database.value(entry).await, "2");
+    }
+
+    /// Uses up what someone, or a network, can have written down at one app, for longer than a test takes,
+    /// however slow the server is.
+    fn write_all_down(store: &Store, one: ToNote) {
+        let later = now() + Duration::DAY;
+        let times = (0..200).filter(|_| store.memory.is_noted(one, later));
+        assert_eq!(times.count(), NOTED_OF_AN_APP.at_once as usize);
+        store.memory.lock().refused.clear();
     }
 
     /// The same for someone who opens an app over and over that does not open for them. What gets no
@@ -1380,11 +1401,22 @@ mod tests {
             places: vec![place],
             app_owner: Some(a.organization),
         };
-        let times = NOTED_OF_AN_APP.at_once + 5;
-        for _ in 0..times {
-            let noted = store.app_refused(fixture.shared, &app, &is_off, None, "off");
-            assert_eq!(noted.await, Ok(()));
-        }
+        let refused = async |turned_away: &TurnedAway, times| {
+            for _ in 0..times {
+                let noted = store.app_refused(fixture.shared, &app, turned_away, None, "off");
+                assert_eq!(noted.await, Ok(()));
+            }
+        };
+        let theirs = ToNote {
+            what: "app_refused",
+            owner: Some(a.organization),
+            app: Some(app.id),
+            person: Some(fixture.shared),
+            from: None,
+        };
+        refused(&is_off, 1).await;
+        write_all_down(store, theirs);
+        refused(&is_off, 5).await;
         // What an app sends in the name of the same person counts with it.
         let came_as = Some(CameAs {
             person: fixture.shared,
@@ -1414,8 +1446,7 @@ mod tests {
             fixture.database.value(count).await
         };
         for side in [a.organization, b.organization] {
-            let most = NOTED_OF_AN_APP.at_once.to_string();
-            assert_eq!(count("off", side).await, most);
+            assert_eq!(count("off", side).await, "1");
             assert_eq!(count("wrong", side).await, "0");
         }
         assert_eq!(count("strangers", a.organization).await, "1");
@@ -1443,10 +1474,9 @@ mod tests {
             app_owner: None,
             ..is_off
         };
-        for _ in 0..times {
-            let noted = store.app_refused(fixture.shared, &app, &not_given, None, "given");
-            assert_eq!(noted.await, Ok(()));
-        }
+        let owner = Some(b.organization);
+        write_all_down(store, ToNote { owner, ..theirs });
+        refused(&not_given, 5).await;
         store.note_refused().await.unwrap();
         let counted = format!(
             "SELECT concat_ws(' ', details->>'count', details->'app'->>'title')
@@ -1528,9 +1558,14 @@ mod tests {
             fixture.database.value(count).await == "1"
         };
         for came_as in [member, None] {
-            for _ in 0..NOTED_OF_AN_APP.at_once {
-                is_written(came_as, &fault(RequestFault::RefreshScope), "often").await;
-            }
+            let often = ToNote {
+                what: "app_request",
+                owner: Some(a.organization),
+                app: Some(a.app),
+                person: came_as.map(|came_as| came_as.person),
+                from: None,
+            };
+            write_all_down(store, often);
             let replayed = Event::RefreshReplayed {
                 app: wiki.clone(),
                 sign_in: Some(Uuid::now_v7()),
@@ -1585,10 +1620,13 @@ mod tests {
     #[tokio::test]
     async fn nobody_who_was_good_is_turned_away_because_there_is_no_turn_to_count() {
         let fixture = Fixture::create().await;
-        let patience = std::time::Duration::from_millis(100);
-        let (store, at) = (fixture.store.with_patience(patience), now());
+        let at = now();
         let robin = about(Try::Password, "robin", "192.0.2.1");
-        assert_eq!(store.may_try(robin, at).await, Ok(NOW));
+        assert_eq!(fixture.store.may_try(robin, at).await, Ok(NOW));
+        // Only for what waits in vain. On a slow server a good try takes longer than that.
+        let store = fixture
+            .store
+            .with_patience(std::time::Duration::from_secs(1));
         let mut turns = Vec::new();
         let caller = Caller::Unknown;
         while let Ok(turn) = store

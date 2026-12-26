@@ -93,6 +93,7 @@ On a Mac that other builds kept busy (load 16 to 21), against the tests' Postgre
 - *Counts do not wait for the disk.* If Postgres itself crashes, those of the last moment are forgotten.
 - *The tests ask for an end in under a second, or as soon as on a quiet server at the same moment.* On CI's machines a sign-in takes 6 s while 78 others do the same, with nobody trying anything.
 - *Whoever tries is told something within 20 seconds.* That is twice as long as a lost database is waited for: once for the round of counting under way, and once for their own. Then the database counts as away.
+- *Whoever waits in a line waits longer than for a connection,* since a line has half of them: 6 s for one person's requests and 12 s for one app's, for each step. With 3 s, as this ticket was first merged, a small server refused people in ordinary use long before the version without the ticket did, because all who use one app wait in the line of that app. A sign-in whose code was turned away there had to begin again. When the database is lost while a line is full, whoever waits in it hears so later than before.
 - *A good try is let in without its count.* Whoever was right is let in even if there is no turn to put the count right. They wait for one for half their patience (1.5 s for a page), and then the count goes on behind them, tried again for a minute. A shorter wait was worse on a slow server, which then had their next step to do as well.
 - *The tests that compare times are not among the mutants.* `cargo test` leaves out `tests/busy.rs`, and `scripts/check` runs it alone, after all others. What only it noticed has a test that counts.
 - *Nobody waits to make room.* Whoever finds a row held passes over it, since its holder removes it. Two who took the same rows in another order could wait for each other for ever. For that the sign-in may hold rows of the two tables (migration 0008), and still change none.
@@ -103,6 +104,18 @@ On a Mac that other builds kept busy (load 16 to 21), against the tests' Postgre
 - `core` `oidc.rs`: `Connections::asked_by`, and `profile` takes the session it is asked with. `oidc` `lib.rs`, `held.rs` and `userinfo.rs`: they ask in the app's line.
 - `store`: migration 0008; `together.rs` is new; `oidc.rs`, `signin.rs` and `sessions.rs` look up with it; `scope.rs`, `setup.rs`, `error.rs`, `manage.rs`, `lib.rs`, `Cargo.toml`.
 - `hallkeep`: `connections.rs` is new; `config.rs`, `serve.rs`, `main.rs`, `Cargo.toml`, and tests. `api`: `lib.rs`. `oidc`: the session and the app in the tries of `authorize.rs` (also for `sign_out.rs`), `token.rs` and `tries.rs`. `signin`: `site.rs`. `console`: `signing_in.rs`. `front-check`: whose app a wrong key was for. `core` `audit.rs` and `api` `log.rs`: the app in `tries_refused`. `store` `strangers.rs` and `hallkeep` `strangers.rs` are new, `store` `changes.rs` shares how functions are found, and `access.rs`, `front_check.rs`, `oidc.rs`, `sessions.rs` and `tokens.rs` look up in a person's line. `store` `roles.rs`: what a key's makers let it do is read in `keys.rs` now, in one trip. `scripts/check`. The README, ADR 0007, and `rustix` in the workspace, for the limit on open files.
+
+**Ordinary use under load**
+
+Everybody uses one app with their own passkey, address and session, and does one thing after another without a pause: of 15, ten pages, four refreshes, and one whole sign-in to the app. The program (a release build) and Postgres have a quarter of a processor each. Refused in 20 s, and the longest wait for one answer, in two rounds:
+
+| At once | Before 10b (99a022d) | 10b as merged (1366e2f) | With the longer waits |
+|---|---|---|---|
+| 100 people | 0 and 0, 4.1 s | 21 and 0, 6.4 s | 0 and 0, 4.6 s |
+| 200 people | 0 and 0, 9.5 s | 392 and 238, 8.4 s | 0 and 0, 9.4 s |
+| 350 people | 1142 and 592, 12.9 s | 1138 and 1137, 10.2 s | 0 and 0, 16.5 s |
+
+With half a processor each, 350 people were refused nothing before 10b, 343 and 137 times as merged, and nothing with the longer waits. About as much is answered in a second in all three. What changed with this ticket is who waits: at 100 people a page takes 0.2 to 0.3 s and not 0.8 to 1.0 s, and a refresh 3.3 to 4.0 s and not 0.8 to 1.1 s.
 
 **Left**
 
