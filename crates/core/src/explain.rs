@@ -548,7 +548,7 @@ impl Difference {
             Differs::Host => both("host"),
             Differs::Port => both("port"),
             Differs::Path => both("path"),
-            Differs::SlashAtEnd if sent.len() > registered.len() => {
+            Differs::SlashAtEnd if sent.strip_suffix('/') == Some(registered) => {
                 "What was sent has a slash at the end, and the registered address has none.".to_owned()
             }
             Differs::SlashAtEnd => {
