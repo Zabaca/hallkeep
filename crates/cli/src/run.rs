@@ -6,6 +6,7 @@ use std::path::Path;
 use clap::Args;
 use serde_json::{Map, Value, json};
 
+use crate::approvals::Approvals;
 use crate::commands::{
     AccessCommand, AccessToRemove, AppCommand, AppToChange, AuditFilter, Command, GroupCommand,
     KeyCommand, KeyToCreate, PersonCommand, ProfileCommand,
@@ -15,7 +16,7 @@ use crate::problem::{Exit, Problem, with_commands};
 use crate::profiles::{Profile, Profiles};
 use crate::server::{Ask, Server};
 use crate::shown::{flag, items, joined, pairs, table, text, time};
-use crate::{approvals, config_files, explain, front_check, organization, people};
+use crate::{approvals, config_files, explain, front_check, mcp, organization, people};
 
 pub(crate) const ALL: usize = usize::MAX;
 
@@ -47,6 +48,9 @@ pub async fn run<M: Args>(
         profile(place, command, variable, &profiles).await?
     } else if let Command::ConfigFiles(command) = command {
         config_files::run(command, variable, &profiles).await?
+    } else if let Command::Approvals(Approvals::Mcp { .. }) = command {
+        let server = Server::meet(&place.find(variable, &profiles)?).await?;
+        return mcp::run(server).await.map(|()| String::new());
     } else {
         let server = Server::meet(&place.find(variable, &profiles)?).await?;
         let mut said = ask(&server, command).await;

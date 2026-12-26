@@ -51,6 +51,8 @@ pub struct Problem {
     code: String,
     /// The problem as the server sent it, or as one of ours in the same form.
     said: Value,
+    /// As the server sent it, before its advice was put in commands. For whoever types none.
+    sent: Option<Value>,
 }
 
 impl Problem {
@@ -59,6 +61,7 @@ impl Problem {
             exit,
             code: code.to_owned(),
             said: json!({ "code": code, "detail": detail.into(), "fix": fix.into() }),
+            sent: None,
         }
     }
 
@@ -106,6 +109,7 @@ impl Problem {
     pub(crate) fn from_server(status: u16, mut said: Value) -> Option<Self> {
         let code = said.get("code")?.as_str()?.to_owned();
         said.get("detail")?.as_str()?;
+        let sent = Some(said.clone());
         in_commands(&mut said);
         let exit = match (code.as_str(), status) {
             // The server lost sight of it in the middle.
@@ -118,18 +122,29 @@ impl Problem {
             (_, 429 | 503) => Exit::Later,
             _ => Exit::Failed,
         };
-        Some(Self { exit, code, said })
+        Some(Self {
+            exit,
+            code,
+            said,
+            sent,
+        })
     }
 
     /// The server keeps the change until a person allows it. It is no error, and whoever asked still has to
     /// learn that it was not done.
     pub(crate) fn waits(mut said: Value) -> Self {
+        let sent = Some(said.clone());
         in_commands(&mut said);
         Self {
             exit: Exit::Waits,
             code: "waits_for_approval".to_owned(),
             said,
+            sent,
         }
+    }
+
+    pub(crate) fn into_sent(self) -> Value {
+        self.sent.unwrap_or(self.said)
     }
 
     /// What waits, for people.

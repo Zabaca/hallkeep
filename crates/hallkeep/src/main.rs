@@ -195,7 +195,9 @@ fn failed(said: String, json: bool) -> (String, Exit) {
 fn end(done: Result<String, (String, Exit)>) -> ExitCode {
     match done {
         Ok(said) => {
-            let _ = writeln!(io::stdout(), "{said}");
+            if !said.is_empty() {
+                let _ = writeln!(io::stdout(), "{said}");
+            }
             ExitCode::SUCCESS
         }
         // It is no error, and can have a new key in it, which is for whoever reads the answer.
