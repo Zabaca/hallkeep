@@ -112,6 +112,7 @@ mod rules;
 mod session;
 mod signin;
 mod tokens;
+mod touches;
 mod tries;
 mod waiting;
 
@@ -160,6 +161,7 @@ pub use means::*;
 pub use organization::*;
 pub use plans::*;
 pub use tokens::*;
+pub use touches::{GetIn, HasOnly, StillIn, Touches, Weighing};
 pub use tries::*;
 pub use waiting::*;
 

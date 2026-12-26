@@ -808,7 +808,7 @@ pub(crate) fn hold(person: PersonId) -> Question<'static> {
     .bind(person.as_uuid())
 }
 
-fn seconds(idle: i32) -> Duration {
+pub(crate) fn seconds(idle: i32) -> Duration {
     Duration::seconds(idle.into())
 }
 
@@ -865,7 +865,7 @@ fn proof(row: &PgRow) -> Result<ProofRow, SqlError> {
 }
 
 /// The reverse of [`method`].
-fn proven(name: &str, organization: Option<OrganizationId>) -> Result<Proven, SqlError> {
+pub(crate) fn proven(name: &str, organization: Option<OrganizationId>) -> Result<Proven, SqlError> {
     Ok(match (name, organization) {
         ("passkey", None) => Proven::SignIn(SignedInBy::Passkey),
         ("password", None) => Proven::SignIn(SignedInBy::Password),

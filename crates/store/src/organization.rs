@@ -11,7 +11,7 @@ use hallkeep_core::{
     OfferId, Once, OpenedApp, Opening, OpeningFilter, OrganizationFailure, OrganizationId,
     OrganizationRow, Organizations, Page, Permission, PersonId, Proven, REFUSED_FOR, Ref, Role,
     RoleId, Rules, RulesChange, RulesNow, Served, Settings, SettingsChange, SignedInBy, Thing,
-    Through, judge_opening, would_let_in,
+    Through, Touches, judge_opening, would_let_in,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -109,6 +109,16 @@ impl Organizations for Store {
             Ok((tx, rules, Ended::no_access()))
         })
         .await
+    }
+
+    async fn weigh_rules(
+        &self,
+        by: &Acting,
+        version: Option<i64>,
+        change: &RulesChange,
+        now: OffsetDateTime,
+    ) -> Result<Touches> {
+        self.touched_by_rules(by, version, change, now).await
     }
 
     async fn change_group(
@@ -764,7 +774,7 @@ impl Tx<InOrganization> {
     /// Refuses rules that would shut out the person who makes them, or every owner. What someone has
     /// to sign in with is theirs and shows in nothing but this. `role` is the one that whoever makes them
     /// has now.
-    async fn leaves_someone_in(
+    pub(crate) async fn leaves_someone_in(
         mut self,
         by: &Acting,
         role: Role,
