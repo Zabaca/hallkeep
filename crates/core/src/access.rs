@@ -1115,6 +1115,7 @@ mod tests {
                     recovery_codes,
                     address,
                     gets_codes: address && mail,
+                    to_show: !address && mail,
                 },
             )
     }

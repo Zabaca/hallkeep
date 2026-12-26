@@ -9,7 +9,8 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use hallkeep_core::{
-    CodeFor, MailedCode, MeansChange, PersonId, SignInRefusal, SignedInBy, TriedCode, Try,
+    CodeFor, FullySignedIn, MailedCode, MeansChange, PersonId, SignInRefusal, SignedInBy,
+    TriedCode, Try,
 };
 use hallkeep_keys::{SixDigits, code_asked, open_digits, seal_digits};
 use serde::Deserialize;
@@ -186,31 +187,42 @@ pub async fn typed<S: Storage>(
 pub async fn verify<S: Storage>(
     State(app): State<App<S>>,
     Part(id): Part<Uuid>,
-    Posted(here, _, Nothing {}): Posted<Nothing>,
+    Posted(here, asked, Nothing {}): Posted<Nothing>,
 ) -> Result<Response, Problem> {
     let full = fresh_to_change(&app, &here).await?;
-    if !app.sends_mail {
-        return Err(Problem::from(&NO_MAIL));
-    }
     let person = full.person();
     let means = app.storage.own_means(person).await;
     let means = means.map_err(Problem::stored::<S>)?;
     let mut addresses = means.addresses.iter();
     let own = addresses.find(|one| one.id == id && !one.is_verified);
     let address = &own.ok_or(Problem::from(&GONE))?.address;
+    code_to_show(&app, &here, &full, address, &asked).await
+}
+
+/// Sends someone a code by which they show that an address is theirs, and leads to where they type it.
+pub async fn code_to_show<S: Storage>(
+    app: &App<S>,
+    here: &Here,
+    by: &FullySignedIn,
+    address: &str,
+    asked: &Asked,
+) -> Result<Response, Problem> {
+    if !app.sends_mail {
+        return Err(Problem::from(&NO_MAIL));
+    }
     let attempt = here.attempt(Try::EmailCodeSent, Some(address.as_bytes()));
     app.may_try(attempt).await?;
-    let code = app.send_code(&here, address, CodeFor::Verify, Some(person));
-    let to = format!("/ways-in/codes/{}", code.await?);
+    let code = app.send_code(here, address, CodeFor::Verify, Some(by.person()));
+    let to = asked.at(&format!("/ways-in/codes/{}", code.await?));
     Ok(Redirect::to(&here.link(&to)).into_response())
 }
 
-fn verify_page_of(here: &Here, id: Uuid, wrong: Option<Wrong>) -> CodePage {
+fn verify_page_of(here: &Here, asked: Asked, id: Uuid, wrong: Option<Wrong>) -> CodePage {
     CodePage {
         frame: Frame::of(here),
         send_to: format!("/ways-in/codes/{id}"),
         again: None,
-        asked: Asked::default(),
+        asked,
         wrong,
     }
 }
@@ -219,14 +231,15 @@ pub async fn verify_page<S: Storage>(
     State(_): State<App<S>>,
     Extension(here): Extension<Here>,
     Part(id): Part<Uuid>,
+    asked: Result<Query<Asked>, QueryRejection>,
 ) -> Result<Response, Problem> {
-    show(&verify_page_of(&here, id, None))
+    show(&verify_page_of(&here, Asked::of(asked), id, None))
 }
 
 pub async fn verified<S: Storage>(
     State(app): State<App<S>>,
     Part(id): Part<Uuid>,
-    Posted(here, _, typed): Posted<Digits>,
+    Posted(here, asked, typed): Posted<Digits>,
 ) -> Result<Response, Problem> {
     let full = fresh_to_change(&app, &here).await?;
     let attempt = here.attempt(Try::EmailCode, Some(id.as_bytes()));
@@ -236,11 +249,12 @@ pub async fn verified<S: Storage>(
     // Someone else can have signed in to this browser since it was asked for.
     let own = tried.filter(|tried| is_right && tried.person == Some(full.person()));
     let Some(own) = own else {
-        let page = verify_page_of(&here, id, Some(wrong_digits(None)));
+        let page = verify_page_of(&here, asked, id, Some(wrong_digits(None)));
         return show_as(StatusCode::FORBIDDEN, &page);
     };
     app.storage.it_worked(attempt).await;
     let address = own.address;
     change(&app, &full, &MeansChange::VerifyAddress { address }).await?;
-    Ok(Redirect::to(&Said::AddressShown.page(&here)).into_response())
+    let to = Said::AddressShown.then_on(&app, &here, &asked).await?;
+    Ok(Redirect::to(&to).into_response())
 }

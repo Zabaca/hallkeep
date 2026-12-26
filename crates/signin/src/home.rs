@@ -320,6 +320,10 @@ impl NoAccess {
                 "a second step beside your sign-in, and you have none yet. You can set one up now, and then it opens",
                 "Set up a second step",
             ),
+            Next::SetUp(SetUp::Address) => (
+                "an address that is shown to be yours, and none is yet. You can have a code sent to it now",
+                "Show that it is yours",
+            ),
         }
     }
 }

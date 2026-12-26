@@ -4,9 +4,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hallkeep_core::{
-    Decision, KeyId, Made, Management, NewKey, NewPasskey, Proven, RecoveryNeeds, Role, Sessions,
-    SignInRefusal, SignIns, Whose, Work, decide_access, decide_fully_signed_in, decide_inside,
-    decide_key,
+    Decision, Invitations, KeyId, Made, Management, NewKey, NewPasskey, Proven, RecoveryNeeds,
+    Role, Sessions, SignInRefusal, SignIns, Whose, Work, decide_access, decide_fully_signed_in,
+    decide_inside, decide_key,
 };
 use time::Duration;
 use tokio::task::JoinSet;
@@ -196,14 +196,13 @@ async fn a_code_is_sent_only_to_whoever_has_the_address() {
     };
     assert!(sent(&nobodys, now()).await.is_none());
 
-    // To show that an address is theirs it goes to whoever says so, and nobody else.
+    // To show that an address is theirs it goes there also when it does not count yet.
     let verify = |person| code(CodeFor::Verify, Some(person));
     database
         .run("UPDATE person_emails SET verified_at = NULL")
         .await;
     assert!(sent(&sign_in(), now()).await.is_none());
     assert!(sent(&verify(shared), now()).await.is_some());
-    assert!(sent(&verify(fixture.a.admin.person), now()).await.is_none());
 
     database
         .run("UPDATE person_emails SET verified_at = now()")
@@ -795,15 +794,22 @@ async fn an_address_is_verified_for_one_person() {
     let person = member.person;
     let add = format!(
         "INSERT INTO person_emails (id, person_id, address) VALUES
-            (gen_random_uuid(), '{0}', '{SHARED}'),
-            (gen_random_uuid(), '{0}', 'new@example.com')",
+            (gen_random_uuid(), '{0}', '{SHARED}');
+        INSERT INTO person_emails (id, person_id, address, given) VALUES
+            (gen_random_uuid(), '{0}', 'new@example.com', false)",
         person.as_uuid()
     );
     database.run(add).await;
     let verified = async |address| store.change_means(&by, &verify(address), now()).await;
     assert_eq!(verified(SHARED).await, Ok(Changed::Taken));
-    assert_eq!(verified("elsewhere@example.com").await, Ok(Changed::Gone));
-    assert_eq!(verified("New@example.com").await, Ok(Changed::Done));
+    // One that nobody had written down is theirs all the same, and to show an address is to give it.
+    for address in ["elsewhere@example.com", "New@example.com"] {
+        assert_eq!(verified(address).await, Ok(Changed::Done));
+        let theirs = store.person_at(address).await;
+        assert_eq!(theirs, Ok(Some(person)));
+    }
+    let given = "SELECT bool_and(given)::text FROM person_emails";
+    assert_eq!(database.value(given).await, "true");
     assert_eq!(store.person_at("new@example.com").await, Ok(Some(person)));
     assert_eq!(store.person_at(SHARED).await, Ok(Some(fixture.shared)));
 }
@@ -835,6 +841,103 @@ async fn send(fixture: &Fixture, by: Option<&Side>, link: [u8; 32]) -> ToRecover
     let started_in = by.map(|side| side.organization);
     keep_link(store, link, &to, started_in).await;
     to
+}
+
+/// Whatever takes an address away from somebody ends what came of it.
+#[tokio::test]
+async fn an_address_that_is_taken_back_opens_nothing_any_more() {
+    let fixture = Fixture::create().await;
+    let (store, a) = (&fixture.store, &fixture.a);
+    let shared = fixture.shared;
+    let to = store
+        .to_recover(Some(SHARED), None, JobId::new(), now())
+        .await;
+    keep_link(store, LINK, &to.unwrap().unwrap(), None).await;
+    let works = async || {
+        let found = store.recovering(LINK, BROWSER, now()).await.unwrap();
+        found.is_some()
+    };
+    assert!(works().await);
+    let to_sign_in = code(CodeFor::SignIn, None);
+    let to_show = code(CodeFor::Verify, Some(shared));
+    let somebody_elses = code(CodeFor::Verify, Some(a.member.person));
+    for code in [&to_sign_in, &to_show, &somebody_elses] {
+        keep(store, code, now()).await;
+    }
+    assert!(
+        store
+            .take_back_address("Shared@Example.com", now())
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(!works().await);
+    for (code, still_works) in [
+        (&to_sign_in, false),
+        (&to_show, false),
+        (&somebody_elses, true),
+    ] {
+        let tried = store.try_code(code.id, BROWSER, code.purpose, now()).await;
+        assert_eq!(tried.unwrap().is_some(), still_works, "{:?}", code.purpose);
+        let sent = store.code_to_send(code.id, now()).await.unwrap();
+        assert_eq!(sent.is_some(), still_works, "{:?}", code.purpose);
+    }
+    // Whoever is in may have got in by it.
+    let session = a.shared.session;
+    let still = decide_fully_signed_in(store, shared, session, now()).await;
+    assert!(still.unwrap().is_err());
+    let other = full(store, &a.member).await;
+    assert_eq!(other.person(), a.member.person);
+}
+
+/// The addresses of which somebody can show that they are theirs.
+#[tokio::test]
+async fn what_an_organization_shows_of_someone_can_be_shown_to_be_theirs() {
+    let fixture = Fixture::create().await;
+    let (store, database, a) = (&fixture.store, &fixture.database, &fixture.a);
+    let own = async || {
+        let means = store.own_means(fixture.shared).await.unwrap();
+        let addresses = means.addresses.into_iter();
+        let all = addresses.map(|one| {
+            let shown_by = one.shown_by.join(" and ");
+            (one.address, one.is_verified, one.is_given, shown_by)
+        });
+        (all.collect::<Vec<_>>(), means.has.to_show)
+    };
+    let one = |address: &str, is_verified, is_given, shown_by: &str| {
+        (
+            address.to_owned(),
+            is_verified,
+            is_given,
+            shown_by.to_owned(),
+        )
+    };
+    let show = async |address: &str| {
+        let id = a.shared.membership.as_uuid();
+        let show = format!("UPDATE memberships SET address = '{address}' WHERE id = '{id}'");
+        database.run(show).await;
+    };
+    let titles = "SELECT string_agg(title, ' and ' ORDER BY title) FROM organizations
+        WHERE name IN ('org-a', 'org-b')";
+    let both = database.value(titles).await;
+    show("SHARED@example.com").await;
+    let known = one(SHARED, true, true, &both);
+    assert_eq!(own().await, (vec![known], false));
+    show("work@example.com").await;
+    let (title_a, title_b) = both.split_once(" and ").unwrap();
+    let mut two = vec![
+        one(SHARED, true, true, title_b),
+        one("work@example.com", false, false, title_a),
+    ];
+    assert_eq!(own().await, (two.clone(), true));
+    // Nothing can show it where no mail is sent, nor once they have left.
+    let unsent = store.clone().with_mail(false);
+    assert!(!unsent.own_means(fixture.shared).await.unwrap().has.to_show);
+    let by = acting(store, a, &a.admin).await;
+    let ended = store.end_membership(&by, a.shared.membership, now()).await;
+    ended.unwrap();
+    two.pop();
+    assert_eq!(own().await, (two, false));
 }
 
 /// A letter that may have gone is sent again, with another link: nobody can read the first one again.

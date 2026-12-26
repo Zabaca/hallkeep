@@ -40,6 +40,9 @@ pub struct Has {
     pub address: bool,
     /// Whether a code can be sent to it: there is one, and Hallkeep has a mail server.
     pub gets_codes: bool,
+    /// Whether a code could show an address to be theirs that does not count yet: they gave it, or an
+    /// organization of theirs shows it, and Hallkeep has a mail server.
+    pub to_show: bool,
 }
 
 impl Rules {
@@ -160,6 +163,8 @@ pub enum SetUp {
     Passkey,
     Password,
     SecondStep,
+    /// That an address is theirs, which a password and codes by mail need.
+    Address,
 }
 
 /// What gets someone further who was refused for want of a proof.
@@ -174,11 +179,16 @@ pub enum Next {
 impl Has {
     /// Whether these rules take nothing that they have or could set up. An outside login is not theirs,
     /// so nothing is said of rules that take nothing else (ticket 44), and rules that let nobody in at
-    /// all have to be mended first.
+    /// all have to be mended first. An address that they did not show yet does not help them: they may
+    /// not get what is sent there.
     pub fn is_kept_out_by(&self, rules: &Rules) -> bool {
+        let without = Self {
+            to_show: false,
+            ..*self
+        };
         rules.fault().is_none()
             && !rules.take_only_outside()
-            && self.next_for(rules, &Missing::SignIn).is_none()
+            && without.next_for(rules, &Missing::SignIn).is_none()
     }
 
     /// The first of their own means that these rules take.
@@ -212,12 +222,16 @@ impl Has {
             second_step: false,
             ..rules.clone()
         };
+        let mut with_address = [Method::Password, Method::EmailCode].iter();
+        let takes_address = with_address.any(|method| rules.methods.contains(method));
         if self.first_for(&one_step).is_some() {
             Some(Next::SetUp(SetUp::SecondStep))
         } else if rules.methods.contains(&Method::Passkey) {
             Some(Next::SetUp(SetUp::Passkey))
         } else if rules.methods.contains(&Method::Password) && self.address {
             Some(Next::SetUp(SetUp::Password))
+        } else if !self.address && self.to_show && takes_address {
+            Some(Next::SetUp(SetUp::Address))
         } else {
             None
         }
@@ -518,6 +532,11 @@ pub struct OwnAddress {
     pub id: Uuid,
     pub address: String,
     pub is_verified: bool,
+    /// Whether they gave it themselves. One that they did not stops counting when they join another
+    /// organization.
+    pub is_given: bool,
+    /// The titles of their organizations that show it as theirs.
+    pub shown_by: Vec<String>,
 }
 
 /// One of a person's organizations, for their own page.
@@ -1178,6 +1197,59 @@ mod tests {
         }
     }
 
+    /// An organization that takes a password or a code lets in whoever has shown an address to be theirs.
+    #[test]
+    fn whoever_has_no_address_yet_is_asked_to_show_one() {
+        use Method::*;
+        let nothing = Has::default();
+        let to_show = Has {
+            to_show: true,
+            ..nothing
+        };
+        let with_address = Has {
+            address: true,
+            gets_codes: true,
+            ..to_show
+        };
+        let method = Missing::Method(BTreeSet::new());
+        let address = Some(Next::SetUp(SetUp::Address));
+        for (methods, has, next) in [
+            (&[Password][..], to_show, address),
+            (&[EmailCode], to_show, address),
+            (&[Password, EmailCode], to_show, address),
+            (&[Password], nothing, None),
+            (&[EmailCode], nothing, None),
+            // A passkey takes none, and an outside login is no matter of theirs.
+            (
+                &[Passkey, Password],
+                to_show,
+                Some(Next::SetUp(SetUp::Passkey)),
+            ),
+            (&[OutsideLogin], to_show, None),
+            (
+                &[Password],
+                with_address,
+                Some(Next::SetUp(SetUp::Password)),
+            ),
+            (
+                &[EmailCode],
+                with_address,
+                Some(Next::Show(Show::EmailCode)),
+            ),
+        ] {
+            let rules = row(methods, false).rules;
+            assert_eq!(has.next_for(&rules, &method), next, "{methods:?} {has:?}");
+            // They may not get what is sent there, so their admin hears that they are kept out.
+            let is_kept_out = next.is_none() && !rules.take_only_outside();
+            let is_kept_out = is_kept_out || next == address;
+            assert_eq!(
+                has.is_kept_out_by(&rules),
+                is_kept_out,
+                "{methods:?} {has:?}"
+            );
+        }
+    }
+
     #[test]
     fn exactly_what_a_stricter_organization_wants_is_offered() {
         use Method::*;
@@ -1311,6 +1383,7 @@ mod tests {
                 password_since: has_password.then_some(NOW - Duration::DAY),
                 recovery_codes: 0,
                 gets_codes: address && codes,
+                to_show: codes,
             };
             let is_in = |shown: &[Proven]| {
                 let session = crate::SessionRow {

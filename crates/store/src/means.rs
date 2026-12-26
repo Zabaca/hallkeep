@@ -327,18 +327,7 @@ impl Means for Store {
                     last_used_at: row.try_get("last_used_at")?,
                 })
             };
-            let addresses: Vec<(Uuid, String, bool)> = sqlx::query_as(
-                "SELECT id, address::text, verified_at IS NOT NULL FROM person_emails
-                WHERE person_id = $1 ORDER BY id",
-            )
-            .bind(tx.person())
-            .fetch_all(tx.connection())
-            .await?;
-            let address = |(id, address, is_verified)| OwnAddress {
-                id,
-                address,
-                is_verified,
-            };
+            let addresses = tx.own_addresses().await?;
             let (name, recovered_at): (String, Option<OffsetDateTime>) =
                 sqlx::query_as("SELECT name::text, recovered_at FROM people WHERE id = $1")
                     .bind(tx.person())
@@ -365,7 +354,7 @@ impl Means for Store {
                 name,
                 has,
                 passkeys: passkeys.iter().map(passkey).collect::<Result<_>>()?,
-                addresses: addresses.into_iter().map(address).collect(),
+                addresses,
                 belongs_to,
                 places,
                 codes_made_at,
@@ -569,7 +558,7 @@ impl Store {
     pub async fn code_to_send(&self, id: Uuid, now: OffsetDateTime) -> Result<Option<CodeToSend>> {
         self.system(System::SignIn, |mut tx| async move {
             let row = sqlx::query(
-                "SELECT address::text, purpose, sealed, expires_at, person_id FROM email_codes
+                "SELECT address::text, purpose, sealed, expires_at FROM email_codes
                 WHERE id = $1 AND used_at IS NULL AND expires_at > $2",
             )
             .bind(id)
@@ -581,7 +570,6 @@ impl Store {
             };
             let to: String = row.try_get("address")?;
             let verifies = row.try_get::<String, _>("purpose")? == CodeFor::Verify.as_str();
-            let asked_by: Option<Uuid> = row.try_get("person_id")?;
             let mut code = CodeToSend {
                 sealed: row.try_get("sealed")?,
                 expires_at: row.try_get("expires_at")?,
@@ -590,19 +578,9 @@ impl Store {
                 to,
             };
             if verifies {
-                // Only to an address that they still say is theirs.
-                let mut tx = tx
-                    .as_person(PersonId::from_uuid(asked_by.unwrap_or_default()))
-                    .await?;
-                let is_theirs: bool = sqlx::query_scalar(
-                    "SELECT EXISTS (SELECT FROM person_emails WHERE person_id = $1
-                        AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\"))",
-                )
-                .bind(tx.person())
-                .bind(&code.to)
-                .fetch_one(tx.connection())
-                .await?;
-                return Ok((tx.enter(System::SignIn).await?, is_theirs.then_some(code)));
+                // The page looked whether it is one that they may show, and whatever takes the address
+                // away ends the code.
+                return Ok((tx, Some(code)));
             }
             let mut tx = tx.enter(System::FindPerson).await?;
             let Some(person) = tx.person_at(&code.to).await? else {
@@ -796,7 +774,12 @@ pub(crate) async fn has(
             (SELECT count(*) FROM second_steps WHERE person_id = $1
                 AND kind = 'recovery_code' AND used_at IS NULL) AS recovery_codes,
             EXISTS (SELECT FROM person_emails WHERE person_id = $1
-                AND verified_at IS NOT NULL) AS address",
+                AND verified_at IS NOT NULL) AS address,
+            EXISTS (SELECT FROM person_emails WHERE person_id = $1 AND verified_at IS NULL)
+                OR EXISTS (SELECT FROM memberships m WHERE m.person_id = $1 AND m.ended_at IS NULL
+                    AND NOT EXISTS (SELECT FROM person_emails e WHERE e.person_id = $1
+                        AND lower(e.address COLLATE \"C\") = lower(m.address COLLATE \"C\")))
+                AS not_shown",
     )
     .bind(person.as_uuid())
     .fetch_one(connection)
@@ -813,6 +796,7 @@ pub(crate) async fn has(
         recovery_codes: count("recovery_codes")?,
         address,
         gets_codes: address && sends_mail,
+        to_show: sends_mail && row.try_get("not_shown")?,
     })
 }
 
@@ -820,6 +804,51 @@ impl Tx<AsPerson> {
     pub(crate) async fn has(&mut self) -> Result<Has> {
         let (person, sends_mail) = (PersonId::from_uuid(self.person()), self.sends_mail);
         has(self.connection(), person, sends_mail).await
+    }
+
+    /// The addresses that are theirs or could be: those that are known of them, and those that their
+    /// organizations show.
+    async fn own_addresses(&mut self) -> Result<Vec<OwnAddress>> {
+        let known: Vec<(Uuid, String, bool, bool)> = sqlx::query_as(
+            "SELECT id, address::text, verified_at IS NOT NULL, given FROM person_emails
+            WHERE person_id = $1 ORDER BY id",
+        )
+        .bind(self.person())
+        .fetch_all(self.connection())
+        .await?;
+        let mut all: Vec<_> = known
+            .into_iter()
+            .map(|(id, address, is_verified, is_given)| OwnAddress {
+                id,
+                address,
+                is_verified,
+                is_given,
+                shown_by: Vec::new(),
+            })
+            .collect();
+        let shown: Vec<(Uuid, String, String)> = sqlx::query_as(
+            "SELECT m.id, m.address::text, o.title::text FROM memberships m
+            JOIN organizations o ON o.id = m.organization_id
+            WHERE m.person_id = $1 AND m.ended_at IS NULL ORDER BY o.title, m.id",
+        )
+        .bind(self.person())
+        .fetch_all(self.connection())
+        .await?;
+        for (id, address, title) in shown {
+            let mut same = all.iter_mut();
+            if let Some(same) = same.find(|one| one.address.eq_ignore_ascii_case(&address)) {
+                same.shown_by.push(title);
+            } else {
+                all.push(OwnAddress {
+                    id,
+                    address,
+                    is_verified: false,
+                    is_given: false,
+                    shown_by: vec![title],
+                });
+            }
+        }
+        Ok(all)
     }
 
     async fn codes_made_at(&mut self) -> Result<Option<OffsetDateTime>> {
@@ -965,22 +994,18 @@ impl Tx<AsPerson> {
                 return Ok(Changed::Done);
             }
             MeansChange::VerifyAddress { address } => {
-                let verified = sqlx::query(
-                    "UPDATE person_emails SET verified_at = $3
-                    WHERE person_id = $1 AND verified_at IS NULL
-                        AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\")",
+                // Whoever showed it themselves gave it, whoever wrote it down first.
+                self.gives(address).await?;
+                sqlx::query(
+                    "UPDATE person_emails SET verified_at = coalesce(verified_at, $3)
+                    WHERE person_id = $1 AND lower(address COLLATE \"C\") = lower($2 COLLATE \"C\")",
                 )
                 .bind(self.person())
                 .bind(address)
                 .bind(now)
                 .execute(self.connection())
                 .await?;
-                let is_there = verified.rows_affected() > 0;
-                return Ok(if is_there {
-                    Changed::Done
-                } else {
-                    Changed::Gone
-                });
+                return Ok(Changed::Done);
             }
         };
         if gone {
@@ -1131,7 +1156,7 @@ impl Tx<AsPerson> {
     /// Whoever got in with what was taken away is out, and so is whoever is halfway in, by a link or with
     /// a second step that they began. `but` is the session it was done in, or the one that took its place
     /// since.
-    async fn end_other_sessions(
+    pub(crate) async fn end_other_sessions(
         &mut self,
         but: Option<SessionId>,
         now: OffsetDateTime,

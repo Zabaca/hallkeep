@@ -99,9 +99,8 @@ impl App {
         }
     }
 
-    /// Goes there in a browser that is signed in, and gives what the app is told of the person.
-    async fn opened_by(&self, browser: &mut Browser) -> Value {
-        let verifier = "a".repeat(43);
+    /// What the app sends a browser to, for `verifier`.
+    fn asks(&self, verifier: &str) -> String {
         let challenge = text(digest(&SHA256, verifier.as_bytes()).as_ref());
         let mut url = Url::parse(ISSUER).unwrap();
         url.query_pairs_mut().extend_pairs([
@@ -112,8 +111,13 @@ impl App {
             ("code_challenge", &challenge),
             ("code_challenge_method", "S256"),
         ]);
-        let asked = format!("/oauth/authorize?{}", url.query().unwrap());
-        let answer = browser.get(&asked).await;
+        format!("/oauth/authorize?{}", url.query().unwrap())
+    }
+
+    /// Goes there in a browser that is signed in, and gives what the app is told of the person.
+    async fn opened_by(&self, browser: &mut Browser) -> Value {
+        let verifier = "a".repeat(43);
+        let answer = browser.get(&self.asks(&verifier)).await;
         assert_eq!(answer.status, 303, "{}", answer.body);
         let back = Url::parse(answer.header("location")).unwrap();
         assert!(back.as_str().starts_with(CALLBACK), "{back}");
@@ -245,8 +249,11 @@ async fn a_link_that_was_passed_on_proves_no_address_and_the_operators_word_does
     let back = ["vouch", SAM, "--take-back"];
     let (good, said) = run(&server.database, &back);
     assert!(good && said.contains("Sam Ito"), "{said}");
+    assert!(said.contains("They are signed out"), "{said}");
     let (good, said) = run(&server.database, &back);
     assert!(!good && said.contains("[address_not_found]"), "{said}");
+    let again = browser.sign_in("/sign-in", &mut passkey).await;
+    assert_eq!(again.onward(), "/");
     let claims = app.opened_by(&mut browser).await;
     assert_eq!(claims.get("email"), None, "{claims}");
     let written = "SELECT string_agg(actor || ' ' || kind, ', ' ORDER BY id) FROM audit_log
@@ -324,6 +331,148 @@ async fn an_app_is_told_what_its_organization_shows() {
     let page = browser.get(&link).await;
     let sees = format!("Its apps will see your address {work}.");
     assert!(page.body.contains(&sees), "{}", page.body);
+}
+
+/// The six digits in the newest letter to `to`, once there are so many letters.
+async fn digits_in_letter(mail: &TestServer, letters: usize, to: &str) -> String {
+    for _ in 0..1000 {
+        if mail.letters().len() >= letters {
+            let letter = mail.letters().pop().unwrap();
+            assert_eq!(letter.to, to);
+            let mut lines = letter.text.lines().map(str::trim);
+            let is_code = |line: &&str| line.len() == 6 && line.parse::<u32>().is_ok();
+            return lines.find(is_code).unwrap().to_owned();
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("no letter came");
+}
+
+/// Refusal R12: a code by mail shows whose the address is that an organization calls somebody's, before
+/// they join and after.
+#[tokio::test]
+async fn an_app_is_told_an_address_once_a_code_has_shown_whose_it_is() {
+    let mail = TestServer::start(Security::None, Answers::default()).await;
+    let server = Server::start_with_mail(mail.port).await;
+    let (mut owner, _) = server.set_up().await;
+    let app = App::add(&mut owner).await;
+    let (private, work) = ("private@example.com", "work@example.com");
+    let create = ["organization", "create", "Southwind", "--owner", private];
+    let link = link_in(&run(&server.database, &create).1).unwrap();
+    let mut browser = server.browser();
+    let new = browser
+        .make(&link, called("Sam Ito"), &mut Passkey::new())
+        .await;
+    assert_eq!(new.onward(), "/");
+    let link = invite(&mut owner, json!({ "address": work, "groups": ["staff"] })).await;
+    let page = browser.get(&link).await;
+    assert!(page.body.contains("First send me a code"), "{}", page.body);
+    let sent = [("session", &*hidden(&page, "session"))];
+    let button = format!("{link}/address");
+
+    // Nobody else presses it, and nobody who only finds the browser open.
+    let someone_elses = [("session", "00000000-0000-7000-8000-000000000000")];
+    let refused = browser
+        .send_in(&button, &page.form_token(), &someone_elses)
+        .await;
+    assert_eq!(refused.status, 409);
+    let mut stranger = server.browser();
+    let form = stranger.get(&link).await.form_token();
+    let to = stranger.send_in(&button, &form, &sent).await.onward();
+    assert!(to.starts_with("/sign-in?request="), "{to}");
+    let old = "UPDATE session_proofs SET proven_at = proven_at - interval '16 minutes'";
+    server.database.run(old).await;
+    let to = browser
+        .send_in(&button, &page.form_token(), &sent)
+        .await
+        .onward();
+    assert!(to.starts_with("/sign-in?request="), "{to}");
+    server.database.run(&old.replace(" - ", " + ")).await;
+    assert_eq!(count(&server, "email_codes").await, "0");
+
+    let to = browser
+        .send_in(&button, &page.form_token(), &sent)
+        .await
+        .onward();
+    assert!(to.starts_with("/ways-in/codes/"), "{to}");
+    let digits = digits_in_letter(&mail, 1, work).await;
+    let typed = [("code", digits.as_str())];
+    // Good in the browser that asked, for whoever asked.
+    let form = owner.get(&to).await.form_token();
+    assert_eq!(owner.send_in(&to, &form, &typed).await.status, 403);
+    let back = browser.fill_in(&to, &typed).await.onward();
+    assert!(back.starts_with("/invitation?request="), "{back}");
+    let page = browser.get(&back).await;
+    let sees = format!("Its apps will see your address {work}.");
+    assert!(page.body.contains(&sees), "{}", page.body);
+    assert!(!page.body.contains("First send me a code"));
+    let joined = press_join(&mut browser, &place_of(&page), &page).await;
+    assert_eq!(joined.onward(), "/");
+    assert_eq!(app.opened_by(&mut browser).await["email"], work);
+
+    // An admin shows another. Apps are told none until they have shown that one too.
+    let people = owner.get(&format!("{HERE}/people")).await.json();
+    let mut people = people["items"].as_array().unwrap().iter();
+    let sam = people.find(|one| one["address"] == work).unwrap();
+    let sam = format!("{HERE}/people/{}", sam["id"].as_str().unwrap());
+    let other = "other@example.com";
+    let changed = owner.patch(&sam, &json!({ "address": other })).await;
+    let fix = changed.json()["notes"][0]["fix"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(fix.contains("/ways-in"), "{fix}");
+    let told = app.opened_by(&mut browser).await;
+    assert_eq!(told.get("email"), None, "{told}");
+    let page = browser.get("/ways-in").await;
+    assert!(
+        page.body.contains("Shown as yours by Northwind Dental."),
+        "{}",
+        page.body
+    );
+    let to = send_a_code(&mut browser, "/ways-in", other).await;
+    let digits = digits_in_letter(&mail, 2, other).await;
+    let done = browser.fill_in(&to, &[("code", &digits)]).await;
+    assert_eq!(done.onward(), "/ways-in?said=address-shown");
+    assert_eq!(app.opened_by(&mut browser).await["email"], other);
+
+    // Where it takes an address to get in, that is what is asked for, and then they go on.
+    server
+        .database
+        .run(
+            "UPDATE person_emails SET verified_at = NULL;
+            UPDATE organizations SET rules =
+                '{\"methods\": [\"email_code\"], \"second_step\": false}'
+                WHERE name = 'northwind-dental'",
+        )
+        .await;
+    let asks = app.asks(&"a".repeat(43));
+    let page = browser.get(&asks).await;
+    let page = match page.status {
+        303 => browser.get(&page.onward()).await,
+        _ => page,
+    };
+    assert!(page.body.contains("Show that it is yours"), "{}", page.body);
+    let (before, _) = page.body.split_once("Show that it is yours").unwrap();
+    let (_, to) = before.rsplit_once("href=\"").unwrap();
+    let to = to.split_once('"').unwrap().0;
+    let to = to.strip_prefix(ISSUER).unwrap().replace("&#38;", "&");
+    let to = send_a_code(&mut browser, &to, other).await;
+    let digits = digits_in_letter(&mail, 3, other).await;
+    let on = browser.fill_in(&to, &[("code", &digits)]).await.onward();
+    assert!(on.starts_with("/oauth/"), "{on}");
+}
+
+/// Has a code sent to one of the addresses on the page about how one signs in, and gives where it is typed.
+async fn send_a_code(browser: &mut Browser, page: &str, address: &str) -> String {
+    let query = page.split_once('?').map(|(_, query)| format!("?{query}"));
+    let page = browser.get(page).await;
+    let (_, after) = page.body.split_once(&format!(">{address}<")).unwrap();
+    let (_, after) = after.split_once("/ways-in/addresses/").unwrap();
+    let id = after.split_once('"').unwrap().0;
+    let button = format!("/ways-in/addresses/{id}{}", query.unwrap_or_default());
+    let sent = browser.send_in(&button, &page.form_token(), &[]).await;
+    sent.onward()
 }
 
 /// Northwind's admin shows a mailbox of their own for Sam, who also owns Southwind.

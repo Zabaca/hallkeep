@@ -198,7 +198,7 @@ impl Said {
         (
             Self::AddressShown,
             "address-shown",
-            "The address is yours. A link to get back in can reach you there.",
+            "The address is yours. Apps can be told it, and a link to get back in can reach you there.",
         ),
     ];
 
@@ -256,6 +256,7 @@ pub async fn page<S: Storage>(
     let takes_step = takes_password || means.takes(Method::EmailCode);
     show(&WaysInPage {
         frame: Frame::of(&here),
+        asked,
         said: said.map(|(_, _, words)| *words),
         recovered: recovered.as_ref().map(day),
         takes_password: takes_password || means.has.password_since.is_some(),

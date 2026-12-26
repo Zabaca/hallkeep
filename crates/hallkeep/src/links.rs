@@ -216,7 +216,7 @@ pub async fn vouch(
                 })
                 .collect();
             Err(format!(
-                "Only an organization shows this address, of somebody who belongs to others too, so it cannot be vouched for:{list}\nIts admins can change what it shows, and whoever reads the mail that comes there would be able to sign in as that person everywhere. To count, the address has to come from the person: an admin ends their membership with \"hallkeep person end\" and invites them again at this address, and they accept that as who they are. Nothing was changed. [address_only_shown]"
+                "Only an organization shows this address, of somebody who belongs to others too, so it cannot be vouched for:{list}\nIts admins can change what it shows, and whoever reads the mail that comes there would be able to sign in as that person everywhere. To count, the address has to come from the person. Where Hallkeep sends mail they show it themselves: on the page about how they sign in, at /ways-in, they have a code sent to it. Without mail, an admin ends their membership with \"hallkeep person end\" and invites them again at this address, and they accept that as who they are. Nothing was changed. [address_only_shown]"
             ))
         }
         Vouched::Another => Err(format!(
@@ -245,7 +245,9 @@ pub async fn take_back(
     let url = database.alone().map_err(|faults| faults.to_string())?;
     let store = open(&url).await?;
     let address = address.trim();
-    let taken = store.take_back_address(address).await;
+    let taken = store
+        .take_back_address(address, OffsetDateTime::now_utc())
+        .await;
     let taken = taken.map_err(|error| format!("{error} [{}]", error.code()))?;
     taken.map_or_else(
         || Err(format!("{address} counts as nobody's address. Nothing was changed. [address_not_found]")),
@@ -254,7 +256,7 @@ pub async fn take_back(
                 return Ok(as_json(address, &one, false, true));
             }
             Ok(format!(
-                "{address} does not count as the address of {} any more. Apps are not told it from now on, but they keep what they wrote down before. The audit log says that you took it back.",
+                "{address} does not count as the address of {} any more. They are signed out, and no link or code that is on its way there works. Apps are not told it from now on, but they keep what they wrote down before. The audit log says that you took it back.",
                 called(&one)
             ))
         },

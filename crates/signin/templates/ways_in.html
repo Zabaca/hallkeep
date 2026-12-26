@@ -50,8 +50,8 @@
 {% endif %}{% endif %}<ul>
 {% for own in &means.addresses %}<li><strong class="address">{{ own.address }}</strong>
 {% if own.is_verified %}<p class="soft small">Yours. If you ever cannot get in, a link can go there.</p>
-{% else if sends_mail %}<p class="soft small">Not yet shown to be yours, so no link to get back in can go there.</p>
-<form method="post" action="{{ frame.issuer }}/ways-in/addresses/{{ own.id }}"><input type="hidden" name="form" value="{{ frame.form }}"><button class="b">Send a code to it</button></form>
+{% else if sends_mail %}<p class="soft small">{% if own.is_given || own.shown_by.is_empty() %}Not yet shown to be yours. Until then no app is told it, and no link to get back in can go there.{% else %}Shown as yours by {{ self::listed(own.shown_by) }}. If it is, a code shows it, and apps can be told it. Whoever reads the mail that comes there can get in as you from then on, so leave it if that is not you.{% endif %}</p>
+<form method="post" action="{{ frame.issuer }}/ways-in/addresses/{{ own.id }}"><input type="hidden" name="form" value="{{ frame.form }}">{% include "going.html" %}<button class="b">Send a code to it</button></form>
 {% else %}<p class="soft small">Not yet shown to be yours. That takes a letter, and this Hallkeep sends no mail.</p>
 {% endif %}</li>
 {% endfor %}</ul>

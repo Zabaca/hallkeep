@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use webauthn_rs::prelude::RegisterPublicKeyCredential;
 
-use crate::means::{NotFresh, fresh_to_change, who_is_fresh};
+use crate::means::{NotFresh, code_to_show, fresh_to_change, who_is_fresh};
 use crate::pages::{Frame, show};
 use crate::problem::{Problem, Told, WrongField};
 use crate::setup::wrong_title;
@@ -76,6 +76,7 @@ pub fn routes<S: Storage>() -> Router<App<S>> {
         .route("/invitation/{link}", get(page::<S>))
         .route("/invitation/{link}/sign-in", post(sign_in::<S>))
         .route("/invitation/{link}/join", post(join::<S>))
+        .route("/invitation/{link}/address", post(show_address::<S>))
         .route("/invitation/{link}/start", post(start::<S>))
         .route("/invitation/{link}/finish", post(finish::<S>))
 }
@@ -111,6 +112,7 @@ struct JoinPage {
     makes_passkey: bool,
     /// They have shown that the address which was invited is theirs, so the organization's apps see it.
     is_theirs: bool,
+    sends_mail: bool,
     /// Addresses that stop counting as theirs when they join.
     loses: Vec<String>,
 }
@@ -214,6 +216,7 @@ async fn shown<S: Storage>(
         signs_in_first,
         makes_passkey: makes_passkey && !signs_in_first,
         is_theirs,
+        sends_mail: app.sends_mail,
         loses,
     })
 }
@@ -243,6 +246,16 @@ async fn first_shows<S: Storage>(
     path: &str,
     link: [u8; 32],
 ) -> Result<Response, Problem> {
+    let id = comes_back(app, here, link).await?;
+    Ok(Redirect::to(&here.link(&onward(path, id, None))).into_response())
+}
+
+/// Keeps the invitation for someone who comes back to it.
+async fn comes_back<S: Storage>(
+    app: &App<S>,
+    here: &Here,
+    link: [u8; 32],
+) -> Result<RequestId, Problem> {
     app.may_try(here.attempt(Try::SignInBegun, None)).await?;
     let back = PendingRequest {
         app: None,
@@ -257,8 +270,7 @@ async fn first_shows<S: Storage>(
         person: here.session(app).await?.map(|session| session.person),
     };
     let kept = app.storage.keep_request(visitor, &back, now);
-    let id = kept.await.map_err(Problem::stored::<S>)?;
-    Ok(Redirect::to(&here.link(&onward(path, id, None))).into_response())
+    kept.await.map_err(Problem::stored::<S>)
 }
 
 /// What a button without a passkey sends.
@@ -315,6 +327,29 @@ async fn join<S: Storage>(
         _ => "/".to_owned(),
     };
     Ok(Redirect::to(&here.link(&to)).into_response())
+}
+
+/// Sends a code to the address that was invited, by which they show that it is theirs, and has them come
+/// back to join.
+async fn show_address<S: Storage>(
+    State(app): State<App<S>>,
+    Extension(here): Extension<Here>,
+    Part(link): Part<String>,
+    sent: Result<Form<Pressed>, FormRejection>,
+) -> Result<Response, Problem> {
+    let Form(sent) = sent.map_err(|_| Problem::Unreadable)?;
+    let here = here.of_form(&sent.form).ok_or(Problem::PageOver)?;
+    let (link, invited) = working(&app, &here, &link).await?;
+    let full = match as_shown(&app, &here, &sent.session).await? {
+        Ok((_, full)) => full,
+        Err(missing) => return first_shows(&app, &here, missing.page()?, link).await,
+    };
+    can_join(&app, &invited, full.person()).await?;
+    let asked = Asked {
+        request: Some(comes_back(&app, &here, link).await?.to_string()),
+        ..Asked::default()
+    };
+    code_to_show(&app, &here, &full, &invited.address, &asked).await
 }
 
 /// Joins as someone who signs in here already. What is no fault of theirs comes back.

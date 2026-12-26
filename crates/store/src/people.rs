@@ -272,14 +272,19 @@ impl Store {
 
     /// Takes back that an address counts as somebody's, whether it was vouched for or a letter showed it,
     /// and says whose it was. Also from someone who has left, who would keep it from whoever it belongs to.
-    pub async fn take_back_address(&self, address: &str) -> Result<Option<Holder>> {
+    pub async fn take_back_address(
+        &self,
+        address: &str,
+        now: OffsetDateTime,
+    ) -> Result<Option<Holder>> {
         self.system(System::Operator, |mut tx| async move {
             let all = tx.places_with(address, true).await?;
             let Some(one) = all.iter().find(|one| one.is_verified) else {
                 return Ok((tx, None));
             };
             let mut own = tx.as_person(one.person).await?;
-            own.take_back(address).await?;
+            hold(one.person).fetch_optional(own.connection()).await?;
+            let own = own.take_back(address, None, now).await?;
             let tx = own.enter(System::Operator).await?;
             let event = |member| Event::AddressTakenBack { member };
             let tx = tx.record_of(one, event).await?;

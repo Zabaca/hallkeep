@@ -269,6 +269,7 @@ pub struct CodesWereShownPage {
 #[template(path = "ways_in.html")]
 pub struct WaysInPage {
     pub frame: Frame,
+    pub asked: Asked,
     /// What they have just done.
     pub said: Option<&'static str>,
     /// The day on which someone came back as them, when that was lately.
@@ -296,11 +297,12 @@ impl WaysInPage {
         let asks = self.means.asks_then(&left);
         let sentence = |(title, what)| {
             let what = match what {
-                SetUp::Passkey => "a passkey",
-                SetUp::Password => "a password",
-                SetUp::SecondStep => "a second step",
+                SetUp::Passkey => "set up a passkey",
+                SetUp::Password => "set up a password",
+                SetUp::SecondStep => "set up a second step",
+                SetUp::Address => "show that your address is yours",
             };
-            format!("{title} then asks you to set up {what} before it lets you in.")
+            format!("{title} then asks you to {what} before it lets you in.")
         };
         asks.into_iter().map(sentence).collect()
     }
@@ -362,8 +364,9 @@ pub fn day(at: &OffsetDateTime) -> String {
 }
 
 /// Such as "Northwind Dental, Lakeside Vet and Harbor Books".
-fn listed(names: &[&str]) -> String {
-    match names {
+fn listed<T: AsRef<str>>(names: &[T]) -> String {
+    let names: Vec<_> = names.iter().map(AsRef::as_ref).collect();
+    match names.as_slice() {
         [] => String::new(),
         [one] => (*one).to_owned(),
         [most @ .., last] => format!("{} and {last}", most.join(", ")),

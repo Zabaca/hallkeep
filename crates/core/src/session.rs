@@ -546,6 +546,7 @@ mod tests {
         recovery_codes: 0,
         address: true,
         gets_codes: true,
+        to_show: false,
     };
 
     /// Proven and seen an hour ago.

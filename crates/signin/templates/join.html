@@ -6,17 +6,18 @@
 {% block note %}You have not joined yet. Is the invitation not for you? Close this page.{% endblock %}
 {% block answer %}
 <p class="big">You are signed in as <b>{{ name }}</b>. If you join, {{ invited.to }} decides what opens for you there.</p>
-<p>{% if is_theirs %}Its apps will see your address {{ invited.address }}.{% else %}Its apps will see no address until you have shown that <b class="address">{{ invited.address }}</b> is yours. Whoever runs Hallkeep can say that it is.{% endif %}</p>
-{% for address in loses %}<p><b class="address">{{ address }}</b> will not count as your address any more. An organization said that it is yours, and you never gave it yourself.</p>
+<p>{% if is_theirs %}Its apps will see your address {{ invited.address }}.{% else if sends_mail %}Its apps will see no address until you have shown that <b class="address">{{ invited.address }}</b> is yours. A code by email shows it, now or later on the page about how you sign in.{% else %}Its apps will see no address until you have shown that <b class="address">{{ invited.address }}</b> is yours. Whoever runs Hallkeep can say that it is.{% endif %}</p>
+{% for address in loses %}<p><b class="address">{{ address }}</b> will not count as your address any more. An organization said that it is yours, and you never gave it yourself. Wherever else you are signed in, you are signed out.</p>
 {% endfor %}{% if makes_passkey %}<form data-passkey="new" data-issuer="{{ frame.issuer }}" data-steps="{{ frame.issuer }}/invitation/{{ link }}" data-form="{{ frame.form }}" novalidate>
 <input type="hidden" name="session" value="{{ session }}">
-<p>{{ invited.to }} lets people in with a passkey only, and you have none yet.</p>
+<p>{% if loses.is_empty() %}{{ invited.to }} lets people in with a passkey only, and you have none yet.{% else %}You get in with a passkey from then on, and have none yet.{% endif %}</p>
 {% include "trouble.html" %}
 <button class="b yes key">{% include "key.html" %}<span>Make a passkey and join<small>Your fingerprint, face or screen lock</small></span></button>
 </form>
 {% else %}<div class="stack">
 <form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/join"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="session" value="{{ session }}"><button class="b yes">{% if signs_in_first %}Sign in again to join{% else %}Join as {{ name }}{% endif %}</button></form>
 </div>
+{% endif %}{% if !is_theirs && sends_mail %}<form method="post" action="{{ frame.issuer }}/invitation/{{ link }}/address"><input type="hidden" name="form" value="{{ frame.form }}"><input type="hidden" name="session" value="{{ session }}"><button class="b">First send me a code</button></form>
 {% endif %}<details class="other">
 <summary>I am not {{ name }}</summary>
 <div class="stack">
