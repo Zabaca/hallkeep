@@ -626,6 +626,12 @@ test("the way between organizations is there only for two", async ({
   await expect(page.getByRole("link", { name: "Hallkeep, Riverside Lab: home" })).toBeVisible();
 });
 
+/** Groups stands under More, among the places that are wanted less often. */
+const toGroups = async (page: Page) => {
+  await page.getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitem", { name: "Groups" }).click();
+};
+
 test("a server that is away, and one that was updated", async ({
   hallkeep,
   device: _,
@@ -636,7 +642,7 @@ test("a server that is away, and one that was updated", async ({
   await page.goto(home);
   await expect(page.locator(".log li").first()).toBeVisible();
   await page.route("**/api/v1/**/groups?**", (route) => route.abort());
-  await page.getByRole("link", { name: "Groups", exact: true }).click();
+  await toGroups(page);
   await expect(page.getByRole("alert")).toBeVisible();
   await page.unroute("**/api/v1/**/groups?**");
   await page.getByRole("button", { name: "Try again" }).click();
@@ -659,7 +665,7 @@ test("going back and forth with the browser, and with the keyboard", async ({
 }) => {
   const { home, groups } = await northwind(hallkeep, page);
   await page.goto(home);
-  await page.getByRole("link", { name: "Groups", exact: true }).click();
+  await toGroups(page);
   await expect(page.locator("#main")).toBeFocused();
   const row = page.getByRole("button", { name: /Front desk/ });
   await row.focus();
