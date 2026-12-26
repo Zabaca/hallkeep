@@ -1,0 +1,61 @@
+import type { Answer } from "../api/client.ts";
+import { useOrganization } from "../api/organization.ts";
+import type { Read } from "../api/read.ts";
+import { Values } from "../kit/Values.tsx";
+import { ready } from "../lib/load.ts";
+import { words } from "./Connect.words.ts";
+import { ClientSecret, type Users } from "./Secret.tsx";
+
+type AppInFull = Answer<"get", "/apps/{app}">;
+
+/** What the app's own settings page asks for, the secret once. */
+export const Connect = ({
+  read,
+  app,
+  step,
+  users,
+}: {
+  read: Read<AppInFull>;
+  app: AppInFull;
+  step?: number | undefined;
+  /** How many can open it, for what a new secret would stop. */
+  users: Users | undefined;
+}) => {
+  const organization = useOrganization();
+  const { settings } = app;
+  const exact = (label: string, value: string) => ({ label, value, exact: true });
+  const [back] = app.oidc.redirect_addresses;
+  const command = `hallkeep app add ${app.name} --public --redirect '${back ?? "ADDRESS"}'`;
+  return (
+    <>
+      {step !== undefined && <p>{words.where(app.title)}</p>}
+      <Values label={words.client} of={ready([exact(words.client, settings.client_id)])} />
+      {app.oidc.public ? <p>{words.none}</p> : <ClientSecret read={read} app={app} users={users} />}
+      <div>
+        <Values label={words.issuer} of={ready([exact(words.issuer, settings.issuer)])} />
+        <p className="help">{words.also}</p>
+      </div>
+      <details className="quiet-details">
+        <summary>{words.more}</summary>
+        <Values
+          label={words.moreLabel}
+          of={ready([
+            exact(words.discovery, settings.discovery_address),
+            exact(words.authorization, settings.authorization_address),
+            exact(words.token, settings.token_address),
+            exact(words.userinfo, settings.userinfo_address),
+            exact(words.keys, settings.keys_address),
+            exact(words.signOut, settings.sign_out_address),
+            exact(words.scopes, settings.scopes.join(" ")),
+          ])}
+        />
+        {!app.oidc.public && organization.may("manage_apps") && (
+          <div className="stack-tight">
+            <p>{words.public}</p>
+            <Values label={words.command} of={ready([exact(words.command, command)])} />
+          </div>
+        )}
+      </details>
+    </>
+  );
+};

@@ -33,5 +33,5 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 
 cd tests/browser
 bun install --frozen-lockfile --silent
 bunx playwright install chromium-headless-shell
-[ "$#" -gt 0 ] || set -- grafana.spec.ts front-check.spec.ts
+[ "$#" -gt 0 ] || set -- grafana.spec.ts console-apps-grafana.spec.ts front-check.spec.ts
 bunx playwright test --workers 1 "$@"

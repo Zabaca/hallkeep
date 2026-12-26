@@ -1,0 +1,72 @@
+import type { Answer } from "../api/client.ts";
+import { useOrganization } from "../api/organization.ts";
+import { useList } from "../api/read.ts";
+import { thingId } from "../app/areas.ts";
+import { Page, PageHead } from "../app/Page.tsx";
+import { useOpen } from "../frame/use-open.ts";
+import { Button } from "../kit/Button.tsx";
+import { CopyAs } from "../kit/CopyAs.tsx";
+import { RuledList, type State } from "../kit/RuledList.tsx";
+import { byName } from "../lib/by-name.ts";
+import { ready } from "../lib/load.ts";
+import { More } from "../log/Happened.tsx";
+import { words } from "./Apps.words.ts";
+import { signInsOf } from "./standing.ts";
+
+type Listed = Answer<"get", "/apps">["items"][number];
+
+/** What is wrong with an app, which its row says, and only then. */
+const troubleOf = (app: Listed): State | undefined => {
+  if (!app.enabled) return { tone: "plain", text: words.off };
+  if (signInsOf(app)?.state === "stopped") return { tone: "bad", text: words.broken };
+  return app.grants === 0 ? { tone: "plain", text: words.nobody } : undefined;
+};
+
+export default function Apps() {
+  const organization = useOrganization();
+  const apps = useList("/apps", {});
+  const { open, show } = useOpen();
+  const { load, more } = apps;
+  // Sorted once all of them are here; before that, a name could come after the end of the list.
+  const all = load.state === "ready" && more === undefined;
+
+  return (
+    <Page title={words.title}>
+      <div className="stack-tight">
+        <PageHead
+          title={all && load.value.length > 0 ? words.count(load.value.length) : words.title}
+        >
+          {organization.may("manage_apps") && (
+            <Button tone="main" onClick={() => show("new-app")}>
+              {words.add}
+            </Button>
+          )}
+        </PageHead>
+        <RuledList
+          label={words.title}
+          of={
+            load.state === "ready"
+              ? ready(
+                  byName(load.value, (app) => (all ? app.title : "")).map((app) => ({
+                    id: thingId("app", app.id),
+                    kind: "app" as const,
+                    name: app.title,
+                    state: troubleOf(app),
+                  })),
+                )
+              : load
+          }
+          empty={{ title: words.empty.title, children: words.empty.detail }}
+          selected={open}
+          onOpen={show}
+        />
+        <More of={apps} />
+        {all && load.value.length > 0 && (
+          <div>
+            <CopyAs command={words.command} file={words.file} />
+          </div>
+        )}
+      </div>
+    </Page>
+  );
+}

@@ -148,11 +148,14 @@ test.describe("two people change one app", () => {
   const save = (page: Page) => page.getByRole("button", { name: "Save", exact: true });
   const both = (page: Page) => page.getByText("Someone changed this while you were at it");
   const tick = (page: Page) => page.getByRole("checkbox", { name: /Groups and roles/ });
+  /** An app's settings are under Advanced, which is closed. */
+  const advanced = (page: Page) => page.getByText("Advanced", { exact: true }).click();
 
   const opened = async (hallkeep: Hallkeep, page: Page, _device: Device) => {
     const { apps, home } = await northwind(hallkeep, page);
     const path = `/apps/${apps.get("wiki")}`;
     await page.goto(`${home}?open=app.${apps.get("wiki")}`);
+    await advanced(page);
     const now = () =>
       ask<{ title: string; version: string; oidc: { groups_in_id_token: boolean } }>(
         page,
@@ -306,7 +309,9 @@ test.describe("two people change one app", () => {
     const line = await page.locator(".offline-banner").boundingBox();
     const under = (line?.y ?? 0) + (line?.height ?? 0);
     await save(page).focus();
-    for (const before of [tick(page), field(page)]) {
+    const last = page.getByLabel("Where it is told that someone signed out");
+    const another = page.getByRole("button", { name: "Add another" }).last();
+    for (const before of [last, another]) {
       await page.keyboard.press("Shift+Tab");
       await expect(before).toBeFocused();
       const top = () => before.evaluate((it) => it.getBoundingClientRect().top);
@@ -379,6 +384,7 @@ test.describe("two people change one app", () => {
       await route.fulfill({ response: answer, json: app });
     });
     await page.reload();
+    await advanced(page);
     await expect(page.getByText("One more setting is set that has no place here")).toContainText(
       "oidc.later",
     );

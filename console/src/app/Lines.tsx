@@ -12,7 +12,14 @@ export const Lines = ({ label, children }: { label: string; children: ReactNode 
 );
 
 /** One line, and the one thing that can be done with it. */
-export const Line = ({ act, children }: { act?: Act | undefined; children: ReactNode }) => {
+export const Line = ({
+  act,
+  children,
+}: {
+  /** `said` is what a screen reader hears, where the label alone does not say of whom. */
+  act?: (Act & { said?: string }) | undefined;
+  children: ReactNode;
+}) => {
   const { busy, problem, run } = useAction();
   return (
     <li>
@@ -22,6 +29,7 @@ export const Line = ({ act, children }: { act?: Act | undefined; children: React
           type="button"
           className="link-button"
           aria-disabled={busy || undefined}
+          aria-label={busy ? undefined : act.said}
           onClick={() => run(act.action)}
         >
           {busy ? act.busyLabel : act.label}

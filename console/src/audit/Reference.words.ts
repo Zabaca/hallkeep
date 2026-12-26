@@ -5,4 +5,5 @@ export const words = {
   what: "What happened",
   none: "Nothing in the log has this reference",
   finds: "What happened",
+  why: "Why it stopped, and how to mend it",
 } as const;
