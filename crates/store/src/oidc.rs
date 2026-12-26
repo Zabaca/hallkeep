@@ -714,10 +714,7 @@ mod tests {
     async fn an_app_that_is_removed_while_someone_opens_it_is_no_fault() {
         let fixture = Fixture::create().await;
         let (a, b, me) = (&fixture.a, &fixture.b, &fixture.a.member);
-        let copies = [
-            fixture.store.clone(),
-            Store::open(&fixture.database.url()).await.unwrap(),
-        ];
+        let copies = [fixture.store.clone(), open(&fixture.database.url()).await];
         let mut seen = BTreeSet::new();
         // How much later than the other the removal begins, in microseconds, or how much sooner. Whoever was
         // first begins later the next time, so it goes to and fro about the moment at which the two meet,
@@ -811,7 +808,7 @@ mod tests {
     async fn an_app_that_is_removed_halfway_through_opening_it_is_no_fault() {
         let fixture = Fixture::create().await;
         let (store, a, me) = (&fixture.store, &fixture.a, &fixture.a.member);
-        let other = Store::open(&fixture.database.url()).await.unwrap();
+        let other = open(&fixture.database.url()).await;
         let one = granted(store, a.app, me).await;
         // Whoever begins a sign-in asks last whether the membership goes on.
         let mut holder = fixture.database.superuser().await;
@@ -1453,7 +1450,7 @@ mod tests {
         let me = fixture.a.member.person;
         let mut copies = Vec::new();
         for _ in 0..3 {
-            copies.push(Store::open(&fixture.database.url()).await.unwrap());
+            copies.push(open(&fixture.database.url()).await);
         }
         let browser = Browser {
             person: me,
@@ -1550,7 +1547,7 @@ mod tests {
         let (a, me) = (&fixture.a, &fixture.a.member);
         let mut copies = Vec::new();
         for _ in 0..2 {
-            copies.push(Store::open(&fixture.database.url()).await.unwrap());
+            copies.push(open(&fixture.database.url()).await);
         }
         let mut first = fixture.database.superuser().await;
         first.execute("BEGIN").await.unwrap();

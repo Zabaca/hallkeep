@@ -776,7 +776,7 @@ mod tests {
 
     use super::*;
     use crate::Error;
-    use crate::testing::{Fixture, Member, TestDatabase};
+    use crate::testing::{Fixture, Member, TestDatabase, open};
 
     const LINK: [u8; 32] = [7; 32];
     const BROWSER: [u8; 32] = [8; 32];
@@ -820,7 +820,7 @@ mod tests {
 
     async fn empty() -> (Store, TestDatabase) {
         let database = TestDatabase::create().await;
-        (Store::open(&database.url()).await.unwrap(), database)
+        (open(&database.url()).await, database)
     }
 
     #[tokio::test]

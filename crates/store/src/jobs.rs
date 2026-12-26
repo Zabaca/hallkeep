@@ -655,7 +655,7 @@ mod tests {
     use super::*;
     use hallkeep_core::{Acting, Management, Ref};
 
-    use crate::testing::{Fixture, until};
+    use crate::testing::Fixture;
 
     /// Work waits from when the database says it was queued, and its clock can be a little ahead.
     fn now() -> OffsetDateTime {
@@ -861,28 +861,16 @@ mod tests {
 
     #[tokio::test]
     async fn to_ask_for_work_does_not_take_longer_the_more_waits() {
-        let fixture = Fixture::create().await;
-        let (store, database) = (&fixture.store, &fixture.database);
+        let mut fixture = Fixture::create().await;
+        let store = &fixture.store;
         queue_many(&fixture, fixture.a.organization, 100, 1000).await;
-        database.run("ANALYZE jobs").await;
+        fixture.database.run("ANALYZE jobs").await;
         for _ in 0..10 {
             let taken = store.take_jobs(&nothing(), now()).await.unwrap();
             assert_eq!(taken.len(), 8);
         }
-        // Counted, since time says more of the machine. A connection has said what it read once it is
-        // gone.
-        for pool in [&store.pool, &store.changing.pool, database.pool()] {
-            pool.close().await;
-        }
-        let others = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
-            AND backend_type = 'client backend' AND pid <> pg_backend_pid()";
-        until("the connections are gone", async || {
-            database.value(others).await == "0"
-        })
-        .await;
-        let read = "SELECT seq_tup_read + idx_tup_fetch FROM pg_stat_user_tables
-            WHERE relname = 'jobs'";
-        let read: usize = database.value(read).await.parse().unwrap();
+        // Counted, since time says more of the machine.
+        let read = fixture.rows_read("jobs").await;
         // To take one line's place is to read a thousand, when all of it is read.
         assert!((80..5000).contains(&read), "{read}");
     }

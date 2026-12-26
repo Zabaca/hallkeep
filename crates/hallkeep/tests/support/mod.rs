@@ -181,23 +181,39 @@ impl Server {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        let mut log = BufReader::new(process.stderr.take().unwrap());
+        let log = BufReader::new(process.stderr.take().unwrap());
         self.process = Some(process);
-        let mut said = String::new();
-        while !said.contains("Hallkeep has started.") {
-            if log.read_line(&mut said).unwrap() == 0 {
-                return said;
-            }
-        }
-        // Read on, or the program would come to a stop when the pipe is full.
-        let kept = self.log.clone();
-        std::thread::spawn(move || {
+        // All of it, or the program would come to a stop when the pipe is full.
+        let (kept, before) = (self.log.clone(), self.log.lock().unwrap().len());
+        let reads = std::thread::spawn(move || {
             for line in log.lines().map_while(Result::ok) {
                 kept.lock().unwrap().push_str(&format!("{line}\n"));
             }
         });
-        self.base = base_in(&said);
-        said
+        let begun = std::time::Instant::now();
+        loop {
+            let has_ended = reads.is_finished();
+            let mut log = self.log.lock().unwrap();
+            let line = log[before..].split_inclusive('\n');
+            let mut until = before;
+            let has_started = line.into_iter().any(|line| {
+                until += line.len();
+                line.contains("Hallkeep has started.")
+            });
+            if has_started || has_ended {
+                let said: String = log.drain(before..until).collect();
+                drop(log);
+                if has_started {
+                    self.base = base_in(&said);
+                }
+                return said;
+            }
+            // Longer than it waits for the database, and for another copy that sets that up.
+            let is_late = begun.elapsed() > Duration::from_secs(120);
+            assert!(!is_late, "it neither starts nor ends: {}", &log[before..]);
+            drop(log);
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// What was logged since this was last asked. A request is logged before it is answered, so all

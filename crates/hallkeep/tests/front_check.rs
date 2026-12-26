@@ -1625,7 +1625,13 @@ async fn a_thousand_requests_in_a_minute_are_one_write_over_two_copies() {
     // Every table but those of the program's own work.
     let count = "CREATE TABLE public.written (what text);
         CREATE FUNCTION public.count_one() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS
-            'BEGIN INSERT INTO public.written VALUES (TG_TABLE_NAME); RETURN NULL; END';
+            $$ BEGIN
+                -- What is over goes now and then, whoever asks for what.
+                IF current_setting('hallkeep.system', true) IS DISTINCT FROM 'upkeep' THEN
+                    INSERT INTO public.written VALUES (TG_TABLE_NAME);
+                END IF;
+                RETURN NULL;
+            END $$;
         DO $$ DECLARE t text; BEGIN
             FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'hallkeep'
                 AND tablename NOT IN ('jobs', 'signing_keys', 'silent_lines')
