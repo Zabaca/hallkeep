@@ -959,6 +959,17 @@ mod tests {
             assert_eq!(event.new_hosts(), new.into_iter().collect(), "{from} {to}");
             assert_eq!(event.risk(), risk);
         }
+        // One of the addresses that it had is enough to sign in.
+        let (one, both) = (
+            "https://a.example.com/",
+            "https://a.example.com/ https://b.example.com/",
+        );
+        assert_eq!(redirects(both, one).risk(), None);
+        let title = Event::AppChanged {
+            app: app.clone(),
+            changes: vec![change("title", "A", "B")],
+        };
+        assert_eq!(title.risk(), None);
         let front = |field| Event::FrontCheckChanged {
             app: app.clone(),
             changes: vec![change(field, "wiki.example.com", "evil.example.com")],
@@ -1199,6 +1210,9 @@ mod tests {
             },
         ];
         assert_eq!(made.map(|event| event.made()), ids.map(Some));
+        let (plan, file) = (PlanId::new(), "main".to_owned());
+        let applied = Event::PlanApplied { plan, file };
+        assert_eq!(applied.made(), Some(plan.as_uuid()));
         assert_eq!(Event::AppRemoved { app }.made(), None);
     }
 
