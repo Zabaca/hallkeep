@@ -33,6 +33,17 @@ const LOOKED_AT: u32 = 1000;
 /// always the first of them.
 const LOOKED_THROUGH: u32 = 10_000;
 
+/// The kinds of entry with which an app, or the front check before it, is set in another way.
+const CHANGES: [&str; 7] = [
+    "app_changed",
+    "app_secret_made",
+    "front_check_added",
+    "front_check_changed",
+    "front_check_ended",
+    "host_freed",
+    "proxy_key_made",
+];
+
 /// How many of those are looked at first, for each app.
 const A_FEW: u32 = 5;
 
@@ -480,7 +491,7 @@ impl Tx<InOrganization> {
     /// When each of these apps was last set in another way, as far as that is not too long ago.
     async fn last_changed(&mut self, apps: &[AppId]) -> Result<HashMap<AppId, OffsetDateTime>> {
         let sql = format!(
-            "SELECT l.app, max(l.at) FROM unnest(ARRAY['app_changed', 'app_secret_made']) k (kind)
+            "SELECT l.app, max(l.at) FROM unnest($3::text[]) k (kind)
             CROSS JOIN LATERAL (
                 SELECT at, details #>> '{{app,id}}' AS app FROM audit_log
                 WHERE organization_id = $1 AND kind = k.kind
@@ -491,6 +502,7 @@ impl Tx<InOrganization> {
         let changed: Vec<(String, OffsetDateTime)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(self.organization())
             .bind(apps)
+            .bind(&CHANGES[..])
             .fetch_all(self.connection())
             .await?;
         let read = |(app, at): (String, _)| Some((AppId::from_uuid(app.parse().ok()?), at));
@@ -1355,6 +1367,18 @@ mod tests {
         assert_eq!(works(a).await, Some(Works::ForOthers));
         changed(ago(30)).await;
         assert_eq!(works(a).await, None);
+        // So is it when it is the front check before the app.
+        for kind in CHANGES {
+            let clear = "SET session_replication_role = replica; DELETE FROM audit_log";
+            fixture.database.run(clear.to_owned()).await;
+            assert_eq!(works(a).await, Some(Works::At(ago(70))), "{kind}");
+            changed(ago(30)).await;
+            let kind = format!(
+                "SET session_replication_role = replica; UPDATE audit_log SET kind = '{kind}'"
+            );
+            fixture.database.run(kind.clone()).await;
+            assert_eq!(works(a).await, None, "{kind}");
+        }
     }
 
     /// What was tried at an app since it was changed, the newest first.

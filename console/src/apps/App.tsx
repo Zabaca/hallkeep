@@ -81,6 +81,7 @@ const KNOWN = [
     (name) => `oidc.${name}`,
   ),
   "launch_address",
+  "sign_ins",
 ];
 
 const IN_TOKEN = "oidc.groups_in_id_token";
