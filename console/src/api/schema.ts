@@ -489,6 +489,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{organization}/explanation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Says what happened when somebody opened an app, or what would, and what to do about it.
+         * @description Ask with the "reference" from the page that somebody was shown, or from what the app was answered. Without one, ask with a "person" and an "app": that tells of the last time they came, or what would happen if they came now. Nothing is made and nobody is signed in. "requests" in the fix can be sent as they are. Needs the permission `read_audit_log`.
+         */
+        get: operations["explain_sign_in"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{organization}/export": {
         parameters: {
             query?: never;
@@ -1129,6 +1149,38 @@ export interface components {
          * @enum {string}
          */
         ActorKind: "person" | "agent" | "operator" | "system";
+        /** @description Two addresses that are not the same, with what differs. */
+        AddressCompared: {
+            /** @description In the order they are in an address. */
+            differences: components["schemas"]["AddressDifference"][];
+            /** @example https://wiki.example.com/callback */
+            registered: string;
+            /**
+             * @description Without what could be a secret in it: `...` stands where something was left out.
+             * @example https://wiki.example.com/callback/
+             */
+            sent: string;
+        };
+        AddressDifference: {
+            /** @example What was sent has a slash at the end, and the registered address has none. */
+            detail: string;
+            /**
+             * @description The same part of what is registered.
+             * @example /callback
+             */
+            registered: string;
+            /**
+             * @description That part of what was sent.
+             * @example /callback/
+             */
+            sent: string;
+            /**
+             * @description A name for programs, which never changes: `encoded_twice`, `incomplete`, `scheme`, `before_host`,
+             *     `host`, `port`, `path`, `slash_at_end`, `upper_case`, `encoded`, `query`, `fragment` or `hidden`.
+             * @example slash_at_end
+             */
+            what: string;
+        };
         /** @description An agent, with what ends when it does. */
         Agent: {
             /**
@@ -1527,6 +1579,12 @@ export interface components {
              */
             approval?: string;
             approved?: boolean;
+            /**
+             * @description Where the app came with a wrong request: `sign_in`, `token`, `refresh`, `revocation`,
+             *     `introspection` or `sign_out`.
+             * @example sign_in
+             */
+            asked_at?: string;
             /** @description Whose app was offered, in the log of whoever answered. */
             belongs_to?: components["schemas"]["Short"];
             /** @description The organization that answered an offer, and what it said. */
@@ -1590,11 +1648,13 @@ export interface components {
             sent?: string | null;
             /**
              * Format: uuid
-             * @description The sign-in that a wrong request was about, as the app knows it: `sid` in its tokens.
+             * @description The sign-in to the app that it is about, as the app knows it: `sid` in its tokens. Everything that
+             *     is in the log about the same one is found by it, with `about`.
              */
             sign_in?: string | null;
             /** @description Who was given the role or the access. */
             to?: components["schemas"]["Holding"];
+            told_app?: components["schemas"]["ToldApp"];
             /**
              * @description What was tried too often, and how many of the tries were not looked at.
              * @example password
@@ -1605,6 +1665,14 @@ export interface components {
              * @example redirect_address
              */
             why?: string;
+            /**
+             * @description How the person had signed in, as the app is told: `passkey`, `password`, `email_code`,
+             *     `outside_login`, `totp` or `recovery_code`.
+             * @example [
+             *       "passkey"
+             *     ]
+             */
+            with?: string[];
             /** @description What it asked for and was not told: `email`, when the person has shown no address to be theirs. */
             without?: string[];
         };
@@ -1758,6 +1826,53 @@ export interface components {
             /** @example Wiki */
             title: string;
         };
+        /** @description A sign-in to an app, from what the app asked for to its tokens. */
+        Explanation: {
+            app: components["schemas"]["Short"] | null;
+            /**
+             * Format: date-time
+             * @description When it happened. Null when it is about what would happen.
+             * @example 2027-01-10T09:30:00Z
+             */
+            at: string | null;
+            /**
+             * @description Why it stopped. It never changes, so programs can decide by it. When nothing stopped it, this is
+             *     `opened`.
+             * @example no_access
+             */
+            code: string;
+            compared: components["schemas"]["AddressCompared"] | null;
+            fix: components["schemas"]["SignInFix"] | null;
+            /**
+             * @description Whether what stopped it is mended by now.
+             * @example false
+             */
+            mended: boolean;
+            /** @description What else there is to know. */
+            notes: components["schemas"]["Note"][];
+            now: components["schemas"]["SignInNow"] | null;
+            outcome: components["schemas"]["Outcome"];
+            person: components["schemas"]["Who"] | null;
+            /**
+             * @description What the person or the app was shown for it.
+             * @example 7F3K-20QX
+             */
+            reference: string | null;
+            /** @description What happened, in the order in which it did. */
+            steps: components["schemas"]["SignInStep"][];
+            stopped_at: components["schemas"]["StepName"] | null;
+            /**
+             * @description All of it in one sentence.
+             * @example Robin Vega did not get into Wiki.
+             */
+            title: string;
+            told_app: components["schemas"]["ToldApp"] | null;
+            /**
+             * @description Why, in plain words.
+             * @example Neither Robin Vega nor a group they are in was given access to Wiki.
+             */
+            why: string;
+        };
         /** @description An organization as a configuration file. */
         Exported: {
             /**
@@ -1797,6 +1912,18 @@ export interface components {
              * @description In a configuration file, the line where it stands, counted from 1.
              */
             line?: number;
+        };
+        FillIn: {
+            /**
+             * @description Where to find it.
+             * @example The "id" in the answer to the request before.
+             */
+            detail: string;
+            /**
+             * @description As it stands in the path or the body, in braces.
+             * @example offer
+             */
+            name: string;
         };
         /** @description The front check of an app. */
         FrontCheck: {
@@ -2582,6 +2709,11 @@ export interface components {
             /** @description What people read, on the sign-in page too. */
             title?: string;
         };
+        /**
+         * @example stopped
+         * @enum {string}
+         */
+        Outcome: "opened" | "stopped" | "would_open" | "would_stop";
         /** @description Some people. */
         PeopleShown: {
             /** @example 1 */
@@ -2907,6 +3039,17 @@ export interface components {
             title: string;
             type: string;
         };
+        /** @description A request to this API. */
+        RequestToSend: {
+            /** @description Null when it takes none. */
+            body: Record<string, never> | null;
+            /** @description What still has to be put in the place of a name in braces. Mostly there is nothing. */
+            fill_in: components["schemas"]["FillIn"][];
+            /** @example POST */
+            method: string;
+            /** @example /api/v1/organizations/northwind/access */
+            path: string;
+        };
         /**
          * @description Why a change waits.
          * @example makes_admin
@@ -3024,12 +3167,40 @@ export interface components {
             /** @example Staff */
             title: string;
         };
+        /** @description What mends it. */
+        SignInFix: {
+            /** @example Give them access, or put them in a group that has it. */
+            detail: string;
+            /** @description What does it, one after the other. Empty when it is not done in Hallkeep. */
+            requests: components["schemas"]["RequestToSend"][];
+            who: components["schemas"]["WhoFixes"];
+            /**
+             * @description Whether the caller may send all of the requests.
+             * @example true
+             */
+            yours: boolean;
+        };
         /**
          * @description A way to sign in.
          * @example passkey
          * @enum {string}
          */
         SignInMethod: "passkey" | "password" | "email_code" | "outside_login";
+        /** @description What would happen if they came now. */
+        SignInNow: {
+            /** @example false */
+            opens: boolean;
+            /**
+             * @description The code of why not. Null when it opens.
+             * @example no_access
+             */
+            reason: string | null;
+            /**
+             * @description What the app would be told that they are.
+             * @example []
+             */
+            roles: string[];
+        };
         /** @description What people have to prove before the organization lets them in. */
         SignInRules: {
             /**
@@ -3063,6 +3234,33 @@ export interface components {
              */
             version: number;
         };
+        SignInStep: {
+            /** @example They signed in with a passkey. */
+            detail: string;
+            state: components["schemas"]["State"];
+            step: components["schemas"]["StepName"];
+        };
+        /**
+         * @example done
+         * @enum {string}
+         */
+        State: "done" | "stopped" | "not_reached" | "unknown";
+        /**
+         * @description A step on the way to an app, or after it.
+         * @example access
+         * @enum {string}
+         */
+        StepName: "request" | "signed_in" | "app" | "membership" | "access" | "rules" | "answered" | "fetched" | "renewed" | "signed_out";
+        /** @description What the app was answered. */
+        ToldApp: {
+            /** @example This redirect_uri is not one of the app's. */
+            detail: string;
+            /**
+             * @description The standard's name for it.
+             * @example invalid_request
+             */
+            error: string;
+        };
         /** @description A person or an agent. A person's id is that of their place in this organization. */
         Who: {
             /**
@@ -3073,6 +3271,12 @@ export interface components {
             /** @example Robin Vega */
             name: string;
         };
+        /**
+         * @description Who can do it.
+         * @example admin
+         * @enum {string}
+         */
+        WhoFixes: "admin" | "other_organization" | "app_keeper" | "person" | "operator";
         /**
          * @description A person or a group.
          * @example {
@@ -6501,6 +6705,120 @@ export interface operations {
                      *     }
                      */
                     "application/x-ndjson": components["schemas"]["AuditEntry"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    explain_sign_in: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The reference that somebody was shown. Small letters and a missing hyphen do not matter.
+                 * @example 7F3K-20QX
+                 */
+                reference?: string;
+                /**
+                 * @description Their id. It goes with "app", and not with "reference".
+                 * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+                 */
+                person?: string;
+                /**
+                 * @description The app's id or its short name. It goes with "person".
+                 * @example grafana-prod
+                 */
+                app?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The organization's id or its short name. `GET /api/v1/me` lists them. */
+                organization: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It went well. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "app": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "name": "staff",
+                     *         "title": "Staff"
+                     *       },
+                     *       "at": "2027-01-10T09:30:00Z",
+                     *       "code": "no_access",
+                     *       "compared": {
+                     *         "differences": [
+                     *           {
+                     *             "detail": "What was sent has a slash at the end, and the registered address has none.",
+                     *             "registered": "/callback",
+                     *             "sent": "/callback/",
+                     *             "what": "slash_at_end"
+                     *           }
+                     *         ],
+                     *         "registered": "https://wiki.example.com/callback",
+                     *         "sent": "https://wiki.example.com/callback/"
+                     *       },
+                     *       "fix": {
+                     *         "detail": "Give them access, or put them in a group that has it.",
+                     *         "requests": [
+                     *           {
+                     *             "body": null,
+                     *             "fill_in": [
+                     *               {
+                     *                 "detail": "The \"id\" in the answer to the request before.",
+                     *                 "name": "offer"
+                     *               }
+                     *             ],
+                     *             "method": "POST",
+                     *             "path": "/api/v1/organizations/northwind/access"
+                     *           }
+                     *         ],
+                     *         "who": "admin",
+                     *         "yours": true
+                     *       },
+                     *       "mended": false,
+                     *       "notes": [
+                     *         {
+                     *           "code": "nobody_has_access",
+                     *           "detail": "Nobody can open this app yet.",
+                     *           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *         }
+                     *       ],
+                     *       "now": {
+                     *         "opens": false,
+                     *         "reason": "no_access",
+                     *         "roles": []
+                     *       },
+                     *       "outcome": "stopped",
+                     *       "person": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "name": "Robin Vega"
+                     *       },
+                     *       "reference": "7F3K-20QX",
+                     *       "steps": [
+                     *         {
+                     *           "detail": "They signed in with a passkey.",
+                     *           "state": "done",
+                     *           "step": "access"
+                     *         }
+                     *       ],
+                     *       "stopped_at": "access",
+                     *       "title": "Robin Vega did not get into Wiki.",
+                     *       "told_app": {
+                     *         "detail": "This redirect_uri is not one of the app's.",
+                     *         "error": "invalid_request"
+                     *       },
+                     *       "why": "Neither Robin Vega nor a group they are in was given access to Wiki."
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Explanation"];
                 };
             };
             default: components["responses"]["Problem"];

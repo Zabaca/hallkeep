@@ -655,7 +655,7 @@ mod tests {
     use super::*;
     use hallkeep_core::{Acting, Management, Ref};
 
-    use crate::testing::Fixture;
+    use crate::testing::{Fixture, until};
 
     /// Work waits from when the database says it was queued, and its clock can be a little ahead.
     fn now() -> OffsetDateTime {
@@ -785,6 +785,7 @@ mod tests {
                 break;
             }
             count += round.len();
+            assert!(count < 1_000, "the same are given again and again");
             taken.extend(round.iter().map(|job| job.id.as_uuid()));
         }
         // What this version does not know, the fixture's, is left alone.
@@ -875,9 +876,10 @@ mod tests {
         }
         let others = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
             AND backend_type = 'client backend' AND pid <> pg_backend_pid()";
-        while database.value(others).await != "0" {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
+        until("the connections are gone", async || {
+            database.value(others).await == "0"
+        })
+        .await;
         let read = "SELECT seq_tup_read + idx_tup_fetch FROM pg_stat_user_tables
             WHERE relname = 'jobs'";
         let read: usize = database.value(read).await.parse().unwrap();
@@ -1486,6 +1488,7 @@ mod tests {
             let silent = store.job_failed(&taken[0], Met::Silence, "It is silent.", at);
             assert_eq!(silent.await.unwrap().unwrap().again_at, None);
             last_tries += 1;
+            assert!(last_tries < 1_000, "they are tried for ever");
             at += Duration::SECOND;
         }
         assert!(

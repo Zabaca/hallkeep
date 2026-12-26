@@ -12,10 +12,10 @@ use tokio::time::sleep;
 
 use super::*;
 
-const OFFLINE: &str = "openid email groups offline_access";
+pub const OFFLINE: &str = "openid email groups offline_access";
 
 /// An app that keeps people signed in, and that people come back to after signing out.
-async fn connect_offline(server: &Server, name: &str, secret: bool) -> App {
+pub async fn connect_offline(server: &Server, name: &str, secret: bool) -> App {
     let app = connect(server, name, secret).await;
     let set = format!(
         "UPDATE oidc_connections SET offline_access = true,
@@ -33,12 +33,12 @@ fn bye(app: &App) -> String {
 
 impl App {
     /// Signs in someone who is signed in to Hallkeep, with a refresh token.
-    async fn open(&self, server: &Server, browser: &mut Browser) -> Value {
+    pub async fn open(&self, server: &Server, browser: &mut Browser) -> Value {
         let page = shown(browser, &self.asking(&[("scope", OFFLINE)])).await;
         self.tokens(server, &self.code(&page)).await
     }
 
-    async fn refresh(&self, server: &Server, token: &Value, changes: &[(&str, &str)]) -> Page {
+    pub async fn refresh(&self, server: &Server, token: &Value, changes: &[(&str, &str)]) -> Page {
         self.post(server, "/oauth/token", {
             let mut fields = vec![
                 ("grant_type", "refresh_token"),
@@ -51,7 +51,7 @@ impl App {
     }
 
     /// One that has to go well.
-    async fn next(&self, server: &Server, tokens: &Value) -> Value {
+    pub async fn next(&self, server: &Server, tokens: &Value) -> Value {
         let page = self.refresh(server, &tokens["refresh_token"], &[]).await;
         assert_eq!(page.status, 200, "{}", page.body);
         page.json()
@@ -80,13 +80,13 @@ impl App {
         page.json()
     }
 
-    async fn revoke(&self, server: &Server, token: &str) -> Page {
+    pub async fn revoke(&self, server: &Server, token: &str) -> Page {
         self.post(server, "/oauth/revoke", vec![("token", token)])
             .await
     }
 
     /// Where the app sends someone who signs out there.
-    fn signing_out(&self, tokens: &Value, changes: &[(&str, &str)]) -> String {
+    pub fn signing_out(&self, tokens: &Value, changes: &[(&str, &str)]) -> String {
         let fields = vec![
             ("id_token_hint", tokens["id_token"].as_str().unwrap().into()),
             ("post_logout_redirect_uri", bye(self)),
@@ -224,24 +224,32 @@ async fn a_refresh_token_counts_once_in_time_and_for_its_own_app() {
     let why = async |page: &Page| noted(&server, page).await["why"].clone();
     assert_eq!(noted(&server, &page).await["by"], "Robin Vega");
     assert_eq!(why(&page).await, "refresh_of_another_app");
-    // Anybody can make one up, so nothing is written of it.
+    assert_eq!(why(&unknown).await, "refresh_unknown");
+    // In the name of an app without a secret anybody can make one up, so nothing is written of it.
+    let phone = connect_offline(&server, "Phone", false).await;
     let written = server.database.value("SELECT count(*) FROM audit_log");
     let written = written.await;
-    assert_eq!(unknown.json().get("reference"), None);
     let altered = support::altered(other["refresh_token"].as_str().unwrap());
     for wrong in [
         altered.as_str(),
         "nonsense",
         other["access_token"].as_str().unwrap(),
     ] {
-        let page = wiki.refresh(&server, &json!(wrong), &[]).await;
+        let page = phone.refresh(&server, &json!(wrong), &[]).await;
         assert_eq!(refused(&page), (400, grant.clone()));
         assert_eq!(page.json().get("reference"), None);
+        // Of an app that has shown its secret, whoever looks after it is told, without what was sent.
+        let page = wiki.refresh(&server, &json!(wrong), &[]).await;
+        assert_eq!(refused(&page), (400, grant.clone()));
+        let said = noted(&server, &page).await;
+        assert_eq!(
+            (&said["why"], &said["sent"]),
+            (&json!("refresh_unknown"), &Value::Null)
+        );
     }
     let now = server.database.value("SELECT count(*) FROM audit_log");
-    assert_eq!(now.await, written);
-    let unknown = "SELECT count(*) FROM audit_log WHERE details ->> 'why' = 'refresh_unknown'";
-    assert_eq!(server.database.value(unknown).await, "0");
+    let now: u32 = now.await.parse().unwrap();
+    assert_eq!(now, written.parse::<u32>().unwrap() + 3);
     let page = wiki.refresh(&server, &json!(""), &[]).await;
     assert_eq!(refused(&page), (400, "invalid_request".to_owned()));
     // With another app's secret, and with none.
@@ -828,7 +836,7 @@ async fn tell_at(server: &Server, app: &App, address: &str) {
     server.database.run(set).await;
 }
 
-async fn until_value(server: &Server, sql: &str, expected: &str) {
+pub async fn until_value(server: &Server, sql: &str, expected: &str) {
     let mut value = String::new();
     for _ in 0..3000 {
         value = server.database.value(sql).await;

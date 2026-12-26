@@ -7,7 +7,7 @@ These are the roles inside Hallkeep. A role in an app is the app's own and means
 | | owner | admin | helper | auditor | member |
 |---|---|---|---|---|---|
 | See the organization, its people, groups, apps, access, agents and sign-in rules | yes | yes | yes | yes |  |
-| Read and export the audit log | yes | yes | yes | yes |  |
+| Read and export the audit log, ask why somebody did not get into an app, and try an app | yes | yes | yes | yes |  |
 | Start a recovery for someone who cannot sign in, without seeing the link | yes | yes | yes |  |  |
 | Change the settings and the sign-in rules | yes | yes |  |  |  |
 | Invite people, end memberships, and give and take roles up to their own | yes | yes |  |  |  |

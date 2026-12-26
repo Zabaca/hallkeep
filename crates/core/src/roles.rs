@@ -377,7 +377,9 @@ mod tests {
             Permission::Read => {
                 "See the organization, its people, groups, apps, access, agents and sign-in rules"
             }
-            Permission::ReadAuditLog => "Read and export the audit log",
+            Permission::ReadAuditLog => {
+                "Read and export the audit log, ask why somebody did not get into an app, and try an app"
+            }
             Permission::StartRecovery => {
                 "Start a recovery for someone who cannot sign in, without seeing the link"
             }

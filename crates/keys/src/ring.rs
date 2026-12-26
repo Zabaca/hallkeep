@@ -143,7 +143,7 @@ pub enum RingError {
     )]
     Empty,
     #[error(
-        "This key ring does not open this database: ring key {missing} is not in it. Start Hallkeep with the key ring that holds {missing}, or connect it to the database this key ring belongs to."
+        "This key ring does not open this database: ring key {missing} is not in it. Start Hallkeep with the key ring that holds {missing}, or connect it to the database this key ring belongs to. If that key ring is lost for good, see docs/signing-key.md."
     )]
     WrongRing { missing: String },
     #[error(

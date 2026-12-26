@@ -236,7 +236,12 @@ impl Server {
     }
 
     pub fn browser(&self) -> Browser {
-        let http = reqwest::Client::builder().redirect(Policy::none());
+        // Sooner than Hallkeep closes one that asks for nothing: on a slow machine it would do so while the
+        // next request is on its way.
+        let idle = std::time::Duration::from_secs(5);
+        let http = reqwest::Client::builder()
+            .redirect(Policy::none())
+            .pool_idle_timeout(idle);
         Browser {
             http: http.build().unwrap(),
             base: self.base.clone(),

@@ -11,8 +11,8 @@ use uuid::Uuid;
 use crate::session::Counted;
 use crate::{
     Acting, AppId, AppSessionId, AppSessionRow, MembershipId, Mention, Method, Named,
-    OrganizationId, PersonId, ProofRow, Proven, Role, Rules, RulesRow, SecondStep, SessionId,
-    SessionRow, SignedInBy, Storage, Through,
+    OrganizationId, Permission, PersonId, ProofRow, Proven, Role, Rules, RulesRow, SecondStep,
+    SessionId, SessionRow, SignedInBy, Storage, Through,
 };
 
 /// Where the decision reads. Only the `store` crate implements this.
@@ -126,11 +126,35 @@ pub struct Granted {
     person: PersonId,
     session: Option<SessionId>,
     place: Place,
-    organization: Named<OrganizationId>,
-    roles: BTreeSet<String>,
-    groups: BTreeSet<String>,
-    auth_time: OffsetDateTime,
-    proofs: Vec<ProofRow>,
+    tells: SignInTells,
+}
+
+/// What the decision has for an app to be told. Nobody gets in with it: that takes a [`Granted`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignInTells {
+    /// The organization the access was given in, as its name is now. What the person belongs to
+    /// besides is not told.
+    pub organization: Named<OrganizationId>,
+    /// The person's roles in the app.
+    pub roles: BTreeSet<String>,
+    /// The names of the person's groups. None when they came through another organization than the
+    /// app's own: a group there can have the same name as one here, and its admins would decide who is
+    /// in it.
+    pub groups: Option<BTreeSet<String>>,
+    /// When the person signed in, as far as it counts for the organization.
+    pub auth_time: OffsetDateTime,
+    /// What was proven, as far as it counts for the organization.
+    pub proofs: Vec<ProofRow>,
+}
+
+/// An admin tries an app as themselves. Nothing is granted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tried {
+    /// Why they would not get in as things are.
+    pub now: Result<(), Reason>,
+    /// What the app would be told of them, if it were turned on and open to its own organization, and
+    /// they had access to it.
+    pub tells: SignInTells,
 }
 
 /// One of a person's places: an organization, and their membership there.
@@ -154,6 +178,9 @@ pub struct Refused {
     /// The person's places that the reason is about, for the audit logs it belongs in. Empty when it
     /// is about none, and then no organization is told.
     pub places: Vec<Place>,
+    /// The organization that the app belongs to, when it is about how that has set the app. It is
+    /// told that someone was turned away, and not who.
+    pub app_owner: Option<OrganizationId>,
 }
 
 /// Why someone does not get in. The first that applies, in the order here, but for
@@ -246,35 +273,34 @@ impl Granted {
         self.place
     }
 
-    /// The organization the access was given in, as its name is now, for the app to be told. What the
-    /// person belongs to besides is not told.
+    /// All that there is for the app to be told.
+    pub fn tells(&self) -> &SignInTells {
+        &self.tells
+    }
+
     pub fn organization(&self) -> &Named<OrganizationId> {
-        &self.organization
+        &self.tells.organization
     }
 
-    /// The person's roles in the app.
     pub fn roles(&self) -> &BTreeSet<String> {
-        &self.roles
+        &self.tells.roles
     }
 
-    /// The names of the person's groups, for the app to be told. None when they came through another
-    /// organization than the app's own: a group there can have the same name as one here, and its
-    /// admins would decide who is in it.
     pub fn groups(&self) -> Option<&BTreeSet<String>> {
-        (self.place.organization == self.app_owner).then_some(&self.groups)
+        self.tells.groups.as_ref()
     }
 
     /// When the person signed in, as far as it counts for the organization: none of
     /// [`Granted::proofs`] is older. A sign-in to an app keeps this and the methods of the proofs, and
     /// [`decide_again`] holds them against the rules later.
     pub fn auth_time(&self) -> OffsetDateTime {
-        self.auth_time
+        self.tells.auth_time
     }
 
     /// What was proven, as far as it counts for the organization. An outside login of another one is
     /// not in it, so the app does not learn of that.
     pub fn proofs(&self) -> &[ProofRow] {
-        &self.proofs
+        &self.tells.proofs
     }
 }
 
@@ -335,11 +361,25 @@ pub fn judge_opening(
         SessionId::from_uuid(Uuid::nil()),
     );
     match judge_app(person, Some(organization), id, rows, now) {
-        Ok(Decision::Granted(granted)) => Ok(granted.roles),
+        Ok(Decision::Granted(granted)) => Ok(granted.tells.roles),
         // One membership leaves nothing to choose.
         Ok(Decision::Choose(_)) => Err(Reason::NoAccess),
         Ok(Decision::Refused(refused)) | Err(refused) => Err(refused.reason),
     }
+}
+
+/// What would come of it if someone who looks after an app opened it now, and what the app would be told.
+/// None for everyone else, and for an app that does not exist. This is [`decide_access`] itself, asked
+/// once with what there is and once with what somebody could still have to set.
+pub async fn decide_trying<S: AccessStorage>(
+    storage: &S,
+    person: PersonId,
+    app: AppId,
+    session: SessionId,
+    now: OffsetDateTime,
+) -> Result<Option<Tried>, S::Error> {
+    let rows = storage.access_rows(person, session, Some(app)).await?;
+    Ok(judge_trying(person, session, rows, now))
 }
 
 /// Whether a sign-in to an app still holds: for a code, a token or a refresh token that rests on it.
@@ -472,20 +512,24 @@ impl Live {
         session: Option<SessionId>,
         proofs: Counted,
     ) -> Granted {
+        let place = self.row.place();
+        let tells = SignInTells {
+            organization: Named {
+                id: place.organization,
+                name: self.organization.name,
+            },
+            roles: self.row.access.into_iter().flatten().collect(),
+            groups: (place.organization == app.owner).then_some(self.row.groups),
+            auth_time: proofs.since,
+            proofs: proofs.proofs,
+        };
         Granted {
             app: app.name,
             app_owner: app.owner,
             person,
             session,
-            place: self.row.place(),
-            organization: Named {
-                id: self.row.organization,
-                name: self.organization.name,
-            },
-            roles: self.row.access.into_iter().flatten().collect(),
-            groups: self.row.groups,
-            auth_time: proofs.since,
-            proofs: proofs.proofs,
+            place,
+            tells,
         }
     }
 }
@@ -504,6 +548,18 @@ impl Refused {
         Self {
             reason,
             places: rows.into_iter().map(MembershipRow::place).collect(),
+            app_owner: None,
+        }
+    }
+
+    /// Only what the owner of the app can mend itself: that it is off, or not open to whoever came.
+    /// Whether somebody belongs to it, or is disabled, is not told this way. Both
+    /// refusals name no place, so nothing else tells an organization of them.
+    fn of_app(self, owner: OrganizationId) -> Self {
+        let is_owners = matches!(self.reason, Reason::AppOff | Reason::NotAMember);
+        Self {
+            app_owner: is_owners.then_some(owner),
+            ..self
         }
     }
 }
@@ -563,14 +619,15 @@ fn openings(
     mut memberships: Vec<MembershipRow>,
     through: Option<OrganizationId>,
 ) -> Result<(AppRow, Live, Vec<Live>), Refused> {
-    let app = app
-        .filter(|app| app.disabled_at.is_none())
-        .ok_or_else(|| Refused::at([], Reason::AppOff))?;
+    let app = app.ok_or_else(|| Refused::at([], Reason::AppOff))?;
+    if app.disabled_at.is_some() {
+        return Err(Refused::at([], Reason::AppOff).of_app(app.owner));
+    }
     memberships.retain(|row| {
         app.serves.contains(&row.organization)
             && through.is_none_or(|chosen| chosen == row.organization)
     });
-    let live = live(memberships)?;
+    let live = live(memberships).map_err(|refused| refused.of_app(app.owner))?;
     let no_access = Refused::at(live.iter().map(|live| &live.row), Reason::NoAccess);
     let mut open = live.into_iter().filter(|live| !live.row.access.is_empty());
     let first = open.next().ok_or(no_access)?;
@@ -599,6 +656,43 @@ fn judge_app(
     let proofs = member.proofs(&session, now)?;
     let granted = member.granted(app, person, Some(session_id), proofs);
     Ok(Decision::Granted(granted))
+}
+
+fn judge_trying(
+    person: PersonId,
+    session: SessionId,
+    rows: AccessRows,
+    now: OffsetDateTime,
+) -> Option<Tried> {
+    let owner = rows.app.as_ref()?.owner;
+    let through = Through::Session { person, session };
+    let acting = judge_inside(owner, through, rows.clone(), now).ok()?;
+    if !acting.may(Permission::ReadAuditLog) {
+        return None;
+    }
+    let mut mended = rows.clone();
+    let as_it_is = match judge_app(person, None, session, rows, now) {
+        Ok(Decision::Granted(_) | Decision::Choose(_)) => Ok(()),
+        Ok(Decision::Refused(refused)) | Err(refused) => Err(refused.reason),
+    };
+    if let Some(app) = &mut mended.app {
+        app.disabled_at = None;
+        app.serves.insert(owner);
+    }
+    for member in &mut mended.memberships {
+        if member.organization == owner {
+            // Beside access that they have, this adds nothing.
+            member.access.push(None);
+        }
+    }
+    match judge_app(person, Some(owner), session, mended, now) {
+        Ok(Decision::Granted(granted)) => Some(Tried {
+            now: as_it_is,
+            tells: granted.tells,
+        }),
+        // They may act there, so nothing else is in the way.
+        Ok(Decision::Choose(_) | Decision::Refused(_)) | Err(_) => None,
+    }
 }
 
 /// A sign-in to an app that has not ended, with the app and the membership that it rests on. What was
@@ -702,7 +796,7 @@ mod tests {
     use time::macros::datetime;
 
     use super::*;
-    use crate::SeenRow;
+    use crate::{SeenRow, SignInStep};
 
     const NOW: OffsetDateTime = datetime!(2027-01-10 12:00 UTC);
 
@@ -924,6 +1018,30 @@ mod tests {
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(20_000))]
 
+        /// Only someone who may read the log of the organization that an app belongs to tries it, and
+        /// what they are shown is what the decision gives them there.
+        #[test]
+        fn only_who_looks_after_an_app_tries_it(rows in rows()) {
+            let (person, session) = (PersonId::new(), SessionId::new());
+            let owner = rows.app.as_ref().map(|app| app.owner);
+            let through = Through::Session { person, session };
+            let inside = |owner| judge_inside(owner, through, rows.clone(), NOW).ok();
+            let may = owner.and_then(inside).is_some_and(|it| it.may(Permission::ReadAuditLog));
+            let tried = judge_trying(person, session, rows.clone(), NOW);
+            prop_assert_eq!(tried.is_some(), may);
+            let Some(tried) = tried else { return Ok(()) };
+            let judged = |through| judge_app(person, through, session, rows.clone(), NOW);
+            let now = match judged(None) {
+                Ok(Decision::Refused(refused)) | Err(refused) => Err(refused.reason),
+                Ok(_) => Ok(()),
+            };
+            prop_assert_eq!(&tried.now, &now);
+            prop_assert_eq!(Some(tried.tells.organization.id), owner);
+            if let Ok(Decision::Granted(granted)) = judged(owner) {
+                prop_assert_eq!(&tried.tells, granted.tells());
+            }
+        }
+
         /// No mix of rows lets in someone who is ended, disabled or without access, and whoever is
         /// refused is refused for something that is true.
         #[test]
@@ -960,7 +1078,14 @@ mod tests {
                     let session = rows.session.unwrap();
                     prop_assert!(!session.is_over(NOW) && session.person_disabled_at.is_none());
                 }
-                Ok(Decision::Refused(refused)) | Err(refused) => match refused.reason {
+                Ok(Decision::Refused(refused)) | Err(refused) => {
+                    // No log gets two entries of one refusal, and the owner's none that it cannot mend.
+                    let told: BTreeSet<_> = refused.places.iter().map(|one| one.organization).collect();
+                    let owners = refused.app_owner.is_none_or(|owner| !told.contains(&owner));
+                    prop_assert!(owners);
+                    let can_mend = matches!(refused.reason, Reason::AppOff | Reason::NotAMember);
+                    prop_assert!(can_mend || refused.app_owner.is_none());
+                    match refused.reason {
                     Reason::Disabled => {
                         prop_assert!(rows.session.unwrap().person_disabled_at.is_some());
                     }
@@ -989,7 +1114,8 @@ mod tests {
                     Reason::NotAMember | Reason::Ended | Reason::NoAccess => {
                         prop_assert_eq!(could, []);
                     }
-                },
+                }
+                }
             }
         }
 
@@ -1028,12 +1154,38 @@ mod tests {
                 });
                 let (person, session) = (PersonId::new(), SessionId::new());
                 let decided = match judge_app(person, Some(of), session, rows.clone(), NOW) {
-                    Ok(Decision::Granted(granted)) => Ok(granted.roles),
+                    Ok(Decision::Granted(granted)) => Ok(granted.tells.roles),
                     Ok(Decision::Choose(_)) => panic!("they chose"),
                     Ok(Decision::Refused(refused)) | Err(refused) => Err(refused.reason),
                 };
                 prop_assert_eq!(said, decided);
             }
+        }
+
+        /// The explanation of a sign-in puts each reason at a step of the way (ticket 18). Whoever
+        /// mends what stopped it gets further or in, and never back to before it, so what is told to
+        /// have gone well before that did.
+        #[test]
+        fn whoever_mends_a_reason_gets_further(rows in rows(), through in of(an_organization())) {
+            let mut rows = rows;
+            let here = organization(1);
+            let mut stopped_at = None;
+            for _ in 0..12 {
+                let (person, session) = (PersonId::new(), SessionId::new());
+                let refused = match judge_app(person, through, session, rows.clone(), NOW) {
+                    Ok(Decision::Refused(refused)) | Err(refused) => refused,
+                    Ok(_) => return Ok(()),
+                };
+                // Without a session nobody is refused: they are asked to sign in.
+                let nobody = refused.places.is_empty()
+                    && refused.reason == Reason::ProofMissing(Missing::SignIn);
+                let step = if nobody { SignInStep::Request } else { refused.reason.step() };
+                prop_assert!(stopped_at <= Some(step), "{:?} after {:?}", refused, stopped_at);
+                stopped_at = Some(step);
+                let at = through.unwrap_or(here);
+                mend(&mut rows, at, &refused.reason);
+            }
+            prop_assert!(false, "never let in: {:?}", rows);
         }
 
         #[test]
@@ -1202,6 +1354,55 @@ mod tests {
                 if asked == 0 {
                     session.seen_in.clear();
                     prop_assert!(is_enough(&session, organization(1), &Rules::default()));
+                }
+            }
+        }
+    }
+
+    /// Does what the reason says is missing, for someone who is to come through this organization.
+    fn mend(rows: &mut AccessRows, at: OrganizationId, reason: &Reason) {
+        let whole = SessionRow {
+            person_disabled_at: rows.session.as_ref().and_then(|row| row.person_disabled_at),
+            ..good().session.unwrap()
+        };
+        match reason {
+            Reason::Disabled => rows.session.as_mut().unwrap().person_disabled_at = None,
+            Reason::AppOff => {
+                let app = rows.app.get_or_insert_with(|| good().app.unwrap());
+                app.disabled_at = None;
+            }
+            Reason::NotAMember | Reason::Ended => {
+                rows.app.as_mut().unwrap().serves.insert(at);
+                // The login of another organization says nothing in this one.
+                if !rows.session.as_ref().unwrap().has_own_sign_in() {
+                    rows.session = Some(whole);
+                }
+                let mut member = MembershipRow {
+                    organization: at,
+                    access: Vec::new(),
+                    ..good().memberships.remove(0)
+                };
+                rows.memberships.retain(|row| {
+                    if row.organization == at {
+                        member.access.clone_from(&row.access);
+                    }
+                    row.organization != at
+                });
+                rows.memberships.push(member);
+            }
+            Reason::NoAccess => {
+                for row in &mut rows.memberships {
+                    row.access.push(None);
+                }
+            }
+            Reason::ProofMissing(_) => {
+                rows.session = Some(whole);
+                for shown in rows
+                    .memberships
+                    .iter_mut()
+                    .filter_map(|row| row.shown.as_mut())
+                {
+                    shown.rules = Rules::default();
                 }
             }
         }

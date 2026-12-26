@@ -19,7 +19,7 @@ use axum::routing::{get, post};
 use hallkeep_core::{
     AccessStorage, Approvals, Approves, Invitations, Means, Sessions, SignIns, Tries, Waiting,
 };
-use hallkeep_keys::KeyRing;
+use hallkeep_keys::{KeyRing, KeysNow};
 use tokio::sync::Notify;
 
 mod address;
@@ -37,12 +37,14 @@ mod sign_in;
 mod sign_out;
 mod site;
 mod steps;
+mod trial;
 mod tries;
 
 pub use address::{BadAddress, PublicAddress};
 pub use pages::ChoosePage;
 pub use problem::Problem;
 pub use sign_out::SignedOutPage;
+pub use trial::{TrialFault, TrialPage};
 
 /// More than any of these pages sends: the largest is a new passkey.
 const LONGEST_BODY: usize = 64 * 1024;
@@ -82,6 +84,7 @@ struct App<S> {
     storage: S,
     address: Arc<PublicAddress>,
     set_up: Arc<Notify>,
+    keys: KeysNow,
     /// For what is kept sealed, such as the secret of a second step.
     #[allow(dead_code, reason = "tickets 12 and 13 seal with it")]
     ring: Arc<KeyRing>,
@@ -90,12 +93,13 @@ struct App<S> {
     sends_mail: bool,
 }
 
-/// The pages. `address` counts until setup has stored it, and `set_up` is told when that is done.
-/// `approver` makes the changes that a person allows here.
+/// The pages. `address` counts until setup has stored it, and `set_up` is told when that is done:
+/// setup ends when the first of `keys` is there. `approver` makes the changes that a person allows here.
 pub fn routes<S: Storage>(
     storage: S,
     address: PublicAddress,
     set_up: Arc<Notify>,
+    keys: KeysNow,
     ring: Arc<KeyRing>,
     sends_mail: bool,
     approver: impl Approves,
@@ -104,6 +108,7 @@ pub fn routes<S: Storage>(
         storage,
         address: Arc::new(address),
         set_up,
+        keys,
         ring,
         sends_mail,
     };

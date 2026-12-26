@@ -9,6 +9,7 @@
 - **After a restore** the program can be told so: all sessions, codes and refresh tokens end, and Home lists what the audit log's copy knows was done since.
 - **Upgrades:** each migration runs while the old version serves; the old version still runs after it, for one version back. A test does it with load on.
 - Changing the key ring and the signing keys, under load.
+- **From 03, `first-key`:** a command for a signing key that does not open, and for a key ring that is lost for good. Today `docs/signing-key.md` has SQL for both, which `hallkeep` `keys::the_guide_leads_from_a_lost_key_ring_to_a_new_signing_key` runs. The command says what stops (whatever was signed for apps so far; with the ring also what else was sealed with it), asks first, takes the sealed values out that nothing opens any more, and writes to the audit log. It has to work while `serve` does not start.
 
 ## Done when
 

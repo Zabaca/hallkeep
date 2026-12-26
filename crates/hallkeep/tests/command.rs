@@ -540,7 +540,9 @@ async fn others_are_answered_while_a_file_is_read() {
     });
     // The same thread answers this, and asks nobody else: a slow database would be counted too.
     let mut answered = 0;
+    let begun = std::time::Instant::now();
     while !answer.is_finished() {
+        assert!(begun.elapsed().as_secs() < 300, "the file has no answer");
         assert_eq!(browser.get("/healthz").await.status, 200);
         answered += 1;
     }
@@ -665,8 +667,9 @@ async fn others_are_answered_while_a_plan_is_worked_out() {
                 _ => (apply(&plan), serde_json::json!({})),
             };
             let answer = tokio::spawn(ask(&server.base, &path, body));
-            let mut count = 0;
+            let (mut count, begun) = (0, std::time::Instant::now());
             while !answer.is_finished() {
+                assert!(begun.elapsed().as_secs() < 300, "no plan is {what}");
                 assert_eq!(browser.get("/sign-in").await.status, 200);
                 count += 1;
             }

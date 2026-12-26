@@ -13,7 +13,7 @@ use tokio::time::timeout;
 use super::*;
 use crate::changes::Walk;
 use crate::manage::tests::{agent, inside};
-use crate::testing::{Fixture, end_membership};
+use crate::testing::{Fixture, end_membership, until};
 
 /// This part's share of the changes that [`crate::changes`] makes.
 pub(crate) async fn every_change(walk: &mut Walk<'_>) {
@@ -1888,13 +1888,14 @@ async fn no_new_key_slips_past_the_end_of_all() {
             panic!("nothing ends this key");
         });
     }
-    while made.load(Ordering::Relaxed) < 10 {
-        assert!(
-            thieves.try_join_next().is_none(),
-            "one gave up before the end"
-        );
-        tokio::task::yield_now().await;
-    }
+    until("they made ten keys", async || {
+        made.load(Ordering::Relaxed) >= 10
+    })
+    .await;
+    assert!(
+        thieves.try_join_next().is_none(),
+        "one gave up before the end"
+    );
     let ended = store.end_keys(&owner, KeysOf::Organization, now).await;
     assert!(ended.unwrap().len() >= 10 + usize::from(THIEVES));
     // None of them stops before they are refused.

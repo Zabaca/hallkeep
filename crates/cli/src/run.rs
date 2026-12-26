@@ -415,6 +415,15 @@ fn in_full(app: &Value, begins: &str) -> String {
 /// The id of a person given by id or by email address. Two people can share an address, and then it
 /// does not say who is meant.
 pub(crate) async fn person_id(server: &Server, sent: &str) -> Result<String, Problem> {
+    person_among(server, sent, false).await
+}
+
+/// The same, and with `ended` also of someone who has left.
+pub(crate) async fn person_among(
+    server: &Server,
+    sent: &str,
+    ended: bool,
+) -> Result<String, Problem> {
     let sent = sent.trim();
     if !sent.contains('@') {
         let is_id = sent.len() == 36
@@ -431,7 +440,11 @@ pub(crate) async fn person_id(server: &Server, sent: &str) -> Result<String, Pro
             "Give one of the two. \"hallkeep person list\" shows them.",
         ));
     }
-    let ask = || Ask::get(&["people"]).with("address", Some(sent));
+    let ask = || {
+        let ended = ended.then_some("true");
+        let ask = Ask::get(&["people"]).with("address", Some(sent));
+        ask.with("ended", ended)
+    };
     let found = server.list(ask, ALL).await?;
     match items(&found, "/items") {
         [] => Err(Problem::new(
