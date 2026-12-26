@@ -68,9 +68,7 @@ pub struct Member {
 impl Fixture {
     pub async fn create() -> Self {
         let database = TestDatabase::ready().await;
-        let store = Store::open(&database.url())
-            .await
-            .expect("the store opens on a database without rows");
+        let store = super::open(&database.url()).await;
         Self::fill(database, store).await
     }
 
