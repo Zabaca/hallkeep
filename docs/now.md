@@ -7,7 +7,6 @@ Rewritten by the lead at each step. Git wins where they disagree.
 | Ticket | Branch | Worktree | Agent | State |
 |---|---|---|---|---|
 | 10b | `10b-limits`, PR 19 at ba4a97f | `../hallkeep-wt/10b` | cleared, 11 joined, pushed; its mutants run. Merge on one full run, its survivors shown caught (`lead.md`, step 6), and green checks | mutants |
-| 11 | merged at 808ca93; `11-steady-test` if it is needed | `../hallkeep-wt/11` | hk-b11 looks at three tests that depend on time: `whoever_ends_their_own_sign_in_does_not_wait_for_their_signing_out`, one of 14's in `tests/api.rs`, and `busy`; also the outdated comment on `record_in_others` in 0010. The worktree goes when it is done | small |
 | 16 | `16-files`, PR 22 (draft) at c1a250c | `../hallkeep-wt/16` | cleared by all reviewers, main joined, checks green. hk-b16 joins 10b (ba4a97f) locally; pushes when 10b is on main, then its turn for mutants | waits for 10b |
 | 18 | `18-explain`, PR 23 (draft) at bdc948e; f40dca8 in the worktree, not pushed | `../hallkeep-wt/18` | cleared by hk-r18-1 and hk-r18-2 at bdc948e. 10b is joined locally at f40dca8, which changed 10b's counting of entries (for each network and app): hk-r10b-2 reads that. hk-b18 does seven small points on top, which the lead reads. Then it joins 16 when that is on main, pushes, and has its turn for mutants | last review |
 | 12 | `12-passwords`, from 10b's ba4a97f | `../hallkeep-wt/12` | hk-b12; migration 0013; needs the sending of mail from 13. Two reviewers | building |
