@@ -47,6 +47,24 @@ pub enum SigningKeyChange {
     Remove(Uuid),
 }
 
+/// What has to change in an issuer's signing keys.
+#[derive(Debug)]
+pub struct JudgedKeys {
+    /// The keys it was worked out from.
+    pub rows: Vec<SigningKeyRow>,
+    pub changes: Vec<SigningKeyChange>,
+    /// When that was begun, by the clock of this machine.
+    pub begun: OffsetDateTime,
+}
+
+impl JudgedKeys {
+    /// A machine can stand still for days after a key was made. Stored then, it would count as published
+    /// since before any app could see it, and sign at once.
+    pub fn is_late(&self) -> bool {
+        OffsetDateTime::now_utc() - self.begun >= time::Duration::MINUTE
+    }
+}
+
 impl Store {
     /// Gives `judge` every check value there is, and stores the one it returns. An error of its own
     /// comes back inside, and then nothing is stored.
@@ -98,29 +116,31 @@ impl Store {
         .await
     }
 
-    /// Makes the changes in their order when the issuer's keys are still `judged`, which is what they
-    /// were worked out from. When another copy was first, nothing is changed. Answers with the keys as
-    /// they are then.
+    /// Makes the changes in their order, and answers with the keys as they are then. When another copy
+    /// was first, nothing is changed. None when it is too late for them, and nothing is changed either.
     pub async fn change_signing_keys(
         &self,
         issuer: IssuerId,
         now: OffsetDateTime,
-        judged: &[SigningKeyRow],
-        changes: &[SigningKeyChange],
-    ) -> Result<Vec<SigningKeyRow>> {
+        judged: &JudgedKeys,
+    ) -> Result<Option<Vec<SigningKeyRow>>> {
         self.system(System::Signing, |mut tx| async move {
             tx.lock("signing_keys").await?;
             let keys = tx.signing_keys(issuer).await?;
-            if keys != judged {
-                return Ok((tx, keys));
+            if keys != judged.rows {
+                return Ok((tx, Some(keys)));
             }
-            for change in changes {
+            // Only here: whatever was in the way of the lock is over.
+            if judged.is_late() {
+                return Ok((tx, None));
+            }
+            for change in &judged.changes {
                 if let Some(event) = tx.change_signing_key(change, issuer, now).await? {
                     tx.record(Actor::System, &event).await?;
                 }
             }
             let keys = tx.signing_keys(issuer).await?;
-            Ok((tx, keys))
+            Ok((tx, Some(keys)))
         })
         .await
     }
@@ -242,6 +262,15 @@ mod tests {
         }
     }
 
+    /// Just worked out from these.
+    fn judged(rows: &[SigningKeyRow], changes: impl Into<Vec<SigningKeyChange>>) -> JudgedKeys {
+        JudgedKeys {
+            rows: rows.to_vec(),
+            changes: changes.into(),
+            begun: OffsetDateTime::now_utc(),
+        }
+    }
+
     async fn log(database: &TestDatabase) -> String {
         let sql = "SELECT string_agg(kind || ' ' || details || ' ' || actor, ', ' ORDER BY id)
             FROM audit_log WHERE kind LIKE '%_key_%'";
@@ -291,14 +320,10 @@ mod tests {
                 let before = store.signing_keys(issuer).await.unwrap();
                 // All of them have found that it is missing before the first makes it.
                 together.wait().await;
-                let new = [SigningKeyChange::Add(row(
-                    id,
-                    issuer.as_uuid(),
-                    "active",
-                    now,
-                ))];
-                let keys = store.change_signing_keys(issuer, now, &before, &new);
-                let keys = keys.await.unwrap();
+                let new = SigningKeyChange::Add(row(id, issuer.as_uuid(), "active", now));
+                let judged = judged(&before, [new]);
+                let keys = store.change_signing_keys(issuer, now, &judged).await;
+                let keys = keys.unwrap().unwrap();
                 assert_eq!(keys.len(), before.len() + 1);
                 keys
             });
@@ -320,24 +345,48 @@ mod tests {
         fixture.database.run("DELETE FROM signing_keys").await;
         let now = OffsetDateTime::UNIX_EPOCH;
         let add = |id| SigningKeyChange::Add(row(id, issuer.as_uuid(), "active", now));
-        let first = [add(1)];
-        let judged = store.change_signing_keys(issuer, now, &[], &first).await;
-        let judged = judged.unwrap();
-        assert_eq!(store.signing_keys(issuer).await.unwrap(), judged);
+        let change = async |judged| store.change_signing_keys(issuer, now, &judged).await;
+        let first = change(judged(&[], [add(1)])).await.unwrap().unwrap();
+        assert_eq!(store.signing_keys(issuer).await.unwrap(), first);
         let id = Uuid::from_u128(1);
-        let retire = [SigningKeyChange::Retire(id)];
-        let retired = store.change_signing_keys(issuer, now, &judged, &retire);
-        let retired = retired.await.unwrap();
+        let retired = change(judged(&first, [SigningKeyChange::Retire(id)])).await;
+        let retired = retired.unwrap().unwrap();
         assert_eq!(retired[0].state, "retired");
         let before = log(&fixture.database).await;
         for late in [
             vec![SigningKeyChange::Remove(id)],
             vec![SigningKeyChange::Retire(id), add(2)],
         ] {
-            let keys = store.change_signing_keys(issuer, now, &judged, &late).await;
-            assert_eq!(keys.unwrap(), retired);
+            let keys = change(judged(&first, late)).await;
+            assert_eq!(keys.unwrap().as_ref(), Some(&retired));
         }
         assert_eq!(log(&fixture.database).await, before);
+    }
+
+    /// The machine stood still, or something was in the way, and the minute ended meanwhile.
+    #[tokio::test]
+    async fn a_signing_key_that_comes_too_late_is_not_stored() {
+        let fixture = Fixture::create().await;
+        let (store, issuer) = (&fixture.store, fixture.issuer);
+        fixture.database.run("DELETE FROM signing_keys").await;
+        let mut lock = fixture.database.superuser().await;
+        let hold = "BEGIN; LOCK TABLE signing_keys IN SHARE ROW EXCLUSIVE MODE";
+        sqlx::raw_sql(hold).execute(&mut lock).await.unwrap();
+        let now = OffsetDateTime::now_utc();
+        let new = SigningKeyChange::Add(row(1, issuer.as_uuid(), "active", now));
+        let mut judged = judged(&[], [new]);
+        judged.begun -= time::Duration::seconds(59);
+        let let_go = async {
+            fixture.database.until_one_waits().await;
+            while !judged.is_late() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            sqlx::raw_sql("COMMIT").execute(&mut lock).await.unwrap();
+        };
+        let changed = store.change_signing_keys(issuer, now, &judged);
+        let (changed, ()) = tokio::join!(changed, let_go);
+        assert_eq!(changed, Ok(None));
+        assert_eq!(store.signing_keys(issuer).await.unwrap(), []);
     }
 
     #[tokio::test]
@@ -355,7 +404,11 @@ mod tests {
 
         let add = [("retired", 1), ("active", 2), ("next", 3)];
         let add = add.map(|(state, id)| SigningKeyChange::Add(key(id, state, then)));
-        let keys = store.change_signing_keys(issuer, then, &[], &add).await;
+        let change = async |now, judged| {
+            let changed = store.change_signing_keys(issuer, now, &judged).await;
+            changed.map(Option::unwrap)
+        };
+        let keys = change(then, judged(&[], add)).await;
         let before = vec![
             key(1, "retired", then),
             key(2, "active", then),
@@ -369,15 +422,13 @@ mod tests {
             SigningKeyChange::Activate(id(3)),
             SigningKeyChange::Retire(id(2)),
         ];
-        let refused = store.change_signing_keys(issuer, now, &before, &wrong);
-        assert!(refused.await.is_err());
+        assert!(change(now, judged(&before, wrong)).await.is_err());
         let rotate = [
             SigningKeyChange::Retire(id(2)),
             SigningKeyChange::Activate(id(3)),
             SigningKeyChange::Remove(id(1)),
         ];
-        let keys = store.change_signing_keys(issuer, now, &before, &rotate);
-        let keys = keys.await;
+        let keys = change(now, judged(&before, rotate)).await;
         let after = vec![key(2, "retired", now), key(3, "active", now)];
         assert_eq!(keys.unwrap(), after);
 
@@ -389,9 +440,9 @@ mod tests {
                 SigningKeyChange::Remove(key),
             ]
         };
-        let (other, changes) = (IssuerId::new(), every(id(3)));
-        let keys = store.change_signing_keys(other, now, &[], &changes).await;
-        assert_eq!(keys.unwrap(), []);
+        let (other, changes) = (IssuerId::new(), judged(&[], every(id(3))));
+        let keys = store.change_signing_keys(other, now, &changes).await;
+        assert_eq!(keys.unwrap(), Some(vec![]));
         assert_eq!(store.signing_keys(issuer).await.unwrap(), after);
 
         // What is left of the one that was removed, which comes back to no other state.
@@ -400,8 +451,7 @@ mod tests {
             algorithm: "ES256".to_owned(),
             public_key: json!({ "id": "1" }),
         };
-        let again = every(id(1));
-        let keys = store.change_signing_keys(issuer, now, &after, &again).await;
+        let keys = change(now, judged(&after, every(id(1)))).await;
         assert_eq!(keys.unwrap(), after);
         let kept = store.past_signing_keys(issuer).await.unwrap();
         assert_eq!(kept, [past]);

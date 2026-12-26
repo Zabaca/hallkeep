@@ -62,7 +62,7 @@ pub use error::{Error, Result, Taken};
 pub use scope::{AsPerson, InOrganization, Joining, System, Tx};
 pub use setup::{FEWEST_CONNECTIONS, SetupError, USUAL_CONNECTIONS, migrate};
 pub use signin::{Owner, Recovery};
-pub use signing::{PastKeyRow, SigningKeyChange, SigningKeyRow};
+pub use signing::{JudgedKeys, PastKeyRow, SigningKeyChange, SigningKeyRow};
 
 /// The database, ready for use. It is cheap to clone, and the clones share their connections.
 ///

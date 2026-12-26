@@ -364,6 +364,12 @@ impl Problem {
             let wait = wait.whole_seconds().max(1).into();
             response.headers_mut().insert(header::RETRY_AFTER, wait);
         }
+        if let Self::Outage { outage, .. } = self
+            && let Some(wait) = outage.retry_after()
+        {
+            let headers = response.headers_mut();
+            headers.insert(header::RETRY_AFTER, wait.into());
+        }
         protect(response.headers_mut());
         response
     }

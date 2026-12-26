@@ -269,6 +269,11 @@ impl IntoResponse for AppProblem {
             Self::TooManyTries(wait) => {
                 headers.insert(header::RETRY_AFTER, wait.whole_seconds().max(1).into());
             }
+            Self::Failed(failed) => {
+                if let Some(wait) = failed.outage.and_then(Outage::retry_after) {
+                    headers.insert(header::RETRY_AFTER, wait.into());
+                }
+            }
             _ => {}
         }
         response

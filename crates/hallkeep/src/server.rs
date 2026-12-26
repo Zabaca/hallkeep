@@ -410,6 +410,9 @@ mod tests {
             assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
             assert!(answer.contains("cache-control: no-store"));
         }
+        let keys = server.get("/oauth/keys").await;
+        assert!(keys.starts_with("HTTP/1.1 503"), "{keys}");
+        assert!(keys.contains("Hallkeep is not set up yet"), "{keys}");
         drop(database);
         assert!(server.get("/healthz").await.starts_with("HTTP/1.1 200"));
         let answer = server.get("/readyz").await;
@@ -432,6 +435,9 @@ mod tests {
             assert!(answer.starts_with("HTTP/1.1 503"), "{path}: {answer}");
             assert!(answer.contains(says), "{path}: {answer}");
             assert!(!answer.to_lowercase().contains("reference"), "{answer}");
+            // A program that watches over it asks at its own pace.
+            let again = answer.contains("retry-after: 3\r\n");
+            assert_eq!(again, path != "/readyz", "{answer}");
         }
         // The program is well, and what needs no key goes on.
         for path in ["/healthz", "/sign-in"] {
@@ -454,7 +460,7 @@ mod tests {
             let answer = server.get(path).await;
             assert!(answer.starts_with("HTTP/1.1 503"), "{path}: {answer}");
             assert!(answer.contains(says), "{path}: {answer}");
-            for wrong in ["starting", "in a moment", "temporarily"] {
+            for wrong in ["starting", "in a moment", "temporarily", "retry-after"] {
                 assert!(!answer.contains(wrong), "{path}: {answer}");
             }
         }

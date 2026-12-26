@@ -177,3 +177,10 @@ pub enum Outage {
     /// The signing key does not open, which only whoever runs Hallkeep can put right.
     KeyClosed,
 }
+
+impl Outage {
+    /// After how many seconds it is worth trying again, where that is known.
+    pub fn retry_after(self) -> Option<u32> {
+        (self == Self::Starting).then_some(3)
+    }
+}

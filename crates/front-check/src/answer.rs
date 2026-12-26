@@ -203,6 +203,11 @@ impl Refusal {
         if let Self::TooManyTries(wait) = self {
             headers.insert(header::RETRY_AFTER, wait.whole_seconds().max(1).into());
         }
+        if let Self::Failed { outage, .. } = self
+            && let Some(wait) = outage.and_then(Outage::retry_after)
+        {
+            headers.insert(header::RETRY_AFTER, wait.into());
+        }
         response
     }
 }

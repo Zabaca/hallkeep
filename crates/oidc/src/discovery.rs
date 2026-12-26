@@ -66,7 +66,10 @@ pub async fn keys<S: Storage, P: Pages>(
     State(app): State<App<S, P>>,
 ) -> Result<Response, AppProblem> {
     let now = OffsetDateTime::now_utc();
-    let keys = app.keys(now)?;
+    let keys = match app.keys(now) {
+        Err(_) if app.issuer().await?.is_none() => return Err(AppProblem::NotSetUp),
+        keys => keys?,
+    };
     let keys = keys.published.jwks(now).map_err(Failed::new)?;
     Ok((KEPT, Json(keys)).into_response())
 }

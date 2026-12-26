@@ -10,7 +10,7 @@ use hallkeep_keys::{
     Sealed, SigningKey, State, rotate,
 };
 use hallkeep_keys::{Keys, KeysNow, NoKeys};
-use hallkeep_store::{PastKeyRow, SetupError, SigningKeyChange, SigningKeyRow, Store};
+use hallkeep_store::{JudgedKeys, PastKeyRow, SetupError, SigningKeyChange, SigningKeyRow, Store};
 use time::OffsetDateTime;
 use tokio::sync::{Mutex, Notify, watch};
 use tokio::task::spawn_blocking;
@@ -23,10 +23,6 @@ const EVERY: Duration = Duration::from_secs(60 * 60);
 const AGAIN: Duration = Duration::from_secs(60);
 /// How soon again while there is no signing key, without which nobody can sign in to an app.
 const SOON: Duration = Duration::from_secs(2);
-
-/// How long after it was worked out a change is still stored. A machine can stand still for days in
-/// between, and a key would then count as published since before any app could see it.
-const LATE: time::Duration = time::Duration::MINUTE;
 
 /// Why Hallkeep does not start.
 #[derive(Debug, thiserror::Error)]
@@ -86,22 +82,7 @@ pub struct Opened {
     /// The keys as they were last read, for whoever signs.
     keys: watch::Sender<Result<Arc<Keys>, NoKeys>>,
     /// What could not be saved the last time, so that no key is made for each try.
-    unsaved: Mutex<Option<Judged>>,
-}
-
-/// What has to change in the signing keys.
-struct Judged {
-    /// The keys it was worked out from.
-    rows: Vec<SigningKeyRow>,
-    changes: Vec<SigningKeyChange>,
-    /// By the clock of this machine, before a key was made.
-    at: OffsetDateTime,
-}
-
-impl Judged {
-    fn is_late(&self) -> bool {
-        OffsetDateTime::now_utc() - self.at >= LATE
-    }
+    unsaved: Mutex<Option<JudgedKeys>>,
 }
 
 impl Opened {
@@ -159,9 +140,11 @@ impl Opened {
     /// Makes, activates, retires and removes the signing keys of every issuer as their time comes.
     /// Safe to call at any time and from several copies at once. Says how soon to do it again.
     pub async fn rotate_signing_keys(&self, now: OffsetDateTime) -> Result<Duration, KeysError> {
+        // `now` as this machine has it, which goes on while a key is made.
+        let begun = OffsetDateTime::now_utc();
         let issuers = self.store.issuers().await?;
         for issuer in &issuers {
-            self.rotate_keys_of(*issuer, now).await?;
+            self.rotate_keys_of(*issuer, now, begun).await?;
         }
         Ok(match self.keys.borrow().is_ok() {
             true => EVERY,
@@ -172,11 +155,16 @@ impl Opened {
         })
     }
 
-    async fn rotate_keys_of(&self, issuer: IssuerId, now: OffsetDateTime) -> Result<(), KeysError> {
+    async fn rotate_keys_of(
+        &self,
+        issuer: IssuerId,
+        now: OffsetDateTime,
+        begun: OffsetDateTime,
+    ) -> Result<(), KeysError> {
         let rows = self.store.signing_keys(issuer).await?;
         let judged = match self.unsaved.lock().await.take() {
             Some(judged) if judged.rows == rows && !judged.is_late() => judged,
-            _ => self.judge(issuer, rows, now).await?,
+            _ => self.judge(issuer, rows, now, begun).await?,
         };
         let rows = self.save(issuer, judged, now).await?;
         // One that does not open is noticed here, and not first by someone who signs in.
@@ -208,37 +196,36 @@ impl Opened {
         issuer: IssuerId,
         rows: Vec<SigningKeyRow>,
         now: OffsetDateTime,
-    ) -> Result<Judged, KeysError> {
-        let at = OffsetDateTime::now_utc();
+        begun: OffsetDateTime,
+    ) -> Result<JudgedKeys, KeysError> {
         let (ring, keys, id) = (self.ring(), read(&rows)?, Uuid::now_v7());
         let (issuer, algorithm) = (issuer.as_uuid(), Algorithm::default());
         let judged = spawn_blocking(move || rotate(&ring, issuer, algorithm, &keys, id, now));
         // Only a panic ends it early.
         let changes = judged.await.map_err(|_| LibraryFailed)??;
         let changes = changes.into_iter().map(stored).collect::<Result<_, _>>()?;
-        Ok(Judged { rows, changes, at })
+        Ok(JudgedKeys {
+            rows,
+            changes,
+            begun,
+        })
     }
 
     /// The keys as they are then.
     async fn save(
         &self,
         issuer: IssuerId,
-        judged: Judged,
+        judged: JudgedKeys,
         now: OffsetDateTime,
     ) -> Result<Vec<SigningKeyRow>, KeysError> {
         if judged.changes.is_empty() {
             return Ok(judged.rows);
         }
-        if judged.is_late() {
-            return Err(KeysError::Late);
-        }
-        let Judged { rows, changes, .. } = &judged;
-        let saved = self.store.change_signing_keys(issuer, now, rows, changes);
-        let saved = saved.await;
+        let saved = self.store.change_signing_keys(issuer, now, &judged).await;
         if saved.is_err() {
             *self.unsaved.lock().await = Some(judged);
         }
-        Ok(saved?)
+        saved?.ok_or(KeysError::Late)
     }
 
     /// What was read before goes on until it is too old.
@@ -553,14 +540,14 @@ mod tests {
         assert_eq!(look().await, SOON);
         assert_eq!(made().await, Some(first));
         // What is a minute old is not kept, nor saved when it took that long to make.
-        opened.unsaved.lock().await.as_mut().unwrap().at -= LATE;
+        opened.unsaved.lock().await.as_mut().unwrap().begun -= time::Duration::MINUTE;
         assert_eq!(look().await, SOON);
         let second = made().await.unwrap();
         assert_ne!(first, second);
         database.run("DROP TRIGGER full_disk ON signing_keys").await;
         let issuer = opened.store.issuers().await.unwrap()[0];
         let mut late = opened.unsaved.lock().await.take().unwrap();
-        late.at -= LATE;
+        late.begun -= time::Duration::MINUTE;
         let now = OffsetDateTime::now_utc();
         let refused = opened.save(issuer, late, now).await.unwrap_err();
         assert_eq!(refused.code(), "signing_keys_late");
@@ -576,10 +563,10 @@ mod tests {
         assert_eq!(stored, first.to_string());
         // What was worked out from other keys is not used: another copy was faster.
         let rows = opened.store.signing_keys(issuer).await.unwrap();
-        let old = Judged {
+        let old = JudgedKeys {
             rows: Vec::new(),
             changes: vec![SigningKeyChange::Retire(first)],
-            at: OffsetDateTime::now_utc(),
+            begun: OffsetDateTime::now_utc(),
         };
         *opened.unsaved.lock().await = Some(old);
         assert_eq!(look().await, EVERY);
