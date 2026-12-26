@@ -1,4 +1,4 @@
-# Only the first pass of scripts/mutants uses nextest; `cargo test` runs the tests everywhere else.
+# Only scripts/mutants uses nextest; `cargo test` runs the tests everywhere else.
 
 [profile.mutants]
 # One failing test is all that a mutant needs. Those already running are waited for: a test that is
@@ -6,7 +6,10 @@
 fail-fast = true
 # A test that fails by chance would make a mutant look caught, so it counts when it fails twice.
 retries = 1
-status-level = "fail"
+# A test that never ends is no test that failed: it is stopped, and the others say whether the mutant
+# is caught. If none does, it counts as missed, and scripts/mutants finds TIMEOUT-PASS in its log.
+slow-timeout = { period = "60s", terminate-after = 5, on-timeout = "pass" }
+status-level = "slow"
 final-status-level = "fail"
 failure-output = "final"
 
@@ -15,3 +18,9 @@ failure-output = "final"
 [[profile.mutants.overrides]]
 filter = "not (package(hallkeep) or package(hallkeep-store))"
 priority = 50
+
+# This one compares how many get an answer meanwhile, so it runs alone: it fails beside the tests of
+# other programs, where `cargo test` runs none.
+[[profile.mutants.overrides]]
+filter = "test(=others_are_answered_while_a_plan_is_worked_out)"
+threads-required = "num-test-threads"

@@ -5,14 +5,23 @@
 #   scripts/mutants                  changes since origin/main, in files git knows (git add new ones)
 #   scripts/mutants <base> <args>    since another commit; the rest goes to cargo mutants
 #
-# It goes in two passes, both with the tests of the whole workspace. The first uses nextest, which
-# stops at the first test that fails, where `cargo test` finishes the test program it is in, and runs
-# first the tests that are named after the files of these mutants, then the quick ones
-# (.config/nextest.toml). What it did not catch goes to the second, which uses `cargo test` and alone
-# says what survived. Without nextest, or with arguments that choose the tests (`--test-package`,
-# `--test-tool`, anything after `--` and the like), there is only the second.
+# With nextest a mutant is done at the first test that fails, where `cargo test` finishes the test
+# program it is in. The tests that are named after the files of these mutants go first, then the quick
+# ones (.config/nextest.toml). nextest has no tests of documentation, so what it did not catch goes to
+# those in a second pass. Without nextest, or with arguments that choose the tests (`--test-package`,
+# `--test-tool`, anything after `--` and the like), there is one pass with `cargo test`.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+# all_judged <names, sorted> <mutants.out>: a mutant without a verdict must not pass for a caught one.
+all_judged() {
+  local unjudged
+  unjudged="$(LC_ALL=C sort "$2"/{caught,unviable,missed,timeout}.txt | LC_ALL=C comm -23 "$1" -)"
+  if [ -n "$unjudged" ]; then
+    printf 'scripts/mutants: these were not judged, which is a fault of this script:\n%s\n' "$unjudged" >&2
+    exit 1
+  fi
+}
 
 base="${1:-origin/main}"
 shift || true
@@ -26,8 +35,7 @@ command -v cargo-mutants >/dev/null || {
 # that build takes three times as long.
 export CARGO_INCREMENTAL=1
 
-# `--shard` picks from what is left after `--iterate` took out what is judged, so together they give
-# a share other mutants than it had. The second pass therefore goes without it.
+code=0
 passes=2
 if ! command -v cargo-nextest >/dev/null; then
   passes=1
@@ -37,6 +45,8 @@ fi
 say="--caught --unviable"
 baseline="--baseline=skip"
 limit=yes
+# `--shard` picks from what is left after `--iterate` took out what is judged, so together they give
+# a share other mutants than it had. The second pass therefore goes without it.
 unsharded=(--in-diff target/mutants.diff)
 value=
 for argument in "$@"; do
@@ -48,9 +58,9 @@ for argument in "$@"; do
     --shard) value=yes ;;
     --shard=*) ;;
     # Given twice, these are an error.
-    --baseline | --baseline=*) baseline= unsharded+=("$argument") ;;
-    -t | --timeout | --timeout=*) limit= unsharded+=("$argument") ;;
-    -v | --caught | -V | --unviable) say= unsharded+=("$argument") ;;
+    --baseline | --baseline=*) baseline='' unsharded+=("$argument") ;;
+    -t | --timeout | --timeout=*) limit='' unsharded+=("$argument") ;;
+    -v | --caught | -V | --unviable) say='' unsharded+=("$argument") ;;
     -- | --list | --list-files | --check | --cargo-test-arg | --cargo-test-arg=* | --test-package | --test-package=* | --test-workspace | --test-workspace=* | --test-tool | --test-tool=*)
       passes=1
       break
@@ -60,13 +70,14 @@ for argument in "$@"; do
 done
 
 mkdir -p target
-rm -rf target/mutants.out target/mutants.first
+first=target/mutants.first
+rm -rf target/mutants.out "$first"
 git diff --merge-base "$base" >target/mutants.diff
 
 if [ "$passes" -eq 2 ]; then
-  mkdir -p target/mutants.first
-  cargo mutants --list --in-diff target/mutants.diff "$@" | LC_ALL=C sort >target/mutants.first/share.txt
-  if [ ! -s target/mutants.first/share.txt ]; then
+  mkdir -p "$first"
+  cargo mutants --list --in-diff target/mutants.diff "$@" | LC_ALL=C sort >"$first/share.txt"
+  if [ ! -s "$first/share.txt" ]; then
     echo "scripts/mutants: no mutants here."
     exit 0
   fi
@@ -76,78 +87,72 @@ HALLKEEP_TEST_DATABASE_URL="${HALLKEEP_TEST_DATABASE_URL:-$(scripts/test-postgre
 export HALLKEEP_TEST_DATABASE_URL
 
 if [ "$passes" -eq 2 ]; then
-  echo "== First pass: with nextest, until one test fails"
+  echo "== With nextest, until one test fails"
   # The tests of crates/store/src/plans/setup.rs have `plans` and `setup` in their names, and so have
   # many elsewhere that are about the same.
-  names="$(sed -nE 's#^crates/[^/]+/src/([^:]+)\.rs:.*#\1#p' target/mutants.first/share.txt |
+  names="$(sed -nE 's#^crates/[^/]+/src/([^:]+)\.rs:.*#\1#p' "$first/share.txt" |
     tr '/' '\n' | sort -u | sed -E '/^(lib|main|mod)$/d; s/.*/test(~&)/' | paste -sd '|' -)"
   {
     cat .config/nextest.toml
     if [ -n "$names" ]; then
       printf '\n[[profile.mutants.overrides]]\nfilter = "%s"\npriority = 100\n' "$names"
     fi
-  } >target/mutants.first/nextest.toml
+  } >"$first/nextest.toml"
 
   # A test that fails on the code as it is would make every mutant look caught. cargo mutants tries
   # beforehand only the tests of the crates that it changes, so this tries them all.
   export NEXTEST_PROFILE=mutants
-  config="--config-file=$PWD/target/mutants.first/nextest.toml"
+  config="--config-file=$PWD/$first/nextest.toml"
   cargo test --quiet --workspace --no-run
   SECONDS=0
   if ! cargo nextest run --workspace "$config"; then
     echo "scripts/mutants: tests fail on the code as it is, so nothing is judged." >&2
     exit 4
   fi
-  # Running into the limit decides nothing in this pass, so twice what they took is enough.
-  [ -z "$limit" ] || limit="--timeout=$((SECONDS > 150 ? SECONDS * 2 : 300))"
+  # Without a trial of its own cargo mutants has to be told the limit.
+  least="$(sed -nE 's/^minimum_test_timeout = ([0-9]+)$/\1/p' .cargo/mutants.toml)"
+  [ -z "$limit" ] || limit="--timeout=$((SECONDS * 3 > least ? SECONDS * 3 : least))"
 
-  code=0
-  cargo mutants --in-diff target/mutants.diff --output target/mutants.first $say $baseline $limit \
+  cargo mutants --in-diff target/mutants.diff --output "$first" $say $baseline $limit \
     --test-tool nextest --cargo-test-arg="$config" "$@" || code=$?
   # 2 is a survivor and 3 one that ran into the limit. Anything else judged nothing.
   case "$code" in
     0 | 2 | 3) ;;
     *)
-      echo "scripts/mutants: the first pass did not run, so nothing is judged. What went wrong is above." >&2
+      echo "scripts/mutants: this pass did not run, so nothing is judged. What went wrong is above." >&2
       exit "$code"
       ;;
   esac
+  all_judged "$first/share.txt" "$first/mutants.out"
+  LC_ALL=C sort "$first/mutants.out/missed.txt" >"$first/left.txt"
+  code=0
 
-  first=target/mutants.first
-  LC_ALL=C sort "$first/mutants.out/caught.txt" "$first/mutants.out/unviable.txt" >"$first/judged.txt"
-  LC_ALL=C comm -23 "$first/share.txt" "$first/judged.txt" >"$first/left.txt"
-  if [ ! -s "$first/left.txt" ]; then
-    echo "scripts/mutants: the first pass caught them all."
-    exit 0
+  if [ -s "$first/left.txt" ]; then
+    echo "== The tests of documentation, for what no other test caught:"
+    cat "$first/left.txt"
+    # `--iterate` skips what an earlier run caught. Here that is every mutant but those.
+    mkdir -p target/mutants.out
+    cargo mutants --list "${unsharded[@]}" | LC_ALL=C sort |
+      LC_ALL=C comm -23 - "$first/left.txt" >target/mutants.out/caught.txt
+    cargo mutants --output target $say --iterate "${unsharded[@]}" -- --doc || code=$?
+    case "$code" in 0 | 2 | 3) all_judged "$first/left.txt" target/mutants.out ;; esac
   fi
-
-  echo "== Second pass: with cargo test, for what the first did not catch:"
-  cat "$first/left.txt"
-  # `--iterate` skips what an earlier run caught. Here that is every mutant but those.
-  mkdir -p target/mutants.out
-  cargo mutants --list "${unsharded[@]}" | LC_ALL=C sort |
-    LC_ALL=C comm -23 - "$first/left.txt" >target/mutants.out/caught.txt
-  set -- --iterate "${unsharded[@]:2}"
-fi
-
-code=0
-cargo mutants --in-diff target/mutants.diff --output target $say "$@" || code=$?
-
-if [ "$passes" -eq 2 ] && [ "$code" -eq 0 -o "$code" -eq 2 -o "$code" -eq 3 ]; then
-  LC_ALL=C sort target/mutants.out/{caught,unviable,missed,timeout}.txt |
-    LC_ALL=C comm -23 "$first/left.txt" - >"$first/unjudged.txt"
-  if [ -s "$first/unjudged.txt" ]; then
-    echo "scripts/mutants: neither pass judged these, which is a fault of this script:" >&2
-    cat "$first/unjudged.txt" >&2
-    exit 1
-  fi
+else
+  cargo mutants --in-diff target/mutants.diff --output target $say "$@" || code=$?
 fi
 
 # A line that ran into the time limit was judged by no test: either the change loops without end, or
 # the tests have outgrown the limit, and then every survivor hides behind it. So it fails as well.
-if [ -s target/mutants.out/timeout.txt ]; then
+timeouts="$(cat "$first/mutants.out/timeout.txt" target/mutants.out/timeout.txt 2>/dev/null || true)"
+# With nextest it is only the test that is stopped, and the first line of a log names its mutant.
+if [ -s "$first/left.txt" ]; then
+  timeouts+="$(grep -l TIMEOUT-PASS "$first"/mutants.out/log/*.log | while read -r log; do
+    sed -n '1s/^\*\*\* //p' "$log"
+  done | LC_ALL=C sort | LC_ALL=C comm -12 "$first/left.txt" - || true)"
+fi
+if [ -n "$timeouts" ]; then
   echo "scripts/mutants: these ran into the time limit, so no test has judged them. One that is an endless loop goes in .cargo/mutants.toml, with the reason. If the tests take longer than minimum_test_timeout there, raise it:" >&2
-  cat target/mutants.out/timeout.txt >&2
+  echo "$timeouts" >&2
   [ "$code" -ne 0 ] || code=3
 fi
 if [ "$code" -ne 0 ]; then
