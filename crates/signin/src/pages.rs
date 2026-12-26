@@ -133,6 +133,8 @@ pub struct RecoverPage {
     /// What has to be shown beside the link before anything is set up.
     pub needs: Option<RecoveryNeeds>,
     pub keys: KeysShown,
+    /// Whether nothing that they had goes on working, so that they are not asked.
+    pub begins_anew: bool,
     pub takes_password: bool,
     /// The organizations that will take a passkey too.
     pub opens: Vec<String>,
@@ -151,6 +153,7 @@ pub struct RecoverPasswordPage {
     /// Whether they have a password, which this one takes the place of.
     pub had_password: bool,
     pub keys: KeysShown,
+    pub begins_anew: bool,
     /// Whether what they had is to go on working, as far as they have said.
     pub old: Option<bool>,
     pub wrong: Option<&'static str>,

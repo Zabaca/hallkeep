@@ -320,7 +320,7 @@ pub enum RecoveryNeeds {
 /// admin of one could have someone let in to another.
 ///
 /// For whoever belongs nowhere the link is enough. It opens nothing until an admin invites them, who knows
-/// that it is them, and nobody else could help them back to who they were.
+/// that it is them, and nobody else could help them back to who they were. See [`Recovering::begins_anew`].
 pub fn recovery_needs(
     belongs_to: &[RulesRow],
     has: &Has,
@@ -453,6 +453,10 @@ pub struct Recovering {
     pub has: Has,
     pub needs: Option<RecoveryNeeds>,
     pub shown: Option<SecondStep>,
+    /// Whether they belong nowhere and have shown nothing but the link. Then what they had before does not
+    /// go on working, whatever is chosen: whoever reads the mail of an address that they once had would
+    /// otherwise wait beside them, unseen, until an organization takes them in.
+    pub begins_anew: bool,
     /// Whether an organization of theirs takes a password.
     pub takes_password: bool,
     /// The titles of the organizations that take a passkey too once they are back. There they are an
@@ -462,6 +466,11 @@ pub struct Recovering {
 }
 
 impl Recovering {
+    /// Whether what they had goes on working, when they chose this.
+    pub fn keeps(&self, chosen: bool) -> bool {
+        chosen && !self.begins_anew
+    }
+
     /// Whether their second step goes. Whoever comes back with a password would be asked for one that
     /// they have just been unable to show, and their app stays only when they have shown it.
     pub fn loses_step(&self, with_password: bool, keeps_old: bool) -> bool {

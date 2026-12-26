@@ -145,4 +145,14 @@ export async function tour(hallkeep: Hallkeep, page: Page, at: (name: string) =>
   await page.goto(hallkeep.recoveryLink());
   await page.getByText("Northwind Dental takes a passkey too").waitFor();
   await at("recover-opens");
+  // Someone who has left everywhere.
+  await db`UPDATE person_emails SET verified_at = now()`;
+  await db`DELETE FROM second_steps`;
+  await db`UPDATE memberships SET ended_at = now()`;
+  await open("/recover");
+  await page.getByLabel("Your email address").fill(ROBIN);
+  await press("Send me a link");
+  await page.goto(await hallkeep.mailbox.link(ROBIN, 2));
+  await page.getByText("How you signed in before stops working").waitFor();
+  await at("recover-left");
 }

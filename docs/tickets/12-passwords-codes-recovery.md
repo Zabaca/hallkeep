@@ -81,8 +81,35 @@ Browser tests go through each path, wrong turns included. A timing test over 200
 - *Someone whose hash from elsewhere was not looked at in time* is told once that the password is wrong, though it is right. That happens when other such hashes, or other work on all processors, keep it waiting for most of two seconds. Hallkeep goes on looking, so the next try gets in. Hashes that cost more than the limits in `passwords.rs` are not checked at all: those people need a recovery.
 - *Someone whose own hash is still from elsewhere* waits in the second line when their password is right, and could tell by that, once, that others there have such hashes.
 - *The clocks of the copies have to agree* to the second, or a sign-in right after a password was changed is asked for again.
-- *With 13:* its `Postbox` knows whether mail is sent. Whoever joins `main` second has `start_recovery` answer `NoMailServer` when it is not.
+- *Somebody new at an organization that takes only codes by email* makes a passkey to join, and then shows their address by a code, though the letter with the link would have been enough.
+- *An address that was shown by a code before joining* stays theirs also when they then do not join.
+- *With a link that was passed on by hand* nobody joins with a password, also where nothing else is taken. They make a passkey, and are then asked to show their address and to set a password. Without a mail server that takes the operator's word (`hallkeep vouch`).
 - *An admin's sign-in from hours ago can still change the sign-in rules to one step,* and then no recovery asks for two. Ticket 17 has it.
 - *Taking the mail server away* where the rules take only a code by email keeps everybody out of that organization, until an owner is back by `hallkeep recover-owner` or there is a mail server again. Its other people then get in only with a passkey that they have.
 - *With 44:* rules that take nothing but an outside login are passed over by the warning at the start and by such a recovery, as nobody can say yet who has one.
 - *Not measured:* a flood of passwords against a release build, and memory while hashes from elsewhere are checked too, which take up to 64 MiB each.
+
+### The join with 13
+
+Its own commits begin with 80d7af0, the merge of `13-people` at abe4567 into d9714c2. All after it on this branch belong to it too, and get a review for themselves.
+
+**Built**
+
+- *The mail files are 13's.* `start_recovery` answers `no_mail_server` where whoever runs Hallkeep has named none, and starts nothing.
+- *A password for somebody new,* beside the passkey or alone where an organization takes no passkey, when the link came by a letter of the installation. Only such a link shows whose the address is. Each hash is counted by the link and waits among those of its network.
+- *A code by mail shows an address to be somebody's that an organization shows of them:* on the page that asks to join, before they do, and on `/ways-in` for each that does not count yet. To show it is to give it. Where an organization takes a password or a code, someone without an address is led there first (`SetUp::Address`).
+- *Whatever takes an address away ends what came of it* (`take_back`): the recovery links that wait, codes that are on their way, what was begun, and all sessions but the one that joins. So `hallkeep vouch --take-back` signs them out.
+- *Nobody joins their last way in away.* Who signs in with a password at an address that stops counting makes a passkey first.
+- *Names that a mail program could make a link of* stand in no letter, also those of recoveries (`could_be_a_link` and `greeting` in `core`).
+- *A link that may have been sent counts among the five.* When the same asking sends another, the older one ends. What is over is not sent again.
+- *Whoever left and lost their passkey* gets back in by mail, and joins again as who they were.
+
+**Decided**
+
+- *For someone who belongs nowhere a mailed link is enough,* unless they have a second step. Before, it told them to ask an admin whom they do not have. It opens nothing until an admin invites them. But whoever reads the mail of an address that somebody once had, such as a former employer, could have used it to wait beside them until another organization takes them in. So how they signed in before always stops working then, and the page says so in the place of the choice.
+- *An organization's log says that somebody is kept out* also when a code could show their address, since they may not get what is sent there.
+- *To show an address, the page looks whether it is one that they may show,* and the job that sends the code does not look again.
+
+**Checked**
+
+- Grafana in containers, by `scripts/test-containers grafana.spec.ts` on a Mac: the owner of another organization is invited, shows the address by a code, joins, and Grafana has that address. *Not run on Linux,* where the test finds the machine at the gateway of the network.

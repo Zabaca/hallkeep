@@ -77,8 +77,8 @@ export class Mailbox {
     return this.found(to, /^\s*(\d{6})\s*$/m, count);
   }
 
-  link(to: string): Promise<string> {
-    return this.found(to, /(https?:\/\/\S+\/recover\/[\w-]+)/, 1);
+  link(to: string, count = 1): Promise<string> {
+    return this.found(to, /(https?:\/\/\S+\/recover\/[\w-]+)/, count);
   }
 
   invitation(to: string): Promise<string> {

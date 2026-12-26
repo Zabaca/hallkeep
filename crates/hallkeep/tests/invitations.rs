@@ -496,9 +496,15 @@ async fn whoever_left_and_lost_their_passkey_comes_back_as_who_they_were() {
     let asked = browser.fill_in("/recover", &[("address", SAM)]).await;
     assert_eq!(asked.status, 303, "{}", asked.body);
     let back = link_in_letter(&mail, 3).await;
-    let old = json!({ "old": "remove" });
+    let page = browser.get(&back).await;
+    let says = "How you signed in before stops working.";
+    assert!(page.body.contains(says), "{}", page.body);
+    // Nothing is asked, and nobody chooses otherwise.
+    assert!(!page.body.contains("name=\"old\""));
+    let old = json!({ "old": "keep" });
     let done = browser.make(&back, old, &mut Passkey::new()).await;
     assert_eq!(done.onward(), "/");
+    assert_eq!(count(&server, "passkeys").await, "2");
     let page = browser.get(&invited).await;
     assert!(page.body.contains("as Sam Ito?"), "{}", page.body);
     let joined = press_join(&mut browser, &invited, &page).await;

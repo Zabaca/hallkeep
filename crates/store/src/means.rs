@@ -496,7 +496,8 @@ impl Means for Store {
             if !tx.use_recovery_link(&recovery.link, now).await? {
                 return Ok((tx, false));
             }
-            let (is_password, keeps_old) = (recovery.means.is_password(), recovery.keeps_old);
+            let is_password = recovery.means.is_password();
+            let keeps_old = found.keeps(recovery.keeps_old);
             if !keeps_old {
                 tx.remove_all("passkeys", &Event::PasskeyRemoved).await?;
                 tx.remove_all("passwords", &Event::PasswordRemoved).await?;
@@ -1309,6 +1310,7 @@ impl Tx<AsPerson> {
             name,
             address,
             needs: recovery_needs(&belongs_to, &has, &recovery),
+            begins_anew: belongs_to.is_empty() && !printed && recovery.shown.is_none(),
             shown: recovery.shown,
             takes_password: rules.any(|rules| rules.methods.contains(&Method::Password)),
             opens: Vec::new(),
