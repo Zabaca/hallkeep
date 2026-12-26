@@ -27,7 +27,7 @@ use crate::problem::{Problem, Told, WrongField};
 use crate::setup::wrong_title;
 use crate::sign_in::Asked;
 use crate::site::{Here, Part};
-use crate::steps::{Answer, Sent, Step, go};
+use crate::steps::{Answer, Lost, Sent, Step, go};
 use crate::{App, Storage};
 
 /// Where someone comes back to who had to sign in first.
@@ -72,7 +72,7 @@ const fn told(told: &'static Told) -> Problem {
 pub fn routes<S: Storage>() -> Router<App<S>> {
     Router::new()
         .route("/invitation", get(back::<S>))
-        .route("/invitation/{link}", get(page::<S>))
+        .route("/invitation/{link}", get(page::<S>).post(page_again::<S>))
         .route("/invitation/{link}/sign-in", post(sign_in::<S>))
         .route("/invitation/{link}/join", post(join::<S>))
         .route("/invitation/{link}/start", post(start::<S>))
@@ -86,6 +86,8 @@ struct InvitationPage {
     frame: Frame,
     link: String,
     invited: Invited,
+    /// As they typed it, or as whoever invited them did.
+    name: String,
 }
 
 impl InvitationPage {
@@ -165,7 +167,19 @@ async fn page<S: Storage>(
     who: Result<Query<Who>, QueryRejection>,
 ) -> Result<Response, Problem> {
     let is_new = who.is_ok_and(|Query(who)| who.new.is_some());
-    shown(&app, &here, link, is_new).await
+    shown(&app, &here, Frame::of(&here), link, is_new, None).await
+}
+
+async fn page_again<S: Storage>(
+    State(app): State<App<S>>,
+    Part(link): Part<String>,
+    Lost(here, typed): Lost<Fields>,
+) -> Result<Response, Problem> {
+    if let Some(session) = &typed.session {
+        as_shown(&app, &here, session).await?;
+    }
+    let (is_new, frame) = (typed.session.is_none(), Frame::without_script(&here));
+    shown(&app, &here, frame, link, is_new, Some(typed.name)).await
 }
 
 /// Someone who has just signed in.
@@ -178,17 +192,18 @@ async fn back<S: Storage>(
     if request.parse::<RequestId>().is_err() {
         return Err(Problem::RequestOver);
     }
-    shown(&app, &here, request, false).await
+    shown(&app, &here, Frame::of(&here), request, false, None).await
 }
 
 async fn shown<S: Storage>(
     app: &App<S>,
     here: &Here,
+    frame: Frame,
     link: String,
     is_new: bool,
+    typed: Option<String>,
 ) -> Result<Response, Problem> {
     let (_, invited) = working(app, here, &link).await?;
-    let frame = Frame::of(here);
     let session = if is_new {
         None
     } else {
@@ -198,6 +213,7 @@ async fn shown<S: Storage>(
         return show(&InvitationPage {
             frame,
             link,
+            name: typed.or(invited.name.clone()).unwrap_or_default(),
             invited,
         });
     };

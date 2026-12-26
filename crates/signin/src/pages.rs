@@ -7,6 +7,7 @@ use hallkeep_core::Home;
 
 use crate::assets;
 use crate::problem::{Problem, protect};
+use crate::setup::Fields;
 use crate::site::Here;
 
 /// What every page has.
@@ -18,6 +19,8 @@ pub struct Frame {
     pub place: String,
     /// Goes back with everything the page sends.
     pub form: String,
+    /// The page's button was pressed while its script was not there. It says so.
+    pub script_lost: bool,
 }
 
 impl Frame {
@@ -27,6 +30,15 @@ impl Frame {
             issuer: here.site.issuer.clone(),
             place: here.site.title.clone(),
             form: here.form_token(),
+            script_lost: false,
+        }
+    }
+
+    /// For the page that answers [`Lost`](crate::steps::Lost).
+    pub fn without_script(here: &Here) -> Self {
+        Self {
+            script_lost: true,
+            ..Self::of(here)
         }
     }
 }
@@ -41,6 +53,7 @@ pub fn show(page: &impl Template) -> Result<Response, Problem> {
 pub struct SetupPage {
     pub frame: Frame,
     pub link: String,
+    pub typed: Fields,
 }
 
 #[derive(Template)]
@@ -66,6 +79,8 @@ pub struct SignInPage {
 #[template(path = "passkey.html")]
 pub struct PasskeyPage {
     pub frame: Frame,
+    /// As it was typed, if it was.
+    pub name: String,
 }
 
 #[derive(Template)]
@@ -183,6 +198,7 @@ mod tests {
                 issuer: String::new(),
                 place: String::new(),
                 form: String::new(),
+                script_lost: false,
             },
             home: Home {
                 name: "Robin".to_owned(),
@@ -190,6 +206,37 @@ mod tests {
                 apps: vec![app; apps],
             },
         }
+    }
+
+    /// Browsers send a form that says nothing else in the address, where logs keep it.
+    #[test]
+    fn a_form_that_needs_the_script_posts_to_its_own_page_without_it() {
+        let templates = std::fs::read_dir("templates").unwrap();
+        let mut found = 0;
+        for template in templates {
+            let path = template.unwrap().path();
+            let page = std::fs::read_to_string(&path).unwrap();
+            for form in page.split("<form").skip(1) {
+                let (form, _) = form.split_once("</form>").unwrap();
+                let (tag, inside) = form.split_once('>').unwrap();
+                if !tag.contains("data-passkey=") {
+                    continue;
+                }
+                found += 1;
+                let of = |name: &str| {
+                    let (_, value) = tag.split_once(&format!("{name}=\""))?;
+                    value.split_once('"').map(|(value, _)| value)
+                };
+                assert_eq!(of("method"), Some("post"), "{path:?}");
+                assert_eq!(of("action"), of("data-steps"), "{path:?}");
+                let token = r#"<input type="hidden" name="form" value="{{ frame.form }}">"#;
+                assert!(inside.contains(token), "{path:?}");
+                // Which says what went wrong.
+                let trouble = r#"{% include "trouble.html" %}"#;
+                assert!(inside.contains(trouble), "{path:?}");
+            }
+        }
+        assert_eq!(found, 6);
     }
 
     #[test]
