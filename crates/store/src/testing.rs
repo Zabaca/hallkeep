@@ -10,12 +10,13 @@
 use std::str::FromStr;
 use std::sync::atomic::Ordering;
 use std::thread;
+use std::time::Duration;
 
 use hallkeep_core::{Acting, KeyLowered, MembershipId, Permission};
 use sqlx::postgres::{PgConnectOptions, PgPool};
 use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Executor, PgConnection};
 use time::OffsetDateTime;
-use tokio::time::Instant;
+use tokio::time::{Instant, sleep, timeout};
 use uuid::Uuid;
 
 use crate::turns::Caller;
@@ -54,6 +55,24 @@ pub async fn hold_line(store: &Store, of: Uuid) -> impl Sized + use<> {
     }
     assert!(!turns.is_empty(), "somebody else has them");
     turns
+}
+
+/// Until so many wait for a turn there.
+pub async fn until_waiting(store: &Store, line: Uuid, count: usize) {
+    let there = async {
+        while store.people.waiting(line) < count {
+            sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let there = timeout(Duration::from_secs(60), there).await;
+    there.expect("they wait there within a minute");
+}
+
+/// Waits there behind those who do, and has a turn until this is dropped.
+pub async fn turn_in(store: &Store, line: Uuid) -> impl Sized + use<> {
+    let until = Instant::now() + Duration::from_secs(60);
+    let turn = store.people.wait(line, Some(Caller::Unknown), until);
+    turn.await.expect("there is a turn in a minute")
 }
 
 /// How many transactions this store and its clones began.

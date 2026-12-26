@@ -9,7 +9,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use hallkeep_core::{
     AppSignIn, AskedAt, Attempt, CameFrom, CodeOf, CodeRow, CodeTaken, ConnectedApp, Granted,
-    Missing, Reason, RequestFault, Try, decide_again,
+    Missing, Outage, Reason, RequestFault, Try, decide_again,
 };
 use hallkeep_keys::{
     Binding, Keys, RandomToken, TokenHash, TokenKind, TokenType, code_challenge, new_reference,
@@ -198,7 +198,14 @@ pub async fn exchange<S: Storage, P: Pages>(
         redirect_address,
         verifier: sent.get("code_verifier"),
     };
-    let tokens = app.tokens(&keys, &issuer, &caller, &sent).await;
+    let code = match app.use_code(&caller, sent.code).await {
+        Ok(Ok(code)) => code,
+        Ok(Err(wrong)) => return Err(refuse(wrong).await),
+        // It was turned away before anything was done, so the same code still works.
+        Err(failed) if failed.outage == Some(Outage::Busy) => return Err(failed.into()),
+        Err(failed) => return Err(begin_again(failed.into())),
+    };
+    let tokens = app.tokens(&keys, &issuer, &caller, &sent, &code).await;
     let tokens = tokens.map_err(begin_again)?;
     Ok(Json(tokens).into_response())
 }
@@ -359,7 +366,11 @@ impl<S: Storage, P: Pages> App<S, P> {
         if caller.is_err() {
             sleep_until(answers_at).await;
         }
-        caller.map(|caller| (self.asked_by(&caller), caller))
+        caller.map(|caller| {
+            let mut asks = self.asked_by(&caller);
+            asks.storage = asks.storage.in_one_turn();
+            (asks, caller)
+        })
     }
 
     async fn find_caller(
@@ -454,14 +465,11 @@ impl<S: Storage, P: Pages> App<S, P> {
         issuer: &str,
         caller: &ConnectedApp,
         sent: &Sent<'_>,
+        code: &CodeRow,
     ) -> Result<Value, AppProblem> {
         let refuse = |wrong| self.wrong(Some(caller), wrong);
-        let code = match self.use_code(caller, sent.code).await? {
-            Ok(code) => code,
-            Err(wrong) => return Err(refuse(wrong).await),
-        };
         let sign_in = &code.sign_in;
-        if let Err(wrong) = fits(&code, sent.redirect_address, sent.verifier) {
+        if let Err(wrong) = fits(code, sent.redirect_address, sent.verifier) {
             self.end(sign_in).await?;
             return Err(refuse(wrong.about(sign_in.of)).await);
         }

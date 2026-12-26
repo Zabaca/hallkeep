@@ -97,6 +97,9 @@ pub struct Store {
     /// The app that asks, if it is one that has shown who it is. It has a line of its own among those of
     /// people.
     asked_by: Option<AppId>,
+    /// The turn that a request has among those of people, if it keeps it: see
+    /// [`Connections::in_one_turn`](hallkeep_core::Connections::in_one_turn).
+    kept: Option<turns::Kept>,
     memory: Arc<tries::Memory>,
     pages: Arc<Pages>,
     /// How many transactions were begun.

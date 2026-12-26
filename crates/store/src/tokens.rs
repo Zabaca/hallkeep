@@ -4,7 +4,8 @@ use std::collections::HashMap;
 
 use hallkeep_core::{
     ASKED_TWICE_WITHIN, AccessId, AppId, AppSessionId, AppSignIn, CodeOf, Event, GroupId,
-    MembershipId, Mention, OrganizationId, PersonId, Place, RefreshRow, Refreshed, RoleId, Tokens,
+    MembershipId, Mention, OrganizationId, PersonId, Place, RefreshRow, Refreshed, RoleId,
+    SALT_KEPT_FOR, Tokens,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -63,6 +64,9 @@ impl Tokens for Store {
         };
         let app_session = Caller::SignedIn(row.app_session.as_uuid());
         let (store, turn) = self.for_person(row.of.person, app_session).await?;
+        // An app that lost the answer has all of its time to ask again, however long this waited. It is in
+        // time if it asks by then, however long that waits.
+        let used_at = now + turn.waited();
         let next = &next;
         let refresh = || {
             store.system(System::FindToken, |mut tx| async move {
@@ -85,9 +89,10 @@ impl Tokens for Store {
                 }
                 let profile = tx.profile(owner).await?;
                 let sign_in = sign_in(&row, of, app_session, profile)?;
-                let refreshed = if tx.use_refresh_token(&hash, &salt, now).await? {
+                let refreshed = if tx.use_refresh_token(&hash, &salt, used_at).await? {
                     tx.forget_salt_before(app_session, &hash).await?;
-                    tx.add_refresh_token(&sign_in, &next(&salt), now).await?;
+                    tx.add_refresh_token(&sign_in, &next(&salt), used_at)
+                        .await?;
                     Refreshed::Given(Box::new(sign_in), salt)
                 } else {
                     match tx.why_spent(&hash, next, now).await? {
@@ -118,7 +123,7 @@ impl Tokens for Store {
                     SELECT hash FROM refresh_tokens WHERE salt IS NOT NULL AND used_at <= $1
                     ORDER BY used_at LIMIT 10000 FOR NO KEY UPDATE SKIP LOCKED)",
             )
-            .bind(now - ASKED_TWICE_WITHIN)
+            .bind(now - SALT_KEPT_FOR)
             .execute(tx.connection())
             .await?;
             Ok((tx, forgotten.rows_affected()))
@@ -464,8 +469,8 @@ mod tests {
     use std::time::Instant;
 
     use hallkeep_core::{
-        Acting, AppChange, ClaimsAsked, Connections, Management, Organizations, Proven, Ref,
-        SecondStep, Sessions, SignedInBy, decide_again, decide_inside,
+        AccessStorage, Acting, AppChange, ClaimsAsked, Connections, Management, Organizations,
+        Proven, Ref, SecondStep, Sessions, SignedInBy, decide_again, decide_inside,
     };
     use sqlx::{AssertSqlSafe, Executor};
     use time::Duration;
@@ -473,7 +478,7 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
-    use crate::testing::{Fixture, Member, Side, end_membership, hold_line};
+    use crate::testing::{Fixture, Member, Side, end_membership, hold_line, until_waiting};
 
     const FIRST: [u8; 32] = [1; 32];
     /// Much longer than anything takes that waits for nothing.
@@ -689,13 +694,14 @@ mod tests {
         send(store, a, second, 0x40, start).await;
         assert_eq!(salts().await, "40");
         let last = start + ASKED_TWICE_WITHIN - Duration::MICROSECOND;
-        assert_eq!(store.forget_salts(last).await, Ok(0));
         let again = send(store, a, second, 0x41, last).await;
         assert_eq!(
             again,
             Refreshed::Given(Box::new(sign_in.clone()), [0x40; 32])
         );
-        let over = start + ASKED_TWICE_WITHIN;
+        let over = start + SALT_KEPT_FOR;
+        let before = over - Duration::MICROSECOND;
+        assert_eq!(store.forget_salts(before).await, Ok(0));
         assert_eq!(store.forget_salts(over).await, Ok(1));
         assert_eq!(salts().await, "");
         assert_eq!(store.forget_salts(over).await, Ok(0));
@@ -920,6 +926,109 @@ mod tests {
         let _line = hold_line(store, person.as_uuid()).await;
         assert_eq!(answers(store).await, none);
         assert_eq!(answers(&never_stops).await, all);
+    }
+
+    /// What a refresh used up is not lost for want of a turn to judge it in.
+    #[tokio::test]
+    async fn a_request_waits_for_its_turn_once_and_leaves_the_line_when_it_is_judged() {
+        let fixture = Fixture::create().await;
+        let store = &fixture
+            .store
+            .with_patience(std::time::Duration::from_millis(500));
+        let (a, line) = (&fixture.a, fixture.a.app.as_uuid());
+        let sign_in = signed_in(&fixture, a, &a.member).await;
+        assert!(give(store, &sign_in).await);
+        let (person, id) = (a.member.person, sign_in.app_session);
+        for keeps in [true, false] {
+            let app = store.asked_by(a.app);
+            let asks = if keeps { app.in_one_turn() } else { app };
+            let refreshed = send(&asks, a, FIRST, 32, now()).await;
+            assert!(matches!(refreshed, Refreshed::Given(..)));
+            let _others = hold_line(store, line).await;
+            let decided = decide_again(&asks, person, id, now()).await;
+            assert_eq!(decided.is_ok(), keeps);
+            if keeps {
+                // Before the answer is signed.
+                hold_line(store, line).await;
+            }
+        }
+    }
+
+    /// Whoever has a turn never waits for someone who waits for that turn.
+    #[tokio::test]
+    async fn a_turn_that_is_kept_is_given_back_before_waiting_in_another_line() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let (me, line) = (&a.member, a.member.person.as_uuid());
+        let begin = async || {
+            let asks = store.in_one_turn();
+            let profile = asks.profile(me.person, me.session, a.organization).await;
+            assert!(profile.is_ok());
+            (asks, hold_line(store, line).await)
+        };
+        let (asks, others) = begin().await;
+        let (by, app) = (Acting::operator(a.organization), Ref::Id(a.app));
+        let change = AppChange {
+            title: Some("Other".to_owned()),
+            ..AppChange::default()
+        };
+        let changed = asks.change_app(&by, &app, None, &change, now()).await;
+        assert!(changed.is_ok());
+        drop((hold_line(store, line).await, others));
+
+        let (asks, others) = begin().await;
+        assert!(asks.access_rows(me.person, me.session, None).await.is_ok());
+        drop((hold_line(store, line).await, others));
+
+        let (asks, others) = begin().await;
+        let (admin, owner) = (&a.admin, a.organization);
+        assert!(
+            asks.profile(admin.person, admin.session, owner)
+                .await
+                .is_ok()
+        );
+        drop((hold_line(store, line).await, others));
+
+        // And when the request is over, or cut.
+        let (asks, others) = begin().await;
+        drop(asks);
+        drop((hold_line(store, line).await, others));
+    }
+
+    /// On a slow server a request can wait for as long as an app takes to ask again.
+    #[tokio::test]
+    async fn the_time_to_ask_again_begins_when_the_token_is_used() {
+        let fixture = Fixture::create().await;
+        let (store, a) = (&fixture.store, &fixture.a);
+        let sign_in = signed_in(&fixture, a, &a.member).await;
+        assert!(give(store, &sign_in).await);
+        let line = a.app.as_uuid();
+        let asks = store.asked_by(a.app);
+        // The upkeep comes by meanwhile, as it does every few seconds.
+        let waits_a_second = async |salt, at, upkeep| {
+            let others = hold_line(store, line).await;
+            let release = async {
+                until_waiting(store, line, 1).await;
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                assert_eq!(store.forget_salts(upkeep).await, Ok(0));
+                drop(others);
+            };
+            tokio::join!(send(&asks, a, FIRST, salt, at), release).0
+        };
+        let given = Refreshed::Given(Box::new(sign_in.clone()), [32; 32]);
+        let at = now();
+        assert_eq!(waits_a_second(32, at, at).await, given);
+        let used = "SELECT (extract(epoch FROM used_at) * 1000000)::bigint FROM refresh_tokens
+            WHERE used_at IS NOT NULL";
+        let used: i64 = fixture.database.value(used).await.parse().unwrap();
+        let used = OffsetDateTime::UNIX_EPOCH + Duration::microseconds(used);
+        assert!(used - at >= Duration::seconds(1), "{}", used - at);
+        // Who asks in time is in time, however long that waits. Who does not is a thief, or was robbed.
+        let last = used + ASKED_TWICE_WITHIN - Duration::milliseconds(1);
+        let answered = last + Duration::seconds(20);
+        assert_eq!(waits_a_second(33, last, answered).await, given);
+        let late = send(&asks, a, FIRST, 34, used + ASKED_TWICE_WITHIN).await;
+        assert_eq!(late, Refreshed::Replayed(sign_in.of));
     }
 
     #[tokio::test]

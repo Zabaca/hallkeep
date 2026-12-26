@@ -17,7 +17,7 @@ use crate::Store;
 use crate::error::{Error, Result};
 use crate::scope::{AsPerson, InOrganization, System, Tx};
 use crate::tries::ToNote;
-use crate::turns::Caller;
+use crate::turns::{Caller, Kept};
 
 impl Store {
     async fn connected_apps(self, ids: Vec<String>) -> Result<HashMap<String, ConnectedApp>> {
@@ -134,6 +134,13 @@ impl Connections for Store {
     fn asked_by(&self, app: AppId) -> Self {
         Self {
             asked_by: self.asked_by.or(Some(app)),
+            ..self.clone()
+        }
+    }
+
+    fn in_one_turn(&self) -> Self {
+        Self {
+            kept: Some(Kept::default()),
             ..self.clone()
         }
     }
