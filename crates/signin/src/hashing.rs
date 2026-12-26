@@ -11,7 +11,7 @@
 //! - Every try makes one hash of our own kind, also for nobody and for someone whose hash came from
 //!   elsewhere. So those who wait behind it wait as long whoever it was about.
 //! - A hash from elsewhere costs what whoever made it chose. It is looked at after that, in a line of
-//!   its own, where it holds up nobody else.
+//!   its own, and on Linux only with what others leave of the processor, so it holds up nobody else.
 //! - Whatever is not right is said to be so at a moment that is set when the try comes, by how many
 //!   came before it from there. What was not looked at by then gets the same answer, and is looked at
 //!   all the same: the next try finds a hash of our own.
@@ -83,6 +83,8 @@ struct Places(Arc<Inner>);
 
 struct Inner {
     at_once: usize,
+    /// Whether what works here gives way to everything else.
+    gives_way: bool,
     line: Mutex<Line>,
 }
 
@@ -144,9 +146,10 @@ fn network(from: Option<CameFrom>) -> Option<IpAddr> {
 }
 
 impl Places {
-    fn new(at_once: usize) -> Self {
+    fn new(at_once: usize, gives_way: bool) -> Self {
         Self(Arc::new(Inner {
             at_once,
+            gives_way,
             line: Mutex::default(),
         }))
     }
@@ -207,13 +210,34 @@ impl Places {
         let alone = alone.map_err(|_| busy())?;
         let turn = self.turn(who, until.duration_since(Instant::now())).await;
         let turn = turn.ok_or_else(busy)?;
-        let done = spawn_blocking(move || {
+        let work = move || {
             let done = work();
             drop((turn, alone));
             done
-        });
-        done.await.map_err(Problem::failed)
+        };
+        if self.0.gives_way {
+            giving_way(work).await
+        } else {
+            spawn_blocking(work).await.map_err(Problem::failed)
+        }
     }
+}
+
+/// In a thread of its own, since one that gave way once does so for good.
+async fn giving_way<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, Problem> {
+    let (tell, told) = oneshot::channel();
+    let work = move || {
+        // Without it the work is done all the same. For Linux this names the thread, and elsewhere
+        // the whole program.
+        #[cfg(target_os = "linux")]
+        let _ = rustix::process::setpriority_process(None, 19);
+        let _ = tell.send(work());
+    };
+    let thread = std::thread::Builder::new().name("elsewhere".to_owned());
+    thread.spawn(work).map_err(Problem::failed)?;
+    told.await.map_err(Problem::failed)
 }
 
 /// When someone whose password was not right is told so.
@@ -236,8 +260,8 @@ impl Hashing {
     pub fn new() -> Self {
         let threads = std::thread::available_parallelism().map_or(2, usize::from);
         Self {
-            ours: Places::new(threads.clamp(1, 4)),
-            elsewhere: Places::new((threads / 2).clamp(1, 2)),
+            ours: Places::new(threads.clamp(1, 4), false),
+            elsewhere: Places::new((threads / 2).clamp(1, 2), true),
             answers: Arc::default(),
         }
     }
@@ -404,7 +428,7 @@ mod tests {
 
     #[tokio::test]
     async fn one_who_sends_thousands_waits_behind_themselves() {
-        let places = Places::new(1);
+        let places = Places::new(1, false);
         let order = Arc::default();
         let first = places.turn(at(1), LONG).await.unwrap();
         let mut all = Vec::new();
@@ -427,7 +451,7 @@ mod tests {
 
     #[tokio::test]
     async fn whoever_left_costs_nobody_their_turn() {
-        let places = Places::new(1);
+        let places = Places::new(1, false);
         let first = places.turn(at(1), LONG).await.unwrap();
         let order = Arc::default();
         let gone = waits(&places, &order, "gone".to_owned(), at(1)).await;
@@ -444,7 +468,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_line_has_an_end_and_someone_known_still_gets_in_it() {
-        let places = Places::new(1);
+        let places = Places::new(1, false);
         let first = places.turn(at(1), LONG).await.unwrap();
         let order = Arc::default();
         let mut flood = Vec::new();
@@ -461,7 +485,7 @@ mod tests {
 
     #[tokio::test]
     async fn no_more_work_at_once_than_there_are_places() {
-        let places = Places::new(2);
+        let places = Places::new(2, false);
         let (one, two) = tokio::join!(places.turn(at(1), LONG), places.turn(at(1), LONG));
         let short = Duration::from_millis(1);
         assert!(places.turn(known(), short).await.is_none());
@@ -473,7 +497,7 @@ mod tests {
     /// Someone who never stops changing their password would otherwise go before everyone who signs in.
     #[tokio::test]
     async fn of_one_person_there_is_one_at_a_time() {
-        let places = Places::new(2);
+        let places = Places::new(2, false);
         let (me, busy) = (known(), Arc::new(Mutex::new((0, 0))));
         let mut all = Vec::new();
         for _ in 0..20 {
@@ -540,6 +564,19 @@ mod tests {
         }
         hashing.answer(from(3), now + 2 * LONG);
         assert_eq!(hashing.answers().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn what_gives_way_is_done_and_ends_its_turn() {
+        let places = Places::new(1, true);
+        let name = || std::thread::current().name().map(str::to_owned);
+        let done = places.work(at(1), LONG, name).await.unwrap();
+        assert_eq!(done.as_deref(), Some("elsewhere"));
+        // Also when it comes to nothing, which would otherwise keep all others out.
+        let failed = places.work(at(1), LONG, || panic!("on purpose")).await;
+        let failed: Result<(), Problem> = failed;
+        assert!(matches!(failed, Err(Problem::Failed { .. })));
+        assert_eq!(places.0.lock().working, 0);
     }
 
     #[test]

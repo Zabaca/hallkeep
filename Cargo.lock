@@ -1515,6 +1515,7 @@ dependencies = [
  "hallkeep-core",
  "hallkeep-keys",
  "qrcodegen",
+ "rustix",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
