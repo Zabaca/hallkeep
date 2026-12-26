@@ -843,7 +843,7 @@ mod tests {
     use tokio::task::JoinSet;
 
     use super::*;
-    use crate::testing::Fixture;
+    use crate::testing::{Fixture, all_turns, until};
 
     const NOW: MayTry = MayTry::Now;
 
@@ -892,6 +892,16 @@ mod tests {
         Store::open(&fixture.database.url()).await.unwrap()
     }
 
+    /// Every turn that there is to count tries, until this is dropped.
+    async fn all_turns_to_count(store: &Store) -> impl Sized + use<> {
+        let caller = Some(Caller::Unknown);
+        let wait = async || {
+            let turn = store.counting.wait(Uuid::nil(), caller, Instant::now());
+            turn.await
+        };
+        all_turns(wait).await
+    }
+
     /// Tries over and over until it has to wait, at one moment. Says how many were good.
     async fn use_up(store: &Store, attempt: Attempt<'_>, at: OffsetDateTime) -> u32 {
         let mut good = 0;
@@ -900,17 +910,6 @@ mod tests {
             assert!(good < 2_000, "this never ends");
         }
         good
-    }
-
-    /// Waits for what somebody else does.
-    async fn until(is_so: impl AsyncFn() -> bool) {
-        for _ in 0..3000 {
-            if is_so().await {
-                return;
-            }
-            sleep(Pause::from_millis(10)).await;
-        }
-        panic!("it did not come to that");
     }
 
     #[tokio::test]
@@ -1277,11 +1276,7 @@ mod tests {
         let caller = [1; 32];
         let (id, who) = store.known.line_of(&caller);
         let hurried = store.with_patience(std::time::Duration::from_secs(1));
-        let mut turns = Vec::new();
-        while let Ok(turn) = hurried.judge(id, who).await {
-            turns.push(turn);
-        }
-        assert!(!turns.is_empty());
+        let turns = all_turns(async || hurried.judge(id, who).await).await;
         assert_eq!(hurried.may_ask(caller, now()).await, Err(Error::Busy));
         drop(turns);
         // On a slow server this takes longer than whoever hurries has.
@@ -1630,15 +1625,8 @@ mod tests {
         let store = fixture
             .store
             .with_patience(std::time::Duration::from_secs(1));
-        let mut turns = Vec::new();
         let caller = Caller::Unknown;
-        while let Ok(turn) = store
-            .counting
-            .wait(Uuid::nil(), Some(caller), Instant::now())
-            .await
-        {
-            turns.push(turn);
-        }
+        let turns = all_turns_to_count(&store).await;
         let wrong = about(Try::Password, "somebody", "192.0.2.1");
         assert_eq!(store.may_try(wrong, at).await, Ok(after(1)));
         store.it_worked(robin).await;
@@ -1652,8 +1640,10 @@ mod tests {
         // The count is put right when there is one again: for the one, and for the whole network.
         let database = &fixture.database;
         let one = "SELECT count(*) FROM tries WHERE kind = 'password' AND held_until = '-infinity'";
-        until(async || database.value(one).await == "0" && database.value(network).await != before)
-            .await;
+        until("the count is put right", async || {
+            database.value(one).await == "0" && database.value(network).await != before
+        })
+        .await;
     }
 
     #[tokio::test]
@@ -1664,14 +1654,7 @@ mod tests {
         let (person, by) = (fixture.a.member.person, SignedInBy::Passkey);
         let started = store.start_session(person, by, [9; 32], at).await;
         started.unwrap().unwrap();
-        let mut turns = Vec::new();
-        while let Ok(turn) = store
-            .counting
-            .wait(Uuid::nil(), Some(Caller::Unknown), Instant::now())
-            .await
-        {
-            turns.push(turn);
-        }
+        let turns = all_turns_to_count(&store).await;
         let stranger = Attempt {
             what: Try::PasskeyAsked,
             about: None,
@@ -1781,7 +1764,10 @@ mod tests {
             .value("SELECT count(*) FROM public.written");
         let written: u32 = written.await.parse().unwrap();
         assert!(written < 50, "{written}");
-        until(async || store.memory.lock().together.is_empty()).await;
+        until("all are counted", async || {
+            store.memory.lock().together.is_empty()
+        })
+        .await;
         // All of them were given back.
         let office = Attempt {
             what: Try::SignInBegun,

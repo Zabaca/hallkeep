@@ -1950,6 +1950,7 @@ async fn a_group_has_members_and_a_list_goes_on_where_it_stopped() {
             break;
         };
         after = format!("&after={next}");
+        assert!(all.len() < 100, "the list never ends");
     }
     assert_eq!(all, [chief.clone(), member.clone(), shared]);
     assert_eq!(ids(&format!("{people}?ended=true")).await.len(), 4);
@@ -2133,6 +2134,7 @@ async fn a_caller_who_asks_too_much_is_told_to_wait_and_others_are_not() {
         == Ok(MayTry::Now)
     {
         asked += 1;
+        assert!(asked <= ASKS.at_once, "one key may ask for ever");
     }
     assert_eq!(asked, ASKS.at_once);
     let held = api.get("/api/v1/me", &one).await;
@@ -3083,6 +3085,7 @@ async fn the_log_is_exported_whole_with_an_entry_on_each_line() {
             break;
         };
         after = format!("&after={next}");
+        assert!(listed.len() < 10_000, "the list never ends");
     }
     assert_eq!(&listed, lines);
 

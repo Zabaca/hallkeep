@@ -478,7 +478,9 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
-    use crate::testing::{Fixture, Member, Side, end_membership, hold_line, until_waiting};
+    use crate::testing::{
+        Fixture, Member, Side, all_turns, end_membership, hold_line, until_waiting,
+    };
 
     const FIRST: [u8; 32] = [1; 32];
     /// Much longer than anything takes that waits for nothing.
@@ -867,10 +869,8 @@ mod tests {
             store.refresh(a.app, a.organization, hash, next, [7; 32], now())
         };
         assert!(matches!(refresh(FIRST).await, Ok(Refreshed::Given(..))));
-        let mut others = Vec::new();
-        while let Ok(turn) = store.for_person(a.member.person, Caller::Unknown).await {
-            others.push(turn);
-        }
+        let one_more = async || store.for_person(a.member.person, Caller::Unknown).await;
+        let others = all_turns(one_more).await;
         let (person, id) = (a.member.person, sign_in.app_session);
         assert_eq!(refresh(FIRST).await, Err(Error::Busy));
         let out = store.sign_out_of_app(person, id, now()).await;
