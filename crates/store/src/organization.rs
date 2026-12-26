@@ -1539,7 +1539,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::changes::Walk;
     use crate::manage::tests::{agent, inside};
-    use crate::testing::{Fixture, Member as Person, Side};
+    use crate::testing::{Fixture, Member as Person, Side, open, patient};
 
     const ABOVE: Error = Error::NotAllowed(NotAllowed::AboveOwnRole);
     const NOT_PERMITTED: Error = Error::NotAllowed(NotAllowed::Permission);
@@ -1831,7 +1831,7 @@ pub(crate) mod tests {
     async fn an_owner_stays_however_many_remove_each_other_at_once() {
         let fixture = Fixture::create().await;
         let a = &fixture.a;
-        let other = Store::open(&fixture.database.url()).await.unwrap();
+        let other = open(&fixture.database.url()).await;
         let people = [&a.admin, &a.member, &a.shared];
         let owners = format!(
             "SELECT count(*) FROM membership_roles h JOIN roles r ON r.id = h.role_id
@@ -2114,7 +2114,7 @@ pub(crate) mod tests {
         ] {
             for of_app in [true, false] {
                 // A statement that a connection has run before waits with what it saw before the wait.
-                let store = Store::open(&database.url()).await.unwrap();
+                let store = patient(&crate::testing::open(&database.url()).await);
                 let mut other = database.superuser().await;
                 let hold = "BEGIN; LOCK TABLE access IN ACCESS EXCLUSIVE MODE";
                 other.execute(hold).await.unwrap();

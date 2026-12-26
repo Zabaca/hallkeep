@@ -1391,7 +1391,7 @@ mod tests {
 
     use super::*;
     use crate::manage::tests::{agent, inside};
-    use crate::testing::{Fixture, Member as Person, Side, within_a_minute};
+    use crate::testing::{Fixture, Member as Person, Side, open, within_a_minute};
     use crate::{NewOrganization, Vouched};
 
     const WITH_LOGIN: &str = "UPDATE mail_settings SET login = 'hallkeep', password = 'sealed'";
@@ -1513,7 +1513,7 @@ mod tests {
             };
             invite(store, &by, &new).await;
             // Two copies of the program, half of whose visitors are signed in as one other person.
-            let other = Store::open(&fixture.database.url()).await.unwrap();
+            let other = open(&fixture.database.url()).await;
             let signed_in = Arc::new(full(store, &fixture.b.admin).await);
             let mut all = JoinSet::new();
             for one in 0..50 {
@@ -1736,7 +1736,7 @@ mod tests {
                 "SELECT FROM invitations WHERE made_by_membership = $1 FOR UPDATE"
             };
             // Another copy, because within one they wait for each other before the database.
-            let copy = Store::open(&fixture.database.url()).await.unwrap();
+            let copy = open(&fixture.database.url()).await;
             let mut holds = fixture.database.superuser().await;
             holds.execute("BEGIN").await.unwrap();
             let membership = a.admin.membership.as_uuid();

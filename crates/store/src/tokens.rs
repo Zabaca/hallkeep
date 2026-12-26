@@ -466,7 +466,6 @@ mod tests {
 
     use std::cell::Cell;
     use std::collections::BTreeSet;
-    use std::time::Instant;
 
     use hallkeep_core::{
         AccessStorage, Acting, AppChange, ClaimsAsked, Connections, Management, Organizations,
@@ -478,7 +477,9 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
-    use crate::testing::{Fixture, Member, Side, end_membership, hold_line, until_waiting};
+    use crate::testing::{
+        Fixture, Member, Side, end_membership, hold_line, open, patient, until_waiting,
+    };
 
     const FIRST: [u8; 32] = [1; 32];
     /// Much longer than anything takes that waits for nothing.
@@ -771,7 +772,7 @@ mod tests {
             let a = &fixture.a;
             let sign_in = signed_in(&fixture, a, &a.member).await;
             assert!(give(&fixture.store, &sign_in).await);
-            let other = Store::open(&fixture.database.url()).await.unwrap();
+            let other = open(&fixture.database.url()).await;
             let start = now();
             if late {
                 // Used before, so that whoever is late is so whichever of them comes first.
@@ -1182,19 +1183,20 @@ mod tests {
         /// The fixture comes back to be dropped when all cases are done, see
         /// [`crate::testing::TestDatabase`].
         async fn ends_soon(end: End) -> Fixture {
-            let fixture = Fixture::create().await;
-            let (store, a) = (&fixture.store, &fixture.a);
-            let sign_in = signed_in(&fixture, a, &a.member).await;
-            assert!(give(store, &sign_in).await);
+            let mut fixture = Fixture::create().await;
+            let sign_in = signed_in(&fixture, &fixture.a, &fixture.a.member).await;
+            assert!(give(&fixture.store, &sign_in).await);
             begin_many(&fixture, sign_in.app_session, 20_000).await;
             let written = "SELECT count(*) FROM app_sessions WHERE ended_at IS NOT NULL";
             let before = fixture.database.value(written).await;
-            let begun = Instant::now();
+            // Counted, since time says more of the machine.
+            let read = fixture.rows_read("app_sessions").await;
             end.happens(&fixture).await;
-            let took = begun.elapsed();
-            assert!(took.as_millis() < 2000, "{end:?}: {took:?}");
+            let read = fixture.rows_read("app_sessions").await - read;
+            assert!(read < 100, "{end:?} looks at {read} sign-ins");
             assert_eq!(fixture.database.value(written).await, before, "{end:?}");
 
+            let (store, a) = (&fixture.store, &fixture.a);
             assert!(!is_open(&fixture, &sign_in).await, "{end:?}");
             let sent = send(store, a, FIRST, 32, now()).await;
             assert_eq!(sent, Refreshed::Over(sign_in.of), "{end:?}");
@@ -1254,7 +1256,7 @@ mod tests {
         for end in End::ALL {
             for first in [true, false] {
                 let fixture = Fixture::create().await;
-                let (store, a) = (&fixture.store, &fixture.a);
+                let (store, a) = (&patient(&fixture.store), &fixture.a);
                 let sign_in = signed_in(&fixture, a, &a.member).await;
                 assert!(first || give(store, &sign_in).await);
                 let mut holder = fixture.database.superuser().await;
@@ -1993,7 +1995,7 @@ mod tests {
         fixture.database.run(only_way).await;
         let mut copies = Vec::new();
         for _ in 0..2 {
-            copies.push(Store::open(&fixture.database.url()).await.unwrap());
+            copies.push(open(&fixture.database.url()).await);
         }
         let passkey = Proven::SecondStep(SecondStep::Totp);
         let session = copies[0]

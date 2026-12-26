@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::scope::{Settings, System};
-use crate::testing::{Fixture, Member, Side, TestDatabase, TestLogin};
+use crate::testing::{Fixture, Member, Side, TestDatabase, TestLogin, open};
 
 /// What each scope may do to each table: read (s), insert (i), update (u), delete (d). A trigger may
 /// still refuse it. The scopes are organization A, a member of it, someone whose membership in it has
@@ -437,7 +437,7 @@ async fn no_scope_reaches_the_rows_of_another() {
 async fn the_walls_hold_for_a_login_that_owns_the_tables() {
     let login = TestLogin::create("").await;
     let database = TestDatabase::create_for(&login).await;
-    let store = Store::open(&database.url_as(&login)).await.unwrap();
+    let store = open(&database.url_as(&login)).await;
     let fixture = Fixture::fill(database, store).await;
     let mut tx = fixture.store.begin(Settings::default()).await.unwrap();
     let role: String = sqlx::query_scalar("SELECT current_user::text")
@@ -551,7 +551,7 @@ async fn a_policy_that_forgets_the_organization_is_noticed() {
 #[tokio::test]
 async fn what_happened_stays_so_on_every_table() {
     let database = TestDatabase::create().await;
-    Store::open(&database.url()).await.unwrap();
+    open(&database.url()).await;
     let without = text(
         &mut database.superuser().await,
         "SELECT DISTINCT c.relname::text FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
@@ -1013,7 +1013,7 @@ async fn work_waits_through_the_closing_of_an_app_and_only_once() {
 #[tokio::test]
 async fn keys_do_not_reach_across_organizations() {
     let database = TestDatabase::create().await;
-    Store::open(&database.url()).await.unwrap();
+    open(&database.url()).await;
     let mut superuser = database.superuser().await;
 
     // Unique in the installation, although an organization owns the row: ids and hashes that
@@ -1355,7 +1355,7 @@ async fn once_a_membership_or_sign_in_has_ended_no_code_can_be_made_for_it() {
 async fn only_old_entries_of_ones_own_audit_log_can_go() {
     let login = TestLogin::create("").await;
     let owned = TestDatabase::create_for(&login).await;
-    let store = Store::open(&owned.url_as(&login)).await.unwrap();
+    let store = open(&owned.url_as(&login)).await;
     // Where the program may use a role of its own, and where it owns the tables itself.
     for fixture in [Fixture::create().await, Fixture::fill(owned, store).await] {
         let (a, b) = (fixture.a.organization, fixture.b.organization);
