@@ -10,12 +10,12 @@ use std::collections::BTreeSet;
 use hallkeep_core::{
     Acting, AppFound, AppId, AppState, AskedAt, Attempted, EndedBy, Event, Explains, Failure,
     Fetched, Member, MembershipId, Mention, Named, OrganizationId, Proven, Reason, Ref,
-    RequestFault, SignInFound, Step, Thing,
+    RequestFault, SignInFound, Step, Thing, Works,
 };
 use serde_json::Value;
 use sqlx::Row;
 use sqlx::postgres::PgRow;
-use time::{Duration, OffsetDateTime};
+use time::{Duration, OffsetDateTime, UtcOffset};
 use uuid::Uuid;
 
 use crate::Store;
@@ -162,17 +162,25 @@ fn sign_in_of(event: &Event) -> Option<Uuid> {
     }
 }
 
-/// Sign-ins that an app came for, by what it knows them by, and when. The newest first.
-type CameFor = Vec<(Uuid, OffsetDateTime)>;
+/// A sign-in that an app came for.
+#[derive(Clone, sqlx::FromRow)]
+struct CameFor {
+    /// What the app knows it by.
+    sid: Uuid,
+    at: OffsetDateTime,
+    /// Through which they came.
+    organization: Uuid,
+}
 
 impl<S> Tx<S> {
-    /// Those of these sign-ins that the app came for. `among` is ours and never what somebody sent;
+    /// Those of these sign-ins that the app came for, the newest first. `among` is ours and never what somebody sent;
     /// `value` is its $1. The end of a sign-in uses up its code in the same moment.
-    async fn came_for(&mut self, among: &str, value: Uuid) -> Result<CameFor> {
+    async fn came_for(&mut self, among: &str, value: Uuid) -> Result<Vec<CameFor>> {
         // One after the other, so that this ends when there are enough. Without `OFFSET 0` all of them
         // can be joined with whole tables.
         let sql = format!(
-            "SELECT s.sid, coalesce(c.used_at, s.created_at) FROM ({among}) o
+            "SELECT s.sid, coalesce(c.used_at, s.created_at) AS at, s.organization_id AS organization
+            FROM ({among}) o
             CROSS JOIN LATERAL (SELECT * FROM app_sessions WHERE id = o.id OFFSET 0) s
             LEFT JOIN LATERAL (
                 SELECT * FROM auth_codes WHERE app_session_id = o.id OFFSET 0) c ON true
@@ -349,9 +357,10 @@ impl Tx<InOrganization> {
 
     /// When one of the organization's own apps last came for tokens and got them, as it is set now: what
     /// it was set to before says nothing of whether it would get them again. Somebody of any
-    /// organization that it is open to can have been the one, and no more of them than the time comes
-    /// out of here.
-    async fn works(self, app: &AppFound) -> Result<(Self, Option<OffsetDateTime>)> {
+    /// organization that it is open to can have been the one, and no more of them than the day comes out
+    /// of here. When it was one of the organization's own on that day too, their time is told: otherwise
+    /// it would change to the day in the moment that somebody else comes.
+    async fn works(self, app: &AppFound) -> Result<(Self, Option<Works>)> {
         if !matches!(app.state, AppState::Own(_)) {
             return Ok((self, None));
         }
@@ -371,22 +380,29 @@ impl Tx<InOrganization> {
         );
         let organization = OrganizationId::from_uuid(self.organization());
         let mut everywhere = self.enter(System::FindToken).await?;
-        let by_code = everywhere.came_for(&by_code, app.as_uuid()).await?;
-        let by_sign_in = everywhere.came_for(&by_sign_in, app.as_uuid()).await?;
+        let mut came = everywhere.came_for(&by_code, app.as_uuid()).await?;
+        came.extend(everywhere.came_for(&by_sign_in, app.as_uuid()).await?);
         let mut tx = everywhere.in_organization(organization).await?;
+        came.sort_by_key(|one| std::cmp::Reverse(one.at));
+        let (own, of_others): (Vec<_>, Vec<_>) = came
+            .into_iter()
+            .partition(|one| one.organization == organization.as_uuid());
         // What was wrong with a request of the app is in this log, whoever it was about.
-        let last = tx.first_without_fault(by_code).await?;
-        let last = last.max(tx.first_without_fault(by_sign_in).await?);
-        let Some(last) = last else {
-            return Ok((tx, None));
-        };
+        let mut own = tx.first_without_fault(own).await?;
+        let mut of_others = tx.first_without_fault(of_others).await?;
         for kind in ["app_changed", "app_secret_made"] {
-            let changed = tx.last_entry("l.kind = $2", kind, Some(app)).await?;
-            if changed.is_some_and(|changed| changed.at >= last) {
-                return Ok((tx, None));
+            if let Some(changed) = tx.last_entry("l.kind = $2", kind, Some(app)).await? {
+                own = own.filter(|at| *at > changed.at);
+                of_others = of_others.filter(|at| *at > changed.at);
             }
         }
-        Ok((tx, Some(last)))
+        let day = |at: OffsetDateTime| at.to_offset(UtcOffset::UTC).date();
+        let works = match (own, of_others.map(day)) {
+            (Some(at), Some(theirs)) if theirs > day(at) => Some(Works::On(theirs)),
+            (Some(at), _) => Some(Works::At(at)),
+            (None, theirs) => theirs.map(Works::On),
+        };
+        Ok((tx, works))
     }
 
     /// When an app last came for the tokens of a sign-in of this person to it and got them.
@@ -405,7 +421,7 @@ impl Tx<InOrganization> {
 
     /// The first of these sign-ins that the app got its tokens for. A code that was used and then found
     /// to be wrong in another way ended the sign-in, and is in the log.
-    async fn first_without_fault(&mut self, among: CameFor) -> Result<Option<OffsetDateTime>> {
+    async fn first_without_fault(&mut self, among: Vec<CameFor>) -> Result<Option<OffsetDateTime>> {
         let faults = RequestFault::ALL.into_iter();
         let faults = faults.filter(|why| why.step(Some(AskedAt::Token)) == Step::Fetched);
         let faults: Vec<_> = faults.map(RequestFault::code).collect();
@@ -423,7 +439,7 @@ impl Tx<InOrganization> {
                 OFFSET 0)
             ORDER BY o.n LIMIT 1"
         );
-        let (sids, at): (Vec<_>, Vec<_>) = among.into_iter().unzip();
+        let (sids, at): (Vec<_>, Vec<_>) = among.iter().map(|one| (one.sid, one.at)).unzip();
         let first = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(self.organization())
             .bind(sids)
@@ -938,8 +954,13 @@ mod tests {
         let start = OffsetDateTime::from_unix_timestamp(1_900_000_000).unwrap();
         let first = async |sids: &[Uuid]| {
             let sids = sids.iter().zip(1..);
-            let among: CameFor = sids
-                .map(|(sid, n)| (*sid, start - Duration::hours(n)))
+            let organization = a.organization.as_uuid();
+            let among: Vec<_> = sids
+                .map(|(sid, n)| CameFor {
+                    sid: *sid,
+                    at: start - Duration::hours(n),
+                    organization,
+                })
                 .collect();
             let found = fixture.store.in_organization(a.organization, |mut tx| {
                 let among = among.clone();
@@ -956,6 +977,75 @@ mod tests {
         assert_eq!(first(&[wrong, good, elsewhere]).await, Some(2));
         assert_eq!(first(&[wrong, elsewhere]).await, Some(2));
         assert_eq!(first(&[wrong, wrong, too_late]).await, Some(3));
+    }
+
+    /// The one that an app belongs to knows that it works, whoever it was that got in, and of the others'
+    /// people not the hour. Another one, to which it is open, is told nothing of it.
+    #[tokio::test]
+    async fn when_an_app_last_worked_is_its_owners_to_know() {
+        let fixture = Fixture::create().await;
+        let (a, b, store) = (&fixture.a, &fixture.b, &fixture.store);
+        let (app, own, other) = (a.app, a.organization, b.organization);
+        fixture
+            .database
+            .run(format!(
+                "SET session_replication_role = replica;
+                INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                VALUES ('{own}', '{app}', '{other}');
+                DELETE FROM auth_codes WHERE app_id = '{app}';
+                UPDATE app_sessions SET ended_at = now() WHERE app_id = '{app}'"
+            ))
+            .await;
+        // Midnight of one of the last days, in UTC.
+        let day = |ago| (now() - Duration::days(ago)).date().midnight().assume_utc();
+        let came = async |through: OrganizationId, at: OffsetDateTime| {
+            let sql = format!(
+                "SET session_replication_role = replica;
+                INSERT INTO app_sessions SELECT (jsonb_populate_record(s, jsonb_build_object(
+                    'id', gen_random_uuid(), 'sid', gen_random_uuid(), 'ended_at', NULL,
+                    'organization_id', '{through}', 'created_at', to_timestamp({})))).*
+                FROM app_sessions s WHERE app_id = '{app}' LIMIT 1",
+                at.unix_timestamp()
+            );
+            fixture.database.run(sql).await;
+        };
+        let works = async |side: &crate::testing::Side| {
+            let by = Acting::operator(side.organization);
+            let (person, app) = (side.member.membership, Ref::Id(app));
+            let found = store.sign_in_of(&by, person, &app, now()).await.unwrap();
+            let is_own = matches!(found.app.unwrap().state, AppState::Own(_));
+            assert_eq!(is_own, side.organization == own);
+            found.works
+        };
+        assert_eq!(works(a).await, None);
+        let hour = Duration::HOUR;
+        came(other, day(9) + hour * 9).await;
+        assert_eq!(works(a).await, Some(Works::On(day(9).date())));
+        // One of their own on the same day has a time, and it stays when somebody else comes later.
+        came(own, day(9) + hour * 7).await;
+        assert_eq!(works(a).await, Some(Works::At(day(9) + hour * 7)));
+        came(own, day(8) + hour * 7).await;
+        came(other, day(8) + hour * 9).await;
+        assert_eq!(works(a).await, Some(Works::At(day(8) + hour * 7)));
+        came(other, day(7) + hour * 9).await;
+        assert_eq!(works(a).await, Some(Works::On(day(7).date())));
+        assert_eq!(works(b).await, None);
+
+        // Whether it was set in another way since is looked at by the time itself.
+        let changed = async |at: OffsetDateTime| {
+            let sql = format!(
+                r#"INSERT INTO audit_log (id, organization_id, actor, kind, details, at)
+                VALUES (gen_random_uuid(), '{own}', 'person', 'app_changed',
+                    '{{"app": {{"id": "{app}", "name": "wiki", "title": "Wiki"}}, "changes": []}}',
+                    to_timestamp({}))"#,
+                at.unix_timestamp()
+            );
+            fixture.database.run(sql).await;
+        };
+        changed(day(7) + hour * 8).await;
+        assert_eq!(works(a).await, Some(Works::On(day(7).date())));
+        changed(day(7) + hour * 10).await;
+        assert_eq!(works(a).await, None);
     }
 
     /// Its own organization knows that it was removed. Another one, to which it was open, knows only that

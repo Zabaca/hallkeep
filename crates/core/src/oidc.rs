@@ -303,7 +303,8 @@ pub trait Connections: AccessStorage {
     /// When they did, it is in the log of that one as well, which knows who it was and not what the app
     /// sent or has registered: that is its owner's.
     ///
-    /// `from` counts for whoever is not known. When there was too much of it, it is only counted.
+    /// `from` counts for whoever is not known. When there was too much of it, it is only counted, but for
+    /// what ended a sign-in ([`EndedBy`](crate::EndedBy)): of that there is one for each.
     fn app_request_refused(
         &self,
         owner: Option<OrganizationId>,

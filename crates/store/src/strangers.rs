@@ -154,7 +154,7 @@ const HELD: &[(&str, Held)] = &[
     (
         "oidc::app_request_refused",
         Not(
-            "so many for each network, app and organization, and then counted into one: `Memory::is_noted`",
+            "so many for each network, app and organization, and then counted into one: `Memory::is_noted`. And one for each sign-in that it ended",
         ),
     ),
     (

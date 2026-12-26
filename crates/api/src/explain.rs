@@ -22,7 +22,7 @@ use hallkeep_core::{
     Acting, App, AppFound, AppId, AppState, AskedAt, Attempted, Cause, Compared, Difference,
     Differs, EndedBy, Event, ExplainFailure, Fetched, LEFT_OUT, MembershipId, Mention,
     Method as Way, Missing, Permission, Reason, Ref, RequestFault, Role, Rules, SignInFound, Step,
-    compare, could_be, is_as_sent, may_return_to, to_register,
+    Works, compare, could_be, is_as_sent, may_return_to, to_register,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -707,9 +707,9 @@ impl<'a> Teller<'a> {
     }
 
     /// When the app got somebody in after this, which it could not have with what is wrong here.
-    fn works_since(&self, attempt: Option<&Attempted>) -> Option<OffsetDateTime> {
+    fn works_since(&self, attempt: Option<&Attempted>) -> Option<Works> {
         let since = attempt?.at;
-        self.found.works.filter(|works| *works > since)
+        self.found.works.filter(|works| works.is_after(since))
     }
 
     fn app(&self) -> String {
@@ -1349,8 +1349,8 @@ impl<'a> Teller<'a> {
             return elsewhere(
                 WhoFixes::AppKeeper,
                 format!(
-                    "There is nothing to change here: {app} has shown the right secret, last at {}, and a new one would stop it. If {app} did send this, copy the secret into its settings once more, in each of its parts. Only if nobody has it any more does it need a new one.",
-                    at(last)
+                    "There is nothing to change here: {app} has shown the right secret, last {}, and a new one would stop it. If {app} did send this, copy the secret into its settings once more, in each of its parts. Only if nobody has it any more does it need a new one.",
+                    when(last)
                 ),
             );
         }
@@ -1375,8 +1375,8 @@ impl<'a> Teller<'a> {
             return elsewhere(
                 WhoFixes::AppKeeper,
                 format!(
-                    "There is nothing to change here: {app} has got people in with PKCE, last at {}. If {app} did send this, turn on PKCE there again, with the method S256.",
-                    at(last)
+                    "There is nothing to change here: {app} has got people in with PKCE, last {}. If {app} did send this, turn on PKCE there again, with the method S256.",
+                    when(last)
                 ),
             );
         }
@@ -1441,9 +1441,9 @@ impl<'a> Teller<'a> {
             return elsewhere(
                 WhoFixes::AppKeeper,
                 format!(
-                    "{} gets people in with an address that it has here, last at {}, and the one that was sent is not among those. If {app} did send it by mistake, set the address there to {}, letter for letter. Only if {app} is to be reached at the one that was sent as well, look at that twice, because whoever answers there can sign in to {app} as your people. Then {add}",
+                    "{} gets people in with an address that it has here, last {}, and the one that was sent is not among those. If {app} did send it by mistake, set the address there to {}, letter for letter. Only if {app} is to be reached at the one that was sent as well, look at that twice, because whoever answers there can sign in to {app} as your people. Then {add}",
                     self.the_app(),
-                    at(last),
+                    when(last),
                     compared.registered
                 ),
             );
@@ -1709,9 +1709,9 @@ impl<'a> Teller<'a> {
             );
             if let Some(last) = self.found.works.filter(|_| !is_said) {
                 detail.push_str(&format!(
-                    " {} gets people in as it is set now, last at {}.",
+                    " {} gets people in as it is set now, last {}.",
                     self.the_app(),
-                    at(last)
+                    when(last)
                 ));
             }
             notes.push(Note::new(
@@ -1928,6 +1928,13 @@ fn at(time: OffsetDateTime) -> String {
     let time = time.to_offset(time::UtcOffset::UTC);
     let (hour, minute) = (time.hour(), time.minute());
     format!("{} {hour:02}:{minute:02} UTC", time.date())
+}
+
+fn when(works: Works) -> String {
+    match works {
+        Works::At(time) => format!("at {}", at(time)),
+        Works::On(day) => format!("on {day}"),
+    }
 }
 
 /// `a, b and c`.

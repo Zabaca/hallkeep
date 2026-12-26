@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 use std::future::Future;
 
 use serde::{Deserialize, Serialize};
-use time::OffsetDateTime;
+use time::{Date, OffsetDateTime, UtcOffset};
 
 use crate::oidc::without_port;
 use crate::{
@@ -69,12 +69,31 @@ pub struct SignInFound {
     /// own, had shown its secret if it has one, and kept to PKCE. Through which organization somebody
     /// came for it is not looked at and not told. None when that was too long ago to be
     /// known or before the app was last changed, and for an app of another organization.
-    pub works: Option<OffsetDateTime>,
+    pub works: Option<Works>,
     /// When an app last came for the tokens of a sign-in of this person to it and got them, however it
     /// was set then: they were in. None when that was too long ago to be known.
     pub got_in: Option<OffsetDateTime>,
     /// What the organization asks of people who sign in, now. None without a person.
     pub rules: Option<Rules>,
+}
+
+/// When an app last got somebody in, as its owner is told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Works {
+    At(OffsetDateTime),
+    /// They came through another organization, where they can be the only one, so that the hour would say
+    /// when that person was there. In UTC.
+    On(Date),
+}
+
+impl Works {
+    /// Whether it was after this, as far as that is told.
+    pub fn is_after(self, then: OffsetDateTime) -> bool {
+        match self {
+            Self::At(at) => at > then,
+            Self::On(day) => day > then.to_offset(UtcOffset::UTC).date(),
+        }
+    }
 }
 
 /// Something that was tried and is in the log.
@@ -813,6 +832,24 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+
+    /// Of a day alone nothing is said about that day itself.
+    #[test]
+    fn what_worked_on_a_day_was_after_the_days_before() {
+        use time::macros::{date, datetime};
+        let at = Works::At(datetime!(2027-01-10 12:00 UTC));
+        let on = Works::On(date!(2027 - 01 - 10));
+        for (then, at_is_after, on_is_after) in [
+            (datetime!(2027-01-09 23:59 UTC), true, true),
+            (datetime!(2027-01-10 00:00 UTC), true, false),
+            (datetime!(2027-01-10 12:00 UTC), false, false),
+            // The ninth in UTC.
+            (datetime!(2027-01-10 01:00 +2), true, true),
+        ] {
+            assert_eq!(at.is_after(then), at_is_after, "{then}");
+            assert_eq!(on.is_after(then), on_is_after, "{then}");
+        }
+    }
 
     /// The names come from what the log stores, so none can be left out of the list.
     #[test]

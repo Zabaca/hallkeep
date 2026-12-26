@@ -773,7 +773,8 @@ mod tests {
         assert_eq!(sizes(&usual.with_connections(20)), [8, 4, 4, 4]);
         let store = usual.with_connections(8);
         assert_eq!(sizes(&store), [3, 1, 2, 2]);
-        let store = store.with_patience(Duration::from_millis(500));
+        // Whoever is to be answered waits as long as a busy machine takes.
+        let hurried = store.with_patience(Duration::from_millis(500));
         let (person, now) = (fixture.a.admin.person, OffsetDateTime::now_utc());
         let started = store.start_session(person, SignedInBy::Passkey, [1; 32], now);
         started.await.unwrap().unwrap();
@@ -791,22 +792,23 @@ mod tests {
         for _ in 0..2 {
             taken.push(reading.begin(System::Upkeep).await.unwrap());
         }
-        assert_eq!(store.groups(&by, None, page).await.err(), Some(Error::Busy));
+        let groups = hurried.groups(&by, None, page).await;
+        assert_eq!(groups.err(), Some(Error::Busy));
         assert!(store.organizations_of(&session).await.is_ok());
         let changed = store.change_app(&by, &app, None, &title, now).await;
         assert!(changed.is_ok());
         for _ in 0..2 {
             taken.push(changing.begin(System::Upkeep).await.unwrap());
         }
-        let changed = store.change_app(&by, &app, None, &title, now).await;
+        let changed = hurried.change_app(&by, &app, None, &title, now).await;
         assert_eq!(changed.err(), Some(Error::Busy));
         // Whoever calls is found out all the same.
         assert!(store.whoami(&by).await.is_ok());
         assert_eq!(store.key_row([1; 32]).await, Ok(None));
         taken.push(judging.begin(System::Upkeep).await.unwrap());
-        assert_eq!(store.whoami(&by).await.err(), Some(Error::Busy));
-        assert_eq!(store.key_row([1; 32]).await.err(), Some(Error::Busy));
-        let own = store.organizations_of(&session).await;
+        assert_eq!(hurried.whoami(&by).await.err(), Some(Error::Busy));
+        assert_eq!(hurried.key_row([1; 32]).await.err(), Some(Error::Busy));
+        let own = hurried.organizations_of(&session).await;
         assert_eq!(own.err(), Some(Error::Busy));
         // Or a database that is away would be called busy.
         assert_eq!(store.open.load(Ordering::Relaxed), 0);

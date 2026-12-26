@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use hallkeep_core::{
     AppId, AppSessionId, AppSignIn, CameAs, CameFrom, ClaimsAsked, CodeIssued, CodeOf, CodeRow,
-    CodeTaken, ConnectedApp, Connections, Event, Granted, KnownSignIn, Mention, NewCode,
+    CodeTaken, ConnectedApp, Connections, EndedBy, Event, Granted, KnownSignIn, Mention, NewCode,
     OrganizationId, PersonId, Profile, RequestId, SessionId,
 };
 use sqlx::Row;
@@ -343,8 +343,9 @@ impl Connections for Store {
             person: came_as.map(|came_as| came_as.person),
             from,
         };
-        // With it the entry of another organization is not made either.
-        if !self.memory.is_noted(one, OffsetDateTime::now_utc()) {
+        // Of what tells that a sign-in was ended by this there is one for each sign-in, and ordinary
+        // faults are not to hide it. Without this entry that of another organization is not made either.
+        if EndedBy::of(event).is_none() && !self.memory.is_noted(one, OffsetDateTime::now_utc()) {
             return Ok(());
         }
         let Some(owner) = owner else {
