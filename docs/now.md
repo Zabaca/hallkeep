@@ -17,7 +17,7 @@ Rewritten by the lead at each step. Git wins where they disagree.
 
 **The machine crashed on 2026-12-26 at 07:57:** a test that takes turns until none is left ran ten times at once with its guard broken by hand, and took 180 GB. Since then `scripts/guarded` ends such a test (cargo starts it on macOS). Those loops have an end of their own (PR 38): `all_turns`, `until` and `within_a_minute` in `store/src/testing.rs`, which new tests use. Nothing committed was lost. After such a crash an agent answers no longer to its name; it goes on, with all it knew, when it is written to by the id of its record (`subagents/agent-<id>.jsonl` in the session's folder).
 
-**Tests that fail now and then:** nine are mended for their causes (PR 37). hk-b10b goes on with eight more (`steady-tests-2`, `../hallkeep-wt/steady`).
+**Tests that fail now and then:** thirteen are mended for their causes (PR 37, 42); none had found a fault of the program. A test that holds a lock until it has seen who waits uses `testing::patient`. hk-b10b goes on with eight more names (`steady-tests-3`, `../hallkeep-wt/steady`), four of which say `Unavailable`, so perhaps one cause.
 
 **A passkey button without its script** (PR 39, draft, `button-without-script` at 14cb6ab, `../hallkeep-wt/button`, hk-bmut): cleared by hk-r13-1; five little ones in one more push (what to do when the script stays blocked, JavaScript off, an outline on `join.html`). Green: merge, before 12.
 
