@@ -82,6 +82,8 @@ Browser tests go through each path, wrong turns included. A timing test over 200
 - *Someone whose own hash is still from elsewhere* waits in the second line when their password is right, and could tell by that, once, that others there have such hashes.
 - *With one processor, whoever has a sign-in of their own* can tell from how long it takes whether the address that is tried beside it has a hash from elsewhere: 319 ms against about 490 ms (the reviewer). That lasts until the person of that address has signed in once.
 - *The first morning after a move,* 100 people with the right password who come within 10 seconds: 86 to 89 of those with bcrypt were told at the first try that it is wrong, and none of those with authentik's hashes. Of 500 within 60 seconds on one processor it was 61. All were in by the fourth try (the reviewer). The page says to everybody who is sure of their password to try once more in a moment.
+- *With one processor, 500 who come at one moment* do not all get in at the first try (below, Checked).
+- *An address of somebody who belongs nowhere,* which a member shows by a code on `/ways-in`, still counts as taken. `hallkeep vouch` moves it.
 - *In a flood from 3000 networks* people with a hash from elsewhere hardly get in by password. A passkey, a code and a recovery work.
 - *The clocks of the copies have to agree* to the second, or a sign-in right after a password was changed is asked for again.
 - *Somebody new at an organization that takes only codes by email* makes a passkey to join, and then shows their address by a code, though the letter with the link would have been enough. The page of the invitation says so.
@@ -110,7 +112,7 @@ Its own commits begin with 80d7af0, the merge of `13-people` at abe4567 into d97
 - *An address that counts as somebody else's* leads back to the invitation after the right code, and the page says what to do.
 - *Names that a mail program could make a link of* stand in no letter, also those of recoveries (`could_be_a_link` and `greeting` in `core`).
 - *A link that may have been sent counts among the five.* When the same asking sends another, the older one ends. What is over is not sent again.
-- *Whoever belongs to no organization any more* is opened by nothing that is mailed. `/recover` says the same as to everyone, and the letter says that they need an invitation. An invitation to their address asks: sign in as they did, or "I am new here, or cannot sign in that way any more". The second makes a new person, with their own id in every app. A mailed link shows who reads the address now, so it goes over to them in the same change: the one before loses it, is signed out, and what was on its way there ends. Of 50 who take it at once, with two invitations and beside the one before, one does.
+- *Whoever belongs to no organization any more* is not opened by their mailbox alone. `/recover` says the same as to everyone, and the letter says that they need an invitation. An invitation to their address asks: sign in as they did, or "I am new here, or cannot sign in that way any more". The second makes a new person, with their own id in every app. A mailed link shows who reads the address now, so it goes over to them in the same change: the one before loses it, is signed out, and what was on its way there ends. Of 50 who take it at once, with two invitations and beside the one before, one does.
 - *`hallkeep vouch`* moves an address in the same way from somebody who belongs nowhere, and says so before `--yes`.
 
 **Decided**
@@ -126,4 +128,6 @@ Its own commits begin with 80d7af0, the merge of `13-people` at abe4567 into d97
 
 **Checked**
 
+- *500 people with the right password at one moment, with 42,000 addresses,* by a release build in a container, its database on the same processors, on a Mac that had other work. Three rounds each, hashes of ours. With two processors all 500 got in at the first try, the last after 5.7 to 7.3 s. With one it was 383, 445 and 329. The others were told after about ten seconds that too many sign in at once: the hashes alone take that long there. Without the index on addresses it was 500, 500 and 438 with two, and 231, 203 and 274 with one.
+- *A look-up by address* reads 1 to 12 rows of 50,000. Before it read all of them, and all three times when an address was taken back.
 - Grafana in containers, by `scripts/test-containers grafana.spec.ts` on a Mac: the owner of another organization is invited, shows the address by a code, joins, and Grafana has that address. *Not run on Linux,* where the test finds the machine at the gateway of the network, and not run again since whoever joins says what is theirs.
