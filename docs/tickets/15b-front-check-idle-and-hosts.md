@@ -40,7 +40,9 @@ Built 2026-12-25. Whoever was away for longer than the rules allow signs in agai
 | 100 that all saw the same last sign of someone, over two stores | One write, and none waits for a session that something else holds |
 | A strict organization (15 minutes) and a patient one, whose app is asked every 10 minutes for five hours as each of the four proxies asks | The strict one's app answers 401 from 20 minutes on, the patient one's 200 |
 | 100 requests while nothing can be noted | All answered at once, and access that ended meanwhile closes the app |
-| The question without a proxy, before and after, each twice, in containers (load 21 to 55) | One at a time 3.8 and 4.0 ms, then 4.1 and 4.8. 16 at once 17.0 and 19.2 ms, then 20.3 and 23.3: 813 and 872 a second, then 763 and 674 |
+| What the store takes to answer one request, asked in turns in one process: before this ticket, with one time for the whole session, and as it is now with one for each organization (medians of 1,500, two runs, load 40 to 50) | One at a time 6.0 and 6.1 ms, then 7.1 and 7.2, now 6.7 and 6.8. Four at once 4.9 and 7.1 ms, then 5.6 and 8.3, now 5.4 and 7.8. It is an eighth more than before the ticket: one more question to the database, which says all about the session at once |
+| The question without a proxy, in containers, before and with one time for the whole session, each twice (load 21 to 55) | One at a time 3.8 and 4.0 ms, then 4.1 and 4.8. 16 at once 17.0 and 19.2 ms, then 20.3 and 23.3 |
+| The same before and now, three times each (load 18 to 46) | One at a time 4.0, 5.0 and 4.7 ms, now 4.1, 5.1 and 6.8. 16 at once 17, 26 and 33 ms, now 34, 41 and 25. The machine's load decides here, so only the first row says what it costs |
 
 The four real proxies pass their 40 tests with this. The test for one write and the ones for the idle limit were broken by hand, and failed.
 
