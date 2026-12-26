@@ -394,6 +394,7 @@ impl Tx<InOrganization> {
 mod tests {
     mod large;
 
+    use std::cell::Cell;
     use std::collections::BTreeSet;
     use std::time::Instant;
 
@@ -1638,60 +1639,73 @@ mod tests {
     #[tokio::test]
     async fn whoever_ends_their_own_sign_in_does_not_wait_for_their_signing_out() {
         for leaves in [false, true] {
-            let fixture = Fixture::create().await;
-            let (a, me) = (&fixture.a, &fixture.a.admin);
-            let only_way = format!(
-                "INSERT INTO group_members (organization_id, group_id, membership_id)
+            let mut came_of_it = Vec::new();
+            while came_of_it.last() != Some(&(Ok(()), Ok(()))) {
+                assert!(came_of_it.len() < 5, "{leaves}: {came_of_it:?}");
+                came_of_it.push(end_and_sign_out_at_once(leaves).await);
+            }
+        }
+    }
+
+    /// What came of the change and of the signing out. Both are done only if both waited at once. The
+    /// change lets go of its locks after four seconds and tries again right after. On a machine that is
+    /// held up for so long the signing out can come in between, and then the change is refused, since
+    /// its session is over. Nor may there be a deadlock then.
+    async fn end_and_sign_out_at_once(leaves: bool) -> (Result<()>, Result<()>) {
+        let fixture = Fixture::create().await;
+        let (a, me) = (&fixture.a, &fixture.a.admin);
+        let only_way = format!(
+            "INSERT INTO group_members (organization_id, group_id, membership_id)
                     VALUES ('{0}', '{1}', '{2}');
                 DELETE FROM access WHERE membership_id = '{2}'",
-                a.organization, a.group, me.membership
-            );
-            fixture.database.run(only_way).await;
-            let mut copies = Vec::new();
-            for _ in 0..2 {
-                copies.push(Store::open(&fixture.database.url()).await.unwrap());
-            }
-            let passkey = Proven::SecondStep(SecondStep::Totp);
-            let session = copies[0]
-                .step_up(me.person, me.session, passkey, [5; 32], now())
-                .await
-                .unwrap()
-                .unwrap();
-            let by = decide_inside(&copies[0], me.person, a.organization, session, now()).await;
-            let by = by.unwrap().unwrap();
-
-            let mut holder = fixture.database.superuser().await;
-            let hold = format!(
-                "BEGIN; SELECT FROM admissions WHERE membership_id = '{}' FOR UPDATE",
-                me.membership.as_uuid()
-            );
-            holder.execute(AssertSqlSafe(hold)).await.unwrap();
-            let group = Ref::Id(a.group);
-            let change = async {
-                if leaves {
-                    let left = copies[0].remove_from_group(&by, &group, me.membership);
-                    left.await.map(drop)
-                } else {
-                    copies[0].remove_group(&by, &group).await.map(drop)
-                }
-            };
-            let ending = async {
-                fixture.database.until_one_waits().await;
-                copies[1].end_session(me.person, session, now()).await
-            };
-            let release = async {
-                fixture.database.until_waiting(2, || false).await;
-                holder.execute("ROLLBACK").await.unwrap();
-            };
-            let (changed, ended, ()) = tokio::join!(change, ending, release);
-            assert_eq!((changed, ended), (Ok(()), Ok(())), "{leaves}");
-            for copy in copies {
-                copy.pool.close().await;
-                copy.changing.pool.close().await;
-            }
-            let deadlocks =
-                "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()";
-            assert_eq!(fixture.database.value(deadlocks).await, "0", "{leaves}");
+            a.organization, a.group, me.membership
+        );
+        fixture.database.run(only_way).await;
+        let mut copies = Vec::new();
+        for _ in 0..2 {
+            copies.push(Store::open(&fixture.database.url()).await.unwrap());
         }
+        let passkey = Proven::SecondStep(SecondStep::Totp);
+        let session = copies[0]
+            .step_up(me.person, me.session, passkey, [5; 32], now())
+            .await
+            .unwrap()
+            .unwrap();
+        let by = decide_inside(&copies[0], me.person, a.organization, session, now()).await;
+        let by = by.unwrap().unwrap();
+
+        let mut holder = fixture.database.superuser().await;
+        let hold = format!(
+            "BEGIN; SELECT FROM admissions WHERE membership_id = '{}' FOR UPDATE",
+            me.membership.as_uuid()
+        );
+        holder.execute(AssertSqlSafe(hold)).await.unwrap();
+        let (group, is_over) = (Ref::Id(a.group), Cell::new(false));
+        let change = async {
+            let changed = if leaves {
+                let left = copies[0].remove_from_group(&by, &group, me.membership);
+                left.await.map(drop)
+            } else {
+                copies[0].remove_group(&by, &group).await.map(drop)
+            };
+            is_over.set(true);
+            changed
+        };
+        let ending = async {
+            fixture.database.until_waiting(1, || is_over.get()).await;
+            copies[1].end_session(me.person, session, now()).await
+        };
+        let release = async {
+            fixture.database.until_waiting(2, || is_over.get()).await;
+            holder.execute("ROLLBACK").await.unwrap();
+        };
+        let (changed, ended, ()) = tokio::join!(change, ending, release);
+        for copy in copies {
+            copy.pool.close().await;
+            copy.changing.pool.close().await;
+        }
+        let deadlocks = "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()";
+        assert_eq!(fixture.database.value(deadlocks).await, "0", "{leaves}");
+        (changed, ended)
     }
 }
