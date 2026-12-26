@@ -268,12 +268,10 @@ impl<S: Storage, P: Pages> App<S, P> {
             Decision::Choose(choices) => choices.iter().map(|choice| choice.place).collect(),
             Decision::Refused(refused) => refused.places.clone(),
         };
-        let mut places = places.into_iter().map(|place| place.organization);
-        let through = match (places.len(), places.next()) {
-            (1, Some(only)) => only,
-            (_, first) if first == Some(app.owner) || places.any(|one| one == app.owner) => {
-                app.owner
-            }
+        let places: Vec<_> = places.iter().map(|place| place.organization).collect();
+        let through = match places[..] {
+            [only] => only,
+            _ if places.contains(&app.owner) => app.owner,
             _ => return None,
         };
         Some(CameAs { person, through })

@@ -1954,6 +1954,15 @@ async fn whoever_chose_an_organization_is_told_to_that_one() {
             set(&world, &right).await;
         }
     }
+    // Before they chose, the app's own is told.
+    let wrong = [("redirect_uri", "https://wiki.example.com/other")];
+    let page = world.browser.get(&world.wiki.asking(&wrong)).await;
+    let reference = reference_in(&page).unwrap();
+    let named = format!(
+        "SELECT string_agg(organization_id::text, ', ') FROM audit_log
+        WHERE reference = '{reference}' AND actor_id IS NOT NULL"
+    );
+    assert_eq!(world.server.database.value(named).await, own);
 }
 
 /// An app that has its two values the wrong way round sends its secret as the client_id.
@@ -2204,6 +2213,25 @@ async fn a_test_sign_in_finds_what_the_app_asks_for_wrongly() {
         }
         assert!(!page.body.contains("would be told of you"));
         assert_eq!(everything(&world.server).await, before);
+    }
+    // What it sent is beside what is right.
+    let registered = &world.wiki.redirect;
+    for (changes, beside) in [
+        (
+            ("redirect_uri", slash.as_str()),
+            format!(
+                "Sent</dt><dd><code>{slash}</code></dd><dt>Registered</dt><dd><code>{registered}</code>"
+            ),
+        ),
+        (
+            ("code_challenge_method", "plain"),
+            "Sent</dt><dd><code>plain</code></dd><dt>Right</dt><dd><code>S256</code>".to_owned(),
+        ),
+    ] {
+        let sent = world.wiki.asking(&[changes]);
+        let link = world.try_link(&format!("--sent '{ISSUER}{sent}'"));
+        let page = world.tries(&mut browser, &link).await;
+        assert!(page.body.contains(&beside), "{beside}: {}", page.body);
     }
     // Sent twice, which is wrong with each of them, also for someone who has to sign in first.
     for twice in [
