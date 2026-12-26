@@ -2101,6 +2101,44 @@ async fn everyone_is_told_who_they_are_and_what_they_may_do() {
     let person = api.fixture.shared.as_uuid().to_string();
     assert!(!shared.to_string().contains(&person));
 
+    // Whether an address is theirs is asked of the one that each organization shows, as apps are told it.
+    assert_eq!(
+        agent["organizations"][0]["address_is_verified"],
+        Value::Null
+    );
+    let console = api.console(api.fixture.shared).await;
+    let verified = async || {
+        let places = me(&console).await["organizations"].clone();
+        [0, 1].map(|n| places[n]["address_is_verified"].as_bool().unwrap())
+    };
+    let shows = async |side: &Side, address: &str| {
+        let sql = format!(
+            "UPDATE memberships SET address = '{address}' WHERE id = '{}'",
+            side.shared.membership
+        );
+        api.fixture.database.run(sql).await;
+    };
+    let known = format!(
+        "DELETE FROM person_emails WHERE person_id = '{person}';
+        INSERT INTO person_emails (id, person_id, address, verified_at) VALUES
+            (gen_random_uuid(), '{person}', 'Mine@example.com', now()),
+            (gen_random_uuid(), '{person}', 'typed@example.com', NULL)"
+    );
+    api.fixture.database.run(known).await;
+    shows(a, "mine@example.com").await;
+    shows(b, "typed@example.com").await;
+    assert_eq!(verified().await, [true, false]);
+    // One that is verified for somebody else.
+    let theirs = format!(
+        "INSERT INTO person_emails (id, person_id, address, verified_at) VALUES
+            (gen_random_uuid(), '{}', 'theirs@example.com', now())",
+        a.admin.person.as_uuid()
+    );
+    api.fixture.database.run(theirs).await;
+    shows(a, "theirs@example.com").await;
+    shows(b, "mine@example.com").await;
+    assert_eq!(verified().await, [false, true]);
+
     // An organization that asks for more than they have proven.
     let rules = "UPDATE organizations SET rules = '{\"methods\": [\"outside_login\"]}' WHERE name = 'org-a'";
     api.fixture.database.run(rules).await;
@@ -2108,6 +2146,7 @@ async fn everyone_is_told_who_they_are_and_what_they_may_do() {
     let held = me(&console).await["organizations"][0].clone();
     let refused = api.get(APPS, &console).await;
     assert_eq!(held["role"], Value::Null, "{held}");
+    assert_eq!(held["address_is_verified"], Value::Null);
     assert_eq!(held["notes"][0]["code"], refused.problem());
     assert_eq!(refused.status, 403);
 }

@@ -5,12 +5,13 @@
 //! All of it is asked inside the walls of the organization that wants to know. A sign-in of somebody
 //! else's is not left out here, it is not seen.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use hallkeep_core::{
-    Acting, App, AppFound, AppId, AppState, AskedAt, Attempted, EndedBy, Event, Explains, Failure,
-    Fetched, Member, MembershipId, Mention, Named, OrganizationId, Proven, Reason, Ref,
-    RequestFault, SignInFound, SignInStep, Thing, Works,
+    Acting, AgainstTheApp, App, AppFound, AppId, AppSignIns, AppStanding, AppState, AskedAt,
+    Attempted, EndedBy, Event, Explains, Failure, Fetched, Member, MembershipId, Mention, Named,
+    NotKnown, OrganizationId, Proven, Reason, Ref, RequestFault, SignInFound, SignInStep, Thing,
+    Works,
 };
 use serde_json::Value;
 use sqlx::Row;
@@ -20,6 +21,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::error::{Error, Result};
+use crate::oidc::SET_AT;
 use crate::scope::{InOrganization, System, Tx};
 
 /// The kinds of entry that tell of somebody on the way to an app.
@@ -32,6 +34,15 @@ const LOOKED_AT: u32 = 1000;
 /// How many sign-ins to an app are looked through at most for the last that it came for. It is nearly
 /// always the first of them.
 const LOOKED_THROUGH: u32 = 10_000;
+
+/// How many of those are looked at first, for each app.
+const A_FEW: u32 = 5;
+
+/// How many of the last tries of each app are looked at.
+const LAST_TRIES: u32 = 30;
+
+/// So many sign-ins, one after the other, that nothing came of are more than closed tabs.
+const IN_A_ROW: u32 = 3;
 
 /// Whether an app came for a sign-in `s` with its code `c`. A sign-in without a code was fetched, since
 /// one that was not keeps its code. Once it has ended that is not known: its end uses the code up too.
@@ -110,6 +121,228 @@ impl Explains for Store {
         })
         .await
     }
+
+    async fn app_standings(
+        &self,
+        by: &Acting,
+        apps: &[AppId],
+        now: OffsetDateTime,
+    ) -> Result<HashMap<AppId, AppSignIns>> {
+        self.read_one_moment(by, |tx| tx.app_standings(apps, now))
+            .await
+    }
+}
+
+/// Something that was tried at an app.
+#[derive(Clone, sqlx::FromRow)]
+struct Tried {
+    app: Uuid,
+    at: OffsetDateTime,
+    reference: Option<String>,
+    sign_in: Option<Uuid>,
+    kind: String,
+    /// The fault, by its code.
+    why: Option<String>,
+}
+
+impl Tried {
+    /// Whether the app was sent a code. Otherwise it is something that went wrong.
+    fn was_let_in(&self) -> bool {
+        self.kind == "app_opened"
+    }
+
+    /// What it says against the app. What came without somebody's code can be a stranger's.
+    fn against_the_app(&self) -> AgainstTheApp {
+        let why = self.why.as_deref().filter(|_| self.sign_in.is_some());
+        let why = RequestFault::ALL
+            .into_iter()
+            .find(|one| Some(one.code()) == why);
+        why.map_or(AgainstTheApp::Nothing, RequestFault::against_the_app)
+    }
+}
+
+/// What is known of an app beside what was tried at it.
+#[derive(Clone, Copy, Debug)]
+struct Known {
+    /// When it was last set in another way, and whether that was after it was added.
+    set_at: OffsetDateTime,
+    was_changed: bool,
+    /// How far back what was tried at it can be read.
+    seen_since: OffsetDateTime,
+    ever_worked: bool,
+    /// The first time since it last worked that it failed with somebody's code.
+    went_wrong_at: Option<OffsetDateTime>,
+    /// When it last got somebody of the organization in since it was set so, and of another one.
+    own: Option<OffsetDateTime>,
+    others: Option<OffsetDateTime>,
+}
+
+impl Known {
+    fn worked_at(&self) -> Option<OffsetDateTime> {
+        self.own.max(self.others)
+    }
+
+    /// Since when it fails with the codes that it brings.
+    fn fails_since(&self) -> Option<OffsetDateTime> {
+        let since = self.went_wrong_at.filter(|at| *at > self.set_at)?;
+        self.worked_at()
+            .is_none_or(|worked| worked < since)
+            .then_some(since)
+    }
+
+    /// Whether it gets people in, however many did not come back to it: whoever has a page can send
+    /// somebody who is signed in to the app's own address, as often as they like.
+    fn works(&self) -> Option<Works> {
+        if self.fails_since().is_some() {
+            return None;
+        }
+        let own = self.own.map(Works::At);
+        own.or(self.others.map(|_| Works::ForOthers))
+    }
+
+    /// So many of the last sign-ins that nothing came of that it is not known any more whether it works.
+    /// `tries` are the newest, the newest first.
+    fn lost_in_a_row(&self, tries: &[Tried], fetched: &HashMap<Uuid, Fetched>) -> Option<NotKnown> {
+        let after = self.worked_at().unwrap_or(self.set_at).max(self.set_at);
+        let mut lost = HashSet::new();
+        let mut since = None;
+        for one in tries.iter().take_while(|one| one.at > after) {
+            let Some(sign_in) = one.sign_in else {
+                continue;
+            };
+            let is_lost = match (one.was_let_in(), fetched.get(&sign_in)) {
+                (true, Some(Fetched::Never)) => true,
+                (true, Some(Fetched::NotYet)) => false,
+                // One that was fetched and then sent again was found at its fault.
+                (true, _) if lost.contains(&sign_in) => true,
+                (true, _) => break,
+                (false, _) => one.against_the_app() == AgainstTheApp::InARow,
+            };
+            if is_lost {
+                lost.insert(sign_in);
+                since = Some(one.at);
+            }
+        }
+        let times = u32::try_from(lost.len()).ok()?;
+        since
+            .filter(|_| times >= IN_A_ROW)
+            .map(|since| NotKnown::Unfinished { times, since })
+    }
+
+    /// Why nothing is known of an app that neither works nor failed.
+    fn not_known(&self, tries: &[Tried], fetched: &HashMap<Uuid, Fetched>) -> Option<NotKnown> {
+        let since_set = || tries.iter().take_while(|one| one.at > self.set_at);
+        let let_in = || {
+            let let_in = since_set().filter(|one| one.was_let_in());
+            let_in.map(|one| one.sign_in.and_then(|sign_in| fetched.get(&sign_in)))
+        };
+        let came_to_nothing =
+            |one: Option<&Fetched>| matches!(one, Some(Fetched::Never | Fetched::NotYet));
+        // Of what is not seen it cannot be said that nobody signed in.
+        let is_all_seen =
+            self.set_at >= self.seen_since && since_set().count() < LAST_TRIES as usize;
+        if !let_in().all(came_to_nothing) {
+            Some(NotKnown::LongAgo)
+        } else if self.was_changed && is_all_seen {
+            Some(NotKnown::Changed { at: self.set_at })
+        } else if let_in().any(|one| one == Some(&Fetched::NotYet)) {
+            None
+        } else {
+            Some(NotKnown::LongAgo)
+        }
+    }
+
+    /// Whether somebody was let in and something is still wrong with it, for an app that never worked.
+    fn went_wrong(one: &Tried, fetched: &HashMap<Uuid, Fetched>) -> bool {
+        let fetched = one.sign_in.and_then(|sign_in| fetched.get(&sign_in));
+        !one.was_let_in() || fetched == Some(&Fetched::Never)
+    }
+
+    fn sign_ins(&self, tries: &[Tried], fetched: &HashMap<Uuid, Fetched>) -> AppSignIns {
+        let is_since = |one: &&Tried| one.at > self.set_at;
+        let ever_worked = self.ever_worked || self.worked_at().is_some();
+        if !ever_worked {
+            let since = tries.iter().take_while(is_since);
+            let wrong: Vec<_> = since.filter(|one| Self::went_wrong(one, fetched)).collect();
+            let standing = match wrong.last() {
+                Some(first) => AppStanding::Stopped { since: first.at },
+                None if tries.is_empty() => AppStanding::NeverTried,
+                None => AppStanding::NotKnown(self.not_known(tries, fetched)),
+            };
+            return AppSignIns {
+                standing,
+                ever_worked,
+                reference: wrong.first().and_then(|last| last.reference.clone()),
+            };
+        }
+        let gone_wrong = match self.fails_since() {
+            Some(since) => Some((AppStanding::Stopped { since }, AgainstTheApp::AtOnce)),
+            // Somebody else can be behind that, as with `works`, so it does not say that the app stopped.
+            None => self
+                .lost_in_a_row(tries, fetched)
+                .map(|why| (AppStanding::NotKnown(Some(why)), AgainstTheApp::InARow)),
+        };
+        if let Some((standing, with)) = gone_wrong {
+            let mut since_set = tries.iter().take_while(is_since);
+            let last = since_set.find(|one| one.against_the_app() == with);
+            return AppSignIns {
+                standing,
+                ever_worked,
+                reference: last.and_then(|last| last.reference.clone()),
+            };
+        }
+        let not_known = || AppStanding::NotKnown(self.not_known(tries, fetched));
+        let standing = self.works().map_or_else(not_known, AppStanding::Works);
+        // Of others it is not said when they were there, so neither what came after it.
+        let let_in = tries.iter().find(|one| one.was_let_in()).map(|one| one.at);
+        let after = match standing {
+            AppStanding::NotKnown(_) => let_in,
+            _ => self.own,
+        };
+        let after = after.map_or(self.set_at, |after| after.max(self.set_at));
+        let mut later = tries.iter().take_while(|one| one.at > after);
+        // One that came with a code is from before somebody got in again, or the app would have stopped.
+        let last =
+            later.find(|one| one.why.is_some() && one.against_the_app() != AgainstTheApp::AtOnce);
+        AppSignIns {
+            standing,
+            ever_worked,
+            reference: last.and_then(|last| last.reference.clone()),
+        }
+    }
+}
+
+/// Its id, and then as in [`Known`].
+type AboutAnApp = (
+    Uuid,
+    OffsetDateTime,
+    bool,
+    OffsetDateTime,
+    bool,
+    Option<OffsetDateTime>,
+);
+
+/// The faults with which an app does not get the tokens of a code.
+fn faults_with_a_code() -> Vec<&'static str> {
+    let faults = RequestFault::ALL.into_iter();
+    let faults = faults.filter(|why| why.step(Some(AskedAt::Token)) == SignInStep::Fetched);
+    faults.map(RequestFault::code).collect()
+}
+
+/// Whether the organization $1 has one of the faults $2 in its log about a sign-in `o.sid`. Of what is
+/// about one of them the oldest is looked at: that comes with its code, and an app can go on asking for
+/// ever after.
+fn was_faulty() -> String {
+    format!(
+        "EXISTS (
+            SELECT FROM (SELECT entry_id FROM audit_log_about
+                WHERE organization_id = $1 AND about = o.sid
+                ORDER BY at, entry_id LIMIT {LOOKED_AT}) r
+            CROSS JOIN LATERAL (SELECT * FROM audit_log WHERE id = r.entry_id OFFSET 0) l
+            WHERE l.organization_id = $1 AND l.kind = 'app_request_refused'
+                AND l.details ->> 'why' = ANY ($2)
+            OFFSET 0)"
+    )
 }
 
 /// An entry of the log, read back.
@@ -185,8 +418,6 @@ struct CameFor {
     /// What the app knows it by.
     sid: Uuid,
     at: OffsetDateTime,
-    /// Through which they came.
-    organization: Uuid,
 }
 
 impl<S> Tx<S> {
@@ -196,7 +427,7 @@ impl<S> Tx<S> {
         // One after the other, so that this ends when there are enough. Without `OFFSET 0` all of them
         // can be joined with whole tables.
         let sql = format!(
-            "SELECT s.sid, coalesce(c.used_at, s.created_at) AS at, s.organization_id AS organization
+            "SELECT s.sid, coalesce(c.used_at, s.created_at) AS at
             FROM ({among}) o
             CROSS JOIN LATERAL (SELECT * FROM app_sessions WHERE id = o.id OFFSET 0) s
             LEFT JOIN LATERAL (
@@ -358,49 +589,246 @@ impl Tx<InOrganization> {
         self.last_about(app, of_nobody).await
     }
 
-    /// When one of the organization's own apps last came for tokens and got them, as it is set now: what
-    /// it was set to before says nothing of whether it would get them again. Somebody of any
-    /// organization that it is open to can have been the one, and no more of them than that comes out of
-    /// here. When there was one of the organization's own, it is their time that is told, also if somebody
-    /// else came later: that they did would otherwise show in the moment that they do.
+    /// When one of the organization's own apps last came for tokens and got them, as it is set now.
     async fn works(self, app: &AppFound) -> Result<(Self, Option<Works>)> {
         if !matches!(app.state, AppState::Own(_)) {
             return Ok((self, None));
         }
         let app = app.name.id;
+        let (tx, known) = self.known_of(&[app]).await?;
+        Ok((tx, known.get(&app).and_then(Known::works)))
+    }
+
+    /// Those of these apps that are the organization's own. What an app was set to before says nothing of
+    /// whether it would get tokens again. Somebody of any organization that it is open to can have been
+    /// the one who got in, and no more of them than that comes out of here. When there was one of the
+    /// organization's own, it is their time that is told, also if somebody else came later: that they did
+    /// would otherwise show in the moment that they do.
+    async fn known_of(mut self, apps: &[AppId]) -> Result<(Self, HashMap<AppId, Known>)> {
+        let sql = format!(
+            "SELECT a.id, {SET_AT}, {SET_AT} > a.created_at,
+                now() - o.audit_retention_days * interval '1 day', w.app_id IS NOT NULL,
+                w.went_wrong_at
+            FROM apps a JOIN organizations o ON o.id = a.organization_id LEFT JOIN apps_that_worked w
+                ON w.organization_id = a.organization_id AND w.app_id = a.id
+            WHERE a.organization_id = $1 AND a.id = ANY ($2)"
+        );
+        let ids: Vec<_> = apps.iter().map(|app| app.as_uuid()).collect();
+        let own: Vec<AboutAnApp> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(self.organization())
+            .bind(ids)
+            .fetch_all(self.connection())
+            .await?;
+        let own = own.into_iter().map(
+            |(app, set_at, was_changed, seen_since, ever_worked, went_wrong_at)| {
+                let known = Known {
+                    set_at,
+                    was_changed,
+                    seen_since,
+                    ever_worked,
+                    went_wrong_at,
+                    own: None,
+                    others: None,
+                };
+                (AppId::from_uuid(app), known)
+            },
+        );
+        let mut known: HashMap<_, _> = own.collect();
+        let all: Vec<_> = known.iter().map(|(app, one)| (*app, one.set_at)).collect();
+        let (tx, came) = self.last_came(&all, true).await?;
+        for (app, at) in came {
+            known.entry(app).and_modify(|one| one.own = Some(at));
+        }
+        let of_others: Vec<_> = known
+            .iter()
+            .filter(|(_, one)| one.works().is_none())
+            .map(|(app, one)| (*app, one.set_at))
+            .collect();
+        let (tx, came) = tx.last_came(&of_others, false).await?;
+        for (app, at) in came {
+            known.entry(app).and_modify(|one| one.others = Some(at));
+        }
+        Ok((tx, known))
+    }
+
+    /// When each of these apps last came for the tokens of a sign-in and got them, since it was last
+    /// changed. `own` is whether it is about those who came through this organization, or through others.
+    async fn last_came(
+        self,
+        apps: &[(AppId, OffsetDateTime)],
+        own: bool,
+    ) -> Result<(Self, HashMap<AppId, OffsetDateTime>)> {
         // A used code tells it, and goes an hour or more after it was given. Those for which nobody came
         // go no sooner, with their sign-in. So the sign-ins from before that which nobody ended are looked
         // for as well, and what somebody opens and never fetches hides nothing.
-        let by_code = format!(
+        let each = |among: &str| {
+            format!(
+                "(SELECT s.sid, t.at FROM ({among} LIMIT {LOOKED_THROUGH}) o
+                CROSS JOIN LATERAL (SELECT * FROM app_sessions WHERE id = o.id OFFSET 0) s
+                LEFT JOIN LATERAL (
+                    SELECT * FROM auth_codes WHERE app_session_id = o.id OFFSET 0) c ON true
+                CROSS JOIN LATERAL (SELECT coalesce(c.used_at, s.created_at) AS at) t
+                WHERE {WAS_FETCHED} AND (s.organization_id = $3) = $4
+                    AND t.at > a.changed
+                ORDER BY o.newest DESC LIMIT $5)"
+            )
+        };
+        let by_code = each(
             "SELECT app_session_id AS id, used_at AS newest FROM auth_codes
-            WHERE app_id = $1 AND used_at IS NOT NULL
-            ORDER BY used_at DESC LIMIT {LOOKED_THROUGH}"
+            WHERE app_id = a.app AND used_at IS NOT NULL
+                AND used_at > a.changed
+            ORDER BY used_at DESC",
         );
-        let by_sign_in = format!(
+        let by_sign_in = each(
             "SELECT id, created_at AS newest FROM app_sessions
-            WHERE app_id = $1 AND ended_at IS NULL AND created_at < now() - interval '1 hour'
-            ORDER BY created_at DESC LIMIT {LOOKED_THROUGH}"
+            WHERE app_id = a.app AND ended_at IS NULL AND created_at < now() - interval '1 hour'
+                AND created_at > a.changed - interval '1 hour'
+            ORDER BY created_at DESC",
+        );
+        let sql = format!(
+            "SELECT a.app, f.sid, f.at FROM unnest($1::uuid[], $2::timestamptz[]) a (app, changed)
+            CROSS JOIN LATERAL (
+                SELECT * FROM ({by_code} UNION ALL {by_sign_in}) b ORDER BY at DESC LIMIT $5) f"
         );
         let organization = OrganizationId::from_uuid(self.organization());
-        let mut everywhere = self.enter(System::FindToken).await?;
-        let mut came = everywhere.came_for(&by_code, app.as_uuid()).await?;
-        came.extend(everywhere.came_for(&by_sign_in, app.as_uuid()).await?);
-        let mut tx = everywhere.in_organization(organization).await?;
-        came.sort_by_key(|one| std::cmp::Reverse(one.at));
-        let (own, of_others): (Vec<_>, Vec<_>) = came
-            .into_iter()
-            .partition(|one| one.organization == organization.as_uuid());
-        // What was wrong with a request of the app is in this log, whoever it was about.
-        let mut own = tx.first_without_fault(own).await?;
-        let mut of_others = tx.first_without_fault(of_others).await?;
-        for kind in ["app_changed", "app_secret_made"] {
-            if let Some(changed) = tx.last_entry("l.kind = $2", kind, Some(app)).await? {
-                own = own.filter(|at| *at > changed.at);
-                of_others = of_others.filter(|at| *at > changed.at);
+        let mut found = HashMap::new();
+        let mut left = apps.to_vec();
+        let mut tx = self;
+        // It is nearly always the first of them. Only where all of those went wrong are more looked at.
+        for most in [A_FEW, LOOKED_AT] {
+            if left.is_empty() {
+                break;
             }
+            let (ids, changed): (Vec<_>, Vec<_>) =
+                left.iter().map(|(app, at)| (app.as_uuid(), *at)).unzip();
+            let mut everywhere = tx.enter(System::FindToken).await?;
+            let came: Vec<(Uuid, Uuid, OffsetDateTime)> =
+                sqlx::query_as(sqlx::AssertSqlSafe(sql.clone()))
+                    .bind(ids)
+                    .bind(changed)
+                    .bind(organization.as_uuid())
+                    .bind(own)
+                    .bind(i64::from(most))
+                    .fetch_all(everywhere.connection())
+                    .await?;
+            tx = everywhere.in_organization(organization).await?;
+            // What was wrong with a request of the app is in this log, whoever it was about.
+            let faulty = tx.faulty(came.iter().map(|(_, sid, _)| *sid)).await?;
+            left.retain(|(app, _)| {
+                let of_it = || came.iter().filter(|(of, ..)| *of == app.as_uuid());
+                let good = of_it().filter(|(_, sid, _)| !faulty.contains(sid));
+                match good.map(|(_, _, at)| *at).max() {
+                    Some(at) => {
+                        found.insert(*app, at);
+                        false
+                    }
+                    None => of_it().count() >= most as usize,
+                }
+            });
         }
-        let works = own.map(Works::At);
-        Ok((tx, works.or(of_others.map(|_| Works::ForOthers))))
+        Ok((tx, found))
+    }
+
+    /// Those of these sign-ins whose tokens the app did not get, since something was wrong with its code.
+    async fn faulty(&mut self, sids: impl Iterator<Item = Uuid>) -> Result<HashSet<Uuid>> {
+        let sql = format!(
+            "SELECT o.sid FROM unnest($3::uuid[]) o (sid) WHERE {}",
+            was_faulty()
+        );
+        let faulty: Vec<Uuid> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+            .bind(self.organization())
+            .bind(faults_with_a_code())
+            .bind(sids.collect::<Vec<_>>())
+            .fetch_all(self.connection())
+            .await?;
+        Ok(faulty.into_iter().collect())
+    }
+
+    /// The newest of what was tried at each of these apps, the newest first.
+    async fn last_tries(&mut self, apps: &[AppId]) -> Result<HashMap<AppId, Vec<Tried>>> {
+        let sql = format!(
+            "SELECT a.app, l.at, l.reference, l.sign_in, l.kind, l.why
+            FROM unnest($2::uuid[]) WITH ORDINALITY a (app, n)
+            CROSS JOIN LATERAL (
+                SELECT l.at, l.reference, l.id, (l.details ->> 'sign_in')::uuid AS sign_in, l.kind,
+                    CASE l.kind WHEN 'app_request_refused' THEN l.details ->> 'why' END AS why
+                FROM (SELECT at, entry_id FROM audit_log_about
+                    WHERE organization_id = $1 AND about = a.app
+                    ORDER BY at DESC, entry_id DESC LIMIT {LOOKED_AT}) o
+                CROSS JOIN LATERAL (SELECT * FROM audit_log WHERE id = o.entry_id OFFSET 0) l
+                WHERE l.organization_id = $1 AND (l.kind IN ('app_opened', 'app_refused')
+                    OR l.kind = 'app_request_refused'
+                        AND l.details ->> 'asked_at' IN ('sign_in', 'token'))
+                ORDER BY o.at DESC, o.entry_id DESC LIMIT {LAST_TRIES}) l
+            ORDER BY a.n, l.at DESC, l.id DESC"
+        );
+        let ids: Vec<_> = apps.iter().map(|app| app.as_uuid()).collect();
+        let rows: Vec<Tried> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(self.organization())
+            .bind(ids)
+            .fetch_all(self.connection())
+            .await?;
+        let mut tries: HashMap<_, Vec<_>> = HashMap::new();
+        for one in rows {
+            tries
+                .entry(AppId::from_uuid(one.app))
+                .or_default()
+                .push(one);
+        }
+        Ok(tries)
+    }
+
+    async fn app_standings(
+        self,
+        apps: &[AppId],
+        now: OffsetDateTime,
+    ) -> Result<(Self, HashMap<AppId, AppSignIns>)> {
+        let (mut tx, mut known) = self.known_of(apps).await?;
+        let own: Vec<_> = known.keys().copied().collect();
+        let tries = tx.last_tries(&own).await?;
+        let let_in = tries.values().flatten().filter(|one| one.was_let_in());
+        let let_in: Vec<_> = let_in
+            .filter_map(|one| Some((one.sign_in?, one.at)))
+            .collect();
+        let fetched = tx.fetched(&let_in, now).await?;
+        let of = |app: &AppId| tries.get(app).map_or(&[][..], Vec::as_slice);
+        // Where nobody of the organization got back, somebody of another one may have.
+        let lost = known
+            .iter()
+            .filter(|(app, one)| one.lost_in_a_row(of(app), &fetched).is_some());
+        let lost: Vec<_> = lost.map(|(app, one)| (*app, one.set_at)).collect();
+        let (mut tx, came) = tx.last_came(&lost, false).await?;
+        for (app, at) in came {
+            known.entry(app).and_modify(|one| one.others = Some(at));
+        }
+        let quiet = known.iter().filter(|(_, one)| one.works().is_none());
+        let quiet: Vec<_> = quiet.map(|(app, _)| *app).collect();
+        for (app, at) in tx.seen_since(&quiet).await? {
+            let further = |one: &mut Known| one.seen_since = one.seen_since.max(at);
+            known.entry(app).and_modify(further);
+        }
+        let sign_ins = known
+            .iter()
+            .map(|(app, one)| (*app, one.sign_ins(of(app), &fetched)));
+        Ok((tx, sign_ins.collect()))
+    }
+
+    /// Of those of these apps about which there is more in the log than is looked at, how far back that is.
+    async fn seen_since(&mut self, apps: &[AppId]) -> Result<Vec<(AppId, OffsetDateTime)>> {
+        let sql = format!(
+            "SELECT a.app, l.at FROM unnest($2::uuid[]) a (app)
+            CROSS JOIN LATERAL (
+                SELECT at FROM audit_log_about WHERE organization_id = $1 AND about = a.app
+                ORDER BY at DESC, entry_id DESC OFFSET {LOOKED_AT} - 1 LIMIT 1) l"
+        );
+        let apps: Vec<_> = apps.iter().map(|app| app.as_uuid()).collect();
+        let seen: Vec<(Uuid, OffsetDateTime)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(self.organization())
+            .bind(apps)
+            .fetch_all(self.connection())
+            .await?;
+        let seen = seen.into_iter();
+        Ok(seen.map(|(app, at)| (AppId::from_uuid(app), at)).collect())
     }
 
     /// When an app last came for the tokens of a sign-in of this person to it and got them.
@@ -420,29 +848,19 @@ impl Tx<InOrganization> {
     /// The first of these sign-ins that the app got its tokens for. A code that was used and then found
     /// to be wrong in another way ended the sign-in, and is in the log.
     async fn first_without_fault(&mut self, among: Vec<CameFor>) -> Result<Option<OffsetDateTime>> {
-        let faults = RequestFault::ALL.into_iter();
-        let faults = faults.filter(|why| why.step(Some(AskedAt::Token)) == SignInStep::Fetched);
-        let faults: Vec<_> = faults.map(RequestFault::code).collect();
-        // One after the other, so that this ends at the first that fits. Of what is about one of them the
-        // oldest is looked at: that comes with its code, and an app can go on asking for ever after.
+        // One after the other, so that this ends at the first that fits.
         let sql = format!(
-            "SELECT o.at FROM unnest($2::uuid[], $3::timestamptz[]) WITH ORDINALITY o (sid, at, n)
-            WHERE NOT EXISTS (
-                SELECT FROM (SELECT entry_id FROM audit_log_about
-                    WHERE organization_id = $1 AND about = o.sid
-                    ORDER BY at, entry_id LIMIT {LOOKED_AT}) r
-                CROSS JOIN LATERAL (SELECT * FROM audit_log WHERE id = r.entry_id OFFSET 0) l
-                WHERE l.organization_id = $1 AND l.kind = 'app_request_refused'
-                    AND l.details ->> 'why' = ANY($4)
-                OFFSET 0)
-            ORDER BY o.n LIMIT 1"
+            "SELECT o.at FROM unnest($3::uuid[], $4::timestamptz[]) WITH ORDINALITY o (sid, at, n)
+            WHERE NOT {}
+            ORDER BY o.n LIMIT 1",
+            was_faulty()
         );
         let (sids, at): (Vec<_>, Vec<_>) = among.iter().map(|one| (one.sid, one.at)).unzip();
         let first = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
             .bind(self.organization())
+            .bind(faults_with_a_code())
             .bind(sids)
             .bind(at)
-            .bind(faults)
             .fetch_optional(self.connection())
             .await?;
         Ok(first)
@@ -456,8 +874,11 @@ impl Tx<InOrganization> {
             _ => None,
         };
         let fetched = match (sign_in, &opened) {
-            (Some(sign_in), Some((at, _))) => self.fetched(sign_in, *at, now).await?,
-            _ => Fetched::NotKnown,
+            (Some(sign_in), Some((at, _))) => {
+                let mut fetched = self.fetched(&[(sign_in, *at)], now).await?;
+                fetched.remove(&sign_in)
+            }
+            _ => None,
         };
         let was_over = matches!(
             entry.event,
@@ -478,7 +899,7 @@ impl Tx<InOrganization> {
             reference: entry.reference,
             event: entry.event,
             opened,
-            fetched,
+            fetched: fetched.unwrap_or(Fetched::NotKnown),
             ended,
         })
     }
@@ -574,32 +995,46 @@ impl Tx<InOrganization> {
         }))
     }
 
+    /// Whether the app came for each of these sign-ins, which began then.
     async fn fetched(
         &mut self,
-        sign_in: Uuid,
-        opened_at: OffsetDateTime,
+        sign_ins: &[(Uuid, OffsetDateTime)],
         now: OffsetDateTime,
-    ) -> Result<Fetched> {
+    ) -> Result<HashMap<Uuid, Fetched>> {
         let sql = format!(
-            "SELECT {WAS_FETCHED}, coalesce(c.used_at IS NULL AND c.expires_at > $3, false),
+            "SELECT s.sid, {WAS_FETCHED}, coalesce(c.used_at IS NULL AND c.expires_at > $3, false),
                 c.hash IS NULL
             FROM app_sessions s LEFT JOIN auth_codes c ON c.app_session_id = s.id
-            WHERE s.organization_id = $1 AND s.sid = $2"
+            WHERE s.organization_id = $1 AND s.sid = ANY ($2)"
         );
-        let row: Option<(bool, bool, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        let sids: Vec<_> = sign_ins.iter().map(|(sid, _)| *sid).collect();
+        let rows: Vec<(Uuid, bool, bool, bool)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(self.organization())
-            .bind(sign_in)
+            .bind(sids)
             .bind(now)
-            .fetch_optional(self.connection())
+            .fetch_all(self.connection())
             .await?;
-        Ok(match row {
-            Some((true, _, _)) => Fetched::Yes,
-            Some((_, true, _)) => Fetched::NotYet,
-            Some((_, _, true)) => Fetched::NotKnown,
-            Some(_) => Fetched::Never,
-            None if now - opened_at < GONE_UNFETCHED => Fetched::Never,
-            None => Fetched::NotKnown,
-        })
+        let there: HashMap<_, _> = rows
+            .into_iter()
+            .map(|(sid, fetched, not_yet, has_no_code)| {
+                let fetched = match (fetched, not_yet, has_no_code) {
+                    (true, _, _) => Fetched::Yes,
+                    (_, true, _) => Fetched::NotYet,
+                    (_, _, true) => Fetched::NotKnown,
+                    _ => Fetched::Never,
+                };
+                (sid, fetched)
+            })
+            .collect();
+        let of = |(sid, opened_at): &(Uuid, OffsetDateTime)| {
+            let fetched = match there.get(sid) {
+                Some(fetched) => *fetched,
+                None if now - *opened_at < GONE_UNFETCHED => Fetched::Never,
+                None => Fetched::NotKnown,
+            };
+            (*sid, fetched)
+        };
+        Ok(sign_ins.iter().map(of).collect())
     }
 }
 
@@ -961,12 +1396,10 @@ mod tests {
         let start = OffsetDateTime::from_unix_timestamp(1_900_000_000).unwrap();
         let first = async |sids: &[Uuid]| {
             let sids = sids.iter().zip(1..);
-            let organization = a.organization.as_uuid();
             let among: Vec<_> = sids
                 .map(|(sid, n)| CameFor {
                     sid: *sid,
                     at: start - Duration::hours(n),
-                    organization,
                 })
                 .collect();
             let found = fixture.store.in_organization(a.organization, |mut tx| {
@@ -999,6 +1432,10 @@ mod tests {
                 "SET session_replication_role = replica;
                 INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
                 VALUES ('{own}', '{app}', '{other}');
+                UPDATE app_organizations SET created_at = '2026-01-01' WHERE app_id = '{app}';
+                UPDATE oidc_connections SET set_at = '2026-01-01' WHERE app_id = '{app}';
+                UPDATE front_checks SET set_at = '2026-01-01' WHERE app_id = '{app}';
+                UPDATE apps SET set_at = '2026-01-01' WHERE id = '{app}';
                 DELETE FROM auth_codes WHERE app_id = '{app}';
                 UPDATE app_sessions SET ended_at = now() WHERE app_id = '{app}'"
             ))
@@ -1038,23 +1475,656 @@ mod tests {
         assert_eq!(works(b).await, None);
 
         // Whether it was set in another way since is looked at by the time itself.
-        let changed = async |at: OffsetDateTime| {
+        let set = async |at: OffsetDateTime| {
             let sql = format!(
-                r#"INSERT INTO audit_log (id, organization_id, actor, kind, details, at)
-                VALUES (gen_random_uuid(), '{own}', 'person', 'app_changed',
-                    '{{"app": {{"id": "{app}", "name": "wiki", "title": "Wiki"}}, "changes": []}}',
-                    to_timestamp({}))"#,
+                "SET session_replication_role = replica;
+                UPDATE apps SET set_at = to_timestamp({}) WHERE id = '{app}'",
                 at.unix_timestamp()
             );
             fixture.database.run(sql).await;
         };
-        changed(ago(75)).await;
+        set(ago(75)).await;
         assert_eq!(works(a).await, Some(Works::At(ago(70))));
         // In the same moment it is not known which was first, so it does not count.
-        changed(ago(70)).await;
+        set(ago(70)).await;
         assert_eq!(works(a).await, Some(Works::ForOthers));
-        changed(ago(30)).await;
+        set(ago(30)).await;
         assert_eq!(works(a).await, None);
+    }
+
+    /// Only what signing in rests on, whoever changes it, and however much else is changed after that.
+    #[tokio::test]
+    async fn an_app_is_set_anew_by_what_signing_in_rests_on() {
+        let fixture = Fixture::create().await;
+        let (a, b, store) = (&fixture.a, &fixture.b, &fixture.store);
+        let (app, own) = (a.app, a.organization);
+        let set_at = async || {
+            let known = store.in_organization(own, |tx| async move {
+                let (tx, known) = tx.known_of(&[app]).await?;
+                Ok((tx, known[&app].set_at))
+            });
+            known.await.unwrap()
+        };
+        for (table, change, counts) in [
+            (
+                "apps",
+                "title = 'Handbook', launch_address = 'https://a.example.com/'",
+                false,
+            ),
+            ("apps", "version = version + 1, name = 'handbook'", false),
+            ("apps", "disabled_at = now()", true),
+            ("apps", "disabled_at = NULL", true),
+            (
+                "oidc_connections",
+                "logout_addresses = '{https://a.example.com/bye}'",
+                false,
+            ),
+            (
+                "oidc_connections",
+                "groups_in_id_token = NOT groups_in_id_token",
+                false,
+            ),
+            (
+                "oidc_connections",
+                "redirect_addresses = '{https://a.example.com/new}'",
+                true,
+            ),
+            (
+                "oidc_connections",
+                "redirect_addresses = '{https://a.example.com/new}'",
+                false,
+            ),
+            (
+                "oidc_connections",
+                "client_secret_hash = pg_catalog.sha256('another')",
+                true,
+            ),
+            (
+                "oidc_connections",
+                "pkce_required = NOT pkce_required",
+                true,
+            ),
+            ("front_checks", "host = 'other.example.com'", true),
+            (
+                "front_checks",
+                "proxy_key_hash = pg_catalog.sha256('another')",
+                true,
+            ),
+            ("front_checks", "proxy_networks = '{192.0.2.0/24}'", true),
+            (
+                "front_checks",
+                "refuse_sent_headers = NOT refuse_sent_headers",
+                true,
+            ),
+            ("front_checks", "host_since = now()", false),
+        ] {
+            let before = set_at().await;
+            let which = if table == "apps" { "id" } else { "app_id" };
+            let sql = format!("UPDATE {table} SET {change} WHERE {which} = '{app}'");
+            fixture.database.run(sql).await;
+            assert_eq!(set_at().await > before, counts, "{table}: {change}");
+        }
+        let before = set_at().await;
+        let opened = format!(
+            "INSERT INTO app_organizations (organization_id, app_id, served_organization_id, created_at)
+            VALUES ('{own}', '{app}', '{}', clock_timestamp())",
+            b.organization
+        );
+        fixture.database.run(opened).await;
+        let opened = set_at().await;
+        assert!(opened > before);
+        let of_another = format!(
+            "INSERT INTO audit_log (id, organization_id, actor, kind, details)
+            SELECT gen_random_uuid(), '{own}', 'person', 'app_changed', jsonb_build_object('app',
+                jsonb_build_object('id', gen_random_uuid(), 'name', 'x', 'title', 'X'))
+            FROM generate_series(1, {LOOKED_AT})"
+        );
+        fixture.database.run(of_another).await;
+        assert_eq!(set_at().await, opened);
+        // Without its front check too, also when it is whoever runs the installation who ends that.
+        let host = format!("SELECT host FROM front_checks WHERE app_id = '{app}'");
+        let host = fixture.database.value(host).await;
+        store
+            .free_host(&Acting::operator(own), &host, None)
+            .await
+            .unwrap();
+        assert!(set_at().await > opened);
+    }
+
+    /// The latest that counts says it, and what a stranger can send does not count.
+    #[test]
+    fn the_latest_that_counts_says_how_an_app_stands() {
+        let start = OffsetDateTime::from_unix_timestamp(1_900_000_000).unwrap();
+        // Minutes ago. Each sign-in is named by the minute at which it began.
+        let at = |n: u32| start - Duration::minutes(i64::from(n));
+        let named = |n: u32| Uuid::from_u128(u128::from(n));
+        let entry = |n, sign_in: Option<u32>, kind: &str, why: Option<RequestFault>| Tried {
+            app: Uuid::nil(),
+            at: at(n),
+            reference: (kind != "app_opened").then(|| format!("R{n}")),
+            sign_in: sign_in.map(named),
+            kind: kind.to_owned(),
+            why: why.map(|why| why.code().to_owned()),
+        };
+        let let_in = |n| entry(n, Some(n), "app_opened", None);
+        let of_nobody = |n| entry(n, None, "app_request_refused", Some(RequestFault::Scope));
+        let not_given = |n| entry(n, None, "app_refused", None);
+        let fault = |n, began, why| entry(n, Some(began), "app_request_refused", Some(why));
+        let twice = |n, began| fault(n, began, RequestFault::CodeUsed);
+        let never = |n| (named(n), Fetched::Never);
+        let known = Known {
+            set_at: at(1000),
+            was_changed: true,
+            seen_since: at(2000),
+            ever_worked: true,
+            went_wrong_at: None,
+            own: None,
+            others: None,
+        };
+        let new = Known {
+            ever_worked: false,
+            was_changed: false,
+            ..known
+        };
+        let changed = AppStanding::NotKnown(Some(NotKnown::Changed { at: at(1000) }));
+        let long_ago = AppStanding::NotKnown(Some(NotKnown::LongAgo));
+        let unfinished = |times, n| {
+            AppStanding::NotKnown(Some(NotKnown::Unfinished {
+                times,
+                since: at(n),
+            }))
+        };
+        let worked = |n| Known {
+            own: Some(at(n)),
+            ..known
+        };
+        let failed = |one: Known, n| Known {
+            went_wrong_at: Some(at(n)),
+            ..one
+        };
+        let for_others = Known {
+            others: Some(at(50)),
+            ..known
+        };
+        let (works, others) = (|n| AppStanding::Works(Works::At(at(n))), Works::ForOthers);
+        let stopped = |n| AppStanding::Stopped { since: at(n) };
+        let row = || vec![let_in(1), let_in(2), let_in(3)];
+        let lost = [never(1), never(2), never(3)];
+        for (what, one, tries, fetched, standing, reference) in [
+            (
+                "nobody came",
+                new,
+                vec![],
+                vec![],
+                AppStanding::NeverTried,
+                None,
+            ),
+            (
+                "anything counts at first",
+                new,
+                vec![of_nobody(1), not_given(2)],
+                vec![],
+                stopped(2),
+                Some(1),
+            ),
+            (
+                "one that never came back",
+                new,
+                vec![let_in(1)],
+                vec![never(1)],
+                stopped(1),
+                None,
+            ),
+            (
+                "somebody is on the way",
+                new,
+                vec![let_in(1)],
+                vec![(named(1), Fetched::NotYet)],
+                AppStanding::NotKnown(None),
+                None,
+            ),
+            (
+                "before it was set so",
+                Known {
+                    was_changed: true,
+                    ..new
+                },
+                vec![of_nobody(1000)],
+                vec![],
+                changed,
+                None,
+            ),
+            (
+                "somebody in the moment it was set so",
+                known,
+                vec![let_in(1000)],
+                vec![],
+                changed,
+                None,
+            ),
+            (
+                "never changed",
+                Known {
+                    was_changed: false,
+                    ..known
+                },
+                vec![],
+                vec![],
+                long_ago,
+                None,
+            ),
+            (
+                "the log goes back to it",
+                Known {
+                    seen_since: at(1000),
+                    ..known
+                },
+                vec![],
+                vec![],
+                changed,
+                None,
+            ),
+            (
+                "and not so far",
+                Known {
+                    seen_since: at(999),
+                    ..known
+                },
+                vec![],
+                vec![],
+                long_ago,
+                None,
+            ),
+            (
+                "a closed tab since",
+                known,
+                vec![let_in(1)],
+                vec![never(1)],
+                changed,
+                None,
+            ),
+            (
+                "as many as are looked at",
+                known,
+                (1..=LAST_TRIES).map(of_nobody).collect(),
+                vec![],
+                long_ago,
+                Some(1),
+            ),
+            (
+                "one less",
+                known,
+                (1..LAST_TRIES).map(of_nobody).collect(),
+                vec![],
+                changed,
+                Some(1),
+            ),
+            ("nothing since", known, vec![], vec![], changed, None),
+            (
+                "a stranger",
+                known,
+                vec![of_nobody(1), let_in(2)],
+                vec![],
+                long_ago,
+                Some(1),
+            ),
+            (
+                "before somebody was let in",
+                known,
+                vec![let_in(1), of_nobody(2)],
+                vec![],
+                long_ago,
+                None,
+            ),
+            (
+                "no access",
+                known,
+                vec![not_given(1)],
+                vec![],
+                changed,
+                None,
+            ),
+            (
+                "it works",
+                worked(5),
+                vec![let_in(5), of_nobody(6)],
+                vec![],
+                works(5),
+                None,
+            ),
+            (
+                "a stranger after that",
+                worked(5),
+                vec![of_nobody(1), let_in(5)],
+                vec![],
+                works(5),
+                Some(1),
+            ),
+            (
+                "a stranger in the same moment",
+                worked(5),
+                vec![of_nobody(5), let_in(5)],
+                vec![],
+                works(5),
+                None,
+            ),
+            (
+                "only for others",
+                for_others,
+                vec![of_nobody(60)],
+                vec![],
+                AppStanding::Works(others),
+                Some(60),
+            ),
+            (
+                "a wrong secret",
+                failed(worked(9), 4),
+                vec![
+                    of_nobody(1),
+                    fault(2, 3, RequestFault::AppNotProven),
+                    fault(4, 4, RequestFault::AppNotProven),
+                ],
+                vec![],
+                stopped(4),
+                Some(2),
+            ),
+            (
+                "a success after it",
+                failed(worked(3), 4),
+                vec![fault(4, 4, RequestFault::VerifierWrong)],
+                vec![],
+                works(3),
+                None,
+            ),
+            (
+                "a failure from before it was set so",
+                failed(known, 1000),
+                vec![],
+                vec![],
+                changed,
+                None,
+            ),
+            (
+                "one after it was",
+                failed(known, 999),
+                vec![],
+                vec![],
+                stopped(999),
+                None,
+            ),
+            (
+                "in the same moment",
+                failed(worked(4), 4),
+                vec![],
+                vec![],
+                works(4),
+                None,
+            ),
+            (
+                "three, with the one that worked",
+                worked(3),
+                row(),
+                lost.to_vec(),
+                works(3),
+                None,
+            ),
+            (
+                "two closed tabs",
+                worked(9),
+                row()[..2].to_vec(),
+                lost.to_vec(),
+                works(9),
+                None,
+            ),
+            (
+                "three",
+                worked(9),
+                row(),
+                lost.to_vec(),
+                unfinished(3, 3),
+                None,
+            ),
+            (
+                "three from before it worked",
+                worked(1),
+                row(),
+                lost.to_vec(),
+                works(1),
+                None,
+            ),
+            (
+                "somebody between them",
+                worked(9),
+                [row(), vec![let_in(4)]].concat(),
+                vec![never(1), never(2), never(4)],
+                works(9),
+                None,
+            ),
+            (
+                "one loaded three times",
+                worked(9),
+                vec![twice(1, 5), twice(2, 5), twice(3, 5), let_in(5)],
+                vec![(named(5), Fetched::Yes)],
+                works(9),
+                Some(1),
+            ),
+            (
+                "three loaded twice",
+                worked(9),
+                [(1, 2), (3, 4), (5, 6)]
+                    .into_iter()
+                    .flat_map(|(again, began)| [twice(again, began), let_in(began)])
+                    .collect(),
+                [2, 4, 6].map(|n| (named(n), Fetched::Yes)).to_vec(),
+                unfinished(3, 6),
+                Some(1),
+            ),
+            (
+                "the person signed out",
+                worked(9),
+                vec![
+                    fault(1, 4, RequestFault::CodeOver),
+                    fault(2, 5, RequestFault::CodeOver),
+                    fault(3, 6, RequestFault::CodeOver),
+                ],
+                vec![],
+                works(9),
+                Some(1),
+            ),
+        ] {
+            let fetched: HashMap<_, _> = fetched.into_iter().collect();
+            let expected = AppSignIns {
+                standing,
+                ever_worked: one.ever_worked || one.worked_at().is_some(),
+                reference: reference.map(|n: u32| format!("R{n}")),
+            };
+            assert_eq!(one.sign_ins(&tries, &fetched), expected, "{what}");
+        }
+        // Whoever has a page can have a sign-in begin and never end. No command is printed for that.
+        assert_eq!(worked(9).works(), Some(Works::At(at(9))));
+        assert_eq!(failed(worked(9), 4).works(), None);
+    }
+
+    /// All of an organization's apps at once, each by itself, and none of another's.
+    #[tokio::test]
+    async fn how_apps_stand_is_read_for_many_and_told_to_their_owner() {
+        let fixture = Fixture::create().await;
+        let (a, b, store) = (&fixture.a, &fixture.b, &fixture.store);
+        let own = a.organization;
+        let ids = [(); 8].map(|()| AppId::new());
+        let [
+            _never,
+            garbage,
+            works,
+            fails,
+            cured,
+            forgotten,
+            flooded,
+            renewing,
+        ] = ids;
+        let [good, of_fails, of_cured] = [(); 3].map(|()| Uuid::now_v7());
+        let came = |app: AppId, sid: Uuid, hours: u32| {
+            format!(
+                "INSERT INTO app_sessions SELECT (jsonb_populate_record(s, jsonb_build_object(
+                    'id', gen_random_uuid(), 'sid', '{sid}', 'app_id', '{app}', 'ended_at', NULL,
+                    'created_at', date_trunc('second', now()) - {hours} * interval '1 hour'))).*
+                FROM app_sessions s WHERE organization_id = '{own}' LIMIT 1;"
+            )
+        };
+        let wrote = |app: AppId, kind: &str, reference: &str, ago: &str, more: &str| {
+            format!(
+                r#"INSERT INTO audit_log (id, organization_id, actor, kind, reference, at, details)
+                SELECT gen_random_uuid(), '{own}', 'person', '{kind}', nullif('{reference}', ''),
+                    now() - {ago},
+                    '{{"app": {{"id": "{app}", "name": "x", "title": "X"}}{more}}}'"#
+            )
+        };
+        let why = |why: &str, sign_in: &str| {
+            format!(r#", "why": "{why}", "asked_at": "token", "sign_in": {sign_in}"#)
+        };
+        let mut rows = "SET session_replication_role = replica;".to_owned();
+        for (n, app) in ids.iter().enumerate() {
+            rows += &format!(
+                "INSERT INTO apps (id, organization_id, issuer_id, name, title, created_at, set_at)
+                SELECT '{app}', '{own}', issuer_id, 'app-{n}', 'App',
+                    now() - interval '90 days', now() - interval '60 days'
+                FROM apps LIMIT 1;
+                INSERT INTO oidc_connections (organization_id, app_id, client_id,
+                    client_secret_hash, redirect_addresses, set_at)
+                SELECT '{own}', '{app}', 'app-{n}', client_secret_hash, redirect_addresses,
+                    now() - interval '60 days'
+                FROM oidc_connections LIMIT 1;"
+            );
+        }
+        let mut log = "SET session_replication_role = DEFAULT;".to_owned();
+        log += &wrote(
+            garbage,
+            "app_request_refused",
+            "G1",
+            "interval '3 days'",
+            &why("scope", "null"),
+        );
+        log += ";";
+        log += &wrote(garbage, "app_refused", "G2", "interval '2 days'", "");
+        log += ";";
+        // As many as are looked at first, so that the one before them is found in the second look.
+        for n in 1..=A_FEW {
+            let sid = Uuid::now_v7();
+            rows += &came(works, sid, n + 1);
+            let faulty = why("code_used", &format!("\"{sid}\""));
+            log += &wrote(
+                works,
+                "app_request_refused",
+                "W1",
+                "interval '1 day'",
+                &faulty,
+            );
+            log += ";";
+        }
+        for (app, sid) in [(works, good), (fails, of_fails), (cured, of_cured)] {
+            rows += &came(app, sid, 20);
+        }
+        for app in [forgotten, flooded] {
+            let sid = format!(r#", "sign_in": "{}""#, Uuid::now_v7());
+            log += &wrote(app, "app_opened", "", "interval '30 days'", &sid);
+            log += ";";
+        }
+        // Strangers can send any number of requests.
+        log += &wrote(
+            flooded,
+            "app_request_refused",
+            "S",
+            "n * interval '1 minute'",
+            &why("scope", "null"),
+        );
+        log += &format!(" FROM generate_series(1, {LOOKED_AT}) n;");
+        // Of these nothing is on the way in, and nothing before them is seen.
+        let renews = why("refresh_over", "null").replace("token", "refresh");
+        log += &wrote(
+            renewing,
+            "app_request_refused",
+            "N",
+            "n * interval '1 minute'",
+            &renews,
+        );
+        log += &format!(" FROM generate_series(1, {LOOKED_AT}) n;");
+        fixture.database.run(rows + &log).await;
+        for app in [works, fails, cured, forgotten, flooded, renewing] {
+            store.app_worked(app, own, now()).await.unwrap();
+        }
+        let secret = RequestFault::AppNotProven;
+        for (app, sid, why, reference) in [
+            (fails, of_fails, secret, "F1"),
+            (fails, of_fails, secret, "F2"),
+            (cured, of_cured, secret, "C1"),
+            // A page that was loaded a second time.
+            (works, Uuid::now_v7(), RequestFault::CodeUsed, "W2"),
+        ] {
+            let event = Event::AppRequestRefused {
+                app: Some(wiki(app)),
+                why,
+                sign_in: Some(sid),
+                sent: None,
+                allowed: Vec::new(),
+                asked_at: Some(AskedAt::Token),
+                told_app: None,
+            };
+            let noted = store.app_request_refused(Some(own), None, &event, reference, None);
+            noted.await.unwrap();
+        }
+        let later = now() + Duration::minutes(1);
+        store.app_worked(cured, own, later).await.unwrap();
+
+        let mut apps = ids.to_vec();
+        apps.extend([b.app, AppId::new()]);
+        let of = async |side: &crate::testing::Side| {
+            let by = Acting::operator(side.organization);
+            store.app_standings(&by, &apps, now()).await.unwrap()
+        };
+        let found = of(a).await;
+        assert_eq!(found.len(), ids.len());
+        let hours = |at: OffsetDateTime| (now() - at).whole_hours();
+        let said = |app: &AppId| {
+            let one = &found[app];
+            let (standing, since) = match one.standing {
+                AppStanding::NeverTried => ("never tried", None),
+                AppStanding::Works(Works::At(at)) => ("works", Some(hours(at))),
+                AppStanding::Works(Works::ForOthers) => ("works for others", None),
+                AppStanding::Stopped { since } => ("stopped", Some(hours(since))),
+                AppStanding::NotKnown(why) => match why {
+                    Some(NotKnown::Changed { at }) => ("changed", Some(hours(at))),
+                    Some(NotKnown::LongAgo) => ("long ago", None),
+                    _ => panic!("{why:?}"),
+                },
+            };
+            (standing, since, one.ever_worked, one.reference.as_deref())
+        };
+        assert_eq!(
+            ids.each_ref().map(said),
+            [
+                ("never tried", None, false, None),
+                ("stopped", Some(72), false, Some("G2")),
+                ("works", Some(20), true, Some("W2")),
+                ("stopped", Some(0), true, Some("F2")),
+                ("changed", Some(24 * 60), true, None),
+                ("long ago", None, true, None),
+                ("long ago", None, true, Some("S")),
+                ("long ago", None, true, None),
+            ]
+        );
+        let theirs = of(b).await;
+        assert_eq!(theirs.keys().collect::<Vec<_>>(), [&b.app]);
+        // An explanation says the same of each.
+        for (app, sign_ins) in found {
+            let by = Acting::operator(own);
+            let person = a.member.membership;
+            let found = store.sign_in_of(&by, person, &Ref::Id(app), now()).await;
+            let works = match sign_ins.standing {
+                AppStanding::Works(works) => Some(works),
+                _ => None,
+            };
+            assert_eq!(found.unwrap().works, works);
+        }
     }
 
     /// Its own organization knows that it was removed. Another one, to which it was open, knows only that
@@ -1139,8 +2209,8 @@ mod tests {
         let ask = async |opened_ago: Duration| {
             let (store, now) = (&fixture.store, now());
             let asked = store.in_organization(a.organization, |mut tx| async move {
-                let fetched = tx.fetched(sid, now - opened_ago, now).await?;
-                Ok((tx, fetched))
+                let fetched = tx.fetched(&[(sid, now - opened_ago)], now).await?;
+                Ok((tx, fetched[&sid]))
             });
             asked.await.unwrap()
         };

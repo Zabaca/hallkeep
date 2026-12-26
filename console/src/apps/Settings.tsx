@@ -27,6 +27,7 @@ const KNOWN = [
   "oidc.tell_sign_out_address",
   "launch_address",
   "set_by_file",
+  "sign_ins",
 ];
 
 const CHECK_KNOWN = [

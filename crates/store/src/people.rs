@@ -17,6 +17,7 @@ use crate::error::{Error, Result, Taken};
 use crate::invitations::To;
 use crate::keys::made_by;
 use crate::manage::{listed, mention, missing, rows_of};
+use crate::oidc::HAS_SHOWN;
 use crate::scope::{AsPerson, InOrganization, System, Tx};
 use crate::sessions::hold;
 use crate::signin::short_name;
@@ -444,28 +445,37 @@ impl Tx<InOrganization> {
                 .fetch_one(self.connection())
                 .await?;
         let organization = mention(&organization, ORGANIZATION, OrganizationId::from_uuid)?;
-        let (sql, id) = match actor {
-            Actor::Person(id) => (
-                "SELECT name::text FROM memberships WHERE organization_id = $1 AND id = $2",
-                id.as_uuid(),
-            ),
-            Actor::Agent(id) => (
-                "SELECT name::text FROM agents WHERE organization_id = $1 AND id = $2",
-                id.as_uuid(),
-            ),
-            Actor::Operator | Actor::System => {
-                return Ok(Whoami {
-                    organization,
-                    name: "Hallkeep".to_owned(),
-                });
+        let (name, address_is_verified) = match actor {
+            Actor::Person(id) => {
+                let (name, person, address): (String, Uuid, String) = sqlx::query_as(
+                    "SELECT name::text, person_id, address::text FROM memberships
+                    WHERE organization_id = $1 AND id = $2",
+                )
+                .bind(self.organization())
+                .bind(id.as_uuid())
+                .fetch_one(self.connection())
+                .await?;
+                let has_shown = sqlx::query_scalar(HAS_SHOWN).bind(person).bind(address);
+                let has_shown = self.ask_as(PersonId::from_uuid(person), has_shown).await?;
+                (name, Some(has_shown))
             }
+            Actor::Agent(id) => {
+                let name = sqlx::query_scalar(
+                    "SELECT name::text FROM agents WHERE organization_id = $1 AND id = $2",
+                )
+                .bind(self.organization())
+                .bind(id.as_uuid())
+                .fetch_one(self.connection())
+                .await?;
+                (name, None)
+            }
+            Actor::Operator | Actor::System => ("Hallkeep".to_owned(), None),
         };
-        let name = sqlx::query_scalar(sql)
-            .bind(self.organization())
-            .bind(id)
-            .fetch_one(self.connection())
-            .await?;
-        Ok(Whoami { organization, name })
+        Ok(Whoami {
+            organization,
+            name,
+            address_is_verified,
+        })
     }
 }
 
