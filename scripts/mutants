@@ -4,6 +4,12 @@
 #
 #   scripts/mutants                  changes since origin/main, in files git knows (git add new ones)
 #   scripts/mutants <base> <args>    since another commit; the rest goes to cargo mutants
+#
+# It goes in two passes, both with the tests of the whole workspace. The first uses nextest, which
+# stops at the first test that fails, where `cargo test` finishes the test program it is in, and runs
+# the quick ones first (.config/nextest.toml). What it did not catch goes to the second, which uses
+# `cargo test` and alone says what survived. Without nextest, or with arguments that choose the tests
+# (`--test-package`, `--test-workspace`, `--test-tool`, or anything after `--`), there is only the second.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -15,15 +21,100 @@ command -v cargo-mutants >/dev/null || {
   exit 1
 }
 
+# Each mutant is a build in which one line changed. The cache action in CI turns this off, and then
+# that build takes three times as long.
+export CARGO_INCREMENTAL=1
+
+# `--shard` picks from what is left after `--iterate` took out what is judged, so together they give
+# a share other mutants than it had. The second pass therefore goes without it.
+passes=2
+if ! command -v cargo-nextest >/dev/null; then
+  passes=1
+  echo "scripts/mutants: with nextest this takes a fraction of the time: cargo install --locked cargo-nextest" >&2
+fi
+# Each verdict is printed as it comes, so the log of a run that was cut off says what it judged.
+say="--caught --unviable"
+unsharded=(--in-diff target/mutants.diff)
+value=
+for argument in "$@"; do
+  if [ -n "$value" ]; then
+    value=
+    continue
+  fi
+  case "$argument" in
+    --shard) value=yes ;;
+    --shard=*) ;;
+    # Given twice they are an error.
+    -v | --caught | -V | --unviable) say= unsharded+=("$argument") ;;
+    -- | --list | --list-files | --check | --test-package | --test-package=* | --test-workspace | --test-workspace=* | --test-tool | --test-tool=*)
+      passes=1
+      break
+      ;;
+    *) unsharded+=("$argument") ;;
+  esac
+done
+
+mkdir -p target
+rm -rf target/mutants.out target/mutants.first
+git diff --merge-base "$base" >target/mutants.diff
+
+if [ "$passes" -eq 2 ]; then
+  mkdir -p target/mutants.first
+  cargo mutants --list --in-diff target/mutants.diff "$@" | LC_ALL=C sort >target/mutants.first/share.txt
+  if [ ! -s target/mutants.first/share.txt ]; then
+    echo "scripts/mutants: no mutants here."
+    exit 0
+  fi
+fi
+
 HALLKEEP_TEST_DATABASE_URL="${HALLKEEP_TEST_DATABASE_URL:-$(scripts/test-postgres)}"
 export HALLKEEP_TEST_DATABASE_URL
 
-mkdir -p target
-rm -rf target/mutants.out
-git diff --merge-base "$base" >target/mutants.diff
+if [ "$passes" -eq 2 ]; then
+  echo "== First pass: with nextest, until one test fails"
+  code=0
+  # Running into the limit decides nothing here, so it is shorter, in seconds.
+  NEXTEST_PROFILE=mutants CARGO_MUTANTS_MINIMUM_TEST_TIMEOUT=300 cargo mutants \
+    --in-diff target/mutants.diff --test-tool nextest --output target/mutants.first \
+    $say "$@" || code=$?
+  # 2 is a survivor and 3 one that ran into the limit. Anything else judged nothing.
+  case "$code" in
+    0 | 2 | 3) ;;
+    *)
+      echo "scripts/mutants: the first pass did not run, so nothing is judged. What went wrong is above." >&2
+      exit "$code"
+      ;;
+  esac
+
+  first=target/mutants.first
+  LC_ALL=C sort "$first/mutants.out/caught.txt" "$first/mutants.out/unviable.txt" >"$first/judged.txt"
+  LC_ALL=C comm -23 "$first/share.txt" "$first/judged.txt" >"$first/left.txt"
+  if [ ! -s "$first/left.txt" ]; then
+    echo "scripts/mutants: the first pass caught them all."
+    exit 0
+  fi
+
+  echo "== Second pass: with cargo test, for what the first did not catch:"
+  cat "$first/left.txt"
+  # `--iterate` skips what an earlier run caught. Here that is every mutant but those.
+  mkdir -p target/mutants.out
+  cargo mutants --list "${unsharded[@]}" | LC_ALL=C sort |
+    LC_ALL=C comm -23 - "$first/left.txt" >target/mutants.out/caught.txt
+  set -- --iterate "${unsharded[@]:2}"
+fi
 
 code=0
-cargo mutants --in-diff target/mutants.diff --output target "$@" || code=$?
+cargo mutants --in-diff target/mutants.diff --output target $say "$@" || code=$?
+
+if [ "$passes" -eq 2 ] && [ "$code" -eq 0 -o "$code" -eq 2 -o "$code" -eq 3 ]; then
+  LC_ALL=C sort target/mutants.out/{caught,unviable,missed,timeout}.txt |
+    LC_ALL=C comm -23 "$first/left.txt" - >"$first/unjudged.txt"
+  if [ -s "$first/unjudged.txt" ]; then
+    echo "scripts/mutants: neither pass judged these, which is a fault of this script:" >&2
+    cat "$first/unjudged.txt" >&2
+    exit 1
+  fi
+fi
 
 # A line that ran into the time limit was judged by no test: either the change loops without end, or
 # the tests have outgrown the limit, and then every survivor hides behind it. So it fails as well.

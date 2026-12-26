@@ -1,0 +1,16 @@
+# Only the first pass of scripts/mutants uses nextest; `cargo test` runs the tests everywhere else.
+
+[profile.mutants]
+# One failing test is all that a mutant needs. Those already running are waited for: a test that is
+# killed leaves its database behind, and a full server fails every test after it.
+fail-fast = true
+# A test that fails by chance would make a mutant look caught, so it counts when it fails three times.
+retries = 2
+status-level = "fail"
+final-status-level = "fail"
+failure-output = "final"
+
+# What needs no database takes seconds and catches most of `core`, so it goes first.
+[[profile.mutants.overrides]]
+filter = "not (package(hallkeep) or package(hallkeep-store))"
+priority = 100
