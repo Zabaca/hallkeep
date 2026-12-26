@@ -22,3 +22,21 @@ Built in two parts: **24a**, the log and the settings, on the branch of 23; **24
 ## Done when
 
 Browser tests: an agent asks to make an admin, a person says yes, and the log names both. A rule that would shut out the one changing it is refused on the page with the reason. Text with markup, direction marks and 5,000 letters in every field an agent can write leaves the page whole.
+
+## Result of 24a
+
+The log and the settings.
+
+- **Settings** (`console/src/settings`): five lines, each with how it is now, and a title that says how many are not the usual. Sign-in rules, how long a sign-in counts, the mail server with its test letter, how long the log is kept, and the name. Before Save, what the change does to people. A rule that would shut out whoever saves it is refused at its field. The mail password is typed, sent once, and never kept in the browser.
+- **The log** (`console/src/audit`): a title that says what is shown, one field that finds a name, an app or a kind of entry, the rest behind Filter, what is looked for as words that can be taken away, all of it in the address. The time of a line opens its entry beside the list, under a title that says what happened. The download follows what is shown.
+
+Measured on a laptop with 300,000 entries: a page of the log is answered in under 50 ms for every filter tried but one, and drawn in under a second. The one is an app or a group together with a kind that it never has: 0.8 s, since everything about it is read. The whole log downloads as 113 MB in 9 s.
+
+Changed outside these folders:
+
+- The words of the refused sign-in rules, in `crates/api/src/organization.rs`: a way to sign in is called what people call it, and "save again" stands where "send this again" did.
+- A link in the More menu or the account menu loaded the whole console again. `App.tsx` now gives React Aria a router (`goTo` in `lib/address-bar.ts`).
+- Groups stands under More once that menu has more than one place, so the walk in `console.spec.ts` goes there through it.
+- The API client keeps `Hallkeep-Warning`, and the browser tests can start Hallkeep with more in its environment.
+
+Left out, since the API does not say it yet, with places for it in the pages: how many people a change of the rules touches, which settings a file sets, one entry by its id with the address that it came from, and letters that failed lately. There is no setting for how long an invitation lasts. What needs approval comes with 24b.
