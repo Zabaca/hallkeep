@@ -201,15 +201,14 @@ pub enum AppCommand {
         #[arg(long = "launch", value_name = "ADDRESS")]
         launch_address: Option<String>,
         /// Give the app a refresh token when it asks for one, for what it does while nobody is
-        /// there. Not yet: it is saved, and nothing comes of it
+        /// there
         #[arg(long)]
         offline_access: bool,
-        /// Let that token go on working when the person signs out of Hallkeep. Not yet: it is saved,
-        /// and nothing comes of it
+        /// Let that token go on working when the person signs out of Hallkeep
         #[arg(long, requires = "offline_access")]
         outlasts_sign_out: bool,
         /// Where to tell the app that someone signed out. Its documentation calls it back-channel
-        /// logout. Not yet: it is saved, and nothing comes of it
+        /// logout
         #[arg(long = "tell-sign-out", value_name = "ADDRESS")]
         tell_sign_out_address: Option<String>,
         #[command(flatten)]
@@ -288,16 +287,13 @@ pub struct AppToChange {
     /// link
     #[arg(long = "launch", value_name = "ADDRESS")]
     pub launch_address: Option<String>,
-    /// Whether the app gets a refresh token when it asks for one. Not yet: it is saved, and nothing
-    /// comes of it
+    /// Whether the app gets a refresh token when it asks for one
     #[arg(long, value_name = "true|false")]
     pub offline_access: Option<bool>,
-    /// Whether that token goes on working when the person signs out of Hallkeep. Not yet: it is
-    /// saved, and nothing comes of it
+    /// Whether that token goes on working when the person signs out of Hallkeep
     #[arg(long, value_name = "true|false")]
     pub outlasts_sign_out: Option<bool>,
-    /// Where to tell the app that someone signed out. With empty text it is no longer told. Not yet:
-    /// it is saved, and nothing comes of it
+    /// Where to tell the app that someone signed out. With empty text it is no longer told
     #[arg(long = "tell-sign-out", value_name = "ADDRESS")]
     pub tell_sign_out_address: Option<String>,
     #[command(flatten)]

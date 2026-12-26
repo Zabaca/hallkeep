@@ -338,6 +338,15 @@ impl Tx<InOrganization> {
         self.by = Some((person, session));
     }
 
+    /// [`Tx::confirm`] for what is about to end sign-ins to apps, which can be those of whoever makes
+    /// this change. Signing out takes the person first and then their sign-ins, and so does this.
+    pub(crate) async fn confirm_before_ends(&mut self) -> Result<()> {
+        self.confirm().await?;
+        let back: Settings = self.scope.into();
+        self.inner.execute(AssertSqlSafe(back.sql())).await?;
+        Ok(())
+    }
+
     /// Asks something in a person's own scope, and comes back to the organization, which cannot see
     /// their sessions or whether they are disabled. Without a row the answer is no.
     pub(crate) async fn ask_as(&mut self, id: PersonId, question: Question<'_>) -> Result<bool> {

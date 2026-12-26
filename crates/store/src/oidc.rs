@@ -2,8 +2,9 @@
 //! to the end.
 
 use hallkeep_core::{
-    AppId, AppSessionId, ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken, ConnectedApp,
-    Connections, Event, Granted, Mention, NewCode, OrganizationId, PersonId, Profile, RequestId,
+    AppId, AppSessionId, AppSignIn, ClaimsAsked, CodeIssued, CodeOf, CodeRow, CodeTaken,
+    ConnectedApp, Connections, Event, Granted, KnownSignIn, Mention, NewCode, OrganizationId,
+    PersonId, Profile, RequestId, SessionId,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -19,7 +20,8 @@ impl Connections for Store {
         self.system(System::FindApp, |mut tx| async move {
             let row = sqlx::query(
                 "SELECT a.id, a.name::text, a.title::text, a.organization_id, c.client_id, c.client_secret_hash,
-                    c.pkce_required, c.redirect_addresses, c.groups_in_id_token
+                    c.pkce_required, c.redirect_addresses, c.logout_addresses, c.groups_in_id_token,
+                    c.offline_access
                 FROM oidc_connections c
                 JOIN apps a ON a.organization_id = c.organization_id AND a.id = c.app_id
                 WHERE c.client_id = $1",
@@ -58,7 +60,7 @@ impl Connections for Store {
         now: OffsetDateTime,
     ) -> Result<CodeIssued> {
         let granted = &granted;
-        self.as_person(granted.person(), |mut tx| async move {
+        let issued = self.as_person(granted.person(), |mut tx| async move {
             // First what can turn out to be over, so that nothing has to be taken back.
             if !tx.holds_session(granted).await? {
                 return Ok((tx, CodeIssued::SessionOver));
@@ -87,8 +89,12 @@ impl Connections for Store {
             };
             tx.record(Some(granted.place()), None, &event).await?;
             Ok((tx, CodeIssued::Issued))
-        })
-        .await
+        });
+        match issued.await {
+            // What the code would have hung on is gone.
+            Err(Error::Reference) => Ok(CodeIssued::Changed),
+            issued => issued,
+        }
     }
 
     async fn take_code(
@@ -120,10 +126,14 @@ impl Connections for Store {
                 return Ok((tx, CodeTaken::OfAnotherApp(of)));
             }
             let app_session = AppSessionId::from_uuid(row.try_get("app_session_id")?);
-            tx.hold_app_session(app_session).await?;
+            if tx.hold_app_session(app_session).await? {
+                return Ok((tx, CodeTaken::Over(of)));
+            }
             let taken = if tx.use_auth_code(&hash, now).await?.is_some() {
+                tx.make_room_beside(app_session).await?;
                 let profile = tx.profile(owner).await?;
-                CodeTaken::Taken(Box::new(code_row(&row, of, app_session, profile)?))
+                let sign_in = sign_in(&row, of, app_session, profile)?;
+                CodeTaken::Taken(Box::new(code_row(&row, sign_in)?))
             } else if !tx.was_used(&hash).await? {
                 CodeTaken::Expired(of)
             } else if tx.end_app_session(app_session, now).await? {
@@ -149,26 +159,27 @@ impl Connections for Store {
         .await
     }
 
-    async fn app_session(
-        &self,
-        sid: Uuid,
-        owner: OrganizationId,
-    ) -> Result<Option<(PersonId, AppSessionId, Profile)>> {
+    async fn app_session(&self, sid: Uuid, owner: OrganizationId) -> Result<Option<KnownSignIn>> {
         self.system(System::FindToken, |mut tx| async move {
-            let found: Option<(Uuid, Uuid)> =
-                sqlx::query_as("SELECT person_id, id FROM app_sessions WHERE sid = $1")
+            let found: Option<(Uuid, Uuid, Option<Uuid>)> =
+                sqlx::query_as("SELECT person_id, id, session_id FROM app_sessions WHERE sid = $1")
                     .bind(sid)
                     .fetch_optional(tx.connection())
                     .await?;
             // As in `take_code`: none has the id zero.
-            let person = found.map_or(Uuid::nil(), |(person, _)| person);
+            let person = found.map_or(Uuid::nil(), |(person, ..)| person);
             let person = PersonId::from_uuid(person);
             let mut tx = tx.as_person(person).await?;
-            let Some((_, id)) = found else {
+            let Some((_, id, session)) = found else {
                 return Ok((tx, None));
             };
-            let profile = tx.profile(owner).await?;
-            Ok((tx, Some((person, AppSessionId::from_uuid(id), profile))))
+            let known = KnownSignIn {
+                person,
+                app_session: AppSessionId::from_uuid(id),
+                session: session.map(SessionId::from_uuid),
+                profile: tx.profile(owner).await?,
+            };
+            Ok((tx, Some(known)))
         })
         .await
     }
@@ -222,11 +233,13 @@ fn connected_app(row: &PgRow) -> Result<ConnectedApp, sqlx::Error> {
         secret: secret.map_err(|_| sqlx::Error::Decode("a hash of another length".into()))?,
         pkce_required: row.try_get("pkce_required")?,
         redirect_addresses: row.try_get("redirect_addresses")?,
+        logout_addresses: row.try_get("logout_addresses")?,
         groups_in_id_token: row.try_get("groups_in_id_token")?,
+        offline_access: row.try_get("offline_access")?,
     })
 }
 
-fn code_of(row: &PgRow) -> Result<CodeOf, sqlx::Error> {
+pub(crate) fn code_of(row: &PgRow) -> Result<CodeOf, sqlx::Error> {
     Ok(CodeOf {
         person: PersonId::from_uuid(row.try_get("person_id")?),
         organization: OrganizationId::from_uuid(row.try_get("organization_id")?),
@@ -234,19 +247,26 @@ fn code_of(row: &PgRow) -> Result<CodeOf, sqlx::Error> {
     })
 }
 
-fn code_row(
+fn code_row(row: &PgRow, sign_in: AppSignIn) -> Result<CodeRow, sqlx::Error> {
+    Ok(CodeRow {
+        sign_in,
+        redirect_address: row.try_get("redirect_address")?,
+        code_challenge: row.try_get("code_challenge")?,
+        nonce: row.try_get("nonce")?,
+    })
+}
+
+/// From the row of a code or of a refresh token.
+pub(crate) fn sign_in(
     row: &PgRow,
     of: CodeOf,
     app_session: AppSessionId,
     profile: Profile,
-) -> Result<CodeRow, sqlx::Error> {
-    Ok(CodeRow {
+) -> Result<AppSignIn, sqlx::Error> {
+    Ok(AppSignIn {
         of,
         app_session,
         profile,
-        redirect_address: row.try_get("redirect_address")?,
-        code_challenge: row.try_get("code_challenge")?,
-        nonce: row.try_get("nonce")?,
         scopes: row.try_get("scopes")?,
         claims: ClaimsAsked {
             id_token: row.try_get("id_token_claims")?,
@@ -336,7 +356,8 @@ impl Tx<AsPerson> {
         .bind(owner.as_uuid())
         .bind(self.person())
         .execute(self.connection())
-        .await?;
+        .await
+        .map_err(Error::of_a_sign_in)?;
         Ok(())
     }
 
@@ -365,20 +386,36 @@ impl Tx<AsPerson> {
         .bind(&code.claims.userinfo)
         .bind(code.expires_at)
         .execute(self.connection())
-        .await?;
+        .await
+        .map_err(Error::of_a_sign_in)?;
         Ok(())
     }
 
-    /// Keeps others from ending the sign-in to an app until the transaction ends. It comes before its
-    /// codes, as when a membership ends: whoever finds a code used holds that too by then, and goes on to
-    /// end this.
-    async fn hold_app_session(&mut self, id: AppSessionId) -> Result<()> {
-        sqlx::query("SELECT FROM app_sessions WHERE person_id = $1 AND id = $2 FOR NO KEY UPDATE")
-            .bind(self.person())
-            .bind(id.as_uuid())
-            .execute(self.connection())
-            .await?;
-        Ok(())
+    /// Keeps others from writing down an end of the sign-in to an app until the transaction ends, and
+    /// says whether it is over. It comes before its codes and refresh tokens, as for whoever ends
+    /// several: who finds one used holds that too by then, and goes on to end this.
+    ///
+    /// What it rests on is not held, and can be lost right after this looked.
+    pub(crate) async fn hold_app_session(&mut self, id: AppSessionId) -> Result<bool> {
+        let held = sqlx::query(
+            "SELECT FROM app_sessions WHERE person_id = $1 AND id = $2 FOR NO KEY UPDATE",
+        )
+        .bind(self.person())
+        .bind(id.as_uuid())
+        .execute(self.connection())
+        .await?;
+        if held.rows_affected() == 0 {
+            return Ok(true);
+        }
+        // Only now, so that it sees what was done while this waited.
+        let is_over = sqlx::query_scalar(
+            "SELECT sign_in_is_over(s) FROM app_sessions s WHERE s.person_id = $1 AND s.id = $2",
+        )
+        .bind(self.person())
+        .bind(id.as_uuid())
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(is_over.unwrap_or(true))
     }
 
     /// Whether it was, by now: also by another at the same moment.
@@ -394,11 +431,16 @@ impl Tx<AsPerson> {
         Ok(used.unwrap_or(false))
     }
 
-    /// Whether it had not ended before.
-    async fn end_app_session(&mut self, id: AppSessionId, now: OffsetDateTime) -> Result<bool> {
+    /// Whether it was not over before. What was given for it ends with it, and the app is told: the
+    /// database sees to that, whoever ends one (migration 0009).
+    pub(crate) async fn end_app_session(
+        &mut self,
+        id: AppSessionId,
+        now: OffsetDateTime,
+    ) -> Result<bool> {
         let ended = sqlx::query(
-            "UPDATE app_sessions SET ended_at = $3
-            WHERE person_id = $1 AND id = $2 AND ended_at IS NULL",
+            "UPDATE app_sessions s SET ended_at = $3
+            WHERE s.person_id = $1 AND s.id = $2 AND NOT sign_in_is_over(s)",
         )
         .bind(self.person())
         .bind(id.as_uuid())
@@ -411,13 +453,15 @@ impl Tx<AsPerson> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Instant;
 
     use hallkeep_core::{
-        AccessId, Acting, Decision, Management, PendingRequest, Proven, RequestFault, SecondStep,
-        SessionId, Sessions, Visitor, Waiting, decide_access, decide_again,
+        AccessId, Acting, Decision, Management, PendingRequest, Proven, Ref, Refreshed,
+        RequestFault, SecondStep, SessionId, Sessions, Tokens, Visitor, Waiting, decide_access,
+        decide_again,
     };
     use sqlx::{AssertSqlSafe, Executor};
     use time::Duration;
@@ -455,6 +499,202 @@ mod tests {
             Decision::Granted(granted) => granted,
             other => panic!("{other:?}"),
         }
+    }
+
+    /// Whoever was let in and finds the app gone before they have the code is told that something changed,
+    /// whichever of the two is first and however close they are. It is no fault of ours. The app is the
+    /// only one that its owner has open to them, so the owner is nobody to them once it is gone.
+    #[tokio::test]
+    async fn an_app_that_is_removed_while_someone_opens_it_is_no_fault() {
+        let fixture = Fixture::create().await;
+        let (a, b, me) = (&fixture.a, &fixture.b, &fixture.a.member);
+        let copies = [
+            fixture.store.clone(),
+            Store::open(&fixture.database.url()).await.unwrap(),
+        ];
+        let mut seen = BTreeSet::new();
+        for round in 0..60_u8 {
+            let app = AppId::new();
+            let add = format!(
+                "INSERT INTO apps (id, organization_id, issuer_id, name, title)
+                    SELECT '{app}', '{0}', id, 'app-{round}', 'App' FROM issuers LIMIT 1;
+                INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                    VALUES ('{0}', '{app}', '{1}');
+                INSERT INTO oidc_connections (organization_id, app_id, client_id, redirect_addresses)
+                    VALUES ('{0}', '{app}', 'app-{round}', '{{https://app.example.com/callback}}');
+                INSERT INTO access (id, organization_id, app_id, membership_id)
+                    VALUES (gen_random_uuid(), '{1}', '{app}', '{2}')",
+                b.organization, a.organization, me.membership
+            );
+            fixture.database.run(add).await;
+            let one = granted(&copies[0], app, me).await;
+            let code = new_code(round, None);
+            let by = Acting::operator(b.organization);
+            let gone = Ref::Id(app);
+            let remove = async {
+                // Before it begins, and later and later while it is under way.
+                tokio::time::sleep(std::time::Duration::from_micros(200 * u64::from(round))).await;
+                copies[1].remove_app(&by, &gone, None).await
+            };
+            let (issued, removed) = tokio::join!(copies[0].issue_code(one, &code, now()), remove);
+            assert!(removed.is_ok(), "{removed:?}");
+            let issued = issued.unwrap();
+            assert!(
+                matches!(issued, CodeIssued::Issued | CodeIssued::Changed),
+                "{issued:?}"
+            );
+            seen.insert(format!("{issued:?}"));
+            let taken = copies[0].take_code(app, b.organization, code.hash, now());
+            assert!(!matches!(taken.await.unwrap(), CodeTaken::Taken(_)));
+        }
+        assert_eq!(seen.len(), 2, "{seen:?}");
+
+        // And when it is gone all the time.
+        let one = granted(&copies[0], a.app, me).await;
+        let by = Acting::operator(a.organization);
+        copies[1]
+            .remove_app(&by, &Ref::Id(a.app), None)
+            .await
+            .unwrap();
+        let issued = copies[0].issue_code(one, &new_code(255, None), now()).await;
+        assert_eq!(issued, Ok(CodeIssued::Changed));
+        // The same for whoever is no member any more, but signed in still. That they can open the app as
+        // a member of another organization is another sign-in.
+        let one = granted(&copies[0], b.app, &b.shared).await;
+        let open = format!(
+            "INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
+                VALUES ('{0}', '{1}', '{2}')",
+            b.organization, b.app, a.organization
+        );
+        fixture.database.run(open).await;
+        let end = format!(
+            "UPDATE memberships SET ended_at = now() WHERE id = '{}'",
+            b.shared.membership
+        );
+        fixture.database.run(end).await;
+        let issued = copies[0].issue_code(one, &new_code(254, None), now()).await;
+        assert_eq!(issued, Ok(CodeIssued::Changed));
+    }
+
+    /// The app goes when the sign-in is written already, and the rest is not.
+    #[tokio::test]
+    async fn an_app_that_is_removed_halfway_through_opening_it_is_no_fault() {
+        let fixture = Fixture::create().await;
+        let (store, a, me) = (&fixture.store, &fixture.a, &fixture.a.member);
+        let other = Store::open(&fixture.database.url()).await.unwrap();
+        let one = granted(store, a.app, me).await;
+        // Whoever begins a sign-in asks last whether the membership goes on.
+        let mut holder = fixture.database.superuser().await;
+        let hold = format!(
+            "BEGIN; SELECT FROM memberships WHERE id = '{}' FOR UPDATE",
+            me.membership
+        );
+        holder.execute(AssertSqlSafe(hold)).await.unwrap();
+        let remove = async {
+            fixture.database.until_one_waits().await;
+            let by = Acting::operator(a.organization);
+            let removed = other.remove_app(&by, &Ref::Id(a.app), None).await;
+            holder.execute("ROLLBACK").await.unwrap();
+            removed
+        };
+        let code = new_code(7, None);
+        let (issued, removed) = tokio::join!(store.issue_code(one, &code, now()), remove);
+        assert!(removed.is_ok(), "{removed:?}");
+        assert_eq!(issued, Ok(CodeIssued::Changed));
+        let taken = store.take_code(a.app, a.organization, code.hash, now());
+        assert!(matches!(taken.await, Ok(CodeTaken::Unknown)));
+    }
+
+    /// Another site can have somebody's browser open an app as often as it likes. That costs nobody the
+    /// sign-in they work with, in that app or behind a front check, which exchanges its codes as well.
+    #[tokio::test]
+    async fn sign_ins_that_no_app_took_up_make_room_for_each_other_only() {
+        let fixture = Fixture::create().await;
+        let (store, a, me) = (&fixture.store, &fixture.a, &fixture.a.member);
+        let mut number = 0_u32;
+        let mut begin = async || {
+            number += 1;
+            let mut code = new_code(0, None);
+            code.hash[..4].copy_from_slice(&number.to_be_bytes());
+            let one = granted(store, a.app, me).await;
+            let issued = store.issue_code(one, &code, now()).await;
+            assert_eq!(issued, Ok(CodeIssued::Issued));
+            code.hash
+        };
+        let exchange = async |hash| {
+            let taken = store.take_code(a.app, a.organization, hash, now()).await;
+            matches!(taken, Ok(CodeTaken::Taken(_)))
+        };
+        let open = async |which: &str| {
+            let sql = format!(
+                "SELECT count(*) FROM app_sessions s WHERE session_id = '{}' AND ended_at IS NULL
+                    AND {which} EXISTS (SELECT FROM auth_codes c
+                        WHERE c.app_session_id = s.id AND c.used_at IS NULL)",
+                me.session.as_uuid()
+            );
+            fixture.database.value(sql).await
+        };
+        // The fixture has one that is open already, with a code or without.
+        let clear = "UPDATE app_sessions SET ended_at = now() WHERE ended_at IS NULL";
+        fixture.database.run(clear.to_owned()).await;
+
+        let working = begin().await;
+        assert!(exchange(working).await);
+        let mut begun = Vec::new();
+        for _ in 0..53 {
+            begun.push(begin().await);
+        }
+        assert_eq!(
+            (open("").await, open("NOT").await),
+            ("50".into(), "1".into())
+        );
+        // The oldest of them are over, and the others are as good as ever.
+        assert!(!exchange(begun[2]).await);
+        assert!(exchange(begun[3]).await);
+        assert_eq!(
+            (open("").await, open("NOT").await),
+            ("49".into(), "2".into())
+        );
+
+        // Of those that an app took up it is the oldest as well, and only when it is one too many.
+        let more = format!(
+            "INSERT INTO app_sessions (id, organization_id, app_id, membership_id, person_id,
+                session_id, issuer_id, auth_time, methods)
+            SELECT overlay(id::text PLACING lpad(to_hex(number), 12, '0') FROM 25)::uuid,
+                organization_id, app_id, membership_id, person_id, session_id, issuer_id,
+                auth_time, methods
+            FROM (SELECT * FROM app_sessions WHERE session_id = '{}' AND ended_at IS NULL
+                ORDER BY id DESC LIMIT 1) newest, generate_series(1, 497) number",
+            me.session.as_uuid()
+        );
+        fixture.database.run(more).await;
+        let is_working = async || {
+            let sql = "SELECT s.ended_at IS NULL FROM app_sessions s
+                JOIN auth_codes c ON c.app_session_id = s.id WHERE c.hash = $1";
+            let open: bool = sqlx::query_scalar(sql)
+                .bind(working.as_slice())
+                .fetch_one(&mut fixture.database.superuser().await)
+                .await
+                .unwrap();
+            open
+        };
+        assert_eq!(open("NOT").await, "499");
+        for (count, stays) in [("500", true), ("500", false)] {
+            let next = begin().await;
+            assert!(exchange(next).await);
+            assert_eq!(
+                (open("NOT").await.as_str(), is_working().await),
+                (count, stays)
+            );
+        }
+        // Somebody else's are counted for themselves.
+        let one = granted(store, a.app, &a.admin).await;
+        let code = new_code(255, None);
+        assert_eq!(
+            store.issue_code(one, &code, now()).await,
+            Ok(CodeIssued::Issued)
+        );
+        assert!(exchange(code.hash).await);
     }
 
     async fn pending(store: &Store) -> RequestId {
@@ -561,18 +801,29 @@ mod tests {
         let CodeTaken::Taken(code) = taken else {
             panic!("{taken:?}");
         };
-        assert_eq!((code.of, code.profile.subject), (of, Some(first)));
+        assert_eq!(
+            (code.sign_in.of, code.sign_in.profile.subject),
+            (of, Some(first))
+        );
         assert_eq!(code.redirect_address, new.redirect_address);
         assert_eq!(code.code_challenge, new.code_challenge);
-        assert_eq!((&code.nonce, &code.scopes), (&new.nonce, &new.scopes));
-        assert_eq!(code.claims, new.claims);
+        assert_eq!(
+            (&code.nonce, &code.sign_in.scopes),
+            (&new.nonce, &new.scopes)
+        );
+        assert_eq!(code.sign_in.claims, new.claims);
         let session = store.app_session(of.sid, a.organization).await;
-        let found = (me.person, code.app_session, code.profile.clone());
+        let found = KnownSignIn {
+            person: me.person,
+            app_session: code.sign_in.app_session,
+            session: Some(me.session),
+            profile: code.sign_in.profile.clone(),
+        };
         assert_eq!(session, Ok(Some(found)));
         let none = store.app_session(Uuid::now_v7(), a.organization).await;
         assert_eq!(none, Ok(None));
         let holds = async || {
-            let decided = decide_again(store, me.person, code.app_session, now()).await;
+            let decided = decide_again(store, me.person, code.sign_in.app_session, now()).await;
             decided.unwrap().is_ok()
         };
         assert!(holds().await);
@@ -600,10 +851,10 @@ mod tests {
             panic!("{taken:?}");
         };
         let ended = store
-            .end_app_session(me.person, code.app_session, now())
+            .end_app_session(me.person, code.sign_in.app_session, now())
             .await;
         assert_eq!(ended, Ok(()));
-        let decided = decide_again(store, me.person, code.app_session, now()).await;
+        let decided = decide_again(store, me.person, code.sign_in.app_session, now()).await;
         assert!(decided.unwrap().is_err());
     }
 
@@ -672,14 +923,6 @@ mod tests {
             Self::Disabled,
         ];
 
-        /// Signing out ends the session and no sign-in to an app (ADR 0007).
-        fn leaves_apps(self) -> bool {
-            matches!(
-                self,
-                Self::SignedOut | Self::SignedOutOfTheNext | Self::Revoked
-            )
-        }
-
         /// Makes A's member lose it, in another copy of the program than theirs.
         async fn happens(self, fixture: &Fixture, store: &Store) {
             let (a, me) = (&fixture.a, &fixture.a.member);
@@ -732,7 +975,7 @@ mod tests {
     async fn open_app_sessions(fixture: &Fixture) -> String {
         let me = fixture.a.member.person.as_uuid();
         let open = format!(
-            "SELECT count(*) FROM app_sessions WHERE person_id = '{me}' AND ended_at IS NULL"
+            "SELECT count(*) FROM app_sessions s WHERE person_id = '{me}' AND NOT sign_in_is_over(s)"
         );
         fixture.database.value(open).await
     }
@@ -778,7 +1021,7 @@ mod tests {
             answered.store(true, Ordering::SeqCst);
         };
         let release = async {
-            // Access is looked at when the code comes back, so nobody waits to take it.
+            // Access is looked at again when the sign-in begins, so until then nobody waits to take it.
             let is_answered = || answered.load(Ordering::SeqCst);
             until("the end waits or is answered", async || {
                 is_answered() || two_wait(&fixture).await
@@ -788,27 +1031,27 @@ mod tests {
             holder.execute("ROLLBACK").await.unwrap();
         };
         let (issued, (), ()) = tokio::join!(issue, ending, release);
-        assert_eq!(issued, Ok(CodeIssued::Issued), "{end:?}");
+        let expected = if end == End::Access {
+            CodeIssued::Changed
+        } else {
+            CodeIssued::Issued
+        };
+        assert_eq!(issued, Ok(expected), "{end:?}");
 
         // What was begun meanwhile was found by whoever ended it.
-        let open = open_app_sessions(&fixture).await;
-        let expected = match end {
-            End::Membership | End::Disabled => "0",
-            _ => "2",
-        };
-        assert_eq!(open, expected, "{end:?}");
+        assert_eq!(open_app_sessions(&fixture).await, "0", "{end:?}");
+        fixture.write_ends().await;
         let in_open_sessions = "SELECT count(*) FROM app_sessions a
             JOIN sessions s ON s.id = a.session_id JOIN auth_codes c ON c.app_session_id = a.id
             WHERE s.revoked_at IS NULL AND c.hash = decode(repeat('07', 32), 'hex')";
         let in_open_sessions = fixture.database.value(in_open_sessions).await;
-        let expected = if end == End::Access { "1" } else { "0" };
-        assert_eq!(in_open_sessions, expected, "{end:?}");
+        assert_eq!(in_open_sessions, "0", "{end:?}");
         let taken = store.take_code(a.app, a.organization, [7; 32], now()).await;
         let works = match taken.unwrap() {
-            CodeTaken::Taken(code) => holds(store, me.person, code.app_session).await,
+            CodeTaken::Taken(code) => holds(store, me.person, code.sign_in.app_session).await,
             _ => false,
         };
-        assert_eq!(works, end.leaves_apps(), "{end:?}");
+        assert!(!works, "{end:?}");
         fixture
     }
 
@@ -824,6 +1067,71 @@ mod tests {
     struct Seen {
         codes: Vec<([u8; 32], Instant)>,
         tokens: Vec<(AppSessionId, Instant)>,
+        /// Refresh tokens that the app holds in the end.
+        refresh: Vec<[u8; 32]>,
+    }
+
+    /// The hash of the refresh token that comes after another, for tokens nobody has.
+    fn after(hash: [u8; 32]) -> impl Fn(&[u8; 32]) -> [u8; 32] {
+        move |salt| {
+            let mut next = hash;
+            for (to, from) in next.iter_mut().zip(salt) {
+                *to ^= *from;
+            }
+            next
+        }
+    }
+
+    fn random() -> [u8; 32] {
+        let halves = [Uuid::now_v7().into_bytes(), Uuid::now_v7().into_bytes()];
+        halves.concat().try_into().unwrap()
+    }
+
+    /// The app gets a refresh token and refreshes twice, each time with two of its threads at once. In
+    /// the end someone sends an old one now and then, which ends the sign-in. Gives the last token,
+    /// and when each answer was asked for that gave the app something.
+    async fn refresh_without_a_pause(
+        store: &Store,
+        of: Browser,
+        sign_in: &AppSignIn,
+        replay: bool,
+    ) -> (Option<[u8; 32]>, Vec<Instant>) {
+        let first = random();
+        let mut worked = Vec::new();
+        let given = store.give_refresh_token(sign_in, first, now());
+        if !given.await.unwrap() {
+            return (None, worked);
+        }
+        let mut held = first;
+        for _ in 0..2 {
+            let asked = Instant::now();
+            let refresh = async || {
+                let next = after(held);
+                let refreshed = store.refresh(of.app, of.owner, held, &next, random(), now());
+                match refreshed.await.unwrap() {
+                    Refreshed::Given(_, salt)
+                        if holds(store, of.person, sign_in.app_session).await =>
+                    {
+                        Some(next(&salt))
+                    }
+                    _ => None,
+                }
+            };
+            let (one, two) = tokio::join!(refresh(), refresh());
+            if let (Some(one), Some(two)) = (one, two) {
+                assert_eq!(one, two);
+            }
+            let Some(next) = one.or(two) else { break };
+            worked.push(asked);
+            held = next;
+        }
+        if replay {
+            let late = now() + Duration::MINUTE;
+            let refreshed = store.refresh(of.app, of.owner, first, after(first), random(), late);
+            let refreshed = refreshed.await.unwrap();
+            assert!(!matches!(refreshed, Refreshed::Given(..)), "{refreshed:?}");
+        }
+        (Some(held), worked)
     }
 
     /// Whose browser it is, and what it opens.
@@ -864,18 +1172,30 @@ mod tests {
                 let asked = Instant::now();
                 let taken = store.take_code(of.app, of.owner, code.hash, now()).await;
                 match taken.unwrap() {
-                    CodeTaken::Taken(code) if holds(&store, of.person, code.app_session).await => {
-                        Some((code.app_session, asked))
+                    CodeTaken::Taken(code)
+                        if holds(&store, of.person, code.sign_in.app_session).await =>
+                    {
+                        Some((code.sign_in, asked))
                     }
                     _ => None,
                 }
             };
-            if round % 2 == 0 {
-                seen.tokens.extend(take().await);
+            let taken = if round % 2 == 0 {
+                take().await
             } else {
                 let (one, two) = tokio::join!(take(), take());
                 assert!(one.is_none() || two.is_none());
-                seen.tokens.extend(one.or(two));
+                one.or(two)
+            };
+            if let Some((sign_in, asked)) = taken {
+                seen.tokens.push((sign_in.app_session, asked));
+                let replay = round % 4 == 0;
+                let refreshing = refresh_without_a_pause(&store, of, &sign_in, replay);
+                let (held, worked) = refreshing.await;
+                seen.refresh.extend(held);
+                let worked = worked.into_iter();
+                seen.tokens
+                    .extend(worked.map(|asked| (sign_in.app_session, asked)));
             }
             let new = seen.tokens.len() - counted;
             tokens.fetch_add(new, Ordering::SeqCst);
@@ -910,13 +1230,15 @@ mod tests {
             browsers.spawn(open_without_a_pause(store, browser, over, tokens));
         }
         let ending = async {
-            until("24 codes were exchanged for tokens", async || {
-                tokens.load(Ordering::SeqCst) >= 24
+            until("apps were given 72 tokens", async || {
+                tokens.load(Ordering::SeqCst) >= 72
             })
             .await;
             end.happens(&fixture, &copies[2]).await;
             let answered = Instant::now();
             let begun = fixture.database.value(begun).await;
+            // While the apps go on asking.
+            fixture.write_ends().await;
             // They find out by themselves, and would go on for ever if they did not.
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
             over.store(true, Ordering::SeqCst);
@@ -926,28 +1248,43 @@ mod tests {
 
         let codes: Vec<_> = seen.iter().flat_map(|seen| &seen.codes).collect();
         let tokens: Vec<_> = seen.iter().flat_map(|seen| &seen.tokens).collect();
-        println!("{end:?}: {} codes and {} tokens", codes.len(), tokens.len());
-        assert!(codes.len() > 8 && tokens.len() > 8, "{end:?}");
+        let refresh: Vec<_> = seen.iter().flat_map(|seen| &seen.refresh).collect();
+        println!(
+            "{end:?}: {} codes, {} tokens and {} refresh tokens",
+            codes.len(),
+            tokens.len(),
+            refresh.len()
+        );
+        assert!(
+            codes.len() > 8 && tokens.len() > 8 && refresh.len() > 8,
+            "{end:?}"
+        );
         assert!(codes.iter().all(|(_, asked)| *asked < answered), "{end:?}");
         // Nothing is begun after the answer, whatever was under way.
-        if end != End::Access {
-            let begun = fixture.database.value(begun).await;
-            assert_eq!(begun, begun_by_then, "{end:?}");
+        let begun = fixture.database.value(begun).await;
+        assert_eq!(begun, begun_by_then, "{end:?}");
+        assert_eq!(open_app_sessions(&fixture).await, "0", "{end:?}");
+        let unwritten = "SELECT count(*) FROM app_sessions WHERE ended_at IS NULL AND person_id";
+        let unwritten = format!("{unwritten} = '{}'", me.as_uuid());
+        assert_eq!(fixture.database.value(unwritten).await, "0", "{end:?}");
+        assert!(tokens.iter().all(|(_, asked)| *asked < answered), "{end:?}");
+        for (app_session, _) in tokens {
+            assert!(!holds(&copies[0], me, *app_session).await, "{end:?}");
         }
-        if matches!(end, End::Membership | End::Disabled) {
-            assert_eq!(open_app_sessions(&fixture).await, "0", "{end:?}");
-        }
-        if !end.leaves_apps() {
-            assert!(tokens.iter().all(|(_, asked)| *asked < answered), "{end:?}");
-            for (app_session, _) in tokens {
-                assert!(!holds(&copies[0], me, *app_session).await, "{end:?}");
+        let (app, owner) = (fixture.a.app, fixture.a.organization);
+        for (hash, _) in codes {
+            let taken = copies[1].take_code(app, owner, *hash, now()).await;
+            if let CodeTaken::Taken(code) = taken.unwrap() {
+                assert!(
+                    !holds(&copies[1], me, code.sign_in.app_session).await,
+                    "{end:?}"
+                );
             }
-            for (hash, _) in codes {
-                let (app, owner) = (fixture.a.app, fixture.a.organization);
-                let taken = copies[1].take_code(app, owner, *hash, now()).await;
-                if let CodeTaken::Taken(code) = taken.unwrap() {
-                    assert!(!holds(&copies[1], me, code.app_session).await, "{end:?}");
-                }
+        }
+        for hash in refresh {
+            let refreshed = copies[1].refresh(app, owner, *hash, after(*hash), random(), now());
+            if let Refreshed::Given(sign_in, _) = refreshed.await.unwrap() {
+                assert!(!holds(&copies[1], me, sign_in.app_session).await, "{end:?}");
             }
         }
         assert_eq!(deadlocks(&fixture, &copies).await, "0", "{end:?}");
@@ -964,8 +1301,8 @@ mod tests {
         fixture.database.value(deadlocks).await
     }
 
-    /// The second use ends the sign-in to the app, and so does the end of the membership, which uses up
-    /// the codes as well.
+    /// The second use ends the sign-in to the app, and so does the job that follows the end of the
+    /// membership, which uses up the codes as well. The end itself waits for nobody.
     #[tokio::test]
     async fn a_code_used_twice_and_the_end_of_the_membership_do_not_wait_for_each_other() {
         let fixture = Fixture::create().await;
@@ -985,13 +1322,15 @@ mod tests {
         let ending = async {
             fixture.database.until_one_waits().await;
             End::Membership.happens(&fixture, &copies[1]).await;
+            assert_eq!(open_app_sessions(&fixture).await, "0");
+            fixture.write_ends().await;
         };
         let release = async {
             until("both wait", async || two_wait(&fixture).await).await;
             first.execute("COMMIT").await.unwrap();
         };
         let (second, (), ()) = tokio::join!(second, ending, release);
-        assert!(matches!(second, Ok(CodeTaken::Used(_))), "{second:?}");
+        assert!(matches!(second, Ok(CodeTaken::Over(_))), "{second:?}");
         assert_eq!(open_app_sessions(&fixture).await, "0");
         assert_eq!(deadlocks(&fixture, &copies).await, "0");
     }
@@ -1079,18 +1418,43 @@ mod tests {
     #[tokio::test]
     async fn codes_are_removed_when_nothing_of_them_is_in_use() {
         let fixture = Fixture::create().await;
-        let codes = "SELECT count(*) FROM auth_codes";
-        let before = fixture.database.value(codes).await;
-        fixture.store.remove_expired().await.unwrap();
-        assert_eq!(fixture.database.value(codes).await, before);
-        fixture
-            .database
-            .run(
-                "UPDATE auth_codes SET expires_at = now() - interval '61 minutes';
-                UPDATE refresh_tokens SET revoked_at = coalesce(revoked_at, now())",
-            )
-            .await;
-        fixture.store.remove_expired().await.unwrap();
-        assert_eq!(fixture.database.value(codes).await, "0");
+        let me = fixture.a.member.app_session;
+        let left = async || {
+            fixture.store.remove_expired().await.unwrap();
+            let left = "SELECT concat_ws(' ', (SELECT count(*) FROM auth_codes),
+                (SELECT count(*) FROM app_sessions))";
+            fixture.database.value(left).await
+        };
+        assert_eq!(left().await, "8 8");
+        // One was used, and nothing that came of it works any more.
+        for (sql, expected) in [
+            (
+                format!(
+                    "UPDATE refresh_tokens SET revoked_at = now() WHERE app_session_id = '{me}';
+                    UPDATE auth_codes SET used_at = now(), expires_at = now() - interval '59 minutes'
+                        WHERE app_session_id = '{me}'"
+                ),
+                "8 8",
+            ),
+            (
+                format!(
+                    "UPDATE auth_codes SET expires_at = now() - interval '61 minutes'
+                    WHERE app_session_id = '{me}'"
+                ),
+                "7 8",
+            ),
+            // Nobody fetched the others, so no app knows of these sign-ins.
+            (
+                "SET session_replication_role = replica;
+                DELETE FROM refresh_tokens;
+                UPDATE app_sessions SET created_at = now() - interval '2 hours';
+                UPDATE auth_codes SET expires_at = now() - interval '61 minutes'"
+                    .to_owned(),
+                "0 3",
+            ),
+        ] {
+            fixture.database.run(sql).await;
+            assert_eq!(left().await, expected);
+        }
     }
 }

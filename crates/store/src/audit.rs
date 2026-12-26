@@ -25,6 +25,16 @@ impl Tx<InOrganization> {
         entry.write(self.connection()).await
     }
 
+    /// Something that Hallkeep did by itself. `reference` is what the program's own log has for it.
+    pub(crate) async fn record_own(&mut self, reference: &str, event: &Event) -> Result<()> {
+        let entry = Entry {
+            organization: Some(self.organization()),
+            reference: Some(reference),
+            ..Entry::by(Actor::System, event)
+        };
+        entry.write(self.connection()).await
+    }
+
     /// Writes in the logs of other organizations what this one did to each, such as closing an app that
     /// its people use, so it comes after what ends something there. However many there are, it is one
     /// statement, or an app that was broken into could not be turned off for all that use it. They are

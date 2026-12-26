@@ -402,7 +402,7 @@ fn did(event: &Event) -> String {
         }
         Event::AppRequestRefused {
             app: one,
-            why,
+            why: fault,
             sent,
             allowed,
             ..
@@ -410,7 +410,7 @@ fn did(event: &Event) -> String {
             let of = one
                 .as_ref()
                 .map_or("an app that is not known".to_owned(), app);
-            let why = match why {
+            let why = match fault {
                 RequestFault::SomeoneElse => "it asked for someone else".to_owned(),
                 RequestFault::WayOfSignIn => "it insists on another way of signing in".to_owned(),
                 other => {
@@ -419,7 +419,11 @@ fn did(event: &Event) -> String {
                     format!("what it sent was wrong ({code})")
                 }
             };
-            let mut said = format!("was not signed in to {of}: {why}");
+            let not = match fault {
+                RequestFault::SignOutAddress | RequestFault::SignOutHint => "signed out by",
+                _ => "signed in to",
+            };
+            let mut said = format!("was not {not} {of}: {why}");
             if let Some(sent) = sent {
                 said.push_str(&format!(". It sent \"{sent}\""));
                 if !allowed.is_empty() {
@@ -510,8 +514,22 @@ fn did(event: &Event) -> String {
             "was signed out of {}, which sent a refresh token that had been replaced, so it may be stolen",
             app(one)
         ),
-        Event::SignOutNotTold { app: one } => {
-            format!("was signed out, and {} could not be told", app(one))
+        Event::SignOutNotTold {
+            app: one,
+            why,
+            since,
+            given_up,
+        } => {
+            let since = since.format(&Rfc3339).unwrap_or_default();
+            let then = match given_up {
+                0 => "It is tried again for a day".to_owned(),
+                1 => "One that it was to be told of is given up".to_owned(),
+                count => format!("{count} that it was to be told of are given up"),
+            };
+            format!(
+                "could not tell {} that people signed out, since {since}. {then}. {why}",
+                app(one)
+            )
         }
         // 12
         Event::PasskeyRemoved => "removed a passkey".to_owned(),
@@ -1009,6 +1027,16 @@ mod tests {
                     allowed: vec!["phr".to_owned()],
                 },
                 "ops was not signed in to the app Wiki: it insists on another way of signing in. It sent \"mfa\", and may send \"phr\".",
+            ),
+            (
+                Event::AppRequestRefused {
+                    app: Some(app.clone()),
+                    why: RequestFault::SignOutHint,
+                    sign_in: None,
+                    sent: None,
+                    allowed: Vec::new(),
+                },
+                "ops was not signed out by the app Wiki: what it sent was wrong (sign out hint).",
             ),
             (opened(&[]), "ops was signed in to the app Wiki."),
             (

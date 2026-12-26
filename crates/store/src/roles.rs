@@ -17,6 +17,7 @@ use crate::error::{Error, Result, Taken};
 use crate::manage::{Judged, TakingAway};
 use crate::scope::{InOrganization, Tx};
 use crate::sessions::{hold, open_now};
+use crate::tokens::Ended;
 
 /// The member that a change is about.
 struct Whom {
@@ -105,7 +106,7 @@ impl Tx<InOrganization> {
         by: &Acting,
         id: MembershipId,
         now: OffsetDateTime,
-    ) -> Result<(Self, Vec<KeyLowered>)> {
+    ) -> Result<(Self, Vec<KeyLowered>, Ended)> {
         let whom = self.may_change(by, id, RoleChange::End).await?;
         self.ask_as(whom.person, hold(whom.person)).await?;
         // Before it ends, since nothing goes back to someone who left.
@@ -126,7 +127,8 @@ impl Tx<InOrganization> {
 
         let mut tx = self.as_person(whom.person).await?;
         tx.part_with(by.organization(), now).await?;
-        Ok((tx.in_organization(by.organization()).await?, keys))
+        let tx = tx.in_organization(by.organization()).await?;
+        Ok((tx, keys, Ended::by_the_database()))
     }
 
     /// Reads who stands where, while nobody else changes it, and lets `core` judge.
@@ -690,7 +692,7 @@ mod tests {
             .begin(InOrganization::from(a.organization))
             .await
             .unwrap();
-        let (first, _) = first
+        let (first, ..) = first
             .end_membership(
                 &TakingAway::untold(Role::Owner),
                 &by_a,
@@ -853,6 +855,7 @@ mod tests {
             assert!(store.session(cookie, now).await.unwrap().is_some());
             let ended = change(store, org, &admin, member.membership, End).await;
             assert_eq!(ended, Ok(()));
+            fixture.write_ends().await;
 
             let (id, app_session) = (member.membership, member.app_session);
             for left in [

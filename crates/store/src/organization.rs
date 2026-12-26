@@ -23,6 +23,7 @@ use crate::Store;
 use crate::error::{Error, Result, Taken};
 use crate::manage::{before, group_named, id_and_name, listed, mention, missing, rows_of};
 use crate::scope::{InOrganization, Tx};
+use crate::tokens::{Ended, Gives};
 
 /// How many people or apps are read at once to look who can open what. Those who cannot are passed
 /// over here and not in the query, which would be a second way to decide it.
@@ -83,14 +84,15 @@ impl Organizations for Store {
             let was = tx.rules(version).await?;
             let (rules, changes) = was.rules.changed(change)?;
             if changes.is_empty() {
-                return Ok((tx, was));
+                return Ok((tx, was, Ended::no_access()));
             }
             let mut tx = tx.leaves_someone_in(by, own.role(), &rules, now).await?;
             tx.save_rules(&rules).await?;
             tx.record(by.actor(), &Event::SignInRulesChanged { changes })
                 .await?;
             let rules = tx.rules(None).await?;
-            Ok((tx, rules))
+            // What someone has proven is held against the rules each time that they open an app.
+            Ok((tx, rules, Ended::no_access()))
         })
         .await
     }
@@ -139,7 +141,7 @@ impl Organizations for Store {
             tx.person_now(from).await?;
             let keys = tx.take_role(&taking, by, from, role).await?;
             let person = tx.person_here(from).await?;
-            Ok((tx, (person, keys)))
+            Ok((tx, (person, keys), Ended::no_access()))
         })
         .await
     }
@@ -237,6 +239,8 @@ impl Organizations for Store {
             expected(version, role.version)?;
             let id = app.id;
             tx.hold_app_role(id, role.id).await?;
+            // In every organization that the app is open to.
+            let ended = tx.end_what_rests_on(Gives::Role(role.id)).await?;
             let others = tx.others_with_access(id, Some(role.id)).await?;
             let event = Event::AppRoleRemoved {
                 app,
@@ -247,7 +251,7 @@ impl Organizations for Store {
             // The access that was given with it there went as well.
             let what: Vec<_> = others.map(|there| (there, event.clone())).collect();
             tx.record_there(&what).await?;
-            Ok((tx, role))
+            Ok((tx, role, ended))
         })
         .await
     }
@@ -391,7 +395,7 @@ impl Organizations for Store {
             let served = served
                 .or(offered)
                 .ok_or(OrganizationFailure::NotOpenThere)?;
-            tx.tell_before_removal(app.id, Some(to)).await?;
+            let ended = tx.tell_before_removal(app.id, Some(to)).await?;
             tx.close(app.id, to).await?;
             let event = Event::AppClosedTo {
                 app,
@@ -401,7 +405,7 @@ impl Organizations for Store {
             if is_open && to != by.organization() {
                 tx.record_there(&[(to, event)]).await?;
             }
-            Ok((tx, served))
+            Ok((tx, served, ended))
         })
         .await
     }
@@ -440,7 +444,7 @@ impl Organizations for Store {
                     tx = tx.answered(by, other, false).await?;
                 }
             }
-            Ok((tx, told))
+            Ok((tx, told, Ended::no_access()))
         })
         .await
     }
@@ -461,7 +465,8 @@ impl Organizations for Store {
             }
             let opened = tx.opened_app(app).await?;
             let known_there = tx.known_to_owner(app).await?;
-            tx.tell_before_removal(app, Some(by.organization())).await?;
+            let ended = tx.tell_before_removal(app, Some(by.organization()));
+            let ended = ended.await?;
             tx.close(app, by.organization()).await?;
             let organization = tx.settings(None).await?.organization;
             let event = |organization| Event::AppClosedTo {
@@ -471,7 +476,7 @@ impl Organizations for Store {
             tx.record(by.actor(), &event(organization)).await?;
             // What it is called by now is not told there.
             tx.record_there(&[(here.owner, event(known_there))]).await?;
-            Ok((tx, opened))
+            Ok((tx, opened, ended))
         })
         .await
     }
@@ -943,11 +948,11 @@ impl Tx<InOrganization> {
 /// Who can open what.
 impl Tx<InOrganization> {
     async fn as_shown(&mut self) -> Result<Shown> {
-        let title = self.settings(None).await?.organization.title;
+        let Mention { name, title, .. } = self.settings(None).await?.organization;
         let rules = self.rules(None).await?.rules;
         Ok(Shown {
             organization: OrganizationId::from_uuid(self.organization()),
-            row: OrganizationRow { title, rules },
+            row: OrganizationRow { name, title, rules },
         })
     }
 
@@ -1559,20 +1564,25 @@ pub(crate) mod tests {
         database.run(offered(id, b.app)).await;
         let done = store.refuse_offer(by, id).await;
         walk.did("refuse_offer", done).await;
+        // With somebody there who may open it.
         let open = |app: AppId, owner: &Side, served: &Side| {
             format!(
                 "INSERT INTO app_organizations (organization_id, app_id, served_organization_id)
-                VALUES ('{}', '{app}', '{}') ON CONFLICT DO NOTHING",
-                owner.organization, served.organization
+                    VALUES ('{}', '{app}', '{there}') ON CONFLICT DO NOTHING;
+                INSERT INTO access (id, organization_id, app_id, membership_id)
+                    VALUES (gen_random_uuid(), '{there}', '{app}', '{}') ON CONFLICT DO NOTHING",
+                owner.organization,
+                served.member.membership,
+                there = served.organization
             )
         };
-        database.run(open(b.app, b, a)).await;
+        walk.prepare(open(b.app, b, a)).await;
         let done = store.give_up_app(by, b.app).await;
         walk.did("give_up_app", done).await;
-        database.run(open(a.app, a, b)).await;
+        walk.prepare(open(a.app, a, b)).await;
         let done = store.close_app(by, &app, b.organization).await;
         walk.did("close_app to another", done).await;
-        // Its own people have signed in to it.
+        walk.prepare(open(a.app, a, a)).await;
         let done = store.close_app(by, &app, a.organization).await;
         walk.did("close_app to its own", done).await;
     }

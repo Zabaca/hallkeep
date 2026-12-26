@@ -429,14 +429,32 @@ async fn an_app_is_told_through_which_organization_someone_came() {
             let page = wiki.asked(&server, way, "/", &[("cookie", &cookie)]).await;
             assert_eq!(page.status, 200, "{}", page.body);
             assert_eq!(page.header("hallkeep-organization"), id, "{name}");
+            assert_eq!(page.header("hallkeep-organization-name"), name);
             let told = page.headers.get("hallkeep-groups");
             assert_eq!(told.map(|told| told.to_str().unwrap()), groups, "{name}");
             let token = page.header("hallkeep-token");
             let claims = claims(&server, &wiki.client_id, token).await;
+            assert_eq!(claims["organization"], json!({ "id": id, "name": name }));
             let told = claims.get("groups").map(Value::to_string);
             assert_eq!(told, groups.map(|group| json!([group]).to_string()));
         }
     }
+}
+
+/// Another site can send their browser on its way to the app without end. It costs them nothing.
+#[tokio::test]
+async fn whoever_works_behind_a_proxy_is_not_signed_out_by_sign_ins_that_nobody_finished() {
+    let server = Server::start().await;
+    let (mut here, _) = server.set_up().await;
+    let wiki = Api::of(&server).guard("wiki").await;
+    let cookie = wiki.signed_in(&server, &mut here).await;
+    for _ in 0..52 {
+        let mut there = wiki.browser(&server);
+        wiki.begun(&server, &mut here, &mut there, "/").await;
+    }
+    assert_eq!(wiki.status(&server, &cookie).await, 200);
+    let ended = "SELECT count(*) FROM app_sessions WHERE ended_at IS NOT NULL";
+    assert_eq!(server.database.value(ended).await, "2");
 }
 
 /// A script cannot sign in, and is told so in a way that it can read.
@@ -1064,7 +1082,11 @@ async fn whatever_is_ended_closes_the_app_at_the_next_request() {
     let page = wiki
         .asked(&server, Way::Caddy, "/", &[JSON, ("cookie", &cookie)])
         .await;
-    assert_eq!((page.status, page.code().as_str()), (403, "no_access"));
+    // The sign-in to the app is over with it, so the way back leads through a new one.
+    assert_eq!(
+        (page.status, page.code().as_str()),
+        (401, "sign_in_missing")
+    );
     let sent = [OPENS, ("cookie", cookie.as_str())];
     let page = wiki.asked(&server, Way::Caddy, "/", &sent).await;
     let mut there = wiki.browser(&server);
@@ -1074,14 +1096,18 @@ async fn whatever_is_ended_closes_the_app_at_the_next_request() {
     let why = here.get(&why).await;
     assert!(why.body.contains("You do not have access to wiki"));
     api.let_in("wiki").await;
+    assert_eq!(wiki.status(&server, &cookie).await, 401);
+    let cookie = wiki.signed_in(&server, &mut here).await;
     assert_eq!(wiki.status(&server, &cookie).await, 200);
 
     // The app turned off, and on.
-    for (enabled, status) in [(false, 403), (true, 200)] {
+    for enabled in [false, true] {
         let change = json!({ "enabled": enabled });
         api.ask(Method::PATCH, "/apps/wiki", change).await;
-        assert_eq!(wiki.status(&server, &cookie).await, status);
+        assert_eq!(wiki.status(&server, &cookie).await, 401);
     }
+    let cookie = wiki.signed_in(&server, &mut here).await;
+    assert_eq!(wiki.status(&server, &cookie).await, 200);
 
     // The session at Hallkeep.
     here.sign_out().await;

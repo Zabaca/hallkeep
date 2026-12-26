@@ -2,7 +2,7 @@
 
 An open source login server for companies and for the apps they build, written in Rust.
 
-**Status: not ready to use.** What works so far: you set it up, make a passkey, sign in and sign out. You can add apps and say who may open them, from the command or with the API, and people sign in to them with OpenID Connect.
+**Status: not ready to use.** What works so far: you set it up, make a passkey, sign in and sign out. You can add apps and say who may open them, from the command or with the API, and people sign in to them with OpenID Connect. Signing out of Hallkeep also ends the sign-ins to apps that were begun from there, unless an app is set to outlast it, and tells each app that wants to know.
 
 ## Try it
 
@@ -47,6 +47,8 @@ It prints the link to standard output and keeps it out of its own log. For anyth
 
 **Connections to Postgres.** One copy of Hallkeep opens up to 20, or what `HALLKEEP_DATABASE_CONNECTIONS` says (8 at least). Two fifths are kept for people who sign in. A fifth each is for changes, for what the API reads and for finding out who calls it, so changes and lists, however many, keep nobody from signing in, and no organization has more than half of what the API reads with. Postgres allows 100 in all unless it is set up otherwise, and a small hosted one often far fewer: `SHOW max_connections` tells. Take what it allows, leave out ten for yourself, for commands and for backups, and what other programs use, and divide the rest by the number of copies. Count one copy more, because the old and the new one run side by side during an update. So with 100 and three copies, 20 each is good; with 30 and one copy, give 10.
 
+**Apps in a private network.** Hallkeep tells an app that someone signed out at the address that was given for it, if one was. Admins write those addresses, so it reaches public ones only. If apps of yours are in a private network, name that network: `HALLKEEP_OUTGOING_NETWORKS=10.20.0.0/16`, with commas between several. Whoever may add an app can then have Hallkeep send such a message to anything in there, so name no more than you need. A proxy for outgoing requests is not used. When an app cannot be told, Hallkeep goes on trying for a day, and `hallkeep audit` says which app it is, what is wrong and since when, from the second try in a row that failed. Its own log says so from the first.
+
 Then add an app, from another terminal on the same machine with the same variables. With Docker, type `docker compose exec -e HALLKEEP_KEY hallkeep hallkeep` where this says `target/debug/hallkeep`, and leave `HALLKEEP_SERVER` as it is:
 
 ```sh
@@ -64,6 +66,14 @@ target/debug/hallkeep audit
 `read` waits for the key and shows nothing, so that the key is in no history of the shell. `hallkeep profile save` then keeps both for the next time, in a file that only you can read. In the container there is no place for that file: keep the key in your password manager, and begin with the `read` line in each new terminal.
 
 These commands take `--json`, and their exit code says what kind of thing went wrong (`hallkeep --help`). Programs can call the API themselves: a running Hallkeep describes it at `/api/openapi.json`, and [docs/api/openapi.json](docs/api/openapi.json) is the same text.
+
+**What an app is told.** An app asks for what it wants to know of a person, by scope: `profile` is their name, `email` an address they have shown to be theirs, `groups` the short names of their groups, and `roles` what they are in the app. Without asking, it is always told through which organization they came, in the ID token and at userinfo:
+
+```json
+"organization": { "id": "0197f3c2-7d1e-7c55-9a43-5b1f0c6e2d10", "name": "northwind" }
+```
+
+That is the one organization in which they were given access to the app. It stays the same for as long as the app keeps them signed in, and no other that they belong to is named. An app that is open to several organizations keeps their people and data apart by the `id`; the `name` is the short name as it is now, which can change. Groups are told only for people who came through the organization that the app belongs to: another could have a group of the same name.
 
 Two uses share one core:
 

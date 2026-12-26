@@ -72,6 +72,32 @@ test("someone without access is told so, and gets in once they have it", async (
   });
 });
 
+test("signing out in an app signs out of Hallkeep, and asks when the app does not say who", async ({
+  hallkeep,
+  device: _,
+  page,
+}) => {
+  await withApp(hallkeep, page, async (app) => {
+    hallkeep.run("access", "grant", ...access);
+    await page.goto(app.address);
+    await page.goto(await app.signOut(true));
+    await expect(page.getByText("Bye.")).toBeVisible();
+
+    await page.goto(app.address);
+    await page.getByRole("button", { name: "Use your passkey" }).click();
+    await expect(page.getByText("Hello Robin Vega")).toBeVisible();
+    await page.goto(await app.signOut(false));
+    await page.getByRole("link", { name: "No, stay signed in" }).click();
+    await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+    await page.goto(await app.signOut(false));
+    await page.getByRole("button", { name: "Yes, sign me out" }).click();
+    await page.getByRole("link", { name: "Go back to Wiki" }).click();
+    await expect(page.getByText("Bye.")).toBeVisible();
+    await page.goto(`${hallkeep.address}/apps`);
+    await expect(page.getByRole("button", { name: "Use your passkey" })).toBeVisible();
+  });
+});
+
 /** Another organization that the same person belongs to, and through which the app is open too. */
 async function anotherOrganization({ database: db }: Hallkeep) {
   const id = crypto.randomUUID();
@@ -137,6 +163,20 @@ for (const colorScheme of ["light", "dark"] as const) {
         await fits(page, "choose");
         await page.getByRole("link", { name: "Open it in Southwind" }).click();
         await expect(page.getByText("Hello Robin Vega, on the first page.")).toBeVisible();
+
+        await page.goto(`${hallkeep.address}/oauth/sign-out?id_token_hint=none`);
+        await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+          "The app could not sign you out here",
+        );
+        await fits(page, "sign out wrong");
+        await page.goto(await app.signOut(false));
+        await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+          "Do you want to sign out?",
+        );
+        await fits(page, "sign out");
+        await page.getByRole("button", { name: "Yes, sign me out" }).click();
+        await expect(page.getByRole("heading", { level: 1 })).toHaveText("You are signed out");
+        await fits(page, "signed out");
       });
     });
   }

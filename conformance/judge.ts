@@ -96,10 +96,21 @@ function compare(wanted: "PASSED" | Reason, ran: Ran): string[] {
 /** What differs from run to run, or says nothing of Hallkeep. */
 const PASSING = ["_id", "testId", "testOwner", "time", "blockId", "requirements", "upload"];
 
-/** A line in one form: names in order, and lists too, since the suite's have none. */
+/** The one condition that writes down a whole ID token, which is another each time. */
+const HOLDS_TOKEN = "EnsureIdTokenDoesNotContainNonRequestedClaims";
+
+/** A line in one form: names in order, and lists too, since the suite's have none. Of an ID token that
+ * it holds, the names of the claims are kept. */
 function written(line: object): string {
   const kept = Object.entries(line).filter(([name]) => !PASSING.includes(name));
-  return JSON.stringify(inOrder(Object.fromEntries(kept)));
+  const { supplied, ...rest } = Object.fromEntries(kept);
+  const isToken =
+    rest["src"] === HOLDS_TOKEN &&
+    supplied !== null &&
+    typeof supplied === "object" &&
+    !Array.isArray(supplied);
+  const told = isToken ? Object.keys(supplied) : supplied;
+  return JSON.stringify(inOrder(supplied === undefined ? rest : { ...rest, supplied: told }));
 }
 
 function inOrder(value: unknown): unknown {

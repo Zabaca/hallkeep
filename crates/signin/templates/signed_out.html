@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+{% include "head.html" %}
+<title>You are signed out</title>
+</head>
+<body>
+<main class="door">
+<div class="ask">
+<p class="place">Hallkeep</p>
+<div><h1>You are signed out</h1></div>
+<p class="soft small">You can close this page.</p>
+</div>
+<div class="answer accent">
+<div>
+<p class="big">Nobody can go on as you in this browser without signing in again. An app you opened may keep you signed in until you sign out there too.</p>
+<div class="stack">
+{% if let Some((app, address)) = back %}<a class="b" href="{{ address }}">Go back to {{ app }}</a>
+{% endif %}<a class="b" href="/sign-in">Sign in again</a>
+</div>
+</div>
+</div>
+</main>
+</body>
+</html>

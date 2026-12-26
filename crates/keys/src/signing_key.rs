@@ -67,6 +67,16 @@ pub struct SigningKey {
 #[serde(try_from = "AlgorithmParameters", into = "AlgorithmParameters")]
 pub struct PublicKey(AlgorithmParameters);
 
+/// What is left of a signing key that was removed: enough to know what it signed.
+#[derive(Clone, Debug)]
+pub struct PastKey {
+    pub id: Uuid,
+    pub algorithm: Algorithm,
+    /// Nothing shows any more that it is what the key had. Whoever can write to the database could
+    /// put their own there, and then say for an app that somebody signs out.
+    pub public_key: PublicKey,
+}
+
 /// One change to the stored signing keys.
 #[derive(Debug)]
 pub enum Change {
@@ -75,7 +85,7 @@ pub enum Change {
     Activate(Uuid),
     /// The state becomes retired, since now.
     Retire(Uuid),
-    /// Nothing it signed is still valid, so the row goes, with its private key.
+    /// Nothing it signed is still valid, so the private key goes, and what is left is a [`PastKey`].
     Remove(Uuid),
 }
 
@@ -285,15 +295,25 @@ impl StaleKeys {
 
 impl SigningKey {
     pub(crate) fn jwk(&self) -> Jwk {
-        Jwk {
-            common: CommonParameters {
-                public_key_use: Some(PublicKeyUse::Signature),
-                key_algorithm: Some(self.algorithm.jwt().into()),
-                key_id: Some(self.id.to_string()),
-                ..CommonParameters::default()
-            },
-            algorithm: self.public_key.0.clone(),
-        }
+        jwk(self.id, self.algorithm, &self.public_key)
+    }
+}
+
+impl PastKey {
+    pub(crate) fn jwk(&self) -> Jwk {
+        jwk(self.id, self.algorithm, &self.public_key)
+    }
+}
+
+fn jwk(id: Uuid, algorithm: Algorithm, public_key: &PublicKey) -> Jwk {
+    Jwk {
+        common: CommonParameters {
+            public_key_use: Some(PublicKeyUse::Signature),
+            key_algorithm: Some(algorithm.jwt().into()),
+            key_id: Some(id.to_string()),
+            ..CommonParameters::default()
+        },
+        algorithm: public_key.0.clone(),
     }
 }
 

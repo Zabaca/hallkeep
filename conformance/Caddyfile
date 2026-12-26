@@ -11,5 +11,13 @@ https://login.example.com {
 
 https://suite.example.com {
 	tls internal
-	reverse_proxy suite:8080
+	# The suite looks at how it was reached, in the headers and the words of its own proxy.
+	map {http.request.tls.version} {tls} {
+		tls1.2 TLSv1.2
+		tls1.3 TLSv1.3
+	}
+	reverse_proxy suite:8080 {
+		header_up X-Ssl-Protocol {tls}
+		header_up X-Ssl-Cipher {http.request.tls.cipher_suite}
+	}
 }

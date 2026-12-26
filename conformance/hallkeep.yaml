@@ -3,5 +3,11 @@ services:
   hallkeep:
     environment:
       HALLKEEP_PUBLIC_ADDRESS: https://login.example.com
+      # It tells the suite when someone signs out, on this network, and has to trust the proxy for it.
+      HALLKEEP_OUTGOING_NETWORKS: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+      SSL_CERT_FILE: /certificates/root.crt
+    volumes: ["certificates:/certificates:ro"]
+    depends_on:
+      proxy: { condition: service_healthy }
     # It is reached through the proxy alone.
     ports: !reset []

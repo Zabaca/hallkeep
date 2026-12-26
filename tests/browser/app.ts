@@ -20,6 +20,8 @@ interface Begun {
 
 export class App {
   private settings: Settings | undefined;
+  /** Of the last who signed in. */
+  private idToken = "";
   private readonly begun = new Map<string, Begun>();
 
   private constructor(
@@ -35,12 +37,19 @@ export class App {
     const app = new App(`http://127.0.0.1:${port}`, server);
     const redirect = `${app.address}/callback`;
     const made = JSON.parse(
-      hallkeep.run("app", "add", name, "--title", "Wiki", "--redirect", redirect, "--json"),
+      hallkeep.run(
+        ...["app", "add", name, "--title", "Wiki", "--redirect", redirect],
+        ...["--logout", `${app.address}/bye`, "--json"],
+      ),
     );
     app.settings = made.settings;
     server.on("request", async (request, response) => {
       const url = new URL(request.url ?? "/", app.address);
       try {
+        if (url.pathname === "/bye") {
+          response.writeHead(200, { "content-type": "text/plain" }).end("Bye.");
+          return;
+        }
         const callback = url.pathname === "/callback";
         if (!callback && url.pathname !== "/") return response.writeHead(404).end();
         if (!callback) return response.writeHead(302, { location: await app.begin(url) }).end();
@@ -73,6 +82,16 @@ export class App {
       code_challenge: createHash("sha256").update(verifier).digest("base64url"),
       code_challenge_method: "S256",
     }).toString();
+    return to.href;
+  }
+
+  /** Where the app sends someone who signs out there. Without the token it does not say who. */
+  async signOut(withToken: boolean): Promise<string> {
+    const { issuer, client_id } = this.settings as Settings;
+    const to = new URL((await found(issuer)).end_session_endpoint);
+    const token = withToken ? { id_token_hint: this.idToken } : { client_id };
+    const back = { post_logout_redirect_uri: `${this.address}/bye` };
+    to.search = new URLSearchParams({ ...token, ...back }).toString();
     return to.href;
   }
 
@@ -110,6 +129,7 @@ export class App {
     const claims = read(body);
     if (!right || claims.iss !== issuer || claims.aud !== client_id) throw new Error("not ours");
     if (claims.nonce !== begun.nonce) throw new Error("another sign-in's token");
+    this.idToken = id_token;
 
     const headers = { authorization: `Bearer ${access_token}` };
     const told = await (await fetch(userinfo_endpoint, { headers })).json();

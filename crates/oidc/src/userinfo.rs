@@ -6,7 +6,7 @@ use axum::extract::rejection::RawFormRejection;
 use axum::extract::{RawForm, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use hallkeep_core::decide_again;
+use hallkeep_core::{AppSessionId, ConnectedApp, PersonId, Profile, decide_again};
 use hallkeep_keys::TokenType;
 use serde::Deserialize;
 use time::OffsetDateTime;
@@ -19,9 +19,12 @@ use crate::{App, Pages, Storage};
 
 /// What an access token of ours says, beside whom it is for.
 #[derive(Deserialize)]
-struct Access {
-    sub: Uuid,
-    sid: Uuid,
+pub struct Access {
+    pub sub: Uuid,
+    pub sid: Uuid,
+    pub scope: String,
+    pub iat: i64,
+    pub exp: i64,
     userinfo_claims: Vec<String>,
 }
 
@@ -107,22 +110,52 @@ pub async fn post<S: Storage, P: Pages>(
     app.tell(token).await
 }
 
+/// An access token of ours that has not expired, with what it belongs to. Whether that has ended is
+/// not said here.
+pub struct Held {
+    pub app: ConnectedApp,
+    pub access: Access,
+    pub person: PersonId,
+    pub app_session: AppSessionId,
+    pub profile: Profile,
+}
+
 impl<S: Storage, P: Pages> App<S, P> {
-    async fn tell(&self, token: &str) -> Result<Response, AppProblem> {
+    /// None for anything that is no access token of ours, or not any more.
+    pub async fn access_token(&self, token: &str) -> Result<Option<Held>, AppProblem> {
         let issuer = self.issuer().await?.ok_or(AppProblem::NotSetUp)?;
         let now = OffsetDateTime::now_utc();
         let keys = self.keys(now)?;
         let read = keys
             .published
             .check_for_any::<Access>(token, TokenType::Access, &issuer, now);
-        let (client_id, access) = read.map_err(|_| wrong_token())?;
-        let app = self.app(Some(&client_id)).await?.ok_or_else(wrong_token)?;
+        let Ok((client_id, access)) = read else {
+            return Ok(None);
+        };
+        let Some(app) = self.app(Some(&client_id)).await? else {
+            return Ok(None);
+        };
         let found = self.storage.app_session(access.sid, app.owner).await;
         let found = found.map_err(Failed::stored::<S>)?;
-        let (person, app_session, profile) = found.ok_or_else(wrong_token)?;
-        if profile.subject != Some(access.sub) {
-            return Err(wrong_token());
-        }
+        let found = found.filter(|found| found.profile.subject == Some(access.sub));
+        Ok(found.map(|found| Held {
+            app,
+            access,
+            person: found.person,
+            app_session: found.app_session,
+            profile: found.profile,
+        }))
+    }
+
+    async fn tell(&self, token: &str) -> Result<Response, AppProblem> {
+        let held = self.access_token(token).await?;
+        let Held {
+            app,
+            access,
+            person,
+            app_session,
+            profile,
+        } = held.ok_or_else(wrong_token)?;
 
         // From here on nothing is read: see the crate's documentation.
         let now = OffsetDateTime::now_utc();
