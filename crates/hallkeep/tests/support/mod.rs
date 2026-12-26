@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::rand::{SystemRandom, fill};
@@ -237,6 +237,14 @@ impl Server {
             .make(&self.setup_link(), owner(), &mut passkey)
             .await;
         assert_eq!(done.status, 200, "{}", done.body);
+        // The first signing key is made a moment after setup. Until then no app gets a token, and no letter
+        // goes out. On a very busy machine Postgres can end the transaction in which it is made, and the next
+        // try is a minute later.
+        let since = Instant::now();
+        while self.browser().get("/oauth/keys").await.status != 200 {
+            assert!(since.elapsed() < Duration::from_secs(90), "no signing key");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         (browser, passkey)
     }
 }
