@@ -1046,6 +1046,18 @@ mod tests {
             (None, &SignInsLeft::Unknown)
         );
         assert!(wiki.last_opened_at.is_some());
+        // What one part knows is said, also when another is missing.
+        other.execute("ROLLBACK").await.unwrap();
+        let hold = "BEGIN; LOCK TABLE admissions IN ACCESS EXCLUSIVE MODE";
+        other.execute(hold).await.unwrap();
+        let would = store.before_leaving(&by, me, now()).await.unwrap();
+        assert_eq!(would.unread, [Part::SignIns].into());
+        let wiki = of(&would, "Wiki");
+        assert_eq!(
+            (wiki.is_here, &wiki.sign_ins),
+            (Some(true), &SignInsLeft::Unknown)
+        );
+        assert_eq!(wiki.access.len(), 1);
     }
 
     #[tokio::test]
@@ -1060,6 +1072,7 @@ mod tests {
         let first = "SELECT now() - min(at) < interval '1 hour' FROM audit_log";
         assert_eq!(fixture.database.value(first).await, "true");
         assert!(now() - would.log_since < time::Duration::HOUR);
+        listens(&fixture, a.app).await;
         let long_ago = now() - time::Duration::days(100);
         store.end_membership(&by, me, long_ago).await.unwrap();
         let kept = |days: i32| format!("UPDATE organizations SET audit_retention_days = {days}");
@@ -1073,6 +1086,9 @@ mod tests {
         assert_eq!(fixture.database.value(count).await, "1");
         store.remove_old_entries().await.unwrap();
         assert_eq!(fixture.database.value(count).await, "0");
+        // With which apps were to be told of it. The other organization's and the fixture's own stay.
+        let apps = "SELECT count(*) FROM departure_apps";
+        assert_eq!(fixture.database.value(apps).await, "2");
     }
 
     #[tokio::test]
