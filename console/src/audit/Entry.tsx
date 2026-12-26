@@ -106,15 +106,17 @@ const Inside = ({ entry }: { entry: AuditEntry }) => {
           </div>
         </Section>
       )}
-      <dl className="values">
-        {entry.plan !== null && <Row label={words.plan}>{words.planOf(details.file)}</Row>}
-        {reference !== null && <Row label={words.reference}>{reference}</Row>}
-        {more.map((one) => (
-          <Row key={one.label} label={one.label}>
-            <bdi>{one.value}</bdi>
-          </Row>
-        ))}
-      </dl>
+      {(entry.plan !== null || reference !== null || more.length > 0) && (
+        <dl className="values">
+          {entry.plan !== null && <Row label={words.plan}>{words.planOf(details.file)}</Row>}
+          {reference !== null && <Row label={words.reference}>{reference}</Row>}
+          {more.map((one) => (
+            <Row key={one.label} label={one.label}>
+              <bdi>{one.value}</bdi>
+            </Row>
+          ))}
+        </dl>
+      )}
       {entry.approval !== null && <p>{words.approval}</p>}
       {reference !== null && STOPPED.test(entry.kind) && (
         <div className="buttons">
