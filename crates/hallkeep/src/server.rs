@@ -243,13 +243,16 @@ async fn wait_out(error: &io::Error, open: &Connections) {
 #[cfg(test)]
 mod tests {
     use axum::Extension;
+    use hallkeep_keys::READ_AGAIN_WITHIN;
     use hallkeep_store::testing::{Fixture, TestDatabase};
+    use time::OffsetDateTime;
     use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
     use tokio::net::TcpStream;
     use tokio::sync::oneshot;
     use tokio::task::JoinHandle;
 
     use super::*;
+    use crate::keys::Opened;
     use crate::proxies::Proxies;
 
     const SHORT: Limits = Limits {
@@ -414,6 +417,31 @@ mod tests {
         // The program is well, and what needs no key goes on.
         for path in ["/healthz", "/sign-in"] {
             assert!(server.get(path).await.starts_with("HTTP/1.1 200"));
+        }
+    }
+
+    /// A copy that has lost its database for hours is not starting, and the log says what it was.
+    #[tokio::test]
+    async fn signing_keys_that_were_not_read_for_hours_are_not_used() {
+        let fixture = Fixture::create().await;
+        // The fixture's own are no real ones.
+        let real = "DELETE FROM key_ring_checks; DELETE FROM signing_keys";
+        fixture.database.run(real).await;
+        let ring = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
+        let opened = Opened::open(&fixture.database.url(), ring).await.unwrap();
+        let (store, keys, ring) = (opened.store(), opened.keys(), opened.ring());
+        let routes = router(store, address(), Arc::default(), keys, ring, SHORT);
+        let server = serve(routes).await;
+        let now = OffsetDateTime::now_utc();
+        for (read, status) in [(now - READ_AGAIN_WITHIN, 503), (now, 200)] {
+            opened.rotate_signing_keys(read).await.unwrap();
+            let answer = server.get("/oauth/keys").await;
+            assert!(
+                answer.starts_with(&format!("HTTP/1.1 {status}")),
+                "{answer}"
+            );
+            assert!(!answer.contains("starting"), "{answer}");
+            assert_eq!(answer.contains("reference"), status == 503, "{answer}");
         }
     }
 
