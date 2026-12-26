@@ -75,9 +75,12 @@ export class Hallkeep {
     return execFileSync(program, command, { env: this.env, encoding: "utf8" });
   }
 
-  /** Makes a key, so that the commands after this one can change what is in the organization. */
-  manage() {
-    this.env.HALLKEEP_KEY = JSON.parse(this.run("key", "create", "--owner", "--json")).secret;
+  /** Makes a key, so that the commands after this one can change what is in the organization, which
+   * has to be named when there are several. */
+  manage(...organization: string[]) {
+    const which = organization.flatMap((name) => ["--organization", name]);
+    const made = this.run("key", "create", "--owner", "--json", ...which);
+    this.env.HALLKEEP_KEY = JSON.parse(made).secret;
     this.env.HALLKEEP_SERVER = this.address;
   }
 

@@ -140,7 +140,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       await fits(other, "over");
 
       // For somebody who was there before.
-      hallkeep.manage();
+      hallkeep.manage("northwind-dental");
       const invite = () => linkIn(hallkeep.run("person", "invite", "sam@example.com", "--by-hand"));
       const sams = await somebody(browser);
       await sams.goto(invite());
