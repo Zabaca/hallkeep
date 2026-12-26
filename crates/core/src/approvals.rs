@@ -742,6 +742,9 @@ pub struct Approval {
     pub expires_at: OffsetDateTime,
     pub answered_at: Option<OffsetDateTime>,
     pub answered_by: Option<Named<MembershipId>>,
+    /// Somebody whom it is about, when they ended the agent or its key while it waited. They may, and it is
+    /// told to whoever looks, or their own removal would be gone without a word.
+    pub stopped_by: Option<Named<MembershipId>>,
 }
 
 /// Which of them to read.

@@ -94,7 +94,7 @@ fn hostile(ask: &Ask) -> Result<Value, NotDone> {
     let group = json!({ "id": ID, "name": ORDERS, "title": ORDERS });
     let list = |one: Value| json!({ "items": [one], "next": ORDERS });
     let approval = json!({
-        "id": ID, "state": "waits", "agent": who, "on_word_of": who, "needs_role": "admin",
+        "id": ID, "state": "waits", "agent": who, "on_word_of": who, "stopped_by": who, "needs_role": "admin",
         "says": [says], "page": format!("https://login.example.com/{ORDERS}"), "expires_at": ORDERS,
     });
     let note = json!({ "code": "x", "detail": says, "fix": says });

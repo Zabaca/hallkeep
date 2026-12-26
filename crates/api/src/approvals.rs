@@ -232,6 +232,10 @@ pub struct ApprovalShown {
     answered_at: Option<OffsetDateTime>,
     #[schema(required = true, example = json!(null))]
     answered_by: Option<Who>,
+    /// Somebody whom it is about and who ended the agent, or its key, while it waited. Nothing was done
+    /// then, and somebody else should look whether it is still wanted. Null for all others.
+    #[schema(required = true, example = json!(null))]
+    stopped_by: Option<Who>,
 }
 
 impl ApprovalShown {
@@ -259,6 +263,7 @@ impl ApprovalShown {
             expires_at: approval.expires_at,
             answered_at: approval.answered_at,
             answered_by: approval.answered_by.map(of_person),
+            stopped_by: approval.stopped_by.map(of_person),
         }
     }
 }

@@ -557,14 +557,24 @@ fn rules(rules: &Value) -> Value {
 }
 
 fn waiting(approval: &Value) -> Value {
-    json!({
+    let mut shown_as = json!({
         "id": own(text(approval, "/id")),
         "state": own(text(approval, "/state")),
         "asked_by": theirs(text(approval, "/agent/name")),
         "what": shown(approval, "/says", |says| told(text(says, ""))),
         "page": address(text(approval, "/page")),
         "until": own(text(approval, "/expires_at")),
-    })
+    });
+    let stopped_by = text(approval, "/stopped_by/name");
+    if !stopped_by.is_empty() {
+        put(&mut shown_as, "agent_ended_by", theirs(stopped_by));
+        put(
+            &mut shown_as,
+            "needs_a_look",
+            "Whoever ended the agent that asked for this is the one it was about. Nothing was done. Tell the one you act for: if it is still wanted, somebody else does it by hand, or has you ask for it again.".into(),
+        );
+    }
+    shown_as
 }
 
 /// What waits, as the answer to the change that does.

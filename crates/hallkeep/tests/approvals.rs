@@ -695,6 +695,69 @@ async fn nobody_answers_what_is_about_themselves() {
     assert_eq!(log["items"][0]["approved_by"]["name"], "member", "{log}");
 }
 
+/// Whoever a change is about can end the agent that asked for it, as any admin can. That is not done quietly:
+/// the page says who it was and leads to doing it by hand, and so does the list, also when its day is over.
+#[tokio::test]
+async fn whoever_ends_the_agent_that_asked_about_them_is_named() {
+    let place = Place::new().await;
+    let (kim, boss) = (&place.a.admin, &place.a.member);
+    place.make_admin(boss.membership.as_uuid()).await;
+    let gone = format!("/people/{}", kim.membership);
+    let person = async |side: PersonId, end: Vec<String>| {
+        for path in end {
+            let mut browser = place.signed_in(side).await;
+            let url = format!("/api/v1/organizations/org-a{path}");
+            let ended = browser.delete(&url).await;
+            assert_eq!(ended.status, 200, "{}", ended.body);
+        }
+    };
+    let by = Acting::operator(place.a.organization);
+    let mut look = place.signed_in(boss.person).await;
+    for (number, who, by_the_key) in [
+        (1, kim, false),
+        (2, kim, true),
+        // Somebody else may have a reason, and there is nothing to tell of.
+        (3, boss, false),
+    ] {
+        let name = format!("asks-{number}");
+        let (key, agent) = place.key(&by, &name, Role::Admin).await;
+        let asked = place.ask(Method::DELETE, &gone, None, &agent).await;
+        let path = asked.page();
+        let ends = if by_the_key {
+            format!("/keys/{key}")
+        } else {
+            format!("/agents/{name}")
+        };
+        person(who.person, vec![ends]).await;
+        let is_told = who.membership == kim.membership;
+        for day_is_over in [false, true] {
+            if day_is_over {
+                let over = "UPDATE approvals SET expires_at = now() - interval '1 second',
+                    created_at = created_at - interval '1 day', request = NULL
+                    WHERE answered_at IS NULL";
+                let entries = "SET session_replication_role = replica;
+                    UPDATE audit_log SET at = at - interval '1 minute';
+                    UPDATE audit_log_about SET at = at - interval '1 minute';";
+                place.server.database.run(format!("{entries}{over}")).await;
+            }
+            let page = look.get(&path).await;
+            let says = "&#34;admin&#34; ended the agent that asked for this. It was about &#34;admin&#34; themselves. Nothing was done.";
+            let says = page.body.contains(says) || page.body.contains(&says.replace("&#34;", "\""));
+            assert_eq!(says, is_told, "{}", page.body);
+            let link = format!("/console/org-a?open=person.{}", kim.membership);
+            assert_eq!(page.body.contains(&link), is_told, "{}", page.body);
+        }
+        let reader = place
+            .key(&by, &format!("reads-{number}"), Role::Auditor)
+            .await
+            .1;
+        let list = place.get("/approvals", &reader).await;
+        let first = &list["items"][0];
+        assert_eq!(first["stopped_by"]["name"] == "admin", is_told, "{first}");
+        assert_eq!(first["state"] == "agent_gone", is_told, "{first}");
+    }
+}
+
 /// Two people of one name who are both here are told from each other.
 #[tokio::test]
 async fn somebody_with_the_name_of_another_who_is_here_is_told_from_them() {

@@ -12,8 +12,8 @@ use axum::routing::get;
 use axum::{Extension, Form, Router};
 use hallkeep_core::{
     Acting, Approval, ApprovalFailure, ApprovalFilter, ApprovalId, ApprovalState, Approves,
-    Failure, Mention, NotAllowed, NotDone, OrganizationId, Page, Permission, Role, Session, Told,
-    decide_inside,
+    Failure, MembershipId, Mention, Named, NotAllowed, NotDone, OrganizationId, Page, Permission,
+    Role, Session, Told, decide_inside,
 };
 use serde::Deserialize;
 use time::{Duration, OffsetDateTime};
@@ -217,6 +217,15 @@ impl ApprovalPage {
         } else {
             "An admin or an owner"
         }
+    }
+
+    /// Where the console shows this person.
+    fn by_hand(&self, who: &Named<MembershipId>) -> String {
+        let organization = self.here.rsplit('/').nth(1).unwrap_or_default();
+        format!(
+            "{}/console/{organization}?open=person.{}",
+            self.frame.issuer, who.id
+        )
     }
 
     fn asked(&self) -> String {

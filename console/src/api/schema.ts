@@ -1535,6 +1535,7 @@ export interface components {
              */
             says: string[];
             state: components["schemas"]["ApprovalState"];
+            stopped_by: components["schemas"]["Who"] | null;
             /**
              * @description Whether that person can allow it: `yes`, `above_own_role` when their role does not reach as far,
              *     `about_themselves` when it is about them and somebody else has to, or `nobody`.
@@ -3672,6 +3673,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -3891,6 +3896,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -3985,6 +3994,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -4148,6 +4161,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -4227,6 +4244,10 @@ export interface operations {
                      *             "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *           ],
                      *           "state": "waits",
+                     *           "stopped_by": {
+                     *             "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *             "name": "Robin Vega"
+                     *           },
                      *           "they_may_allow": "yes"
                      *         }
                      *       ],
@@ -4288,6 +4309,10 @@ export interface operations {
                      *         "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *       ],
                      *       "state": "waits",
+                     *       "stopped_by": {
+                     *         "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *         "name": "Robin Vega"
+                     *       },
                      *       "they_may_allow": "yes"
                      *     }
                      */
@@ -4584,6 +4609,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -4717,6 +4746,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -4911,6 +4944,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -5065,6 +5102,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -5306,6 +5347,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -5416,6 +5461,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -5542,6 +5591,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -5657,6 +5710,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -5783,6 +5840,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -5918,6 +5979,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -6193,6 +6258,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -6327,6 +6396,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -6432,6 +6505,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -6573,6 +6650,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -7088,6 +7169,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -7213,6 +7298,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -7317,6 +7406,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -7499,6 +7592,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -7603,6 +7700,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -7863,6 +7964,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -8022,6 +8127,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -8138,6 +8247,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -8365,6 +8478,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -8461,6 +8578,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -8616,6 +8737,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -8769,6 +8894,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -8885,6 +9014,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -8975,6 +9108,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -9112,6 +9249,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -9195,6 +9336,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -9461,6 +9606,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -9590,6 +9739,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -9782,6 +9935,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -9896,6 +10053,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -10379,6 +10540,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",
@@ -10538,6 +10703,10 @@ export interface operations {
                      *           "Make \"Robin Vega\" an admin of this organization, who can change everything but who the owners are."
                      *         ],
                      *         "state": "waits",
+                     *         "stopped_by": {
+                     *           "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *           "name": "Robin Vega"
+                     *         },
                      *         "they_may_allow": "yes"
                      *       },
                      *       "code": "waits_for_approval",

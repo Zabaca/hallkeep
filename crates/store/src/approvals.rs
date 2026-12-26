@@ -1089,13 +1089,30 @@ macro_rules! select_approvals {
                     WHERE h.organization_id = p.organization_id AND h.membership_id = m.id) AS word_roles,
                 p.expires_at <= $2 AS expired, p.outdated_at IS NOT NULL AS outdated,
                 k.ended_at IS NOT NULL OR a.ended_at IS NOT NULL OR k.expires_at <= $2
-                    OR m.ended_at IS NOT NULL OR k.created_at <= m.last_ended_at AS gone
+                    OR m.ended_at IS NOT NULL OR k.created_at <= m.last_ended_at AS gone,
+                e.id AS stopped_by, e.name AS stopped_name
             FROM approvals p
             JOIN agents a ON a.organization_id = p.organization_id AND a.id = p.agent_id
             JOIN keys k ON k.organization_id = p.organization_id AND k.id = p.key_id
             LEFT JOIN memberships m ON m.organization_id = p.organization_id
                 AND m.id = coalesce(k.made_by_membership, k.goes_back_to)
             LEFT JOIN memberships w ON w.organization_id = p.organization_id AND w.id = p.answered_by
+            LEFT JOIN LATERAL (
+                -- Who ended the agent, its key or whoever it works for, also by an agent of their own.
+                SELECT s.id, s.name::text FROM audit_log_about o
+                JOIN audit_log l ON l.id = o.entry_id AND l.organization_id = o.organization_id
+                LEFT JOIN keys b ON b.organization_id = l.organization_id AND b.id = l.key_id
+                JOIN memberships s ON s.organization_id = l.organization_id
+                    AND s.id = CASE l.actor WHEN 'person' THEN l.actor_id
+                        ELSE coalesce(b.made_by_membership, b.goes_back_to) END
+                WHERE p.answered_at IS NULL AND p.outdated_at IS NULL
+                    AND coalesce(k.ended_at, a.ended_at, m.ended_at) IS NOT NULL
+                    AND o.organization_id = p.organization_id
+                    AND o.about = ANY(ARRAY[p.agent_id, p.key_id, m.id])
+                    AND o.at >= p.created_at AND o.at < p.expires_at
+                    AND (l.kind, o.about) IN (('agent_ended', p.agent_id), ('key_ended', p.key_id),
+                        ('membership_ended', m.id))
+                ORDER BY o.at LIMIT 1) e ON true
             WHERE p.organization_id = $1 ",
             $rest
         )
@@ -1105,14 +1122,6 @@ macro_rules! select_approvals {
 fn read_approval(row: &PgRow) -> Result<Approval> {
     let approved: Option<bool> = row.try_get("approved")?;
     let (expired, gone): (bool, Option<bool>) = (row.try_get("expired")?, row.try_get("gone")?);
-    let state = match approved {
-        Some(true) => ApprovalState::Approved,
-        Some(false) => ApprovalState::Refused,
-        None if row.try_get("outdated")? => ApprovalState::Outdated,
-        None if expired => ApprovalState::Expired,
-        None if gone == Some(true) => ApprovalState::AgentGone,
-        None => ApprovalState::Waits,
-    };
     let member = |id: &str, name: &str| -> Result<_> {
         let id: Option<Uuid> = row.try_get(id)?;
         let name: Option<String> = row.try_get(name)?;
@@ -1125,6 +1134,18 @@ fn read_approval(row: &PgRow) -> Result<Approval> {
         tracing::warn!("what waits for approval was written by another version: {error}");
         Asked::unreadable()
     });
+    let stopped_by = member("stopped_by", "stopped_name")?;
+    let stopped_by = stopped_by.filter(|who| asked.about().contains(&who.id));
+    let state = match approved {
+        Some(true) => ApprovalState::Approved,
+        Some(false) => ApprovalState::Refused,
+        None if row.try_get("outdated")? => ApprovalState::Outdated,
+        // Also when its day is over since: nobody could answer it any more.
+        None if stopped_by.is_some() => ApprovalState::AgentGone,
+        None if expired => ApprovalState::Expired,
+        None if gone == Some(true) => ApprovalState::AgentGone,
+        None => ApprovalState::Waits,
+    };
     let on_word_of = member("word_of", "word_name")?;
     let roles: Vec<String> = row.try_get("word_roles")?;
     let reaches =
@@ -1150,6 +1171,7 @@ fn read_approval(row: &PgRow) -> Result<Approval> {
         expires_at: row.try_get("expires_at")?,
         answered_at: row.try_get("answered_at")?,
         answered_by: member("answered_by", "answered_name")?,
+        stopped_by,
     })
 }
 
