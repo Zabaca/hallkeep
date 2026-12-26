@@ -13,8 +13,9 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{Extension, Form, Router};
 use hallkeep_core::{
-    Acting, AgentMay, ApprovalFailure, Failure, LetsAgentsIn, Mention, NotLetIn, OrganizationId,
-    Outage, PendingRequest, Program, RequestId, Role, Session, Try, Visitor, most_for_agent,
+    Acting, AgentMay, ApprovalFailure, Failure, LetsAgentsIn, MOST_KEYS, Mention, NotLetIn,
+    OrganizationId, Outage, PendingRequest, PersonId, Program, RequestId, Role, Session, Try,
+    Visitor, most_for_agent,
 };
 use serde::Deserialize;
 use time::OffsetDateTime;
@@ -46,21 +47,8 @@ async fn begin<S: Storage, L: LetsAgentsIn>(
         Err(not) => return not_let_in(&here, not),
     };
     app.may_try(here.attempt(Try::SignInBegun, None)).await?;
-    let back = PendingRequest {
-        app: None,
-        continue_at: PAGE.to_owned(),
-        data: wants,
-    };
-    let visitor = Visitor {
-        browser: here.browser(),
-        also: &[],
-        from: here.from,
-        person: here.session(&app).await?.map(|session| session.person),
-    };
-    let kept = app
-        .storage
-        .keep_request(visitor, &back, OffsetDateTime::now_utc());
-    let id = kept.await.map_err(Problem::stored::<S>)?;
+    let person = here.session(&app).await?.map(|session| session.person);
+    let id = app.keep(&here, person, wants).await?;
     Ok(Redirect::to(&here.link(&onward(PAGE, id, None))).into_response())
 }
 
@@ -118,7 +106,7 @@ enum Trouble {
 
 impl AskPage {
     fn question(&self) -> String {
-        format!("Do you want to let \"{}\" work for you?", self.program.name)
+        format!("Let a program from {} work for you?", self.program.host)
     }
 
     fn most(&self) -> &'static str {
@@ -147,6 +135,43 @@ struct Came {
 }
 
 impl<S: Storage> App<S> {
+    /// Keeps what a program wants until the person has answered.
+    async fn keep(
+        &self,
+        here: &Here,
+        person: Option<PersonId>,
+        wants: String,
+    ) -> Result<RequestId, Problem> {
+        let back = PendingRequest {
+            app: None,
+            continue_at: PAGE.to_owned(),
+            data: wants,
+        };
+        let visitor = Visitor {
+            browser: here.browser(),
+            also: &[],
+            from: here.from,
+            person,
+        };
+        let now = OffsetDateTime::now_utc();
+        let kept = self.storage.keep_request(visitor, &back, now).await;
+        kept.map_err(Problem::stored::<S>)
+    }
+
+    /// Uses the kept request up. A button that is pressed three times answers once.
+    async fn take(&self, here: &Here, request: RequestId) -> Result<(), Problem> {
+        let now = OffsetDateTime::now_utc();
+        let taken = self
+            .storage
+            .take_request(request, here.browser(), now)
+            .await;
+        if taken.map_err(Problem::stored::<S>)? {
+            Ok(())
+        } else {
+            Err(Problem::RequestOver)
+        }
+    }
+
     async fn came(
         &self,
         here: &Here,
@@ -277,6 +302,7 @@ async fn answer<S: Storage, L: LetsAgentsIn>(
         Answer::Look => AgentMay::Look,
         Answer::Change => AgentMay::Change,
         Answer::No => {
+            app.take(&here, came.request).await?;
             return match lets_in.not_let_in(&issuer, &came.wants) {
                 Ok(back) => back_to(&here, "Nobody was let in".to_owned(), back),
                 Err(not) => not_let_in(&here, not),
@@ -288,22 +314,32 @@ async fn answer<S: Storage, L: LetsAgentsIn>(
         Ok(program) => program,
         Err(not) => return not_let_in(&here, not),
     };
-    let again = |program, trouble| {
+    let again = |request, program, trouble| {
         let inside = (organization.clone(), &by);
-        ask(&here, came.request, program, inside, Some(trouble))
+        ask(&here, request, program, inside, Some(trouble))
     };
     if program.seen != sent.seen {
-        return again(program, Trouble::Changed);
+        return again(came.request, program, Trouble::Changed);
     }
+    app.take(&here, came.request).await?;
     match lets_in.let_in(&by, &issuer, &came.wants, may).await {
         Ok(back) => back_to(
             &here,
-            format!("\"{}\" can work for you now", program.name),
+            format!("The program from {} can work for you now", program.host),
             back,
         ),
         Err(Failure::Approval(ApprovalFailure::SignInAgain)) => {
-            again(program, Trouble::SignInAgain)
+            // They come back to it, so there has to be one again.
+            let request = app.keep(&here, Some(session.person), came.wants).await?;
+            again(request, program, Trouble::SignInAgain)
         }
+        Err(Failure::TooManyKeys) => not_let_in(
+            &here,
+            NotLetIn {
+                detail: format!("The organization has {MOST_KEYS} keys of agents that work, which is the most there can be."),
+                fix: "Nobody was let in. \"hallkeep key list\" shows them, with when each was used last, and \"hallkeep key end\" ends one that nobody needs. Then begin again in the program.".to_owned(),
+            },
+        ),
         Err(Failure::NotAllowed(_)) => Err(Problem::NotFound),
         Err(Failure::Unavailable | Failure::Interrupted) => Err(outage(Outage::Away)),
         Err(Failure::Busy) => Err(outage(Outage::Busy)),

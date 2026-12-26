@@ -1364,7 +1364,7 @@ async fn somebody_is_invited_and_let_go_with_the_command() {
     );
     let said = owner.types("person invite samira@example.com").good();
     assert!(
-        said.contains("Samira belonged here with this address"),
+        said.contains("\"Samira\" belonged here with this address"),
         "{said}"
     );
 }

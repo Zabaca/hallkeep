@@ -13,7 +13,8 @@ use crate::{Acting, Failure, Key, Role, Storage};
 
 /// After this the person has to let it in again.
 pub const AGENT_SIGN_IN_LASTS: Duration = Duration::days(30);
-/// How many of one person work at once in an organization. The oldest ends when there is another.
+/// How many of one person work at once in an organization, each another program: the same one takes the
+/// place of the one before. The oldest ends when there is another.
 pub const MOST_AGENT_SIGN_INS: u16 = 10;
 /// How long the program has to exchange its code.
 pub const AGENT_CODE_LASTS: Duration = Duration::minutes(1);
@@ -111,10 +112,13 @@ pub trait AgentSignIns: Storage {
 /// A program that sent somebody here to be let in, as far as it can be known.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
-    /// What it calls itself. Anybody can write that.
+    /// What it calls itself. Anybody can write anything there, so it is short, and has nothing in it that
+    /// ends a quote or cannot be seen.
     pub name: String,
-    /// The host that vouches for the name, which is where it was read.
+    /// The host at which that was read. Nobody else can say that they are there.
     pub host: String,
+    /// The whole address of it. Where everybody can put a file, the host alone says nothing.
+    pub address: String,
     /// Where the answer goes. None for a program on the computer in front of the person.
     pub answers_at: Option<String>,
     /// The hash of all of it, so that a yes is to what was shown.
@@ -134,7 +138,7 @@ pub trait LetsAgentsIn: Clone + Send + Sync + 'static {
     /// Reads what the program sent a person here with, for the page to keep. It has asked nobody yet.
     fn wants(&self, issuer: &str, query: &str) -> Result<String, NotLetIn>;
 
-    /// Asks the program's own host about it.
+    /// Asks the program's own host about it, once for each `wants`.
     fn program(&self, wants: &str) -> impl Future<Output = Result<Program, NotLetIn>> + Send;
 
     /// Makes the agent, and gives the address that takes the person back.
@@ -159,6 +163,6 @@ pub enum AgentMay {
 }
 
 /// The hash of the key of whoever calls, found out by another part of this program before it asks the
-/// API. It is no header and nothing that anybody can send.
+/// API, and counted among what they may ask. It is no header and nothing that anybody can send.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WithKey(pub [u8; 32]);

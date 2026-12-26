@@ -19,6 +19,7 @@ use crate::description::Shape;
 use crate::fields::{Fields, Read, each, flag, text, wrong};
 use crate::organization::PersonLowered;
 use crate::people::Person;
+use crate::plans::words::quoted;
 use crate::problem::{Code, Fault, Problem};
 use crate::route::{Answer, Call, Parameter, Route, Takes, a_reference, page};
 use crate::shown::{ActorShown, List, Note, RoleShown, Short};
@@ -574,7 +575,7 @@ fn made(
     let begins_again = left.map(|left| {
         Note::new(
             "begins_again",
-            format!("{} belonged here with this address and has left. If they sign in as they did then, that place begins again, with nothing but what this invitation gives.", left.name),
+            format!("{} belonged here with this address and has left. If they sign in as they did then, that place begins again, with nothing but what this invitation gives.", quoted(&left.name)),
             "Tell them to sign in with the passkey that they had. If they make a new one, your apps take them for somebody new, and whoever runs Hallkeep has to say again whose the address is.",
         )
     });

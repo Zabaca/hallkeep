@@ -3,8 +3,8 @@
 
 use hallkeep_config::values::{NO_EVERYONE, is_unseen, means_everyone};
 use hallkeep_core::{
-    About, Change, Does, Effect, Elsewhere, Kind, MOST_APP_ROLES, Misfit, NeedsYes, People,
-    PlanEntry, PlanFault, Spot, Tells, There,
+    About, Change, Does, Effect, Elsewhere, Kind, MOST_APP_ROLES, Misfit, People, PlanEntry,
+    PlanFault, Role, Spot, Tells, There,
 };
 
 use crate::problem::{Code, Fault};
@@ -256,27 +256,24 @@ pub fn of_elsewhere(one: &Elsewhere) -> Note {
 
 const BEFOREHAND: &str = "How many they are is theirs to know. Tell someone in each beforehand, so that they can say what they need.";
 
-/// That whoever applies it will be told to wait.
-pub fn of_waiting(waits: NeedsYes) -> Note {
-    let who = crate::approvals::words::whoever(waits.needs);
-    let fix = "Apply it all the same. If it waits, the answer has the page on which they allow it.";
-    if waits.is_sure {
-        Note::new(
-            "waits_for_approval",
-            format!(
-                "This waits for a person when you apply it: {who} of the organization has to allow it."
-            ),
-            fix,
-        )
-    } else {
-        Note::new(
+/// That whoever applies it will be told to wait for somebody of this role. Without one it could not be found
+/// out.
+pub fn of_waiting(needs: Option<Role>) -> Note {
+    let Some(needs) = needs else {
+        return Note::new(
             "may_wait_for_approval",
-            format!(
-                "This may wait for a person when you apply it, {who} of the organization. That depends on who has the apps in it, and is known then."
-            ),
-            fix,
-        )
-    }
+            "Hallkeep was too busy to find out whether this waits for a person when you apply it.",
+            "Plan it again in a moment to know. Or apply it: if it waits, the answer says so.",
+        );
+    };
+    let who = crate::approvals::words::whoever(needs);
+    Note::new(
+        "waits_for_approval",
+        format!(
+            "This waits for a person when you apply it: {who} of the organization has to allow it."
+        ),
+        "Apply it all the same. The answer has the page on which they allow it.",
+    )
 }
 
 /// What was forgotten for new apps, once for all of them, however many a file sets up.

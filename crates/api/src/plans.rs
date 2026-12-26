@@ -673,7 +673,26 @@ async fn make<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let (place, wanted) = apart(place, read).await?;
     drop(waits);
     let plan = call.storage.make_plan(&call.by, &wanted?, call.now).await;
-    shown(place, &call, plan.map_err(not_planned)?).await
+    let plan = plan.map_err(not_planned)?;
+    let (place, waits) = match call.by.actor() {
+        Actor::Agent(_) if !plan.tells.is_empty() => {
+            drop(place);
+            // It is as much work as applying it, and holds the organization as long.
+            let applying = call.desks.applying.place(&call.by).await?;
+            let found = call.storage.would_wait(&call.by, plan.id, call.now).await;
+            drop(applying);
+            let waits = match found.map_err(Into::into) {
+                Ok(needs) => needs.map(|needs| words::of_waiting(Some(needs))),
+                Err(Failure::Busy | Failure::Unavailable | Failure::Interrupted) => {
+                    Some(words::of_waiting(None))
+                }
+                Err(why) => return Err(no_plan(why)),
+            };
+            (call.desks.making.place(&call.by).await?, waits)
+        }
+        _ => (place, None),
+    };
+    shown(place, &call, plan, waits).await
 }
 
 /// Why there is no plan. Looking for less, as other questions are advised, is no way to ask for one.
@@ -744,19 +763,17 @@ fn with_secrets(file: File, mut secrets: BTreeMap<String, String>) -> Result<Wan
 
 /// The first of these places in the file, and how many more there are.
 /// A plan as it is shown. It can name everyone in the organization, so this too is done apart.
-async fn shown<S: Storage>(place: Place, call: &Call<S>, plan: Plan) -> Result<Answer, Problem> {
+async fn shown<S>(
+    place: Place,
+    call: &Call<S>,
+    plan: Plan,
+    waits: Option<Note>,
+) -> Result<Answer, Problem> {
     let (organization, issuer) = (call.organization().to_owned(), call.issuer.clone());
     let asked_by = call.by.role();
-    let waits = match (call.by.actor(), plan.applied_at, plan.tells.waits()) {
-        (Actor::Agent(_), None, Some(waits)) => {
-            let settings = call.storage.settings(&call.by).await.map_err(failed)?;
-            settings.agents_need_approval.then_some(waits)
-        }
-        _ => None,
-    };
     let show = move || {
         let mut shown = PlanShown::of(plan, &issuer, asked_by);
-        shown.notes.extend(waits.map(words::of_waiting));
+        shown.notes.extend(waits);
         shown.answer(&organization)
     };
     Ok(apart(place, show).await?.1)
@@ -767,7 +784,7 @@ async fn show<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     std::mem::take(&mut call.query).done(Some(()))?;
     let place = call.desks.making.place(&call.by).await?;
     let plan = call.storage.plan(&call.by, id, call.now).await;
-    shown(place, &call, plan.map_err(no_plan)?).await
+    shown(place, &call, plan.map_err(no_plan)?, None).await
 }
 
 async fn apply<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
@@ -776,7 +793,7 @@ async fn apply<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let place = call.desks.applying.place(&call.by).await?;
     let applied = call.storage.apply_plan(&call.by, id, call.now).await;
     let plan = applied.map_err(|error| not_applied(no_plan(error)))?;
-    shown(place, &call, plan).await
+    shown(place, &call, plan, None).await
 }
 
 /// What only the database could say, about one thing among many. The words are those of the change

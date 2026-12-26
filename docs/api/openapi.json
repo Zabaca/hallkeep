@@ -1096,6 +1096,11 @@
             },
             "type": "array"
           },
+          "client_id": {
+            "description": "The address by which a program is known that a person let in as an agent.",
+            "example": "https://agent.example.com/client.json",
+            "type": "string"
+          },
           "count": {
             "format": "int32",
             "minimum": 0,
@@ -2952,6 +2957,16 @@
             },
             "type": "array"
           },
+          "only_apps": {
+            "description": "The only apps that the caller's key changes something of. Null when it is not for named ones.",
+            "items": {
+              "$ref": "#/components/schemas/Short"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "permissions": {
             "description": "What the role allows. Each route says which one it needs.",
             "examples": [
@@ -3000,6 +3015,7 @@
           "caller_name",
           "role",
           "permissions",
+          "only_apps",
           "notes"
         ],
         "type": "object"
@@ -4631,6 +4647,13 @@
                           "code": "nobody_has_access",
                           "detail": "Nobody can open this app yet.",
                           "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                        }
+                      ],
+                      "only_apps": [
+                        {
+                          "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                          "name": "staff",
+                          "title": "Staff"
                         }
                       ],
                       "permissions": [
@@ -7560,6 +7583,16 @@
             "example": "robin",
             "in": "query",
             "name": "search",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only this person, by their id. Someone who has left is shown with `ended`.",
+            "example": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+            "in": "query",
+            "name": "person",
             "required": false,
             "schema": {
               "type": "string"
@@ -11722,6 +11755,16 @@
             "example": "robin",
             "in": "query",
             "name": "search",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only who has exactly this name, in capitals or not. Several people can have one name.",
+            "example": "Robin Vega",
+            "in": "query",
+            "name": "called",
             "required": false,
             "schema": {
               "type": "string"

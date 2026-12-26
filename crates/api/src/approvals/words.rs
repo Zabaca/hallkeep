@@ -546,7 +546,7 @@ fn will(event: &Event) -> String {
             with(role.as_ref()),
             holder(from)
         ),
-        Event::AgentAdded { agent, role } => format!(
+        Event::AgentAdded { agent, role, .. } => format!(
             "Add the agent {}. Whatever key it gets later, it can never do more than {}.",
             who(agent),
             can(*role)
@@ -976,10 +976,12 @@ mod tests {
             role: Some(Role::Owner),
             read_only,
             apps,
+            client_id: None,
         };
         let added = Event::AgentAdded {
             agent: agent.clone(),
             role: Role::Owner,
+            client_id: None,
         };
         let told = says(&asked(vec![added, key(false, None)]), &agent);
         assert_eq!(

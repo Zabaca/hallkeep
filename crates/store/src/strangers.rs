@@ -219,6 +219,10 @@ const HELD: &[(&str, Held)] = &[
     ("people::take_back_address", Not("the machine itself")),
     ("waiting::requests", Together(&[REQUEST])),
     ("waiting::keep_request", After(&[Try::SignInBegun])),
+    (
+        "waiting::take_request",
+        Not("someone who is signed in and may read what is here"),
+    ),
     ("waiting::keep_step", After(&[Try::PasskeyAsked, Try::Link])),
     (
         "waiting::take_step",

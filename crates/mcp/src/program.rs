@@ -12,7 +12,8 @@ use crate::data::shown;
 pub const LONGEST_ADDRESS: usize = 1000;
 /// Far more than any has.
 const MOST_ADDRESSES: usize = 100;
-const LONGEST_NAME: usize = 60;
+/// Enough for a name, and too short for a sentence that vouches for one.
+const LONGEST_NAME: usize = 30;
 
 /// Reads a document from the web. The one who gives the address chose it, so whoever implements this
 /// goes to no place that is not for everybody, follows nothing, and stops at a length.
@@ -90,10 +91,14 @@ pub fn name_in(document: &[u8], client_id: &str, redirect: &str) -> Result<Strin
             "The program asked to be answered at an address that is not its own.",
         ));
     }
-    let name = shown(
-        document.client_name.as_deref().unwrap_or_default(),
-        LONGEST_NAME,
-    );
+    // It stands on a page beside our own words, so it can end no quote there and open none.
+    let quotes = |letter: char| {
+        matches!(letter, '"' | '\'' | '`' | '\u{ab}' | '\u{bb}' | '\u{2018}'..='\u{201f}'
+            | '\u{2039}' | '\u{203a}' | '\u{2032}'..='\u{2036}' | '\u{300c}'..='\u{300f}'
+            | '\u{301d}'..='\u{301f}' | '\u{ff02}' | '\u{ff07}')
+    };
+    let name = document.client_name.unwrap_or_default().replace(quotes, "");
+    let name = shown(&name, LONGEST_NAME);
     let name = name.trim();
     Ok(if name.is_empty() {
         "A program without a name".to_owned()
@@ -267,8 +272,12 @@ mod tests {
         assert_eq!(named("Agent\u{202e}\n\u{200b}!"), "Agent !");
         assert_eq!(named(" \u{200b} "), "A program without a name");
         assert_eq!(
+            named("Claude\", and \u{201c}claude.ai\u{201d} answers for that. Its helper"),
+            "Claude, and claude.ai answers ... (cut)"
+        );
+        assert_eq!(
             named(&"a".repeat(500)).chars().count(),
-            60 + "... (cut)".len()
+            30 + "... (cut)".len()
         );
     }
 

@@ -5,6 +5,9 @@ import type { AddressInfo } from "node:net";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, setUp, test as base } from "./hallkeep.ts";
 
+/** As long as those of real programs, which has to fit on a phone. */
+const ABOUT = "/oauth/metadata/the-program-that-wants-to-be-let-in/client.json";
+
 /** A program on this computer that wants to be let in, as an agent's program is. */
 class Program {
   readonly verifier = randomBytes(32).toString("base64url");
@@ -17,7 +20,7 @@ class Program {
   static async start(name = "Clerk"): Promise<Program> {
     const server = createServer((request, answer) => {
       const url = new URL(request.url ?? "/", program.at);
-      if (url.pathname === "/client.json") {
+      if (url.pathname === ABOUT) {
         const about = { client_id: program.id, client_name: name, redirect_uris: [program.back] };
         answer.setHeader("content-type", "application/json").end(JSON.stringify(about));
         return;
@@ -34,14 +37,14 @@ class Program {
   }
 
   get id() {
-    return `${this.at}/client.json`;
+    return `${this.at}${ABOUT}`;
   }
 
   get back() {
     return `${this.at}/callback`;
   }
 
-  sends(hallkeep: string): string {
+  sends(hallkeep: string, state = "its state"): string {
     const all = new URLSearchParams({
       response_type: "code",
       client_id: this.id,
@@ -49,7 +52,7 @@ class Program {
       code_challenge: createHash("sha256").update(this.verifier).digest("base64url"),
       code_challenge_method: "S256",
       resource: `${hallkeep}/mcp`,
-      state: "its state",
+      state,
     });
     return `${hallkeep}/connect?${all}`;
   }
@@ -86,7 +89,7 @@ test("a person lets a program in with the keyboard alone, and it comes back by i
   await setUp(hallkeep, page);
   await page.goto(program.sends(hallkeep.address));
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-    'Do you want to let "Clerk" work for you?',
+    "Let a program from 127.0.0.1 work for you?",
   );
   await page.getByRole("button", { name: "Yes, to look only" }).focus();
   await page.keyboard.press("Enter");
@@ -178,7 +181,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       await look("connect-sign-in-again");
       program.server.close();
       program.server.closeAllConnections();
-      await page.goto(program.sends(hallkeep.address));
+      await page.goto(program.sends(hallkeep.address, "another"));
       await look("connect-not");
     });
   }

@@ -1,41 +1,21 @@
 //! What Hallkeep says names its own requests and commands. Whoever reads it here has tools, so each is
-//! told as the tool that does it. All that a tool is answered goes through [`in_tools`], so no tool has to
-//! think of it.
-
-use serde_json::Value;
+//! told as the tool that does it. Every sentence that a tool answers with goes through
+//! [`told`](crate::data::told), so no tool has to think of it.
 
 const METHODS: [&str; 5] = ["GET ", "POST ", "PATCH ", "PUT ", "DELETE "];
 const API: &str = "/api/v1";
-/// The fields of an answer that hold sentences. Names, files and what an app sent are in others.
-const SENTENCES: [&str; 4] = ["detail", "fix", "says", "why"];
 /// Beside a command that no tool stands for.
 const BY_HAND: &str = "(no tool does this: a person types it)";
 
-/// Puts tools in the place of requests and commands in every sentence of an answer.
-pub fn in_tools(answer: &mut Value) {
-    match answer {
-        Value::Array(all) => all.iter_mut().for_each(in_tools),
-        Value::Object(fields) => {
-            for (name, value) in fields {
-                if SENTENCES.contains(&name.as_str()) {
-                    each_text(value);
-                }
-                in_tools(value);
-            }
-        }
-        _ => {}
-    }
-}
+const NO_SECRETS: &str = "No tool takes a secret. Leave this setting out here. For an app that is new, add_app makes a secret and shows it. For one that is there, a person types \"hallkeep app new-secret\", or \"hallkeep front-check new-key\" for its proxy.";
 
-fn each_text(value: &mut Value) {
-    match value {
-        Value::String(text) => *text = with_tools(text),
-        Value::Array(all) => all.iter_mut().for_each(each_text),
-        _ => {}
-    }
-}
-
+/// Puts tools in the place of requests and commands in a sentence of the API. No name may be in it any more
+/// that somebody else wrote: see [`told_about`](crate::data::told_about), which is the one that asks.
 pub fn with_tools(text: &str) -> String {
+    // No tool takes a secret: what a model is given can end up anywhere.
+    if text.starts_with("Send it in \"secrets\"") {
+        return NO_SECRETS.to_owned();
+    }
     let mut told = String::with_capacity(text.len());
     let mut rest = text;
     while let Some((before, request, after)) = next_request(rest) {
@@ -121,13 +101,14 @@ fn commands_in(text: &str) -> String {
     told
 }
 
-const TOOLS_OF_COMMANDS: [(&str, &str); 11] = [
+const TOOLS_OF_COMMANDS: [(&str, &str); 12] = [
     ("hallkeep access grant", "give_access"),
     ("hallkeep access remove", "end_access"),
     ("hallkeep app add", "add_app"),
     ("hallkeep app change", "plan_changes"),
     ("hallkeep front-check add", "plan_changes"),
     ("hallkeep person invite", "invite_person"),
+    ("hallkeep person end", "person_leaves"),
     ("hallkeep person give-role", "give_role"),
     ("hallkeep person take-role", "give_role"),
     ("hallkeep plan", "plan_changes"),
@@ -135,10 +116,12 @@ const TOOLS_OF_COMMANDS: [(&str, &str); 11] = [
     ("hallkeep explain", "explain_sign_in"),
 ];
 
+pub const NO_TOOL: &str = "a request of the API that no tool sends";
+
 /// The tool that sends this request, or the command where there is none.
 pub fn tool_for(request: &str) -> String {
     let told = known(request);
-    told.unwrap_or_else(|| "a request of the API that no tool sends".to_owned())
+    told.unwrap_or_else(|| NO_TOOL.to_owned())
 }
 
 fn known(request: &str) -> Option<String> {
@@ -190,8 +173,8 @@ fn known(request: &str) -> Option<String> {
         ("POST", ["people", _, "roles"]) | ("DELETE", ["people", _, "roles", _]) => {
             "give_role".to_owned()
         }
+        ("DELETE", ["people", _]) => "person_leaves".to_owned(),
         // What a person has to do by hand, or no file can say.
-        ("DELETE", ["people", person]) => format!("hallkeep person end {person}"),
         ("PATCH", ["mail"]) => "hallkeep mail change".to_owned(),
         ("POST", ["keys"]) => "hallkeep key create".to_owned(),
         ("POST", ["apps", app, "secret"]) => format!("hallkeep app new-secret {app}"),
@@ -208,8 +191,6 @@ fn known(request: &str) -> Option<String> {
 mod tests {
     use std::fs;
     use std::path::Path;
-
-    use serde_json::json;
 
     use super::*;
 
@@ -253,6 +234,14 @@ mod tests {
                 "Type \"hallkeep vouch\" (no tool does this: a person types it) at the machine, or \"plan_changes\".",
             ),
             ("Send \"to\" again.", "Send \"to\" again."),
+            (
+                "Send it in \"secrets\", under \"apps.wiki.secret\". The command \"hallkeep plan\" does that.",
+                NO_SECRETS,
+            ),
+            (
+                "Then \"DELETE /api/v1/organizations/x/people/0193\".",
+                "Then \"person_leaves\".",
+            ),
             ("It is called \"hallkeep\".", "It is called \"hallkeep\"."),
             (
                 "See \"POST /api/v1/unheard-of\".",
@@ -261,26 +250,6 @@ mod tests {
         ] {
             assert_eq!(with_tools(said), told);
         }
-    }
-
-    #[test]
-    fn sentences_are_told_in_tools_and_names_are_left() {
-        let request = "\"GET /api/v1/me\"";
-        let mut answer = json!({
-            "name": request, "text": request, "detail": request,
-            "fix": { "detail": request, "path": "/api/v1/me" },
-            "approval": { "says": [request, request] }, "notes": [{ "fix": request }],
-        });
-        in_tools(&mut answer);
-        let tool = "\"what_is_here\"";
-        assert_eq!(
-            answer,
-            json!({
-                "name": request, "text": request, "detail": tool,
-                "fix": { "detail": tool, "path": "/api/v1/me" },
-                "approval": { "says": [tool, tool] }, "notes": [{ "fix": tool }],
-            })
-        );
     }
 
     /// The sentences of the API, wherever it says them: each request in them is one that is known here.

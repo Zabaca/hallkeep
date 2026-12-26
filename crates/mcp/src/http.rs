@@ -8,12 +8,12 @@ use axum::http::{HeaderMap, HeaderName, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
 use axum::{Json, Router};
-use hallkeep_core::{CameFrom, WithKey, judge_key};
+use hallkeep_core::{Attempt, CameFrom, MayTry, Try, WithKey, judge_key};
 use hallkeep_keys::{TokenHash, TokenKind};
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use serde_json::{Value, json};
-use time::OffsetDateTime;
+use time::{Duration, OffsetDateTime};
 
 use crate::server::Tools;
 use crate::within::Within;
@@ -126,11 +126,51 @@ fn away<S: Storage>(error: &S::Error) -> Response {
     (StatusCode::SERVICE_UNAVAILABLE, not_kept(), Json(said)).into_response()
 }
 
+/// Said to whoever has to wait before they ask again.
+fn too_many(wait: Duration, detail: &str) -> Response {
+    let wait = wait.whole_seconds().max(1).to_string();
+    let said = json!({ "error": "too_many_requests", "error_description": detail });
+    let headers = [(header::RETRY_AFTER, wait)];
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        not_kept(),
+        headers,
+        Json(said),
+    )
+        .into_response()
+}
+
 impl<S: Storage> App<S> {
+    /// Whoever comes with something that opens nothing is counted, as at the API, and by where they come
+    /// from. What works is let in before anything is counted.
+    async fn turned_away(&self, shown: &str, from: Option<CameFrom>) -> Response {
+        let hash = TokenHash::of_presented(TokenKind::Key, shown)
+            .or_else(|_| TokenHash::of_presented(TokenKind::Agent, shown));
+        let Ok(hash) = hash else {
+            // It is nothing that was ever looked up.
+            return not_let_in(&self.issuer, true);
+        };
+        let attempt = Attempt {
+            what: Try::UnknownKey,
+            about: Some(hash.as_bytes()),
+            from,
+            at: None,
+            session: None,
+        };
+        let now = OffsetDateTime::now_utc();
+        match self.storage.may_try(attempt, now).await {
+            Ok(MayTry::After(wait)) => too_many(
+                wait,
+                "This token or key does not work, and too many that do not were sent from the same place. One that works is let in at once.",
+            ),
+            Ok(MayTry::Now) => not_let_in(&self.issuer, true),
+            Err(error) => away::<S>(&error),
+        }
+    }
+
     /// The hash of the key that whoever calls has, or that their token stands for. None for a token that
     /// was made for anything else, such as an app, whoever signed in with it.
-    async fn key(&self, shown: &str) -> Result<Option<[u8; 32]>, S::Error> {
-        let now = OffsetDateTime::now_utc();
+    async fn key(&self, shown: &str, now: OffsetDateTime) -> Result<Option<[u8; 32]>, S::Error> {
         let key = if let Ok(token) = TokenHash::of_presented(TokenKind::Agent, shown) {
             self.storage.key_of_token(*token.as_bytes(), now).await?
         } else {
@@ -161,15 +201,28 @@ async fn call<S: Storage>(State(app): State<App<S>>, request: Request) -> Respon
         let sent_one = request.headers().contains_key(header::AUTHORIZATION);
         return not_let_in(&app.issuer, sent_one);
     };
-    let key = match app.key(shown).await {
-        Ok(Some(key)) => WithKey(key),
-        Ok(None) => return not_let_in(&app.issuer, true),
+    let from = request.extensions().get::<CameFrom>().copied();
+    let now = OffsetDateTime::now_utc();
+    let key = match app.key(shown, now).await {
+        Ok(Some(key)) => key,
+        Ok(None) => return app.turned_away(shown, from).await,
         Err(error) => return away::<S>(&error),
     };
+    // Once for each call, however many requests of the API a tool makes of it.
+    match app.storage.may_ask(key, now).await {
+        Ok(MayTry::Now) => {}
+        Ok(MayTry::After(wait)) => {
+            return too_many(
+                wait,
+                "This agent calls more than 10 times a second, after 100 at once. Wait a second, then go on more slowly. Nothing was changed by this call.",
+            );
+        }
+        Err(error) => return away::<S>(&error),
+    }
     let asks = Within {
         api: app.api.clone(),
-        key,
-        from: request.extensions().get::<CameFrom>().copied(),
+        key: WithKey(key),
+        from,
     };
     let host = app.issuer.split_once("://").map_or("", |(_, host)| host);
     let mut config = StreamableHttpServerConfig::default()

@@ -35,6 +35,12 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
                 takes: Takes::Text,
             },
             Parameter {
+                name: "called",
+                what: "Only who has exactly this name, in capitals or not. Several people can have one name.",
+                example: "Robin Vega",
+                takes: Takes::Text,
+            },
+            Parameter {
                 name: "address",
                 what: "Only who has this email address, in capitals or not.",
                 example: "robin@example.com",
@@ -145,6 +151,13 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let mut query = std::mem::take(&mut call.query);
     let page = page(&mut query, MembershipId::from_uuid);
     let search = search(&mut query);
+    let called = query.may("called", |value| {
+        let name = text(value)?;
+        if name.contains('\0') {
+            return wrong("This is not a name.", "Give one such as Robin Vega.");
+        }
+        Ok(name.to_owned())
+    });
     let address = query.may("address", |value| {
         let address = text(value)?;
         if address.contains('\0') {
@@ -171,6 +184,7 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     };
     let filter = MemberFilter {
         search,
+        called,
         address,
         group,
         ended: ended.unwrap_or(false),

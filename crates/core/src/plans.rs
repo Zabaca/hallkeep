@@ -14,10 +14,10 @@ use uuid::Uuid;
 
 use crate::{
     AccessId, Acting, AgentId, App, AppChange, AppId, AppRole, AppRoleChange, AppRow, Change,
-    Event, FrontCheck, FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyId, KeyLowered,
-    MOST_LOSE_ACCESS, MembershipId, Mention, Named, NewApp, NewAppRole, NewFrontCheck, NewGroup,
-    OrganizationId, Permission, PlanId, Risk, Role, RoleId, Rules, RulesChange, RulesFault,
-    Settings, SettingsChange, Storage,
+    FrontCheck, FrontCheckChange, Group, GroupChange, GroupId, Holder, KeyId, KeyLowered,
+    MembershipId, Mention, Named, NewApp, NewAppRole, NewFrontCheck, NewGroup, OrganizationId,
+    Permission, PlanId, Role, RoleId, Rules, RulesChange, RulesFault, Settings, SettingsChange,
+    Storage,
 };
 
 mod effort;
@@ -639,109 +639,9 @@ pub struct Tells {
 }
 
 impl Tells {
-    /// Whether an agent that applies it has to wait for a person, as far as that is known before. It goes by
-    /// the same rules as when it is applied, which has the last word.
-    pub fn waits(&self) -> Option<NeedsYes> {
-        let (mut surely, mut perhaps) = (Vec::new(), Vec::new());
-        for event in self.changes.iter().filter_map(PlanEntry::as_event) {
-            match event.risk() {
-                // These go by who has the app, and where it led before.
-                Some(Risk::SendsElsewhere | Risk::StopsSignIn) => perhaps.push(event.needs()),
-                Some(_) => surely.push(event.needs()),
-                None => {}
-            }
-        }
-        // Of a new app nobody was sent anywhere before.
-        let is_new = |name: &str| {
-            let mut added = self.changes.iter().filter(|one| one.kind == Kind::App);
-            added.any(|one| one.does == Does::Add && one.name == name)
-        };
-        let checked = |one: &PlanEntry| one.kind == Kind::FrontCheck && one.does == Does::Add;
-        if self
-            .changes
-            .iter()
-            .any(|one| checked(one) && !is_new(&one.name))
-        {
-            perhaps.push(Role::Admin);
-        }
-        let lose: usize = self.effects.iter().map(|effect| effect.lose.count).sum();
-        let others = |one: &Elsewhere| !matches!(one.what, There::SignInChanges);
-        if self.elsewhere.iter().any(others) {
-            surely.push(Role::Admin);
-        }
-        // One person can be counted for several apps.
-        if lose > MOST_LOSE_ACCESS {
-            perhaps.push(Role::Admin);
-        }
-        let is_sure = !surely.is_empty();
-        let needs = surely.into_iter().chain(perhaps).max()?;
-        Some(NeedsYes { is_sure, needs })
-    }
-
     /// Whether the organization stays just as it is.
     pub fn is_empty(&self) -> bool {
         self.changes.is_empty()
-    }
-}
-
-/// Whom a plan waits for when an agent applies it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NeedsYes {
-    /// Otherwise it depends on what only applying it finds out.
-    pub is_sure: bool,
-    /// The least role of whoever may allow it.
-    pub needs: Role,
-}
-
-impl PlanEntry {
-    /// What applying it writes in the log, as far as it decides whether that waits.
-    fn as_event(&self) -> Option<Event> {
-        let app = || Mention {
-            id: AppId::from_uuid(Uuid::nil()),
-            name: self.name.clone(),
-            title: self.title.clone(),
-        };
-        let whoever = || Named {
-            id: MembershipId::from_uuid(Uuid::nil()),
-            name: String::new(),
-        };
-        // A file leaves out the part of the app that a setting belongs to.
-        let changes = || {
-            let changes = self.changes.iter().cloned();
-            let named = changes.map(|change| Change {
-                field: match change.field.as_str() {
-                    "redirect_addresses" => "oidc.redirect_addresses".to_owned(),
-                    _ => change.field,
-                },
-                ..change
-            });
-            named.collect()
-        };
-        Some(match (self.kind, self.does) {
-            (Kind::Role, Does::Remove) => Event::RoleTaken {
-                from: whoever(),
-                role: Role::from_name(&self.name)?,
-            },
-            (Kind::Role, _) => Event::RoleGiven {
-                to: whoever(),
-                role: Role::from_name(&self.name)?,
-            },
-            (Kind::SignInRules, _) => Event::SignInRulesChanged { changes: changes() },
-            (Kind::Organization, _) => Event::OrganizationChanged { changes: changes() },
-            (Kind::App, Does::Change) => Event::AppChanged {
-                app: app(),
-                changes: changes(),
-            },
-            (Kind::AppSecret, _) => Event::AppSecretMade { app: app() },
-            (Kind::ProxyKey, _) => Event::ProxyKeyMade { app: app() },
-            (Kind::FrontCheck, Does::Change) => Event::FrontCheckChanged {
-                app: app(),
-                changes: changes(),
-            },
-            (Kind::FrontCheck, Does::Remove) => Event::FrontCheckEnded { app: app() },
-            // Of people who lose something the effects tell, and the rest waits for nobody.
-            _ => return None,
-        })
     }
 }
 
@@ -872,6 +772,16 @@ pub trait Plans: Storage {
         plan: PlanId,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<Plan, Self::Error>> + Send;
+
+    /// Whether the plan would wait for a person if it were applied now, and then the least role of whoever may
+    /// allow it. It is applied for that and taken back, so nothing else can say otherwise. Nobody when
+    /// applying it would be refused, which is told then.
+    fn would_wait(
+        &self,
+        by: &Acting,
+        plan: PlanId,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<Option<Role>, Self::Error>> + Send;
 
     /// Which file sets something here, if one does. An app and a group can be named by their short
     /// names.

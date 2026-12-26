@@ -5,10 +5,10 @@ use std::mem::discriminant;
 use std::time::Duration;
 
 use hallkeep_core::{
-    AccessId, Acting, Actor, AppId, Effort, Event, GrantThere, GroupId, Holder, KeyId, MOST_PLANS,
-    Mark, MembershipId, Mention, Named, NotAllowed, PLAN_LASTS, Permission, Plan, PlanFailure,
-    PlanId, Planned, Plans, Pointed, Ref, RoleId, SettingsChange, Setup, Step, Tells, Thing,
-    Through, Wanted, work_out,
+    AccessId, Acting, Actor, AppId, ApprovalFailure, Effort, Event, Failure, GrantThere, GroupId,
+    Holder, KeyId, MOST_PLANS, Mark, MembershipId, Mention, Named, NotAllowed, PLAN_LASTS,
+    Permission, Plan, PlanFailure, PlanId, Planned, Plans, Pointed, Ref, Role, RoleId,
+    SettingsChange, Setup, Step, Tells, Thing, Through, Wanted, work_out,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -83,6 +83,47 @@ impl Plans for Store {
     }
 
     async fn apply_plan(&self, by: &Acting, id: PlanId, now: OffsetDateTime) -> Result<Plan> {
+        self.apply_or_try(by, id, now, false).await
+    }
+
+    async fn would_wait(
+        &self,
+        by: &Acting,
+        id: PlanId,
+        now: OffsetDateTime,
+    ) -> Result<Option<Role>> {
+        match self.apply_or_try(by, id, now, true).await {
+            Err(Error::Management(Failure::Approval(ApprovalFailure::Waits(asked)))) => {
+                Ok(Some(asked.needs))
+            }
+            Err(Error::Refused { state }) if state == UNDONE => Ok(None),
+            Err(Error::NotAllowed(_) | Error::Management(_)) => Ok(None),
+            Err(error) => Err(error),
+            Ok(_) => Ok(None),
+        }
+    }
+
+    async fn set_by(&self, by: &Acting, what: &Pointed) -> Result<Option<String>> {
+        // Asked before each change, also before one that keeps somebody out, so no list is waited for.
+        self.about_caller(by, |mut tx| async move {
+            let file = tx.set_by(what).await?;
+            Ok((tx, file))
+        })
+        .await
+    }
+}
+
+/// What a plan that is only tried ends with once it was done and judged, so that nothing of it is saved.
+const UNDONE: &str = "undone";
+
+impl Store {
+    async fn apply_or_try(
+        &self,
+        by: &Acting,
+        id: PlanId,
+        now: OffsetDateTime,
+        only_tried: bool,
+    ) -> Result<Plan> {
         let now = now.truncate_to_microsecond();
         let plan = self.plan(by, id, now).await?;
         let permission = Permission::ChangeOrganization;
@@ -137,6 +178,10 @@ impl Plans for Store {
             };
             let event = Event::PlanApplied { plan: id, file };
             tx.record(by.actor(), &event).await?;
+            if only_tried {
+                tx.weigh().await?;
+                return Err(broken(UNDONE));
+            }
             let tells = Tells { made, ..tells };
             tx.plan_applied(id, &tells, now).await?;
             Ok((tx, tells, Ended::all(work.ended)))
@@ -152,15 +197,6 @@ impl Plans for Store {
             applied_at: Some(now),
             ..plan
         })
-    }
-
-    async fn set_by(&self, by: &Acting, what: &Pointed) -> Result<Option<String>> {
-        // Asked before each change, also before one that keeps somebody out, so no list is waited for.
-        self.about_caller(by, |mut tx| async move {
-            let file = tx.set_by(what).await?;
-            Ok((tx, file))
-        })
-        .await
     }
 }
 

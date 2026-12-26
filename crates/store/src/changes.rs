@@ -290,12 +290,12 @@ async fn whoever_loses_access_is_signed_out_and_nobody_else_is() {
         "give_up_app",
         "close_app to another",
         "close_app to its own",
-        "apply_plan takes access",
-        "apply_plan takes a member",
-        "apply_plan removes a role in an app",
-        "apply_plan turns an app off",
-        "apply_plan removes a group",
-        "apply_plan removes an app",
+        "apply_or_try takes access",
+        "apply_or_try takes a member",
+        "apply_or_try removes a role in an app",
+        "apply_or_try turns an app off",
+        "apply_or_try removes a group",
+        "apply_or_try removes an app",
     ];
     assert_eq!(
         takes_access, known,
@@ -314,7 +314,7 @@ async fn every_change_is_in_the_log_of_its_organization() {
             // An agent with its key, and an invitation in the place of another.
             "add_key" | "let_agent_in" | "invite_again" => 2,
             // One for each thing that it does, and one for the plan.
-            name if name.starts_with("apply_plan") => 2,
+            name if name.starts_with("apply_or_try") => 2,
             _ => 1,
         };
         assert_eq!(kinds, expected, "{change:?}");

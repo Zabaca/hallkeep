@@ -226,6 +226,8 @@ pub struct Opening<W> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OpeningFilter {
     pub search: Option<Words>,
+    /// Only this one, among the people who can open an app.
+    pub person: Option<MembershipId>,
     /// Only those who can, or only those who cannot.
     pub opens: Option<bool>,
     /// Also people whose membership has ended.

@@ -368,6 +368,112 @@ async fn a_role_is_given_by_itself_and_a_plan_says_that_it_will_wait() {
     assert_eq!(place.server.database.value(marks).await, marks_before);
 }
 
+/// Refusal: one of two people of a name, taken because the other stands further on than a list reaches.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_done_for_one_of_two_people_with_the_same_name() {
+    let place = Place::new().await;
+    let kims = format!(
+        "SET session_replication_role = replica;
+        CREATE TEMP TABLE new AS SELECT n, gen_random_uuid() AS id,
+            CASE WHEN n IN (3, 60) THEN 'Kim' ELSE 'Kim Number ' || n END AS name
+            FROM generate_series(1, 60) AS n ORDER BY n;
+        INSERT INTO people (id, name) SELECT id, name FROM new;
+        INSERT INTO memberships (id, organization_id, person_id, name, address)
+            SELECT ('0193e0a2-7b1c-7c3e-9f52-' || lpad(n::text, 12, '0'))::uuid, '{}', id, name,
+                'kim-' || n || '@example.com' FROM new",
+        place.a.organization
+    );
+    place.server.database.run(kims).await;
+    let mut agent = place.agent(&place.key("ops", Role::Admin).await);
+    let app = "SELECT name FROM apps WHERE id = ";
+    let app = format!("{app}'{}'", place.a.app);
+    let app = place.server.database.value(&app).await;
+    for (tool, sent) in [
+        ("give_access", json!({ "app": app, "person": "Kim" })),
+        ("end_access", json!({ "app": app, "person": "kim" })),
+        ("give_role", json!({ "person": "Kim", "role": "helper" })),
+        ("person_leaves", json!({ "person": "Kim", "now": true })),
+        ("explain_sign_in", json!({ "person": "Kim", "app": app })),
+        ("who_can_use", json!({ "app": app, "person": "Kim" })),
+        ("search_log", json!({ "about": "Kim" })),
+    ] {
+        let said = agent.fails(tool, sent);
+        assert_eq!(said["code"], "person_unclear", "{tool}: {said}");
+        assert!(said["says"].as_str().unwrap().starts_with("2 people"));
+    }
+    let none = agent.fails(
+        "give_role",
+        json!({ "person": "Kim Number", "role": "helper" }),
+    );
+    assert_eq!(none["code"], "person_not_found");
+    // One whose address is a part of those of many others is among them wherever they stand.
+    let one = json!({ "app": app, "person": "kim-6@example.com" });
+    let told = agent.does("who_can_use", one);
+    assert_eq!(told["person"]["address"], Value::Null, "{told}");
+    assert_eq!(told["person"]["name"], theirs("Kim Number 6"), "{told}");
+}
+
+/// What a plan says of waiting is what applying it does, also when it is the sum of a day that waits.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plan_knows_what_agents_have_taken_that_day() {
+    let place = Place::new().await;
+    let ops = place.key("ops", Role::Admin).await;
+    let mut agent = place.agent(&ops);
+    let address = |n: usize| format!("many-{n}@example.com");
+    let people = format!(
+        "SET session_replication_role = replica;
+        CREATE TEMP TABLE new AS SELECT n, gen_random_uuid() AS id FROM generate_series(1, 12) AS n;
+        INSERT INTO people (id, name) SELECT id, 'Many ' || n FROM new;
+        INSERT INTO memberships (id, organization_id, person_id, name, address)
+            SELECT id, '{}', id, 'Many ' || n, 'many-' || n || '@example.com' FROM new",
+        place.a.organization
+    );
+    place.server.database.run(people).await;
+    let mut change = |members: Vec<String>| {
+        let text = format!(
+            "[groups.many]\nmembers = {}\n[apps.lamp]\nredirect_addresses = [\"https://lamp.example.com/back\"]\naccess = [\"many\"]\n",
+            json!(members)
+        );
+        let sent = json!({ "text": text, "allow_remove": true });
+        let plan = agent.does("plan_changes", sent);
+        let applied = agent.does("apply_plan", json!({ "plan": plan["plan"] }));
+        let said = plan["notes"].to_string().contains("waits_for_approval");
+        assert_eq!(said, applied["waits"] == true, "{plan} {applied}");
+        said
+    };
+    assert!(!change((1..=12).map(address).collect()));
+    assert!(
+        !change((11..=12).map(address).collect()),
+        "ten are few enough"
+    );
+    assert!(change(vec![address(12)]), "one more that day is too many");
+}
+
+/// Somebody leaves: first what will end, then the end of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn somebody_leaves_with_a_tool() {
+    let place = Place::new().await;
+    let mut agent = place.agent(&place.key("ops", Role::Admin).await);
+    let member = place.a.member.membership.to_string();
+    let first = agent.does("person_leaves", json!({ "person": member }));
+    assert_eq!(first["done"], false);
+    assert!(first["will_end"]["groups"].is_array(), "{first}");
+    let ended = format!("SELECT ended_at IS NOT NULL FROM memberships WHERE id = '{member}'");
+    assert_eq!(place.server.database.value(&ended).await, "false");
+    let done = agent.does("person_leaves", json!({ "person": member, "now": true }));
+    assert_eq!(done["done"], true, "{done}");
+    assert_eq!(done["ended"], first["will_end"]);
+    assert_eq!(place.server.database.value(&ended).await, "true");
+    let again = agent.fails("person_leaves", json!({ "person": member, "now": true }));
+    assert_eq!(again["code"], "person_left");
+    let admin = place.a.admin.membership.to_string();
+    let waits = agent.does("person_leaves", json!({ "person": admin, "now": true }));
+    assert_eq!(
+        (&waits["waits"], &waits["done"]),
+        (&json!(true), &json!(false))
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn it_can_do_what_its_key_can_and_ends_with_it() {
     let place = Place::new().await;
@@ -422,7 +528,7 @@ async fn programs_of_either_age_are_understood_and_the_end_is_quiet() {
             .contains("text_by_others")
     );
     let first = agent.asks("tools/list", json!({}));
-    assert_eq!(first["result"]["tools"].as_array().unwrap().len(), 11);
+    assert_eq!(first["result"]["tools"].as_array().unwrap().len(), 12);
     assert_eq!(
         first["result"]["tools"],
         agent.asks("tools/list", json!({}))["result"]["tools"]

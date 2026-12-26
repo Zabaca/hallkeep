@@ -401,6 +401,7 @@ impl Tx<InOrganization> {
             AND ($6 OR m.ended_at IS NULL)
             AND NOT EXISTS (SELECT FROM unnest($7::text[]) word
                 WHERE strpos(lower(m.name || ' ' || m.address), lower(word)) = 0)
+            AND ($8::text IS NULL OR lower(m.name) = lower($8))
             ORDER BY m.id LIMIT $3"
         ))
         .bind(self.organization())
@@ -410,6 +411,7 @@ impl Tx<InOrganization> {
         .bind(filter.group.map(GroupId::as_uuid))
         .bind(filter.ended)
         .bind(filter.search.as_ref().map(|words| &words.0))
+        .bind(&filter.called)
         .fetch_all(self.connection())
         .await?;
         listed(rows, page.limit, read)
@@ -457,6 +459,7 @@ impl Tx<InOrganization> {
                 return Ok(Whoami {
                     organization,
                     name: "Hallkeep".to_owned(),
+                    apps: None,
                 });
             }
         };
@@ -465,7 +468,11 @@ impl Tx<InOrganization> {
             .bind(id)
             .fetch_one(self.connection())
             .await?;
-        Ok(Whoami { organization, name })
+        Ok(Whoami {
+            organization,
+            name,
+            apps: None,
+        })
     }
 }
 

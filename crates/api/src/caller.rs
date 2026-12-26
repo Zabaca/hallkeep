@@ -35,10 +35,10 @@ pub async fn find<S: Storage>(
     let from = parts.extensions.get::<CameFrom>().copied();
     // Another part of this program has found out who it is, and nothing that was sent says otherwise.
     if let Some(WithKey(hash)) = parts.extensions.get() {
-        return with_key(app, *hash, from, now).await;
+        return with_key(app, *hash, from, true, now).await;
     }
     if headers.contains_key(header::AUTHORIZATION) {
-        return with_key(app, key_in(headers)?, from, now).await;
+        return with_key(app, key_in(headers)?, from, false, now).await;
     }
     let sent = headers.get_all(header::COOKIE).into_iter();
     let sent = sent.filter_map(|value| value.to_str().ok());
@@ -110,10 +110,11 @@ async fn with_key<S: Storage>(
     app: &App<S>,
     hash: [u8; 32],
     from: Option<CameFrom>,
+    is_counted: bool,
     now: OffsetDateTime,
 ) -> Result<Caller, Problem> {
     let known = app.callers.knows(&hash);
-    if known {
+    if known && !is_counted {
         spend(app, hash, now).await?;
     }
     // Before anything is counted, so that a key that works is never held back by those that do not.
@@ -143,7 +144,7 @@ async fn with_key<S: Storage>(
         }
     };
     let to_note = app.callers.let_in(hash, now);
-    if !known {
+    if !known && !is_counted {
         spend(app, hash, now).await?;
     }
     if to_note && let Err(error) = app.storage.key_used(&by, hash, now).await {

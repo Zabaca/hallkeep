@@ -339,7 +339,7 @@ impl Event {
     }
 
     /// The least role that may make this change, of those that may make any.
-    pub(crate) fn needs(&self) -> Role {
+    fn needs(&self) -> Role {
         let owner = match self {
             Self::RoleGiven { role, .. }
             | Self::RoleTaken { role, .. }
@@ -953,6 +953,7 @@ mod tests {
             role,
             read_only,
             apps: None,
+            client_id: None,
         }
     }
 
@@ -1078,6 +1079,7 @@ mod tests {
         let agent = |role| Event::AgentAdded {
             agent: who(AgentId::new()),
             role,
+            client_id: None,
         };
         let answered = |accepted| Event::AppOfferAnswered {
             app: app(),
@@ -1362,6 +1364,7 @@ mod tests {
             Event::AgentAdded {
                 agent,
                 role: Role::Admin,
+                client_id: None,
             },
             new,
             Event::InvitationMade {

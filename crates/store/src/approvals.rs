@@ -1310,6 +1310,38 @@ impl Tx<InOrganization> {
     }
 }
 
+impl Tx<InOrganization> {
+    /// Ends an agent with every key that came of it. One that has ended already stays as it was.
+    pub(crate) async fn end_agent_with(
+        &mut self,
+        by: Actor,
+        agent: &Named<AgentId>,
+        now: OffsetDateTime,
+    ) -> Result<()> {
+        for (key, of, _) in self.keys_from(agent.id, now).await? {
+            self.mark_key_ended(key, now).await?;
+            // The agent's own go without a word of their own.
+            if of.id != agent.id {
+                self.record(by, &Event::KeyEnded { agent: of, key }).await?;
+            }
+        }
+        let ended = sqlx::query(
+            "UPDATE agents SET ended_at = $3
+            WHERE organization_id = $1 AND id = $2 AND ended_at IS NULL",
+        )
+        .bind(self.organization())
+        .bind(agent.id.as_uuid())
+        .bind(now)
+        .execute(self.connection())
+        .await?;
+        if ended.rows_affected() > 0 {
+            let agent = agent.clone();
+            self.record(by, &Event::AgentEnded { agent }).await?;
+        }
+        Ok(())
+    }
+}
+
 impl Approvals for Store {
     async fn end_keys(
         &self,
@@ -1361,29 +1393,7 @@ impl Approvals for Store {
             // As they are before they end, for whoever wants to know what it was.
             let ids = each(&keys, |(id, ..)| *id);
             let were = tx.keys_by_id(&ids).await?;
-            for (key, of, _) in keys {
-                tx.mark_key_ended(key, now).await?;
-                // The agent's own go without a word of their own.
-                if of.id != agent.agent.id {
-                    let event = Event::KeyEnded { agent: of, key };
-                    tx.record(by.actor(), &event).await?;
-                }
-            }
-            if agent.ended_at.is_none() {
-                sqlx::query(
-                    "UPDATE agents SET ended_at = $3
-                    WHERE organization_id = $1 AND id = $2 AND ended_at IS NULL",
-                )
-                .bind(tx.organization())
-                .bind(agent.agent.id.as_uuid())
-                .bind(now)
-                .execute(tx.connection())
-                .await?;
-                let event = Event::AgentEnded {
-                    agent: agent.agent.clone(),
-                };
-                tx.record(by.actor(), &event).await?;
-            }
+            tx.end_agent_with(by.actor(), &agent.agent, now).await?;
             let ended = Agent {
                 ended_at: Some(agent.ended_at.unwrap_or(now)),
                 keys: were,

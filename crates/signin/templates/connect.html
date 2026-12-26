@@ -4,9 +4,10 @@
 {% block question %}{{ self.question() }}{% endblock %}
 {% block more %}
 <ul class="says">
-<li>It is a program that says it is "{{ program.name }}", and {{ program.host }} answers for that.</li>
+<li>What it says of itself stands at <b>{{ program.address }}</b>. Where anybody can put a file, that proves nothing.</li>
+<li>It calls itself {{ program.name }}. Anybody can write any name there.</li>
 <li>{% match program.answers_at %}{% when Some with (host) %}Your yes goes to {{ host }}.{% when None %}Your yes goes to a program on this computer. Any program here can say that it is this one.{% endmatch %}</li>
-<li>It would work at {{ organization.title }}, for 30 days or until somebody ends it.</li>
+<li>It would work at {{ organization.title }}, for 30 days or until somebody ends it. If it works for you there already, this takes the place of that.</li>
 </ul>
 {% endblock %}
 {% block note %}A program that works for you like this is called an agent. All it does is in the audit log, under a name of its own.{% endblock %}

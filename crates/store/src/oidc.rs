@@ -486,7 +486,7 @@ impl Tx<InOrganization> {
 impl Tx<System> {
     /// Takes a pending request out, so that of any number of answers one is given. Whether this is
     /// the one.
-    async fn answer_request(
+    pub(crate) async fn answer_request(
         &mut self,
         id: RequestId,
         browser: &[u8; 32],

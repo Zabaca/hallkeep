@@ -277,6 +277,9 @@ pub struct Details {
     #[schema(nullable = false)]
     file: Option<String>,
     // 17
+    /// The address by which a program is known that a person let in as an agent.
+    #[schema(nullable = false, example = "https://agent.example.com/client.json")]
+    client_id: Option<String>,
     /// The id of the approval, and what was answered.
     #[schema(nullable = false)]
     approval: Option<Uuid>,
@@ -557,12 +560,20 @@ pub fn did(event: &Event) -> String {
                 holder(from)
             )
         }
-        Event::AgentAdded { agent, role } => {
-            format!(
-                "added the agent {} with the role {}",
-                agent.name,
-                role.as_str()
-            )
+        Event::AgentAdded {
+            agent,
+            role,
+            client_id,
+        } => {
+            let (name, role) = (&agent.name, role.as_str());
+            match client_id {
+                Some(program) => {
+                    format!(
+                        "let in the program at {program} as the agent {name} with the role {role}"
+                    )
+                }
+                None => format!("added the agent {name} with the role {role}"),
+            }
         }
         Event::KeyMade { agent, .. } => format!("made a key for the agent {}", agent.name),
         Event::KeyEnded { agent, .. } => format!("ended a key of the agent {}", agent.name),

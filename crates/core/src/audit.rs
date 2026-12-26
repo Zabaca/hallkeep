@@ -230,6 +230,9 @@ pub enum Event {
     AgentAdded {
         agent: Named<AgentId>,
         role: Role,
+        /// The address by which the program is known that a person let in. None for an agent with a key.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client_id: Option<String>,
     },
     KeyMade {
         agent: Named<AgentId>,
@@ -245,6 +248,9 @@ pub enum Event {
         /// The only apps that it changes something of, when it is for named ones.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         apps: Option<Vec<Mention<AppId>>>,
+        /// See [`Event::AgentAdded`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client_id: Option<String>,
     },
     KeyEnded {
         agent: Named<AgentId>,
@@ -995,8 +1001,10 @@ mod tests {
                 Event::AgentAdded {
                     agent: agent.clone(),
                     role: Role::Admin,
+                    client_id: Some("https://agent.example.com/a".to_owned()),
                 },
-                json!({ "kind": "agent_added", "agent": ops, "role": "admin" }),
+                json!({ "kind": "agent_added", "agent": ops, "role": "admin",
+                    "client_id": "https://agent.example.com/a" }),
             ),
             (
                 Event::KeyMade {
@@ -1006,6 +1014,7 @@ mod tests {
                     role: Some(Role::Admin),
                     read_only: true,
                     apps: Some(vec![app.clone()]),
+                    client_id: None,
                 },
                 json!({ "kind": "key_made", "agent": ops, "key": id,
                     "expires_at": "2027-01-10T12:00:00Z", "role": "admin", "read_only": true,

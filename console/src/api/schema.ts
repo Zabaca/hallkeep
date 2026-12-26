@@ -1592,6 +1592,11 @@ export interface components {
             /** @description Whether no letter brings the link, and whether the agent that invited was handed it. */
             by_hand?: boolean;
             changes?: components["schemas"]["Changed"][];
+            /**
+             * @description The address by which a program is known that a person let in as an agent.
+             * @example https://agent.example.com/client.json
+             */
+            client_id?: string;
             /** Format: int32 */
             count?: number;
             /**
@@ -2453,6 +2458,8 @@ export interface components {
             /** @example northwind */
             name: string;
             notes: components["schemas"]["Note"][];
+            /** @description The only apps that the caller's key changes something of. Null when it is not for named ones. */
+            only_apps: components["schemas"]["Short"][] | null;
             /**
              * @description What the role allows. Each route says which one it needs.
              * @example [
@@ -3506,6 +3513,13 @@ export interface operations {
                      *               "code": "nobody_has_access",
                      *               "detail": "Nobody can open this app yet.",
                      *               "fix": "Give a person or a group access with \"POST /api/v1/organizations/northwind/access\"."
+                     *             }
+                     *           ],
+                     *           "only_apps": [
+                     *             {
+                     *               "id": "0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e",
+                     *               "name": "staff",
+                     *               "title": "Staff"
                      *             }
                      *           ],
                      *           "permissions": [
@@ -5904,6 +5918,11 @@ export interface operations {
                  * @example robin
                  */
                 search?: string;
+                /**
+                 * @description Only this person, by their id. Someone who has left is shown with `ended`.
+                 * @example 0193e0a2-7b1c-7c3e-9f52-6a1d2b3c4d5e
+                 */
+                person?: string;
                 /**
                  * @description Send true for only those that would be let in, or false for only those that would be refused.
                  * @example true
@@ -9156,6 +9175,11 @@ export interface operations {
                  * @example robin
                  */
                 search?: string;
+                /**
+                 * @description Only who has exactly this name, in capitals or not. Several people can have one name.
+                 * @example Robin Vega
+                 */
+                called?: string;
                 /**
                  * @description Only who has this email address, in capitals or not.
                  * @example robin@example.com

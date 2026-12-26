@@ -237,6 +237,19 @@ impl Waiting for Store {
         let kept = kept.await?.filter(|kept| kept.until > now);
         Ok(kept.map(|kept| kept.request))
     }
+
+    async fn take_request(
+        &self,
+        id: RequestId,
+        browser: [u8; 32],
+        now: OffsetDateTime,
+    ) -> Result<bool> {
+        self.system(System::SignIn, |mut tx| async move {
+            let taken = tx.answer_request(id, &browser, now).await?;
+            Ok((tx, taken))
+        })
+        .await
+    }
 }
 
 #[cfg(test)]

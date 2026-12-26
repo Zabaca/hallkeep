@@ -1,13 +1,18 @@
 //! From a program that sends somebody here to the code that it gets back: the authorization endpoint of
 //! the authorization specification of MCP, but for its page, which is among those of `signin`.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
 use hallkeep_core::{
-    Acting, AgentMay, AgentSignIns, Failure, LetsAgentsIn, NewAgentSignIn, NotLetIn, Program, Role,
-    most_for_agent,
+    Acting, AgentMay, AgentSignIns, Failure, LetsAgentsIn, NewAgentSignIn, NotLetIn, Program,
+    REQUEST_LASTS, Role, most_for_agent,
 };
 use hallkeep_keys::{RandomToken, TokenKind, text_hash};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
+use tokio::sync::OnceCell;
 use url::form_urlencoded;
 
 use crate::program::{
@@ -18,10 +23,47 @@ use crate::{authorizes_as, resource};
 /// The longest `state` that is given back.
 const LONGEST_STATE: usize = 1000;
 
+/// So many programs are remembered at once, and each for as long as the request is kept that names it.
+const MOST_KNOWN: usize = 1000;
+/// Why a program could not be read is told again for so long, and then it is asked anew.
+const TOLD_AGAIN: Duration = Duration::from_secs(10);
+
 #[derive(Clone)]
 pub struct LettingIn<S, R> {
     pub(crate) storage: S,
     pub(crate) reads: R,
+    pub(crate) asked: Asked,
+}
+
+type Found = Arc<OnceCell<Result<Program, NotLetIn>>>;
+
+/// What the programs said that sent somebody here. Each is asked once, however often its page is loaded:
+/// otherwise whoever loads it has Hallkeep send as much as they like to an address of their choice.
+#[derive(Clone, Default)]
+pub struct Asked(Arc<Mutex<HashMap<String, (Instant, Found)>>>);
+
+impl Asked {
+    fn about(&self, wants: &str) -> Found {
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = Instant::now();
+        all.retain(|_, (until, _)| now < *until);
+        if all.len() >= MOST_KNOWN {
+            let oldest = all.iter().min_by_key(|(_, (until, _))| *until);
+            if let Some(oldest) = oldest.map(|(wants, _)| wants.clone()) {
+                all.remove(&oldest);
+            }
+        }
+        let lasts = REQUEST_LASTS.try_into().unwrap_or(TOLD_AGAIN);
+        let new = || (now + lasts, Found::default());
+        all.entry(text_hash(wants)).or_insert_with(new).1.clone()
+    }
+
+    fn not_for_long(&self, wants: &str) {
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((until, _)) = all.get_mut(&text_hash(wants)) {
+            *until = (*until).min(Instant::now() + TOLD_AGAIN);
+        }
+    }
 }
 
 /// What a program wants, which the page keeps meanwhile.
@@ -129,17 +171,8 @@ impl Wants {
     }
 }
 
-impl<S, R> LetsAgentsIn for LettingIn<S, R>
-where
-    S: AgentSignIns<Error: Into<Failure>> + Clone + 'static,
-    R: ReadsAddresses,
-{
-    fn wants(&self, issuer: &str, query: &str) -> Result<String, NotLetIn> {
-        let wants = read(issuer, query)?;
-        serde_json::to_string(&wants).map_err(|_| wrong("What the program wants cannot be kept."))
-    }
-
-    async fn program(&self, wants: &str) -> Result<Program, NotLetIn> {
+impl<S: Sync, R: ReadsAddresses> LettingIn<S, R> {
+    async fn ask(&self, wants: &str) -> Result<Program, NotLetIn> {
         let wants = Wants::kept(wants)?;
         let address = address_of(&wants.client_id)?;
         let host = address.host_str().unwrap_or_default().to_owned();
@@ -165,8 +198,29 @@ where
             seen: text_hash(&format!("{all:?}")),
             name,
             host,
+            address: wants.client_id,
             answers_at,
         })
+    }
+}
+
+impl<S, R> LetsAgentsIn for LettingIn<S, R>
+where
+    S: AgentSignIns<Error: Into<Failure>> + Clone + 'static,
+    R: ReadsAddresses,
+{
+    fn wants(&self, issuer: &str, query: &str) -> Result<String, NotLetIn> {
+        let wants = read(issuer, query)?;
+        serde_json::to_string(&wants).map_err(|_| wrong("What the program wants cannot be kept."))
+    }
+
+    async fn program(&self, wants: &str) -> Result<Program, NotLetIn> {
+        let found = self.asked.about(wants);
+        let found = found.get_or_init(|| self.ask(wants)).await.clone();
+        if found.is_err() {
+            self.asked.not_for_long(wants);
+        }
+        found
     }
 
     async fn let_in(

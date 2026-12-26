@@ -9,7 +9,7 @@
 //! beside the one for apps: so none of an app works here, and none of these with an app or the API.
 
 use axum::Router;
-use hallkeep_core::{AgentSignIns, KeyStorage};
+use hallkeep_core::{AgentSignIns, Asking, KeyStorage, Tries};
 
 mod asks;
 mod data;
@@ -38,13 +38,17 @@ fn authorizes_as(issuer: &str) -> String {
 }
 
 /// What it needs of the database.
-pub trait Storage: KeyStorage + AgentSignIns + Clone + 'static {}
+pub trait Storage: KeyStorage + AgentSignIns + Tries + Asking + Clone + 'static {}
 
-impl<S> Storage for S where S: KeyStorage + AgentSignIns + Clone + 'static {}
+impl<S> Storage for S where S: KeyStorage + AgentSignIns + Tries + Asking + Clone + 'static {}
 
 /// The part of the page at `/connect` that is the protocol's.
 pub fn letting_in<S: Storage, R: ReadsAddresses>(storage: S, reads: R) -> LettingIn<S, R> {
-    LettingIn { storage, reads }
+    LettingIn {
+        storage,
+        reads,
+        asked: letting_in::Asked::default(),
+    }
 }
 
 /// What an agent's program calls. `issuer` is the address that people reach Hallkeep at, and `api` the

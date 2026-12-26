@@ -62,6 +62,8 @@ pub struct Server {
     pub base: String,
     /// Where it may reach apps beside public addresses. The apps of the tests are on this machine.
     pub networks: &'static str,
+    /// From which programs may be let in as agents.
+    pub programs: &'static str,
     /// The port on this machine where its mail server is, if it has one.
     pub mail: Option<u16>,
     /// How many threads answer requests, in place of one for each processor.
@@ -127,6 +129,7 @@ impl Server {
             ring: KeyRing::new_line().unwrap().to_string(),
             base: String::new(),
             networks: "127.0.0.0/8",
+            programs: "127.0.0.0/8",
             mail,
             threads: None,
             process: None,
@@ -140,7 +143,8 @@ impl Server {
         let mut command = command(&self.database, &["serve"]);
         command
             .env(KeyRing::VARIABLE, &self.ring)
-            .env("HALLKEEP_OUTGOING_NETWORKS", self.networks);
+            .env("HALLKEEP_OUTGOING_NETWORKS", self.networks)
+            .env("HALLKEEP_PROGRAM_NETWORKS", self.programs);
         if let Some(port) = self.mail {
             command
                 .env("HALLKEEP_MAIL_HOST", "127.0.0.1")

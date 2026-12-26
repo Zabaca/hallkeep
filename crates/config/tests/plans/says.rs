@@ -787,61 +787,6 @@ fn two_files_cannot_set_one_thing() {
     );
 }
 
-/// Whoever plans as an agent is told beforehand what waits, and for whom.
-#[test]
-fn a_plan_says_whether_an_agent_will_wait() {
-    let was = small();
-    let waits = |text: &str| {
-        let waits = plan(&was, &removing(&format!("{SMALL}{text}")))
-            .tells
-            .waits();
-        waits.map(|waits| (waits.is_sure, waits.needs))
-    };
-    let owner = person_id("bo");
-    let lamp = "[apps.lamp]\nredirect_addresses = [\"https://lamp.example.com/back\"]\n";
-    for (text, told) in [
-        ("[groups.new]\n", None),
-        (lamp, None),
-        (
-            "[apps.lamp]\n[apps.lamp.front_check]\nhost = \"lamp.example.com\"\n",
-            None,
-        ),
-        ("[roles]\nhelper = [\"bo@example.com\"]\n", None),
-        ("[organization]\naudit_kept_days = 400\n", None),
-        (
-            "[organization]\naudit_kept_days = 90\n",
-            Some((true, Role::Owner)),
-        ),
-        ("[rules]\nlongest_hours = 100\n", Some((true, Role::Admin))),
-        (
-            "[roles]\nadmin = [\"bo@example.com\"]\n",
-            Some((true, Role::Admin)),
-        ),
-    ] {
-        assert_eq!(waits(text), told, "{text}");
-    }
-    let makes_owner = format!("[roles]\nowner = [\"{}\", \"{owner}\"]\n", person_id("ada"));
-    assert_eq!(waits(&makes_owner), Some((true, Role::Owner)));
-
-    // Whether these wait goes by who has the app, which only applying it looks at.
-    let was = applied(&small(), &format!("{SMALL}{lamp}"));
-    for more in [
-        "launch_address = \"https://other.example.com/\"\n",
-        "secret = { variable = \"OTHER\" }\n",
-        "[apps.lamp.front_check]\nhost = \"front.example.com\"\n",
-    ] {
-        let text = format!("{SMALL}{lamp}{more}");
-        let waits = plan(&was, &removing(&text)).tells.waits().unwrap();
-        assert_eq!((waits.is_sure, waits.needs), (false, Role::Admin), "{more}");
-    }
-    let elsewhere = format!(
-        "{SMALL}{}",
-        lamp.replace("lamp.example.com", "other.example.com")
-    );
-    let waits = plan(&was, &removing(&elsewhere)).tells.waits().unwrap();
-    assert!(!waits.is_sure);
-}
-
 /// Refusal: a change for once does nothing to what a file sets, and leaves no trace of itself in the
 /// next plan of that file.
 #[test]

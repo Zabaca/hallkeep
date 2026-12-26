@@ -1075,6 +1075,7 @@ impl Tx<InOrganization> {
                 AND ($3 OR m.ended_at IS NULL)
                 AND NOT EXISTS (SELECT FROM unnest($4::text[]) word
                     WHERE strpos(lower(m.name || ' ' || m.address), lower(word)) = 0)
+                AND ($6::uuid IS NULL OR m.id = $6)
             ORDER BY m.id LIMIT $5",
         )
         .bind(self.organization())
@@ -1082,6 +1083,7 @@ impl Tx<InOrganization> {
         .bind(filter.ended)
         .bind(filter.search.as_ref().map(|words| &words.0))
         .bind(LOOKED_AT)
+        .bind(filter.person.map(MembershipId::as_uuid))
         .fetch_all(self.connection())
         .await?;
         let ids: Vec<Uuid> = rows
@@ -3168,6 +3170,7 @@ pub(crate) mod tests {
         fixture.database.run(sql).await;
         let by = Acting::operator(a.organization);
         let filter = |opens: Option<bool>, search: Option<&str>| OpeningFilter {
+            person: None,
             opens,
             search: search.map(|word| hallkeep_core::Words(vec![word.to_owned()])),
             ended: false,

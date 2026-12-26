@@ -78,7 +78,7 @@ MCP is the second part, with a Result of its own below.
 
 **What there is**
 
-- `hallkeep mcp` over standard input and output, with a key or a profile, and `/mcp` over HTTP, with a person's sign-in or an agent's key. Eleven tools, the same in both. How it is used is in [docs/mcp](../mcp/README.md).
+- `hallkeep mcp` over standard input and output, with a key or a profile, and `/mcp` over HTTP, with a person's sign-in or an agent's key. Twelve tools, the same in both. How it is used is in [docs/mcp](../mcp/README.md).
 - A page on which a person lets a program in, to look only or to change things.
 - The program finds its way by itself: the documents of RFC 9728 and RFC 8414, then `/connect`, then `/mcp/token`.
 
@@ -95,12 +95,18 @@ MCP is the second part, with a Result of its own below.
 - *Every sentence of the API is put in the words of the tools* where its answers come by (`mcp/src/requests.rs`). What no tool does is told as the command that a person types. A test reads each request that the API names and wants it known there.
 - *A sign-in apart from that of apps,* though the ticket says "by its own OIDC": the person signs in on the same pages and by the same rules, and what the program gets says nothing about who they are. ADR 0006 has the reasons, also for no dynamic registration.
 - *At most an admin,* for 30 days. A token for an hour, a code for a minute and once; a code used twice ends the agent. A refresh token is replaced each time. The same one sent again within 30 seconds gets its answer again, and later it ends the agent. A person has ten of these, and the oldest makes room.
+- *A program is asked who it is* once for each request that is kept, on the public internet, and in a network of the operator's only with a setting of its own (`HALLKEEP_PROGRAM_NETWORKS`). Following a link is enough to bring it about, so the setting for apps and mail servers does not count.
+- *One program works for a person once.* The next time takes the place of the one before, on another computer too.
+- *A call counts once* at `/mcp`, whatever a tool asks the API for. Over `hallkeep mcp` each request counts, because it comes from outside.
 - *What it changes takes a sign-in from the last 15 minutes* when it is let in, and what is risky waits as for any agent.
 - *A program at an address with `http`* is taken only by a number in a network that the operator allowed.
 - *The answer goes back by a page that sends the browser on,* because the policy of the pages lets no form lead elsewhere.
 - *A role inside Hallkeep has a tool,* `give_role`, and a plan over MCP is for once: `POST /plans` takes `once` in the place of a file's name. Nothing is written beside what it sets, and what a file sets it refuses to change.
-- *A plan says beforehand that it waits,* by the same rules as when it is applied. Where that goes by who has an app, it says that it may.
-- *An invitation has a tool,* with `new_link` for one that is open and `hand_me_the_link`, which waits. Explaining a sign-in names the tools that mend it, and says that an address is not right because an app sent it. Offboarding is 34.
+- *A plan says beforehand that it waits:* for an agent it is applied for that and taken back, so it knows what applying it would say, also of what agents took that day. When Hallkeep is too busy for it, it says that it may wait.
+- *Whoever is named is asked for exactly* (`called` and `person` in the API). A search is read in parts, and somebody else with the name can be in the next.
+- *Only names are marked.* What Hallkeep says is told as its own, or a model that keeps to the rule would not do what the fix says. A sentence of the log is marked whole, because names stand in it without quotes.
+- *Somebody leaves* has a tool, `person_leaves`, in two steps, with what the console says too.
+- *An invitation has a tool,* with `new_link` for one that is open and `hand_me_the_link`, which waits. Explaining a sign-in names the tools that mend it, and says that an address is not right because an app sent it. Provisioning is 34.
 
 **Left**
 
