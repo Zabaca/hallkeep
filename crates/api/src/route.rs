@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::RequestExt;
-use axum::body::{Body, to_bytes};
+use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::{Path, Request};
 use axum::http::request::Parts;
 use axum::http::{HeaderValue, Method, StatusCode, header};
@@ -35,6 +35,7 @@ use crate::{App, Storage, approvals, json, me, plans, rules};
 
 /// Under the server's own limit, so that whoever waits is told in the form they can read.
 const ANSWERED_WITHIN: Duration = Duration::from_secs(15);
+/// For whatever is no configuration file.
 const LONGEST_BODY: usize = 64 * 1024;
 const LONGEST_ONCE: usize = 200;
 const LONGEST_SEARCH: usize = 200;
@@ -64,7 +65,11 @@ pub struct Route<S> {
     pub parameters: Vec<Parameter>,
     /// The body.
     pub takes: Option<Shape>,
+    /// How many bytes the body has at most.
+    pub longest: usize,
     pub answers: Shape,
+    /// Whether it takes a configuration file. Its body is then read only for a few at a time.
+    at_a_desk: bool,
     /// Whether it creates something, and so takes an `Idempotency-Key`.
     pub creates: bool,
     /// Whether it takes an `If-Match`.
@@ -148,7 +153,9 @@ impl<S: Storage> Route<S> {
             more: "",
             parameters: Vec::new(),
             takes: None,
+            longest: LONGEST_BODY,
             answers,
+            at_a_desk: false,
             creates: false,
             versioned: false,
             tells_version: false,
@@ -164,6 +171,17 @@ impl<S: Storage> Route<S> {
     pub fn takes<T: ToSchema>(self) -> Self {
         Self {
             takes: Some(Shape::of::<T>()),
+            ..self
+        }
+    }
+
+    pub fn longest(self, longest: usize) -> Self {
+        Self { longest, ..self }
+    }
+
+    pub fn at_a_desk(self) -> Self {
+        Self {
+            at_a_desk: true,
             ..self
         }
     }
@@ -267,7 +285,7 @@ impl<S: Storage> Route<S> {
         let (needs, run) = match &self.does {
             Does::Me => {
                 self.query(&parts)?;
-                let body = read_body(&parts, body).await?;
+                let body = parsed(&parts, &whole(body, self.longest).await?)?;
                 Fields::of(body).done(Some(()))?;
                 self.once(&parts, names, &Map::new())?;
                 self.version(&parts)?;
@@ -281,7 +299,21 @@ impl<S: Storage> Route<S> {
             return Err(Problem::not_permitted(by.role(), needs));
         }
         let query = self.query(&parts)?;
-        let body = read_body(&parts, body).await?;
+        let (parts, body, place) = if self.at_a_desk {
+            // JSON takes many times more than its bytes, so it is read in a place.
+            let sender = app.desks.making.line(&by)?;
+            let body = whole(body, self.longest).await?;
+            let place = app.desks.making.place_for(sender, &by).await?;
+            let read = move || {
+                let body = parsed(&parts, &body);
+                (parts, body)
+            };
+            let (place, (parts, body)) = plans::apart(place, read).await?;
+            (parts, body?, Some(place))
+        } else {
+            let body = parsed(&parts, &whole(body, self.longest).await?)?;
+            (parts, body, None)
+        };
         if self.takes.is_none() {
             Fields::of(body.clone()).done(Some(()))?;
         }
@@ -294,6 +326,8 @@ impl<S: Storage> Route<S> {
             tests: app.tests.clone(),
             by,
             exports: app.exports.clone(),
+            desks: app.desks.clone(),
+            place,
             issuer,
             names: names.clone(),
             query: Fields::of(query),
@@ -435,15 +469,21 @@ pub fn no_route() -> Problem {
     )
 }
 
-/// The object in the body. An empty body is an empty object, of which each field is then missing.
-async fn read_body(parts: &Parts, body: Body) -> Result<Map<String, Value>, Problem> {
-    let bytes = to_bytes(body, LONGEST_BODY).await.map_err(|_| {
+async fn whole(body: Body, longest: usize) -> Result<Bytes, Problem> {
+    to_bytes(body, longest).await.map_err(|_| {
         Problem::new(
             Code::BodyTooLong,
-            "The body is longer than 64 KiB, or it ended too early. Nothing was changed.",
+            format!(
+                "The body is longer than {} KiB, or it ended too early. Nothing was changed.",
+                longest / 1024
+            ),
             "Send less at once.",
         )
-    })?;
+    })
+}
+
+/// The object in the body. An empty body is an empty object, of which each field is then missing.
+fn parsed(parts: &Parts, bytes: &[u8]) -> Result<Map<String, Value>, Problem> {
     if bytes.iter().all(u8::is_ascii_whitespace) {
         return Ok(Map::new());
     }
@@ -458,7 +498,7 @@ async fn read_body(parts: &Parts, body: Body) -> Result<Map<String, Value>, Prob
             "Send the body as JSON, with the header \"Content-Type: application/json\".",
         ));
     }
-    match json::read(&bytes) {
+    match json::read(bytes) {
         Ok((Value::Object(sent), twice)) if twice.count == 0 => Ok(sent),
         Ok((Value::Object(_), twice)) => {
             let fault = |name: &String| {
@@ -499,6 +539,9 @@ pub struct Call<S> {
     pub tests: Arc<Tests>,
     pub by: Acting,
     pub exports: Arc<Exports>,
+    pub desks: Arc<plans::Desks>,
+    /// Where the work on a configuration file is done, for a route that takes one.
+    pub place: Option<plans::Place>,
     pub issuer: Arc<str>,
     names: BTreeMap<String, String>,
     pub query: Fields,
@@ -510,7 +553,8 @@ pub struct Call<S> {
 }
 
 impl<S> Call<S> {
-    fn name(&self, name: &str) -> &str {
+    /// What stands in the address in the place of this name.
+    pub fn name(&self, name: &str) -> &str {
         self.names.get(name).map_or("", String::as_str)
     }
 
@@ -636,7 +680,7 @@ pub struct Answer {
     version: Option<i64>,
     /// Whether the same request had done it before.
     before: bool,
-    /// That a file sets what was changed here, so that the next plan changes it back.
+    /// That a file sets what was changed here, so that it has to be changed there too.
     warning: Option<HeaderValue>,
 }
 

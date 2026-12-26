@@ -1,0 +1,279 @@
+//! Writes an organization as a file. What it writes, read again, asks for just what is there.
+
+use std::collections::BTreeMap;
+use std::fmt::Write;
+
+use hallkeep_core::{
+    AppThere, GrantThere, GroupId, Holder, MembershipId, Role, Setup, back_address,
+};
+
+use crate::values;
+
+/// Longer lists have a line for each.
+const ON_ONE_LINE: usize = 3;
+
+/// The whole organization. Every setting is there, so that whatever is changed elsewhere from then on
+/// shows in the next plan. No secret is: those are kept as hashes, and nobody can read them back.
+pub fn write(setup: &Setup) -> String {
+    let writer = Writer {
+        setup,
+        people: named(setup),
+    };
+    let mut file = writer.beginning();
+    writer.organization(&mut file);
+    writer.roles(&mut file);
+    writer.groups(&mut file);
+    writer.apps(&mut file);
+    writer.opened_apps(&mut file);
+    file
+}
+
+/// What each person is called in a file: their address, or their id when that says who they are and the
+/// address does not.
+fn named(setup: &Setup) -> BTreeMap<MembershipId, String> {
+    let mut times: BTreeMap<String, usize> = BTreeMap::new();
+    for person in setup.people.values() {
+        *times
+            .entry(person.address.to_ascii_lowercase())
+            .or_default() += 1;
+    }
+    let names = setup.people.iter().map(|(id, person)| {
+        let once = times.get(&person.address.to_ascii_lowercase()) == Some(&1);
+        let plain = |letter: char| letter.is_ascii_graphic();
+        let good = once && person.address.contains('@') && person.address.chars().all(plain);
+        let name = if good {
+            person.address.clone()
+        } else {
+            id.to_string()
+        };
+        (*id, name)
+    });
+    names.collect()
+}
+
+/// Text in quotes. What cannot be seen is written as its number, so whoever reads the file sees that it
+/// is there.
+fn quoted(text: &str) -> String {
+    let mut quoted = String::from("\"");
+    for letter in text.chars() {
+        match letter {
+            '"' => quoted.push_str("\\\""),
+            '\\' => quoted.push_str("\\\\"),
+            ' ' => quoted.push(' '),
+            letter if letter.is_control() || values::is_unseen(letter) => {
+                let _ = write!(quoted, "\\U{:08X}", u32::from(letter));
+            }
+            letter => quoted.push(letter),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
+/// The same for a comment, which has no such way.
+fn seen(text: &str) -> String {
+    let seen = text.chars().map(|letter| {
+        let hidden = letter != ' ' && (letter.is_control() || values::is_unseen(letter));
+        if hidden { '\u{fffd}' } else { letter }
+    });
+    seen.collect()
+}
+
+/// A list of what is written already.
+fn list(items: &[String]) -> String {
+    if items.len() <= ON_ONE_LINE {
+        return format!("[{}]", items.join(", "));
+    }
+    let lines: String = items.iter().map(|item| format!("    {item},\n")).collect();
+    format!("[\n{lines}]")
+}
+
+fn texts(items: &[String]) -> String {
+    let items: Vec<_> = items.iter().map(|item| quoted(item)).collect();
+    list(&items)
+}
+
+fn line(file: &mut String, name: &str, value: impl std::fmt::Display) {
+    let _ = writeln!(file, "{name} = {value}");
+}
+
+/// The name of a variable for something of this app.
+fn variable(app: &str, what: &str) -> String {
+    let name = app.to_ascii_uppercase().replace('-', "_");
+    let first = if name.starts_with(|letter: char| letter.is_ascii_digit()) {
+        "APP_"
+    } else {
+        ""
+    };
+    format!("{first}{name}_{what}")
+}
+
+struct Writer<'a> {
+    setup: &'a Setup,
+    people: BTreeMap<MembershipId, String>,
+}
+
+impl Writer<'_> {
+    fn beginning(&self) -> String {
+        let mut beginning = String::from(
+            "# Written by \"hallkeep export\". Change it, then see what that would do with \"hallkeep plan\".\n# What each setting is: \"hallkeep check --example\".\n# Not in it, since no file sets them: people and their invitations, agents and keys, offers to other\n# organizations, and the mail server.\n",
+        );
+        if self.setup.own_mail_server {
+            beginning.push_str(
+                "# This organization has a mail server of its own: \"hallkeep mail show\".\n",
+            );
+        }
+        beginning
+    }
+
+    fn organization(&self, file: &mut String) {
+        let settings = &self.setup.settings;
+        file.push_str("\n[organization]\n");
+        line(file, "name", quoted(&settings.organization.name));
+        line(file, "title", quoted(&settings.organization.title));
+        line(file, "audit_kept_days", settings.audit_kept_days);
+        let rules = &self.setup.rules;
+        if rules.fault().is_some() {
+            file.push_str("\n# The sign-in rules that are stored cannot be read or met, so nobody gets in.\n# Give all of them here, in [rules].\n");
+            return;
+        }
+        file.push_str("\n[rules]\n");
+        let methods: Vec<_> = rules
+            .methods
+            .iter()
+            .map(|way| way.as_str().to_owned())
+            .collect();
+        line(file, "methods", texts(&methods));
+        line(file, "second_step", rules.second_step);
+        line(file, "idle_minutes", rules.idle_minutes);
+        line(file, "longest_hours", rules.longest_hours);
+    }
+
+    fn person(&self, id: MembershipId) -> String {
+        let name = self.people.get(&id).cloned();
+        name.unwrap_or_else(|| id.to_string())
+    }
+
+    fn listed(&self, people: impl Iterator<Item = MembershipId>) -> String {
+        let mut names: Vec<_> = people.map(|id| self.person(id)).collect();
+        names.sort();
+        texts(&names)
+    }
+
+    fn roles(&self, file: &mut String) {
+        file.push_str("\n[roles]\n");
+        for role in [Role::Owner, Role::Admin, Role::Helper, Role::Auditor] {
+            let people = self.setup.people.iter();
+            let have = people.filter(|(_, person)| person.roles.contains(&role));
+            line(file, role.as_str(), self.listed(have.map(|(id, _)| *id)));
+        }
+    }
+
+    fn groups(&self, file: &mut String) {
+        let mut groups: Vec<_> = self.setup.groups.values().collect();
+        groups.sort_by(|one, other| one.group.name.cmp(&other.group.name));
+        for there in groups {
+            let group = &there.group;
+            let _ = write!(file, "\n[groups.{}]\n", group.name);
+            line(file, "title", quoted(&group.title));
+            let external_id = group.external_id.as_deref().unwrap_or_default();
+            line(file, "external_id", quoted(external_id));
+            line(file, "members", self.listed(there.members.iter().copied()));
+        }
+    }
+
+    fn group_name(&self, id: GroupId) -> &str {
+        let there = self.setup.groups.get(&id);
+        there.map_or("", |there| there.group.name.as_str())
+    }
+
+    fn access(&self, file: &mut String, there: &AppThere) {
+        let written = |grant: &GrantThere| {
+            // Groups first, and then people.
+            let (kind, to) = match grant.to {
+                Holder::Group(id) => (0, self.group_name(id).to_owned()),
+                Holder::Person(id) => (1, self.person(id)),
+            };
+            let role = grant.role.and_then(|role| there.roles.get(&role));
+            let role = role.map(|role| role.name.clone());
+            let text = match &role {
+                Some(role) => format!("{{ to = {}, role = {} }}", quoted(&to), quoted(role)),
+                None => quoted(&to),
+            };
+            (kind, to, role, text)
+        };
+        let mut all: Vec<_> = there.grants.values().map(written).collect();
+        all.sort();
+        let all: Vec<_> = all.into_iter().map(|(.., text)| text).collect();
+        line(file, "access", list(&all));
+    }
+
+    fn apps(&self, file: &mut String) {
+        let own = self.setup.apps.values();
+        let own = own.filter_map(|there| Some((there, there.own.as_ref()?)));
+        let mut own: Vec<_> = own.collect();
+        own.sort_by(|one, other| one.0.row.name.name.cmp(&other.0.row.name.name));
+        for (there, own) in own {
+            let app = &own.app;
+            let oidc = &app.oidc;
+            let _ = write!(file, "\n[apps.{}]\n", app.name);
+            line(file, "title", quoted(&app.title));
+            line(file, "enabled", app.enabled);
+            let or_none = |address: &Option<String>| quoted(address.as_deref().unwrap_or_default());
+            line(file, "launch_address", or_none(&app.launch_address));
+            line(file, "public", oidc.public);
+            let check = own.front_check.as_ref().map(|there| &there.check);
+            let back = check.map(|check| back_address(&check.host));
+            let mut addresses = oidc.redirect_addresses.clone();
+            addresses.retain(|address| Some(address) != back.as_ref());
+            line(file, "redirect_addresses", texts(&addresses));
+            line(file, "logout_addresses", texts(&oidc.logout_addresses));
+            line(file, "pkce_required", oidc.pkce_required);
+            line(file, "groups_in_id_token", oidc.groups_in_id_token);
+            line(file, "offline_access", oidc.offline_access);
+            line(file, "outlasts_sign_out", oidc.outlasts_sign_out);
+            let tell = or_none(&oidc.tell_sign_out_address);
+            line(file, "tell_sign_out_address", tell);
+            if !oidc.public {
+                let _ = writeln!(
+                    file,
+                    "# Its secret cannot be read back. To set one from here: secret = {{ variable = \"{}\" }}",
+                    variable(&app.name, "SECRET")
+                );
+            }
+            self.access(file, there);
+            if !there.roles.is_empty() {
+                let _ = write!(file, "\n[apps.{}.roles]\n", app.name);
+                let mut roles: Vec<_> = there.roles.values().collect();
+                roles.sort_by(|one, other| one.name.cmp(&other.name));
+                for role in roles {
+                    line(file, &role.name, quoted(&role.title));
+                }
+            }
+            if let Some(check) = check {
+                let _ = write!(file, "\n[apps.{}.front_check]\n", app.name);
+                line(file, "host", quoted(&check.host));
+                line(file, "proxy_networks", texts(&check.proxy_networks));
+                line(file, "refuse_sent_headers", check.refuse_sent_headers);
+                let _ = writeln!(
+                    file,
+                    "# The proxy's key cannot be read back. To set one from here: proxy_key = {{ variable = \"{}\" }}",
+                    variable(&app.name, "PROXY_KEY")
+                );
+            }
+        }
+    }
+
+    fn opened_apps(&self, file: &mut String) {
+        for (id, there) in &self.setup.apps {
+            if there.own.is_some() {
+                continue;
+            }
+            let of = there.owner_title.as_deref().map(seen);
+            let of = of.map(|of| format!(", an app of {of}")).unwrap_or_default();
+            let title = seen(&there.row.name.title);
+            let _ = write!(file, "\n# {title}{of}\n[opened_apps.{id}]\n");
+            self.access(file, there);
+        }
+    }
+}

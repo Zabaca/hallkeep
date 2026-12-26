@@ -155,6 +155,27 @@ codes! {
     HostTaken "host_taken" CONFLICT "The host is in use",
 
     // 16
+    TooManyAppRoles "too_many_app_roles" CONFLICT "The app has too many roles",
+    FileWrong "file_wrong" UNPROCESSABLE_ENTITY "The file cannot be taken as it is",
+    FileTooLong "file_too_long" UNPROCESSABLE_ENTITY "The file is too long",
+    FileNotToml "file_not_toml" UNPROCESSABLE_ENTITY "The file is not TOML",
+    SettingUnknown "setting_unknown" UNPROCESSABLE_ENTITY "There is no such setting",
+    SettingMissing "setting_missing" UNPROCESSABLE_ENTITY "A setting is missing",
+    NamedTwice "named_twice" UNPROCESSABLE_ENTITY "The file names it twice",
+    SecretInFile "secret_in_file" UNPROCESSABLE_ENTITY "A secret stands in the file",
+    SecretNotSent "secret_not_sent" UNPROCESSABLE_ENTITY "A secret that the file refers to was not sent",
+    OtherOrganization "other_organization" UNPROCESSABLE_ENTITY "The file is for another organization",
+    SeveralPeople "several_people" UNPROCESSABLE_ENTITY "Several people have this address",
+    OwnerByAddress "owner_by_address" UNPROCESSABLE_ENTITY "A new owner has to be named by their id",
+    GroupGoes "group_goes" UNPROCESSABLE_ENTITY "The plan removes the group",
+    SetByAnotherFile "set_by_another_file" CONFLICT "Another file sets this",
+    NothingToRename "nothing_to_rename" UNPROCESSABLE_ENTITY "There is nothing with the name before",
+    NeverChanges "never_changes" CONFLICT "This never changes",
+    PlanApplied "plan_applied" CONFLICT "The plan was applied before",
+    PlanOutdated "plan_outdated" CONFLICT "What the plan rests on has changed",
+    PlanTooLong "plan_too_long" CONFLICT "The plan takes too long",
+    PlanTooLarge "plan_too_large" UNPROCESSABLE_ENTITY "The file is too much for one plan",
+    PlansBusy "plans_busy" SERVICE_UNAVAILABLE "Other files are being worked on",
 
     // 17
 
@@ -170,9 +191,17 @@ pub const MOST_FAULTS: usize = 20;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, ToSchema)]
 pub struct Fault {
     /// Where it is: a field such as `oidc.redirect_addresses[0]`, or the name of a parameter or a
-    /// header.
+    /// header. In a configuration file, the setting, such as `apps.wiki.access`.
     #[schema(example = "oidc.redirect_addresses[0]")]
     pub field: String,
+    /// In a configuration file, the line where it stands, counted from 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub line: Option<u32>,
+    /// The place in that line, counted from 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub column: Option<u32>,
     pub code: Code,
     /// What is wrong.
     pub detail: String,
@@ -243,6 +272,8 @@ impl Fault {
     ) -> Self {
         Self {
             field: field.into(),
+            line: None,
+            column: None,
             code,
             detail: detail.into(),
             fix: fix.into(),
@@ -333,6 +364,13 @@ impl Problem {
     }
 
     pub fn not_found(thing: Thing) -> Self {
+        if thing == Thing::Plan {
+            return Self::new(
+                Code::PlanNotFound,
+                "The organization has no plan with this id. One is there for an hour, and a new one can have taken its place.",
+                "Make it again from the file, with \"POST /api/v1/organizations/{organization}/plans\", and apply that.",
+            );
+        }
         let (code, what, list) = match thing {
             Thing::Person => (Code::PersonNotFound, "person", "people"),
             Thing::Group => (Code::GroupNotFound, "group", "groups"),

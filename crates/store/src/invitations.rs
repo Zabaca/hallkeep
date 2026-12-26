@@ -10,7 +10,7 @@ use hallkeep_core::{
     MemberChange, MembershipId, Mention, Method, Named, NewInvitation, NewLink, NewPasskey,
     NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE, OWN_SERVER_GONE, Once,
     OrganizationId, Page, Permission, PersonId, Role, SENT_AGAIN_AFTER, Sending, Thing, Through,
-    may_invite, still_invites, within_makers,
+    highest, may_invite, still_invites, within_makers,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -24,7 +24,6 @@ use crate::error::{Error, Result, Taken};
 use crate::keys::made_by;
 use crate::manage::{before, listed, missing, role_in, rows_of};
 use crate::organization::expected;
-use crate::roles::highest;
 use crate::scope::{AsPerson, InOrganization, Joining, System, Tx};
 use crate::sessions::hold;
 use crate::tokens::Ended;

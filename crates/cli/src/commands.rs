@@ -283,7 +283,8 @@ pub struct AppToChange {
     pub name: Option<String>,
     #[arg(long, help = "What people read")]
     pub title: Option<String>,
-    /// With false, nobody can sign in to it, and nothing else about it is lost
+    /// With false, nobody can sign in to it, and nothing else about it is lost. With true, all who
+    /// were given access can again, also in other organizations that it is open to
     #[arg(long, value_name = "true|false")]
     pub enabled: Option<bool>,
     /// Where people may be sent after they signed in. These take the place of all that are there
@@ -305,7 +306,8 @@ pub struct AppToChange {
     /// Whether the app gets a refresh token when it asks for one
     #[arg(long, value_name = "true|false")]
     pub offline_access: Option<bool>,
-    /// Whether that token goes on working when the person signs out of Hallkeep
+    /// Whether that token goes on working when the person signs out of Hallkeep. It counts for those who
+    /// sign in to the app from then on
     #[arg(long, value_name = "true|false")]
     pub outlasts_sign_out: Option<bool>,
     /// Where to tell the app that someone signed out. With empty text it is no longer told

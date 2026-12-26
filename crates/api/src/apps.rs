@@ -2,7 +2,9 @@
 //! settings page asks for.
 
 use axum::http::Method;
-use hallkeep_core::{App, AppChange, AppId, Made, NewApp, OidcAddresses, Permission, Ref, Thing};
+use hallkeep_core::{
+    App, AppChange, AppId, Made, NewApp, OidcAddresses, Permission, Pointed, Ref, Thing,
+};
 use hallkeep_keys::{RandomToken, TokenKind};
 use serde::Serialize;
 use time::OffsetDateTime;
@@ -48,7 +50,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             "get_app",
             "Shows one app, with what its own settings page asks for, but for the secret.",
             Permission::Read,
-            Shape::of::<AppInFull>(),
+            Shape::of::<AppToShow>(),
             show,
         )
         .tells_version(),
@@ -58,7 +60,7 @@ pub fn routes<S: Storage>() -> Vec<Route<S>> {
             "change_app",
             "Changes what is sent of an app, and leaves the rest as it is.",
             Permission::ManageApps,
-            Shape::of::<AppInFull>(),
+            Shape::of::<AppToShow>(),
             change,
         )
         .more("A list that is sent takes the place of the whole list that is there. Its id, its client id and whether it is public never change.")
@@ -188,6 +190,16 @@ pub struct AppInFull {
     notes: Vec<Note>,
 }
 
+/// An app, with the configuration file that it comes from.
+#[derive(Serialize, ToSchema)]
+pub struct AppToShow {
+    #[serde(flatten)]
+    app: AppInFull,
+    /// The configuration file that sets this. Null when none does.
+    #[schema(required = true, example = "hallkeep.toml")]
+    set_by_file: Option<String>,
+}
+
 /// What the app's own settings page asks for. Many apps need only `issuer`, `client_id` and
 /// `client_secret`, and find the rest themselves.
 #[derive(Serialize, ToSchema)]
@@ -254,7 +266,7 @@ impl AppInFull {
         } else if !app.oidc.public {
             notes.push(Note::new(
                 "secret_not_shown",
-                "The app has a client secret. It was shown once, when it was made.",
+                "The app has a client secret. Hallkeep keeps only its hash, so nobody can be shown it again.",
                 format!(
                     "If it is lost, make another: \"POST /api/v1/organizations/{organization}/apps/{0}/secret\", or \"hallkeep app new-secret {0}\". The one before then stops working.",
                     app.name
@@ -383,6 +395,7 @@ pub struct OidcToChange {
     groups_in_id_token: Option<bool>,
     #[schema(nullable = false)]
     offline_access: Option<bool>,
+    /// For those who sign in to the app from then on. Whoever signed in before keeps what counted then.
     #[schema(nullable = false)]
     outlasts_sign_out: Option<bool>,
     /// With null it is no longer told.
@@ -394,9 +407,15 @@ fn wanted<S>(call: &Call<S>) -> Result<Ref<AppId>, Problem> {
     call.reference("app", AppId::from_uuid, Thing::App)
 }
 
-fn answer<S>(app: App, call: &Call<S>) -> Answer {
+async fn file_of<S: Storage>(app: &App, call: &Call<S>) -> Result<Option<String>, Problem> {
+    let what = Pointed::App(Ref::Id(app.id));
+    call.storage.set_by(&call.by, &what).await.map_err(failed)
+}
+
+fn answer<S>(app: App, call: &Call<S>, set_by_file: Option<String>) -> Answer {
     let version = app.version;
-    Answer::of(&AppInFull::of(app, call, None)).at_version(version)
+    let app = AppInFull::of(app, call, None);
+    Answer::of(&AppToShow { app, set_by_file }).at_version(version)
 }
 
 async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
@@ -411,7 +430,9 @@ async fn list<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 
 async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let app = call.storage.app(&call.by, &wanted(&call)?).await;
-    Ok(answer(app.map_err(failed)?, &call))
+    let app = app.map_err(failed)?;
+    let file = file_of(&app, &call).await?;
+    Ok(answer(app, &call, file))
 }
 
 const PKCE_NEEDED: (&str, &str) = (
@@ -476,6 +497,8 @@ async fn add<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
 async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
     let wanted = wanted(&call)?;
     let app = call.storage.app(&call.by, &wanted).await.map_err(failed)?;
+    // Asked before, so that a change that was done is not answered with an error.
+    let file = file_of(&app, &call).await?;
     // This never changes, and decides which addresses the app may have.
     let public = app.oidc.public;
     let mut body = std::mem::take(&mut call.body);
@@ -504,7 +527,7 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         .storage
         .change_app(&call.by, &id, call.version, &change, call.now)
         .await;
-    Ok(answer(app.map_err(failed)?, &call))
+    Ok(answer(app.map_err(failed)?, &call, file))
 }
 
 async fn remove<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {

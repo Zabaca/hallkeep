@@ -7,8 +7,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::error::ErrorKind;
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use hallkeep_cli::{EXIT_CODES, Exit, Problem};
+use hallkeep_keys::{RandomToken, TokenKind};
 use tokio::runtime::Runtime;
 
 mod config;
@@ -108,8 +109,23 @@ enum Command {
         #[command(flatten)]
         address: AddressSetting,
     },
+    /// Print a new secret, for an app or for the proxy before one, that a configuration file refers to.
+    /// It is nowhere else, and works once the file is applied.
+    NewSecret {
+        /// What it is for
+        #[arg(value_enum)]
+        kind: SecretKind,
+    },
     #[command(flatten)]
     Remote(hallkeep_cli::Command<DatabaseSetting>),
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum SecretKind {
+    /// What an app shows when it signs someone in, its client secret
+    App,
+    /// What a proxy shows that asks a front check
+    Proxy,
 }
 
 #[derive(Subcommand)]
@@ -178,9 +194,19 @@ async fn run(command: Command) -> Result<String, (String, Exit)> {
         Command::TestMail {
             to, mail, address, ..
         } => mail::test(&mail, &address, &to, json).await,
+        Command::NewSecret { kind } => new_secret(kind),
         Command::Remote(command) => return remote(&command).await,
     };
     done.map_err(|said| failed(said, json))
+}
+
+fn new_secret(kind: SecretKind) -> Result<String, String> {
+    let kind = match kind {
+        SecretKind::App => TokenKind::AppSecret,
+        SecretKind::Proxy => TokenKind::ProxyKey,
+    };
+    let secret = RandomToken::new(kind).map_err(|error| error.to_string())?;
+    Ok(secret.expose().to_owned())
 }
 
 async fn remote(

@@ -64,6 +64,8 @@ pub struct Server {
     pub networks: &'static str,
     /// The port on this machine where its mail server is, if it has one.
     pub mail: Option<u16>,
+    /// How many threads answer requests, in place of one for each processor.
+    pub threads: Option<u8>,
     process: Option<Child>,
     log: Arc<Mutex<String>>,
 }
@@ -101,6 +103,7 @@ impl Server {
             base: String::new(),
             networks: "127.0.0.0/8",
             mail,
+            threads: None,
             process: None,
             log: Arc::default(),
         };
@@ -119,6 +122,9 @@ impl Server {
                 .env("HALLKEEP_MAIL_PORT", port.to_string())
                 .env("HALLKEEP_MAIL_SECURITY", "none")
                 .env("HALLKEEP_MAIL_SENDER", "login@example.com");
+        }
+        if let Some(threads) = self.threads {
+            command.env("TOKIO_WORKER_THREADS", threads.to_string());
         }
         command
     }

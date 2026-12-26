@@ -1,11 +1,901 @@
 //! Plans, and which file sets what (ticket 16).
 
-use hallkeep_core::Plans;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::mem::discriminant;
+use std::time::Duration;
+
+use hallkeep_core::{
+    AccessId, Acting, Actor, AppId, Effort, Event, GrantThere, GroupId, Holder, KeyId, MOST_PLANS,
+    Mark, MembershipId, Mention, Named, NotAllowed, PLAN_LASTS, Permission, Plan, PlanFailure,
+    PlanId, Planned, Plans, Pointed, Ref, RoleId, SettingsChange, Setup, Step, Tells, Thing,
+    Through, Wanted, work_out,
+};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use sqlx::Row;
+use sqlx::types::Json;
+use time::OffsetDateTime;
+use tokio::task::spawn_blocking;
+use uuid::Uuid;
 
 use crate::Store;
+use crate::error::{Error, Result};
+use crate::manage::{ByPlan, app_named, each, group_named, id_and_name, missing};
+use crate::scope::{InOrganization, ROWS_AT_ONCE, Tx};
+use crate::tokens::{Ended, Gives};
 
-impl Plans for Store {}
+mod setup;
 
-/// This part's share of the changes that [`crate::changes`] makes.
+impl Plans for Store {
+    async fn setup(&self, by: &Acting) -> Result<Setup> {
+        let rows = self.read_one_moment(by, |mut tx| async move {
+            let rows = tx.setup_rows().await?;
+            Ok((tx, rows))
+        });
+        let rows = rows.await?;
+        apart(move || rows.read()).await
+    }
+
+    async fn make_plan(&self, by: &Acting, wanted: &Wanted, now: OffsetDateTime) -> Result<Plan> {
+        // As Postgres keeps it, so that the plan says the same whenever it is asked for.
+        let now = now.truncate_to_microsecond();
+        // Nothing is held while this is worked out, so nobody waits for a plan that is only made.
+        let was = self.setup(by).await?;
+        let wanted = wanted.clone();
+        let (mut effort, _waits) = Effort::within(WORKS_LONGEST);
+        let made = apart(move || {
+            let planned = work_out(&was, &wanted, now, &mut effort)?;
+            let plan = Plan {
+                id: PlanId::new(),
+                file: wanted.file.clone(),
+                tells: planned.tells,
+                created_at: now,
+                expires_at: now + PLAN_LASTS,
+                applied_at: None,
+            };
+            let (wanted, tells) = (json(&wanted)?, json(&plan.tells)?);
+            Ok((plan, planned.seen, wanted, tells))
+        });
+        let (plan, seen, wanted, tells) = &made.await?;
+        self.read(by, |mut tx| async move {
+            tx.save_plan(by, plan, wanted, tells, seen).await?;
+            Ok((tx, ()))
+        })
+        .await?;
+        Ok(plan.clone())
+    }
+
+    async fn plan(&self, by: &Acting, plan: PlanId, now: OffsetDateTime) -> Result<Plan> {
+        let saved = self.read(by, |mut tx| async move {
+            let saved = tx.plan(plan, now).await?;
+            Ok((tx, saved))
+        });
+        let (plan, tells) = saved.await?;
+        let tells = apart(move || read_json(&tells)).await?;
+        Ok(Plan { tells, ..plan })
+    }
+
+    async fn apply_plan(&self, by: &Acting, id: PlanId, now: OffsetDateTime) -> Result<Plan> {
+        let now = now.truncate_to_microsecond();
+        let plan = self.plan(by, id, now).await?;
+        let permission = Permission::ChangeOrganization;
+        let takes_away = plan.tells.takes_away;
+        let work = |mut tx: Tx<InOrganization>, judged: ByPlan| async move {
+            let saved = tx.plan_to_apply(id, now).await?;
+            let rows = tx.setup_rows().await?;
+            let (mut effort, _waits) = Effort::within(WORKS_LONGEST);
+            // The organization is held meanwhile, so this has an end of its own.
+            let again = apart(move || {
+                let (was, wanted) = (rows.read()?, read_json(&saved.wanted)?);
+                let (seen, tells) = (read_json(&saved.seen)?, read_json(&saved.tells)?);
+                match work_out(&was, &wanted, now, &mut effort) {
+                    Ok(planned) => Ok((was, wanted, planned, seen, tells)),
+                    Err(PlanFailure::Misfits(faults)) => {
+                        let places = faults.first.into_iter().map(|fault| fault.at);
+                        let places: BTreeSet<_> = places.collect();
+                        Err(PlanFailure::Changed(places.into_iter().collect()).into())
+                    }
+                    Err(why) => Err(why.into()),
+                }
+            });
+            let again: (Setup, Wanted, Planned, Seen, Tells) = again.await?;
+            let (was, wanted, planned, seen, tells) = again;
+            let is = tx.digests(&planned.seen).await?;
+            let differs = |at: &&String| seen.get(*at) != is.get(*at);
+            let names: BTreeSet<_> = seen.keys().chain(is.keys()).filter(differs).collect();
+            if !names.is_empty() || planned.tells != tells {
+                let names = names.into_iter().cloned().collect();
+                return Err(PlanFailure::Changed(names).into());
+            }
+            tx.word.plan = Some(id);
+            tx.expects_many_rows().await?;
+            let (marks, made) = (planned.marks, planned.made);
+            let mut work = Work::new(by, &judged, &was, now);
+            let steps = tx.own_role_last(by, planned.steps).await?;
+            let first = steps.iter().position(takes_ways).unwrap_or(steps.len());
+            let (before, after) = steps.split_at(first);
+            for part in [before, after] {
+                if part.first().is_some_and(takes_ways) {
+                    tx.hold_ways(part).await?;
+                }
+                for run in part.chunk_by(|one, next| discriminant(one) == discriminant(next)) {
+                    tx = work.run(tx, run).await?;
+                }
+            }
+            tx.save_marks(&wanted, &marks).await?;
+            let event = Event::PlanApplied {
+                plan: id,
+                file: wanted.file,
+            };
+            tx.record(by.actor(), &event).await?;
+            let tells = Tells { made, ..tells };
+            tx.plan_applied(id, &tells, now).await?;
+            Ok((tx, tells, Ended::all(work.ended)))
+        };
+        let mut tells = self.do_plan(by, permission, takes_away, &work).await;
+        // The owner of an app can take from it what this one gave, after this one has looked. Whoever looks
+        // again can say what is different.
+        if matches!(tells, Err(Error::Reference)) {
+            tells = self.do_plan(by, permission, takes_away, &work).await;
+        }
+        Ok(Plan {
+            tells: tells?,
+            applied_at: Some(now),
+            ..plan
+        })
+    }
+
+    async fn set_by(&self, by: &Acting, what: &Pointed) -> Result<Option<String>> {
+        // Asked before each change, also before one that keeps somebody out, so no list is waited for.
+        self.about_caller(by, |mut tx| async move {
+            let file = tx.set_by(what).await?;
+            Ok((tx, file))
+        })
+        .await
+    }
+}
+
+/// What a plan looked at, each by its place in the file: as it was, or the hash of that.
+type Seen = BTreeMap<String, String>;
+
+/// How long one file is worked on. While it is applied, everyone who changes something in the
+/// organization waits for that.
+const WORKS_LONGEST: Duration = Duration::from_secs(4);
+
+/// How many bytes the plans of one person or agent take while they wait to be applied. The oldest make
+/// room.
+const ROOM_FOR_PLANS: i64 = 32 * 1024 * 1024;
+
+/// Does something that keeps a processor busy, away from the threads that answer everyone's requests.
+/// How many of these go on at once is for whoever calls to see to.
+async fn apart<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    let done = spawn_blocking(work).await;
+    done.unwrap_or_else(|_| Err(broken("panic")))
+}
+
+fn broken(state: &str) -> Error {
+    Error::Refused {
+        state: state.to_owned(),
+    }
+}
+
+fn json(value: &impl Serialize) -> Result<String> {
+    serde_json::to_string(value).map_err(|_| broken("encode"))
+}
+
+fn read_json<T: DeserializeOwned>(text: &str) -> Result<T> {
+    serde_json::from_str(text).map_err(|_| broken("decode"))
+}
+
+/// A plan as it was saved.
+struct Saved {
+    wanted: String,
+    seen: String,
+    tells: String,
+}
+
+/// What each of these steps holds, which are all of one kind.
+macro_rules! of_kind {
+    ($steps:expr, $kind:pat => $what:expr) => {{
+        let mut all = Vec::with_capacity($steps.len());
+        for step in $steps {
+            if let $kind = step {
+                all.push($what);
+            }
+        }
+        all
+    }};
+}
+
+/// The plan's steps, each done as the same change by itself is, and written down as that.
+struct Work<'a> {
+    by: &'a Acting,
+    judged: &'a ByPlan,
+    was: &'a Setup,
+    now: OffsetDateTime,
+    /// What everything is called by now, for the log.
+    apps: HashMap<AppId, Mention<AppId>>,
+    groups: HashMap<GroupId, Mention<GroupId>>,
+    roles: HashMap<RoleId, String>,
+    /// What each step that takes something away shows for the sign-ins to apps.
+    ended: Vec<Ended>,
+}
+
+impl<'a> Work<'a> {
+    fn new(by: &'a Acting, judged: &'a ByPlan, was: &'a Setup, now: OffsetDateTime) -> Self {
+        let apps = was.apps.iter();
+        let groups = was.groups.iter();
+        let roles = was.apps.values().flat_map(|there| there.roles.values());
+        Self {
+            by,
+            judged,
+            was,
+            now,
+            apps: apps.map(|(id, one)| (*id, one.row.name.clone())).collect(),
+            groups: groups
+                .map(|(id, one)| (*id, group_named(&one.group)))
+                .collect(),
+            roles: roles.map(|role| (role.id, role.name.clone())).collect(),
+            ended: Vec::new(),
+        }
+    }
+
+    fn app(&self, id: AppId) -> Result<Mention<AppId>> {
+        self.apps.get(&id).cloned().ok_or(missing(Thing::App))
+    }
+
+    fn group(&self, id: GroupId) -> Result<Mention<GroupId>> {
+        self.groups.get(&id).cloned().ok_or(missing(Thing::Group))
+    }
+
+    fn person(&self, id: MembershipId) -> Result<Named<MembershipId>> {
+        let person = self.was.people.get(&id).ok_or(missing(Thing::Person))?;
+        let name = person.name.clone();
+        Ok(Named { id, name })
+    }
+
+    fn holder(
+        &self,
+        to: &Holder<MembershipId, GroupId>,
+    ) -> Result<Holder<Named<MembershipId>, Mention<GroupId>>> {
+        Ok(match to {
+            Holder::Person(id) => Holder::Person(self.person(*id)?),
+            Holder::Group(id) => Holder::Group(self.group(*id)?),
+        })
+    }
+
+    /// Steps of one kind. What is new is made in few statements, and the rest one by one.
+    async fn run(
+        &mut self,
+        mut tx: Tx<InOrganization>,
+        steps: &[Step],
+    ) -> Result<Tx<InOrganization>> {
+        if !steps
+            .iter()
+            .all(|step| self.judged.role().may(step.needs()))
+        {
+            return Err(NotAllowed::Permission.into());
+        }
+        for some in steps.chunks(ROWS_AT_ONCE) {
+            if !self.adding(&mut tx, some).await?
+                && !self.taking_ways(&mut tx, some).await?
+                && !self.removing_apps(&mut tx, some).await?
+            {
+                for step in some {
+                    tx = self.step(tx, step.clone()).await?;
+                }
+            }
+        }
+        Ok(tx)
+    }
+
+    /// False, and nothing is done, when these are of another kind.
+    async fn adding(&mut self, tx: &mut Tx<InOrganization>, steps: &[Step]) -> Result<bool> {
+        let by = self.by;
+        match steps.first() {
+            Some(Step::AddGroup(..)) => {
+                let new = of_kind!(steps, Step::AddGroup(id, new) => (*id, new));
+                tx.create_groups(&new).await?;
+                for (id, new) in new {
+                    let group = Mention {
+                        id,
+                        name: new.name.clone(),
+                        title: new.title.clone(),
+                    };
+                    self.groups.insert(id, group.clone());
+                    tx.record(by.actor(), &Event::GroupAdded { group }).await?;
+                }
+            }
+            Some(Step::AddApp(..)) => {
+                let new = of_kind!(steps, Step::AddApp(id, new) => (*id, new));
+                tx.add_apps(by, &new).await?;
+                for (id, new) in new {
+                    let app = Mention {
+                        id,
+                        name: new.name.clone(),
+                        title: new.title.clone(),
+                    };
+                    self.apps.insert(id, app);
+                }
+            }
+            Some(Step::AddAppRole(..)) => {
+                let new =
+                    of_kind!(steps, Step::AddAppRole(app, id, new) => (self.app(*app)?, *id, new));
+                tx.add_app_roles(by, &new).await?;
+                let names = new.into_iter().map(|(_, id, new)| (id, new.name.clone()));
+                self.roles.extend(names);
+            }
+            Some(Step::AddFrontCheck(..)) => {
+                let new = of_kind!(steps, Step::AddFrontCheck(id, new) => (self.app(*id)?, new));
+                tx.add_front_checks(by, &new).await?;
+            }
+            Some(Step::AddMembers(..)) => {
+                let new = of_kind!(steps, Step::AddMembers(id, people) => (*id, people));
+                let one = |(group, people): (GroupId, &Vec<MembershipId>)| {
+                    let people = people.clone();
+                    people.into_iter().map(move |person| (group, person))
+                };
+                let new: Vec<_> = new.into_iter().flat_map(one).collect();
+                for some in new.chunks(ROWS_AT_ONCE) {
+                    tx.add_members(some).await?;
+                }
+                for (group, person) in new {
+                    let event = Event::GroupMemberAdded {
+                        group: self.group(group)?,
+                        member: self.person(person)?,
+                    };
+                    tx.record(by.actor(), &event).await?;
+                }
+            }
+            Some(Step::GiveAccess(..)) => {
+                let new = of_kind!(steps, Step::GiveAccess(id, grants) => (*id, grants));
+                let one = |(app, grants): (AppId, &Vec<(AccessId, GrantThere)>)| {
+                    let grants = grants.clone();
+                    grants.into_iter().map(move |(id, grant)| (app, id, grant))
+                };
+                let new: Vec<_> = new.into_iter().flat_map(one).collect();
+                for some in new.chunks(ROWS_AT_ONCE) {
+                    tx.give_access(some).await?;
+                }
+                for (app, _, grant) in new {
+                    let event = Event::AccessGiven {
+                        app: self.app(app)?,
+                        to: self.holder(&grant.to)?,
+                        role: grant.role.and_then(|role| self.roles.get(&role).cloned()),
+                    };
+                    tx.record(by.actor(), &event).await?;
+                }
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    /// What gives access to apps: grants, places in groups, and groups. False, and nothing is done, when
+    /// these are of another kind.
+    async fn taking_ways(&mut self, tx: &mut Tx<InOrganization>, steps: &[Step]) -> Result<bool> {
+        let (mut ways, mut events) = (Vec::new(), Vec::new());
+        for step in steps {
+            match step {
+                Step::TakeAccess(app, ids) => {
+                    let there = self.was.apps.get(app).ok_or(missing(Thing::App))?;
+                    for id in ids {
+                        let grant = there.grants.get(id).ok_or(missing(Thing::Access))?;
+                        ways.push(Gives::Grant(*id));
+                        events.push(Event::AccessTaken {
+                            app: self.app(*app)?,
+                            from: self.holder(&grant.to)?,
+                            role: grant.role.and_then(|role| self.roles.get(&role).cloned()),
+                        });
+                    }
+                }
+                Step::TakeMembers(id, people) => {
+                    for person in people {
+                        ways.push(Gives::GroupMember(*id, *person));
+                        events.push(Event::GroupMemberRemoved {
+                            group: self.group(*id)?,
+                            member: self.person(*person)?,
+                        });
+                    }
+                }
+                Step::RemoveGroup(id) => {
+                    ways.push(Gives::Group(*id));
+                    let group = self.group(*id)?;
+                    events.push(Event::GroupRemoved { group });
+                }
+                _ => return Ok(false),
+            }
+        }
+        if self.judged.taking().is_none() {
+            return Err(PlanFailure::Changed(Vec::new()).into());
+        }
+        for some in ways.chunks(ROWS_AT_ONCE) {
+            let ended = tx.take_ways(some).await?;
+            self.ended.push(ended.ok_or(Error::Reference)?);
+        }
+        for event in events {
+            tx.record(self.by.actor(), &event).await?;
+        }
+        Ok(true)
+    }
+
+    /// Whole apps. False, and nothing is done, when these are of another kind.
+    async fn removing_apps(&mut self, tx: &mut Tx<InOrganization>, steps: &[Step]) -> Result<bool> {
+        let mut apps = Vec::new();
+        for step in steps {
+            let Step::RemoveApp(id) = step else {
+                return Ok(false);
+            };
+            apps.push(self.app(*id)?);
+        }
+        let Some(taking) = self.judged.taking() else {
+            return Err(PlanFailure::Changed(Vec::new()).into());
+        };
+        self.ended
+            .push(tx.remove_apps(taking, self.by, &apps).await?);
+        Ok(true)
+    }
+
+    async fn step(&mut self, tx: Tx<InOrganization>, step: Step) -> Result<Tx<InOrganization>> {
+        // A plan that said that it takes nothing away is not in the line of those that do, and whatever
+        // takes something away is refused there.
+        match self.judged.taking() {
+            Some(_) => self.taking(tx, step).await,
+            None => self.changing(tx, step).await,
+        }
+    }
+
+    async fn taking(
+        &mut self,
+        mut tx: Tx<InOrganization>,
+        step: Step,
+    ) -> Result<Tx<InOrganization>> {
+        let Some(taking) = self.judged.taking() else {
+            return Err(PlanFailure::Changed(Vec::new()).into());
+        };
+        let (by, now) = (self.by, self.now);
+        match step {
+            Step::ShortenLog(days) => {
+                let change = SettingsChange {
+                    audit_kept_days: Some(days),
+                    ..SettingsChange::default()
+                };
+                tx.change_settings(self.judged, by, None, &change).await?;
+            }
+            Step::EndFrontCheck(id) => {
+                tx.end_front_check(taking, by, &Ref::Id(id), None).await?;
+            }
+            Step::NewSecret(id, hash) => {
+                tx.new_app_secret(taking, by, &Ref::Id(id), None, &hash)
+                    .await?;
+            }
+            Step::NewProxyKey(id, hash) => {
+                tx.new_proxy_key(taking, by, &Ref::Id(id), None, &hash)
+                    .await?;
+            }
+            Step::ChangeApp(id, change) => {
+                let app = Ref::Id(id);
+                let app = tx.change_app(Some(taking), by, &app, None, &change, now);
+                let (app, ended) = app.await?;
+                self.ended.push(ended);
+                self.apps.insert(id, app_named(&app));
+            }
+            Step::ChangeFrontCheck(id, change) => {
+                tx.change_front_check(Some(taking), by, &Ref::Id(id), None, &change)
+                    .await?;
+            }
+            Step::RemoveAppRole(app, role) => {
+                let app = self.app(app)?;
+                let role = tx.app_role(app.id, &Ref::Id(role)).await?;
+                self.ended
+                    .push(tx.remove_app_role(taking, by, app, &role).await?);
+            }
+            Step::TakeRole(person, role) => {
+                // Which keys do less by all of the plan is in what it tells.
+                tx.take_role(taking, by, person, role).await?;
+            }
+            Step::ChangeRules(change) => {
+                let (changed, _) = tx.change_rules(taking, by, None, &change, now).await?;
+                tx = changed;
+            }
+            other => tx = self.changing(tx, other).await?,
+        }
+        Ok(tx)
+    }
+
+    async fn changing(
+        &mut self,
+        mut tx: Tx<InOrganization>,
+        step: Step,
+    ) -> Result<Tx<InOrganization>> {
+        let (by, now) = (self.by, self.now);
+        match step {
+            Step::ChangeSettings(change) => {
+                tx.change_settings(self.judged, by, None, &change).await?;
+            }
+            // Each of these is changed or removed further on, and the log says it there.
+            Step::FreeOutsideIds(groups) => tx.free_outside_ids(&groups).await?,
+            Step::ChangeGroup(id, change) => {
+                // As it was before the plan, or the log would not say which outside id it had.
+                let was = self.was.groups.get(&id).ok_or(missing(Thing::Group))?;
+                tx.change_group(by, &was.group, &change).await?;
+                let (becomes, _) = was.group.changed(&change);
+                self.groups.insert(id, group_named(&becomes));
+            }
+            Step::ChangeApp(id, change) => {
+                let app = Ref::Id(id);
+                let app = tx.change_app(None, by, &app, None, &change, now);
+                let (app, _) = app.await?;
+                self.apps.insert(id, app_named(&app));
+            }
+            Step::ChangeAppRole(app, id, change) => {
+                let was = self.was.apps.get(&app).and_then(|app| app.roles.get(&id));
+                let was = was.ok_or(missing(Thing::Role))?;
+                let app = self.app(app)?;
+                tx.change_app_role(by, app, was, &change).await?;
+                self.roles.insert(id, was.changed(&change).0.name);
+            }
+            Step::ChangeFrontCheck(id, change) => {
+                tx.change_front_check(None, by, &Ref::Id(id), None, &change)
+                    .await?;
+            }
+            Step::GiveRole(person, role) => tx.give_role(self.judged, by, person, role).await?,
+            // What is new, which `adding` makes, and what takes something away, which `taking` does.
+            Step::AddGroup(..)
+            | Step::AddApp(..)
+            | Step::AddAppRole(..)
+            | Step::AddFrontCheck(..)
+            | Step::AddMembers(..)
+            | Step::GiveAccess(..)
+            | Step::ShortenLog(_)
+            | Step::RemoveApp(_)
+            | Step::EndFrontCheck(_)
+            | Step::NewSecret(..)
+            | Step::NewProxyKey(..)
+            | Step::TakeAccess(..)
+            | Step::TakeMembers(..)
+            | Step::RemoveAppRole(..)
+            | Step::RemoveGroup(_)
+            | Step::TakeRole(..)
+            | Step::ChangeRules(_) => return Err(PlanFailure::Changed(Vec::new()).into()),
+        }
+        Ok(tx)
+    }
+}
+
+/// Whether it takes a way in to an app, see [`Tx::hold_ways`].
+fn takes_ways(step: &Step) -> bool {
+    matches!(
+        step,
+        Step::TakeAccess(..)
+            | Step::TakeMembers(..)
+            | Step::RemoveGroup(_)
+            | Step::RemoveAppRole(..)
+    )
+}
+
+/// Many rows of what is otherwise done one by one.
+impl Tx<InOrganization> {
+    /// Postgres checks each new row against the tables it names, in the way it chose when they were
+    /// small, and it does not choose again before the end. In a new organization that was reading all of
+    /// the log for each entry, and a first plan took longer than any may.
+    async fn expects_many_rows(&mut self) -> Result<()> {
+        for asks in ["DISCARD PLANS", "SET LOCAL enable_seqscan = off"] {
+            sqlx::query(asks).execute(self.connection()).await?;
+        }
+        Ok(())
+    }
+
+    /// Holds what these steps take, in one order for the plans of all organizations.
+    async fn hold_ways(&mut self, steps: &[Step]) -> Result<()> {
+        let (mut grants, mut groups, mut roles) = (Vec::new(), Vec::new(), Vec::new());
+        for step in steps {
+            match step {
+                Step::TakeAccess(_, ids) => grants.extend(ids.iter().map(|id| id.as_uuid())),
+                Step::TakeMembers(id, _) | Step::RemoveGroup(id) => groups.push(id.as_uuid()),
+                Step::RemoveAppRole(_, id) => roles.push(id.as_uuid()),
+                _ => {}
+            }
+        }
+        sqlx::query("SELECT hold_ways($1, $2, $3)")
+            .bind(grants)
+            .bind(groups)
+            .bind(roles)
+            .execute(self.connection())
+            .await?;
+        Ok(())
+    }
+
+    async fn free_outside_ids(&mut self, groups: &[GroupId]) -> Result<()> {
+        let groups: Vec<_> = groups.iter().map(|id| id.as_uuid()).collect();
+        sqlx::query(
+            "UPDATE groups SET external_id = NULL WHERE organization_id = $1 AND id = ANY($2)",
+        )
+        .bind(self.organization())
+        .bind(groups)
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    async fn add_members(&mut self, new: &[(GroupId, MembershipId)]) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO group_members (organization_id, group_id, membership_id)
+            SELECT $1, new.* FROM unnest($2::uuid[], $3::uuid[]) AS new",
+        )
+        .bind(self.organization())
+        .bind(each(new, |(group, _)| group.as_uuid()))
+        .bind(each(new, |(_, person)| person.as_uuid()))
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    async fn give_access(&mut self, new: &[(AppId, AccessId, GrantThere)]) -> Result<()> {
+        let to = new.iter().map(|(.., grant)| match grant.to {
+            Holder::Person(id) => (Some(id.as_uuid()), None),
+            Holder::Group(id) => (None, Some(id.as_uuid())),
+        });
+        let (people, groups): (Vec<Option<Uuid>>, Vec<Option<Uuid>>) = to.unzip();
+        sqlx::query(
+            "INSERT INTO access (organization_id, app_id, id, membership_id, group_id, role_id)
+            SELECT $1, new.*
+            FROM unnest($2::uuid[], $3::uuid[], $4::uuid[], $5::uuid[], $6::uuid[]) AS new",
+        )
+        .bind(self.organization())
+        .bind(each(new, |(app, ..)| app.as_uuid()))
+        .bind(each(new, |(_, id, _)| id.as_uuid()))
+        .bind(people)
+        .bind(groups)
+        .bind(each(new, |(.., grant)| grant.role.map(RoleId::as_uuid)))
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+}
+
+/// The plans themselves.
+impl Tx<InOrganization> {
+    /// The hash of each, as they are kept: some of what a plan looked at is the hash of a secret.
+    async fn digests(&mut self, seen: &Seen) -> Result<Seen> {
+        let (at, what): (Vec<&String>, Vec<&String>) = seen.iter().unzip();
+        let Json(digests) = sqlx::query_scalar(
+            "SELECT coalesce(jsonb_object_agg(at, encode(sha256(convert_to(what, 'UTF8')), 'hex')), '{}')
+            FROM unnest($1::text[], $2::text[]) AS seen (at, what)",
+        )
+        .bind(at)
+        .bind(what)
+        .fetch_one(self.connection())
+        .await?;
+        Ok(digests)
+    }
+
+    async fn save_plan(
+        &mut self,
+        by: &Acting,
+        plan: &Plan,
+        wanted: &str,
+        tells: &str,
+        seen: &Seen,
+    ) -> Result<()> {
+        let actor = match by.actor() {
+            Actor::Person(id) => id.as_uuid(),
+            Actor::Agent(id) => id.as_uuid(),
+            Actor::Operator | Actor::System => Uuid::nil(),
+        };
+        let seen = self.digests(seen).await?;
+        sqlx::query(
+            "DELETE FROM plans WHERE organization_id = $1 AND actor_id = $2 AND id NOT IN (
+                SELECT id FROM (
+                    SELECT id, row_number() OVER newest AS number, sum(size) OVER newest AS size
+                    FROM (
+                        SELECT id, pg_column_size(seen) + pg_column_size(changes)
+                            + coalesce(pg_column_size(wanted), 0) AS size
+                        FROM plans WHERE organization_id = $1 AND actor_id = $2
+                    ) each WINDOW newest AS (ORDER BY id DESC)
+                ) kept WHERE number <= $3 AND size <= $4)",
+        )
+        .bind(self.organization())
+        .bind(actor)
+        .bind(MOST_PLANS - 1)
+        .bind(ROOM_FOR_PLANS)
+        .execute(self.connection())
+        .await?;
+        sqlx::query(
+            "INSERT INTO plans (organization_id, actor_id, id, file, wanted, seen, changes,
+                created_at, expires_at)
+            VALUES ($1, $2, $3, $4, $5::text::jsonb, $6, $7::text::jsonb, $8, $9)",
+        )
+        .bind(self.organization())
+        .bind(actor)
+        .bind(plan.id.as_uuid())
+        .bind(&plan.file)
+        .bind(wanted)
+        .bind(Json(seen))
+        .bind(tells)
+        .bind(plan.created_at)
+        .bind(plan.expires_at)
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// The plan without what it tells, and that as it was saved. Not found when its time is over, or
+    /// when it is another organization's.
+    async fn plan(&mut self, id: PlanId, now: OffsetDateTime) -> Result<(Plan, String)> {
+        let row = sqlx::query(
+            "SELECT file, changes::text, created_at, expires_at, used_at FROM plans
+            WHERE organization_id = $1 AND id = $2 AND expires_at > $3",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .bind(now)
+        .fetch_optional(self.connection())
+        .await?;
+        let row = row.ok_or(missing(Thing::Plan))?;
+        let plan = Plan {
+            id,
+            file: row.try_get("file")?,
+            tells: Tells::default(),
+            created_at: row.try_get("created_at")?,
+            expires_at: row.try_get("expires_at")?,
+            applied_at: row.try_get("used_at")?,
+        };
+        Ok((plan, row.try_get("changes")?))
+    }
+
+    /// What it asks for, what it looked at, and what it says. Whoever comes after another who applied
+    /// it sees that, because the changes of an organization are made one at a time.
+    async fn plan_to_apply(&mut self, id: PlanId, now: OffsetDateTime) -> Result<Saved> {
+        let row = sqlx::query(
+            "SELECT wanted::text, seen::text, changes::text, used_at FROM plans
+            WHERE organization_id = $1 AND id = $2 AND expires_at > $3",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .bind(now)
+        .fetch_optional(self.connection())
+        .await?;
+        let row = row.ok_or(missing(Thing::Plan))?;
+        if let Some(applied) = row.try_get("used_at")? {
+            return Err(PlanFailure::AlreadyApplied(applied).into());
+        }
+        let wanted: Option<String> = row.try_get("wanted")?;
+        Ok(Saved {
+            wanted: wanted.ok_or(missing(Thing::Plan))?,
+            seen: row.try_get("seen")?,
+            tells: row.try_get("changes")?,
+        })
+    }
+
+    /// What is new in what it tells is what was made.
+    async fn plan_applied(&mut self, id: PlanId, tells: &Tells, now: OffsetDateTime) -> Result<()> {
+        sqlx::query(
+            "UPDATE plans SET used_at = $3, wanted = NULL,
+                changes = changes || jsonb_build_object('made', $4::jsonb)
+            WHERE organization_id = $1 AND id = $2",
+        )
+        .bind(self.organization())
+        .bind(id.as_uuid())
+        .bind(now)
+        .bind(Json(&tells.made))
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    /// Each time a role is taken it is looked at again who does that. So whoever takes a role from
+    /// themselves, or a key from the one it goes back to, does that last.
+    async fn own_role_last(&mut self, by: &Acting, steps: Vec<Step>) -> Result<Vec<Step>> {
+        let own = match (by.actor(), by.through()) {
+            (Actor::Person(id), _) => Some(id),
+            (_, Through::Key(key)) => self.goes_back_to(key).await?,
+            _ => None,
+        };
+        let is_own = |step: &Step| matches!(step, Step::TakeRole(from, _) if Some(*from) == own);
+        let (last, mut steps): (Vec<_>, Vec<_>) = steps.into_iter().partition(is_own);
+        steps.extend(last);
+        Ok(steps)
+    }
+
+    async fn goes_back_to(&mut self, key: KeyId) -> Result<Option<MembershipId>> {
+        let member: Option<Uuid> = sqlx::query_scalar(
+            "SELECT coalesce(made_by_membership, goes_back_to) FROM keys
+            WHERE organization_id = $1 AND id = $2",
+        )
+        .bind(self.organization())
+        .bind(key.as_uuid())
+        .fetch_optional(self.connection())
+        .await?
+        .flatten();
+        Ok(member.map(MembershipId::from_uuid))
+    }
+
+    /// What this file sets from now on, and nothing else of what it set before.
+    async fn save_marks(&mut self, wanted: &Wanted, marks: &BTreeSet<Mark>) -> Result<()> {
+        let here = hallkeep_core::OrganizationId::from_uuid(self.organization());
+        let (kinds, ids): (Vec<String>, Vec<Uuid>) =
+            marks.iter().map(|mark| mark.stored(here)).unzip();
+        sqlx::query(
+            "DELETE FROM managed m WHERE m.organization_id = $1 AND m.file IN ($2, $3)
+                AND NOT EXISTS (SELECT FROM unnest($4::text[], $5::uuid[]) AS mark (kind, id)
+                    WHERE mark.kind = m.kind AND mark.id = m.object_id AND m.file = $2)",
+        )
+        .bind(self.organization())
+        .bind(&wanted.file)
+        .bind(&wanted.takes_over)
+        .bind(&kinds)
+        .bind(&ids)
+        .execute(self.connection())
+        .await?;
+        sqlx::query(
+            "INSERT INTO managed (organization_id, kind, object_id, file)
+            SELECT $1, kind, id, $2 FROM unnest($3::text[], $4::uuid[]) AS mark (kind, id)
+            ON CONFLICT (organization_id, kind, object_id) DO NOTHING",
+        )
+        .bind(self.organization())
+        .bind(&wanted.file)
+        .bind(&kinds)
+        .bind(&ids)
+        .execute(self.connection())
+        .await?;
+        Ok(())
+    }
+
+    async fn set_by(&mut self, what: &Pointed) -> Result<Option<String>> {
+        let here = self.organization();
+        let role;
+        let (kinds, id, name): (&[&str], _, _) = match what {
+            Pointed::Organization => (&["organization"], Some(here), None),
+            Pointed::Rules => (&["rules"], Some(here), None),
+            Pointed::Role(of) => {
+                role = format!("role_{}", of.as_str());
+                (&[&role], Some(here), None)
+            }
+            Pointed::Group(group) => {
+                let (id, name) = id_and_name(group, GroupId::as_uuid);
+                (&["group"], id, name)
+            }
+            Pointed::App(app) => {
+                let (id, name) = id_and_name(app, AppId::as_uuid);
+                (&["app", "opened_app"], id, name)
+            }
+            Pointed::FrontCheck(app) => {
+                let (id, name) = id_and_name(app, AppId::as_uuid);
+                (&["front_check"], id, name)
+            }
+            Pointed::AppOfAccess(access) => {
+                let app: Option<Uuid> = sqlx::query_scalar(
+                    "SELECT app_id FROM access WHERE organization_id = $1 AND id = $2",
+                )
+                .bind(here)
+                .bind(access.as_uuid())
+                .fetch_optional(self.connection())
+                .await?;
+                (&["app", "opened_app"], app, None)
+            }
+        };
+        let kinds: Vec<&str> = kinds.to_vec();
+        let found = sqlx::query_scalar(
+            "SELECT m.file FROM managed m WHERE m.organization_id = $1 AND m.kind = ANY($2)
+                AND m.object_id = coalesce($3,
+                    CASE WHEN 'group' = ANY($2)
+                        THEN (SELECT id FROM groups WHERE organization_id = $1 AND name = $4)
+                        ELSE (SELECT id FROM apps WHERE organization_id = $1 AND name = $4) END)
+            LIMIT 1",
+        )
+        .bind(here)
+        .bind(kinds)
+        .bind(id)
+        .bind(name)
+        .fetch_optional(self.connection())
+        .await?;
+        Ok(found)
+    }
+}
+
 #[cfg(test)]
-pub(crate) async fn every_change(_walk: &mut crate::changes::Walk<'_>) {}
+pub(crate) use tests::every_change;
+
+#[cfg(test)]
+mod tests;

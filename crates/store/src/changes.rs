@@ -152,6 +152,9 @@ impl<'a> Walk<'a> {
     /// Puts there what the next change needs.
     pub async fn prepare(&self, sql: String) {
         self.fixture.database.run(sql).await;
+        // It can take access away, which by itself ends nothing.
+        let anew = "UPDATE admissions SET ended_at = now() WHERE ended_at IS NULL";
+        self.fixture.database.run(anew).await;
         self.sign_in().await;
     }
 
@@ -286,6 +289,12 @@ async fn whoever_loses_access_is_signed_out_and_nobody_else_is() {
         "give_up_app",
         "close_app to another",
         "close_app to its own",
+        "apply_plan takes access",
+        "apply_plan takes a member",
+        "apply_plan removes a role in an app",
+        "apply_plan turns an app off",
+        "apply_plan removes a group",
+        "apply_plan removes an app",
     ];
     assert_eq!(
         takes_access, known,
@@ -299,10 +308,15 @@ async fn every_change_is_in_the_log_of_its_organization() {
     let done = every_change(When::Usual).await;
     assert!(done.len() > 20);
     for change in done {
-        // An agent with its key, and an invitation in the place of another.
-        let two = ["add_key", "invite_again"].contains(&change.name);
         let kinds = change.noted.own.split_whitespace().count();
-        assert_eq!(kinds, if two { 2 } else { 1 }, "{change:?}");
+        let expected = match change.name {
+            // An agent with its key, and an invitation in the place of another.
+            "add_key" | "invite_again" => 2,
+            // One for each thing that it does, and one for the plan.
+            name if name.starts_with("apply_plan") => 2,
+            _ => 1,
+        };
+        assert_eq!(kinds, expected, "{change:?}");
     }
 }
 
@@ -319,7 +333,7 @@ async fn no_change_is_made_by_someone_who_stands_there_no_more() {
 /// The functions in a file that change something in an organization for someone who asks.
 fn changes_in(text: &str) -> Vec<String> {
     let changes = |code: &str| {
-        let changes = [".change(", ".take_away(", ".change_in("];
+        let changes = [".change(", ".take_away(", ".change_in(", ".do_plan("];
         changes.iter().any(|call| code.contains(call))
     };
     let mut found = functions_with(text, changes);

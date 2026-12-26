@@ -9,12 +9,16 @@ publish.workspace = true
 
 [dependencies]
 hallkeep-core.workspace = true
-schemars.workspace = true
-serde.workspace = true
+ipnet.workspace = true
 serde_json.workspace = true
 strsim.workspace = true
-thiserror.workspace = true
 toml.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+time.workspace = true
+proptest.workspace = true
 
 [lints]
 workspace = true

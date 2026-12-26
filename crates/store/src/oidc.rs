@@ -655,7 +655,13 @@ mod tests {
             Store::open(&fixture.database.url()).await.unwrap(),
         ];
         let mut seen = BTreeSet::new();
-        for round in 0..60_u8 {
+        // How much later than the other the removal begins, in microseconds, or how much sooner. Whoever was
+        // first begins later the next time, so it goes to and fro about the moment at which the two meet,
+        // wherever that is on this machine.
+        let (mut later, mut step, mut last) = (0_i64, 100, None);
+        let mut round = 0_u32;
+        while round < 60 || seen.len() < 2 {
+            round += 1;
             let app = AppId::new();
             let add = format!(
                 "INSERT INTO apps (id, organization_id, issuer_id, name, title)
@@ -670,26 +676,43 @@ mod tests {
             );
             fixture.database.run(add).await;
             let one = granted(&copies[0], app, me).await;
-            let code = new_code(round, None);
+            let mut code = new_code(0, None);
+            code.hash[..4].copy_from_slice(&round.to_be_bytes());
             let by = Acting::operator(b.organization);
             let gone = Ref::Id(app);
+            let after = async |micros: i64| {
+                let micros = u64::try_from(micros).unwrap_or(0);
+                tokio::time::sleep(std::time::Duration::from_micros(micros)).await;
+            };
             let remove = async {
-                // Before it begins, and later and later while it is under way.
-                tokio::time::sleep(std::time::Duration::from_micros(200 * u64::from(round))).await;
+                after(later).await;
                 copies[1].remove_app(&by, &gone, None).await
             };
-            let (issued, removed) = tokio::join!(copies[0].issue_code(one, &code, now()), remove);
+            let issue = async {
+                after(-later).await;
+                copies[0].issue_code(one, &code, now()).await
+            };
+            let (issued, removed) = tokio::join!(issue, remove);
             assert!(removed.is_ok(), "{removed:?}");
             let issued = issued.unwrap();
             assert!(
                 matches!(issued, CodeIssued::Issued | CodeIssued::Changed),
                 "{issued:?}"
             );
-            seen.insert(format!("{issued:?}"));
+            let is_issued = matches!(issued, CodeIssued::Issued);
+            step = if last == Some(is_issued) {
+                step * 2
+            } else {
+                100
+            };
+            later += if is_issued { -step } else { step };
+            last = Some(is_issued);
+            // Whoever begins that much later finds the other done.
+            assert!(later.abs() < 60_000_000, "always the same: {issued:?}");
+            seen.insert(is_issued);
             let taken = copies[0].take_code(app, b.organization, code.hash, now());
             assert!(!matches!(taken.await.unwrap(), CodeTaken::Taken(_)));
         }
-        assert_eq!(seen.len(), 2, "{seen:?}");
 
         // And when it is gone all the time.
         let one = granted(&copies[0], a.app, me).await;
