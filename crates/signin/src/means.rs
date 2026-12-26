@@ -56,7 +56,7 @@ const NOT_ENOUGH: Told = Told {
     status: StatusCode::FORBIDDEN,
     code: "means_not_enough",
     title: "You need someone's help to go on",
-    detail: "This takes two things that show it is you, and you have only one of them here. Ask an admin of your organization to start a recovery for you. You then get a link by email. If nobody there can, or no mail is sent here, whoever runs Hallkeep can make a link for an owner with the command \"hallkeep recover-owner\".",
+    detail: "This takes two things that show it is you, and you have only one of them here. Ask an admin of your organization to start a recovery for you. You then get a link by email. If nobody there can, or no mail is sent here, ask whoever runs Hallkeep: with the command \"hallkeep recover-owner\" they let an owner back in, who can then help you.",
 };
 
 const LAST_WAY_IN: Told = Told {

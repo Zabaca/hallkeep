@@ -70,11 +70,11 @@ pub async fn recover_owner(
             installation.issuer,
             token.expose()
         )),
-        Recovery::Which(owners) => Err(which(&owners)),
+        Recovery::Which(owners) => Err(which(address, &owners)),
     }
 }
 
-fn which(owners: &[Owner]) -> String {
+fn which(address: Option<&str>, owners: &[Owner]) -> String {
     if owners.is_empty() {
         return "No organization has an owner who can sign in. [no_owner]".to_owned();
     }
@@ -87,6 +87,15 @@ fn which(owners: &[Owner]) -> String {
             )
         })
         .collect();
+    let has_it = |address: &str| {
+        let mut owners = owners.iter();
+        owners.any(|owner| owner.address.eq_ignore_ascii_case(address))
+    };
+    if let Some(address) = address.filter(|address| !has_it(address)) {
+        return format!(
+            "No owner is shown with {address}, and this makes links for owners alone. Nothing was made. Somebody who owns nothing is helped by an admin of their organization, who starts a recovery for them. If no admin there gets in, make a link for its owner, who can then do that. [owner_unclear]{list}"
+        );
+    }
     format!(
         "Say which owner with --address, and with --organization when several have the same address. Nothing was made. [owner_unclear]{list}"
     )

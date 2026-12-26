@@ -76,7 +76,7 @@ fn letter(to: &ToRecover, by_an_admin: bool, link: String, now: OffsetDateTime) 
             " You will also need the digits of your authenticator app, or one of your recovery codes."
         }
         Some(RecoveryNeeds::AnAdmin) => {
-            " This link alone is not enough for you. Ask an admin to start a recovery for you too. If you are an owner and nobody there can, whoever runs Hallkeep can make you a link with the command \"hallkeep recover-owner\"."
+            " This link alone is not enough for you. Ask an admin to start a recovery for you too. If nobody there can, ask whoever runs Hallkeep: with the command \"hallkeep recover-owner\" they let an owner back in, who can then help you."
         }
     };
     let hello = greeting(&to.name);

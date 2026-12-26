@@ -132,6 +132,14 @@ async fn an_owner_without_their_passkey_gets_a_new_one_from_the_machine() {
     assert!(!good && said.contains("[owner_unclear]"), "{said}");
     let shown = "robin@example.com  Robin Vega, Northwind Dental (--organization northwind-dental)";
     assert!(said.contains(shown), "{said}");
+    // Who is no owner hears who can help.
+    for says in [
+        "No owner is shown with someone@example.com",
+        "an admin of their organization, who starts a recovery",
+        "make a link for its owner, who can then do that",
+    ] {
+        assert!(said.contains(says), "{said}");
+    }
     let elsewhere = ["recover-owner", "--organization", "southwind"];
     let (good, said) = run(&server.database, &elsewhere);
     assert!(!good && said.contains("[owner_unclear]"), "{said}");

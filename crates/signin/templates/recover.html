@@ -20,13 +20,13 @@
 <details class="other">
 <summary>I have neither</summary>
 <p>Ask an admin of your organization to start a recovery for you. They know you, and that takes the place of your second step. You then get another link.</p>
-<p>Can nobody there do that? If you are an owner, whoever runs this Hallkeep can make you a link that is enough by itself, with <code>hallkeep recover-owner</code>.</p>
+<p>Can nobody there do that? Ask whoever runs this Hallkeep. With <code>hallkeep recover-owner</code> they let an owner of your organization back in. If that is not you, the owner can then help you.</p>
 </details>
 {% else if needs == Some(RecoveryNeeds::AnInvitation) %}<p class="big">You belong to no organization here at present, so this link opens nothing. An invitation is the way in. Ask an admin of the organization for one.</p>
 {% else %}<p class="big">This link alone is not enough, because your organization asks for two things that show it is you. Ask an admin there to start a recovery for you. They know you, and that is the second thing. You then get another link.</p>
 <details class="other">
 <summary>Nobody there can do that</summary>
-<p>If you are an owner, whoever runs this Hallkeep can make you a link that is enough by itself, with <code>hallkeep recover-owner</code>.</p>
+<p>Ask whoever runs this Hallkeep. With <code>hallkeep recover-owner</code> they let an owner of your organization back in. If that is not you, the owner can then help you.</p>
 </details>
 {% endif %}
 {% endblock %}

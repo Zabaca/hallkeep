@@ -298,7 +298,7 @@ impl Problem {
             Self::TooManyTries { .. } => (
                 "too_many_tries",
                 "That was tried too often",
-                "Nothing was done with this try. Wait a few minutes, then try again.",
+                "Nothing was done with this try. Wait a few minutes, then try again. If you have a passkey, that can get you in meanwhile.",
             ),
             Self::Told { told, .. } => (told.code, told.title, told.detail),
             Self::TookTooLong => (

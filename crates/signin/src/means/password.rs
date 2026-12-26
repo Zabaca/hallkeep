@@ -84,7 +84,7 @@ pub async fn typed<S: Storage>(
         }
         let wrong = Wrong {
             title: "That address and that password do not go together",
-            detail: "Check both and try again. If you are not sure of your password, sign in another way.",
+            detail: "Check both. If you are sure that it is right, try once more in a moment. If you are not sure of your password, sign in another way.",
             reference,
         };
         return show_as(StatusCode::FORBIDDEN, &again(None, Some(wrong)));

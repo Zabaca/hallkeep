@@ -58,7 +58,7 @@ pub const BUSY: Told = Told {
     status: StatusCode::SERVICE_UNAVAILABLE,
     code: "passwords_busy",
     title: "Too many people are signing in at once",
-    detail: "Hallkeep cannot say yet whether your password is right. Try again in a minute, or use your passkey.",
+    detail: "Hallkeep cannot say yet whether your password is right. Check what you typed, and try again in a minute. Or use your passkey.",
 };
 
 /// Whose turn it is. Persons go before networks, and those of a kind take turns.
@@ -295,6 +295,23 @@ impl Hashing {
         }
     }
 
+    /// Makes one hash of ours, whoever's address it is and whatever hash they have, so that those who wait
+    /// behind it learn nothing of that. One from elsewhere comes back: it was not looked at.
+    async fn look(
+        &self,
+        who: Who,
+        password: &Arc<Password>,
+        hash: Option<String>,
+    ) -> Result<(Checked, Option<String>), Problem> {
+        let (ours, elsewhere) = match hash {
+            Some(hash) if is_from_elsewhere(&hash) => (None, Some(hash)),
+            ours => (ours, None),
+        };
+        let password = password.clone();
+        let look = move || password.check(ours.as_deref());
+        Ok((self.ours.work(who, PATIENCE, look).await?, elsewhere))
+    }
+
     /// One of them was right, so those who come after it do not wait for it.
     pub fn was_right(&self, from: Option<CameFrom>) {
         if let Some(last) = self.answers().get_mut(&network(from)) {
@@ -318,17 +335,9 @@ impl<S: Storage> App<S> {
         let known = known.await.map_err(Problem::stored::<S>)?;
         let who = known.map_or(Who::Network(network(attempt.from)), Who::Person);
         let password = Arc::new(password);
-        let (ours, elsewhere) = match hash {
-            Some(hash) if is_from_elsewhere(&hash) => (None, Some(hash)),
-            ours => (ours, None),
-        };
-        let look = {
-            let password = password.clone();
-            move || password.check(ours.as_deref())
-        };
         // Not before, so that those who wait in the line are due in the order in which they stand there.
         let answer = self.hashing.answer(attempt.from, came);
-        let checked = self.hashing.ours.work(who, PATIENCE, look).await?;
+        let (checked, elsewhere) = self.hashing.look(who, &password, hash).await?;
         let Some((person, hash)) = person.zip(elsewhere) else {
             return Ok((checked == Checked::Right, answer));
         };
@@ -576,6 +585,31 @@ mod tests {
         }
         hashing.answer(from(3), now + 2 * LONG);
         assert_eq!(hashing.answers().len(), 1);
+    }
+
+    /// Refusal R13. By the clock, and by the fastest of a few, which a busy machine does not make slower.
+    #[tokio::test]
+    async fn one_hash_of_ours_is_made_whatever_hash_they_have() {
+        let hashing = Hashing::new();
+        let password = Arc::new(Password::typed("eight red kites here".to_owned()));
+        let from_elsewhere =
+            "$2b$04$abcdefghijklmnopqrstuuFsSgr9ZbM9vXKgCdCqsTe4Q3AjbnfCW".to_owned();
+        let mut took = Vec::new();
+        for hash in [None, Some(password.hash().unwrap()), Some(from_elsewhere)] {
+            let mut fastest = Duration::MAX;
+            for _ in 0..5 {
+                let began = Instant::now();
+                let looked = hashing.look(at(1), &password, hash.clone()).await;
+                fastest = fastest.min(began.elapsed());
+                let (checked, elsewhere) = looked.unwrap();
+                let is_ours = hash.as_deref().is_some_and(|hash| !is_from_elsewhere(hash));
+                assert_eq!(checked == Checked::Right, is_ours);
+                assert_eq!(elsewhere, hash.clone().filter(|_| !is_ours));
+            }
+            took.push(fastest);
+        }
+        let (least, most) = (took.iter().min().unwrap(), took.iter().max().unwrap());
+        assert!(*most < *least * 3, "{took:?}");
     }
 
     #[tokio::test]
