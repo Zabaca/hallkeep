@@ -155,7 +155,7 @@ struct JoinPage {
     /// Somebody else has.
     is_taken: bool,
     sends_mail: bool,
-    /// What else opens their account, for them to say what of it is theirs.
+    /// What else lets somebody in as them, for them to say what of it is theirs.
     opens: Opens,
 }
 

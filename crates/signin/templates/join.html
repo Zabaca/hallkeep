@@ -3,7 +3,7 @@
 <p class="hint">Only for a mailbox of your own: whoever reads the mail that comes there can get in as you from then on. Never tell the digits to anyone.</p>
 {% endif %}{% endmacro %}
 {% macro mine() %}{% if !opens.addresses.is_empty() %}<fieldset class="f choice asked">
-<legend>What else opens your account</legend>
+<legend>What else lets somebody in as you</legend>
 <p class="hint">It would open what you have at {{ invited.to }} too. An admin elsewhere can have set it up, so tick only what is really yours.</p>
 {% if !keeps_none %}{% for (id, address) in &opens.addresses %}<label><input type="checkbox" name="mine-{{ id }}" value="yes"><span><b class="address">{{ address }}</b><small>This is mine, and only I read its mail.</small></span></label>
 {% endfor %}{% endif %}{% if let Some((made, at)) = self.made() %}<label><input type="checkbox" name="made" value="{{ at }}" required><span>{{ made }}<small>I made {% if self.made_one() %}it{% else %}all of this{% endif %} myself. If not, first <a href="{{ frame.issuer }}/ways-in">remove what is not yours</a>.</small></span></label>

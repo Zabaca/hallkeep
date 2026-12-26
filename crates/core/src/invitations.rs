@@ -251,7 +251,7 @@ pub enum InvitedAs {
     },
 }
 
-/// What opens somebody's account besides the address that was invited. An admin of theirs can have brought
+/// What lets somebody in as a person besides the address that was invited. An admin of theirs can have brought
 /// any of it about, such as by an invitation to a mailbox of their own that they passed on. So whoever joins
 /// says what is theirs, before it opens another organization too.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -161,10 +161,11 @@ export async function tour(hallkeep: Hallkeep, page: Page, at: (name: string) =>
   await db`UPDATE person_emails SET verified_at = now()`;
   await db`DELETE FROM second_steps`;
   await db`UPDATE memberships SET ended_at = now()`;
-  await open("/recover");
-  await page.getByLabel("Your email address").fill(ROBIN);
-  await press("Send me a link");
-  await page.goto(await hallkeep.mailbox.link(ROBIN, 2));
-  await page.getByText("How you signed in before stops working").waitFor();
-  await at("recover-left");
+  await db`UPDATE organizations SET rules = '{"methods": ["passkey", "password"]}'`;
+  hallkeep.run("person", "invite", ROBIN);
+  await page.goto(await hallkeep.mailbox.invitation(ROBIN));
+  await at("invitation-left");
+  await page.getByText("I am new here, or cannot sign in that way any more").click();
+  await page.getByText("No app here knows you from before").waitFor();
+  await at("invitation-left-new");
 }
