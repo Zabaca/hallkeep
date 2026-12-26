@@ -1399,7 +1399,7 @@ mod tests {
         let wrote = |app: AppId, kind: &str, reference: &str, ago: &str, more: &str| {
             format!(
                 r#"INSERT INTO audit_log (id, organization_id, actor, kind, reference, at, details)
-                VALUES (gen_random_uuid(), '{own}', 'person', '{kind}', '{reference}',
+                VALUES (gen_random_uuid(), '{own}', 'person', '{kind}', nullif('{reference}', ''),
                     now() - interval '{ago}',
                     '{{"app": {{"id": "{app}", "name": "x", "title": "X"}}{more}}}');"#
             )
@@ -1450,7 +1450,7 @@ mod tests {
             broken,
             "app_request_refused",
             "B1",
-            "2 hours",
+            "119 minutes",
             &fault("verifier_wrong", "token", Some(sid)),
         );
         // As many as are looked at first, so that the one before them is found in the second look.
