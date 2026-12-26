@@ -81,9 +81,9 @@ Browser tests go through each path, wrong turns included. A timing test over 200
 - *Someone whose hash from elsewhere was not looked at in time* is told once that the password is wrong, though it is right. That happens when other such hashes, or other work on all processors, keep it waiting for most of two seconds. Hallkeep goes on looking, so the next try gets in. Hashes that cost more than the limits in `passwords.rs` are not checked at all: those people need a recovery.
 - *Someone whose own hash is still from elsewhere* waits in the second line when their password is right, and could tell by that, once, that others there have such hashes.
 - *The clocks of the copies have to agree* to the second, or a sign-in right after a password was changed is asked for again.
-- *Somebody new at an organization that takes only codes by email* makes a passkey to join, and then shows their address by a code, though the letter with the link would have been enough.
+- *Somebody new at an organization that takes only codes by email* makes a passkey to join, and then shows their address by a code, though the letter with the link would have been enough. The page of the invitation says so.
 - *An address that was shown by a code before joining* stays theirs also when they then do not join.
-- *With a link that was passed on by hand* nobody joins with a password, also where nothing else is taken. They make a passkey, and are then asked to show their address and to set a password. Without a mail server that takes the operator's word (`hallkeep vouch`).
+- *With a link that was passed on by hand* nobody joins with a password, also where nothing else is taken. They make a passkey, and are then asked to show their address and to set a password, as the page of the invitation says. Without a mail server that takes the operator's word (`hallkeep vouch`).
 - *An admin's sign-in from hours ago can still change the sign-in rules to one step,* and then no recovery asks for two. Ticket 17 has it.
 - *Taking the mail server away* where the rules take only a code by email keeps everybody out of that organization, until an owner is back by `hallkeep recover-owner` or there is a mail server again. Its other people then get in only with a passkey that they have.
 - *With 44:* rules that take nothing but an outside login are passed over by the warning at the start and by such a recovery, as nobody can say yet who has one.
@@ -99,17 +99,25 @@ Its own commits begin with 80d7af0, the merge of `13-people` at abe4567 into d97
 - *A password for somebody new,* beside the passkey or alone where an organization takes no passkey, when the link came by a letter of the installation. Only such a link shows whose the address is. Each hash is counted by the link and waits among those of its network.
 - *A code by mail shows an address to be somebody's that an organization shows of them:* on the page that asks to join, before they do, and on `/ways-in` for each that does not count yet. To show it is to give it. Where an organization takes a password or a code, someone without an address is led there first (`SetUp::Address`).
 - *Whatever takes an address away ends what came of it* (`take_back`): the recovery links that wait, codes that are on their way, what was begun, and all sessions but the one that joins. So `hallkeep vouch --take-back` signs them out.
-- *Nobody joins their last way in away.* Who signs in with a password at an address that stops counting makes a passkey first.
+- *Whoever joins another organization says what is theirs.* An admin can invite a mailbox of their own and pass the letter on, and it then counts as the address of whoever joined by it. Nothing tells that letter from another. So the page that asks to join has every other address that counts as theirs, each with a box that is not ticked, "This is mine, and only I read its mail". What is not ticked stops counting in the same change, in every organization, and nobody can vouch for it at an admin's wish. One that began to count after the page was made is not ticked either.
+- *They also say that they made their passkeys and their password themselves,* where there is such an address. An admin who was quicker, and got in by the mailbox before, could have made a passkey that opens the next organization too. The page says how many there are and from when the newest is. Without the box, or when a newer one was made since, nobody joins, and they are led to the page about how they sign in.
+- *Nobody joins their last way in away.* Who signs in with a password or a code, and ticks no address, makes a passkey first, and the page says so before.
+- *Whoever joined by a link that was passed on* is told on the page of their apps that no app gets their address, with a button that sends a code when there is a mail server. The page of an app that asks for more says it too. The page of the invitation says what else the organization asks for where a passkey is not enough.
+- *Recoveries that an admin starts* count with the letters to one address, 5 a day. The answer looks only at what the organization itself shows and did.
+- *An address that counts as somebody else's* leads back to the invitation after the right code, and the page says what to do.
 - *Names that a mail program could make a link of* stand in no letter, also those of recoveries (`could_be_a_link` and `greeting` in `core`).
 - *A link that may have been sent counts among the five.* When the same asking sends another, the older one ends. What is over is not sent again.
 - *Whoever left and lost their passkey* gets back in by mail, and joins again as who they were.
 
 **Decided**
 
+- *The address that was invited is not asked about,* also when it counts as theirs already. The organization that they join chose it, and the page says that whoever reads the mail there can get in as them.
+- *Recoveries do not wait for the 200 letters a day of an organization,* though they count among them: nobody stays out because many were invited.
+- *Someone who owns or helps to run an organization* goes to the console after joining, which says nothing of their address. The page of their apps does.
 - *For someone who belongs nowhere a mailed link is enough,* unless they have a second step. Before, it told them to ask an admin whom they do not have. It opens nothing until an admin invites them. But whoever reads the mail of an address that somebody once had, such as a former employer, could have used it to wait beside them until another organization takes them in. So how they signed in before always stops working then, and the page says so in the place of the choice.
 - *An organization's log says that somebody is kept out* also when a code could show their address, since they may not get what is sent there.
 - *To show an address, the page looks whether it is one that they may show,* and the job that sends the code does not look again.
 
 **Checked**
 
-- Grafana in containers, by `scripts/test-containers grafana.spec.ts` on a Mac: the owner of another organization is invited, shows the address by a code, joins, and Grafana has that address. *Not run on Linux,* where the test finds the machine at the gateway of the network.
+- Grafana in containers, by `scripts/test-containers grafana.spec.ts` on a Mac: the owner of another organization is invited, shows the address by a code, joins, and Grafana has that address. *Not run on Linux,* where the test finds the machine at the gateway of the network, and not run again since whoever joins says what is theirs.
