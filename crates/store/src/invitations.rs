@@ -4,14 +4,14 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use hallkeep_core::{
-    Accepted, Acting, Actor, Event, Failure, FullySignedIn, GroupId, INVITATION_LASTS, Invitation,
-    InvitationFailure, InvitationFilter, InvitationId, InvitationState, Invitations, Invited,
-    InvitedAs, JobId, Keeps, KeyId, KeyLowered, LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute,
-    Member, MemberChange, MembershipId, Mention, Named, NewInvitation, NewLink, NewMeans,
-    NewPasskey, NewPerson, NotAllowed, NotSentWhy, OPEN_INVITATIONS, OWN_LOGIN_GONE,
-    OWN_SERVER_GONE, Once, Opens, OrganizationId, Page, Permission, PersonId, Place, ProofRow,
-    Role, SENT_AGAIN_AFTER, Sending, SessionId, Thing, Through, ToJoin, highest, may_invite,
-    still_invites, within_makers,
+    Accepted, Acting, Actor, Event, FailedLetter, Failure, FullySignedIn, GroupId,
+    INVITATION_LASTS, Invitation, InvitationFailure, InvitationFilter, InvitationId,
+    InvitationState, Invitations, Invited, InvitedAs, JobId, Keeps, KeyId, KeyLowered,
+    LETTERS_TO_ONE_IN_A_DAY, Listed, Made, MailRoute, Member, MemberChange, MembershipId, Mention,
+    Named, NewInvitation, NewLink, NewMeans, NewPasskey, NewPerson, NotAllowed, NotSentWhy,
+    OPEN_INVITATIONS, OWN_LOGIN_GONE, OWN_SERVER_GONE, Once, Opens, OrganizationId, Page,
+    Permission, PersonId, Place, ProofRow, Role, SENT_AGAIN_AFTER, Sending, SessionId, Thing,
+    Through, ToJoin, highest, may_invite, still_invites, within_makers,
 };
 use sqlx::Row;
 use sqlx::postgres::PgRow;
@@ -53,6 +53,19 @@ impl Invitations for Store {
         self.read(by, |mut tx| async move {
             let invitations = tx.invitations(filter, page, now).await?;
             Ok((tx, invitations))
+        })
+        .await
+    }
+
+    async fn failed_letters(
+        &self,
+        by: &Acting,
+        page: Page<JobId>,
+        now: OffsetDateTime,
+    ) -> Result<Listed<FailedLetter>> {
+        self.read(by, |mut tx| async move {
+            let letters = tx.failed_letters(page, now).await?;
+            Ok((tx, letters))
         })
         .await
     }
@@ -474,6 +487,7 @@ macro_rules! select_invitations {
                     WHERE n.organization_id = i.organization_id AND n.invitation_id = i.id
                 ) AS groups,
                 j.done_at AS letter_done_at, j.last_error AS letter_error,
+                j.created_at AS letter_created_at, j.next_at AS letter_next_at,
                 j.refusals > 0 AS letter_refused, j.unsure > 0 AS letter_unsure
             FROM invitations i
             JOIN roles r ON r.organization_id = i.organization_id AND r.id = i.role_id
@@ -646,6 +660,38 @@ impl Tx<InOrganization> {
             items,
             more: rows.more,
         })
+    }
+
+    async fn failed_letters(
+        &mut self,
+        page: Page<JobId>,
+        now: OffsetDateTime,
+    ) -> Result<Listed<FailedLetter>> {
+        // The letters are found first, and then the invitation of each. A letter outlives its invitation by
+        // some days, and then nobody can say any more whom it was for.
+        let rows = sqlx::query(select_invitations!(
+            "AND i.letter_id = ANY (ARRAY(
+                SELECT f.id FROM jobs f
+                WHERE f.organization_id = $1 AND f.kind IN ('send_mail', 'send_own_mail')
+                    AND f.last_error IS NOT NULL AND f.last_error <> $4
+                    AND ($2::uuid IS NULL OR f.id < $2)
+                    AND EXISTS (SELECT FROM invitations o
+                        WHERE o.organization_id = $1 AND o.letter_id = f.id)
+                ORDER BY f.id DESC LIMIT $3))
+            ORDER BY i.letter_id DESC"
+        ))
+        .bind(self.organization())
+        .bind(page.after.map(JobId::as_uuid))
+        .bind(rows_of(page))
+        .bind(NOT_NEEDED)
+        .fetch_all(self.connection())
+        .await?;
+        let mut letters = listed(rows, page.limit, failed_letter)?;
+        for letter in &mut letters.items {
+            // Its turn has come already, and what it goes to does not answer.
+            letter.again_at = letter.again_at.filter(|at| *at > now);
+        }
+        Ok(letters)
     }
 
     pub(crate) async fn invitation(
@@ -1207,6 +1253,21 @@ impl Tx<InOrganization> {
         };
         Ok((own.in_organization(organization).await?, joins))
     }
+}
+
+fn failed_letter(row: &PgRow) -> Result<FailedLetter> {
+    let given_up_at: Option<OffsetDateTime> = row.try_get("letter_done_at")?;
+    let next_at: Option<OffsetDateTime> = row.try_get("letter_next_at")?;
+    Ok(FailedLetter {
+        id: JobId::from_uuid(row.try_get("letter_id")?),
+        invitation: InvitationId::from_uuid(row.try_get("id")?),
+        address: row.try_get("address")?,
+        name: row.try_get("name")?,
+        written_at: row.try_get("letter_created_at")?,
+        sending: sending(row)?,
+        again_at: next_at.filter(|_| given_up_at.is_none()),
+        given_up_at,
+    })
 }
 
 fn read(row: &PgRow) -> Result<Invitation> {

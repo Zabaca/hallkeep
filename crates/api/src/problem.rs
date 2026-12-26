@@ -73,6 +73,7 @@ codes! {
     KeyNotFound "key_not_found" NOT_FOUND "There is no such key here",
     // 13
     InvitationNotFound "invitation_not_found" NOT_FOUND "There is no such invitation here",
+    EntryNotFound "entry_not_found" NOT_FOUND "There is no such entry here",
     // 14
     RoleNotFound "role_not_found" NOT_FOUND "The app has no such role",
     OfferNotFound "offer_not_found" NOT_FOUND "There is no such offer here",
@@ -391,6 +392,8 @@ impl Problem {
             Thing::Approval => (Code::ApprovalNotFound, "approval", "approvals"),
             // 18
             Thing::SignIn => (Code::SignInNotFound, "sign-in", "sign-ins"),
+            // 24
+            Thing::Entry => (Code::EntryNotFound, "entry in its audit log", "audit-log"),
         };
         let by = match thing {
             Thing::App | Thing::Group | Thing::Role | Thing::Agent => "id or short name",
@@ -401,7 +404,8 @@ impl Problem {
             | Thing::Offer
             | Thing::Plan
             | Thing::Approval
-            | Thing::SignIn => "id",
+            | Thing::SignIn
+            | Thing::Entry => "id",
         };
         Self::new(
             code,

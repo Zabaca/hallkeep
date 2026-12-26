@@ -349,6 +349,7 @@ GET    /api/v1/organizations/{organization}/keys                          read
 POST   /api/v1/organizations/{organization}/keys                          manage_agents
 DELETE /api/v1/organizations/{organization}/keys/{key}                    manage_agents
 GET    /api/v1/organizations/{organization}/audit-log                     read_audit_log
+GET    /api/v1/organizations/{organization}/audit-log/{entry}             read_audit_log
 GET    /api/v1/organizations/{organization}/audit-log/export              read_audit_log
 ";
 

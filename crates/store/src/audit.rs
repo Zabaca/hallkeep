@@ -3,7 +3,7 @@
 
 use hallkeep_core::{
     Actor, ApprovalId, Entry as Shown, EntryActor, EntryFilter, EntryId, Event, KeyId, Listed,
-    OrganizationId, Page, Place, PlanId, Word,
+    OrganizationId, Page, Place, PlanId, Thing, Word,
 };
 use serde_json::Value;
 use sqlx::postgres::PgRow;
@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::Store;
 use crate::error::{Error, Result};
-use crate::manage::{listed, rows_of};
+use crate::manage::{listed, missing, rows_of};
 use crate::scope::{AsPerson, InOrganization, ROWS_AT_ONCE, System, Tx};
 
 impl Tx<InOrganization> {
@@ -136,6 +136,15 @@ impl Tx<InOrganization> {
         let rows = query.build().fetch_all(self.connection()).await?;
         listed(rows, page.limit, shown)
     }
+
+    pub(crate) async fn entry(&mut self, id: EntryId) -> Result<Shown> {
+        let mut query = QueryBuilder::new(SELECT_ENTRY);
+        query.push("audit_log l WHERE l.organization_id = ");
+        query.push_bind(self.organization()).push(" AND l.id = ");
+        query.push_bind(id.as_uuid());
+        let row = query.build().fetch_optional(self.connection()).await?;
+        shown(&row.ok_or(missing(Thing::Entry))?)
+    }
 }
 
 impl Store {
@@ -183,6 +192,11 @@ async fn purge(connection: &mut PgConnection) -> Result<u64> {
     Ok(gone.unsigned_abs())
 }
 
+const SELECT_ENTRY: &str =
+    "SELECT l.id, l.at, l.kind, l.actor, l.actor_id, l.actor_name, l.reference,
+        l.details::text, l.key_id, l.plan_id, l.approval_id
+    FROM ";
+
 /// Only what is asked for is in the query, so that Postgres reads along the index for it, which has the
 /// entries in this order. `before` goes in front, to have the query explained.
 fn select_entries(
@@ -192,11 +206,7 @@ fn select_entries(
     page: Page<EntryId>,
 ) -> QueryBuilder<Postgres> {
     let mut query = QueryBuilder::new(before);
-    query.push(
-        "SELECT l.id, l.at, l.kind, l.actor, l.actor_id, l.actor_name, l.reference,
-            l.details::text, l.key_id, l.plan_id, l.approval_id
-        FROM ",
-    );
+    query.push(SELECT_ENTRY);
     // What names something is found first, and then each entry, never the other way around.
     let (at, id) = if let Some(about) = filter.about {
         query.push(

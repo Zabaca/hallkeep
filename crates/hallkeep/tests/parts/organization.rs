@@ -8,6 +8,7 @@ GET    /api/v1/organizations/{organization}                               read
 PATCH  /api/v1/organizations/{organization}                               change_organization
 GET    /api/v1/organizations/{organization}/rules                         read
 PATCH  /api/v1/organizations/{organization}/rules                         change_organization
+POST   /api/v1/organizations/{organization}/rules/touches                 change_organization
 POST   /api/v1/organizations/{organization}/people/{person}/roles         manage_people
 DELETE /api/v1/organizations/{organization}/people/{person}/roles/{inside_role} manage_people
 GET    /api/v1/organizations/{organization}/apps/{app}/roles              read
@@ -46,6 +47,11 @@ DELETE /api/v1/organizations/{organization}/apps-from-others/{opened}     manage
             "SELECT id FROM roles WHERE organization_id = '{organization}' AND app_id IS NOT NULL ORDER BY id LIMIT 1",
         ),
         ("inside_role", "SELECT 'auditor'"),
+        // Of the log, which has no part of its own.
+        (
+            "entry",
+            "SELECT id FROM audit_log WHERE organization_id = '{organization}' ORDER BY id LIMIT 1",
+        ),
         (
             "offer",
             "SELECT id FROM app_offers WHERE served_organization_id = '{organization}' LIMIT 1",
@@ -55,7 +61,7 @@ DELETE /api/v1/organizations/{organization}/apps-from-others/{opened}     manage
         ("to", "SELECT md5('third {organization}')::uuid"),
         ("served", "SELECT md5('third {organization}')::uuid"),
     ],
-    held: 15,
+    held: 16,
     headers: &[
         "add_app_role Idempotency-Key",
         "change_app_role If-Match",
@@ -63,6 +69,7 @@ DELETE /api/v1/organizations/{organization}/apps-from-others/{opened}     manage
         "change_rules If-Match",
         "offer_app Idempotency-Key",
         "remove_app_role If-Match",
+        "weigh_rules If-Match",
     ],
     last: &[
         "take_role",

@@ -74,3 +74,9 @@ BEGIN
     PERFORM set_config('hallkeep.organization', own::text, true);
 END
 $$;
+
+-- The letters of an organization that failed, which its settings show the newest first, and the invitation
+-- that each of them was for. One that was sent in the end is not among them: it has no error any more.
+CREATE INDEX jobs_failed_letters ON jobs (organization_id, id)
+    WHERE last_error IS NOT NULL AND kind IN ('send_mail', 'send_own_mail');
+CREATE INDEX invitations_of_letter ON invitations (organization_id, letter_id);

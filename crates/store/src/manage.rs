@@ -914,6 +914,14 @@ impl Management for Store {
         })
         .await
     }
+
+    async fn entry(&self, by: &Acting, id: EntryId) -> Result<Entry> {
+        self.read(by, |mut tx| async move {
+            let entry = tx.entry(id).await?;
+            Ok((tx, entry))
+        })
+        .await
+    }
 }
 
 pub(crate) fn group_named(group: &Group) -> Mention<GroupId> {

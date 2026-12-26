@@ -3,11 +3,11 @@
 
 use axum::http::Method;
 use hallkeep_core::{
-    AUDIT_KEPT_DAYS, AccessId, AgentId, AppId, AppRole, AppRoleChange, GroupId, KeyLowered,
+    AUDIT_KEPT_DAYS, AccessId, AgentId, AppId, AppRole, AppRoleChange, GetIn, GroupId, KeyLowered,
     MOST_APP_ROLES, Made, Member, MembershipId, Method as Way, Missing, NewAppRole, OFFERS_TO_ONE,
     OFFERS_WAITING, Offer, OfferId, OpenedApp, Opening, OpeningFilter, OrganizationFailure,
-    OrganizationId, Page, Permission, Reason, Ref, Role, RoleId, RulesChange, RulesFault, RulesNow,
-    Served, Settings, SettingsChange, Thing,
+    OrganizationId, Page, Permission, Pointed, Reason, Ref, Role, RoleId, RulesChange, RulesFault,
+    RulesNow, Served, Settings, SettingsChange, Thing, Touches,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -109,6 +109,18 @@ fn of_the_organization<S: Storage>() -> Vec<Route<S>> {
         .takes::<RulesToChange>()
         .versioned()
         .tells_version(),
+        Route::inside(
+            Method::POST,
+            "/rules/touches",
+            "weigh_rules",
+            "Says whom a change of the sign-in rules would touch, in counts, and changes nothing.",
+            Permission::ChangeOrganization,
+            Shape::of::<RulesTouches>(),
+            weigh_rules,
+        )
+        .more("Send what you would send to change them. What would be refused then is refused here in the same words. Who it is that a count speaks of is never told: what somebody has set up is theirs. Ask again just before the change, since people come, go and set things up meanwhile.")
+        .takes::<RulesToChange>()
+        .versioned(),
     ]
 }
 
@@ -341,10 +353,13 @@ pub struct Organization {
     #[serde(with = "time::serde::rfc3339")]
     #[schema(value_type = String, format = DateTime, example = "2027-01-10T09:30:00Z")]
     created_at: OffsetDateTime,
+    /// The configuration file that sets these. Null when none does.
+    #[schema(required = true, example = "hallkeep.toml")]
+    set_by_file: Option<String>,
 }
 
-impl From<Settings> for Organization {
-    fn from(settings: Settings) -> Self {
+impl Organization {
+    fn of(settings: Settings, set_by_file: Option<String>) -> Self {
         Self {
             id: settings.organization.id.as_uuid(),
             name: settings.organization.name,
@@ -352,6 +367,7 @@ impl From<Settings> for Organization {
             audit_kept_days: settings.audit_kept_days,
             version: settings.version,
             created_at: settings.created_at,
+            set_by_file,
         }
     }
 }
@@ -431,10 +447,13 @@ pub struct SignInRules {
     version: i64,
     /// What is wrong with them, if anything is.
     notes: Vec<Note>,
+    /// The configuration file that sets these. Null when none does.
+    #[schema(required = true, example = "hallkeep.toml")]
+    set_by_file: Option<String>,
 }
 
-impl From<RulesNow> for SignInRules {
-    fn from(now: RulesNow) -> Self {
+impl SignInRules {
+    fn of(now: RulesNow, set_by_file: Option<String>) -> Self {
         let rules = now.rules;
         let mut notes = Vec::new();
         if rules.are_unread() {
@@ -457,6 +476,108 @@ impl From<RulesNow> for SignInRules {
             longest_hours: rules.longest_hours,
             version: now.version,
             notes,
+            set_by_file,
+        }
+    }
+}
+
+/// Whom a change of the sign-in rules would touch.
+#[derive(Serialize, ToSchema)]
+pub struct RulesTouches {
+    /// All who belong to the organization.
+    #[schema(example = 42)]
+    people: u64,
+    /// By the rules as they are now.
+    now: PeopleByRules,
+    /// By the rules as they would be.
+    then: PeopleByRules,
+    has: PeopleWithLittle,
+    signed_in: PeopleSignedIn,
+}
+
+/// How many people get in by some rules. Each of them is in one of these four.
+#[derive(Serialize, ToSchema)]
+pub struct PeopleByRules {
+    /// They have what the rules want.
+    #[schema(example = 34)]
+    ready: u64,
+    /// They get in, and are asked to set up a second step first.
+    #[schema(example = 4)]
+    second_step: u64,
+    /// They get in, and have to set up something else first, such as a passkey.
+    #[schema(example = 1)]
+    another_way: u64,
+    /// Nothing that they have gets them in, so they need a recovery. Without a mail server that includes
+    /// whoever has a password alone and is asked for a second step: they could show nothing else.
+    #[schema(example = 3)]
+    no_way: u64,
+}
+
+/// How many people have little to sign in with, whatever the rules want. One can be in several.
+#[derive(Serialize, ToSchema)]
+pub struct PeopleWithLittle {
+    /// Neither a second step nor a passkey, which is two steps by itself.
+    #[schema(example = 4)]
+    no_second_step: u64,
+    /// A passkey, and no password.
+    #[schema(example = 9)]
+    only_passkey: u64,
+    /// A password, and neither a passkey nor a second step.
+    #[schema(example = 3)]
+    only_password: u64,
+}
+
+/// What becomes of the people who are signed in.
+#[derive(Serialize, ToSchema)]
+pub struct PeopleSignedIn {
+    /// Who has a session that opens the organization now.
+    #[schema(example = 17)]
+    people: u64,
+    /// Of them, who has one that would not any more, so they would sign in again or prove more. The next
+    /// three say why. One can be in several, and in none where only all that changes ends it together.
+    #[schema(example = 5)]
+    again: u64,
+    /// They signed in longer ago than `longest_hours`.
+    #[schema(example = 2)]
+    too_long: u64,
+    /// They were away for longer than `idle_minutes`.
+    #[schema(example = 3)]
+    away_too_long: u64,
+    /// They did not sign in with one of `methods`, or without the second step.
+    #[schema(example = 0)]
+    proved_too_little: u64,
+}
+
+impl From<GetIn> for PeopleByRules {
+    fn from(get_in: GetIn) -> Self {
+        Self {
+            ready: get_in.ready,
+            second_step: get_in.second_step,
+            another_way: get_in.another_way,
+            no_way: get_in.no_way,
+        }
+    }
+}
+
+impl From<Touches> for RulesTouches {
+    fn from(touches: Touches) -> Self {
+        let (has, signed_in) = (touches.has, touches.signed_in);
+        Self {
+            people: touches.people,
+            now: touches.now.into(),
+            then: touches.then.into(),
+            has: PeopleWithLittle {
+                no_second_step: has.no_second_step,
+                only_passkey: has.only_passkey,
+                only_password: has.only_password,
+            },
+            signed_in: PeopleSignedIn {
+                people: signed_in.people,
+                again: signed_in.again,
+                too_long: signed_in.too_long,
+                away_too_long: signed_in.away_too_long,
+                proved_too_little: signed_in.proved_too_little,
+            },
         }
     }
 }
@@ -873,12 +994,18 @@ fn nothing_more(query: Fields) -> Result<(), Problem> {
 
 async fn show<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let settings = call.storage.settings(&call.by).await.map_err(failed)?;
-    Ok(settings_shown(settings))
+    settings_shown(settings, &call).await
 }
 
-fn settings_shown(settings: Settings) -> Answer {
+/// Which file sets something of the organization's own.
+async fn file_of<S: Storage>(what: Pointed, call: &Call<S>) -> Result<Option<String>, Problem> {
+    call.storage.set_by(&call.by, &what).await.map_err(failed)
+}
+
+async fn settings_shown<S: Storage>(settings: Settings, call: &Call<S>) -> Result<Answer, Problem> {
     let version = settings.version;
-    Answer::of(&Organization::from(settings)).at_version(version)
+    let set_by_file = file_of(Pointed::Organization, call).await?;
+    Ok(Answer::of(&Organization::of(settings, set_by_file)).at_version(version))
 }
 
 async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
@@ -900,20 +1027,21 @@ async fn change<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
         .storage
         .change_settings(&call.by, call.version, &change)
         .await;
-    Ok(settings_shown(settings.map_err(failed)?))
+    settings_shown(settings.map_err(failed)?, &call).await
 }
 
 async fn show_rules<S: Storage>(call: Call<S>) -> Result<Answer, Problem> {
     let rules = call.storage.sign_in_rules(&call.by).await;
-    Ok(rules_shown(rules.map_err(failed)?))
+    rules_shown(rules.map_err(failed)?, &call).await
 }
 
-fn rules_shown(rules: RulesNow) -> Answer {
+async fn rules_shown<S: Storage>(rules: RulesNow, call: &Call<S>) -> Result<Answer, Problem> {
     let version = rules.version;
-    Answer::of(&SignInRules::from(rules)).at_version(version)
+    let set_by_file = file_of(Pointed::Rules, call).await?;
+    Ok(Answer::of(&SignInRules::of(rules, set_by_file)).at_version(version))
 }
 
-async fn change_rules<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+fn rules_change<S>(call: &mut Call<S>) -> Result<RulesChange, Problem> {
     let mut body = std::mem::take(&mut call.body);
     let change = RulesChange {
         methods: body.may("methods", |value| {
@@ -924,12 +1052,25 @@ async fn change_rules<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> 
         idle_minutes: body.may("idle_minutes", |value| count(value, 0, 44640, "minutes")),
         longest_hours: body.may("longest_hours", |value| count(value, 0, 8760, "hours")),
     };
-    body.done(Some(()))?;
+    body.done(Some(change))
+}
+
+async fn weigh_rules<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let change = rules_change(&mut call)?;
+    let touches = call
+        .storage
+        .weigh_rules(&call.by, call.version, &change, call.now)
+        .await;
+    Ok(Answer::of(&RulesTouches::from(touches.map_err(failed)?)))
+}
+
+async fn change_rules<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
+    let change = rules_change(&mut call)?;
     let rules = call
         .storage
         .change_rules(&call.by, call.version, &change, call.now)
         .await;
-    Ok(rules_shown(rules.map_err(failed)?))
+    rules_shown(rules.map_err(failed)?, &call).await
 }
 
 async fn give_role<S: Storage>(mut call: Call<S>) -> Result<Answer, Problem> {
