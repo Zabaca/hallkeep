@@ -670,7 +670,7 @@ impl Everything {
         let address = ISSUER.parse().unwrap();
         let (keys, ring) = (opened.keys(), opened.ring());
         let set_up = std::sync::Arc::default();
-        let routes = router(opened.store(), address, set_up, keys, ring, LIMITS);
+        let routes = router(opened.store(), address, set_up, keys, ring, true, LIMITS);
         // The keys are gone with whoever reads them.
         std::mem::forget(opened);
         let routes = TowerToHyperService::new(routes);

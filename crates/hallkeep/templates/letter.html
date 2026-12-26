@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>{{ subject }}</title>
+</head>
+<body style="margin:0;padding:24px;background:#ffffff;color:#1c1c1a;font:16px/1.5 system-ui,sans-serif">
+<div style="max-width:32em;margin:0 auto">
+{%- for paragraph in paragraphs %}
+<p style="margin:0 0 16px;white-space:pre-line">{{ paragraph }}</p>
+{%- endfor %}
+{%- if let Some(code) = code %}
+<p style="margin:0 0 16px;font:600 28px/1.4 ui-monospace,monospace;letter-spacing:4px">{{ code }}</p>
+{%- endif %}
+{%- if let Some((says, address)) = link %}
+<p style="margin:24px 0"><a href="{{ address }}" style="display:inline-block;padding:10px 20px;border-radius:6px;background:#1c1c1a;color:#ffffff;text-decoration:none">{{ says }}</a></p>
+<p style="margin:0 0 16px;color:#5c5c57;font-size:14px;word-break:break-all">Or open this address:<br>{{ address }}</p>
+{%- endif %}
+</div>
+</body>
+</html>

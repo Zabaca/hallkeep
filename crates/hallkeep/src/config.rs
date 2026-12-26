@@ -258,7 +258,7 @@ impl ServeSettings {
         let address = self.address.read(&mut faults);
         let listen = self.listen.read(&mut faults);
         let proxies = self.proxies.read(&mut faults);
-        let mailer = self.mail.read(&mut faults);
+        let mail = self.mail.read(&mut faults);
         let outgoing = self.outgoing.read(&mut faults);
         if let (
             Some(database_url),
@@ -267,7 +267,7 @@ impl ServeSettings {
             Some(address),
             Some(listen),
             Some(proxies),
-            Some(mailer),
+            Some(mail),
             Some(outgoing),
         ) = (
             database_url,
@@ -276,9 +276,11 @@ impl ServeSettings {
             address,
             listen,
             proxies,
-            mailer,
+            mail,
             outgoing,
         ) {
+            let name = address.domain().to_owned();
+            let mailer = Mailer::new(mail, &outgoing, name);
             Ok(ServeConfig {
                 database_url,
                 connections,

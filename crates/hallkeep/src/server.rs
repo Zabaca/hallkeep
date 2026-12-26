@@ -66,13 +66,14 @@ const READY_LIMIT: Duration = Duration::from_secs(2);
 /// How long a page waits for a lost database. Someone is looking at it.
 const PAGE_PATIENCE: Duration = Duration::from_secs(3);
 
-/// Everything Hallkeep answers.
+/// Everything Hallkeep answers. `sends_mail` says whether the installation has a mail server.
 pub fn router(
     store: &Store,
     address: PublicAddress,
     set_up: Arc<Notify>,
     keys: KeysNow,
     ring: Arc<KeyRing>,
+    sends_mail: bool,
     limits: Limits,
 ) -> Router {
     let health = Router::new()
@@ -84,6 +85,7 @@ pub fn router(
         address,
         set_up,
         ring.clone(),
+        sends_mail,
     );
     let apps = hallkeep_oidc::routes(store.with_patience(PAGE_PATIENCE), Drawn, keys.clone());
     let front_check =
@@ -327,7 +329,15 @@ mod tests {
     fn whole(store: &Store, limits: Limits) -> Router {
         let (_, keys) = tokio::sync::watch::channel(None);
         let ring = KeyRing::parse(&KeyRing::new_line().unwrap()).unwrap();
-        router(store, address(), Arc::default(), keys, ring.into(), limits)
+        router(
+            store,
+            address(),
+            Arc::default(),
+            keys,
+            ring.into(),
+            false,
+            limits,
+        )
     }
 
     /// More requests than there are connections to the database, all of them given up on, and

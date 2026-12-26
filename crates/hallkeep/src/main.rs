@@ -47,7 +47,7 @@ enum Command {
     #[command(subcommand)]
     KeyRing(KeyRingCommand),
     /// Start Hallkeep. With an empty database it prints a link to set it up with.
-    Serve(ServeSettings),
+    Serve(Box<ServeSettings>),
     /// Say whether the Hallkeep on this machine is ready to sign people in. For whatever watches over
     /// it where there is nothing else to ask with, as in a container.
     Ready(ListenSetting),
