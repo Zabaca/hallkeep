@@ -189,6 +189,7 @@ const HELD: &[(&str, Held)] = &[
     ("manage::organizations", Not("the machine itself")),
     ("signing::check_key_ring", Not("the program itself")),
     ("signing::issuers", Not("the program itself")),
+    ("signing::signing_keys", Not("the program itself")),
     ("signing::past_signing_keys", Not("the program itself")),
     ("signing::change_signing_keys", Not("the program itself")),
     ("setup::read", Not("the program itself, as it starts")),

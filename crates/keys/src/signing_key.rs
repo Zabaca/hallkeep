@@ -133,8 +133,9 @@ pub enum SigningKeyError {
 
 /// What has to change now in the signing keys of one issuer and algorithm. A timer calls this.
 ///
-/// `keys` are the stored ones; `new_id` is used if a key has to be made. Make the changes in the
-/// order given and in the transaction that read `keys`, with other running copies locked out.
+/// `keys` are the stored ones; `new_id` is used if a key has to be made, which can take seconds on a
+/// slow machine, so hold no transaction open meanwhile. Make the changes in the order given and only
+/// if `keys` are still what is stored, with other running copies locked out.
 ///
 /// The first key signs at once, since no app holds an older copy of the public keys.
 pub fn rotate(
