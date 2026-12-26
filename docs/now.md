@@ -6,7 +6,7 @@ Rewritten by the lead at each step. Git wins where they disagree.
 
 | Ticket | Branch | Worktree | Agent | State |
 |---|---|---|---|---|
-| 10b | merged: PR 19, 28, 29. Now `refresh-one-turn`, PR 31 (draft) at 47e5cf5, green | `../hallkeep-wt/10b-steady` | one turn for a whole refresh and for a code's exchange, so no sign-in is lost on a server far past what it carries (800 at once: 0 lost). hk-r11-1 reviews it against 11's promises; then mutants, then merge | review |
+| 10b | merged: PR 19, 28, 29. Now `refresh-one-turn`, PR 31 (draft) at 47e5cf5, green | `../hallkeep-wt/10b-steady` | one turn for a whole refresh and for a code's exchange, so no sign-in is lost on a server far past what it carries. hk-r11-1 says merge. hk-b10b adds: salts kept 20 s longer (`forget_salts` turned an honest second ask into a replay), two tests; joins main, runs the mutants here, pushes as a draft. All caught and green: merge | at its end |
 | 17 | `17-agents`, from main e859c9b, migration 0015 | `../hallkeep-wt/17` | hk-b17 makes two pull requests of it: first approval, narrower keys, ending an agent and what 12, 14 and 16 left; then MCP on `17b-mcp`, built on the first, migration 0018 | doing |
 | 18 | `18-explain`, PR 23 (draft) at 9331551, green | `../hallkeep-wt/18` | cleared by all reviewers. hk-b18 closes one survivor (`explain.rs:395:43`), joins main (e859c9b, with 16), pushes, marks it ready itself when the plain checks are green, and tells the lead | its turn |
 | 15b | `15b-front-check-idle`, PR 27 (draft) at a01909d7; 01a4359 in the worktree, not pushed | `../hallkeep-wt/15b` | cleared by both reviewers, their last points built and read by the lead. When 13 is on main it joins that, pushes once and has its turn for mutants | waits for 18, 13 |
