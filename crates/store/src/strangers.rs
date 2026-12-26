@@ -153,7 +153,7 @@ const HELD: &[(&str, Held)] = &[
         Not("someone who is signed in, in turn"),
     ),
     (
-        "access::app_session_rows",
+        "access::sign_in_rows",
         Not("someone who is signed in to an app, in turn"),
     ),
     ("front_check::guarded_at", Together(&[HOST])),

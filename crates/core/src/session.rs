@@ -276,6 +276,12 @@ impl SessionRow {
         now - self.last_seen_at >= Self::NOTED_EVERY
     }
 
+    /// The same where every request is seen and these rules hold. With a limit of a minute, noting it
+    /// once a minute would be too late each time, however busy someone is.
+    pub(crate) fn is_to_be_noted_for(&self, rules: &Rules, now: OffsetDateTime) -> bool {
+        now - self.last_seen_at >= Self::NOTED_EVERY.min(rules.idle() / 2)
+    }
+
     pub(crate) fn is_over(&self, now: OffsetDateTime) -> bool {
         self.revoked_at.is_some() || self.expires_at <= now
     }
@@ -981,5 +987,14 @@ mod tests {
         };
         assert!(!session.is_to_be_noted(NOW + Duration::seconds(59)));
         assert!(session.is_to_be_noted(NOW + Duration::minutes(1)));
+        for (idle_minutes, seconds) in [(1, 30), (2, 60), (15, 60), (1440, 60)] {
+            let rules = Rules {
+                idle_minutes,
+                ..Rules::default()
+            };
+            let after = |seconds| NOW + Duration::seconds(seconds);
+            assert!(!session.is_to_be_noted_for(&rules, after(seconds - 1)));
+            assert!(session.is_to_be_noted_for(&rules, after(seconds)));
+        }
     }
 }

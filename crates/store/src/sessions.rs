@@ -169,7 +169,7 @@ impl Sessions for Store {
                 return Ok((tx, None));
             };
             if row.is_to_be_noted(now) {
-                tx.note_session(id, now).await?;
+                tx.note_session(id, None, now).await?;
             }
             let session = Session {
                 id,
@@ -609,18 +609,27 @@ impl Tx<AsPerson> {
     /// Notes that the person is there, and how long they were not. Counted from what the row says by
     /// then, so that of two requests at once neither hides the time away from the other. While someone
     /// holds the session, such as a change this person is making, it is left to the next request.
-    async fn note_session(&mut self, id: SessionId, now: OffsetDateTime) -> Result<()> {
+    ///
+    /// With `last_seen` only where nobody has noted it since then: of all that read the same, one writes.
+    pub(crate) async fn note_session(
+        &mut self,
+        id: SessionId,
+        last_seen: Option<OffsetDateTime>,
+        now: OffsetDateTime,
+    ) -> Result<()> {
         sqlx::query(
             "UPDATE sessions SET
                 idle_seconds = greatest(idle_seconds,
                     floor(extract(epoch FROM $3 - last_seen_at))::integer),
                 last_seen_at = greatest(last_seen_at, $3)
             WHERE person_id = $1 AND id = (SELECT id FROM sessions
-                WHERE person_id = $1 AND id = $2 FOR NO KEY UPDATE SKIP LOCKED)",
+                WHERE person_id = $1 AND id = $2 AND ($4 IS NULL OR last_seen_at = $4)
+                FOR NO KEY UPDATE SKIP LOCKED)",
         )
         .bind(self.person())
         .bind(id.as_uuid())
         .bind(now)
+        .bind(last_seen)
         .execute(self.connection())
         .await?;
         Ok(())
@@ -1373,7 +1382,7 @@ mod tests {
         }
         let mut tx = store.begin(AsPerson::new(person)).await.unwrap();
         let early = now + Duration::seconds(30);
-        tx.note_session(session, early).await.unwrap();
+        tx.note_session(session, None, early).await.unwrap();
         tx.commit().await.unwrap();
         assert_eq!(fixture.database.value(&sql).await, "700 540");
     }

@@ -6,8 +6,8 @@ use time::{Duration, OffsetDateTime};
 
 use crate::manage::Setter;
 use crate::{
-    Acting, AppId, AppSessionId, Change, Made, Mention, Once, OrganizationId, PersonId, Profile,
-    Ref, Storage,
+    Acting, AppId, AppSessionId, Change, Granted, Made, Mention, Once, OrganizationId, PersonId,
+    Profile, Ref, Storage,
 };
 
 /// What is under this on an app's own host is ours, and the proxy sends it to Hallkeep and never to
@@ -109,7 +109,7 @@ pub struct Guarded {
 }
 
 /// What a cookie on an app's own host stands for. It says who it was made for, and not that they may
-/// come in: that is for [`crate::decide_again`] to say, each time.
+/// come in: that is for [`crate::decide_while_there`] to say, each time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FrontSession {
     pub person: PersonId,
@@ -203,6 +203,20 @@ pub trait FrontChecks: Storage {
         host: &str,
         cookie_hash: Option<[u8; 32]>,
     ) -> impl Future<Output = Result<Option<(Guarded, Option<FrontSession>)>, Self::Error>> + Send;
+
+    /// Notes that a person is there, who was let through just now: whoever was refused has no
+    /// [`Granted`]. Their session at Hallkeep keeps it, so it counts for every organization of theirs,
+    /// and with it how long they had been away.
+    ///
+    /// `last_seen` is from [`There`](crate::There). Of many requests at once, also at several copies of
+    /// the program, one writes, and none waits: while something else holds the session, it is left to
+    /// the next request.
+    fn note_there(
+        &self,
+        granted: &Granted,
+        last_seen: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 
     /// Whether it was made. It is not when the sign-in to the app has ended since.
     fn start_front_session(

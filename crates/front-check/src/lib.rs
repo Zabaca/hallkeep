@@ -23,6 +23,9 @@
 //! goes wrong is a no. The decision is asked anew for each request and is the last thing that is read
 //! before the answer.
 //!
+//! **Being there.** What is let through counts as a sign of the person, noted about once a minute
+//! after the answer is certain. What is refused does not.
+//!
 //! **What a proxy says counts only once it is known to be one of the app's.** Until then it could be
 //! anybody who says it. See [`proxy`] and [`question`].
 
@@ -37,7 +40,7 @@ use axum::routing::{any, get};
 use hallkeep_core::{
     ASKED_BY_CADDY, ASKED_BY_ENVOY, ASKED_BY_NGINX, ASKED_BY_TRAEFIK, AccessStorage, Attempt,
     CameFrom, ConnectedFrom, Connections, FrontChecks, FrontSession, Granted, Guarded, MayTry,
-    OWN_PATH, Outage, Reason, Sessions, SignIns, Tries, Try, decide_again, origin_of,
+    OWN_PATH, Outage, Reason, Sessions, SignIns, There, Tries, Try, decide_while_there, origin_of,
 };
 use hallkeep_keys::{Binding, Cookies, Keys, KeysNow, TokenKind, TokenType};
 use serde_json::{Map, Value, json};
@@ -201,10 +204,15 @@ impl<S: Storage, P: Pages> App<S, P> {
 
         // From here on nothing is read: see the crate's documentation.
         let now = OffsetDateTime::now_utc();
-        let decided = decide_again(&self.storage, session.person, session.app_session, now).await;
+        let (person, app_session) = (session.person, session.app_session);
+        let decided = decide_while_there(&self.storage, person, app_session, now).await;
         match decided.map_err(Refusal::stored::<S>)? {
-            Ok(granted) if granted.app().id == guarded.app => {
-                tell(&keys, &issuer, &guarded, &session, &granted, now)
+            Ok(There { granted, last_seen }) if granted.app().id == guarded.app => {
+                let told = tell(&keys, &issuer, &guarded, &session, &granted, now)?;
+                if let Some(last_seen) = last_seen {
+                    self.note_there(&granted, last_seen, now).await;
+                }
+                Ok(told)
             }
             Ok(_) => Err(sign_in()),
             Err(refused) => {
@@ -217,6 +225,18 @@ impl<S: Storage, P: Pages> App<S, P> {
                     _ => Err(Refusal::NoAccess),
                 }
             }
+        }
+    }
+
+    /// Only for someone who is let through. When it fails they seem to have been away for longer than
+    /// they were, never for less, so it closes the app to nobody.
+    async fn note_there(&self, granted: &Granted, last_seen: OffsetDateTime, now: OffsetDateTime) {
+        if let Err(error) = self.storage.note_there(granted, last_seen, now).await {
+            tracing::warn!(
+                code = "presence_not_noted",
+                %error,
+                "it could not be noted that someone is at work in an app: they may have to sign in again too early"
+            );
         }
     }
 

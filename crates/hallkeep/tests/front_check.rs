@@ -6,6 +6,8 @@
 
 mod support;
 
+use std::sync::Arc;
+
 use hallkeep_keys::{RandomToken, TokenKind};
 use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
@@ -15,6 +17,7 @@ use serde_json::{Value, json};
 use support::{Browser, ISSUER, Page, SESSION, Server, command};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio::task::JoinSet;
 
 const FRONT: &str = "__Host-hk_front";
 /// What a browser sends that opens a page.
@@ -43,7 +46,11 @@ const WAYS: [Way; 4] = [Way::Nginx, Way::Caddy, Way::Traefik, Way::Envoy];
 
 /// Sends exactly these headers, however wrong or often, and exactly this path.
 async fn send(server: &Server, method: &str, path: &str, headers: &[(&str, &str)]) -> Page {
-    let at = server.base.strip_prefix("http://").unwrap();
+    send_to(&server.base, method, path, headers).await
+}
+
+async fn send_to(base: &str, method: &str, path: &str, headers: &[(&str, &str)]) -> Page {
+    let at = base.strip_prefix("http://").unwrap();
     let mut request = format!("{method} {path} HTTP/1.1\r\nconnection: close\r\n");
     if !headers.iter().any(|(name, _)| *name == "host") {
         request += "host: hallkeep:8080\r\n";
@@ -291,8 +298,17 @@ impl Guarded {
     }
 
     async fn status(&self, server: &Server, cookie: &str) -> u16 {
-        let sent = [JSON, ("cookie", cookie)];
-        self.asked(server, Way::Caddy, "/", &sent).await.status
+        self.status_at(&server.base, cookie).await
+    }
+
+    /// The same of one of several copies of the program.
+    async fn status_at(&self, base: &str, cookie: &str) -> u16 {
+        let (path, own) = question(Way::Caddy, "GET", &self.host, "/");
+        let own = own.iter();
+        let own = own.map(|(name, value)| (name.as_str(), value.as_str()));
+        let mut sent = vec![JSON, ("cookie", cookie), ("hallkeep-proxy-key", &self.key)];
+        sent.extend(own);
+        send_to(base, "GET", &path, &sent).await.status
     }
 }
 
@@ -1136,6 +1152,131 @@ async fn whatever_is_ended_closes_the_app_at_the_next_request() {
         server.database.run(ends).await;
         assert_eq!(wiki.status(&server, &cookie).await, 401, "{ends}");
     }
+}
+
+/// As if everyone was seen last so much longer ago.
+async fn go_away(server: &Server, how_long: &str) {
+    let sql = format!("UPDATE sessions SET last_seen_at = last_seen_at - interval '{how_long}'");
+    server.database.run(sql).await;
+}
+
+const SEEN: &str = "SELECT max(last_seen_at) FROM sessions";
+
+/// Refusal R1: whoever was away for longer than the rules allow signs in again, at the app as at
+/// Hallkeep, whichever copy of the program is asked.
+#[tokio::test]
+async fn whoever_was_away_for_too_long_signs_in_again_before_the_app_opens() {
+    let server = Server::start().await;
+    let (mut here, mut passkey) = server.set_up().await;
+    let api = Api::of(&server);
+    let wiki = api.guard("wiki").await;
+    let copy = server.copy();
+    let rules = json!({ "idle_minutes": 15 });
+    api.ask(Method::PATCH, "/rules", rules).await;
+    let cookie = wiki.signed_in(&server, &mut here).await;
+
+    // At work for an hour, a request now and then, at one copy or the other.
+    for base in [&server.base, &copy.base].into_iter().cycle().take(6) {
+        go_away(&server, "10 minutes").await;
+        assert_eq!(wiki.status_at(base, &cookie).await, 200);
+    }
+
+    go_away(&server, "5 hours").await;
+    let seen = server.database.value(SEEN).await;
+    for base in [&server.base, &copy.base, &server.base] {
+        assert_eq!(wiki.status_at(base, &cookie).await, 401);
+    }
+    // Nobody is there because they were refused.
+    assert_eq!(server.database.value(SEEN).await, seen);
+
+    // On the way back Hallkeep asks for the same, and once it has that, the app opens.
+    let sent = [OPENS, ("cookie", cookie.as_str())];
+    let page = wiki.asked(&server, Way::Caddy, "/a", &sent).await;
+    let mut there = wiki.browser(&server);
+    let asks = there.get(&wiki.onward(&page)).await.onward();
+    let sign_in = here.get(&asks).await.onward();
+    assert!(sign_in.starts_with("/sign-in"), "{sign_in}");
+    assert_eq!(wiki.status(&server, &cookie).await, 401);
+    let goes_on = here.sign_in(&sign_in, &mut passkey).await.onward();
+    let back = wiki.onward(&here.get(&goes_on).await);
+    assert_eq!(wiki.onward(&there.get(&back).await), "/a");
+    let cookie = format!("{FRONT}={}", there.cookies[FRONT]);
+    for base in [&server.base, &copy.base] {
+        assert_eq!(wiki.status_at(base, &cookie).await, 200);
+    }
+}
+
+/// What is refused for any other reason keeps nobody signed in either.
+#[tokio::test]
+async fn a_request_that_is_refused_is_no_sign_of_anyone() {
+    let server = Server::start().await;
+    let (mut here, _) = server.set_up().await;
+    let api = Api::of(&server);
+    let wiki = api.guard("wiki").await;
+    let notes = api.guard("notes").await;
+    let cookie = wiki.signed_in(&server, &mut here).await;
+    go_away(&server, "10 minutes").await;
+    let seen = server.database.value(SEEN).await;
+    let sent = [JSON, ("cookie", cookie.as_str())];
+    for way in WAYS {
+        let forged = [sent[0], sent[1], ("hallkeep-person", "someone")];
+        let refused = [
+            wiki.asked_with(&server, way, "/", &notes.key, &sent).await,
+            wiki.asked(&server, way, "/", &forged).await,
+            wiki.asked(&server, way, "/_hallkeep/back", &sent).await,
+            notes.asked(&server, way, "/", &sent).await,
+        ];
+        for page in refused {
+            assert!([401, 403].contains(&page.status), "{way:?} {}", page.body);
+        }
+    }
+    server
+        .database
+        .run("ALTER TABLE access RENAME TO away")
+        .await;
+    assert_eq!(wiki.status(&server, &cookie).await, 500);
+    server
+        .database
+        .run("ALTER TABLE away RENAME TO access")
+        .await;
+    assert_eq!(server.database.value(SEEN).await, seen);
+    server.database.run("DELETE FROM access").await;
+    assert_eq!(wiki.status(&server, &cookie).await, 403);
+    assert_eq!(server.database.value(SEEN).await, seen);
+}
+
+/// A page has many pictures, and the proxy asks about each.
+#[tokio::test]
+async fn a_thousand_requests_in_a_minute_are_one_write_over_two_copies() {
+    let server = Server::start().await;
+    let (mut here, _) = server.set_up().await;
+    let wiki = Api::of(&server).guard("wiki").await;
+    let copy = server.copy();
+    let cookie = wiki.signed_in(&server, &mut here).await;
+    go_away(&server, "10 minutes").await;
+    // Every table but those of the program's own work.
+    let count = "CREATE TABLE public.written (what text);
+        CREATE FUNCTION public.count_one() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS
+            'BEGIN INSERT INTO public.written VALUES (TG_TABLE_NAME); RETURN NULL; END';
+        DO $$ DECLARE t text; BEGIN
+            FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'hallkeep'
+                AND tablename NOT IN ('jobs', 'signing_keys', 'silent_lines')
+            LOOP EXECUTE format('CREATE TRIGGER counted AFTER INSERT OR UPDATE OR DELETE
+                ON hallkeep.%I FOR EACH ROW EXECUTE FUNCTION public.count_one()', t);
+            END LOOP; END $$";
+    server.database.run(count).await;
+    let written = "SELECT coalesce(string_agg(what, ' '), '') FROM public.written";
+
+    let wiki = Arc::new(wiki);
+    for _ in 0..20 {
+        let mut asked = JoinSet::new();
+        for base in [&server.base, &copy.base].into_iter().cycle().take(50) {
+            let (wiki, base, cookie) = (wiki.clone(), base.clone(), cookie.clone());
+            asked.spawn(async move { wiki.status_at(&base, &cookie).await });
+        }
+        assert_eq!(asked.join_all().await, [200; 50]);
+    }
+    assert_eq!(server.database.value(written).await, "sessions");
 }
 
 /// Refusal R21: once it was said that their access is gone, nothing that was read before counts.

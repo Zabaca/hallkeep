@@ -32,6 +32,13 @@ pub trait AccessStorage: Storage {
         person: PersonId,
         app_session: AppSessionId,
     ) -> impl Future<Output = Result<AppSessionRows, Self::Error>> + Send;
+
+    /// The same with the session at Hallkeep that the sign-in goes with now, from the same moment.
+    fn there_rows(
+        &self,
+        person: PersonId,
+        app_session: AppSessionId,
+    ) -> impl Future<Output = Result<ThereRows, Self::Error>> + Send;
 }
 
 /// What there is to judge.
@@ -53,6 +60,14 @@ pub struct AppSessionRows {
     /// All of the person's memberships, with their access to the app that this is a sign-in to.
     pub memberships: Vec<MembershipRow>,
     pub app: Option<AppRow>,
+}
+
+/// What there is to judge where each request of a person is seen.
+#[derive(Clone, Debug)]
+pub struct ThereRows {
+    pub again: AppSessionRows,
+    /// None when it is gone, or the sign-in to the app is.
+    pub session: Option<SessionRow>,
 }
 
 #[derive(Clone, Debug)]
@@ -342,6 +357,32 @@ pub async fn decide_again<S: AccessStorage>(
     Ok(judge_again(person, rows, now))
 }
 
+/// Someone may go on in an app, and has just asked it for something.
+#[derive(Debug)]
+#[must_use]
+pub struct There {
+    pub granted: Granted,
+    /// When they were last seen, once that is so long ago that it is to be noted anew.
+    pub last_seen: Option<OffsetDateTime>,
+}
+
+/// [`decide_again`] for an app of which Hallkeep sees every request, as behind a front check. How long
+/// the person was away can be told there, so it counts.
+///
+/// What they have proven is held against the rules a second time, in the session that they have at
+/// Hallkeep, exactly as when they open the app from there. So nobody goes on here whom Hallkeep would
+/// ask to sign in, and nobody is sent there who comes back at once and is sent there again. The rules
+/// are those of the one organization that they came through, as everywhere.
+pub async fn decide_while_there<S: AccessStorage>(
+    storage: &S,
+    person: PersonId,
+    app_session: AppSessionId,
+    now: OffsetDateTime,
+) -> Result<Result<There, Refused>, S::Error> {
+    let rows = storage.there_rows(person, app_session).await?;
+    Ok(judge_while_there(person, rows, now))
+}
+
 /// Whether a person may act in an organization itself: its console, and the API with the console's
 /// session. What they may do there is in the answer.
 pub async fn decide_inside<S: AccessStorage>(
@@ -558,11 +599,9 @@ fn judge_app(
     Ok(Decision::Granted(granted))
 }
 
-fn judge_again(
-    person: PersonId,
-    rows: AppSessionRows,
-    now: OffsetDateTime,
-) -> Result<Granted, Refused> {
+/// A sign-in to an app that has not ended, with the app and the membership that it rests on. What was
+/// proven is still to be judged.
+fn signed_in_at(rows: AppSessionRows) -> Result<(AppSessionRow, AppRow, Live), Refused> {
     let signed_in = rows
         .app_session
         .filter(|signed_in| signed_in.ended_at.is_none())
@@ -573,8 +612,34 @@ fn judge_again(
     // A person has one membership in an organization, so there are no others.
     let through = Some(signed_in.organization);
     let (app, member, _) = openings(rows.app, rows.memberships, through)?;
+    Ok((signed_in, app, member))
+}
+
+fn judge_again(
+    person: PersonId,
+    rows: AppSessionRows,
+    now: OffsetDateTime,
+) -> Result<Granted, Refused> {
+    let (signed_in, app, member) = signed_in_at(rows)?;
     let proofs = member.asks(signed_in.proofs_for(&member.organization.rules, now))?;
     Ok(member.granted(app, person, signed_in.session, proofs))
+}
+
+fn judge_while_there(
+    person: PersonId,
+    rows: ThereRows,
+    now: OffsetDateTime,
+) -> Result<There, Refused> {
+    let session = session_of(rows.session, now)?;
+    let (signed_in, app, member) = signed_in_at(rows.again)?;
+    let rules = &member.organization.rules;
+    member.proofs(&session, now)?;
+    let proofs = member.asks(signed_in.proofs_for(rules, now))?;
+    let last_seen = session.is_to_be_noted_for(rules, now);
+    Ok(There {
+        last_seen: last_seen.then_some(session.last_seen_at),
+        granted: member.granted(app, person, signed_in.session, proofs),
+    })
 }
 
 fn judge_inside(
@@ -978,6 +1043,40 @@ mod tests {
                     let is_proof = matches!(refused.reason, Reason::ProofMissing(_));
                     prop_assert_eq!(could, is_proof && !refused.places.is_empty());
                 }
+            }
+        }
+
+        /// Where each request is seen, it takes what it takes to go on, and beside that a session at
+        /// Hallkeep that would open the app there, the time away included.
+        #[test]
+        fn nobody_goes_on_where_they_are_seen_whom_hallkeep_would_ask_to_sign_in(
+            app_session in weighted(0.98, app_session()), rows in rows(),
+        ) {
+            let AccessRows { session, memberships, app } = rows;
+            let again = AppSessionRows { app_session: app_session.clone(), memberships, app };
+            let person = PersonId::new();
+            let goes_on = judge_again(person, again.clone(), NOW);
+            let of = |row: &&MembershipRow| {
+                app_session.as_ref().is_some_and(|one| one.organization == row.organization)
+            };
+            let member = again.memberships.iter().find(of);
+            let place = member.and_then(|row| Some((row.organization, row.shown.clone()?)));
+            let limit = place.as_ref().map_or(0, |(_, shown)| shown.rules.idle_minutes);
+            let noted_every = Duration::MINUTE.min(Duration::minutes(limit.into()) / 2);
+            let is_seen = session.as_ref().is_some_and(|session| {
+                !session.is_over(NOW) && session.person_disabled_at.is_none()
+                    && place.as_ref().is_some_and(|(of, shown)| is_enough(session, *of, &shown.rules))
+            });
+            let rows = ThereRows { again, session: session.clone() };
+            match judge_while_there(person, rows, NOW) {
+                Ok(there) => {
+                    prop_assert!(is_seen);
+                    let seen = session.unwrap().last_seen_at;
+                    prop_assert!(there.last_seen.is_none_or(|last| last == seen));
+                    prop_assert_eq!(there.last_seen.is_some(), seen <= NOW - noted_every);
+                    prop_assert_eq!(format!("{:?}", there.granted), format!("{:?}", goes_on.unwrap()));
+                }
+                Err(_) => prop_assert!(!is_seen || goes_on.is_err()),
             }
         }
 
