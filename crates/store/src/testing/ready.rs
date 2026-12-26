@@ -14,6 +14,8 @@ const LOCK: i64 = 0x6861_6c6c_7265_6164;
 
 impl TestDatabase {
     /// One that is set up and otherwise empty. What tests the setup starts from [`Self::create`].
+    /// A table has the same id in each copy, so whoever reads `pg_locks` has to name the database too, or
+    /// finds the locks of other tests.
     pub async fn ready() -> Self {
         let model = model();
         let options = format!("TEMPLATE {model}");
